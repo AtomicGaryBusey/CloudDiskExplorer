@@ -62,7 +62,7 @@ See [frontend/README.md](frontend/README.md) for details.
 | `azvhd/gui/` | The GUI server, and `static/` with the built frontend |
 | `frontend/` | GUI frontend source |
 | `tests/` | pytest tests |
-| `tests/fixtures/` | Committed test disk image (ext4, XFS, NTFS) and the script that builds it |
+| `tests/fixtures/` | Committed test images (ext4, XFS and NTFS; LUKS2 with ext4 inside) and the scripts that build them |
 | `tests/azure/` | Scripts that seed test VMs with known files |
 | `docs/` | Documentation. See [docs/README.md](docs/README.md). |
 | `spike/` | Early experiments. Not part of the package. |
@@ -145,9 +145,11 @@ Disk images can be crafted by an attacker. Assume every byte read from the disk 
 
 A SAS URL grants read access to the disk to anyone who has it.
 
-- Display URLs with `blob.redact()` (CLI) or `gui.state.scrub()` (GUI messages).
-- Never put a URL with its query string in logs, the audit log, `source.json`, the manifest, error
-  messages, exceptions you raise, or API responses.
+- Display URLs with `blob.redact()`. Pass message text that may contain a URL through
+  `blob.scrub()` (CLI) or `gui.state.scrub()` (GUI messages). Network and HTTP failures in
+  `blob.py` raise `blob.RemoteError`, whose message is already safe.
+- Never put a URL with its query string in logs, the audit log, `source.json`, key files, the
+  manifest, error messages, exceptions you raise, or API responses.
 - Store secrets with `azure.write_secret()` (mode 0600, directory 0700).
 - Exception messages from `requests` and `urllib3` include the URL. Don't pass them through
   unscrubbed.
@@ -157,8 +159,8 @@ A SAS URL grants read access to the disk to anyone who has it.
 - `blob.py` sends only `HEAD` and `GET` to the storage service. Keep it that way.
 - Only the `azure` subcommands (`open`, `renew`, `close`) change anything in Azure, and only when
   the user asks: snapshot creation needs `--snapshot`, and deletion needs `--delete-snapshot` and is
-  refused for snapshots azvhd did not create. `unlock --keyvault` reads a Key Vault secret and
-  changes nothing.
+  refused for snapshots azvhd did not create. `unlock --keyvault` and the GUI's Key Vault unlock
+  read a Key Vault secret and change nothing.
 - azvhd never grants access to a disk directly, only to snapshots.
 - Tests must not call Azure; stub `azure.az`.
 
@@ -166,7 +168,9 @@ A SAS URL grants read access to the disk to anyone who has it.
 
 The server is reachable by any local process and any web page in the user's browser. Keep the
 Host check, the token header, the no-CORS rule, the JSON content-type requirement, single-use
-tickets, and the response scrubbing. Never accept the token in a URL.
+tickets, and the response scrubbing. Never accept the token in a URL. Never echo unlock keys, or
+exception text from an unlock, in a response, error or log, and keep the limit on failed unlock
+attempts.
 
 ## Documentation
 
@@ -190,8 +194,8 @@ For other bugs, open an issue with:
 - the filesystem and volume layout from `azvhd info` (redacted as above),
 - what you expected to happen.
 
-Python tracebacks can contain a full SAS URL. Check the last lines of any traceback before you paste
-it. Never attach disk images, cache directories (`chunks.bin` holds evidence), indexes, keys or
+azvhd removes SAS query strings from its error messages, and from the traceback printed with
+`AZVHD_DEBUG=1`, but check any output before you paste it. Never attach disk images, cache directories (`chunks.bin` holds evidence), indexes, keys or
 `~/.config/azvhd` to an issue. If a bug only reproduces with specific evidence, say so and a
 maintainer will arrange a private way to investigate.
 

@@ -74,16 +74,24 @@ or dark setting.
 
 - Click a **disk** to open its overview tab. The overview shows the source (the URL without its
   SAS token), size, format (VHD type or raw image), written size, and a table of volumes with their
-  filesystem, size, description and index state.
+  filesystem, size, description and index state, and **Open**, **Build index** or **Unlock…**
+  buttons.
 - Expand a disk to see its **volumes**. Each shows its label (`Volume 0`, or `lvm:VG/LV`), the
   filesystem, the size, and `not indexed` if there is no index yet. Hover for the partition
   description and offset.
 - Click a volume to open it in a tab. Expand an indexed volume to see its folders. Folders load as
   you expand them. The tree shows live folders only; deleted ones appear in the grid.
+- A locked encrypted volume shows a lock icon. Clicking it opens **Unlock…** (see
+  [Encrypted volumes](#encrypted-volumes)).
 - The `...` menu on each item has more actions: **Open overview**, **Refresh** and
   **Remove from list** for disks; **Open in new tab** and **Build index** or **Rebuild index** for
-  volumes; **Open in new tab** for folders. Middle-click a folder to open it in a new tab.
-- The buttons at the top of the Explorer add a disk and refresh everything.
+  volumes (**Unlock…** instead, for a locked volume); **Open in new tab** for folders.
+  Middle-click a folder to open it in a new tab.
+- **Refresh** on a disk re-reads the disk's source URL and volume list. If the source URL changed
+  (for example after `azvhd azure renew`), the disk is reopened, unless an index build or export
+  on that disk is running.
+- The buttons at the top of the Explorer add a disk and refresh everything: the list of saved
+  disks, and every disk already opened (as **Refresh** does).
 
 ### File grid
 
@@ -232,26 +240,60 @@ Export copies files only. To extract an alternate data stream with a manifest ro
 
 ## Encrypted volumes
 
-The GUI cannot unlock a volume itself. Unlock it with the CLI, which verifies the key and saves it,
-then open the volume once with the CLI so azvhd records the filesystem inside it:
+<!-- screenshot: the Unlock dialog for a BitLocker volume, with Azure Key Vault selected -->
 
-```sh
-azvhd unlock DISK -v LABEL --keyvault      # Azure Disk Encryption, from Key Vault
-azvhd unlock DISK -v LABEL --bek KEY.BEK   # or --recovery-password, --passphrase, --keyfile
-azvhd index DISK -v LABEL                  # records "bitlocker:ntfs" (or similar) and builds the index
-```
+A locked BitLocker or LUKS volume shows a lock icon and "BitLocker, locked" or "LUKS, locked"
+instead of a filesystem. To unlock it, open **Unlock…** in one of these ways:
 
-Use the same disk name as in the GUI. Then restart `azvhd gui`. The server reads each disk's volume
-list once per run, so **Refresh** does not pick up a newly unlocked volume.
+- click the volume in the Explorer,
+- choose **Unlock…** from the volume's `...` menu,
+- click **Unlock…** in the disk overview's volume table.
+
+Then choose a **Key source**:
+
+| Key source | BitLocker | LUKS |
+|---|---|---|
+| **Azure Key Vault (Azure Disk Encryption)** | yes | yes |
+| A file | **BEK file (.BEK)** | **Key file** |
+| Typed | **Recovery password** (48 digits in 8 groups of 6) | **Passphrase** |
+
+- **Azure Key Vault** uses your `az login`, like `azvhd unlock --keyvault` (see
+  [cli.md](cli.md#unlock)). Leave **Snapshot** empty to use the snapshot recorded by
+  `azvhd azure open` for this disk name, or enter the snapshot's name or resource ID. The request
+  runs while you wait and can take a few seconds.
+- **Files** can be at most 64 KiB. The browser reads the file and sends it only to the local azvhd
+  server.
+- Passwords and passphrases are typed into a password field.
+
+azvhd verifies the key exactly as `azvhd unlock` does: it unlocks the volume and looks for a
+filesystem inside. It saves the key (mode 0600, in the same key file the CLI uses) only if the key
+works, then shows `Unlocked DISK / LABEL: ext inside. Key saved.` and refreshes the disk. A wrong
+key is reported ("the key did not unlock this LUKS volume") and nothing is saved. Keys are never
+shown again, and are never included in any response, error message or log.
+
+After 5 failed attempts on one volume within a minute, further attempts are refused ("too many
+failed unlock attempts ...; try again in N s") until a minute has passed since the first of them.
+
+A key saved with the CLI (`azvhd unlock`) works in the GUI after you choose **Refresh** on the disk.
+You do not need to restart the GUI. **Refresh** re-reads the disk's source URL and volume list.
+
+Linux VMs with Azure Disk Encryption keep the LUKS header of the OS disk's root volume in a file,
+`/luks/osluksheader`, on a small boot partition (a *detached header*). The GUI finds it
+automatically, the same way the CLI does, so such a volume shows as "LUKS, locked" and unlocks like
+any other LUKS volume.
+
+| Volume state | Shown as | What you can do |
+|---|---|---|
+| Locked: no saved key, or a saved key that failed when the GUI tried it | Lock icon, and "BitLocker, locked" or "LUKS, locked" instead of a filesystem. The description starts with ``Bitlocker-encrypted, locked: unlock it here or run `azvhd unlock DISK -v LABEL ...` `` (`Luks-encrypted` for LUKS). | **Unlock…** only. There is no Open or Build index. |
+| Key saved and working | The filesystem inside, for example NTFS. The description starts with `Bitlocker (unlocked with saved key)` (or `Luks (...)`). | Open and index it as usual. |
 
 The GUI learns the filesystem inside an encrypted volume from `volumes.json` in the disk's cache
-directory, which CLI commands that open the volume (`index`, `ls`, `find` and so on) write. `unlock`
-alone does not write it.
-
-| Volume state | Shown as |
-|---|---|
-| No saved key, or a key but no recorded filesystem | `Bitlocker-encrypted, locked: run azvhd unlock DISK -v LABEL ...` (or `Luks-...`), with filesystem "unknown". The volume cannot be opened. |
-| Key saved and filesystem recorded | `Bitlocker (unlocked with saved key)`, with the filesystem inside. Open and index it as usual. |
+directory (written by `azvhd unlock`, by **Unlock…** and by CLI commands that open the volume). If
+nothing is recorded yet, it unlocks the volume once with the saved key to find out; if that fails,
+the volume is shown as locked. If a saved key stops working after its filesystem was recorded, the
+volume is still listed as unlocked, and opening it fails with
+`the saved key no longer unlocks volume LABEL; unlock it again`. Save a working key with
+`azvhd unlock`, then **Refresh** the disk.
 
 The GUI decrypts locally with the saved key. Only ciphertext is downloaded. See
 [cli.md](cli.md#unlock) and [azure/disk-encryption.md](../azure/disk-encryption.md).
@@ -272,6 +314,7 @@ your browser, and other processes from using it:
 | Localhost only | The server binds to `127.0.0.1`, so other machines cannot connect. |
 | Host header check | Requests are refused (HTTP 421) unless the `Host` header is exactly `127.0.0.1:PORT` or `localhost:PORT`. This defeats DNS rebinding, where a hostile website points its own domain name at 127.0.0.1. |
 | Session token | A random token is created each run. Every API request must send it in the `X-Azvhd-Token` header. The token is never accepted in a URL query string. |
+| Unlock keys | Unlock keys are verified and saved like `azvhd unlock`, never echoed, and failed attempts are limited to 5 per volume per minute. |
 | Launch file | azvhd does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page that redirects to the session link into `$AZVHD_CONFIG/gui/` (directory mode 0700, file mode 0600), opens the browser on that file, and deletes the file after 15 seconds and when the server stops. |
 | URL fragment | The token is in the `#token=` fragment, which browsers do not send to servers or in `Referer` headers. The page moves it into session storage and removes it from the address bar. |
 | Download tickets | A plain download link cannot send a header. So the page first asks the API (with the token) for a ticket, and puts only the ticket in the link. A ticket is random, works once, expires after 60 seconds, and is bound to one disk, volume, entry and stream. |
@@ -296,10 +339,12 @@ See [SECURITY.md](../../SECURITY.md) for the full threat model.
 |---|---|
 | "This page needs its session link" | The tab has no token. Use the link from the current `azvhd gui` run, or restart it. |
 | "Cannot reach the azvhd gui server. Is it still running?" | The server stopped. Restart `azvhd gui` and open the new link. |
-| A disk shows "Can't open: ..." | The SAS URL expired or is wrong, or the image path no longer exists. Renew it (`azvhd azure renew NAME`) or add the disk again under the same name with a new URL, then **Refresh**. |
-| Reads fail on a disk that opened earlier in this session | The SAS URL probably expired. The server keeps an opened disk, with its URL, until it stops. Renew the SAS, then restart `azvhd gui`, or add the disk again under the same name (adding reopens it; for a disk from `azvhd azure open`, enter `@` followed by the path of its SAS file, `$AZVHD_CONFIG/sas/NAME`). |
-| An unlocked volume still shows as locked | See [Encrypted volumes](#encrypted-volumes): open it once with the CLI, then restart `azvhd gui`. |
-| A volume shows "unknown" and cannot be opened | No supported filesystem was recognized (or it is encrypted and locked). |
+| A disk shows "Can't open: ..." | The SAS URL expired or is wrong, or the image path no longer exists. Renew it (`azvhd azure renew NAME`) or add the disk again under the same name with a new URL, then **Refresh** (or click the error). |
+| Reads fail on a disk that opened earlier in this session | The SAS URL probably expired. Renew it (`azvhd azure renew NAME`) or add the disk again under the same name, then choose **Refresh** on the disk. **Refresh** re-reads the source URL and reopens the disk, unless an index build or export on that disk is running. |
+| An unlocked volume still shows as locked | Choose **Refresh** on the disk (for example after `azvhd unlock` on the command line). If it is still locked, the saved key no longer unlocks the volume: unlock it again. |
+| "too many failed unlock attempts for volume ...; try again in N s" | 5 attempts with a wrong key failed within a minute. Wait the number of seconds shown, then check the key and try again. |
+| A volume shows "unknown" and cannot be opened | No supported filesystem was recognized. |
 | "volume ... is not indexed yet" | Build the index. |
+| An index build on an exFAT volume fails with `AttributeError: 'ExFAT' object has no attribute 'get'` | A known issue: exFAT volumes are detected but cannot be indexed yet. See [cli.md](cli.md#known-issues). |
 | `missing or wrong X-Azvhd-Token` when using the API directly | Send the token in the `X-Azvhd-Token` header. See [../reference/gui-api.md](../reference/gui-api.md). |
 | `bad Host header` | Use `127.0.0.1:PORT` or `localhost:PORT`, not another host name. |

@@ -77,15 +77,19 @@ azvhd's own `mftfast.py`.
   entries go under `/$Orphan` instead of looping.
 - The directory walkers catch errors per directory and per entry, count unreadable directories, and
   continue.
-- Prefetch planners only decide what to download. If a planner fails on bad metadata (as the XFS
-  planner does on an unexpected B+tree block), the build falls back to the plain walk.
+- The directory walk never enters the same directory inode twice. A crafted ext or XFS image in
+  which a directory contains itself or an ancestor is indexed without looping; the repeated
+  directory is skipped, counted (`directory_loops` in the index metadata) and reported with a
+  warning.
+- Prefetch planners only decide what to download. If the ext or XFS planner fails on bad metadata
+  (for example an unexpected B+tree block), the build logs it and falls back to the plain walk.
 - All parsing happens in pure Python. A crafted image can cause an exception, high CPU use, or high
   memory use, but azvhd runs no code from the image.
 
 Remaining risk: denial of service. A crafted image may make a parser slow or memory-hungry, and
-azvhd has no global time or memory limit. The directory walk does not track visited directories,
-so a crafted ext, XFS or FAT image with a directory loop could make an index build run until it is
-interrupted.
+azvhd has no global time or memory limit. FAT and exFAT entries have no inode number, so the loop
+protection above does not apply to them: a crafted FAT image with a directory loop could make an
+index build run until it is interrupted.
 
 ### Path traversal and overwrites
 
@@ -105,7 +109,7 @@ The manifest maps each original path to the actual output file.
 
 A file name can contain escape sequences that change terminal colors, rewrite the screen, set the
 window title, or on some terminals do worse. The CLI never prints a name from the evidence raw:
-non-printable characters are shown as `\x` escapes (`cli._printable`). This applies to `ls`, `tree`,
+non-printable characters are shown as `\xNN`, `\uNNNN` or `\UNNNNNNNN` escapes (`cli._printable`). This applies to `ls`, `tree`,
 `find`, `stat`, `info`, `timeline`, `collect --dry-run` and the `cp` progress lines. File contents
 written by `cat` are not escaped: `cat` writes bytes unchanged, so redirect it to a file rather than
 to your terminal when the content is untrusted.
@@ -143,8 +147,15 @@ A SAS URL's query string is the credential. azvhd:
   the manifest's `source` column, `source.json`, and the GUI,
 - never writes the URL to the audit log,
 - derives the cache directory name from the URL **without** its query string,
+- in the CLI, reports network and HTTP errors as `blob.RemoteError`, whose message names the URL
+  without its query string. The top-level error handler prints every unexpected error as one line,
+  `azvhd: error: ...`, after removing URL query strings with `blob.scrub` (which also catches the
+  bare `/path?...&sig=...` form that `requests` uses), and never prints a raw traceback. With
+  `AZVHD_DEBUG=1` the traceback is printed, scrubbed the same way,
 - in the GUI, removes URL query strings and SAS-like parameters from every error message
   (`gui.state.scrub`) and replaces the SAS query string of any open disk in every JSON response,
+- never writes the URL into a key file: its `disk` field is the saved name, or the URL without its
+  query string,
 - never echoes the contents of a URL file given with `@`.
 
 Avoid exposing the URL yourself: don't pass it on the command line (shell history, process list),
@@ -154,18 +165,25 @@ durations, and revoke access with `azvhd azure close` when done.
 ### Encryption keys
 
 `azvhd unlock` verifies a key before saving it, then saves it in `keys/<hash>.json` with mode 0600
-in a 0700 directory. Key files (BEK, LUKS key file) are stored base64-encoded; passwords and
-passphrases as given. Keys are never sent anywhere. Decryption is local, and only ciphertext is
-downloaded or cached. `--keyvault` reads the secret with your own `az` login.
+in a 0700 directory. Byte values (BEK files, LUKS key files, and a binary passphrase such as one
+from Key Vault) are stored as `{"base64": ...}`; recovery passwords and typed passphrases as
+strings. For Linux Azure Disk Encryption, the key file also holds a `detached_header` reference
+(`"LABEL:PATH"`): the header itself is read from the disk on each unlock and never stored. Keys
+are never sent anywhere. Decryption is local, and only ciphertext is downloaded or cached.
+`--keyvault` reads the secret with your own `az` login.
 
 `--recovery-password` and `--passphrase` take the secret as a command-line argument, which other
 local users can see in the process list while the command runs, and which ends up in shell history.
 
 The GUI's **Unlock…** dialog avoids that: the key goes from a password field (or a file read in the
 browser) to the local server in a token-authenticated POST body, is verified the same way, and is
-saved to the same file. The server never echoes key material in responses, errors or logs, and
-allows at most 5 failed unlock attempts per volume per minute (HTTP 429 after that), to slow down
-guessing by anything that has obtained the session token.
+saved to the same file only if it works. The server never echoes key material in responses, errors
+or logs: unlock error messages are fixed text, and an unexpected exception is logged by type only.
+It allows at most 5 failed unlock attempts per volume per minute (HTTP 429 after that), to slow
+down guessing by anything that has obtained the session token. The count is kept in memory per
+open disk, so it starts again when the server restarts or the disk is reopened (for example by
+**Refresh** after its source URL changed). Key files are limited to 64 KiB and typed keys to 1024
+characters.
 
 ### Files with secrets
 
@@ -178,8 +196,9 @@ guessing by anything that has obtained the session token.
 | `keys/*.json` | 0600 | Decryption keys |
 | `gui/launch-*.html` | 0600 | The GUI session token, for up to 15 seconds |
 
-If you set `AZVHD_CONFIG` to a directory that already exists, its permissions are not changed
-(except `gui/`). Make sure it is private.
+azvhd sets its umask to 077, so these modes also apply to anything else it creates. If you set
+`AZVHD_CONFIG` to a directory that already exists, its permissions are not changed (except `gui/`).
+Make sure it is private.
 
 ## The local GUI server
 
@@ -192,7 +211,8 @@ try to reach.
 | DNS rebinding (a web page's own host name resolving to 127.0.0.1) | `Host` must be exactly `127.0.0.1:PORT` or `localhost:PORT`; otherwise 421 |
 | Cross-origin requests from web pages | No CORS headers; `OPTIONS` refused; JSON bodies must be `application/json` (forces a preflight); every API call needs the `X-Azvhd-Token` header, which a cross-origin page cannot set without CORS |
 | Other local users reading the token | The token is not on any command line. The browser is opened on a 0600 launch file in a 0700 directory, deleted after 15 seconds and at exit. The token travels in the URL fragment, which is never sent to servers or in `Referer`. |
-| Token leaking through URLs | The token is never accepted in a query string. Downloads use single-use tickets that expire after 60 seconds and are bound to one disk, volume, entry and stream. |
+| Token leaking through URLs | The token is never accepted in a query string. Downloads use single-use tickets that expire after 60 seconds and are bound to one disk, volume, entry and stream. A `HEAD` request checks a ticket without using it up. |
+| Guessing unlock keys | At most 5 failed unlock attempts per volume per minute; then HTTP 429. Keys are never echoed. |
 | Clickjacking, sniffing, referrer leaks | `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer`, strict Content-Security-Policy on pages |
 | SAS tokens in responses | Error scrubbing and a final check of every JSON body |
 | Evidence names in logs | The server does not log request paths |
@@ -214,7 +234,7 @@ azvhd is read-only toward evidence.
 |---|---|---|
 | Reading a disk (all CLI file commands and the GUI) | **Nothing.** Only HTTP `HEAD` and `GET` to the SAS URL, including `GET ?comp=pagelist`. | Always |
 | `azvhd azure disks` | Nothing (list and show) | |
-| `azvhd unlock --keyvault` | Nothing (reads snapshot settings and one Key Vault secret) | |
+| `azvhd unlock --keyvault`, and Key Vault in the GUI's **Unlock…** | Nothing (reads snapshot settings and one Key Vault secret) | |
 | `azvhd azure open SNAPSHOT` | A read-only access grant on the snapshot (`az snapshot grant-access --access-level Read`) | Explicit command |
 | `azvhd azure open DISK --snapshot` | A new incremental snapshot of the disk in its resource group, tagged `created-by=azvhd`, then a read-only access grant on it. **Without `--snapshot`, nothing is created.** azvhd never grants access to a disk itself. | Explicit command and flag |
 | `azvhd azure renew NAME` | A new read-only access grant | Explicit command |
@@ -233,9 +253,10 @@ Together with `source.json` (URL without query string, size, ETag, Last-Modified
 `azvhd-manifest.csv`, it documents what was read and when. See
 [docs/forensics/evidence-handling.md](docs/forensics/evidence-handling.md).
 
-The audit log is a record kept on the examiner's machine. It is not signed or tamper-evident. If a
-request fails before the cache directory exists (for example the very first `HEAD` with an expired
-SAS URL), that attempt is not recorded.
+The audit log is a record kept on the examiner's machine. It is not signed or tamper-evident. If the
+very first `HEAD` fails (for example with an expired SAS URL), there is no cache directory yet; the
+attempts are appended to `unopened-requests.jsonl` in the cache root instead, with the URL without
+its query string.
 
 ## Local data at rest
 
@@ -243,9 +264,10 @@ The cache (`~/.cache/azvhd`) holds downloaded disk pages (`chunks.bin`, which ca
 contents), indexes with every file name and timestamp, and the audit log. Extracted files go where
 you put them. Treat all of these as evidence:
 
-- `chunks.bin` is created with mode 0600. The other cache files and directories are created with your
-  umask (often world-readable). Create the cache directory with mode 0700 before first use, or point
-  `AZVHD_CACHE` at a private, encrypted location.
+- azvhd sets its umask to 077, so the cache, indexes, audit logs, saved keys and extracted files
+  (including GUI exports) are created readable only by you: files 0600, directories 0700.
+  Directories that already existed keep their mode. Point `AZVHD_CACHE` at a private, encrypted
+  location if you can.
 - For BitLocker and LUKS volumes, the cache holds ciphertext, but the index holds plaintext file
   names and metadata, and extracted files are plaintext.
 - `azvhd azure close` keeps the cache. Delete it when the case allows.
@@ -254,12 +276,11 @@ you put them. Treat all of these as evidence:
 
 These are known weaknesses in the current version:
 
-- **SAS token in tracebacks.** Some network errors (for example an HTTP 403 after the SAS expired)
-  end the CLI with a Python traceback whose last line contains the full URL including the SAS token,
-  printed to stderr. Check tracebacks before sharing them. The GUI scrubs these messages.
-- **No resource limits** on parsing hostile images (see [Parser faults](#parser-faults)).
-- **Cache permissions** follow the umask except for `chunks.bin`.
+- **No resource limits** on parsing hostile images, and no directory-loop protection on FAT and
+  exFAT (see [Parser faults](#parser-faults)).
 - **Secrets as arguments**: `unlock --recovery-password` and `--passphrase`, and SAS URLs given
   directly as `DISK` arguments, are visible in the process list.
-- **Keys keyed by the DISK argument**: if you run `unlock` with a raw URL instead of a saved name,
-  the key file records that URL, including its SAS token (the file is 0600).
+- **Unlock rate limit in memory**: the GUI's failed-attempt count starts again when the server
+  restarts or the disk is reopened.
+- **Directories that already exist** (`AZVHD_CONFIG`, `AZVHD_CACHE`, an export folder) keep their
+  permissions; only what azvhd creates is made private.

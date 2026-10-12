@@ -100,13 +100,23 @@ one.
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
 is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,
-`auto` picks the largest one and the command stops with a message that tells you to unlock it.
-azvhd stores the detected filesystem of each volume in `volumes.json` in the disk's cache
-directory, so `auto` does not probe every partition on every command.
+`auto` picks the largest one and the command stops with a message that tells you to unlock it. A
+detached-header LUKS volume (see below) is not a candidate until [`unlock`](#unlock) has saved a
+key for it.
 
 Recognized filesystems are NTFS, ext2/3/4, XFS, FAT and exFAT, tried in that order. Encrypted
 volumes are BitLocker (including Azure Disk Encryption on Windows) and LUKS (including Azure Disk
-Encryption on Linux).
+Encryption on Linux). azvhd records the detected kind of each volume it probes in `volumes.json` in
+the disk's cache directory (remote disks only), so `auto` does not probe every partition on every
+command.
+
+Azure Disk Encryption on a Linux **OS disk** uses LUKS with a *detached header*: the encrypted root
+partition has no LUKS header of its own. ADE adds a small (256 MiB) ext2 boot partition that holds
+a 32 MiB LUKS2 header in the file `/luks/osluksheader`. azvhd finds that header automatically: a
+volume larger than 2 GiB with no recognized filesystem and no BitLocker or LUKS signature is
+treated as LUKS if a volume of at most 2 GiB on the same disk (ext or FAT) contains
+`/luks/osluksheader`. `info` shows such a volume as `luks, header LABEL:/luks/osluksheader`. ADE
+**data disks** use ordinary LUKS volumes with the header in place.
 
 LVM support covers volume groups on a single physical volume. A linear logical volume in one
 segment gets an absolute disk offset, so the metadata prefetch described in
@@ -126,14 +136,15 @@ filesystem.
 | `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
 | `@N` | `@115912` | The entry whose MFT segment number (NTFS) or inode number (ext, XFS) is `N`. FAT and exFAT entries have no number, so `@N` does not work there. |
 | `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS only: the alternate data stream `STREAM` of `PATH`. `PATH` may also be `@N`. |
-| `\xNN` in a stream name | `/Docs/report.doc:\x05SummaryInformation` | A character given as two hex digits. Some NTFS stream names start with a control character. `ls -l` and `stat` print them in this form so you can type them back. |
+| `\xNN`, `\uNNNN`, `\UNNNNNNNN` | `/Docs/report.doc:\x05SummaryInformation` | A character given as 2, 4 or 8 hex digits, in a path or a stream name. azvhd prints names that contain non-printable characters in this form (see [Output conventions](#output-conventions)), so you can type them back. Some NTFS stream names start with a control character. |
 | `/$Orphan/...` | `/$Orphan/notes.txt` | NTFS entries whose parent directory no longer exists, or whose parent MFT record was reused. |
 
 Things to know about paths:
 
-- **Path lookups are exact and case-sensitive, even on NTFS and FAT.** Use the case that `ls`
-  shows. FAT short (8.3) names appear in upper case, for example `HELLO.TXT`. `find` matches
-  ASCII letters without regard to case, so use it when you are unsure of the case.
+- **Case.** On NTFS, FAT and exFAT, path lookups ignore case, as Windows does: azvhd tries an exact
+  match first, then a case-insensitive one (SQLite `NOCASE`, which folds ASCII letters only). On
+  ext and XFS, lookups are case-sensitive. FAT short (8.3) names appear in upper case, for example
+  `HELLO.TXT`. `find` matches ASCII letters without regard to case on every filesystem.
 - **Several entries can share a path.** Examples are a deleted file and the live file that replaced
   it, or two orphans with the same name. Commands then use the live entry and print a note on
   stderr that lists the others:
@@ -141,8 +152,9 @@ Things to know about paths:
   `@N`.
 - **The `PATH:STREAM` form is used only when `PATH:STREAM` is not itself an entry** and the colon
   is in the last path component. If the stream does not exist, the error lists the streams that do.
-- **`\xNN` escapes are decoded only in stream names.** To reach a file or directory whose name
-  contains a control character, find its number with `find` or `ls -l` and use `@N`.
+- **Escapes.** A path is first looked up exactly as typed. If nothing matches, `\xNN`, `\uNNNN`
+  and `\UNNNNNNNN` escapes in it are decoded and it is looked up again. Escapes in a stream name
+  are always decoded. `@N` also works for any entry with a number.
 - **Hard links** (NTFS names in several directories, ext hard links) appear once per name. On NTFS
   they all have the same `@N`.
 - **NTFS DOS (8.3) names** are not indexed separately. Only the Win32 or POSIX names appear.
@@ -159,13 +171,20 @@ How the index is built depends on the filesystem:
 | Filesystem | Metadata prefetch | Parser | Deleted entries |
 |---|---|---|---|
 | NTFS | The whole `$MFT`, in one batch of parallel requests (when the volume is contiguous on disk) | azvhd's own MFT record parser (`azvhd/mftfast.py`) | Yes: MFT records not in use, flagged deleted |
-| ext2/3/4 | Used inode tables, then directory blocks (when contiguous) | Directory walk with `dissect.extfs` | No |
-| XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs it and continues without it. | Directory walk with `dissect.xfs` | No |
+| ext2/3/4 | Used inode tables, then directory blocks (when contiguous). ext2 and ext3 group descriptors have no unused-inode count, so their whole inode tables are fetched. If the planner fails, the build logs `ext prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.extfs` | No |
+| XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs `xfs prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.xfs` | No |
 | FAT, exFAT | None | Directory walk with dissect | No |
 
 "Contiguous" means the volume has an absolute offset on the disk: a partition, a linear LVM
-volume in one segment, or a BitLocker volume. LUKS volumes and other LVM layouts are indexed
-without the prefetch.
+volume in one segment, a BitLocker volume, or a LUKS volume on one of these (its offset is shifted
+by the LUKS data segment offset, because LUKS maps sectors linearly after its header). Other LVM
+layouts are indexed without the prefetch.
+
+The directory walk never enters the same directory inode twice. A crafted image in which a
+directory contains itself or an ancestor is indexed without looping: the walk skips the repeated
+directory, counts it in the index metadata (`directory_loops`), and prints
+`warning: N directory loops skipped (a directory reachable from itself)`. Entries without an inode
+number (FAT and exFAT) are not tracked this way.
 
 NTFS details:
 
@@ -190,12 +209,14 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
   `12 requests, 3.4 MiB downloaded, 210 cache hits, 0 unwritten pages skipped`.
 - **Names from the disk are never printed raw.** Any character that Python does not consider
   printable (control characters, and Unicode format and separator characters other than space) is
-  shown as a `\x` escape. A crafted file name cannot send escape sequences to your terminal.
+  shown as an escape: `\xNN` up to U+00FF, `\uNNNN` up to U+FFFF, else `\UNNNNNNNN`. A crafted file
+  name cannot send escape sequences to your terminal, and you can type the escaped form back (see
+  [Path syntax](#path-syntax)).
 - **Sizes** in listings are human-readable (`B`, `K`, `M`, `G`, `T`, in powers of 1024). `stat`
   and the manifest give exact byte counts.
 - **SAS tokens are not printed.** URLs are shown without their query string, for example
-  `https://md-xxxx.blob.storage.azure.net/xxxx/abcd`. See [Known issues](#known-issues) for an
-  exception.
+  `https://md-xxxx.blob.storage.azure.net/xxxx/abcd`. Error messages have URL query strings
+  removed too (see [Exit status](#exit-status)).
 
 ### Timestamps
 
@@ -204,7 +225,7 @@ The index stores timestamps as nanoseconds since the Unix epoch, in UTC. The CLI
 
 | Field | `stat` label | NTFS | ext2/3/4, XFS | FAT, exFAT |
 |---|---|---|---|---|
-| `btime` | created | `$STANDARD_INFORMATION` creation | inode creation time (`crtime`) if the parser provides it; otherwise the inode change time | creation time |
+| `btime` | created | `$STANDARD_INFORMATION` creation | inode creation time (`crtime`) only; not set if the filesystem has none (for example ext inodes of 128 bytes). There is no fallback to the change time. | FAT creation time (which `dissect.fat` calls `ctime`) |
 | `mtime` | modified | `$STANDARD_INFORMATION` modification | modification time | modification time |
 | `ctime` | changed (metadata) | `$STANDARD_INFORMATION` MFT entry change | inode change time | not set |
 | `atime` | accessed | `$STANDARD_INFORMATION` access | access time | access time (FAT records a date only) |
@@ -285,11 +306,14 @@ volumes:
 | `volumes` | One line per volume: `[LABEL] SIZE KIND DESCRIPTION @OFFSET` |
 
 `KIND` is the filesystem (`ntfs`, `ext`, `xfs`, `fat`, `exfat`), `-` if none was recognized, or for
-an encrypted volume `bitlocker` or `luks` followed by `(locked)` or `(key saved)`. `DESCRIPTION` is
-the partition type (and name, on GPT) or `LVM logical volume`. `@OFFSET` is the absolute byte
-offset on the disk; LVM volumes have none. Values above are illustrative.
+an encrypted volume `bitlocker` or `luks` followed by `(locked)` or `(key saved)`. A Linux Azure
+Disk Encryption OS volume, whose LUKS header is in a file on another volume, shows as
+`luks, header 1:/luks/osluksheader (locked)` (or `(key saved)`). `DESCRIPTION` is the partition
+type (and name, on GPT), `LVM logical volume`, or `whole disk`. `@OFFSET` is the absolute byte
+offset on the disk; LVM volumes other than linear single-segment ones have none. Values above are illustrative.
 
-`info` probes every volume. The network statistics line goes to stderr.
+`(key saved)` means a key is saved for the volume label; `info` does not check that it still
+works. `info` probes every volume. The network statistics line goes to stderr.
 
 ### pageranges
 
@@ -326,7 +350,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 |---|---|---|
 | `fs_type`, `volume`, `seconds`, `complete`, `schema`, `built_at` | all | Filesystem, volume label, build time, completion flag (`"1"`), schema version, Unix time of the build |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
-| `names`, `unreadable_dirs` | ext, XFS, FAT, exFAT | Entries indexed, directories that could not be read |
+| `names`, `unreadable_dirs`, `directory_loops` | ext, XFS, FAT, exFAT | Entries indexed, directories that could not be read, directories skipped because the walk had already entered the same inode |
 
 You only need `index` to force a rebuild. Other commands build the index on demand.
 
@@ -470,9 +494,10 @@ Behavior:
 - **Layout.** Each file is written at its volume path under `OUTPUT`. For example,
   `/Windows/System32/config/SYSTEM` goes to `OUTPUT/Windows/System32/config/SYSTEM`. An alternate
   data stream goes next to its file as `NAME[STREAM]`.
-- **Deleted files.** Without `--deleted`, deleted entries are left out, even ones you name
-  explicitly with `@N`. With `--deleted`, azvhd reads whatever the deleted entry's metadata still
-  points to. Those clusters may have been reused, so check the content.
+- **Deleted files.** `--deleted` controls deleted entries found by a recursive copy (`-r`).
+  An entry you name explicitly, by path or `@N`, is meant to be copied even without `--deleted`,
+  but currently it is not: see [Known issues](#known-issues). azvhd reads whatever the deleted
+  entry's metadata still points to. Those clusters may have been reused, so check the content.
 - **Safe paths.** Every path component is sanitized. Control characters, `/` and `\` become `_`,
   and `.` and `..` become `_` and `__`. azvhd refuses to write anywhere outside `OUTPUT`, including
   through a symbolic link planted in it.
@@ -484,8 +509,11 @@ Behavior:
 - **Prefetch.** When copying more than one file, azvhd first fetches the contents of all files up
   to 256 MiB each in parallel batches (contiguous volumes only), then copies them one by one.
 - **Errors.** A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped;
-  the rest continue. The summary line `copied X of Y file(s), ...` shows how many succeeded. The
-  command still exits 0, so check the summary or compare the manifest with what you asked for.
+  the rest continue. The summary line `copied X of Y file(s), ...` shows how many succeeded. If any
+  file failed, azvhd also prints `warning: N file(s) failed; see the messages above` and exits
+  with status 1.
+- **Permissions.** Output directories and files are created private to you (mode 0700 and 0600),
+  because azvhd runs with umask 077. See [Files, keys and caches](#files-keys-and-caches).
 
 Progress on stderr shows `[n/total] PATH (SIZE) sha256=...` per file.
 
@@ -567,7 +595,9 @@ Pattern rules:
 - Each file (or stream) is collected once, even if several patterns match it.
 
 stderr shows `targets NAMES: N files, SIZE` before copying. The manifest's `command` column is
-`collect` followed by the target names.
+`collect` followed by the target names. As with `cp`, failed files are reported and skipped, and
+the command exits 1 if any failed. An unknown `-t` target stops with
+`unknown target 'NAME'; available: ...`.
 
 ### timeline
 
@@ -610,7 +640,7 @@ the volume.
 
 ```
 azvhd unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase PASSPHRASE
-                       | --keyfile FILE | --keyvault [--snapshot SNAPSHOT]) DISK
+                       | --keyfile FILE | --keyvault [--snapshot SNAPSHOT]) [--header LABEL:PATH] DISK
 ```
 
 | Option | Applies to | Meaning |
@@ -622,34 +652,49 @@ azvhd unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase 
 | `--keyfile FILE` | LUKS | A LUKS key file |
 | `--keyvault` | both | Fetch the Azure Disk Encryption secret for the snapshot from Key Vault, using `az` |
 | `--snapshot SNAPSHOT` | `--keyvault` | Snapshot name or resource ID. Default: the snapshot recorded by `azure open` for this `DISK` name. |
+| `--header LABEL:PATH` | LUKS | A detached LUKS header: the file `PATH` on volume `LABEL` of the same disk. Found automatically for Azure Disk Encryption, so you normally leave it out. With `--header`, the volume is treated as LUKS. |
 
 If several key options are given, the first in the order above is used.
 
 What happens:
 
-1. azvhd checks that the volume starts with a BitLocker or LUKS header. Otherwise it fails with
-   `volume LABEL is not BitLocker or LUKS encrypted`.
-2. It unlocks the volume with the key. A wrong key fails with an error and nothing is saved.
-3. It detects the filesystem inside and saves the key to
-   `$AZVHD_CONFIG/keys/<hash>.json` with mode 0600. stderr shows
-   `unlocked bitlocker volume LABEL: ntfs inside` and the key file path.
+1. azvhd checks that the volume starts with a BitLocker or LUKS header. If it has neither, no
+   recognized filesystem, and no `--header`, azvhd looks for an Azure Disk Encryption detached
+   header (see [Volume labels](#volume-labels)) and prints
+   `volume LABEL has no LUKS header of its own; using the detached header 1:/luks/osluksheader`.
+   If none is found, it fails with `volume LABEL is not BitLocker or LUKS encrypted`.
+2. It unlocks the volume with the key. With a detached header, the header is read from the other
+   volume and the volume's data is decrypted with it. A wrong key fails with an error and nothing
+   is saved.
+3. It detects the filesystem inside and saves the key to `$AZVHD_CONFIG/keys/<hash>.json` with mode
+   0600 (see [Files, keys and caches](#files-keys-and-caches)). For a remote disk it also records
+   the filesystem inside in the disk's `volumes.json`, for example `"luks:ext"` or
+   `"bitlocker:ntfs"`. stderr shows `unlocked luks volume LABEL: ext inside` (or
+   `no recognized filesystem inside`) and the key file path.
 
 Only ciphertext is downloaded. Decryption happens on your machine. A BitLocker volume keeps its
-offset on the disk, so the NTFS `$MFT` prefetch still works. LUKS volumes are indexed without the
-prefetch.
+offset on the disk, and a LUKS volume's offset is shifted by the LUKS data segment offset, so the
+metadata prefetch described in [The index](#the-index) works on both.
+
+A detached header is saved as a reference (`detached_header: "LABEL:PATH"`), not as a copy: the
+header is read from the disk each time the volume is unlocked.
 
 `--keyvault` runs `az snapshot show` to read the snapshot's `encryptionSettingsCollection`, then
-`az keyvault secret show` to read the secret. You need read access to that secret. The secret is a
-BitLocker external key for Windows and a LUKS passphrase for Linux. Disks that use a
-key-encryption key (KEK) are not supported yet; the command says so and stops. See
+`az keyvault secret show` to read the secret. You need read access to that secret. The secret's
+value is base64. For Windows it decodes to a BitLocker external key (`.BEK`); for Linux it decodes
+to the LUKS passphrase, and the secret has the tags `DiskEncryptionKeyFileName=LinuxPassPhraseFileName`,
+`MachineName` and `DiskEncryptionKeyEncryptionAlgorithm`. Disks that use a key-encryption key (KEK)
+are not supported yet; the command says so and stops. See
 [azure/disk-encryption.md](../azure/disk-encryption.md).
 
-Keys are stored per `DISK` argument, so use a saved name. If you pass a raw URL instead, the key
-file is keyed by the whole URL, and the URL (with its SAS token) is stored in that 0600 file.
+Keys are stored per `DISK` argument: the key file name is a hash of it. Use a saved name. If you
+pass a raw URL instead, a renewed SAS gives a different key file. The file's `disk` field holds the
+saved name, or the URL without its query string; it never holds a SAS token.
 
 > [!CAUTION]
 > `--recovery-password` and `--passphrase` put the secret in your shell history and the process
-> list. Prefer `--bek`, `--keyfile` or `--keyvault` where you can, or clear your history afterwards.
+> list. Prefer `--bek`, `--keyfile` or `--keyvault` where you can, use the GUI's **Unlock…**
+> dialog, or clear your history afterwards.
 
 azvhd includes fixes for two bugs in `dissect.fve`'s handling of BitLocker Encrypt-On-Write
 volumes, which Azure Disk Encryption uses. See `azvhd/fvefix.py` and
@@ -764,10 +809,26 @@ Stop it with Ctrl+C. See [gui.md](gui.md).
 
 | Status | When |
 |---|---|
-| `0` | Success. Also for `cp` and `collect` when some files failed (see the summary line), and when the output pipe is closed early (for example `azvhd cat ... | head`). |
-| `1` | An error reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk`, an expired or invalid key, or an `azure: ...` error from the Azure CLI. Also an unexpected error, printed as a Python traceback. |
-| `2` | Invalid command-line arguments (argparse usage error). |
+| `0` | Success. Also when the output pipe is closed early (for example `azvhd cat ... | head`). |
+| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...` error from the Azure CLI. Also `cp` and `collect` when at least one file could not be copied. |
+| `2` | Invalid command-line arguments (argparse usage error). Also any other error, including network and HTTP errors from the storage service. See below. |
 | `130` | Interrupted with Ctrl+C. |
+
+An unexpected error is printed as one line, followed by a hint:
+
+```
+azvhd: error: RemoteError: HTTP 403 Forbidden from https://md-xxxx.blob.storage.azure.net/xxxx/abcd (the SAS may have expired or been revoked)
+(set AZVHD_DEBUG=1 for details)
+```
+
+The message has every URL query string (SAS token) removed, including the bare `/path?...&sig=...`
+form that `requests` puts in its messages, and non-printable characters escaped. azvhd never prints
+a raw Python traceback by default. With `AZVHD_DEBUG` set to any non-empty value, it also prints the
+traceback, with query strings removed in the same way.
+
+Requests to the storage service are tried up to 5 times, with backoff, on network errors and on
+HTTP 429, 500 and 503. Any other HTTP error status (for example 403 or 404) fails at once. A 403
+error adds `(the SAS may have expired or been revoked)` and a 404 adds `(blob not found)`.
 
 ## Environment variables
 
@@ -776,11 +837,17 @@ Stop it with Ctrl+C. See [gui.md](gui.md).
 | `AZVHD_CONFIG` | `~/.config/azvhd` | Configuration directory: saved names, SAS files, keys, Azure state, GUI launch files |
 | `AZVHD_CACHE` | `~/.cache/azvhd` | Cache directory: downloaded pages, audit logs, indexes |
 | `AZVHD_URL` | | The URL used when `DISK` is `-` |
+| `AZVHD_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
 
 `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` are not consulted. `AZVHD_GUI_URL` is used only by the
 frontend development server; see `frontend/README.md`.
 
 ## Files, keys and caches
+
+Every `azvhd` command (including `gui`) sets the process umask to 077 before it does anything else.
+So every file and directory azvhd creates (configuration, caches, indexes, audit logs, saved keys,
+and the files and directories that `cp`, `collect` and GUI exports write) is readable only by you:
+mode 0600 for files and 0700 for directories. Directories that already existed keep their mode.
 
 ### Configuration (`$AZVHD_CONFIG`)
 
@@ -790,13 +857,27 @@ frontend development server; see `frontend/README.md`.
 | `sources.json` | 0600 | `add`, `azure open`, `azure close`, GUI | `{NAME: VALUE}` where `VALUE` is a URL, `@/path/to/url-file`, or a local image path |
 | `sas/NAME` | 0600 (directory 0700) | `azure open`, `azure renew` | One SAS URL |
 | `azure.json` | 0600 | `azure open`, `azure renew`, `azure close` | `{NAME: {"snapshot": ID, "created_by_azvhd": bool, "expires": UNIX_TIME}}` |
-| `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock` | `{"disk": NAME, "volumes": {LABEL: KEY}}`. `KEY` has one of `bek` or `keyfile` (base64), `recovery_password` or `passphrase`. The file name is the first 16 hex digits of the SHA-256 of `NAME`. |
+| `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock`, the GUI's **Unlock…** | `{"disk": DESCRIPTION, "volumes": {LABEL: KEY}}`. See below. The file name is the first 16 hex digits of the SHA-256 of the `DISK` argument. |
 | `gui/launch-<16 hex>.html` | 0600 (directory 0700) | `gui` | A page that redirects the browser to the session URL. Deleted after 15 seconds and when the server stops. |
 
-The directory modes apply when azvhd creates the directory. `gui` also tightens an existing `gui/`
-directory to 0700. Back up and protect this directory like any other credential store. Anyone who
-can read it can read the disks while the SAS URLs are valid, and can decrypt the volumes whose keys
-are saved.
+In a key file, `DESCRIPTION` is the saved name (or, for a raw `DISK` argument, the URL without its
+query string, `URL in FILE`, or the image path). It never holds a SAS token. `KEY` is an object
+with one of these fields, plus `detached_header` for a LUKS volume with a detached header:
+
+| Field | Value |
+|---|---|
+| `bek` | BitLocker external key file, as `{"base64": "..."}` |
+| `recovery_password` | BitLocker recovery password, a string |
+| `passphrase` | LUKS passphrase: a string, or `{"base64": "..."}` if it is binary (a passphrase from Key Vault is stored this way) |
+| `keyfile` | LUKS key file, as `{"base64": "..."}` |
+| `detached_header` | `"LABEL:PATH"` of the detached LUKS header on the same disk. A reference: the header itself is not stored. |
+
+Byte values are stored as `{"base64": ...}` so they are read back as bytes. Key files from earlier
+versions, which stored `bek` and `keyfile` as plain base64 strings, are still read.
+
+`gui` also tightens an existing `gui/` directory to 0700. Back up and protect this directory like
+any other credential store. Anyone who can read it can read the disks while the SAS URLs are valid,
+and can decrypt the volumes whose keys are saved.
 
 ### Cache (`$AZVHD_CACHE`)
 
@@ -809,17 +890,17 @@ indexes.
 | File | Content |
 |---|---|
 | `source.json` | URL without query string, size, ETag, Last-Modified, blob type |
-| `chunks.bin` | Sparse file laid out like the disk, holding the downloaded 64 KiB pages (mode 0600) |
+| `chunks.bin` | Sparse file laid out like the disk, holding the downloaded 64 KiB pages |
 | `pages-65536.bitmap` | One bit per page: set when the page is in `chunks.bin` |
 | `pageranges.json` | Written page ranges from Get Page Ranges, as `[start, end)` pairs (page blobs only) |
-| `volumes.json` | Detected filesystem per volume label, for example `{"0": "ntfs", "1": "bitlocker:ntfs", "2": null}` |
+| `volumes.json` | Detected kind per volume label, for example `{"0": "ntfs", "1": "bitlocker:ntfs", "2": "luks:locked", "3": null}` |
 | `audit.jsonl` | One JSON line per HTTP request |
 | `index-LABEL.sqlite` | The volume's index |
 
-`chunks.bin` is created with mode 0600. The other files, and the cache directories, are created
-with your default permissions (umask). They hold file names, metadata and parts of the evidence, so
-keep the cache on storage you control. To restrict it, create `$AZVHD_CACHE` with mode 0700 before
-first use.
+The cache root also holds `unopened-requests.jsonl` (see [The audit log](#the-audit-log)).
+
+The cache holds file names, metadata and parts of the evidence. It is private to you (see above),
+but keep it on storage you control.
 
 A cache from azvhd v0.1 (1 MiB chunks, `chunks.bitmap`) is adopted automatically.
 
@@ -841,21 +922,22 @@ A cache from azvhd v0.1 (1 MiB chunks, `chunks.bitmap`) is adopted automatically
 | `range` | Inclusive byte range requested, for data reads |
 | `x-ms-range` | The window of a Get Page Ranges request |
 
-The log never contains the URL or SAS token. Requests made before the cache directory exists (the
-first `HEAD`) are written once it is created. If that first `HEAD` fails, nothing is logged.
+The log never contains the URL or SAS token. The cache directory is named after the blob's
+identity, which the first `HEAD` request provides, so requests made before it exists are written
+once it is created. If that first `HEAD` fails (for example HTTP 403 with an expired SAS), there is
+no cache directory: the attempts are appended to `$AZVHD_CACHE/unopened-requests.jsonl` instead,
+with an extra `url` key holding the URL without its query string.
 
 ## Known issues
 
 These are current behaviors to be aware of:
 
-- An HTTP error from the storage service (for example HTTP 403 after the SAS expires) can end the
-  command with a Python traceback whose last line includes the full URL, **including the SAS
-  token**. Don't paste such tracebacks into tickets without removing the query string.
-- A volume label that does not exist (`-v 9`) and an unknown `collect -t` target end with a Python
-  `KeyError` traceback instead of a one-line message. The message at the end still names the valid
-  choices.
-- On ext and XFS, `btime` falls back to the inode change time when the filesystem does not provide a
-  creation time.
+- **`cp` skips deleted entries named explicitly.** An entry you name by path or `@N` is meant to
+  be copied even without `--deleted`, but currently it is left out, the summary says
+  `copied 0 of 0 file(s)`, and the command exits 0. Pass `--deleted` to copy a deleted entry.
+- **exFAT volumes are detected but cannot be indexed.** The directory walk calls `get()` on the
+  filesystem object, which `dissect.fat`'s exFAT parser does not provide, so `index` (and every
+  command that needs the index) ends with `azvhd: error: AttributeError: ...`.
 
 ## Walkthrough: an end-to-end investigation
 
@@ -894,6 +976,9 @@ Note the volume labels, the cache directory, and the written size.
 ```sh
 azvhd unlock web01 -v 1 --keyvault
 ```
+
+On a Linux VM with Azure Disk Encryption, unlock the large root volume the same way; azvhd finds
+its detached LUKS header on the boot partition by itself.
 
 **5. Build the index.**
 

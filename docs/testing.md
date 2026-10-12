@@ -26,18 +26,20 @@ Useful variants:
 .venv/bin/pytest -x                      # stop at the first failure
 ```
 
-pytest is configured in `pyproject.toml` (`testpaths = ["tests"]`).
+pytest is configured in `pyproject.toml` (`testpaths = ["tests"]`). On macOS the suite collects 73
+tests and reports `72 passed, 1 skipped`.
 
 ### Platform notes
 
-Two fixtures provide real filesystem images:
+Three fixtures provide real disk images:
 
-- `multi_fs_image` (ext4, XFS and NTFS) is decompressed from a committed file, so its tests run on
-  every platform with no extra tools.
-- `fat_image` is built at test time with macOS `hdiutil`. On other platforms its tests are
-  **skipped** (pytest reports them as `s`). They include the end-to-end CLI tests and the GUI
-  browse, download and export tests. Check the skip count before relying on a run made on Linux or
-  Windows.
+- `multi_fs_image` (ext4, XFS and NTFS) and `luks_image` (LUKS2) are decompressed from committed
+  files, so their tests run on every platform with no extra tools.
+- `fat_image` is built at test time with macOS `hdiutil`. On other platforms its 11 tests are
+  **skipped** (pytest reports them as `s`): the end-to-end CLI tests, the GUI browse, download,
+  export, routing, refresh, `HEAD` ticket and layout-error tests, and the FAT case-insensitivity
+  and unknown-volume regression tests. Check the skip count before relying on a run made on Linux
+  or Windows.
 
 One skip is expected everywhere: `test_planner_index_matches_plain_walk[ntfs]`, because NTFS has no
 directory-walk builder to compare against.
@@ -51,7 +53,9 @@ Defined in `tests/conftest.py`, plus a few per-file fixtures.
 | `range_server` | function | A function `serve(path) -> url`. It starts a local `ThreadingHTTPServer` on `127.0.0.1` that serves the file with HTTP `Range` support: `HEAD` returns `Content-Length` and an `ETag`; `GET` requires a `Range: bytes=START-END` header and returns `206`. The URL has a fake SAS query, `?sv=test&sig=SECRET`, so tests can assert that `SECRET` never appears in output, logs, manifests or API responses. `serve.handler.requests_seen` records the requested ranges. The server does not implement Get Page Ranges, so `allocated` is `None` unless a test sets it. |
 | `fat_image` | session | A 40 MB disk image with an MBR and one FAT32 partition, built with `hdiutil create -fs "MS-DOS FAT32" -layout MBRSPUD`, mounted, filled with `/Windows/System32/hello.txt` (`hello from fat\n`) and `/big.bin` (3 MiB + 123 random bytes), detached, and converted to a raw `.cdr` image. Skipped if `hdiutil` is missing. |
 | `multi_fs_image` (`test_filesystems.py`) | session | `tests/fixtures/multi-fs.img.gz` decompressed to a temporary file. See [The multi-filesystem fixture](#the-multi-filesystem-fixture). |
-| `env` (`test_cli.py`, `test_gui.py`) | function | Points `cli.CACHE` and `cli.CONFIG` at a temporary directory, so tests never touch your real configuration or cache. |
+| `luks_image` (`test_encryption.py`, `test_gui.py`) | session | `tests/fixtures/luks2.img.gz` decompressed to a temporary file. See [The LUKS fixture](#the-luks-fixture). |
+| `luks_disk` (`test_gui.py`) | function | Adds `luks_image`, served through `range_server`, to the GUI server as disk `enc` |
+| `env` (`test_cli.py`, `test_gui.py`, `test_regressions.py`) | function | Points `cli.CACHE` and `cli.CONFIG` at a temporary directory, so tests never touch your real configuration or cache. |
 | `fake` (`test_azure.py`) | function | Replaces `azure.az` with `FakeAz`, which records every call and returns canned JSON. `fake.writes()` lists the calls that would change Azure (`create`, `grant-access`, `revoke-access`, `delete`). |
 | `server` (`test_gui.py`) | function | A GUI server on a random port in a background thread, with a `Client` that sends the token and Host header, records every response body, and asserts on every response that there is no `Access-Control-Allow-Origin` header and that `/api` responses have `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. |
 
@@ -84,6 +88,24 @@ both together.
 
 Because FAT stores some names as upper-case 8.3 names, tests look names up case-insensitively in
 listings (for example `hello.txt` may be listed as `HELLO.TXT`) and then use the listed name.
+
+### The LUKS fixture
+
+`tests/fixtures/luks2.img.gz` is a 6 MiB LUKS2 volume with no partition table (volume `0`). It was
+made with `cryptsetup luksFormat --type luks2` (PBKDF2 with 1000 iterations, so tests are fast) and
+the passphrase `azvhd-test-passphrase`. Its data segment starts at 1 MiB, and it holds an ext4
+filesystem (1 KiB blocks) with `luks-known.txt` and `sub/random.bin` (300,000 random bytes).
+`tests/fixtures/luks2.sha256` lists their SHA-256.
+
+To rebuild it, run from the repository root (Docker with dm-crypt is needed, hence
+`--privileged`):
+
+```sh
+docker run --rm --privileged -v "$PWD/tests/fixtures:/out" debian:bookworm bash /out/make-luks.sh
+```
+
+The script writes `luks2.img.gz` and `luks2.sha256`. Commit both together. BitLocker has no
+image fixture: it is covered by `test_fvefix.py` and by the Azure integration checks.
 
 ## What each test file covers
 
@@ -137,7 +159,7 @@ Reads the [multi-filesystem fixture](#the-multi-filesystem-fixture) through `ran
 
 | Test | Checks |
 |---|---|
-| `test_fat_end_to_end[local]`, `[remote]` | `add`, `info`, `ls`, `cat`, `cp` (file contents, manifest SHA-256), `tree`, on the FAT image both as a local file and through `range_server`; `SECRET` never appears in output or the manifest |
+| `test_fat_end_to_end[False]`, `[True]` (local file, remote) | `add`, `info`, `ls`, `cat`, `cp` (file contents, manifest SHA-256), `tree`, on the FAT image both as a local file and through `range_server`; `SECRET` never appears in output or the manifest |
 | `test_unknown_disk` | An unknown name exits with an error |
 | `test_safe_destination_blocks_traversal_and_collisions` | `..`, backslashes and NUL bytes are neutralized; colliding entries get ` (deleted, ref N)` and counters |
 | `test_safe_destination_does_not_overwrite_existing_files` | An existing file gets a suffix instead of being overwritten |
@@ -170,11 +192,50 @@ Uses only `http.client`, so it tests the server as any client would see it.
 | `test_host_header_checked` | Wrong `Host` headers (other names, wrong port, missing port, `attacker.localhost`) get 421 |
 | `test_add_disk_validation` | Name and URL validation; descriptions never include the SAS token; delete |
 | `test_unreachable_disk_error_is_redacted` | Opening an unreachable URL gives 502 without the token |
-| `test_browse_download_export[local]`, `[remote]` | The whole flow: `not_indexed`, index job, `ls`, `entry`, `find`, header download, tickets (single use, bound to one volume and path, expiry, token required to issue), export with manifest and hashes, repeated exports never overwrite, export validation |
+| `test_browse_download_export[False]`, `[True]` (local file, remote) | The whole flow: `not_indexed`, index job, `ls`, `entry`, `find`, header download, tickets (single use, bound to one volume and path, expiry, token required to issue), export with manifest and hashes, repeated exports never overwrite, export validation |
 | `test_export_uses_shared_safe_destination` | The GUI export uses `files.safe_destination`; hostile names stay inside the output folder; a planted symlink is refused |
 | `test_shared_paths_resolve_by_ref` | With a live and a deleted entry on one path, `resolve_entry` picks by `ref` and defaults to the live one |
 | `test_cp_manifest_header_matches_gui` | `azvhd cp` and the GUI export write the same manifest columns |
 | `test_volume_labels_with_slashes_route` | An encoded `lvm:vg/lv` label routes as one segment |
+| `test_unlock_luks_volume` | A locked LUKS volume is listed with `locked: true` and gets 423 on `ls`, `index` and `download`; unlock needs the token and JSON; a wrong passphrase gives 422 `bad_key` and saves nothing; malformed bodies and wrong methods give 400; an unknown volume gives 404; the right passphrase unlocks, saves the key and reports `ext`; the volume then indexes and lists; no key or guess appears in any response or on the console |
+| `test_unlock_with_key_file_and_size_limit` | A key file over 64 KiB is refused; a key file unlocks and is saved as bytes |
+| `test_unlock_rate_limit` | After 5 failed attempts, even the right key gets 429 `rate_limited` with `retry_after`, and nothing is saved; after the window, the key works |
+| `test_unlock_from_key_vault` | With a stubbed `az`: no snapshot gives 400 `no_snapshot` without calling Azure; `keyvault` must be `true`; with a snapshot, the secret is read and the volume unlocks; an Azure error gives 502 `keyvault_failed` |
+| `test_cli_unlock_seen_after_refresh` | A key saved by `azvhd unlock` shows up after `GET /api/disks/{disk}?refresh=1` |
+| `test_refresh_reopens_replaced_source` | A disk whose source was replaced with `azvhd add` keeps its old source until a refresh, which reopens it |
+| `test_head_does_not_consume_ticket` | A `HEAD` with a ticket does not use it up; the following `GET` downloads the file; a second `GET` gets 401 |
+| `test_bad_content_length` | A non-integer or negative `Content-Length` gives 400 `bad_request` |
+| `test_layout_failure_is_read_failed_everywhere` | When the layout cannot be read, both the disk and volume endpoints give 502 `read_failed` |
+
+### `tests/test_encryption.py`: LUKS
+
+Reads the [LUKS fixture](#the-luks-fixture) through `range_server` and `RemoteDisk`.
+
+| Test | Checks |
+|---|---|
+| `test_detects_luks_and_rejects_wrong_key` | The volume is detected as LUKS; a wrong passphrase raises `UnlockError` |
+| `test_locked_volume_is_reported_not_parsed` | `get_volume` without a key returns the volume locked, with no filesystem parsed |
+| `test_unlock_index_and_extract` | With the passphrase, the volume unlocks as ext; its offset is the 1 MiB data segment offset, so planners prefetch the right ciphertext; the index is built and each file's SHA-256 matches `luks2.sha256` |
+
+### `tests/test_regressions.py`: fixed bugs
+
+Tests for bugs found in a documentation review.
+
+| Test | Checks |
+|---|---|
+| `test_forbidden_sas_fails_fast_without_leaking_token` | A 403 on the first `HEAD` raises `RemoteError` without the token, after one request (4xx is not retried), and the attempt is logged in `unopened-requests.jsonl` without the token |
+| `test_cli_prints_scrubbed_one_line_error` | A network error in `azvhd info` exits 2 with no traceback and no token on stderr |
+| `test_scrub` | `blob.scrub` removes a SAS query string from a `requests` error message |
+| `test_key_bytes_round_trip` | Key values that are bytes (including a binary passphrase) are read back as bytes |
+| `test_key_file_never_stores_a_sas_url` | A key saved for a raw SAS URL does not contain the token |
+| `test_printable_round_trips[...]` | `_printable` output is printable and `_unescape` turns it back into the original name, for control characters, a right-to-left override, an emoji and DEL |
+| `test_fat_lookups_are_case_insensitive` | `ls /windows/system32` finds `/Windows/System32` on FAT |
+| `test_unknown_volume_label_is_a_clean_error` | `-v 9` ends with a one-line `no volume ...` message |
+| `test_directory_loop_terminates` | A directory that contains its ancestor's inode is walked once, and `directory_loops` is 1 |
+
+Some fixes have no test here: `cp` copying deleted entries named explicitly, `cp` and `collect`
+exiting 1 on failures, the umask, `unlock` writing `volumes.json`, `btime` without fallback, and
+case-insensitive lookups on NTFS.
 
 ## Azure integration checks
 
@@ -183,8 +244,7 @@ BitLocker under Azure Disk Encryption, fragmented files, and Azure's managed-dis
 For that, azvhd is checked against test VMs seeded with known content.
 
 > [!NOTE]
-> `pyproject.toml` declares a pytest marker, `azure` ("needs AZVHD_TEST_SAS_DIR with live SAS
-> URLs"), but no test uses it yet. The procedure below is manual.
+> The procedure below is manual. No pytest test reads Azure.
 
 ### Seed scripts
 
@@ -198,7 +258,9 @@ For that, azvhd is checked against test VMs seeded with known content.
 has no partition yet, mounts it at `/data` by UUID through `/etc/fstab` (as Azure Disk Encryption
 requires), and writes `/data/evidence-data/` with `data-known.txt`, `random-20M.bin` and a
 `SHA256SUMS`. After enabling encryption, both the OS and data volumes can be unlocked with
-`azvhd unlock ... --keyvault` and checked.
+`azvhd unlock ... --keyvault` and checked. The OS volume uses a detached LUKS header on the boot
+partition (`/luks/osluksheader`), which azvhd finds by itself; the data volume has its header in
+place.
 
 `seed-linux.sh` creates `/evidence-test/` with:
 

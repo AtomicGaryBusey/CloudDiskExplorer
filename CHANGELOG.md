@@ -12,10 +12,12 @@ measured and validated.
 - An audit log of every request.
 - Fixed and raw VHDs; MBR and GPT; LVM2 (linear LVs keep absolute offsets).
 - Encrypted volumes: BitLocker and LUKS, including Azure Disk Encryption keys fetched from Key Vault.
+- Linux Azure Disk Encryption OS disks: LUKS with a detached header (`/luks/osluksheader` on the boot partition) is found automatically by `info`, `unlock` and the GUI; `unlock --header LABEL:PATH` names one explicitly. Saved keys keep a reference to the header, not a copy.
+- LUKS volumes keep an absolute disk offset (shifted by the data segment offset), so the prefetch planners work on them.
 - A workaround for dissect.fve Encrypt-On-Write bugs ([fox-it/dissect.fve#30](https://github.com/fox-it/dissect.fve/issues/30)).
 
 ### Indexing
-- Batched metadata prefetch planners: NTFS (`$MFT`), ext2/3/4 (inode tables, then directories), and XFS (inode B+trees level by level).
+- Batched metadata prefetch planners: NTFS (`$MFT`), ext2/3/4 (inode tables, then directories), and XFS (inode B+trees level by level, then inode chunks and directory blocks). The ext and XFS planners fall back to a plain directory walk if they fail; the ext planner handles ext2/ext3 group descriptors.
 - A fast MFT parser, validated with zero mismatches against dissect on 238,734 records.
 - The SQLite index includes deleted records, orphans, `$FILE_NAME` times and alternate data streams.
 
@@ -25,7 +27,22 @@ measured and validated.
 - `cp` and `collect` write MD5, SHA-1 and SHA-256 to a CSV manifest, never overwrite files, and sanitize output paths.
 - Evidence-derived strings are printed with control characters escaped.
 
+### Fixed
+- HTTP and connection errors are reported as one line (`azvhd: error: ...`, exit status 2) with SAS tokens removed, instead of a traceback that could include the token. `AZVHD_DEBUG=1` prints a scrubbed traceback.
+- HTTP 4xx errors (except 429) fail at once instead of being retried; a 403 says the SAS may have expired or been revoked.
+- A failed first `HEAD` is now recorded, in `unopened-requests.jsonl` in the cache root.
+- Saved keys: byte values round-trip (stored as `{"base64": ...}`), and the key file never stores a raw SAS URL.
+- An unknown volume label or `collect` target gives a one-line message instead of a traceback.
+- `unlock` records the filesystem inside the volume in `volumes.json`.
+- `\xNN`, `\uNNNN` and `\UNNNNNNNN` escapes round-trip, and are accepted in paths as well as stream names.
+- Path lookups are case-insensitive on NTFS, FAT and exFAT.
+- The directory walk skips directory loops instead of running forever (`directory_loops` in the index metadata).
+- `btime` on ext and XFS is the creation time only, never the change time; on FAT it is the FAT creation time.
+- `cp` and `collect` exit 1 when any file fails. (`cp` is also meant to copy deleted entries named explicitly without `--deleted`; that part does not work yet.)
+- All files azvhd creates (caches, indexes, audit logs, keys, extracted files) are private to the user (umask 077).
+
 ### GUI
 - `azvhd gui`: a local web app in the style of Azure Storage Explorer (Fluent UI). Token-protected, localhost only.
-- Unlock BitLocker and LUKS volumes in the GUI (Key Vault, BEK or key file, recovery password or passphrase), with the same verification and key storage as `azvhd unlock`, and a per-volume limit on failed attempts.
+- Unlock BitLocker and LUKS volumes in the GUI (Key Vault, BEK or key file, recovery password or passphrase), with the same verification and key storage as `azvhd unlock`, and a per-volume limit on failed attempts (`POST .../unlock`). Locked volumes show a lock icon and **Unlock…**.
+- API fixes: a `HEAD` with a download ticket no longer uses it up; a bad `Content-Length` gives 400; volume endpoints report an unreadable layout as 502 `read_failed`; locked volumes give 423.
 - **Refresh** re-reads the disk's source URL and volume list, so a renewed SAS or a CLI unlock is picked up without restarting.
