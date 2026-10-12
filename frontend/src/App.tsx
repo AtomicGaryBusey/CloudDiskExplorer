@@ -24,7 +24,7 @@ import {
 } from "@fluentui/react-icons";
 import { api, token, type DiskSummary, type Entry, type Job, type ServerInfo } from "./api";
 import { ActivitiesPane } from "./ActivitiesPane";
-import { AddDiskDialog, ExportDialog, type ExportRequest } from "./Dialogs";
+import { AddDiskDialog, ExportDialog, UnlockDialog, type ExportRequest, type UnlockRequest } from "./Dialogs";
 import { DiskOverview } from "./DiskOverview";
 import { ExplorerTree, type DiskState } from "./ExplorerTree";
 import { FolderView, type FolderTabState } from "./FolderView";
@@ -130,6 +130,7 @@ function Explorer() {
   const [reloadKey, setReloadKey] = useState(0);
   const [addOpen, setAddOpen] = useState(false);
   const [exportRequest, setExportRequest] = useState<ExportRequest | null>(null);
+  const [unlockRequest, setUnlockRequest] = useState<UnlockRequest | null>(null);
   const [explorerWidth, setExplorerWidth] = useState(300);
   const [propsOpen, setPropsOpen] = useState(true);
   const [propsWidth, setPropsWidth] = useState(320);
@@ -149,7 +150,8 @@ function Explorer() {
   const loadDisk = useCallback(async (name: string, force = false) => {
     setDiskInfo((d) => (force || !(name in d) ? { ...d, [name]: "loading" } : d));
     try {
-      const value = await api.disk(name);
+      // A forced load also makes the server re-read the source URL and volume list (e.g. a CLI unlock).
+      const value = await api.disk(name, force);
       setDiskInfo((d) => ({ ...d, [name]: value }));
     } catch (e) {
       setDiskInfo((d) => ({ ...d, [name]: { error: e instanceof Error ? e.message : String(e) } }));
@@ -358,6 +360,7 @@ function Explorer() {
           onOpenDisk={openDisk}
           onOpenFolder={openFolder}
           onBuildIndex={buildIndex}
+          onUnlock={(disk, volume) => setUnlockRequest({ disk, volume })}
           onAddDisk={() => setAddOpen(true)}
           onRemoveDisk={removeDisk}
         />
@@ -406,6 +409,7 @@ function Explorer() {
                       jobs={jobs}
                       onOpenVolume={(label) => openFolder(t.disk, label, "/")}
                       onBuildIndex={(label) => buildIndex(t.disk, label)}
+                      onUnlock={(volume) => setUnlockRequest({ disk: t.disk, volume })}
                       onRetry={() => loadDisk(t.disk, true)}
                     />
                   ) : (
@@ -489,6 +493,19 @@ function Explorer() {
           setActivitiesOpen(true);
           track(job);
           notify("Export started; see Activities", "info");
+        }}
+      />
+      <UnlockDialog
+        request={unlockRequest}
+        onClose={() => setUnlockRequest(null)}
+        onUnlocked={(request, result) => {
+          setUnlockRequest(null);
+          notify(
+            `Unlocked ${request.disk} / ${request.volume.label}: ${result.fs_type ? `${result.fs_type} inside` : "no recognized filesystem inside"}. Key saved.`,
+            "success",
+          );
+          loadDisk(request.disk, true);
+          setReloadKey((k) => k + 1);
         }}
       />
       <Toaster toasterId={toasterId} position="bottom-end" />

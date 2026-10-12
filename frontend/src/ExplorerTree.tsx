@@ -25,12 +25,14 @@ import {
   FolderOpen20Filled,
   HardDrive20Regular,
   Info16Regular,
+  LockClosed20Regular,
+  LockOpen16Regular,
   MoreHorizontal20Regular,
   Open16Regular,
   ServerMultiple20Regular,
   Warning16Regular,
 } from "@fluentui/react-icons";
-import { api, type DiskInfo, type DiskSummary, type Entry, type VolumeInfo } from "./api";
+import { api, isLocked, type DiskInfo, type DiskSummary, type Entry, type VolumeInfo } from "./api";
 import { formatBytes, fsLabel } from "./format";
 
 export type DiskState = DiskInfo | { error: string } | "loading";
@@ -45,6 +47,7 @@ interface Props {
   onOpenDisk: (name: string) => void;
   onOpenFolder: (disk: string, volume: string, path: string, newTab?: boolean) => void;
   onBuildIndex: (disk: string, volume: string) => void;
+  onUnlock: (disk: string, volume: VolumeInfo) => void;
   onAddDisk: () => void;
   onRemoveDisk: (name: string) => void;
   width: number;
@@ -168,7 +171,9 @@ export function ExplorerTree(props: Props) {
   const renderVolume = (disk: string, v: VolumeInfo) => {
     const id = volId(disk, v.label);
     const open = openItems.has(id);
-    const browsable = v.indexed && !!v.fs_type;
+    const locked = isLocked(v);
+    const openable = !!v.fs_type && !locked;
+    const browsable = v.indexed && openable;
     return (
       <TreeItem
         key={v.label}
@@ -177,24 +182,37 @@ export function ExplorerTree(props: Props) {
         className={isActive(disk, v.label, "/") ? "tree-active" : undefined}
       >
         <TreeItemLayout
-          iconBefore={<Database20Regular />}
-          onClick={() => v.fs_type && props.onOpenFolder(disk, v.label, "/")}
+          iconBefore={
+            locked ? <LockClosed20Regular aria-label="Locked" className="icon-locked" /> : <Database20Regular />
+          }
+          onClick={() =>
+            locked ? props.onUnlock(disk, v) : openable && props.onOpenFolder(disk, v.label, "/")
+          }
           actions={
             <ItemMenu>
-              <MenuItem
-                icon={<Open16Regular />}
-                disabled={!v.fs_type}
-                onClick={() => props.onOpenFolder(disk, v.label, "/", true)}
-              >
-                Open in new tab
-              </MenuItem>
-              <MenuItem
-                icon={<DatabaseSearch20Regular />}
-                disabled={!v.fs_type}
-                onClick={() => props.onBuildIndex(disk, v.label)}
-              >
-                {v.indexed ? "Rebuild index" : "Build index"}
-              </MenuItem>
+              {locked && (
+                <MenuItem icon={<LockOpen16Regular />} onClick={() => props.onUnlock(disk, v)}>
+                  Unlock…
+                </MenuItem>
+              )}
+              {!locked && (
+                <MenuItem
+                  icon={<Open16Regular />}
+                  disabled={!openable}
+                  onClick={() => props.onOpenFolder(disk, v.label, "/", true)}
+                >
+                  Open in new tab
+                </MenuItem>
+              )}
+              {!locked && (
+                <MenuItem
+                  icon={<DatabaseSearch20Regular />}
+                  disabled={!openable}
+                  onClick={() => props.onBuildIndex(disk, v.label)}
+                >
+                  {v.indexed ? "Rebuild index" : "Build index"}
+                </MenuItem>
+              )}
             </ItemMenu>
           }
         >
@@ -202,8 +220,9 @@ export function ExplorerTree(props: Props) {
             <span>
               {/^\d+$/.test(v.label) ? `Volume ${v.label}` : v.label}
               <span className="tree-secondary">
-                {fsLabel(v.fs_type)} · {formatBytes(v.size)}
-                {v.fs_type && !v.indexed && " · not indexed"}
+                {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : "LUKS"}, locked` : fsLabel(v.fs_type)} ·{" "}
+                {formatBytes(v.size)}
+                {openable && !v.indexed && " · not indexed"}
               </span>
             </span>
           </Tooltip>

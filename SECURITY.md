@@ -161,6 +161,12 @@ downloaded or cached. `--keyvault` reads the secret with your own `az` login.
 `--recovery-password` and `--passphrase` take the secret as a command-line argument, which other
 local users can see in the process list while the command runs, and which ends up in shell history.
 
+The GUI's **Unlock…** dialog avoids that: the key goes from a password field (or a file read in the
+browser) to the local server in a token-authenticated POST body, is verified the same way, and is
+saved to the same file. The server never echoes key material in responses, errors or logs, and
+allows at most 5 failed unlock attempts per volume per minute (HTTP 429 after that), to slow down
+guessing by anything that has obtained the session token.
+
 ### Files with secrets
 
 | Path | Mode | Holds |

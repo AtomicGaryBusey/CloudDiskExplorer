@@ -391,8 +391,8 @@ function BuildIndex({ job, volumeInfo, onBuild }: { job?: Job; volumeInfo?: Volu
           <>
             <span>
               azvhd reads the filesystem metadata once ({volumeInfo?.fs_type === "ntfs" ? "the $MFT" : "directories and inodes"}) and
-              keeps a local index, so browsing and searching are instant afterwards. This one-time step usually takes
-              2 to 75 seconds and downloads only metadata.
+              keeps a local index, so browsing and searching are instant afterwards. This is a one-time step, and it
+              downloads only metadata.
             </span>
             {failed && (
               <MessageBar intent="error">

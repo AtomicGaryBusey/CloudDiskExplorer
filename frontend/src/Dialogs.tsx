@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -12,9 +12,22 @@ import {
   Input,
   MessageBar,
   MessageBarBody,
+  Radio,
+  RadioGroup,
   Spinner,
 } from "@fluentui/react-components";
-import { api, type DiskSummary, type Entry, type Job } from "./api";
+import { DocumentRegular, LockOpen20Regular } from "@fluentui/react-icons";
+import {
+  ApiError,
+  api,
+  type DiskSummary,
+  type Entry,
+  type Job,
+  type UnlockBody,
+  type UnlockResult,
+  type VolumeInfo,
+} from "./api";
+import { formatBytes } from "./format";
 
 export function AddDiskDialog({
   open,
@@ -197,6 +210,193 @@ export function ExportDialog({
               <Button onClick={onClose}>Cancel</Button>
               <Button appearance="primary" type="submit" disabled={busy || !output.trim() || !items.length}>
                 Export
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </form>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+export interface UnlockRequest {
+  disk: string;
+  volume: VolumeInfo;
+}
+
+type UnlockMethod = "keyvault" | "file" | "secret";
+
+const MAX_KEY_FILE = 64 * 1024; // the server's limit, decoded
+
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/** Verify and save a key for a BitLocker or LUKS volume, like `azvhd unlock`. */
+export function UnlockDialog({
+  request,
+  onClose,
+  onUnlocked,
+}: {
+  request: UnlockRequest | null;
+  onClose: () => void;
+  onUnlocked: (request: UnlockRequest, result: UnlockResult) => void;
+}) {
+  const [method, setMethod] = useState<UnlockMethod>("keyvault");
+  const [secret, setSecret] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [snapshot, setSnapshot] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (request) {
+      setMethod("keyvault");
+      setSecret("");
+      setFile(null);
+      setSnapshot("");
+      setError(null);
+      setBusy(false);
+    }
+  }, [request]);
+
+  if (!request) return null;
+  const bitlocker = request.volume.encryption === "bitlocker";
+  const what = bitlocker ? "BitLocker" : "LUKS";
+  const fileLabel = bitlocker ? "BEK file" : "Key file";
+  const secretLabel = bitlocker ? "Recovery password" : "Passphrase";
+  const fileTooBig = !!file && file.size > MAX_KEY_FILE;
+  const ready =
+    method === "keyvault" ? true : method === "file" ? !!file && file.size > 0 && !fileTooBig : secret.length > 0;
+
+  const close = () => {
+    setSecret(""); // don't keep key material around after the dialog closes
+    setFile(null);
+    onClose();
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      let body: UnlockBody;
+      if (method === "keyvault") {
+        body = snapshot.trim() ? { keyvault: true, snapshot: snapshot.trim() } : { keyvault: true };
+      } else if (method === "file") {
+        const data = await fileToBase64(file!);
+        body = bitlocker ? { bek_base64: data } : { keyfile_base64: data };
+      } else {
+        body = bitlocker ? { recovery_password: secret.trim() } : { passphrase: secret };
+      }
+      const result = await api.unlock(request.disk, request.volume.label, body);
+      setSecret("");
+      setFile(null);
+      onUnlocked(request, result);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      const hint =
+        method === "file" ? fileLabel.toLowerCase() : method === "keyvault" ? "snapshot" : secretLabel.toLowerCase();
+      setError(e instanceof ApiError && e.code === "bad_key" ? `${message}. Check the ${hint} and try again.` : message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(_, data) => !data.open && !busy && close()} modalType="modal">
+      <DialogSurface style={{ maxWidth: 580 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready && !busy) submit();
+          }}
+        >
+          <DialogBody>
+            <DialogTitle>Unlock {what} volume</DialogTitle>
+            <DialogContent style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <span>
+                Volume <b className="mono">{request.volume.label}</b> on {request.disk} (
+                {formatBytes(request.volume.size)}) is {what}-encrypted. azvhd checks that the key opens it, then saves
+                the key with 0600 permissions, as <span className="mono">azvhd unlock</span> does. Decryption happens on
+                this computer; only ciphertext is downloaded.
+              </span>
+              <Field label="Key source">
+                <RadioGroup value={method} onChange={(_, d) => setMethod(d.value as UnlockMethod)} disabled={busy}>
+                  <Radio value="keyvault" label="Azure Key Vault (Azure Disk Encryption)" />
+                  <Radio value="file" label={bitlocker ? "BEK file (.BEK)" : "Key file"} />
+                  <Radio value="secret" label={secretLabel} />
+                </RadioGroup>
+              </Field>
+              {method === "keyvault" && (
+                <Field
+                  label="Snapshot"
+                  hint="Leave empty to use the snapshot recorded by azvhd azure open, or enter its name or resource ID. Uses your az login; this can take a few seconds."
+                >
+                  <Input
+                    value={snapshot}
+                    onChange={(_, d) => setSnapshot(d.value)}
+                    className="mono"
+                    spellCheck={false}
+                    autoComplete="off"
+                    disabled={busy}
+                  />
+                </Field>
+              )}
+              {method === "file" && (
+                <Field
+                  label={fileLabel}
+                  hint={`At most ${MAX_KEY_FILE / 1024} KiB. The file is read in the browser and sent only to the local azvhd server.`}
+                  validationState={fileTooBig ? "error" : "none"}
+                  validationMessage={fileTooBig ? "This file is too large to be a key file." : undefined}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <Button icon={<DocumentRegular />} onClick={() => fileInput.current?.click()} disabled={busy}>
+                      Choose file…
+                    </Button>
+                    <span className="mono">{file ? `${file.name} (${formatBytes(file.size)})` : "No file chosen"}</span>
+                    <input
+                      ref={fileInput}
+                      type="file"
+                      hidden
+                      accept={bitlocker ? ".bek,.BEK" : undefined}
+                      onChange={(e) => {
+                        setFile(e.target.files?.[0] ?? null);
+                        e.target.value = "";
+                      }}
+                    />
+                  </div>
+                </Field>
+              )}
+              {method === "secret" && (
+                <Field label={secretLabel} hint={bitlocker ? "48 digits in 8 groups of 6, separated by hyphens." : undefined}>
+                  <Input
+                    type="password"
+                    value={secret}
+                    onChange={(_, d) => setSecret(d.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoFocus
+                    disabled={busy}
+                  />
+                </Field>
+              )}
+              {busy && <Spinner size="tiny" label="Checking the key…" labelPosition="after" />}
+              {error && (
+                <MessageBar intent="error">
+                  <MessageBarBody>{error}</MessageBarBody>
+                </MessageBar>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={close} disabled={busy}>
+                Cancel
+              </Button>
+              <Button appearance="primary" type="submit" disabled={busy || !ready} icon={<LockOpen20Regular />}>
+                Unlock
               </Button>
             </DialogActions>
           </DialogBody>
