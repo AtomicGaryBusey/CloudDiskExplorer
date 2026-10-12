@@ -1,6 +1,6 @@
 # Finding: extracting an EFS file at its logical size loses ciphertext
 
-**Status:** fixed in azvhd (`files.efs_tail`, `files.export_efs_metadata`).
+**Status:** fixed in Cloud Disk Explorer (`files.efs_tail`, `files.export_efs_metadata`).
 
 ## What happens
 
@@ -21,7 +21,7 @@ of the 4 KiB cluster.
 
 To find which bytes Windows itself considers the file's ciphertext, `tests/azure/efs-raw-export.ps1`
 exported the file with the EFS backup API (`OpenEncryptedFileRaw` / `ReadEncryptedFileRaw`, which
-needs no key). It then searched the export for byte sequences that azvhd read from the snapshot:
+needs no key). It then searched the export for byte sequences that Cloud Disk Explorer read from the snapshot:
 
 | Offset in the file's cluster | In Windows' raw export? |
 |---|---|
@@ -36,7 +36,7 @@ bytes of file ciphertext. 14,848 is 14,800 rounded up to a multiple of 512. The 
 also looks encrypted (probably the zero-filled tail of the page, encrypted along with it), but it is
 not part of the file.
 
-## What azvhd does
+## What Cloud Disk Explorer does
 
 - `cp`, `collect` and the GUI export write the ciphertext **up to the 512-byte boundary**: 14,848
   bytes in this example. The manifest note records both lengths:
@@ -46,5 +46,5 @@ not part of the file.
 - `stat` shows the `encrypted (EFS)` attribute. `cat` writes the logical size only. Use `cp` for
   EFS files, or read the raw attribute with `cat 'PATH:$EFS:$LOGGED_UTILITY_STREAM'`.
 
-azvhd does not decrypt EFS. Doing so needs the user's private key, which is protected by DPAPI and
+Cloud Disk Explorer does not decrypt EFS. Doing so needs the user's private key, which is protected by DPAPI and
 the user's password or the domain's backup key.

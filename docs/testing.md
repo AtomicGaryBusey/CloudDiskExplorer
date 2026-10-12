@@ -1,10 +1,10 @@
-# Testing azvhd
+# Testing Cloud Disk Explorer
 
-azvhd has two kinds of tests:
+Cloud Disk Explorer has two kinds of tests:
 
 - **Automated tests** in `tests/`, run with pytest. They need no network access and no Azure
   account. A local HTTP server stands in for a SAS URL.
-- **Azure integration checks**: real VMs seeded with known files, snapshotted and read with azvhd,
+- **Azure integration checks**: real VMs seeded with known files, snapshotted and read with Cloud Disk Explorer,
   then the extracted files are verified against checksums recorded on the VM. These are run by hand.
 
 ## Running the tests
@@ -185,8 +185,8 @@ All with the `FakeAz` stand-in; no Azure access.
 |---|---|
 | `test_disk_requires_explicit_snapshot_flag` | `azure open` on a disk without `--snapshot` stops and makes no writes |
 | `test_open_snapshot_saves_secret_privately` | The SAS file has mode 0600, `sources.json` holds only a file reference, and the only write is `grant-access` |
-| `test_close_refuses_to_delete_foreign_snapshot_without_changes` | `close --delete-snapshot` on a snapshot azvhd didn't create makes no writes, not even a revoke |
-| `test_open_disk_with_snapshot_then_close_deletes_it` | A snapshot created by `open --snapshot` is recorded as created by azvhd, and `close --delete-snapshot` revokes then deletes it |
+| `test_close_refuses_to_delete_foreign_snapshot_without_changes` | `close --delete-snapshot` on a snapshot Cloud Disk Explorer didn't create makes no writes, not even a revoke |
+| `test_open_disk_with_snapshot_then_close_deletes_it` | A snapshot created by `open --snapshot` is recorded as created by Cloud Disk Explorer, and `close --delete-snapshot` revokes then deletes it |
 | `test_parse_duration` | `90m`, `4h`, plain seconds |
 
 ### `tests/test_gui.py`: the GUI server
@@ -251,9 +251,9 @@ case-insensitive lookups on NTFS.
 
 ## Azure integration checks
 
-Unit tests can't show that azvhd reads real Azure disks correctly: real NTFS and ext4 volumes, LVM,
+Unit tests can't show that Cloud Disk Explorer reads real Azure disks correctly: real NTFS and ext4 volumes, LVM,
 BitLocker under Azure Disk Encryption, fragmented files, and Azure's managed-disk export endpoints.
-For that, azvhd is checked against test VMs seeded with known content.
+For that, Cloud Disk Explorer is checked against test VMs seeded with known content.
 
 > [!NOTE]
 > The procedure below is manual. No pytest test reads Azure.
@@ -271,7 +271,7 @@ has no partition yet, mounts it at `/data` by UUID through `/etc/fstab` (as Azur
 requires), and writes `/data/evidence-data/` with `data-known.txt`, `random-20M.bin` and a
 `SHA256SUMS`. After enabling encryption, both the OS and data volumes can be unlocked with
 `azvhd unlock ... --keyvault` and checked. The OS volume uses a detached LUKS header on the boot
-partition (`/luks/osluksheader`), which azvhd finds by itself; the data volume has its header in
+partition (`/luks/osluksheader`), which Cloud Disk Explorer finds by itself; the data volume has its header in
 place.
 
 `seed-linux.sh` creates `/evidence-test/` with:
@@ -319,7 +319,7 @@ Use a dedicated test subscription or resource group. Never use production VMs.
    az vm run-command invoke -g RG -n VM --command-id RunPowerShellScript --scripts @tests/azure/seed-windows.ps1
    ```
 
-3. Snapshot the OS disk and open it with azvhd:
+3. Snapshot the OS disk and open it with Cloud Disk Explorer:
 
    ```sh
    azvhd azure open VM-OS-DISK --snapshot --name test-linux
@@ -419,7 +419,7 @@ table with `IndexError`. After the fix, 6,000 runs with two seeds produced no fa
 
 `tests/fuzz/fuzz_spaces.py` corrupts the `SDBB` records and the disk GUID of one member of the
 synthetic Storage Spaces pool, then parses, reassembles and reads the space. 150 runs: 63 clean
-`SpacesError` rejections, 87 reassembled (the damage hit fields azvhd doesn't use, or the
+`SpacesError` rejections, 87 reassembled (the damage hit fields Cloud Disk Explorer doesn't use, or the
 interleave check still found exactly one layout), and no other exceptions, hangs or crashes.
 
 `tests/fuzz/fuzz_lvm.py` corrupts the LVM label, metadata header and text metadata of a disk image

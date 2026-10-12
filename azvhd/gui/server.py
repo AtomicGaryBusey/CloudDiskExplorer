@@ -264,7 +264,7 @@ class App:
                 status = 502 if exc.code == "azure" else 422
                 raise ApiError(status, scrub(exc), "keyvault_failed") from None
             except Exception:
-                raise ApiError(502, "Key Vault returned a key azvhd could not read", "keyvault_failed") from None
+                raise ApiError(502, "Key Vault returned a key Cloud Disk Explorer could not read", "keyvault_failed") from None
 
         try:
             return self.library.disk(name).unlock_volume(label, get_key)
@@ -612,8 +612,8 @@ def write_launch_file(app: App) -> Path:
     path = directory / f"launch-{secrets.token_hex(8)}.html"
     target = json.dumps(session_url(app))
     page = ("<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer>"
-            f"<title>azvhd</title><script>location.replace({target});</script>"
-            "<p>Opening azvhd&hellip;</p>")
+            f"<title>Cloud Disk Explorer</title><script>location.replace({target});</script>"
+            "<p>Opening Cloud Disk Explorer&hellip;</p>")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(page)

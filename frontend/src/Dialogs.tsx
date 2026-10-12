@@ -78,7 +78,7 @@ export function AddDiskDialog({
             <DialogTitle>Add disk</DialogTitle>
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <span>
-                Connect to a disk snapshot through a read-only SAS URL. azvhd reads only the parts it needs, using
+                Connect to a disk snapshot through a read-only SAS URL. Cloud Disk Explorer reads only the parts it needs, using
                 HTTP range requests, and never writes to the disk.
               </span>
               <Field label="Display name" required hint="A short name, e.g. web01-os">
@@ -326,7 +326,7 @@ export function UnlockDialog({
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <span>
                 Volume <b className="mono">{request.volume.label}</b> on {request.disk} (
-                {formatBytes(request.volume.size)}) is {what}-encrypted. azvhd checks that the key opens it, then saves
+                {formatBytes(request.volume.size)}) is {what}-encrypted. Cloud Disk Explorer checks that the key opens it, then saves
                 the key with 0600 permissions, as <span className="mono">azvhd unlock</span> does. Decryption happens on
                 this computer; only ciphertext is downloaded.
               </span>
@@ -355,7 +355,7 @@ export function UnlockDialog({
               {method === "keyvault" && (
                 <Field
                   label="Key Vault name (optional)"
-                  hint="For data disks added after encryption was enabled, whose snapshot has no encryption settings. azvhd normally finds the vault through the VM; if it can't, enter the vault name and every disk encryption key in it is tried. Only the key that unlocks the volume is saved."
+                  hint="For data disks added after encryption was enabled, whose snapshot has no encryption settings. Cloud Disk Explorer normally finds the vault through the VM; if it can't, enter the vault name and every disk encryption key in it is tried. Only the key that unlocks the volume is saved."
                 >
                   <Input
                     value={vault}
@@ -370,7 +370,7 @@ export function UnlockDialog({
               {method === "file" && (
                 <Field
                   label={fileLabel}
-                  hint={`At most ${MAX_KEY_FILE / 1024} KiB. The file is read in the browser and sent only to the local azvhd server.`}
+                  hint={`At most ${MAX_KEY_FILE / 1024} KiB. The file is read in the browser and sent only to the local Cloud Disk Explorer server.`}
                   validationState={fileTooBig ? "error" : "none"}
                   validationMessage={fileTooBig ? "This file is too large to be a key file." : undefined}
                 >

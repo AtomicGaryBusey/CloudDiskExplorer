@@ -1,7 +1,7 @@
 # Security policy and threat model
 
-azvhd reads disk images that may have been prepared by an attacker, handles credentials that grant
-access to cloud disks, and runs a local web server. This page describes what azvhd defends against,
+Cloud Disk Explorer reads disk images that may have been prepared by an attacker, handles credentials that grant
+access to cloud disks, and runs a local web server. This page describes what Cloud Disk Explorer defends against,
 how, and where the limits are. It also explains how to report a vulnerability.
 
 - [Reporting a vulnerability](#reporting-a-vulnerability)
@@ -10,7 +10,7 @@ how, and where the limits are. It also explains how to report a vulnerability.
 - [Hostile disk images](#hostile-disk-images)
 - [Credentials](#credentials)
 - [The local GUI server](#the-local-gui-server)
-- [What azvhd writes to Azure](#what-azvhd-writes-to-azure)
+- [What Cloud Disk Explorer writes to Azure](#what-cloud-disk-explorer-writes-to-azure)
 - [The audit log](#the-audit-log)
 - [Local data at rest](#local-data-at-rest)
 - [Known limitations](#known-limitations)
@@ -24,7 +24,7 @@ Use GitHub's private vulnerability reporting: on the repository page, open **Sec
 
 Include:
 
-- the azvhd version and how you installed it,
+- the Cloud Disk Explorer version and how you installed it,
 - what an attacker controls (a crafted disk image, a web page, a local account, ...) and what they
   gain,
 - steps or a proof of concept. If it needs a crafted image, describe how to build it, or attach a
@@ -35,7 +35,7 @@ otherwise.
 
 ## Supported versions
 
-azvhd is in early development (0.1.0.dev0). Security fixes go into the main branch. There are no
+Cloud Disk Explorer is in early development (0.1.0.dev0). Security fixes go into the main branch. There are no
 maintained release branches yet.
 
 ## Assets and trust boundaries
@@ -43,7 +43,7 @@ maintained release branches yet.
 | Asset | Why it matters |
 |---|---|
 | Integrity of extracted evidence and its manifest | Findings and court testimony depend on it |
-| The source disk and snapshot in Azure | azvhd must not change evidence |
+| The source disk and snapshot in Azure | Cloud Disk Explorer must not change evidence |
 | SAS URLs | Anyone with one can read the disk until it expires or is revoked |
 | Encryption keys (BEK files, recovery passwords, LUKS passphrases, Key Vault secrets) | They decrypt the volume |
 | The investigator's workstation | Hostile evidence must not compromise it |
@@ -51,7 +51,7 @@ maintained release branches yet.
 | Input | Trust |
 |---|---|
 | Bytes read from the disk image: partition tables, LVM metadata, BitLocker and LUKS headers, filesystem structures, file names, file contents | **Untrusted.** May be crafted by an attacker. |
-| HTTP responses from the storage endpoint | Trusted for integrity only as far as TLS and the SAS URL's host are. azvhd checks status codes and lengths. |
+| HTTP responses from the storage endpoint | Trusted for integrity only as far as TLS and the SAS URL's host are. Cloud Disk Explorer checks status codes and lengths. |
 | The investigator's command line, configuration and local files | Trusted |
 | Requests to the GUI server | Untrusted until authenticated (other local users, other web pages in the browser) |
 | Output of the `az` CLI | Trusted (it is the investigator's own login) |
@@ -65,7 +65,7 @@ mislead or exploit the analysis tool.
 
 Partitions, LVM, BitLocker, LUKS and filesystems are parsed by Fox-IT's
 [dissect](https://github.com/fox-it/dissect) libraries, and NTFS MFT records for the index by
-azvhd's own `mftfast.py`.
+Cloud Disk Explorer's own `mftfast.py`.
 
 - Filesystem detection treats any parser exception as "not this filesystem". An LVM parse failure is
   ignored.
@@ -86,7 +86,7 @@ azvhd's own `mftfast.py`.
   (for example an unexpected B+tree block), the build logs it and falls back to the plain walk.
 - File names are stored as text with undecodable bytes escaped (`\xNN`), so a name that isn't
   valid UTF-8 can't stop an index build.
-- azvhd's own decoders for WOF compression (`xpress.py`, `lzx.py`) reject over-subscribed Huffman
+- Cloud Disk Explorer's own decoders for WOF compression (`xpress.py`, `lzx.py`) reject over-subscribed Huffman
   codes, matches that reach before the start of the output, and truncated input. Each chunk must
   decompress to exactly its expected size. Any failure, including an unexpected exception inside a
   decoder, becomes a `WofError` for that file; partial data is never returned.
@@ -99,10 +99,10 @@ azvhd's own `mftfast.py`.
 - `tests/fuzz/fuzz_filesystems.py` corrupts ext4, XFS, NTFS and GPT metadata and runs the full
   open and index pipeline with a time limit. See [docs/testing.md](docs/testing.md#fuzzing).
 - All parsing happens in pure Python. A crafted image can cause an exception, high CPU use, or high
-  memory use, but azvhd runs no code from the image.
+  memory use, but Cloud Disk Explorer runs no code from the image.
 
 Remaining risk: denial of service. A crafted image may make a parser slow or memory-hungry, and
-azvhd has no global time or memory limit. The exFAT reader limits every FAT chain to the volume's
+Cloud Disk Explorer has no global time or memory limit. The exFAT reader limits every FAT chain to the volume's
 cluster count and rejects chains that loop or leave the cluster heap.
 
 ### Path traversal and overwrites
@@ -133,7 +133,7 @@ The GUI renders names as text through React, which escapes HTML.
 ### Colliding and ambiguous paths
 
 Several entries can share a path: a deleted file and the live file that replaced it, or orphans with
-the same name. An attacker could use this to hide a file behind a decoy. azvhd makes ambiguity
+the same name. An attacker could use this to hide a file behind a decoy. Cloud Disk Explorer makes ambiguity
 visible rather than silently picking one:
 
 - The CLI uses the live entry and prints a note listing the others as `@N`, which can address each
@@ -143,7 +143,7 @@ visible rather than silently picking one:
 
 ### Content of deleted files
 
-A deleted file's clusters may have been reused. azvhd reads what the metadata points to and labels
+A deleted file's clusters may have been reused. Cloud Disk Explorer reads what the metadata points to and labels
 the entry deleted in listings, the GUI and the manifest. It does not claim the content is the
 original.
 
@@ -151,7 +151,7 @@ original.
 
 ### SAS URLs
 
-A SAS URL's query string is the credential. azvhd:
+A SAS URL's query string is the credential. Cloud Disk Explorer:
 
 - stores saved URLs in `sources.json` and `sas/NAME` with mode 0600, in a configuration directory
   created with mode 0700, written through a temporary file and an atomic rename,
@@ -203,14 +203,14 @@ characters.
 
 | Path | Mode | Holds |
 |---|---|---|
-| `~/.config/azvhd/` | 0700 (if azvhd creates it) | Everything below |
+| `~/.config/azvhd/` | 0700 (if Cloud Disk Explorer creates it) | Everything below |
 | `sources.json` | 0600 | SAS URLs, unless saved as file references |
 | `sas/NAME` | 0600 | SAS URLs from `azure open` |
 | `azure.json` | 0600 | Snapshot resource IDs (they include subscription IDs) |
 | `keys/*.json` | 0600 | Decryption keys |
 | `gui/launch-*.html` | 0600 | The GUI session token, for up to 15 seconds |
 
-azvhd sets its umask to 077, so these modes also apply to anything else it creates. If you set
+Cloud Disk Explorer sets its umask to 077, so these modes also apply to anything else it creates. If you set
 `AZVHD_CONFIG` to a directory that already exists, its permissions are not changed (except `gui/`).
 Make sure it is private.
 
@@ -232,17 +232,17 @@ try to reach.
 | Evidence names in logs | The server does not log request paths |
 
 Out of scope: anyone who has the session token, and any process running as your user. The token is
-equivalent to your user account for azvhd's purposes: it can add disks (including `@FILE` entries
-that make azvhd read a file you can read, although its contents are not returned), read any indexed
+equivalent to your user account for Cloud Disk Explorer's purposes: it can add disks (including `@FILE` entries
+that make Cloud Disk Explorer read a file you can read, although its contents are not returned), read any indexed
 disk, and export to any absolute path you can write to. `azvhd gui --no-browser` prints the token on
 your terminal; keep that output private.
 
 See [docs/reference/gui-api.md](docs/reference/gui-api.md) for the API, and
 [docs/user-guide/gui.md](docs/user-guide/gui.md#security-model) for a summary.
 
-## What azvhd writes to Azure
+## What Cloud Disk Explorer writes to Azure
 
-azvhd is read-only toward evidence.
+Cloud Disk Explorer is read-only toward evidence.
 
 | Operation | Writes to Azure | When |
 |---|---|---|
@@ -250,10 +250,10 @@ azvhd is read-only toward evidence.
 | `azvhd azure disks` | Nothing (list and show) | |
 | `azvhd unlock --keyvault`, and Key Vault in the GUI's **Unlock…** | Nothing (reads snapshot settings and one Key Vault secret) | |
 | `azvhd azure open SNAPSHOT` | A read-only access grant on the snapshot (`az snapshot grant-access --access-level Read`) | Explicit command |
-| `azvhd azure open DISK --snapshot` | A new incremental snapshot of the disk in its resource group, tagged `created-by=azvhd`, then a read-only access grant on it. **Without `--snapshot`, nothing is created.** azvhd never grants access to a disk itself. | Explicit command and flag |
+| `azvhd azure open DISK --snapshot` | A new incremental snapshot of the disk in its resource group, tagged `created-by=azvhd`, then a read-only access grant on it. **Without `--snapshot`, nothing is created.** Cloud Disk Explorer never grants access to a disk itself. | Explicit command and flag |
 | `azvhd azure renew NAME` | A new read-only access grant | Explicit command |
 | `azvhd azure close NAME` | Revokes access to the snapshot | Explicit command |
-| `azvhd azure close NAME --delete-snapshot` | Also deletes the snapshot, **only if azvhd created it** (recorded in `azure.json`). Otherwise it refuses before changing anything. | Explicit command and flag |
+| `azvhd azure close NAME --delete-snapshot` | Also deletes the snapshot, **only if Cloud Disk Explorer created it** (recorded in `azure.json`). Otherwise it refuses before changing anything. | Explicit command and flag |
 
 These use your existing `az login` and its permissions. Azure records them in the subscription's
 activity log. A snapshot is a point-in-time copy, and the source disk and its VM are not modified.
@@ -278,7 +278,7 @@ The cache (`~/.cache/azvhd`) holds downloaded disk pages (`chunks.bin`, which ca
 contents), indexes with every file name and timestamp, and the audit log. Extracted files go where
 you put them. Treat all of these as evidence:
 
-- azvhd sets its umask to 077, so the cache, indexes, audit logs, saved keys and extracted files
+- Cloud Disk Explorer sets its umask to 077, so the cache, indexes, audit logs, saved keys and extracted files
   (including GUI exports) are created readable only by you: files 0600, directories 0700.
   Directories that already existed keep their mode. Point `AZVHD_CACHE` at a private, encrypted
   location if you can.
@@ -296,4 +296,4 @@ These are known weaknesses in the current version:
 - **Unlock rate limit in memory**: the GUI's failed-attempt count starts again when the server
   restarts or the disk is reopened.
 - **Directories that already exist** (`AZVHD_CONFIG`, `AZVHD_CACHE`, an export folder) keep their
-  permissions; only what azvhd creates is made private.
+  permissions; only what Cloud Disk Explorer creates is made private.

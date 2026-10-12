@@ -20,7 +20,7 @@ On an ntfs-3g volume, one file had 1,101 names (hard links), which filled its ba
 resident `$DATA` (4 bytes) sat at offset 960 of the 1,024-byte record, just before the end marker
 at 992. dissect listed `STANDARD_INFORMATION`, `ATTRIBUTE_LIST`, `FILE_NAME` and
 `SECURITY_DESCRIPTOR`, but no `DATA`, so the file appeared to have no contents. Every one of its
-1,101 names read as empty. azvhd's own MFT parser, which reads each header field by field, found
+1,101 names read as empty. Cloud Disk Explorer's own MFT parser, which reads each header field by field, found
 the `$DATA` attribute.
 
 ## Fix
@@ -31,6 +31,6 @@ record-length checks.
 
 ## Lesson
 
-Never turn "the parser says there's no data" into "the file is empty". azvhd now raises an error
+Never turn "the parser says there's no data" into "the file is empty". Cloud Disk Explorer now raises an error
 when its own MFT parse found data that the content reader can't see. It writes an empty file only
 when both agree that there is no data.

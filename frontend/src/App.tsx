@@ -97,7 +97,7 @@ function NoToken() {
         <div className="card">
           <b style={{ fontSize: "var(--fontSizeBase400)" }}>This page needs its session link</b>
           <span>
-            For safety, azvhd only answers pages opened from the link it creates at startup. Run{" "}
+            For safety, Cloud Disk Explorer only answers pages opened from the link it creates at startup. Run{" "}
             <span className="mono">azvhd gui</span> again, or use the link printed by{" "}
             <span className="mono">azvhd gui --no-browser</span>.
           </span>
@@ -325,7 +325,7 @@ function Explorer() {
     <div className="app">
       <header className="titlebar">
         <HardDrive16Regular />
-        <span className="title">azvhd explorer</span>
+        <span className="title">Cloud Disk Explorer</span>
         <span className="subtitle">read-only disk image browser{info ? ` · v${info.version}` : ""}</span>
         <span className="spacer" />
       </header>

@@ -25,7 +25,7 @@ Every number is a **cold cache** (a fresh, empty cache directory per measurement
 | 1 MiB × 1 | 32.7 MiB/s | 7.5 MiB/s |
 | 4 MiB × 1 | 50.7 MiB/s | 13.0 MiB/s |
 | 4 MiB × 8 | **198.6 MiB/s** | 95.2 MiB/s |
-| 4 MiB × 16 (azvhd default) | 197.9 MiB/s | 147.4 MiB/s |
+| 4 MiB × 16 (Cloud Disk Explorer default) | 197.9 MiB/s | 147.4 MiB/s |
 | 4 MiB × 32 | 179.5 MiB/s | 150.6 MiB/s |
 | 16 MiB × 32 | 191.6 MiB/s | 168.6 MiB/s |
 
@@ -59,7 +59,7 @@ Peak memory for the full `collect` run was 767 MB resident.
 
 ## Takeaways
 
-- **Run azvhd in the same region as the evidence** when you can. In-region latency is 10× lower
+- **Run Cloud Disk Explorer in the same region as the evidence** when you can. In-region latency is 10× lower
   and throughput is about 30× higher than from a typical home or office connection. A full
   Windows triage collection takes about 16 seconds.
 - **Parallel requests are essential.** Even in-region, a single stream reaches only a quarter of

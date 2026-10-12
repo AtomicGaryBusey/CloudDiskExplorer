@@ -24,7 +24,7 @@ All numbers are real measurements against real Azure disks, unless a line says o
 ## 1. The premise
 
 Microsoft once had an internal tool, VHD Explorer, that browsed the files inside an Azure VHD from
-a SAS URL. The premise for azvhd:
+a SAS URL. The premise for Cloud Disk Explorer:
 
 - An Azure disk is a **fixed VHD**: a raw disk image followed by a 512-byte footer.
 - A SAS URL on a page blob or a managed-disk export accepts **HTTP `Range` requests**.
@@ -282,7 +282,7 @@ The Key Vault secret holds the passphrase. Its tags are
 another, the unlock took 0.6 s, and all seeded files on both volumes matched the VM's
 `SHA256SUMS`.
 
-azvhd now finds the detached header automatically. Saved keys store a reference (`1:/luks/osluksheader`),
+Cloud Disk Explorer now finds the detached header automatically. Saved keys store a reference (`1:/luks/osluksheader`),
 not the header itself.
 
 Two bugs that this disk exposed:
@@ -345,7 +345,7 @@ The quota of the Visual Studio subscription mattered for this measurement: the r
 
 ## 19. Pressure-testing NTFS
 
-At the user's request, we tested azvhd against NTFS edge cases and traps on two sources:
+At the user's request, we tested Cloud Disk Explorer against NTFS edge cases and traps on two sources:
 
 - **A real Windows Server 2022 volume** seeded by `tests/azure/seed-ntfs-traps*.ps1`. Windows wrote
   the ground truth (link targets, refusals, hashes) to a manifest on the volume.
@@ -371,7 +371,7 @@ Full catalog: [forensics/ntfs-edge-cases.md](forensics/ntfs-edge-cases.md). What
 - **ADE and data disks:** a data disk added after ADE was enabled gets BitLocker and its own key in
   the vault, but no ADE metadata on the disk. `unlock --keyvault` now follows the VM to its vault.
 - **Seed-script quirk:** the main stream of every file that later received an alternate stream
-  through PowerShell was empty according to Windows' own hashes. azvhd agreed with Windows.
+  through PowerShell was empty according to Windows' own hashes. Cloud Disk Explorer agreed with Windows.
 
 ## 20. Storage Spaces and shadow copies
 
@@ -388,7 +388,7 @@ Full catalog: [forensics/ntfs-edge-cases.md](forensics/ntfs-edge-cases.md). What
 
 Verifying EFS on a real file found a quiet data-loss bug. EFS encrypts in 512-byte blocks, so a
 file's ciphertext runs past its size, and copying `size` bytes cut the last block. Windows' raw EFS
-backup export confirmed the exact length: 14,848 bytes for a 14,800-byte file. azvhd now keeps
+backup export confirmed the exact length: 14,848 bytes for a 14,800-byte file. Cloud Disk Explorer now keeps
 whole blocks and exports the `$EFS` key blobs too
 ([findings/efs-ciphertext-length.md](findings/efs-ciphertext-length.md)). Lesson: "the file's
 size" is not one number for encrypted or compressed files. Check what the format's own backup
@@ -404,14 +404,14 @@ The EFS lesson led straight to two more bugs of the same kind. dissect.ntfs igno
 data length, and dissect.xfs ignores the unwritten flag on extents. Both returned the stale disk
 blocks under preallocated space as file contents. On a clean Server 2019, 123 files are affected,
 among them the registry transaction logs. Windows' hashes (on a seeded volume) and Linux's hashes
-(on Docker-built XFS and ext4 images) are the ground truth. azvhd now matches both, and keeps the
+(on Docker-built XFS and ext4 images) are the ground truth. Cloud Disk Explorer now matches both, and keeps the
 stale data reachable on purpose with `cat --raw`
 ([findings/stale-data-in-preallocated-space.md](findings/stale-data-in-preallocated-space.md)).
 
 ## 23. exFAT, with its own reader
 
 dissect.fat's exFAT class parses the whole tree recursively when the volume opens. It skips deleted
-entries, has no loop protection, and ignores the valid data length. Rather than patch it, azvhd now
+entries, has no loop protection, and ignores the valid data length. Rather than patch it, Cloud Disk Explorer now
 reads exFAT itself (`azvhd/exfat.py`, about 300 lines from Microsoft's specification). It reads
 directory entry sets lazily, verifies the set checksum before reopening an entry by offset, follows
 FAT chains with loop and range checks, and reads zeros past the valid data length. It lists deleted

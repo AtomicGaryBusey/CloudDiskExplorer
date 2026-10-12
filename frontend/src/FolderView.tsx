@@ -392,7 +392,7 @@ function BuildIndex({ job, volumeInfo, onBuild }: { job?: Job; volumeInfo?: Volu
         ) : (
           <>
             <span>
-              azvhd reads the filesystem metadata once ({volumeInfo?.fs_type === "ntfs" ? "the $MFT" : "directories and inodes"}) and
+              Cloud Disk Explorer reads the filesystem metadata once ({volumeInfo?.fs_type === "ntfs" ? "the $MFT" : "directories and inodes"}) and
               keeps a local index, so browsing and searching are instant afterwards. This is a one-time step, and it
               downloads only metadata.
             </span>

@@ -1,4 +1,4 @@
-# azvhd GUI
+# Cloud Disk Explorer GUI
 
 `azvhd gui` starts a local web app for browsing disks. It looks like a desktop storage explorer: a
 tree of disks, volumes and folders on the left, a tabbed file grid in the middle, a Properties pane
@@ -29,7 +29,7 @@ azvhd gui --no-browser        # prints the link instead
 azvhd gui --port 8799         # fixed port (default: a random free port)
 ```
 
-The server listens on `127.0.0.1` only. With the default options, azvhd prints
+The server listens on `127.0.0.1` only. With the default options, Cloud Disk Explorer prints
 
 ```
 azvhd gui running at http://127.0.0.1:PORT/ (opening your browser; use --no-browser to print a link instead)
@@ -56,7 +56,7 @@ the address bar, so reloading the tab keeps working, but a new tab or window nee
 
 | Area | What it shows |
 |---|---|
-| Title bar | `azvhd explorer`, and the azvhd version |
+| Title bar | **Cloud Disk Explorer**, and the version |
 | Activity bar (far left) | Explorer, **Add disk**, and a button to show or hide Activities |
 | Explorer | The tree: **Disks**, then each saved disk, its volumes, and their folders |
 | Tabs | One tab per opened volume (and one per disk overview). Middle-click a tab to close it. |
@@ -137,12 +137,12 @@ On a disk tab, the pane shows the disk's source, size, VHD type, written size an
 2. Enter a **Display name**: up to 100 characters, without `/`, `\` or control characters.
 3. In **SAS URL**, enter one of:
    - a read-only SAS URL for a disk snapshot,
-   - `@/path/to/file.sas`, the path of a file that holds the URL (azvhd re-reads the file, so a
+   - `@/path/to/file.sas`, the path of a file that holds the URL (Cloud Disk Explorer re-reads the file, so a
      renewed SAS written to it is picked up),
    - the path of a local raw or fixed-VHD image.
 4. Click **Add**.
 
-The URL field is a password field. azvhd stores the URL in `sources.json` with mode 0600, and only
+The URL field is a password field. Cloud Disk Explorer stores the URL in `sources.json` with mode 0600, and only
 ever shows it back without its query string. A file given with `@` must contain exactly one `http://`
 or `https://` URL; its contents are never shown, even in error messages.
 
@@ -154,7 +154,7 @@ line (see [cli.md](cli.md#azure-open)). Disks opened that way appear in the GUI 
 
 Browsing and searching need a local index of the volume, the same one the CLI uses. Building it
 reads the filesystem metadata once: the whole `$MFT` on NTFS, inode tables and directories on ext,
-or inode B+trees, inode chunks and directories on XFS. On FAT and exFAT azvhd walks the directories.
+or inode B+trees, inode chunks and directories on XFS. On FAT and exFAT Cloud Disk Explorer walks the directories.
 
 To build it, do one of the following:
 
@@ -262,14 +262,14 @@ Then choose a **Key source**:
   `azvhd azure open` for this disk name, or enter the snapshot's name or resource ID. The request
   runs while you wait and can take a few seconds.
   A data disk added to a VM after Azure Disk Encryption was enabled is encrypted with its own key,
-  but its snapshot has no encryption settings. azvhd then finds the vault through the VM the disk
+  but its snapshot has no encryption settings. Cloud Disk Explorer then finds the vault through the VM the disk
   is attached to and tries the keys in it. If the disk is no longer attached, enter the vault in
   **Key Vault name (optional)**. Only the key that unlocks the volume is saved.
-- **Files** can be at most 64 KiB. The browser reads the file and sends it only to the local azvhd
+- **Files** can be at most 64 KiB. The browser reads the file and sends it only to the local Cloud Disk Explorer
   server.
 - Passwords and passphrases are typed into a password field.
 
-azvhd verifies the key exactly as `azvhd unlock` does: it unlocks the volume and looks for a
+Cloud Disk Explorer verifies the key exactly as `azvhd unlock` does: it unlocks the volume and looks for a
 filesystem inside. It saves the key (mode 0600, in the same key file the CLI uses) only if the key
 works, then shows `Unlocked DISK / LABEL: ext inside. Key saved.` and refreshes the disk. A wrong
 key is reported ("the key did not unlock this LUKS volume") and nothing is saved. Keys are never
@@ -319,7 +319,7 @@ your browser, and other processes from using it:
 | Host header check | Requests are refused (HTTP 421) unless the `Host` header is exactly `127.0.0.1:PORT` or `localhost:PORT`. This defeats DNS rebinding, where a hostile website points its own domain name at 127.0.0.1. |
 | Session token | A random token is created each run. Every API request must send it in the `X-Azvhd-Token` header. The token is never accepted in a URL query string. |
 | Unlock keys | Unlock keys are verified and saved like `azvhd unlock`, never echoed, and failed attempts are limited to 5 per volume per minute. |
-| Launch file | azvhd does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page that redirects to the session link into `$AZVHD_CONFIG/gui/` (directory mode 0700, file mode 0600), opens the browser on that file, and deletes the file after 15 seconds and when the server stops. |
+| Launch file | Cloud Disk Explorer does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page that redirects to the session link into `$AZVHD_CONFIG/gui/` (directory mode 0700, file mode 0600), opens the browser on that file, and deletes the file after 15 seconds and when the server stops. |
 | URL fragment | The token is in the `#token=` fragment, which browsers do not send to servers or in `Referer` headers. The page moves it into session storage and removes it from the address bar. |
 | Download tickets | A plain download link cannot send a header. So the page first asks the API (with the token) for a ticket, and puts only the ticket in the link. A ticket is random, works once, expires after 60 seconds, and is bound to one disk, volume, entry and stream. |
 | No CORS | The server sends no `Access-Control-*` headers and refuses `OPTIONS` requests. JSON request bodies must have `Content-Type: application/json`, which other websites cannot send without a preflight. So other origins can neither call the API nor read its responses. |
@@ -342,7 +342,7 @@ See [SECURITY.md](../../SECURITY.md) for the full threat model.
 | Symptom | Cause and fix |
 |---|---|
 | "This page needs its session link" | The tab has no token. Use the link from the current `azvhd gui` run, or restart it. |
-| "Cannot reach the azvhd gui server. Is it still running?" | The server stopped. Restart `azvhd gui` and open the new link. |
+| "Cannot reach the Cloud Disk Explorer server. Is it still running?" | The server stopped. Restart `azvhd gui` and open the new link. |
 | A disk shows "Can't open: ..." | The SAS URL expired or is wrong, or the image path no longer exists. Renew it (`azvhd azure renew NAME`) or add the disk again under the same name with a new URL, then **Refresh** (or click the error). |
 | Reads fail on a disk that opened earlier in this session | The SAS URL probably expired. Renew it (`azvhd azure renew NAME`) or add the disk again under the same name, then choose **Refresh** on the disk. **Refresh** re-reads the source URL and reopens the disk, unless an index build or export on that disk is running. |
 | An unlocked volume still shows as locked | Choose **Refresh** on the disk (for example after `azvhd unlock` on the command line). If it is still locked, the saved key no longer unlocks the volume: unlock it again. |

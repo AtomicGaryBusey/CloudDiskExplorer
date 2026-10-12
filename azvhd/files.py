@@ -54,7 +54,7 @@ def _special_ntfs_contents(fs, record, entry):
         return stream, runs, fs.cluster_size
     if tag == _DEDUP:
         raise ContentsUnavailable("Data Deduplication: the contents are in the chunk store "
-                                  "(System Volume Information\\Dedup), which azvhd can't read yet")
+                                  "(System Volume Information\\Dedup), which Cloud Disk Explorer can't read yet")
     if tag & 0xFFFF0FFF == _CLOUD_MASK:
         try:
             runs = record.dataruns("")

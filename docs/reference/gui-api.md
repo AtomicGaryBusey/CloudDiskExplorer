@@ -257,7 +257,7 @@ Response `200`:
 
 | Field | Meaning |
 |---|---|
-| `version` | azvhd version |
+| `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 

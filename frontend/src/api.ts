@@ -135,7 +135,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<{ 
       cache: "no-store",
     });
   } catch {
-    throw new ApiError("Cannot reach the azvhd gui server. Is it still running?", 0, "offline");
+    throw new ApiError("Cannot reach the Cloud Disk Explorer server. Is it still running?", 0, "offline");
   }
   const text = await response.text();
   let data: unknown = null;

@@ -1,4 +1,4 @@
-# Evidence handling with azvhd
+# Evidence handling with Cloud Disk Explorer
 
 This page is for investigators who need to explain and defend how they acquired and examined
 evidence with azvhd.
@@ -10,7 +10,7 @@ evidence with azvhd.
 | Browsing, indexing, extracting, collecting | HTTP `HEAD` and `GET` only, through a read-only SAS. Nothing can be written |
 | `azvhd azure open --snapshot` | Creates a new snapshot. The source disk isn't modified |
 | `azvhd azure open`, `renew` | Grants read access on a snapshot (its state becomes `ActiveSAS`) |
-| `azvhd azure close` | Revokes access. With `--delete-snapshot`, deletes a snapshot that azvhd created, and nothing else |
+| `azvhd azure close` | Revokes access. With `--delete-snapshot`, deletes a snapshot that Cloud Disk Explorer created, and nothing else |
 
 Record the snapshot's resource ID and creation time in your notes. They identify the evidence.
 
@@ -23,7 +23,7 @@ HTTP request:
 {"t": 1791791529.79, "method": "GET", "status": 206, "seconds": 0.21, "range": [593494016, 594018303]}
 ```
 
-- The SAS token never appears in it. URLs are redacted everywhere azvhd stores them.
+- The SAS token never appears in it. URLs are redacted everywhere Cloud Disk Explorer stores them.
 - `source.json` records the redacted URL, size, ETag and Last-Modified time of the blob that was
   read.
 
@@ -65,7 +65,7 @@ Output files are opened with exclusive creation, so a file is never overwritten.
 
 ## Hostile evidence
 
-A compromised system can carry data crafted to attack the tools that examine it. azvhd assumes
+A compromised system can carry data crafted to attack the tools that examine it. Cloud Disk Explorer assumes
 that it does:
 
 - **Terminal output.** File names, link targets, partition names and error text are printed with

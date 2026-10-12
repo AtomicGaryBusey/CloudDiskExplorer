@@ -10,7 +10,7 @@ the reparse point sees a file of the correct size that contains only zeros. Ther
 On Windows 10/11 and Server, CompactOS and `compact /exe` compress many system binaries this way,
 so an investigator could hash, scan or analyse "files" that are only zeros.
 
-azvhd now reads the reparse data, which names the algorithm:
+Cloud Disk Explorer now reads the reparse data, which names the algorithm:
 
 | Algorithm | Chunk size | Decoder |
 |---|---|---|
@@ -32,7 +32,7 @@ can't be detected.
 prefetches input bytes into a 32-bit buffer, so the loop ends while the last symbols are still
 buffered. In the test file, 2 of 16 WOF chunks came out as 4,095 bytes instead of 4,096 (and 5
 overshot to 4,099, which is harmless once truncated). MS-XCA streams end by output length, so
-azvhd's decoder (`azvhd/xpress.py`) decodes until the requested size has been produced. It also
+Cloud Disk Explorer's decoder (`azvhd/xpress.py`) decodes until the requested size has been produced. It also
 uses a 15-bit lookup table instead of a bit-by-bit tree walk.
 
 Reported upstream as [fox-it/dissect.util#144](https://github.com/fox-it/dissect.util/issues/144).
@@ -41,8 +41,8 @@ and decodes none of its 16 chunks correctly; the issue says so.
 
 ## Other reparse types that hide data
 
-| Type | What azvhd does |
+| Type | What Cloud Disk Explorer does |
 |---|---|
-| Data Deduplication (`IO_REPARSE_TAG_DEDUP`) | The contents are in the chunk store (`System Volume Information\Dedup`). azvhd raises a clear error |
-| Cloud Files placeholder with no local data | azvhd raises a clear error |
-| EFS-encrypted file (attribute `0x4000`) | The contents are ciphertext without the user's EFS key. azvhd exports them with a warning and a manifest note |
+| Data Deduplication (`IO_REPARSE_TAG_DEDUP`) | The contents are in the chunk store (`System Volume Information\Dedup`). Cloud Disk Explorer raises a clear error |
+| Cloud Files placeholder with no local data | Cloud Disk Explorer raises a clear error |
+| EFS-encrypted file (attribute `0x4000`) | The contents are ciphertext without the user's EFS key. Cloud Disk Explorer exports them with a warning and a manifest note |

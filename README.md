@@ -1,22 +1,24 @@
-# azvhd
+# Cloud Disk Explorer
 
 Browse and extract files from Azure VM disks **without downloading the disk** and without
 attaching it to a VM. Give it a read-only SAS URL for a disk snapshot and it reads the partition
 table and filesystem over HTTPS, fetching only the parts it needs.
 
-> Working name. Status: early development (v0.1). Command line, plus a local graphical browser (`azvhd gui`).
+> Status: early development (v0.1). Command line, plus a local graphical browser (`azvhd gui`).
+> Azure is the only cloud supported today. Only the bottom layer (range reads and the list of
+> written blocks) is cloud-specific, so other clouds can be added later.
 
 ## Why
 
 Forensic triage of an Azure VM usually means downloading a 127 GB disk, or attaching a copy to an
-analysis VM. azvhd reads the disk where it is. An Azure disk is a fixed-size VHD, which is a raw
+analysis VM. Cloud Disk Explorer reads the disk where it is. An Azure disk is a fixed-size VHD, which is a raw
 disk image with a 512-byte footer, and a SAS URL accepts HTTP range requests. So any byte of the
 disk can be read on demand.
 
 ## How it stays fast
 
 Reading a filesystem one pointer at a time over the network costs one round trip per pointer.
-That's thousands of round trips for a Windows directory tree. azvhd instead fetches each
+That's thousands of round trips for a Windows directory tree. Cloud Disk Explorer instead fetches each
 filesystem's core metadata in a few large parallel batches, then builds a local index:
 
 | Filesystem | Prefetched first | Then |
@@ -54,7 +56,7 @@ Other details:
 
 ## Getting a SAS URL
 
-With the Azure CLI signed in (`az login`), azvhd can do it for you:
+With the Azure CLI signed in (`az login`), Cloud Disk Explorer can do it for you:
 
 ```sh
 azvhd azure disks                                  # disks and snapshots, with encryption warnings
@@ -63,10 +65,10 @@ azvhd azure renew web01                            # extend access
 azvhd azure close web01 --delete-snapshot          # revoke, and delete the snapshot azvhd made
 ```
 
-azvhd never reads a disk directly. A snapshot leaves the source disk untouched, and an active
-export SAS on a disk prevents its VM from starting. `--snapshot` is required before azvhd
+Cloud Disk Explorer never reads a disk directly. A snapshot leaves the source disk untouched, and an active
+export SAS on a disk prevents its VM from starting. `--snapshot` is required before Cloud Disk Explorer
 creates anything in your subscription, and `close --delete-snapshot` only deletes snapshots that
-azvhd created. SAS URLs are stored in `~/.config/azvhd/sas/` with mode 0600.
+Cloud Disk Explorer created. SAS URLs are stored in `~/.config/azvhd/sas/` with mode 0600.
 
 To do it by hand:
 
@@ -123,9 +125,9 @@ azvhd unlock web01 -v 3 --bek KEY.BEK     # or a BEK file, --recovery-password, 
 
 The key is verified, then saved with mode 0600. Only ciphertext crosses the network, and
 decryption happens locally. On Linux ADE disks the OS volume's LUKS header is detached (it lives in
-`/luks/osluksheader` on a separate boot partition); azvhd finds it automatically. The GUI can unlock
+`/luks/osluksheader` on a separate boot partition); Cloud Disk Explorer finds it automatically. The GUI can unlock
 volumes too (**Unlock…**). BitLocker volumes keep the fast `$MFT` prefetch, because BitLocker
-maps sectors one to one. azvhd includes fixes for two bugs in dissect.fve's handling of
+maps sectors one to one. Cloud Disk Explorer includes fixes for two bugs in dissect.fve's handling of
 Encrypt-On-Write volumes (used by ADE), which otherwise silently return corrupt data for part of
 the volume (see `azvhd/fvefix.py`).
 

@@ -1,6 +1,6 @@
 # Finding: preallocated space was read as file contents (NTFS ValidDataLength, XFS unwritten extents)
 
-**Status:** fixed in azvhd. NTFS: `files.ValidLengthStream` (azvhd's own reader); the evidence was
+**Status:** fixed in azvhd. NTFS: `files.ValidLengthStream` (Cloud Disk Explorer's own reader); the evidence was
 added to the existing upstream issue
 [fox-it/dissect.ntfs#59](https://github.com/fox-it/dissect.ntfs/issues/59). XFS: `azvhd/xfsfix.py`;
 reported upstream as [fox-it/dissect.xfs#55](https://github.com/fox-it/dissect.xfs/issues/55).
@@ -20,7 +20,7 @@ often a deleted file's data.
 - **ext4** has the same concept (the high bit of `ee_len`). dissect.extfs already reads these as
   zeros.
 
-dissect.ntfs ignores the VDL, and dissect.xfs ignores the unwritten flag. Before the fix, azvhd
+dissect.ntfs ignores the VDL, and dissect.xfs ignores the unwritten flag. Before the fix, Cloud Disk Explorer
 extracted the stale blocks as the file's contents. The results:
 
 - **Wrong hashes.** An extracted file's SHA-256 doesn't match what Windows or Linux reports for the
@@ -49,17 +49,17 @@ hashes and the contamination of the content were still wrong.
 random data, deleted it, then created `prealloc.bin` (`fsutil file createnew`, 8 MiB, VDL 0) and
 `partial.bin` (1 MiB written, size set to 6 MiB). Windows' own SHA-256 values:
 
-| File | Windows | azvhd before | azvhd now |
+| File | Windows | Cloud Disk Explorer before | Cloud Disk Explorer now |
 |---|---|---|---|
 | `prealloc.bin` | `2daeb1f3…` | `7636def5…` (8,355,943 non-zero bytes of the deleted data) | `2daeb1f3…` |
 | `partial.bin` | `fa4aefd4…` | `669d1f24…` | `fa4aefd4…` |
 
 **XFS and ext4 on Linux** (`tests/fixtures/make-prealloc.sh`, `tests/test_prealloc.py`).
 `fallocate` was used over blocks of deleted files, including a file with a hole, then an unwritten
-extent, then data. On XFS, azvhd returned the deleted files' text for all three files; it now
+extent, then data. On XFS, Cloud Disk Explorer returned the deleted files' text for all three files; it now
 matches Linux. ext4 matched before and after.
 
-## What azvhd does now
+## What Cloud Disk Explorer does now
 
 - Every read (`cat`, `cp`, `collect`, GUI download and export) returns zeros past the NTFS VDL and
   for XFS unwritten extents, as the OS does. Those regions are not downloaded at all.

@@ -2,12 +2,12 @@
 
 Microsoft does not document the Storage Spaces on-disk format, and dissect has no support for it.
 This is what we observed on Windows Server 2022: a pool of two 8 GiB Azure data disks, with one
-simple (striped) space of 2 columns and a 64 KiB interleave. azvhd implements it in
+simple (striped) space of 2 columns and a 64 KiB interleave. Cloud Disk Explorer implements it in
 `azvhd/spaces.py`.
 
 ## Verification
 
-The space held a BitLocker volume (Azure Disk Encryption), with NTFS inside. azvhd reassembled the
+The space held a BitLocker volume (Azure Disk Encryption), with NTFS inside. Cloud Disk Explorer reassembled the
 space from snapshots of the two member disks, unlocked BitLocker with the volume's ADE key, and
 read `known.txt` and `random-30M.bin`. Both match the SHA-256 values Windows recorded.
 
@@ -60,7 +60,7 @@ member offset = pool_partition_offset + (physical_units + 2) * 256 MiB + in_slab
 
 ## Why the interleave is verified, not read
 
-azvhd does not trust any single metadata field for the interleave. It tries 4 KiB to 16 MiB and
+Cloud Disk Explorer does not trust any single metadata field for the interleave. It tries 4 KiB to 16 MiB and
 accepts only if exactly one candidate passes these checks:
 - **GPT:** the GPT header is valid.
 - **BitLocker:** the three metadata-block copies agree.

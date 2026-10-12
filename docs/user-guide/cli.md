@@ -1,9 +1,9 @@
-# azvhd command-line reference
+# Cloud Disk Explorer command-line reference
 
 This page covers every `azvhd` subcommand and flag, the output formats, exit status, environment
-variables, and where azvhd keeps its files. It ends with an end-to-end investigation walkthrough.
+variables, and where Cloud Disk Explorer keeps its files. It ends with an end-to-end investigation walkthrough.
 
-For the graphical browser, see [gui.md](gui.md). For how azvhd works internally, see
+For the graphical browser, see [gui.md](gui.md). For how Cloud Disk Explorer works internally, see
 [../architecture.md](../architecture.md).
 
 - [Installation](#installation)
@@ -24,7 +24,7 @@ For the graphical browser, see [gui.md](gui.md). For how azvhd works internally,
 
 ## Installation
 
-azvhd needs Python 3.10 or later.
+Cloud Disk Explorer needs Python 3.10 or later.
 
 ```sh
 uv pip install -e .        # or: pip install -e .
@@ -57,7 +57,7 @@ Azure CLI.
 | [`azure disks`](#azure-disks) | List managed disks and snapshots | no |
 | [`azure open`](#azure-open) | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it | no |
 | [`azure renew`](#azure-renew) | Grant a new SAS for a name opened with `azure open` | no |
-| [`azure close`](#azure-close) | Revoke the SAS, and optionally delete a snapshot that azvhd created | no |
+| [`azure close`](#azure-close) | Revoke the SAS, and optionally delete a snapshot that Cloud Disk Explorer created | no |
 | [`gui`](#gui) | Start the local graphical browser | no |
 
 Commands that need the index build it on first use and reuse it afterwards. See
@@ -67,12 +67,12 @@ Commands that need the index build it on first use and reuse it afterwards. See
 
 ### The DISK argument
 
-Most commands take a `DISK` argument. azvhd resolves it in this order:
+Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this order:
 
 1. `-`: read the URL from the `AZVHD_URL` environment variable. If the variable is unset or empty,
    the command fails with `AZVHD_URL is not set`.
 2. A name saved with [`add`](#add) or [`azure open`](#azure-open). If the saved value is
-   `@/path/to/file`, azvhd reads the URL from that file each time, so a renewed SAS is used
+   `@/path/to/file`, Cloud Disk Explorer reads the URL from that file each time, so a renewed SAS is used
    automatically.
 3. A string that starts with `http://` or `https://`: used as the URL.
 4. An existing local path: a raw disk image or a fixed VHD (a raw image with a 512-byte footer).
@@ -112,13 +112,13 @@ key for it.
 
 Recognized filesystems are NTFS, ext2/3/4, XFS, FAT and exFAT, tried in that order. Encrypted
 volumes are BitLocker (including Azure Disk Encryption on Windows) and LUKS (including Azure Disk
-Encryption on Linux). azvhd records the detected kind of each volume it probes in `volumes.json` in
+Encryption on Linux). Cloud Disk Explorer records the detected kind of each volume it probes in `volumes.json` in
 the disk's cache directory (remote disks only), so `auto` does not probe every partition on every
 command.
 
 Azure Disk Encryption on a Linux **OS disk** uses LUKS with a *detached header*: the encrypted root
 partition has no LUKS header of its own. ADE adds a small (256 MiB) ext2 boot partition that holds
-a 32 MiB LUKS2 header in the file `/luks/osluksheader`. azvhd finds that header automatically: a
+a 32 MiB LUKS2 header in the file `/luks/osluksheader`. Cloud Disk Explorer finds that header automatically: a
 volume larger than 2 GiB with no recognized filesystem and no BitLocker or LUKS signature is
 treated as LUKS if a volume of at most 2 GiB on the same disk (ext or FAT) contains
 `/luks/osluksheader`. `info` shows such a volume as `luks, header LABEL:/luks/osluksheader`. ADE
@@ -155,10 +155,10 @@ azvhd info pool
 ```
 
 `NAME` is the friendly name of the storage space. If it is wrong or missing, the error lists the
-spaces in the pool. azvhd reads the pool metadata from the members, then checks the interleave
+spaces in the pool. Cloud Disk Explorer reads the pool metadata from the members, then checks the interleave
 against the filesystem it finds in the space (see
 [findings/storage-spaces.md](../findings/storage-spaces.md)). If no interleave checks out, or more
-than one does, the command stops: azvhd never guesses. Mirror and parity spaces are not supported
+than one does, the command stops: Cloud Disk Explorer never guesses. Mirror and parity spaces are not supported
 yet.
 
 Volume labels that contain `:` or `/` are fine on the command line. Index file names replace both
@@ -176,12 +176,12 @@ filesystem.
 | `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS only: the alternate data stream `STREAM` of `PATH`. `PATH` may also be `@N`. |
 | `PATH::$DATA`, `PATH:STREAM:$DATA` | `/boot.ini::$DATA` | The Windows forms of the same: the main stream, and a named stream. |
 | `PATH:NAME:$TYPE` | `/Windows:$I30:$INDEX_ALLOCATION` | NTFS only, `cat` only: the raw contents of an attribute of type `$TYPE` (for example `$INDEX_ALLOCATION`, `$REPARSE_POINT`, `$LOGGED_UTILITY_STREAM`). `NAME` may be empty (`PATH::$REPARSE_POINT`). Useful for carving INDX slack. |
-| `\xNN`, `\uNNNN`, `\UNNNNNNNN` | `/Docs/report.doc:\x05SummaryInformation` | A character given as 2, 4 or 8 hex digits, in a path or a stream name. azvhd prints names that contain non-printable characters in this form (see [Output conventions](#output-conventions)), so you can type them back. Some NTFS stream names start with a control character. |
+| `\xNN`, `\uNNNN`, `\UNNNNNNNN` | `/Docs/report.doc:\x05SummaryInformation` | A character given as 2, 4 or 8 hex digits, in a path or a stream name. Cloud Disk Explorer prints names that contain non-printable characters in this form (see [Output conventions](#output-conventions)), so you can type them back. Some NTFS stream names start with a control character. |
 | `/$Orphan/...` | `/$Orphan/notes.txt` | NTFS entries whose parent directory no longer exists, or whose parent MFT record was reused. |
 
 Things to know about paths:
 
-- **Case.** On NTFS, FAT and exFAT, path lookups ignore case, as Windows does: azvhd tries an exact
+- **Case.** On NTFS, FAT and exFAT, path lookups ignore case, as Windows does: Cloud Disk Explorer tries an exact
   match first, then a case-insensitive one (SQLite `NOCASE`, which folds ASCII letters only). On
   ext and XFS, lookups are case-sensitive. FAT short (8.3) names appear in upper case, for example
   `HELLO.TXT`. `find` matches ASCII letters without regard to case on every filesystem.
@@ -211,11 +211,11 @@ How the index is built depends on the filesystem:
 
 | Filesystem | Metadata prefetch | Parser | Deleted entries |
 |---|---|---|---|
-| NTFS | The whole `$MFT`, in one batch of parallel requests (when the volume is contiguous on disk) | azvhd's own MFT record parser (`azvhd/mftfast.py`) | Yes: MFT records not in use, flagged deleted |
+| NTFS | The whole `$MFT`, in one batch of parallel requests (when the volume is contiguous on disk) | Cloud Disk Explorer's own MFT record parser (`azvhd/mftfast.py`) | Yes: MFT records not in use, flagged deleted |
 | ext2/3/4 | Used inode tables, then directory blocks (when contiguous). ext2 and ext3 group descriptors have no unused-inode count, so their whole inode tables are fetched. If the planner fails, the build logs `ext prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.extfs` | No |
 | XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs `xfs prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.xfs` | No |
 | FAT | None | Directory walk with dissect | No |
-| exFAT | None | azvhd's own reader (`azvhd/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters (which may have been reused); fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are listed but not entered. |
+| exFAT | None | Cloud Disk Explorer's own reader (`azvhd/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters (which may have been reused); fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are listed but not entered. |
 
 "Contiguous" means the volume has an absolute offset on the disk: a partition, a linear LVM
 volume in one segment, a BitLocker volume, or a LUKS volume on one of these (its offset is shifted
@@ -371,7 +371,7 @@ exclusive. A summary goes to stderr:
 `N ranges, X GiB written of Y GiB`.
 
 Only Azure page blobs (which includes managed disk and snapshot exports) support this. For other
-sources the command fails with `this source does not support Get Page Ranges`. azvhd uses the same
+sources the command fails with `this source does not support Get Page Ranges`. Cloud Disk Explorer uses the same
 list to serve never-written regions as zeros without downloading them.
 
 ### index
@@ -545,26 +545,26 @@ Behavior:
   next to it as `NAME[$EFS]`; see [findings/efs-ciphertext-length.md](../findings/efs-ciphertext-length.md).
 - **Deleted files.** `--deleted` controls deleted entries found by a recursive copy (`-r`).
   An entry you name explicitly, by path or `@N`, is meant to be copied even without `--deleted`,
-  but currently it is not: see [Known issues](#known-issues). azvhd reads whatever the deleted
+  but currently it is not: see [Known issues](#known-issues). Cloud Disk Explorer reads whatever the deleted
   entry's metadata still points to. Those clusters may have been reused, so check the content.
 - **Safe paths.** Every path component is sanitized. Control characters, `/` and `\` become `_`,
   and `.` and `..` become `_` and `__`. On Windows, names that Windows can't create are changed
   too: `<>:"|?*` become `_`, reserved device names get a leading `_` (`_CON`, `_aux.txt`), and a
-  trailing dot or space becomes `_`. The manifest keeps the original path. azvhd refuses to write anywhere outside `OUTPUT`, including
+  trailing dot or space becomes `_`. The manifest keeps the original path. Cloud Disk Explorer refuses to write anywhere outside `OUTPUT`, including
   through a symbolic link planted in it.
-- **No overwriting.** azvhd never overwrites a file. If the destination exists, or another entry
+- **No overwriting.** Cloud Disk Explorer never overwrites a file. If the destination exists, or another entry
   in the same run already used it, the new file gets a suffix: ` (deleted, ref N)` or ` (ref N)`
   for entries with a number, then a counter (` 2`, ` 3`, ...). Entries without a number (FAT,
   exFAT) get a counter alone. The suffix goes before the first `.` in the name, for example
   `notes (deleted, ref 99).txt` or `HELLO 1.TXT`.
-- **Prefetch.** When copying more than one file, azvhd first fetches the contents of all files up
+- **Prefetch.** When copying more than one file, Cloud Disk Explorer first fetches the contents of all files up
   to 256 MiB each in parallel batches (contiguous volumes only), then copies them one by one.
 - **Errors.** A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped;
   the rest continue. The summary line `copied X of Y file(s), ...` shows how many succeeded. If any
-  file failed, azvhd also prints `warning: N file(s) failed; see the messages above` and exits
+  file failed, Cloud Disk Explorer also prints `warning: N file(s) failed; see the messages above` and exits
   with status 1.
 - **Permissions.** Output directories and files are created private to you (mode 0700 and 0600),
-  because azvhd runs with umask 077. See [Files, keys and caches](#files-keys-and-caches).
+  because Cloud Disk Explorer runs with umask 077. See [Files, keys and caches](#files-keys-and-caches).
 
 Progress on stderr shows `[n/total] PATH (SIZE) sha256=...` per file.
 
@@ -588,7 +588,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
 | `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. |
 
-Manifests written by earlier versions have no `notes` column; azvhd appends rows without it
+Manifests written by earlier versions have no `notes` column; Cloud Disk Explorer appends rows without it
 to such files rather than mixing column sets.
 
 `size` is what was actually read. It can differ from the indexed size, for example for a deleted
@@ -748,8 +748,8 @@ If several key options are given, the first in the order above is used.
 
 What happens:
 
-1. azvhd checks that the volume starts with a BitLocker or LUKS header. If it has neither, no
-   recognized filesystem, and no `--header`, azvhd looks for an Azure Disk Encryption detached
+1. Cloud Disk Explorer checks that the volume starts with a BitLocker or LUKS header. If it has neither, no
+   recognized filesystem, and no `--header`, Cloud Disk Explorer looks for an Azure Disk Encryption detached
    header (see [Volume labels](#volume-labels)) and prints
    `volume LABEL has no LUKS header of its own; using the detached header 1:/luks/osluksheader`.
    If none is found, it fails with `volume LABEL is not BitLocker or LUKS encrypted`.
@@ -793,7 +793,7 @@ saved name, or the URL without its query string; it never holds a SAS token.
 > list. Prefer `--bek`, `--keyfile` or `--keyvault` where you can, use the GUI's **Unlock…**
 > dialog, or clear your history afterwards.
 
-azvhd includes fixes for two bugs in `dissect.fve`'s handling of BitLocker Encrypt-On-Write
+Cloud Disk Explorer includes fixes for two bugs in `dissect.fve`'s handling of BitLocker Encrypt-On-Write
 volumes, which Azure Disk Encryption uses. See `azvhd/fvefix.py` and
 [findings/dissect-fve-eow.md](../findings/dissect-fve-eow.md).
 
@@ -820,7 +820,7 @@ snapshot azvhd-web01-os-20240305101500                           rg-prod        
 ```
 
 Columns are kind, name, resource group, location, OS type, size, disk state, and the VM that uses
-the disk (`vm=`) or the snapshot's source (`from=`). A `!` line warns about disks azvhd cannot read
+the disk (`vm=`) or the snapshot's source (`from=`). A `!` line warns about disks Cloud Disk Explorer cannot read
 as-is: Azure Disk Encryption (needs the key, see [`unlock`](#unlock)) and Confidential VM disks
 (encrypted with keys bound to the VM; cannot be read).
 
@@ -837,21 +837,21 @@ azvhd azure open --name NAME [--snapshot] [--duration DURATION] [--subscription 
 | Option | Meaning |
 |---|---|
 | `TARGET` | A snapshot or disk name (must be unique across the listed subscription), or a full resource ID |
-| `--name NAME` | The short name to use with other azvhd commands (required) |
+| `--name NAME` | The short name to use with other Cloud Disk Explorer commands (required) |
 | `--snapshot` | Required when `TARGET` is a disk: create an incremental snapshot of it first |
 | `--duration DURATION` | SAS lifetime: seconds, or a number with `s`, `m`, `h` or `d` (default `4h`) |
 | `--subscription SUBSCRIPTION` | Subscription to search when `TARGET` is a name |
 
-azvhd never grants access to a disk itself. If `TARGET` is a disk and `--snapshot` is missing, the
-command stops without changing anything. With `--snapshot`, azvhd creates an incremental snapshot
+Cloud Disk Explorer never grants access to a disk itself. If `TARGET` is a disk and `--snapshot` is missing, the
+command stops without changing anything. With `--snapshot`, Cloud Disk Explorer creates an incremental snapshot
 in the disk's resource group, named `azvhd-<disk name>-<UTC timestamp>` and tagged
 `created-by=azvhd`, `azvhd-source=<disk name>` and `azvhd-created=<timestamp>`.
 
-Then azvhd runs `az snapshot grant-access --access-level Read` and:
+Then Cloud Disk Explorer runs `az snapshot grant-access --access-level Read` and:
 
 - writes the SAS URL to `$AZVHD_CONFIG/sas/NAME` (mode 0600),
 - saves `NAME` in `sources.json` as `@$AZVHD_CONFIG/sas/NAME`,
-- records the snapshot ID, whether azvhd created it, and the expiry time in
+- records the snapshot ID, whether Cloud Disk Explorer created it, and the expiry time in
   `$AZVHD_CONFIG/azure.json` (mode 0600).
 
 Writes to Azure: the snapshot (only with `--snapshot`) and the access grant. See
@@ -878,11 +878,11 @@ azvhd azure close [--delete-snapshot] NAME
 
 | Option | Meaning |
 |---|---|
-| `--delete-snapshot` | Also delete the snapshot. Allowed only if azvhd created it with `azure open --snapshot`. |
+| `--delete-snapshot` | Also delete the snapshot. Allowed only if Cloud Disk Explorer created it with `azure open --snapshot`. |
 
-azvhd runs `az snapshot revoke-access`, then (with `--delete-snapshot`) `az snapshot delete`. It
+Cloud Disk Explorer runs `az snapshot revoke-access`, then (with `--delete-snapshot`) `az snapshot delete`. It
 removes `sas/NAME`, the `sources.json` entry and the `azure.json` record. If you ask to delete a
-snapshot that azvhd did not create, the command refuses before changing anything.
+snapshot that Cloud Disk Explorer did not create, the command refuses before changing anything.
 
 The local cache and index are kept. Delete the directory shown by `azvhd info` when you no longer
 need them.
@@ -924,7 +924,7 @@ azvhd: error: RemoteError: HTTP 403 Forbidden from https://md-xxxx.blob.storage.
 ```
 
 The message has every URL query string (SAS token) removed, including the bare `/path?...&sig=...`
-form that `requests` puts in its messages, and non-printable characters escaped. azvhd never prints
+form that `requests` puts in its messages, and non-printable characters escaped. Cloud Disk Explorer never prints
 a raw Python traceback by default. With `AZVHD_DEBUG` set to any non-empty value, it also prints the
 traceback, with query strings removed in the same way.
 
@@ -947,7 +947,7 @@ frontend development server; see `frontend/README.md`.
 ## Files, keys and caches
 
 Every `azvhd` command (including `gui`) sets the process umask to 077 before it does anything else.
-So every file and directory azvhd creates (configuration, caches, indexes, audit logs, saved keys,
+So every file and directory Cloud Disk Explorer creates (configuration, caches, indexes, audit logs, saved keys,
 and the files and directories that `cp`, `collect` and GUI exports write) is readable only by you:
 mode 0600 for files and 0700 for directories. Directories that already existed keep their mode.
 
@@ -955,7 +955,7 @@ mode 0600 for files and 0700 for directories. Directories that already existed k
 
 | Path | Mode | Written by | Content |
 |---|---|---|---|
-| `$AZVHD_CONFIG/` | 0700 when azvhd creates it | | |
+| `$AZVHD_CONFIG/` | 0700 when Cloud Disk Explorer creates it | | |
 | `sources.json` | 0600 | `add`, `azure open`, `azure close`, GUI | `{NAME: VALUE}` where `VALUE` is a URL, `@/path/to/url-file`, or a local image path |
 | `sas/NAME` | 0600 (directory 0700) | `azure open`, `azure renew` | One SAS URL |
 | `azure.json` | 0600 | `azure open`, `azure renew`, `azure close` | `{NAME: {"snapshot": ID, "created_by_azvhd": bool, "expires": UNIX_TIME}}` |
@@ -1004,11 +1004,11 @@ The cache root also holds `unopened-requests.jsonl` (see [The audit log](#the-au
 The cache holds file names, metadata and parts of the evidence. It is private to you (see above),
 but keep it on storage you control.
 
-A cache from azvhd v0.1 (1 MiB chunks, `chunks.bitmap`) is adopted automatically.
+A cache from Cloud Disk Explorer v0.1 (1 MiB chunks, `chunks.bitmap`) is adopted automatically.
 
 ### The audit log
 
-`audit.jsonl` records every HTTP request azvhd sends for that disk, including retries:
+`audit.jsonl` records every HTTP request Cloud Disk Explorer sends for that disk, including retries:
 
 ```json
 {"t": 1709634001.53, "method": "GET", "status": 206, "seconds": 0.0841, "range": [1048576, 5242879]}
@@ -1018,7 +1018,7 @@ A cache from azvhd v0.1 (1 MiB chunks, `chunks.bitmap`) is adopted automatically
 | Key | Meaning |
 |---|---|
 | `t` | Unix time the request started |
-| `method` | `HEAD` or `GET`. azvhd sends no other methods to the blob. |
+| `method` | `HEAD` or `GET`. Cloud Disk Explorer sends no other methods to the blob. |
 | `status` | HTTP status, or `null` if no response was received |
 | `seconds` | Duration |
 | `range` | Inclusive byte range requested, for data reads |
@@ -1035,7 +1035,7 @@ with an extra `url` key holding the URL without its query string.
 These are current behaviors to be aware of:
 
 - **Storage Spaces:** only simple (striped) spaces. Mirror and parity spaces are reported, not read.
-- **EFS** files are exported as ciphertext; azvhd does not decrypt them.
+- **EFS** files are exported as ciphertext; Cloud Disk Explorer does not decrypt them.
 - **Data Deduplication** and cloud placeholder files are reported as unreadable (their data is
   elsewhere).
 - **XFS B+tree-format directories** (very large directories) are read during the walk rather than
@@ -1079,7 +1079,7 @@ Note the volume labels, the cache directory, and the written size.
 azvhd unlock web01 -v 1 --keyvault
 ```
 
-On a Linux VM with Azure Disk Encryption, unlock the large root volume the same way; azvhd finds
+On a Linux VM with Azure Disk Encryption, unlock the large root volume the same way; Cloud Disk Explorer finds
 its detached LUKS header on the boot partition by itself.
 
 **5. Build the index.**

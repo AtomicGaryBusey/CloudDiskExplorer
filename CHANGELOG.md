@@ -22,7 +22,7 @@ measured and validated.
 - Reparse points: symlinks, junctions, WSL and Interix links; dedup and cloud placeholders are reported.
 - Windows stream syntax (`::$DATA`, `:stream:$DATA`, raw `$I30:$INDEX_ALLOCATION`).
 - Volume Shadow Copies as `LABEL@vssN` volumes, in the CLI and the GUI.
-- exFAT browsing with azvhd's own reader: deleted entry sets, FAT chains with loop checks, valid data length, `@N` by entry offset.
+- exFAT browsing with Cloud Disk Explorer's own reader: deleted entry sets, FAT chains with loop checks, valid data length, `@N` by entry offset.
 - Preallocated space reads as zeros, as on Windows and Linux: NTFS data past the valid data length, and XFS unwritten extents (a dissect.xfs bug). Previously a deleted file's data could be returned as file contents. `cat --raw` reads past the NTFS valid data length on purpose.
 - EFS files: exported as whole 512-byte ciphertext blocks (verified against Windows' raw EFS export) plus the `$EFS` attribute.
 - `azvhd diff`: files added, removed and changed between two volumes (a shadow copy and the live volume, or two snapshots).
@@ -55,7 +55,7 @@ measured and validated.
 - The directory walk skips directory loops instead of running forever (`directory_loops` in the index metadata).
 - `btime` on ext and XFS is the creation time only, never the change time; on FAT it is the FAT creation time.
 - `cp` and `collect` exit 1 when any file fails. (`cp` is also meant to copy deleted entries named explicitly without `--deleted`; that part does not work yet.)
-- All files azvhd creates (caches, indexes, audit logs, keys, extracted files) are private to the user (umask 077).
+- All files Cloud Disk Explorer creates (caches, indexes, audit logs, keys, extracted files) are private to the user (umask 077).
 
 ### GUI
 - `azvhd gui`: a local web app in the style of Azure Storage Explorer (Fluent UI). Token-protected, localhost only.

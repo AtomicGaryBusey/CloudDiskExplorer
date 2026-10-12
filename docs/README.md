@@ -1,10 +1,10 @@
-# azvhd documentation
+# Cloud Disk Explorer documentation
 
-azvhd browses and extracts files from Azure VM disks over a read-only SAS URL, using HTTP range
+Cloud Disk Explorer browses and extracts files from Azure VM disks over a read-only SAS URL, using HTTP range
 requests, without downloading the disk. Start with the [project README](../README.md) for an
 overview, then use the pages below.
 
-## Using azvhd
+## Using Cloud Disk Explorer
 
 | Page | Description |
 |---|---|
@@ -16,16 +16,16 @@ overview, then use the pages below.
 
 | Page | Description |
 |---|---|
-| [azure/access-and-snapshots.md](azure/access-and-snapshots.md) | Where SAS URLs come from, why azvhd reads snapshots and never live disks, and the limits that matter |
+| [azure/access-and-snapshots.md](azure/access-and-snapshots.md) | Where SAS URLs come from, why Cloud Disk Explorer reads snapshots and never live disks, and the limits that matter |
 | [azure/disk-encryption.md](azure/disk-encryption.md) | Reading disks protected by Azure Disk Encryption (BitLocker and dm-crypt keys in Key Vault) |
 
 ## Forensics
 
 | Page | Description |
 |---|---|
-| [forensics/evidence-handling.md](forensics/evidence-handling.md) | What touches the evidence, and how to explain and defend an acquisition made with azvhd |
+| [forensics/evidence-handling.md](forensics/evidence-handling.md) | What touches the evidence, and how to explain and defend an acquisition made with Cloud Disk Explorer |
 | [forensics/azure-artifacts.md](forensics/azure-artifacts.md) | Azure guest artifacts (VM agent, Run Command, extensions, provisioning) and what they reveal |
-| [forensics/ntfs-edge-cases.md](forensics/ntfs-edge-cases.md) | Every NTFS edge case and trap tested (links, the hard-link cap, streams, `$I30` tricks, hostile names, WOF, shadow copies, Storage Spaces) and how azvhd handles each |
+| [forensics/ntfs-edge-cases.md](forensics/ntfs-edge-cases.md) | Every NTFS edge case and trap tested (links, the hard-link cap, streams, `$I30` tricks, hostile names, WOF, shadow copies, Storage Spaces) and how Cloud Disk Explorer handles each |
 
 ## How it works
 
@@ -35,7 +35,7 @@ overview, then use the pages below.
 | [design/remote-block-layer.md](design/remote-block-layer.md) | Design of the page cache and HTTP request strategy in `blob.py` |
 | [design/metadata-prefetch.md](design/metadata-prefetch.md) | Design of the batched metadata prefetch planners for NTFS, ext and XFS |
 | [design/fast-mft-parser.md](design/fast-mft-parser.md) | Design of the minimal NTFS MFT record parser used to build the index |
-| [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md) | Finding: dissect.fve misreads BitLocker Encrypt-On-Write volumes, and azvhd's workaround (reported upstream) |
+| [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md) | Finding: dissect.fve misreads BitLocker Encrypt-On-Write volumes, and Cloud Disk Explorer's workaround (reported upstream) |
 | [findings/dissect-ntfs-attribute-header.md](findings/dissect-ntfs-attribute-header.md) | Finding: dissect.ntfs drops attributes near the end of full MFT records (reported upstream) |
 | [findings/dissect-vss-previous-bitmap.md](findings/dissect-vss-previous-bitmap.md) | Finding: dissect.volume can't read most of a shadow copy that has no previous bitmap (reported upstream) |
 | [findings/wof-compression.md](findings/wof-compression.md) | Finding: WOF-compressed files read as zeros; XPRESS and LZX decoding; dissect.util's XPRESS Huffman decoder drops trailing data (reported upstream) |
@@ -43,7 +43,7 @@ overview, then use the pages below.
 | [findings/stale-data-in-preallocated-space.md](findings/stale-data-in-preallocated-space.md) | Finding: preallocated space (NTFS valid data length, XFS unwritten extents) was read as file contents; 123 such files on a clean Windows Server (reported upstream) |
 | [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple spaces), reverse-engineered |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
-| [research-log.md](research-log.md) | What was tried, measured and learned while building azvhd, including all performance figures |
+| [research-log.md](research-log.md) | What was tried, measured and learned while building Cloud Disk Explorer, including all performance figures |
 
 ## Contributing
 

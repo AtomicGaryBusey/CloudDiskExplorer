@@ -1,6 +1,6 @@
-# Contributing to azvhd
+# Contributing to Cloud Disk Explorer
 
-Thank you for helping. azvhd is a forensic tool: people use its output as evidence. Contributions
+Thank you for helping. Cloud Disk Explorer is a forensic tool: people use its output as evidence. Contributions
 are held to that standard. The tool must be correct, must not change what it reads, and must stay
 safe when the evidence is hostile.
 
@@ -159,9 +159,9 @@ A SAS URL grants read access to the disk to anyone who has it.
 - `blob.py` sends only `HEAD` and `GET` to the storage service. Keep it that way.
 - Only the `azure` subcommands (`open`, `renew`, `close`) change anything in Azure, and only when
   the user asks: snapshot creation needs `--snapshot`, and deletion needs `--delete-snapshot` and is
-  refused for snapshots azvhd did not create. `unlock --keyvault` and the GUI's Key Vault unlock
+  refused for snapshots Cloud Disk Explorer did not create. `unlock --keyvault` and the GUI's Key Vault unlock
   read a Key Vault secret and change nothing.
-- azvhd never grants access to a disk directly, only to snapshots.
+- Cloud Disk Explorer never grants access to a disk directly, only to snapshots.
 - Tests must not call Azure; stub `azure.az`.
 
 ### The GUI server
@@ -187,19 +187,19 @@ For security vulnerabilities, **don't open a public issue**. Follow [SECURITY.md
 
 For other bugs, open an issue with:
 
-- the azvhd version (`python -c 'import azvhd; print(azvhd.__version__)'`), Python version and
+- the Cloud Disk Explorer version (`python -c 'import azvhd; print(azvhd.__version__)'`), Python version and
   operating system,
 - the command you ran and its full output, **with SAS tokens, subscription IDs, resource names and
   evidence file names removed or replaced**,
 - the filesystem and volume layout from `azvhd info` (redacted as above),
 - what you expected to happen.
 
-azvhd removes SAS query strings from its error messages, and from the traceback printed with
+Cloud Disk Explorer removes SAS query strings from its error messages, and from the traceback printed with
 `AZVHD_DEBUG=1`, but check any output before you paste it. Never attach disk images, cache directories (`chunks.bin` holds evidence), indexes, keys or
 `~/.config/azvhd` to an issue. If a bug only reproduces with specific evidence, say so and a
 maintainer will arrange a private way to investigate.
 
 ## License
 
-azvhd is licensed under AGPL-3.0-or-later. By contributing, you agree that your contributions are
+Cloud Disk Explorer is licensed under AGPL-3.0-or-later. By contributing, you agree that your contributions are
 licensed under the same terms.

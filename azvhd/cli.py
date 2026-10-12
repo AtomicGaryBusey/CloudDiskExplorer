@@ -940,7 +940,7 @@ def cmd_azure_open(args):
     if target["kind"] == "disk":
         if not args.snapshot:
             raise SystemExit(
-                f"{target['name']} is a disk. azvhd reads snapshots so the disk itself is never touched.\n"
+                f"{target['name']} is a disk. Cloud Disk Explorer reads snapshots so the disk itself is never touched.\n"
                 f"Re-run with --snapshot to create an incremental snapshot of it (this writes to your subscription)."
             )
         log(f"creating incremental snapshot of {target['name']}")
@@ -994,7 +994,7 @@ def cmd_azure_close(args):
     if entry is None:
         raise SystemExit(f"{args.name!r} was not opened with `azvhd azure open`")
     if args.delete_snapshot and not entry.get("created_by_azvhd"):
-        raise SystemExit("refusing to delete a snapshot azvhd did not create (nothing was changed)")
+        raise SystemExit("refusing to delete a snapshot Cloud Disk Explorer did not create (nothing was changed)")
     azure.revoke(entry["snapshot"])
     log(f"revoked access to {entry['snapshot'].rsplit('/', 1)[-1]}")
     if args.delete_snapshot:
@@ -1014,7 +1014,7 @@ def cmd_azure_close(args):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="azvhd",
-        description="Browse and extract files from Azure disk VHDs over a SAS URL, without downloading the disk.",
+        description="Cloud Disk Explorer: browse and extract files from Azure disk VHDs over a SAS URL, without downloading the disk.",
     )
     from . import __version__
 

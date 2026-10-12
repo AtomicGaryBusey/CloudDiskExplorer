@@ -1,7 +1,7 @@
-# azvhd architecture
+# Cloud Disk Explorer architecture
 
-This page describes how azvhd is put together: the modules, how data flows from a SAS URL to a file
-on your disk, what azvhd stores locally, and how threads share state. It describes the code as it
+This page describes how Cloud Disk Explorer is put together: the modules, how data flows from a SAS URL to a file
+on your disk, what Cloud Disk Explorer stores locally, and how threads share state. It describes the code as it
 is. For why it is built this way, see the design notes:
 
 - [design/remote-block-layer.md](design/remote-block-layer.md): the page cache and request strategy
@@ -30,8 +30,8 @@ Measurements and experiments are in the [research log](research-log.md).
 ## Overview
 
 An Azure managed disk is a fixed-size VHD: a raw disk image followed by a 512-byte footer. A
-snapshot's read-only SAS URL accepts HTTP range requests, so azvhd can read any byte of the disk on
-demand. azvhd layers a seekable file object over those range requests, with a persistent page
+snapshot's read-only SAS URL accepts HTTP range requests, so Cloud Disk Explorer can read any byte of the disk on
+demand. Cloud Disk Explorer layers a seekable file object over those range requests, with a persistent page
 cache, and hands it to Fox-IT's [dissect](https://github.com/fox-it/dissect) parsers for
 partitions, LVM, BitLocker, LUKS and filesystems. It builds a local SQLite index of each volume's
 files, so browsing does not touch the network. File contents are fetched when you read or extract
@@ -109,7 +109,7 @@ without its query string), and the `RemoteError` is raised again.
 
 **Get Page Ranges.** For page blobs (`x-ms-blob-type: PageBlob`), `_load_page_ranges` fetches the
 written-range list with `GET ?comp=pagelist`, in parallel 1 GiB windows set by the `x-ms-range`
-header, and caches it as `pageranges.json`. If that fails, azvhd reads everything. `allocated` holds
+header, and caches it as `pageranges.json`. If that fails, Cloud Disk Explorer reads everything. `allocated` holds
 the sorted list of `(start, end)` byte ranges.
 
 **Pages.** The disk is divided into 64 KiB pages (`PAGE`). `get_page(n)` returns a page from, in
@@ -208,7 +208,7 @@ Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded f
 ### 5. Filesystem parsers
 
 `detect_filesystem(fh)` tries, in order, `dissect.ntfs.NTFS`, `dissect.extfs.ExtFS`,
-`dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and azvhd's own `exfat.ExFAT`, and returns the first that
+`dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`, and returns the first that
 accepts the volume as `(fs_type, fs)`: `ntfs`, `ext`, `xfs`, `fat` or `exfat`. Any exception from a
 parser means "not this filesystem".
 
@@ -417,7 +417,7 @@ See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
     └── index-<label>.sqlite
 ```
 
-`cli.main` sets the umask to 077, so everything azvhd creates is private: files 0600 and
+`cli.main` sets the umask to 077, so everything Cloud Disk Explorer creates is private: files 0600 and
 directories 0700. (`chunks.bin`, `sources.json`, `sas/`, `keys/`, `azure.json` and `gui/` also
 request these modes explicitly.)
 
@@ -523,4 +523,4 @@ cancellation between files.
 
 The frontend uses React, Fluent UI React v9 and Fluent UI System Icons, built with Vite and
 TypeScript. See `frontend/package.json`. The built files are committed under `azvhd/gui/static/`, so
-installing azvhd does not need Node.js.
+installing Cloud Disk Explorer does not need Node.js.

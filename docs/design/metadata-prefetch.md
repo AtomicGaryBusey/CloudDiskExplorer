@@ -7,7 +7,7 @@ inodes, and inodes point to blocks. Read over a network one pointer at a time, e
 costs a round trip. A Windows system volume has thousands of directories, which is why browsing a
 remote disk naively takes minutes ([research log](../research-log.md) §3: 382,550 entries in 423 s).
 
-azvhd treats each filesystem's metadata as a graph and fetches it **level by level**. Each level is
+Cloud Disk Explorer treats each filesystem's metadata as a graph and fetches it **level by level**. Each level is
 one parallel batch. The number of round trips becomes the depth of the graph (1 to 4) instead of
 the number of directories. When the batches are done, the normal parser (dissect, or our own)
 walks the structures entirely from cache.

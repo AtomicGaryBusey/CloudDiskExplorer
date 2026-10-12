@@ -1,11 +1,11 @@
-# azvhd GUI frontend
+# Cloud Disk Explorer GUI frontend
 
 The browser UI for `azvhd gui`: React + TypeScript, built with Vite, using
 [Fluent UI React v9](https://react.fluentui.dev/) and
 [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) (both MIT).
 
 The production build is written to `../azvhd/gui/static/` and **committed**, so people who
-`pip install` azvhd don't need Node. Rebuild and commit it whenever you change anything here.
+`pip install` Cloud Disk Explorer don't need Node. Rebuild and commit it whenever you change anything here.
 
 ## Build
 

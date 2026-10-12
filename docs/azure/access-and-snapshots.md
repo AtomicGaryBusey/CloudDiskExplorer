@@ -1,7 +1,7 @@
 # Azure: getting read access to a disk
 
-azvhd reads a disk through a **read-only SAS URL**. This page explains where that URL comes from,
-why azvhd reads snapshots and never live disks, and the limits that matter.
+Cloud Disk Explorer reads a disk through a **read-only SAS URL**. This page explains where that URL comes from,
+why Cloud Disk Explorer reads snapshots and never live disks, and the limits that matter.
 
 ## Managed disks and snapshots are page blobs
 
@@ -18,14 +18,14 @@ or `md-*.blob.core.windows.net`). The URL supports:
 
 | Reason | Detail |
 |---|---|
-| The source stays untouched | A snapshot is a point-in-time copy. Nothing azvhd does affects the disk or the VM |
+| The source stays untouched | A snapshot is a point-in-time copy. Nothing Cloud Disk Explorer does affects the disk or the VM |
 | A SAS on a disk blocks the VM | While a disk has an active export SAS, its VM can't start ("There is an active shared access signature outstanding for disk") |
 | Attached disks | Granting access to a disk attached to a running VM isn't possible. A snapshot works while the VM runs |
 | Evidence | A snapshot fixes the state you analyse, and its ETag goes into the cache identity |
 
 Use **incremental** snapshots. They are fast and cheap: you pay for the changed data only.
 
-## With azvhd
+## With Cloud Disk Explorer
 
 ```sh
 az login
@@ -35,9 +35,9 @@ azvhd azure renew web01 --duration 8h               # extend
 azvhd azure close web01 --delete-snapshot           # revoke; delete the snapshot that azvhd made
 ```
 
-- `--snapshot` is required before azvhd creates anything. azvhd tags the snapshots that it creates
+- `--snapshot` is required before Cloud Disk Explorer creates anything. Cloud Disk Explorer tags the snapshots that it creates
   (`created-by=azvhd`, `azvhd-source`, `azvhd-created`).
-- `close --delete-snapshot` deletes only a snapshot that azvhd created. It checks this before it
+- `close --delete-snapshot` deletes only a snapshot that Cloud Disk Explorer created. It checks this before it
   changes anything.
 - SAS URLs are stored in `~/.config/azvhd/sas/<name>` with mode 0600. `sources.json` holds only a
   reference to that file.
@@ -58,10 +58,10 @@ The output key is **`accessSAS`**, with uppercase "SAS". JMESPath is case-sensit
 
 | Item | Value or behavior |
 |---|---|
-| SAS lifetime | Up to 5,184,000 s (60 days) with the CLI. azvhd defaults to 4 h |
-| Re-granting on an active snapshot | Same URL path and ETag, so the azvhd cache stays valid |
-| Single page blob targets | Up to 500 requests/s and 60 MiB/s; throttling returns 500, 503 or 429 (azvhd retries with backoff) |
-| Written data | Usually 4 to 10% of an OS disk; Get Page Ranges lets azvhd skip the rest |
+| SAS lifetime | Up to 5,184,000 s (60 days) with the CLI. Cloud Disk Explorer defaults to 4 h |
+| Re-granting on an active snapshot | Same URL path and ETag, so the Cloud Disk Explorer cache stays valid |
+| Single page blob targets | Up to 500 requests/s and 60 MiB/s; throttling returns 500, 503 or 429 (Cloud Disk Explorer retries with backoff) |
+| Written data | Usually 4 to 10% of an OS disk; Get Page Ranges lets Cloud Disk Explorer skip the rest |
 | Cost | Incremental snapshot storage for the changed data, and egress if you read from outside Azure |
 
 ## Running inside Azure
@@ -71,7 +71,7 @@ hundreds of milliseconds to about one. Every planner and cache works the same wa
 
 ## Encrypted disks
 
-| Encryption | Readable by azvhd? |
+| Encryption | Readable by Cloud Disk Explorer? |
 |---|---|
 | Server-side encryption (platform- or customer-managed keys), encryption at host | Yes, transparently: Azure decrypts it before serving the blob |
 | Azure Disk Encryption (BitLocker or dm-crypt inside the guest) | Yes, with the key from Key Vault. See [disk-encryption.md](disk-encryption.md) |

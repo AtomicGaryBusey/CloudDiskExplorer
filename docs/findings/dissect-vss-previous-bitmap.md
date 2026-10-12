@@ -29,7 +29,7 @@ copied blocks from the store.
 
 A real Windows Server 2022 volume with one shadow copy (`vssadmin create shadow`). After the
 shadow copy was taken, `vss-before.txt` was rewritten and `vss-deleted.txt` was deleted. Through
-azvhd:
+Cloud Disk Explorer:
 
 | File | Shadow copy `1@vss1` | Live volume |
 |---|---|---|

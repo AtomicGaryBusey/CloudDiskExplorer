@@ -1,8 +1,8 @@
-# Azure Disk Encryption (ADE) with azvhd
+# Azure Disk Encryption (ADE) with Cloud Disk Explorer
 
 ADE encrypts disks *inside* the guest: BitLocker on Windows, dm-crypt (LUKS) on Linux. The keys are
-kept in Azure Key Vault. Server-side encryption doesn't affect what azvhd sees, but ADE does: the
-blob holds ciphertext. azvhd unlocks ADE volumes locally. Only ciphertext crosses the network.
+kept in Azure Key Vault. Server-side encryption doesn't affect what Cloud Disk Explorer sees, but ADE does: the
+blob holds ciphertext. Cloud Disk Explorer unlocks ADE volumes locally. Only ciphertext crosses the network.
 
 > Microsoft has scheduled ADE for retirement on 15 September 2028 (migration to encryption at
 > host). Many existing VMs and backups still use it, so investigators will encounter ADE disks for
@@ -18,7 +18,7 @@ points to a Key Vault secret. The secret value is base64:
 | Windows | The BitLocker external key file (`.BEK`, about 218 bytes) | `DiskEncryptionKeyFileName=<GUID>.BEK`, `MachineName`, `VolumeLabel`, `VolumeLetter=C:\` |
 | Linux | The LUKS passphrase | `DiskEncryptionKeyFileName`, `MachineName` |
 
-If `keyEncryptionKey` is set (a KEK wraps the secret), azvhd doesn't unwrap it yet.
+If `keyEncryptionKey` is set (a KEK wraps the secret), Cloud Disk Explorer doesn't unwrap it yet.
 
 Reading the secret needs Key Vault permission to get secrets: an access policy, or the Key Vault
 Secrets User role.
@@ -48,7 +48,7 @@ key file, or a recovery password or passphrase. Treat that directory as sensitiv
 ## Encrypt-On-Write and a dissect.fve bug
 
 ADE on Windows uses BitLocker's **Encrypt-On-Write** (used-space-only) mode. dissect.fve 4.6
-misreads parts of such volumes and returns corrupt data without an error. azvhd patches this
+misreads parts of such volumes and returns corrupt data without an error. Cloud Disk Explorer patches this
 automatically. Details: [../findings/dissect-fve-eow.md](../findings/dissect-fve-eow.md).
 
 ## Linux ADE
@@ -69,7 +69,7 @@ azvhd unlock db01 -v 0 --passphrase '...' --header 1:/luks/osluksheader
 The Key Vault secret for Linux holds the passphrase (base64). Its tags are
 `DiskEncryptionKeyFileName=LinuxPassPhraseFileName`, `MachineName` and
 `DiskEncryptionKeyEncryptionAlgorithm`. Saved keys store only a reference to the detached header;
-azvhd reads the header from the disk each time it unlocks the volume.
+Cloud Disk Explorer reads the header from the disk each time it unlocks the volume.
 
 Measured on Ubuntu 22.04: the unlock took 0.6 s, and all seeded files on the OS and data volumes
 matched the VM's SHA-256 values. Indexing the encrypted root is CPU-bound at the moment (see the
