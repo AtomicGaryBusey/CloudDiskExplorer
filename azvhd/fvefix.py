@@ -1,4 +1,6 @@
-"""Workaround for a BitLocker Encrypt-On-Write bug in dissect.fve (seen in 4.6).
+"""Workaround for BitLocker Encrypt-On-Write bugs in dissect.fve 4.6.
+
+Reported upstream: https://github.com/fox-it/dissect.fve/issues/30
 
 With used-space-only encryption ("EOW", which Azure Disk Encryption uses), a bitmap records which
 fixed-size chunks are encrypted. `BitlockerStream._iter_run_state` sizes the first run of a read
