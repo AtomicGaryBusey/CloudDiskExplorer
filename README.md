@@ -122,6 +122,19 @@ maps sectors one to one. azvhd includes fixes for two bugs in dissect.fve's hand
 Encrypt-On-Write volumes (used by ADE), which otherwise silently return corrupt data for part of
 the volume (see `azvhd/fvefix.py`).
 
+### Windows special cases
+
+- **WOF/CompactOS-compressed files** are decompressed (XPRESS, LZX); other tools may silently
+  extract zeros.
+- **Symlinks, junctions and Interix/WSL links** are shown with their targets and never followed.
+- **NTFS stream syntax:** `file::$DATA`, `file:stream:$DATA`, and raw attributes such as
+  `dir:$I30:$INDEX_ALLOCATION`.
+- **Volume Shadow Copies** appear as volumes `1@vss1`, ... with previous versions and deleted files.
+- **Windows Storage Spaces** (simple/striped) are reassembled from their member disks:
+  `azvhd add db 'spaces:DATA1+DATA2#SpaceName'`.
+
+See [docs/forensics/ntfs-edge-cases.md](docs/forensics/ntfs-edge-cases.md) for every case tested.
+
 ### Triage collections
 
 `azvhd collect` copies a built-in artifact set with the same hashing and manifest as `cp`. Use

@@ -343,9 +343,51 @@ The quota of the Visual Studio subscription mattered for this measurement: the r
 10 vCPUs, and deallocated VMs still counted against it. The Azure CLI also hid the real error
 (`QuotaExceeded`) behind its own traceback.
 
-## 19. Open questions
+## 19. Pressure-testing NTFS
+
+At the user's request, we tested azvhd against NTFS edge cases and traps on two sources:
+
+- **A real Windows Server 2022 volume** seeded by `tests/azure/seed-ntfs-traps*.ps1`. Windows wrote
+  the ground truth (link targets, refusals, hashes) to a manifest on the volume.
+- **An ntfs-3g volume** with traps that Windows refuses to create.
+
+Full catalog: [forensics/ntfs-edge-cases.md](forensics/ntfs-edge-cases.md). What we learned:
+
+- **WOF files were extracted as all zeros, silently.** We added XPRESS and LZX decoders. Both match
+  Windows' hashes byte for byte; the LZX decoder worked on its first run.
+- **dissect.util's XPRESS Huffman decoder drops the final symbols** of a stream, which turned one
+  4,096-byte chunk into 4,095 bytes.
+- **A second dissect.ntfs bug drops attributes in the last 72 bytes of a full MFT record.** A file
+  with 1,101 names lost its `$DATA`, and my own "no `$DATA` means empty" fallback turned that into
+  1,101 silently empty files. The fallback now requires agreement from our own MFT parser.
+- **Hard-link cap:** Windows refuses the 1,024th name (*"more links than the file system
+  supports"*); ntfs-3g creates 1,101 without complaint.
+- **`$I30` trap:** writing to `file:$I30:$INDEX_ALLOCATION` converts a file into a directory and
+  destroys its data.
+- **Symlinks and junctions were shown as plain files.** Reparse points are now parsed, and junction
+  loops are harmless because the tree comes from the MFT.
+- **Timestamps:** NTFS allows dates from 1601 to about 30828, which overflow 64-bit nanoseconds; a
+  planted 9999-12-31 date crashed indexing.
+- **ADE and data disks:** a data disk added after ADE was enabled gets BitLocker and its own key in
+  the vault, but no ADE metadata on the disk. `unlock --keyvault` now follows the VM to its vault.
+- **Seed-script quirk:** the main stream of every file that later received an alternate stream
+  through PowerShell was empty according to Windows' own hashes. azvhd agreed with Windows.
+
+## 20. Storage Spaces and shadow copies
+
+- **Storage Spaces:** we reverse-engineered the simple (striped) layout from two pooled Azure data
+  disks and verified it by reading a BitLocker-protected NTFS volume through the reassembled space
+  ([findings/storage-spaces.md](findings/storage-spaces.md)). Interleave verification taught a
+  lesson: structural checks at aligned offsets can't tell interleaves apart, but MFT records that
+  carry their own segment numbers can.
+- **Volume Shadow Copies:** a third dissect bug made the only shadow copy on a volume unreadable
+  ([findings/dissect-vss-previous-bitmap.md](findings/dissect-vss-previous-bitmap.md)). With it
+  fixed, `LABEL@vssN` volumes show previous versions and files deleted after the shadow copy.
+
+## 21. Open questions
 
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - exFAT browsing (dissect.fat has only a low-level exFAT parser).
+- Storage Spaces mirror/parity layouts; EFS decryption with a user's key; deduplicated files.

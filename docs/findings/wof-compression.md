@@ -1,0 +1,42 @@
+# Finding: WOF-compressed files read as zeros (and dissect.util's XPRESS Huffman drops trailing data)
+
+## WOF files silently read as all zeros
+
+Windows Overlay Filter compression (`compact /exe:...`, CompactOS) replaces a file's main `$DATA`
+stream with an empty, sparse stream of the original size. It sets an `IO_REPARSE_TAG_WOF` reparse
+point and stores the compressed data in the named stream `WofCompressedData`. A reader that ignores
+the reparse point sees a file of the correct size that contains only zeros. There is no error.
+
+On Windows 10/11 and Server, CompactOS and `compact /exe` compress many system binaries this way,
+so an investigator could hash, scan or analyse "files" that are only zeros.
+
+azvhd now reads the reparse data, which names the algorithm:
+
+| Algorithm | Chunk size | Decoder |
+|---|---|---|
+| XPRESS 4K | 4 KiB | `azvhd/xpress.py` |
+| XPRESS 8K | 8 KiB | `azvhd/xpress.py` |
+| XPRESS 16K | 16 KiB | `azvhd/xpress.py` |
+| LZX | 32 KiB | `azvhd/lzx.py` |
+
+`WofCompressedData` starts with a table of chunk offsets (4 bytes each, or 8 bytes for files of
+4 GiB or more) measured from the end of the table. A chunk whose stored size equals its size
+uncompressed is stored as is. Both decoders produced files whose SHA-256 match what Windows
+computed (`tests/fixtures/wof/`). A truncated or corrupt stream raises an error. It never returns
+partial data.
+
+## dissect.util's XPRESS Huffman decoder drops the final symbols
+
+`dissect.util.compression.lzxpress_huffman.decompress` loops "while input remains". Its bit reader
+prefetches input bytes into a 32-bit buffer, so the loop ends while the last symbols are still
+buffered. A WOF chunk came out as 4,095 bytes instead of 4,096. MS-XCA streams end by output
+length, so azvhd's decoder (`azvhd/xpress.py`) decodes until the requested size has been produced.
+It also uses a 15-bit lookup table instead of a bit-by-bit tree walk.
+
+## Other reparse types that hide data
+
+| Type | What azvhd does |
+|---|---|
+| Data Deduplication (`IO_REPARSE_TAG_DEDUP`) | The contents are in the chunk store (`System Volume Information\Dedup`). azvhd raises a clear error |
+| Cloud Files placeholder with no local data | azvhd raises a clear error |
+| EFS-encrypted file (attribute `0x4000`) | The contents are ciphertext without the user's EFS key. azvhd exports them with a warning and a manifest note |

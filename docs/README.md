@@ -48,3 +48,8 @@ overview, then use the pages below.
 | [../frontend/README.md](../frontend/README.md) | Building and developing the GUI frontend |
 
 - [benchmarks.md](benchmarks.md): home and in-Azure measurements (latency, throughput, cold index, extraction).
+- [forensics/ntfs-edge-cases.md](forensics/ntfs-edge-cases.md): every NTFS trap tested (links, hard-link cap, streams, $I30 tricks, names, WOF, VSS, Storage Spaces) and how azvhd handles it.
+- [findings/storage-spaces.md](findings/storage-spaces.md): reverse-engineered Storage Spaces layout.
+- [findings/wof-compression.md](findings/wof-compression.md): WOF files reading as zeros; XPRESS/LZX decoding.
+- [findings/dissect-ntfs-attribute-header.md](findings/dissect-ntfs-attribute-header.md): dissect.ntfs drops attributes at the end of full MFT records.
+- [findings/dissect-vss-previous-bitmap.md](findings/dissect-vss-previous-bitmap.md): dissect.volume can't read the oldest shadow copy.

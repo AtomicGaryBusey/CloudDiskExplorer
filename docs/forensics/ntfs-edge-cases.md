@@ -1,0 +1,87 @@
+# NTFS edge cases and traps
+
+azvhd was tested against NTFS volumes deliberately filled with edge cases and traps:
+
+- **Real Windows Server 2022 volumes.** Planted with `tests/azure/seed-ntfs-traps.ps1` and
+  `seed-ntfs-traps-2.ps1`. Windows itself recorded the ground truth (link targets, hard-link
+  counts, refusals, SHA-256 hashes) in a manifest on the volume.
+- **An ntfs-3g volume** (`tests/fixtures/make-ntfs-traps.sh`). It holds what Windows refuses to
+  create, such as names that differ only in case, characters that are illegal in Win32 names, and
+  more than 1,024 names for one file.
+
+Every row below was verified. "Fixed" means azvhd got it wrong at first and now handles it.
+
+## Links and reparse points
+
+| Case | Windows behavior | azvhd |
+|---|---|---|
+| File symlink (absolute, relative), directory symlink, UNC target | Reparse point `IO_REPARSE_TAG_SYMLINK` | Shown as `l` with its target (`ls -l`, `stat`) — **fixed** (they were shown as plain files) |
+| Junction (`mklink /J`) | Reparse point `IO_REPARSE_TAG_MOUNT_POINT` on a directory | Shown as `j` with its target — **fixed** |
+| Junction to its own parent (`loop-up -> T:\links`) | Recursion trap for naive walkers | Harmless: azvhd builds the tree from the MFT and never follows links |
+| Symlink loop (`loop-a -> loop-b -> loop-a`), dangling symlink | | Listed with targets; never followed |
+| Interix / SFU symlink (written by ntfs-3g) | A system file holding `IntxLNK\x01` and the target | Shown as a symlink — **fixed** |
+| WSL symlink (`IO_REPARSE_TAG_LX_SYMLINK`) | | Target parsed |
+| WOF-compressed file (`compact /exe:xpress4k`, `/exe:lzx`, CompactOS) | Reparse point `IO_REPARSE_TAG_WOF`; the main stream is empty and sparse; the data is in `WofCompressedData` | Decompressed (XPRESS 4K/8K/16K, LZX) to bytes identical to Windows' hashes — **fixed** (they were extracted as all zeros) |
+| Deduplicated file (`IO_REPARSE_TAG_DEDUP`) | The data is in the chunk store | Clear error; never zeros |
+| Cloud Files placeholder whose data isn't on disk | | Clear error; never zeros |
+
+## Hard links
+
+| Case | Windows behavior | azvhd |
+|---|---|---|
+| 1,023 extra links to one file | The 1,024th fails: *"An attempt was made to create more links on a file than the file system supports"* | `stat` reports "1024 names for this MFT record" |
+| More than 1,024 names (ntfs-3g allows 1,101) | Windows would consider this file invalid | Indexed and read correctly — **fixed**. The names spill into extension MFT records, and a [dissect.ntfs bug](../findings/dissect-ntfs-attribute-header.md) lost the file's `$DATA` |
+
+## Alternate data streams and the stream syntax
+
+| Case | azvhd |
+|---|---|
+| 50 streams on a file; a stream on a directory; a 5 MiB stream; a zero-length stream; a Unicode stream name | Listed by `ls -l`/`stat`; read with `cat PATH:STREAM`; the 5 MiB stream matches Windows' hash |
+| `NAME::$DATA` (the main stream), `NAME:STREAM:$DATA` | Supported — **fixed** |
+| A stream name that contains a colon (possible on ntfs-3g volumes) | Resolved by trying each colon split, against the index |
+| A POSIX file name that contains a colon | The full path is tried first, so the file wins over a stream interpretation |
+| `DIR:$I30:$INDEX_ALLOCATION` | Raw attribute contents (for INDX slack carving); other types such as `::$REPARSE_POINT` work too |
+
+## `$INDEX_ALLOCATION` / `$I30` tricks
+
+| Case | Windows behavior | azvhd |
+|---|---|---|
+| `mkdir "X::$INDEX_ALLOCATION"` | Creates directory `X` | Normal directory |
+| Writing to `file.txt:$I30:$INDEX_ALLOCATION` | **Converts the file into a directory.** The `$DATA` attribute is replaced by an `$I30` index root, so the original contents are destroyed, not hidden | Shown as a directory (which it now is); its raw `$I30` attributes are readable |
+
+## Names
+
+| Case | azvhd |
+|---|---|
+| `CON`, `aux`, `COM1.log`, `LPT9`, `NUL.txt`, `con.d`, trailing dot or space, leading space | Listed exactly. Exports on Windows rename them (`_CON`, `trailing_`); the manifest keeps the original |
+| `<>:"\|?*` and backslash in names (ntfs-3g) | Listed exactly; exports on Windows replace them with `_` |
+| U+202E (right-to-left override), ESC and other control characters | Shown escaped (`\u202e`, `\x1b`) in the CLI and the GUI |
+| 255-character names; a 1,176-character path; 300-level-deep directories | Work |
+
+## Case sensitivity
+
+| Case | azvhd |
+|---|---|
+| Case-sensitive directory (`fsutil file setCaseSensitiveInfo`) holding `a.txt` and `A.TXT` | Both listed; each opens exactly |
+| ntfs-3g case triplets `a.txt`, `A.TXT`, `A.txt` | An exact match is used first. A case-insensitive fallback that matches several entries warns and lists them (`@N` picks one) |
+
+## File types and attributes
+
+| Case | azvhd |
+|---|---|
+| LZNT1-compressed (`compact /c`) | Correct contents (dissect decompresses them); `stat` shows `compressed` |
+| Sparse 1 GiB file with 4 KiB of data at the end | Correct; sparse runs are never downloaded |
+| Heavily fragmented 25 MiB files (29 extents) | Hash-exact |
+| EFS-encrypted | The contents are ciphertext without the user's key. Exports warn and record a note in the manifest. (EFS could not be created on the test VM as SYSTEM.) |
+| Timestamps in 1601 and 9999 (allowed by NTFS, beyond 64-bit nanoseconds) | Stored exactly — **fixed** (indexing crashed) |
+| Deleted file whose name was reused | Both versions handled; see shared-path handling in [evidence-handling.md](evidence-handling.md) |
+| Directory with 100,000 entries (multi-level B+tree index) | Indexed with the rest of the volume in 1.5 s; listed in 0.8 s |
+| Volume Shadow Copy | Exposed as volume `LABEL@vssN`. The previous version of a changed file and a file deleted after the shadow copy are both readable — **fixed** (a [dissect.volume bug](../findings/dissect-vss-previous-bitmap.md) made shadows unreadable) |
+
+## Volumes and containers
+
+| Case | azvhd |
+|---|---|
+| BitLocker data volume added after ADE was enabled (no ADE metadata on the disk) | `unlock --keyvault` follows the VM to its vault and tries its keys; `--vault NAME` tries every key in a vault |
+| Windows Storage Spaces, simple (striped) | Reassembled from the member disks: `spaces:DISK1+DISK2#Space`. See [storage-spaces.md](../findings/storage-spaces.md) |
+| Storage Spaces mirror or parity | Not supported yet; reported, never guessed |

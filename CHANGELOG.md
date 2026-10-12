@@ -16,6 +16,16 @@ measured and validated.
 - LUKS volumes keep an absolute disk offset (shifted by the data segment offset), so the prefetch planners work on them.
 - A workaround for dissect.fve Encrypt-On-Write bugs ([fox-it/dissect.fve#30](https://github.com/fox-it/dissect.fve/issues/30)).
 
+### Windows and NTFS edge cases
+- WOF-compressed files (XPRESS 4K/8K/16K, LZX) are decompressed instead of read as zeros.
+- Reparse points: symlinks, junctions, WSL and Interix links; dedup and cloud placeholders are reported.
+- Windows stream syntax (`::$DATA`, `:stream:$DATA`, raw `$I30:$INDEX_ALLOCATION`).
+- Volume Shadow Copies as `LABEL@vssN` volumes.
+- Windows Storage Spaces (simple layout) reassembled from member disks (`spaces:` sources).
+- ADE data disks without ADE metadata: the vault is found through the VM; `--vault` tries all keys.
+- Workarounds for dissect.ntfs (attributes dropped at the end of full MFT records) and dissect.volume (unreadable oldest shadow copy) bugs.
+- Timestamps beyond 64-bit nanoseconds stored exactly; Windows-safe export names on Windows.
+
 ### Indexing
 - Batched metadata prefetch planners: NTFS (`$MFT`), ext2/3/4 (inode tables, then directories), and XFS (inode B+trees level by level, then inode chunks and directory blocks). The ext and XFS planners fall back to a plain directory walk if they fail; the ext planner handles ext2/ext3 group descriptors.
 - A fast MFT parser, validated with zero mismatches against dissect on 238,734 records.
