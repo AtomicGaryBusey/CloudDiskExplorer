@@ -12,3 +12,4 @@ build/
 .DS_Store
 # Environment-specific Azure scripts (subscription IDs, disk names) stay local.
 spike/*.sh
+.claude/

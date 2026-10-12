@@ -333,6 +333,145 @@ def cmd_pageranges(args):
     session.close()
 
 
+
+# -- azure -----------------------------------------------------------------------------------
+
+def _azure_state_file() -> Path:
+    return CONFIG / "azure.json"
+
+
+def _azure_state() -> dict:
+    path = _azure_state_file()
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def _save_azure_state(state: dict) -> None:
+    from .azure import write_secret
+
+    write_secret(_azure_state_file(), json.dumps(state, indent=2))
+
+
+def _parse_duration(text: str) -> int:
+    units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    if text[-1:].lower() in units:
+        return int(float(text[:-1]) * units[text[-1].lower()])
+    return int(text)
+
+
+def _azure(func):
+    def wrapper(args):
+        from .azure import AzureError
+
+        try:
+            func(args)
+        except AzureError as exc:
+            raise SystemExit(f"azure: {exc}")
+    return wrapper
+
+
+@_azure
+def cmd_azure_disks(args):
+    from . import azure
+
+    subs = [{"id": args.subscription, "name": args.subscription}] if args.subscription else azure.subscriptions()
+    if not args.all_subscriptions and not args.subscription:
+        subs = [s for s in subs if s.get("isDefault")] or subs[:1]
+    for sub in subs:
+        print(f"# subscription {sub['name']} ({sub['id']})")
+        for kind in ("disk", "snapshot"):
+            for r in azure.list_resources(kind, sub["id"]):
+                state = r.get("state") or "-"
+                extra = f"vm={r['managedBy'].rsplit('/', 1)[-1]}" if r.get("managedBy") else ""
+                if kind == "snapshot" and r.get("source"):
+                    extra = f"from={r['source'].rsplit('/', 1)[-1]}"
+                print(f"{kind:8} {r['name']:<55} {r['resourceGroup']:<16} {r['location']:<14} "
+                      f"{(r.get('osType') or '-'):<8} {r.get('sizeGb') or '?':>5}G {state:<11} {extra}")
+                warning = azure.readability_warning(r)
+                if warning:
+                    print(f"         ! {warning}")
+
+
+@_azure
+def cmd_azure_open(args):
+    from . import azure
+
+    target = azure.find(args.target, args.subscription)
+    warning = azure.readability_warning(target) if "ade" in target else None
+    if warning:
+        log(f"warning: {warning}")
+    created = False
+    if target["kind"] == "disk":
+        if not args.snapshot:
+            raise SystemExit(
+                f"{target['name']} is a disk. azvhd reads snapshots so the disk itself is never touched.\n"
+                f"Re-run with --snapshot to create an incremental snapshot of it (this writes to your subscription)."
+            )
+        log(f"creating incremental snapshot of {target['name']}")
+        snapshot_id = azure.create_snapshot(target["id"])
+        created = True
+        log(f"created {snapshot_id}")
+    else:
+        snapshot_id = target["id"]
+
+    seconds = _parse_duration(args.duration)
+    log(f"granting read-only access for {args.duration}")
+    url = azure.grant_read(snapshot_id, seconds)
+    sas_file = CONFIG / "sas" / args.name
+    azure.write_secret(sas_file, url)
+
+    sources = _load_sources()
+    sources[args.name] = f"@{sas_file}"
+    _save_sources(sources)
+    state = _azure_state()
+    previous = state.get(args.name, {})
+    state[args.name] = {
+        "snapshot": snapshot_id,
+        "created_by_azvhd": created or (previous.get("created_by_azvhd") and previous.get("snapshot") == snapshot_id),
+        "expires": int(time.time()) + seconds,
+    }
+    _save_azure_state(state)
+    log(f"saved as {args.name!r}; try: azvhd info {args.name}")
+
+
+@_azure
+def cmd_azure_renew(args):
+    from . import azure
+
+    state = _azure_state()
+    if args.name not in state:
+        raise SystemExit(f"{args.name!r} was not opened with `azvhd azure open`")
+    seconds = _parse_duration(args.duration)
+    url = azure.grant_read(state[args.name]["snapshot"], seconds)
+    azure.write_secret(CONFIG / "sas" / args.name, url)
+    state[args.name]["expires"] = int(time.time()) + seconds
+    _save_azure_state(state)
+    log(f"renewed {args.name} for {args.duration}")
+
+
+@_azure
+def cmd_azure_close(args):
+    from . import azure
+
+    state = _azure_state()
+    entry = state.get(args.name)
+    if entry is None:
+        raise SystemExit(f"{args.name!r} was not opened with `azvhd azure open`")
+    if args.delete_snapshot and not entry.get("created_by_azvhd"):
+        raise SystemExit("refusing to delete a snapshot azvhd did not create (nothing was changed)")
+    azure.revoke(entry["snapshot"])
+    log(f"revoked access to {entry['snapshot'].rsplit('/', 1)[-1]}")
+    if args.delete_snapshot:
+        azure.delete_snapshot(entry["snapshot"])
+        log("deleted snapshot")
+    (CONFIG / "sas" / args.name).unlink(missing_ok=True)
+    sources = _load_sources()
+    sources.pop(args.name, None)
+    _save_sources(sources)
+    del state[args.name]
+    _save_azure_state(state)
+    log("the local cache is kept; delete it with `rm -r` on the path from `azvhd info` if no longer needed")
+
+
 # -- argument parsing ------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -388,6 +527,28 @@ def build_parser() -> argparse.ArgumentParser:
     p = disk_command("timeline", cmd_timeline, "write a bodyfile timeline (for mactime, Timesketch, etc.)")
     p.add_argument("-o", "--output")
     p.add_argument("--no-deleted", action="store_true")
+
+    azure = sub.add_parser("azure", help="list Azure disks/snapshots and open them (uses your `az login`)")
+    azure_sub = azure.add_subparsers(dest="azure_command", required=True)
+    p = azure_sub.add_parser("disks", help="list managed disks and snapshots")
+    p.add_argument("--subscription")
+    p.add_argument("--all-subscriptions", action="store_true")
+    p.set_defaults(func=cmd_azure_disks)
+    p = azure_sub.add_parser("open", help="grant read-only SAS on a snapshot and save it under a name")
+    p.add_argument("target", help="snapshot or disk name, or full resource ID")
+    p.add_argument("--name", required=True, help="short name to use with other azvhd commands")
+    p.add_argument("--snapshot", action="store_true", help="target is a disk: snapshot it first (writes to Azure)")
+    p.add_argument("--duration", default="4h", help="SAS lifetime, e.g. 30m, 4h, 1d (default 4h)")
+    p.add_argument("--subscription")
+    p.set_defaults(func=cmd_azure_open)
+    p = azure_sub.add_parser("renew", help="renew the SAS for a disk opened with `azure open`")
+    p.add_argument("name")
+    p.add_argument("--duration", default="4h")
+    p.set_defaults(func=cmd_azure_renew)
+    p = azure_sub.add_parser("close", help="revoke the SAS (and optionally delete a snapshot azvhd created)")
+    p.add_argument("name")
+    p.add_argument("--delete-snapshot", action="store_true")
+    p.set_defaults(func=cmd_azure_close)
     return parser
 
 

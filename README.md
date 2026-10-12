@@ -45,8 +45,21 @@ Other details:
 
 ## Getting a SAS URL
 
-Snapshot the disk rather than exporting it directly. A snapshot leaves the source disk
-untouched, and an active export SAS prevents the VM from starting.
+With the Azure CLI signed in (`az login`), azvhd can do it for you:
+
+```sh
+azvhd azure disks                                  # disks and snapshots, with encryption warnings
+azvhd azure open web01-os --snapshot --name web01  # snapshot the disk, grant a 4h read-only SAS
+azvhd azure renew web01                            # extend access
+azvhd azure close web01 --delete-snapshot          # revoke, and delete the snapshot azvhd made
+```
+
+azvhd never reads a disk directly. A snapshot leaves the source disk untouched, and an active
+export SAS on a disk prevents its VM from starting. `--snapshot` is required before azvhd
+creates anything in your subscription, and `close --delete-snapshot` only deletes snapshots that
+azvhd created. SAS URLs are stored in `~/.config/azvhd/sas/` with mode 0600.
+
+To do it by hand:
 
 ```sh
 az snapshot create -g RG -n evidence-snap --source DISK_ID --incremental true
