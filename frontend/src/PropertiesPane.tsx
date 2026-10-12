@@ -122,6 +122,18 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
         value={entry.deleted ? "Yes: recovered from filesystem metadata; contents may be overwritten" : "No"}
       />
       <Prop name={refLabel} value={entry.ref ?? "—"} mono copy={entry.ref === null ? undefined : String(entry.ref)} />
+      {entry.ntfs?.sequence !== undefined && (
+        <Prop
+          name="Sequence number"
+          value={entry.ntfs.sequence}
+          mono
+          warn={
+            entry.deleted && entry.ntfs.in_use
+              ? "The MFT record now holds another file"
+              : undefined
+          }
+        />
+      )}
       {entry.link && <Prop name="Link target" value={entry.link} mono copy={entry.link} />}
       {entry.attributes && entry.attributes.length > 0 && (
         <Prop
@@ -145,7 +157,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
       <Prop name="Disk" value={disk} />
       <Prop name="Volume" value={volumeInfo ? `${volume} (${fsLabel(volumeInfo.fs_type)})` : volume} />
 
-      {entry.ntfs && Object.keys(entry.ntfs).some((k) => k !== "time_pattern" && k !== "fn_dos") && (
+      {entry.ntfs && Object.keys(entry.ntfs).some((k) => !["time_pattern", "fn_dos", "sequence", "in_use"].includes(k)) && (
         <NtfsSection info={entry.ntfs} />
       )}
 
@@ -262,6 +274,14 @@ function NtfsSection({ info }: { info: NtfsDetails }) {
           mono
         />
       ))}
+      {info.record_slack && (
+        <Prop
+          name="MFT record slack"
+          value={`${formatCount(info.record_slack.nonzero)} of ${formatCount(info.record_slack.size)} bytes not zero` +
+            (info.record_slack.names.length ? `; names: ${info.record_slack.names.map(printable).join(", ")}` : "")}
+          mono
+        />
+      )}
       {info.txf && (
         <Prop name="Transactional NTFS" value="$TXF_DATA present" warn="The file took part in an NTFS transaction (TxF). TxF is deprecated and rarely used by applications; malware has used it (process doppelgänging)" />
       )}

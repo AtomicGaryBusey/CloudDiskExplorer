@@ -60,6 +60,9 @@ Azure CLI.
 | [`stat`](#stat) | Show all metadata for one entry | yes |
 | [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
+| [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector and `$BadClus` | yes |
+| [`journal`](#journal) | NTFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
+| [`index-slack`](#index-slack) | NTFS: recover deleted, renamed and moved entries from directory index (`$I30`) slack | yes |
 | [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
 | [`timeline`](#timeline) | Write a Sleuth Kit bodyfile of every indexed entry | yes |
@@ -535,6 +538,18 @@ present:
 | `extended attributes`, `EA NAME` | `NtSetEaFile`, the EaBuffer of `NtCreateFile` | Each EA's size, `NEED_EA` flag, what it is when Windows writes it itself, and a printable preview |
 | `TxF` | Transactional NTFS (`CreateFileTransacted`) | The file took part in an NTFS transaction (`$TXF_DATA`) |
 
+Two more NTFS fields come from the MFT record itself:
+
+- `sequence`: the record's sequence number. NTFS raises it when it frees a record, so a file
+  reference (segment and sequence) names one file, not whatever uses the record later. For a deleted
+  entry, `stat` says whether the record is free (`the record is free; NTFS raised the sequence number
+  when it was freed`) or already holds another file.
+- `record slack`: the bytes between the record's end-of-attributes marker and its allocated size,
+  when any are not zero, with the readable names in them. NTFS doesn't clear them when a record
+  shrinks, so they keep fragments of earlier attributes: older names, or a directory's index entries
+  from before it grew out of the record. On a clean Windows Server 2019 volume, 9.3% of records have
+  some, nearly all with names. `cat --record-slack` writes the bytes.
+
 ```
 path                /Users/alice/Downloads/invoice.pdf
 kind                file
@@ -561,9 +576,11 @@ example `cat DISK 'PATH::$EA'` for the extended attributes as stored.
 Write a file's contents, or an NTFS alternate data stream, to stdout.
 
 ```
-cdexp cat [-v LABEL] [--raw | --slack] DISK PATH
+cdexp cat [-v LABEL] [--raw | --slack | --record-slack] DISK PATH
 cdexp cat [-v LABEL] [--raw | --slack] DISK PATH:STREAM
 ```
+
+`--record-slack` writes the slack of the file's MFT record instead (see `stat`).
 
 `--slack` writes only the file slack: the bytes from the end of the file to the end of its last
 cluster (or of its allocation). Shrinking a file (`SetEndOfFile`, `FileEndOfFileInformation`) or
@@ -733,6 +750,150 @@ stderr shows `targets NAMES: N files, SIZE` before copying. The manifest's `comm
 `collect` followed by the target names. As with `cp`, failed files are reported and skipped, and
 the command exits 1 if any failed. An unknown `-t` target stops with
 `unknown target 'NAME'; available: ...`.
+
+### check-volume
+
+Check the NTFS structures that a tool which hides data or tampers with startup changes: the MFT mirror,
+the backup boot sector and the bad-cluster list.
+
+```
+cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] DISK
+```
+
+| Check | Compares | Reported when | Clean volumes |
+|---|---|---|---|
+| `mftmirr` | The first four MFT records with `$MFTMirr` (as in `check-times`) | A record differs | 0 |
+| `boot` | The boot sector (VBR) with its backup copy | The copy differs: the finding names the regions (jump, OEM ID, BIOS parameter block, boot code, signature). A copy that can't be found is a `note` | match on all four test volumes |
+| `badclus` | The clusters `$BadClus:$Bad` allocates, which are those NTFS marks bad | Any: a virtual disk has no bad sectors, and marking healthy clusters bad hides data from the file system | 0 |
+
+The backup boot sector is not always in the same place. NTFS formats put it in the volume's last
+sector, outside the sector count the boot sector gives (Windows Server 2016). A volume extended later
+(Azure OS disks that were resized: Server 2019 and 2022) counts the whole partition, and the copy is
+the sector just past the partition. On a BitLocker data volume it was also past the partition, but
+encrypted with the volume, so `check-volume` reads it through the volume key. All three places are
+tried.
+
+`--extract-bad DIR` writes each bad-cluster run to `DIR/badclus-LCN-COUNT.bin` with its MD5 and
+SHA-256.
+
+```
+$ cdexp check-volume web01
+mftmirr: 4 records compared
+boot: match (the sector after the partition)
+badclus: 0 bad cluster(s)
+0 finding(s)
+```
+
+### journal
+
+List the NTFS change journal (`$Extend/$UsnJrnl:$J`): every recorded change, with its reasons and a
+path reconstructed from the journal itself.
+
+```
+cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,NAME] ...]
+              [--since TIME] [--until TIME] [--name GLOB] [--ref SEGMENT]
+              [--rules FILE|default] [--summary] DISK
+```
+
+| Option | Meaning |
+|---|---|
+| `--format` | `csv` (default), `json` (one record per line) or `bodyfile` (for `mactime`; the journal time fills all four time columns and the reasons follow the name) |
+| `-o FILE` | Write to FILE instead of stdout |
+| `--reason NAME` | Only records with any of these reasons: `FILE_CREATE`, `FILE_DELETE`, `RENAME_OLD_NAME`, `RENAME_NEW_NAME`, `DATA_OVERWRITE`, `DATA_EXTEND`, `DATA_TRUNCATION`, `BASIC_INFO_CHANGE`, `SECURITY_CHANGE`, `STREAM_CHANGE`, `CLOSE`, ... (the `USN_REASON_` prefix is optional). Repeatable, or comma-separated |
+| `--since`, `--until` | Only records in this time range (ISO 8601; UTC unless the time says otherwise) |
+| `--name GLOB` | Only records whose name matches (`*` and `?`; any case) |
+| `--ref SEGMENT` | Only records of this MFT segment, or of files in it |
+| `--rules FILE` | Only records that match a rule (format below); `default` uses the built-in set |
+| `--summary` | Totals instead of records: changes by reason, deletions and renames by directory, the busiest minutes for deletion, and rule matches |
+
+CSV columns: `usn`, `time` (100 ns), `reasons`, `file` and `parent` (segment-sequence), `name`, `path`,
+`attributes`, `source` (`DATA_MANAGEMENT` and the other source-info flags, set when Windows itself made
+the change for a service such as replication), `security_id`, `version`, and `rules` with `--rules`.
+
+One change to a file is written as several records, each repeating the reasons so far; the last one
+adds `CLOSE`. Filter with `--reason CLOSE` for one line per change.
+
+**Paths.** A journal record names only the file and its parent's reference. The parent's name comes
+from the journal's own records for that directory: the name it had most recently before the record,
+or, when the journal no longer holds one (it is circular), a later one, such as the directory's own
+deletion record. If neither exists, the live directory's path is used when its sequence number still
+matches; otherwise the path starts with `<parent SEGMENT-SEQ>`. On three clean Windows systems, every
+one of 551,956 records got a full path, including files in folders deleted long before.
+
+**Rules.** The format of ntfstool's `usn.analyze` (by thewhiteninja, MIT): a JSON list of
+
+```json
+{"id": "lsass-dump", "description": "...", "severity": "high",
+ "rule": {"filename": "lsass.*\\.(dmp|dump)", "reason": ["+FILE_CREATE", "+CLOSE"]}}
+```
+
+A record matches when `filename` (a regular expression) matches its whole name, each `+FLAG` in
+`reason` (and `attributes`) is set, and each `-FLAG` is clear. Two differences: names are matched
+ignoring case, as NTFS compares them (ntfstool matches case-sensitively, so its own rule for
+`mimikatz.exe-XXXXXXXX.pf` misses the upper-case Prefetch name Windows writes), and a rule can also
+have `path`, a regular expression for the whole reconstructed path. The built-in set
+(`cdexp/rules/journal-default.json`, our own) looks for credential-theft tools that ran (their
+Prefetch files), LSASS dumps, copies of credential hives and `ntds.dit`, the PsExec service, deleted
+event logs and Prefetch files, server-side scripts (web shells), archives (staging), and scripts or
+programs placed directly in temporary or public folders. Include `+CLOSE` in a rule to match each
+change once.
+
+On clean Azure images the built-in rules match the Azure agent's packages (`archive-created`) and
+the event logs that image preparation deletes from `System32/winevt/EventLogs` (`event-log-deleted`);
+check the dates.
+
+Windows writes version 2 records (all 551,956 on three test volumes). Version 3 records (128-bit file
+IDs: ReFS, or NTFS when asked for) are read too. Version 4 records (range tracking: changed byte ranges,
+no name or time) are counted and not listed.
+
+```sh
+cdexp journal web01 --summary
+cdexp journal web01 --reason FILE_DELETE --since 2026-03-04T17:00:00Z -o deleted.csv
+cdexp journal web01 --rules default
+cdexp journal web01 --format bodyfile -o journal.body && mactime -b journal.body -d > journal.csv
+```
+
+### index-slack
+
+Recover entries for deleted, renamed and moved files from the slack of directory indexes.
+
+```
+cdexp index-slack [-v LABEL] [--all] [--format csv|json|bodyfile] [-o FILE] DISK [PATH]
+```
+
+A directory's `$I30` index is a B-tree of 4 KiB INDX blocks of entries, each holding a copy of the
+file's `$FILE_NAME` attribute: name, parent, four times, sizes and flags. When an entry is removed,
+NTFS moves the entries after it down and lowers the block's used length; the bytes past the new end
+keep the old entries until something overwrites them, and blocks the index no longer uses keep all
+theirs. `index-slack` scans `PATH` and every directory below it (default `/`) and reports what it
+finds there.
+
+Each entry gets a status from the file's MFT record now:
+
+| Status | Meaning |
+|---|---|
+| `deleted` | The file's MFT record is free |
+| `deleted, record reused` | The record now holds another file (its sequence number moved on) |
+| `renamed or moved` | The same file exists under another name or in another directory; `now` gives its path |
+| `deleted or renamed (file reference overwritten)` | The entry's header is gone (removing entries moves the end-of-block entry over the first stale one), so the file can't be identified, and the directory has no entry with that name now |
+| `earlier entry, name still in use` | As above, but the directory has an entry with that name: a stale copy whose times changed, or a file deleted and made again under that name. Shown with `--all` |
+| `stale copy`, `stale copy (times since changed)` | A copy of an entry the directory still has, with the same or with earlier times. Shown with `--all` |
+
+CSV columns: `path`, `status`, `now`, `file` (segment-sequence, when known), the four `$FILE_NAME`
+times (`created`, `modified`, `changed`, `accessed`), `size`, `allocated`, `namespace` (`WIN32`,
+`DOS`, `WIN32_AND_DOS` or `POSIX`), `directory_ref`, and where the entry was found (`vcn`, `offset`,
+`free_block`, and `copies` for an entry found more than once). `bodyfile` uses the `$FILE_NAME` times.
+
+On a clean Windows Server 2019 system volume, the 30,321 directories held 67,547 entries in slack,
+and 215 were shown by default. Every long name among those created while the change journal reached
+back (41) was confirmed deleted or renamed at that path by the journal. 8.3 names (`DOS`) are not in
+the journal; they are the short names of the same files. A scan of a whole system volume reads the
+same `$I30` blocks as `check-times`: about 110 s from outside Azure.
+
+```sh
+cdexp index-slack web01 /Users -o slack.csv
+cdexp index-slack web01 --format bodyfile >> timeline.body
+```
 
 ### check-times
 

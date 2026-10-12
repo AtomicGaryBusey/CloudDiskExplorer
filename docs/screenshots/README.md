@@ -25,3 +25,4 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `18-extended-attributes-properties.png` | Properties of a file with extended attributes: a hidden `PAYLOAD.BIN` EA flagged as not one of Windows' own, and a WSL `$LXUID` EA |
 | `19-object-id-properties.png` | Properties of a file with an object ID: birth volume and object IDs, with the time and MAC address encoded in them |
 | `20-timestomped-file-pattern.png` | A file timestomped the way `SetFileTime` tools leave it: whole-second created, modified and accessed times in 2010, a current "changed" time, and the pattern that shows it |
+| `21-sequence-and-record-slack.png` | Properties of a folder: its MFT record's sequence number, and the record's slack still naming `file-036.txt` and `file-054.txt` from before the folder's index grew out of the record |

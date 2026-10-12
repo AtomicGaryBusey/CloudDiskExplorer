@@ -97,6 +97,41 @@ matched `$MFT` exactly.
 
 Tested in `tests/test_mftmirror.py` by damaging copies of an ntfs-3g volume.
 
+## Volume structures: boot sector backup and `$BadClus`
+
+`cdexp check-volume` (with the mirror comparison above).
+
+| Case | Measured | Cloud Disk Explorer |
+|---|---|---|
+| Backup boot sector, freshly formatted volume | The volume's last sector; the boot sector's sector count leaves it out (Windows Server 2016 OS disk; ntfs-3g) | Compared — **new** |
+| Backup boot sector, volume extended after formatting | The sector count covers the whole partition; the copy is the sector **just past the partition** (Server 2019 and 2022 OS disks resized by Azure) | Found there too — **new** |
+| Backup boot sector on BitLocker | Past the partition, **encrypted with the volume** (Server 2022 data volume): it reads as random bytes from the disk and matches once decrypted | Read through the volume key — **new** |
+| Boot sector changed (bootkit, wiper) | — | The regions that differ are named (jump, OEM ID, BPB, boot code, signature) — **new** (tested by changing the boot code) |
+| Clusters marked bad in `$BadClus:$Bad` | 0 on all four test volumes (no virtual disk has real bad sectors) | Reported and exportable with hashes (`--extract-bad`) — **new** (tested by marking a cluster that holds hidden data) |
+
+## Directory index slack and MFT record slack
+
+`cdexp index-slack`, `stat` and `cat --record-slack`.
+
+| Case | Measured | Cloud Disk Explorer |
+|---|---|---|
+| Removed `$I30` entries | NTFS moves the end-of-block entry (16 bytes) down over the first stale entry's header, and a later removal can overwrite half of the next one's file reference (seen on a Server 2019 `/Users` block); the keys survive | Keys are carved by their parent reference, so entries without a header are still found; a header is trusted only if its reference is possible — **new** |
+| Stale copies | 66,474 of 67,547 slack entries on a clean Server 2019 volume are copies of live entries (9,896 with older times) | Hidden unless `--all` — **new** |
+| Deleted, renamed and moved files | 215 shown on that volume; all 41 long names in the journal's window confirmed by it | Listed with what the file's record says now — **new** |
+| MFT record slack | 9.3% of records on a clean Server 2019 volume have some; nearly all of them hold names (a directory's index entries from before it grew out of the record) | `stat` (and the GUI) shows it; `cat --record-slack` writes it — **new** |
+| Sequence numbers | NTFS raises a record's sequence number when it frees it | `stat` and the GUI show it, and say whether a deleted entry's record is free or reused — **new** |
+
+## The change journal
+
+`cdexp journal`.
+
+| Case | Measured | Cloud Disk Explorer |
+|---|---|---|
+| Record versions | Version 2 only (551,956 records on three Windows Server volumes) | 2 and 3 read; 4 (range tracking) counted — **new** |
+| Paths of files in deleted folders | The journal had wrapped: a folder's creation was gone and its files' records came before the folder's own deletion record | Two passes: directory names are learned from the whole journal first. 0 of 551,956 records without a full path — **new** |
+| No journal (never turned on, or `fsutil usn deletejournal`) | The Server 2022 data volume had none | Said so, pointing to older snapshots and shadow copies |
+| Rule matching | ntfstool's `usn.analyze` matches names case-sensitively, so its own Prefetch rule misses `MIMIKATZ.EXE-....pf` | The same rule format, matched ignoring case, with a `path` key — **new** |
+
 ## Timestamps
 
 | Case | Cloud Disk Explorer |

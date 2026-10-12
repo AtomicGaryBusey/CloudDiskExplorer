@@ -55,6 +55,11 @@ export interface NtfsDetails {
   txf?: boolean;
   /** The eight MACB times as a pattern, in the notation of Galhuber and Luh (ARES 2021). */
   time_pattern?: string;
+  /** The MFT record's sequence number, and whether the record is in use now. */
+  sequence?: number;
+  in_use?: boolean;
+  /** Bytes after the record's end-of-attributes marker; often earlier file names. */
+  record_slack?: { size: number; nonzero: number; names: string[] };
   /** The 8.3 name's $FILE_NAME times (B, M, C, A) when they differ from the long name's. */
   fn_dos?: (string | null)[];
 }

@@ -1,0 +1,12 @@
+[
+  {"id": "credential-tool-run", "description": "Prefetch file of a credential-theft or process-dump tool: the tool ran", "severity": "high", "rule": {"filename": "(mimikatz|lazagne|procdump(64)?|nanodump|rubeus|pypykatz|safetykatz|sharpdump)\\.exe-[0-9a-f]{8}\\.pf", "reason": ["+FILE_CREATE", "+CLOSE"]}},
+  {"id": "lsass-dump", "description": "A file named like a dump of LSASS memory", "severity": "high", "rule": {"filename": "lsass.*\\.(dmp|dump|bin|zip)", "reason": ["+FILE_CREATE", "+CLOSE"]}},
+  {"id": "hive-copy", "description": "A copy of a registry hive that holds credentials (reg save, shadow-copy theft)", "severity": "high", "rule": {"filename": "(sam|system|security)(\\.(hiv|hive|save|sav|bak|dmp|dat))", "reason": ["+FILE_CREATE", "+CLOSE"]}},
+  {"id": "ntds-copy", "description": "A copy of the Active Directory database outside its folder", "severity": "high", "rule": {"filename": "ntds\\.dit", "path": "(?!/Windows/NTDS/).*", "reason": ["+FILE_CREATE", "+CLOSE"]}},
+  {"id": "psexec-service", "description": "The PsExec service binary: remote execution", "severity": "medium", "rule": {"filename": "psexesvc\\.exe", "reason": ["+FILE_CREATE", "+CLOSE"]}},
+  {"id": "event-log-deleted", "description": "An event log file deleted (Azure image preparation deletes some too: check the date)", "severity": "high", "rule": {"filename": ".*\\.evtx", "reason": ["+FILE_DELETE", "+CLOSE"]}},
+  {"id": "prefetch-deleted", "description": "A Prefetch file deleted (Windows ages them out too; many at once is cleanup)", "severity": "low", "rule": {"filename": ".*\\.pf", "reason": ["+FILE_DELETE", "+CLOSE"]}},
+  {"id": "web-script-created", "description": "A server-side script created (a web shell, on a web server)", "severity": "medium", "rule": {"filename": ".*\\.(aspx|ashx|asmx|asp|jsp|jspx|php)", "reason": ["+FILE_CREATE", "+CLOSE"]}},
+  {"id": "archive-created", "description": "An archive created (data staged for exfiltration)", "severity": "low", "rule": {"filename": ".*\\.(7z|rar|zip|tar|gz)", "reason": ["+FILE_CREATE", "+CLOSE"]}},
+  {"id": "script-in-temp", "description": "A script or program placed directly in a temporary or public folder (not PowerShell's own __PSScriptPolicyTest_ probes)", "severity": "medium", "rule": {"filename": "(?!__PSScriptPolicyTest_).*\\.(ps1|bat|cmd|vbs|js|hta|exe|scr)", "path": ".*/(users/[^/]+/appdata/local/temp|users/public|perflogs|windows/temp)/[^/]+", "reason": ["+FILE_CREATE", "+CLOSE"]}}
+]

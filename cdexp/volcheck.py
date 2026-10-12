@@ -1,0 +1,94 @@
+"""Structural checks of an NTFS volume (`cdexp check-volume`): $MFTMirr, the backup boot sector, $BadClus.
+
+- **Boot sector.** NTFS keeps a copy of the boot sector (VBR) after the volume's last sector. On a
+  Windows Server 2016 volume it was the partition's last sector (the boot sector's sector count leaves
+  it out); on extended volumes (Server 2019 and 2022 OS disks resized in Azure) the count covers the
+  whole partition and the copy is the sector just past it, outside the partition. On a BitLocker
+  data volume (Server 2022) the copy was there too, but encrypted with the volume, so it is read
+  through the volume key. All three places are checked. A copy that differs means the boot sector (or its copy) was changed, as bootkits and
+  wipers do.
+- **$BadClus.** Its $Bad stream spans the volume as a sparse stream; clusters NTFS marks bad are its
+  allocated runs. Marking healthy clusters bad hides data from the file system, and a virtual disk
+  has no real bad sectors, so any is worth a look. The clusters can be exported.
+- **$MFTMirr.** See mftmirror.py.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import struct
+from pathlib import Path
+
+REGIONS = ((0x00, 0x03, "jump instruction"), (0x03, 0x0B, "OEM ID"), (0x0B, 0x54, "BIOS parameter block (sizes, "
+           "$MFT and $MFTMirr locations, serial number)"), (0x54, 0x1FE, "boot code"), (0x1FE, 0x200, "signature"))
+
+
+def check_boot(volume, disk) -> dict:
+    fh = volume.fh
+    fh.seek(0)
+    boot = fh.read(512)
+    if boot[3:11] != b"NTFS    ":
+        return {"status": "not NTFS"}
+    sector = struct.unpack_from("<H", boot, 0x0B)[0]
+    total = struct.unpack_from("<Q", boot, 0x28)[0]
+    candidates = []
+    if (total + 1) * sector <= volume.size:
+        candidates.append(("the volume's last sector", fh, total * sector))
+    if getattr(volume, "offset", None) is not None:
+        candidates.append(("the sector after the partition", disk, volume.offset + total * sector))
+    if hasattr(fh, "cipher") and hasattr(fh, "_fh"):
+        candidates.append(("the sector after the partition, decrypted with the BitLocker key", None, total * sector))
+    for where, source, offset in candidates:
+        try:
+            copy = _read_past_end(fh, offset) if source is None else _read(source, offset)
+        except Exception:
+            continue
+        if copy == boot:
+            return {"status": "match", "where": where, "offset": offset}
+        if copy[3:11] == b"NTFS    " and copy[0x1FE:0x200] == b"\x55\xaa":
+            differ = [name for start, end, name in REGIONS if copy[start:end] != boot[start:end]]
+            return {"status": "differs", "where": where, "offset": offset, "regions": differ}
+    return {"status": "not found"}
+
+
+def _read(source, offset: int) -> bytes:
+    source.seek(offset)
+    return source.read(512)
+
+
+def _read_past_end(stream, offset: int) -> bytes:
+    """Decrypt one sector just past a BitLocker volume's end (dissect.fve stops reading at the partition's
+    size), by widening the stream and its partition view for the read."""
+    inner = stream._fh
+    sizes = stream.size, inner.size
+    try:
+        stream.size, inner.size = max(stream.size, offset + 512), max(inner.size, offset + 512)
+        return _read(stream, offset)
+    finally:
+        stream.size, inner.size = sizes
+
+
+def bad_clusters(volume) -> list[tuple[int, int]]:
+    """(LCN, count) of every cluster run $BadClus:$Bad allocates, i.e. clusters marked bad."""
+    record = volume.fs.mft.get(8)
+    return [(lcn, count) for lcn, count in record.dataruns("$Bad") if lcn is not None]
+
+
+def extract_bad(volume, disk, runs: list[tuple[int, int]], out_dir: Path) -> list[dict]:
+    """Write each bad-cluster run to OUT/badclus-LCN-COUNT.bin; returns its size and hashes."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cluster = volume.fs.cluster_size
+    written = []
+    for lcn, count in runs:
+        path = out_dir / f"badclus-{lcn}-{count}.bin"
+        md5, sha256 = hashlib.md5(), hashlib.sha256()
+        with open(path, "xb") as out:
+            for i in range(count):
+                volume.fh.seek((lcn + i) * cluster)
+                data = volume.fh.read(cluster)
+                out.write(data)
+                md5.update(data)
+                sha256.update(data)
+        written.append({"lcn": lcn, "clusters": count, "file": str(path), "md5": md5.hexdigest(),
+                        "sha256": sha256.hexdigest()})
+    return written

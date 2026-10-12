@@ -243,6 +243,15 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - **MFTparser**, [$MFTMirr (MFT Mirror): What It Holds and When NTFS Uses It](https://www.mftparser.com/en/blog/mftmirr)
   (2026): prompted the mirror comparison and the recovery through the mirror (our measurements
   differ on the mirror's size and location; see [the edge-case catalog](docs/forensics/ntfs-edge-cases.md)).
+- **[ntfstool](https://github.com/thewhiteninja/ntfstool)** by thewhiteninja (MIT): `journal --rules`
+  reads its `usn.analyze` rule format, and its USN and `$LogFile` code was a reference when we checked
+  ours ([coverage reviews](docs/forensics/coverage-reviews.md)). No code is copied; the built-in rules are our own.
+- **Willi Ballenthin**, [INDXParse](https://github.com/williballenthin/INDXParse) (Apache-2.0): the
+  established tool for recovering `$I30` slack entries, which `index-slack` does in its own way.
+- **Microsoft**, [USN_RECORD_V2](https://learn.microsoft.com/windows/win32/api/winioctl/ns-winioctl-usn_record_v2),
+  [V3](https://learn.microsoft.com/windows/win32/api/winioctl/ns-winioctl-usn_record_v3) and
+  [V4](https://learn.microsoft.com/windows/win32/api/winioctl/ns-winioctl-usn_record_v4): the change
+  journal records and reason flags `journal` decodes.
 - **[Undocumented Functions of NTDLL](http://undocumented.ntinternals.net)**
   ([mirror](https://undocumented-ntinternals.github.io)), documented by Tomasz Nowak, Bo Branten and
   the ReactOS project: the native API calls whose effects `tests/test_ntfs_meta.py` checks.
