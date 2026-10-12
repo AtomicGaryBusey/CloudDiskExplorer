@@ -25,6 +25,7 @@ overview, then use the pages below.
 |---|---|
 | [forensics/evidence-handling.md](forensics/evidence-handling.md) | What touches the evidence, and how to explain and defend an acquisition made with azvhd |
 | [forensics/azure-artifacts.md](forensics/azure-artifacts.md) | Azure guest artifacts (VM agent, Run Command, extensions, provisioning) and what they reveal |
+| [forensics/ntfs-edge-cases.md](forensics/ntfs-edge-cases.md) | Every NTFS edge case and trap tested (links, the hard-link cap, streams, `$I30` tricks, hostile names, WOF, shadow copies, Storage Spaces) and how azvhd handles each |
 
 ## How it works
 
@@ -34,7 +35,12 @@ overview, then use the pages below.
 | [design/remote-block-layer.md](design/remote-block-layer.md) | Design of the page cache and HTTP request strategy in `blob.py` |
 | [design/metadata-prefetch.md](design/metadata-prefetch.md) | Design of the batched metadata prefetch planners for NTFS, ext and XFS |
 | [design/fast-mft-parser.md](design/fast-mft-parser.md) | Design of the minimal NTFS MFT record parser used to build the index |
-| [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md) | Finding: dissect.fve misreads BitLocker Encrypt-On-Write volumes, and azvhd's workaround |
+| [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md) | Finding: dissect.fve misreads BitLocker Encrypt-On-Write volumes, and azvhd's workaround (reported upstream) |
+| [findings/dissect-ntfs-attribute-header.md](findings/dissect-ntfs-attribute-header.md) | Finding: dissect.ntfs drops attributes near the end of full MFT records |
+| [findings/dissect-vss-previous-bitmap.md](findings/dissect-vss-previous-bitmap.md) | Finding: dissect.volume can't read a shadow copy that has no previous bitmap |
+| [findings/wof-compression.md](findings/wof-compression.md) | Finding: WOF-compressed files read as zeros; XPRESS and LZX decoding; dissect.util's XPRESS Huffman decoder drops trailing data |
+| [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple spaces), reverse-engineered |
+| [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
 | [research-log.md](research-log.md) | What was tried, measured and learned while building azvhd, including all performance figures |
 
 ## Contributing
@@ -47,9 +53,3 @@ overview, then use the pages below.
 | [../CHANGELOG.md](../CHANGELOG.md) | Changes by version |
 | [../frontend/README.md](../frontend/README.md) | Building and developing the GUI frontend |
 
-- [benchmarks.md](benchmarks.md): home and in-Azure measurements (latency, throughput, cold index, extraction).
-- [forensics/ntfs-edge-cases.md](forensics/ntfs-edge-cases.md): every NTFS trap tested (links, hard-link cap, streams, $I30 tricks, names, WOF, VSS, Storage Spaces) and how azvhd handles it.
-- [findings/storage-spaces.md](findings/storage-spaces.md): reverse-engineered Storage Spaces layout.
-- [findings/wof-compression.md](findings/wof-compression.md): WOF files reading as zeros; XPRESS/LZX decoding.
-- [findings/dissect-ntfs-attribute-header.md](findings/dissect-ntfs-attribute-header.md): dissect.ntfs drops attributes at the end of full MFT records.
-- [findings/dissect-vss-previous-bitmap.md](findings/dissect-vss-previous-bitmap.md): dissect.volume can't read the oldest shadow copy.

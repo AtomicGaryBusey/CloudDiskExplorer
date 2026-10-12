@@ -397,3 +397,9 @@ crash.
 Latest runs (2026-10-12): 380 corrupted volumes. The first run found an ext4 crash on names that
 aren't valid UTF-8 (fixed). Since then there have been no timeouts, crashes or internal errors.
 `tests/test_mftfast.py` separately fuzzes the MFT record parser with 3,000 mutated records.
+
+`tests/fuzz/fuzz_wof.py` mutates, truncates and extends the captured WOF streams (XPRESS and LZX).
+Each one must either decode to the full size or raise `WofError`. The first run of 3,000 found 542
+crashes, all one bug: XPRESS code lengths that over-subscribe the Huffman code overflowed the lookup
+table with `IndexError`. After the fix, 6,000 runs with two seeds produced no failures.
+`tests/test_wof.py` runs 300 of them on every test run.

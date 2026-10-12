@@ -23,7 +23,8 @@ azvhd now reads the reparse data, which names the algorithm:
 4 GiB or more) measured from the end of the table. A chunk whose stored size equals its size
 uncompressed is stored as is. Both decoders produced files whose SHA-256 match what Windows
 computed (`tests/fixtures/wof/`). A truncated or corrupt stream raises an error. It never returns
-partial data.
+partial data. WOF chunks carry no checksum, so a corruption that still decodes to the right size
+can't be detected.
 
 ## dissect.util's XPRESS Huffman decoder drops the final symbols
 

@@ -89,7 +89,7 @@ class WofStream(io.RawIOBase):
         raw = self.compressed.read(end - start)
         try:
             data = raw if len(raw) == expected else self.decompress(raw, expected)
-        except ValueError as exc:
+        except (ValueError, IndexError, struct.error) as exc:  # corrupt data must never escape as a crash
             raise WofError(f"chunk {index}: {exc}") from None
         if len(data) != expected:
             raise WofError(f"chunk {index} decompressed to {len(data)} bytes, expected {expected}")

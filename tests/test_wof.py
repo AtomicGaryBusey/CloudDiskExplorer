@@ -56,3 +56,15 @@ def test_lzx_rejects_garbage():
 def test_xpress_rejects_garbage():
     with pytest.raises(ValueError):
         xpress.decompress(b"\x00" * 300, 4096)
+
+
+def test_corrupt_streams_fail_cleanly(monkeypatch):
+    """Mutated WofCompressedData either decodes to the full size or raises WofError, never anything else."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent / "fuzz"))
+    import fuzz_wof
+
+    monkeypatch.setattr(sys, "argv", ["fuzz_wof", "300", "5"])
+    assert fuzz_wof.main() == 0

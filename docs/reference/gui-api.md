@@ -335,7 +335,7 @@ Response `200`:
 | `size` | Blob or file size in bytes |
 | `vhd` | VHD footer `{type, size}` (`type` is `fixed`, `dynamic`, `differencing` or `unknown`), or `null` for a raw image |
 | `written_bytes`, `page_ranges` | Total bytes and number of written page ranges (Azure page blobs only), else `null` |
-| `volumes[].label` | Volume label, as in `azvhd info` |
+| `volumes[].label` | Volume label, as in `azvhd info`. Shadow copies of readable NTFS volumes appear as extra volumes `LABEL@vssN` (with `offset` `null`); encode `@` in URLs as is or as `%40`. |
 | `volumes[].size` | Bytes |
 | `volumes[].fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, or `null`. For an encrypted volume, the filesystem inside if a saved key unlocks the volume (taken from `volumes.json`, or found by unlocking once with the saved key if nothing is recorded), else `null`. |
 | `volumes[].description` | Partition type and name, `LVM logical volume`, or `whole disk`. Encrypted volumes have a prefix: `Bitlocker (unlocked with saved key) · ` or ``Bitlocker-encrypted, locked: unlock it here or run `azvhd unlock DISK -v LABEL ...` · `` (`Luks` for LUKS). |

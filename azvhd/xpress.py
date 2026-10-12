@@ -24,6 +24,8 @@ def _table(lengths: bytes):
             if code_lengths[symbol] != length:
                 continue
             first = code << (15 - length)
+            if first + (1 << (15 - length)) > len(table):
+                raise ValueError("XPRESS Huffman: over-subscribed code lengths")
             entry = (symbol, length)
             for i in range(first, first + (1 << (15 - length))):
                 table[i] = entry

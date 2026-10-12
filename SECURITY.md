@@ -77,19 +77,33 @@ azvhd's own `mftfast.py`.
   entries go under `/$Orphan` instead of looping.
 - The directory walkers catch errors per directory and per entry, count unreadable directories, and
   continue.
-- The directory walk never enters the same directory inode twice. A crafted ext or XFS image in
+- The directory walk never enters the same directory twice, identified by its inode number (or,
+  on FAT, which has none, by its first cluster). A crafted ext or XFS image in
   which a directory contains itself or an ancestor is indexed without looping; the repeated
   directory is skipped, counted (`directory_loops` in the index metadata) and reported with a
   warning.
 - Prefetch planners only decide what to download. If the ext or XFS planner fails on bad metadata
   (for example an unexpected B+tree block), the build logs it and falls back to the plain walk.
+- File names are stored as text with undecodable bytes escaped (`\xNN`), so a name that isn't
+  valid UTF-8 can't stop an index build.
+- azvhd's own decoders for WOF compression (`xpress.py`, `lzx.py`) reject over-subscribed Huffman
+  codes, matches that reach before the start of the output, and truncated input. Each chunk must
+  decompress to exactly its expected size. Any failure, including an unexpected exception inside a
+  decoder, becomes a `WofError` for that file; partial data is never returned.
+  `tests/fuzz/fuzz_wof.py` checks this with mutated streams. Its first run found over-subscribed
+  XPRESS code lengths crashing the table builder with `IndexError` (fixed). WOF chunks have no
+  checksum, so some corruption still decodes to the right size with wrong contents. That can't be
+  detected, which is true of any reader.
+- Storage Spaces metadata (`spaces.py`) only selects which member-disk offsets to read; an
+  interleave is used only if exactly one candidate passes filesystem consistency checks.
+- `tests/fuzz/fuzz_filesystems.py` corrupts ext4, XFS, NTFS and GPT metadata and runs the full
+  open and index pipeline with a time limit. See [docs/testing.md](docs/testing.md#fuzzing).
 - All parsing happens in pure Python. A crafted image can cause an exception, high CPU use, or high
   memory use, but azvhd runs no code from the image.
 
 Remaining risk: denial of service. A crafted image may make a parser slow or memory-hungry, and
-azvhd has no global time or memory limit. FAT and exFAT entries have no inode number, so the loop
-protection above does not apply to them: a crafted FAT image with a directory loop could make an
-index build run until it is interrupted.
+azvhd has no global time or memory limit. exFAT is detected but not browsed, so it is not walked
+at all.
 
 ### Path traversal and overwrites
 
