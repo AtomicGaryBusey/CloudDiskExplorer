@@ -59,6 +59,7 @@ import {
   ServerMultiple20Regular,
   Storage20Regular,
   Warning16Regular,
+  Key16Regular,
 } from "@fluentui/react-icons";
 import {
   api,
@@ -76,7 +77,7 @@ import {
 } from "./api";
 import { AnalyzeMenuItems } from "./AnalysisDialogs";
 import { displayName, formatBytes, fsLabel } from "./format";
-import { OpenTargetDialog, PlaceDialog, type OpenTarget } from "./TreeDialogs";
+import { OpenTargetDialog, PlaceDialog, StorageKeyDialog, type OpenTarget } from "./TreeDialogs";
 
 export type DiskState = DiskInfo | { error: string } | "loading";
 
@@ -287,7 +288,17 @@ export function ExplorerTree(props: Props) {
   const [subData, setSubData] = useState<Record<string, Loadable<SubData>>>({});
   const [containers, setContainers] = useState<Record<string, Loadable<string[]>>>({});
   const [blobs, setBlobs] = useState<Record<string, Loadable<AzureBlob[]>>>({});
-  const [dialog, setDialog] = useState<{ kind: "open"; target: OpenTarget } | { kind: "place"; disk: string } | null>(null);
+  const [dialog, setDialog] = useState<
+    | { kind: "open"; target: OpenTarget }
+    | { kind: "place"; disk: string }
+    | { kind: "key"; account: string; subscription: string }
+    | null
+  >(null);
+  // Storage accounts whose secondary key the server holds this session (lower case; never the key itself).
+  const [heldKeys, setHeldKeys] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    api.storageKeys().then((names) => setHeldKeys(new Set(names)), () => undefined);
+  }, []);
   const located = useRef(new Set<string>());
   const { onDisksChanged, notify } = props;
 
@@ -376,6 +387,14 @@ export function ExplorerTree(props: Props) {
       setBlobs((b) => ({ ...b, [key]: { error: errorText(e) } }));
     }
   }, []);
+
+  // After a key is taken or forgotten, list the account (and every container already listed) again.
+  const reloadAccount = (sub: string, account: string) => {
+    const prefix = nodeId(sub, lc(account));
+    loadContainers(sub, account);
+    for (const key of Object.keys(blobs))
+      if (key.startsWith(prefix + SEP)) loadBlobs(sub, account, key.slice(prefix.length + SEP.length));
+  };
 
   const browsing = browseAll && Array.isArray(tenants);
 
@@ -750,15 +769,30 @@ export function ExplorerTree(props: Props) {
     </TreeItem>
   );
 
-  const loadState = (state: Loadable<unknown> | undefined, value: string, retry: () => void): React.ReactNode | null => {
+  const loadState = (
+    state: Loadable<unknown> | undefined,
+    value: string,
+    retry: () => void,
+    needsKey?: () => void,
+  ): React.ReactNode | null => {
     if (state === undefined || state === "loading")
       return <Hint value={`${value}${SEP}loading`} icon={<Spinner size="extra-tiny" />}>Loading…</Hint>;
-    if (isError(state))
+    if (isError(state)) {
+      // No blob data role: offer the account's secondary access key instead of a bare retry.
+      if (needsKey && state.error.includes("no_data_role"))
+        return (
+          <Hint value={`${value}${SEP}error`} icon={<Key16Regular />} onClick={needsKey}>
+            <span title={state.error.replace(/ \(no_data_role\)/, "")}>
+              No blob data role for your sign-in here. Click to use the account&apos;s secondary access key…
+            </span>
+          </Hint>
+        );
       return (
         <Hint value={`${value}${SEP}error`} icon={<Warning16Regular />} onClick={retry}>
           {state.error} (click to retry)
         </Hint>
       );
+    }
     return null;
   };
 
@@ -771,7 +805,9 @@ export function ExplorerTree(props: Props) {
       const shown = new Set<string>();
       if (browse) {
         const state = blobs[key];
-        const pending = loadState(state, value, () => loadBlobs(sub, account, container));
+        const pending = loadState(state, value, () => loadBlobs(sub, account, container), () =>
+          setDialog({ kind: "key", account, subscription: sub }),
+        );
         if (pending) items.push(pending);
         else
           for (const b of [...(state as AzureBlob[])].sort(byName<AzureBlob>((x) => x.name))) {
@@ -798,10 +834,14 @@ export function ExplorerTree(props: Props) {
 
   const renderAccount = (sub: string, a: AccountNode, browse: boolean) => {
     const value = nodeId("AC", sub, a.name);
+    const held = heldKeys.has(lc(a.name));
     return branch(
       value,
       <Storage20Regular />,
-      a.name,
+      <span className="tree-label">
+        {a.name}
+        {held && <span className="tree-secondary">secondary key</span>}
+      </span>,
       () => {
         const savedByContainer = new Map<string, DiskSummary[]>();
         for (const d of a.saved) {
@@ -812,7 +852,9 @@ export function ExplorerTree(props: Props) {
         const items: React.ReactNode[] = [];
         if (browse && a.browsed) {
           const state = containers[nodeId(sub, lc(a.name))];
-          const pending = loadState(state, value, () => loadContainers(sub, a.name));
+          const pending = loadState(state, value, () => loadContainers(sub, a.name), () =>
+            setDialog({ kind: "key", account: a.name, subscription: sub }),
+          );
           if (pending) items.push(pending);
           else (state as string[]).forEach((c) => names.add(c));
         }
@@ -821,6 +863,28 @@ export function ExplorerTree(props: Props) {
         if (!items.length) items.push(<Hint key="none" value={`${value}${SEP}none`}>No containers</Hint>);
         return items;
       },
+      sub ? (
+        <ItemMenu>
+          {held ? (
+            <MenuItem
+              icon={<Key16Regular />}
+              onClick={() =>
+                api.forgetStorageKey(a.name).then(() => {
+                  setHeldKeys((s) => new Set([...s].filter((x) => x !== lc(a.name))));
+                  reloadAccount(sub, a.name);
+                  notify(`Forgot the secondary key of ${a.name}`, "info");
+                })
+              }
+            >
+              Forget the secondary key
+            </MenuItem>
+          ) : (
+            <MenuItem icon={<Key16Regular />} onClick={() => setDialog({ kind: "key", account: a.name, subscription: sub })}>
+              Use the secondary access key…
+            </MenuItem>
+          )}
+        </ItemMenu>
+      ) : undefined,
     );
   };
 
@@ -977,6 +1041,19 @@ export function ExplorerTree(props: Props) {
             setDialog(null);
             props.onAzureJob(job);
             notify(`Opening ${dialog.target.label}; see Activities`, "info");
+          }}
+        />
+      )}
+      {dialog?.kind === "key" && (
+        <StorageKeyDialog
+          account={dialog.account}
+          subscription={dialog.subscription}
+          onClose={() => setDialog(null)}
+          onTaken={() => {
+            setDialog(null);
+            setHeldKeys((s) => new Set([...s, lc(dialog.account)]));
+            reloadAccount(dialog.subscription, dialog.account);
+            notify(`Using the secondary key of ${dialog.account} for this session`, "success");
           }}
         />
       )}

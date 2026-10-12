@@ -122,6 +122,10 @@ body {
   color: var(--colorNeutralForeground3);
   font-style: italic;
 }
+/* Hints (errors, empty folders) are sentences: let them wrap. */
+.fui-TreeItemLayout__main:has(.tree-hint) {
+  white-space: normal;
+}
 /* Azure resources found by browsing that are not saved disks yet. */
 .tree-dim > .fui-TreeItemLayout {
   color: var(--colorNeutralForeground3);

@@ -22,16 +22,32 @@ class AzureError(RuntimeError):
     pass
 
 
-def az(*args: str, subscription: str | None = None) -> object:
+def az(*args: str, subscription: str | None = None, secret_env: dict | None = None) -> object:
+    """Run `az`. `secret_env` passes secrets (a storage key) as environment variables, never as arguments
+    (which other local users can read in the process list); they are removed from any error message."""
+    import os
+
     if shutil.which("az") is None:
         raise AzureError("the Azure CLI (az) is not installed; see https://aka.ms/azure-cli")
     command = ["az", *args, "-o", "json"]
     if subscription:
         command += ["--subscription", subscription]
-    result = subprocess.run(command, capture_output=True, text=True)
+    env = None
+    if secret_env:
+        # Nothing else may supply a storage credential: a connection string or SAS token already in the
+        # environment would win over our key (and is often built from the primary key).
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("AZURE_STORAGE_CONNECTION_STRING", "AZURE_STORAGE_SAS_TOKEN", "AZURE_STORAGE_AUTH_MODE",
+                            "AZURE_STORAGE_ACCOUNT", "AZURE_STORAGE_KEY")}
+        env.update(secret_env)
+    result = subprocess.run(command, capture_output=True, text=True, env=env)
     if result.returncode != 0:
         message = result.stderr.strip().splitlines()
-        raise AzureError(message[-1] if message else f"az {' '.join(args)} failed")
+        text = message[-1] if message else f"az {' '.join(args)} failed"
+        for name, value in (secret_env or {}).items():
+            if name != "AZURE_STORAGE_ACCOUNT":
+                text = text.replace(value, "<redacted>")
+        raise AzureError(text)
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
@@ -168,9 +184,14 @@ def storage_accounts(subscription: str) -> list[dict]:
               subscription=subscription) or []
 
 
-def containers(subscription: str, account: str) -> list[str]:
-    return az("storage", "container", "list", "--account-name", account, "--auth-mode", "login",
-              "--query", "[].name", subscription=subscription) or []
+def containers(subscription: str, account: str, key: str | None = None) -> list[str]:
+    auth = [] if key else ["--auth-mode", "login"]
+    return _data_plane(account, lambda: az(
+        "storage", "container", "list", "--account-name", account, *auth, "--query", "[].name",
+        subscription=subscription, secret_env=_key_env(account, key) if key else None) or [])
+
+
+NO_DATA_ROLE = "no_data_role"
 
 
 def _data_plane(account: str, call):
@@ -181,33 +202,79 @@ def _data_plane(account: str, call):
         if "auth-mode" in str(exc) or "AuthorizationPermissionMismatch" in str(exc):
             raise AzureError(f"your sign-in has no blob data role on storage account {account}: listing blobs and "
                              f"reading them needs Storage Blob Data Reader (and Storage Blob Delegator for a "
-                             f"read-only SAS) on the account or container") from None
+                             f"read-only SAS) on the account or container, or the account's secondary access key "
+                             f"({NO_DATA_ROLE})") from None
         raise
 
 
-def blobs(subscription: str, account: str, container: str) -> list[dict]:
+# -- the storage account's secondary access key -----------------------------------------------------
+#
+# Where a sign-in has no blob data role, the account key can list and read blobs. Only the SECONDARY key
+# (key2) is ever used: fetched alone (`az` filters the listing, so the primary never reaches Cloud Disk
+# Explorer), or, when typed in, accepted only once it is confirmed to be key2. Keys are never stored on
+# disk, logged, or put on a command line; `az` gets them as AZURE_STORAGE_KEY. A SAS signed with key2
+# stops working when key2 is rotated, without disturbing anyone who uses the primary key.
+
+def _key_env(account: str, key: str) -> dict:
+    """The verified secondary key, pinned: an explicit connection string in the environment outranks both
+    `~/.azure/config` ([storage] connection_string) and any other variable, so az can use nothing else."""
+    return {"AZURE_STORAGE_ACCOUNT": account, "AZURE_STORAGE_KEY": key,
+            "AZURE_STORAGE_CONNECTION_STRING": f"DefaultEndpointsProtocol=https;AccountName={account};"
+                                               f"AccountKey={key};EndpointSuffix=core.windows.net"}
+
+
+def secondary_key(subscription: str, account: str) -> str:
+    """The account's secondary key (key2), through the management plane (needs listKeys permission)."""
+    key = az("storage", "account", "keys", "list", "--account-name", account,
+             "--query", "[?keyName=='key2'].value | [0]", subscription=subscription)
+    if not isinstance(key, str) or not key:
+        raise AzureError(f"storage account {account} returned no secondary key (key2)")
+    return key
+
+
+def verify_secondary_key(subscription: str, account: str, key: str) -> None:
+    """Accept `key` only if it is the account's secondary key (the primary is refused)."""
+    import hmac
+
+    key = key.strip()
+    try:
+        secondary = secondary_key(subscription, account)
+    except AzureError as exc:
+        raise AzureError(f"cannot confirm that this is the secondary key of {account}: your sign-in cannot list "
+                         f"the account's keys ({exc}). Only a key confirmed as the secondary (key2) is used") from None
+    if not hmac.compare_digest(key.encode(), secondary.encode()):
+        raise AzureError(f"this is not the secondary key (key2) of storage account {account}; Cloud Disk "
+                         f"Explorer uses only the secondary key, never the primary")
+
+
+def blobs(subscription: str, account: str, container: str, key: str | None = None) -> list[dict]:
     """Page blobs and blobs named like disk images (anything else is not a disk)."""
-    return _data_plane(account, lambda: _blobs(subscription, account, container))
+    return _data_plane(account, lambda: _blobs(subscription, account, container, key))
 
 
-def _blobs(subscription: str, account: str, container: str) -> list[dict]:
-    found = az("storage", "blob", "list", "--account-name", account, "--container-name", container,
-               "--auth-mode", "login", "--num-results", str(MAX_BLOBS),
+def _blobs(subscription: str, account: str, container: str, key: str | None) -> list[dict]:
+    auth = [] if key else ["--auth-mode", "login"]
+    found = az("storage", "blob", "list", "--account-name", account, "--container-name", container, *auth,
+               "--num-results", str(MAX_BLOBS),
                "--query", "[].{name:name, size:properties.contentLength, type:properties.blobType}",
-               subscription=subscription) or []
+               subscription=subscription, secret_env=_key_env(account, key) if key else None) or []
     return [b for b in found if b.get("type") == "PageBlob" or b["name"].lower().endswith(DISK_IMAGE_SUFFIXES)]
 
 
-def blob_read_url(subscription: str, account: str, container: str, blob: str, seconds: int) -> str:
-    """A read-only user-delegation SAS URL for one blob (no account key; at most 7 days)."""
+def blob_read_url(subscription: str, account: str, container: str, blob: str, seconds: int,
+                  key: str | None = None) -> str:
+    """A read-only SAS URL for one blob, at most 7 days: a user delegation SAS with the sign-in, or with
+    `key` (the verified secondary key) a service SAS signed with it."""
     import datetime
 
     if seconds > USER_DELEGATION_MAX:
-        raise AzureError("a user delegation SAS lasts at most 7 days")
+        raise AzureError("a read-only blob SAS from Cloud Disk Explorer lasts at most 7 days")
     expiry = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%MZ")
-    url = _data_plane(account, lambda: az("storage", "blob", "generate-sas", "--account-name", account, "--container-name", container,
-             "--name", blob, "--permissions", "r", "--expiry", expiry, "--auth-mode", "login", "--as-user",
-             "--https-only", "--full-uri", subscription=subscription))
+    auth = [] if key else ["--auth-mode", "login", "--as-user"]
+    url = _data_plane(account, lambda: az(
+        "storage", "blob", "generate-sas", "--account-name", account, "--container-name", container, "--name", blob,
+        "--permissions", "r", "--expiry", expiry, *auth, "--https-only", "--full-uri",
+        subscription=subscription, secret_env=_key_env(account, key) if key else None))
     if not isinstance(url, str) or not url.startswith("https://"):
         raise AzureError("az did not return a SAS URL")
     return url

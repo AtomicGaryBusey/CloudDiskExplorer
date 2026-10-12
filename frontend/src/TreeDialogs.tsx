@@ -1,5 +1,6 @@
 // Dialogs started from the Explorer tree's Azure branch: open a snapshot, disk or blob found by
-// browsing (`cdexp azure open`), and say which snapshot an unplaced SAS URL is (`cdexp place`).
+// browsing (`cdexp azure open`), say which snapshot an unplaced SAS URL is (`cdexp place`), and give a
+// storage account's secondary access key (`--secondary-key`, `--secondary-key-file`).
 import { useEffect, useState } from "react";
 import {
   Button,
@@ -16,6 +17,8 @@ import {
   MessageBar,
   MessageBarBody,
   Option,
+  Radio,
+  RadioGroup,
   Spinner,
 } from "@fluentui/react-components";
 import { api, type AzureResource, type AzureTenant, type Job } from "./api";
@@ -280,6 +283,93 @@ export function PlaceDialog({
                 icon={busy ? <Spinner size="tiny" /> : undefined}
               >
                 Place
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </form>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+/** Use a storage account's secondary access key where the sign-in has no blob data role. Only the secondary
+ * key (key2) is used: fetched alone, or typed in and accepted only once the server confirms it is key2. */
+export function StorageKeyDialog({
+  account,
+  subscription,
+  onClose,
+  onTaken,
+}: {
+  account: string;
+  subscription: string;
+  onClose: () => void;
+  onTaken: () => void;
+}) {
+  const [how, setHow] = useState<"fetch" | "enter">("fetch");
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.takeStorageKey(subscription, account, how === "fetch" ? { fetch: true } : { key: key.trim() });
+      setKey("");
+      onTaken();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && !busy && onClose()} modalType="modal">
+      <DialogSurface style={{ maxWidth: 600 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <DialogBody>
+            <DialogTitle>Secondary access key of {account}</DialogTitle>
+            <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <span>
+                Lists blobs and signs read-only SAS URLs (at most 7 days) where your sign-in has no blob data role. Only the{" "}
+                <b>secondary</b> key (key2) is used, never the primary. It is kept in memory for this session only: not saved,
+                logged or shown again. Rotating the secondary key revokes every SAS signed with it.
+              </span>
+              <RadioGroup value={how} onChange={(_, d) => setHow(d.value as "fetch" | "enter")}>
+                <Radio value="fetch" label="Fetch the secondary key with my sign-in (--secondary-key; needs permission to list keys)" />
+                <Radio value="enter" label="Enter the secondary key (--secondary-key-file)" />
+              </RadioGroup>
+              {how === "enter" && (
+                <Field
+                  label="Secondary key (key2)"
+                  hint="Checked against the account's key2 with your sign-in; any other key, the primary included, is refused."
+                >
+                  <Input type="password" autoComplete="off" value={key} onChange={(_, d) => setKey(d.value)} />
+                </Field>
+              )}
+              {error && (
+                <MessageBar intent="error">
+                  <MessageBarBody>{error}</MessageBarBody>
+                </MessageBar>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={onClose} disabled={busy}>
+                Cancel
+              </Button>
+              <Button
+                appearance="primary"
+                type="submit"
+                disabled={busy || (how === "enter" && key.trim().length < 20)}
+                icon={busy ? <Spinner size="tiny" /> : undefined}
+              >
+                Use the secondary key
               </Button>
             </DialogActions>
           </DialogBody>

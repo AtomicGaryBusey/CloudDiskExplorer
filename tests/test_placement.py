@@ -76,7 +76,7 @@ def test_sources_tree_groups_case_insensitively(env, capsys):
 
 def test_azure_open_a_blob_with_a_user_delegation_sas(env, monkeypatch):
     calls = []
-    monkeypatch.setattr(azure, "blob_read_url", lambda sub, account, container, blob, seconds: calls.append(
+    monkeypatch.setattr(azure, "blob_read_url", lambda sub, account, container, blob, seconds, key=None: calls.append(
         (sub, account, container, blob, seconds)) or "https://evidence01.blob.core.windows.net/vhds/w.vhd?sig=S")
     cli.azure_open("evidence01/vhds/w.vhd", "w", False, "1d", None, lambda *_: None)
     assert calls == [(SUB, "evidence01", "vhds", "w.vhd", 86400)]
@@ -90,8 +90,8 @@ def test_azure_open_a_blob_with_a_user_delegation_sas(env, monkeypatch):
 
 def test_gui_lists_placements_and_browses(env, monkeypatch):
     _save("managed", "https://md-abc123.z33.blob.storage.azure.net/xyz/abcd?sv=x&sig=SECRET")
-    monkeypatch.setattr(azure, "containers", lambda sub, account: ["vhds"])
-    monkeypatch.setattr(azure, "blobs", lambda sub, account, container: [{"name": "w.vhd", "size": 512, "type": "PageBlob"}])
+    monkeypatch.setattr(azure, "containers", lambda sub, account, key=None: ["vhds"])
+    monkeypatch.setattr(azure, "blobs", lambda sub, account, container, key=None: [{"name": "w.vhd", "size": 512, "type": "PageBlob"}])
     httpd, app = make_server(0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     gui = Client(app.port, app.token)
@@ -110,3 +110,140 @@ def test_gui_lists_placements_and_browses(env, monkeypatch):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+# -- the storage account's secondary access key -------------------------------------------------------
+
+KEY1 = "PRIMARY" + "a" * 81
+KEY2 = "SECONDARY" + "b" * 79
+
+
+@pytest.fixture
+def fake_az(env, monkeypatch):
+    """Stand in for `az`: record every call, answer key listings with key2 only (as the JMESPath asks)."""
+    calls = []
+
+    def run(*args, subscription=None, secret_env=None):
+        calls.append({"args": args, "env": secret_env})
+        if args[:4] == ("storage", "account", "keys", "list"):
+            query = args[args.index("--query") + 1]
+            return KEY2 if "key2" in query else [{"keyName": "key1", "value": KEY1}, {"keyName": "key2", "value": KEY2}]
+        if args[:3] == ("storage", "container", "list"):
+            if not secret_env:
+                raise azure.AzureError('please use the "--auth-mode" parameter and "key" value.')
+            return ["vhds"]
+        if args[:3] == ("storage", "blob", "generate-sas"):
+            return "https://evidence01.blob.core.windows.net/vhds/w.vhd?sig=SIGNED"
+        raise AssertionError(args)
+    monkeypatch.setattr(azure, "az", run)
+    return calls
+
+
+def test_only_the_secondary_key_is_ever_used(fake_az):
+    assert azure.secondary_key(SUB, "evidence01") == KEY2
+    assert "[?keyName=='key2'].value | [0]" in fake_az[-1]["args"]  # the primary never leaves az
+    azure.verify_secondary_key(SUB, "evidence01", f"  {KEY2}\n")
+    with pytest.raises(azure.AzureError, match="never the primary"):
+        azure.verify_secondary_key(SUB, "evidence01", KEY1)
+    with pytest.raises(azure.AzureError, match="not the secondary key"):
+        azure.verify_secondary_key(SUB, "evidence01", "x" * 88)
+    with pytest.raises(azure.AzureError, match="no blob data role.*secondary access key"):
+        azure.containers(SUB, "evidence01")
+    assert azure.containers(SUB, "evidence01", KEY2) == ["vhds"]
+    keyed = fake_az[-1]
+    assert keyed["env"]["AZURE_STORAGE_KEY"] == KEY2 and keyed["env"]["AZURE_STORAGE_ACCOUNT"] == "evidence01"
+    assert f"AccountKey={KEY2};" in keyed["env"]["AZURE_STORAGE_CONNECTION_STRING"]
+    assert all(KEY2 not in a and KEY1 not in a for call in fake_az for a in call["args"])  # never on the command line
+
+
+def test_unconfirmed_key_is_refused(env, monkeypatch):
+    monkeypatch.setattr(azure, "az", lambda *a, **k: (_ for _ in ()).throw(azure.AzureError("AuthorizationFailed")))
+    with pytest.raises(azure.AzureError, match="cannot confirm that this is the secondary key"):
+        azure.verify_secondary_key(SUB, "evidence01", KEY2)
+
+
+def test_az_errors_never_carry_the_key(env, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(azure.shutil, "which", lambda name: "/usr/bin/az")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: type("R", (), {
+        "returncode": 1, "stdout": "", "stderr": f"bad key {KEY2} for account"})())
+    with pytest.raises(azure.AzureError) as caught:
+        azure.az("storage", "container", "list", secret_env={"AZURE_STORAGE_KEY": KEY2})
+    assert KEY2 not in str(caught.value) and "<redacted>" in str(caught.value)
+
+
+def test_cli_open_renew_close_with_the_secondary_key(fake_az, tmp_path, monkeypatch):
+    key_file = tmp_path / "key2.txt"
+    key_file.write_text(KEY1)
+    with pytest.raises(azure.AzureError, match="never the primary"):
+        cli.azure_open("evidence01/vhds/w.vhd", "w", False, "1d", SUB, lambda *_: None, key_file=str(key_file))
+    key_file.write_text(KEY2 + "\n")
+    cli.azure_open("evidence01/vhds/w.vhd", "w", False, "1d", SUB, lambda *_: None, key_file=str(key_file))
+    sas = [c for c in fake_az if c["args"][:3] == ("storage", "blob", "generate-sas")][-1]
+    assert sas["env"]["AZURE_STORAGE_KEY"] == KEY2 and "--as-user" not in sas["args"] and "r" in sas["args"]
+    assert cli._azure_state()["w"]["signed_with"] == "secondary key"
+    assert KEY2 not in (cli.CONFIG / "azure.json").read_text()
+    assert not any(KEY2 in p.read_text(errors="ignore") for p in cli.CONFIG.rglob("*") if p.is_file())
+    cli.azure_renew("w", "2h", lambda *_: None)  # fetches key2 again (nothing held by the CLI)
+    notes = []
+    cli.azure_close("w", False, notes.append)
+    assert "rotating the account's secondary key revokes it" in notes[0]
+
+
+def test_gui_holds_only_a_verified_secondary_key(fake_az):
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    gui = Client(app.port, app.token)
+    try:
+        response, raw = gui.request("POST", "/api/azure/storage-key", {"subscription": SUB, "account": "evidence01",
+                                                                       "key": KEY1})
+        assert response.status == 422 and b"never the primary" in raw
+        assert gui.json("GET", "/api/azure/storage-keys") == []
+        response, _ = gui.request("GET", f"/api/azure/containers?subscription={SUB}&account=evidence01")
+        assert response.status == 502
+        taken = gui.json("POST", "/api/azure/storage-key", {"subscription": SUB, "account": "evidence01", "key": KEY2})
+        assert taken["key"] == "secondary (key2), verified"
+        assert gui.json("GET", f"/api/azure/containers?subscription={SUB}&account=evidence01") == ["vhds"]
+        assert gui.json("GET", "/api/azure/storage-keys") == ["evidence01"]
+        gui.json("DELETE", "/api/azure/storage-key/evidence01")
+        assert gui.json("GET", "/api/azure/storage-keys") == []
+        gui.json("POST", "/api/azure/storage-key", {"subscription": SUB, "account": "evidence01", "fetch": True})
+        assert gui.json("GET", "/api/azure/storage-keys") == ["evidence01"]
+        assert all(KEY1.encode() not in body and KEY2.encode() not in body for body in gui.bodies)
+        assert not any(KEY2 in p.read_text(errors="ignore") for p in cli.CONFIG.rglob("*") if p.is_file())
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_connection_string_in_the_environment_cannot_override_key2(env, monkeypatch):
+    """A connection string (often built from the primary key) already in the environment or az config must
+    not be used: the secondary key is pinned as the only credential az sees."""
+    import subprocess
+
+    seen = {}
+    monkeypatch.setenv("AZURE_STORAGE_CONNECTION_STRING", f"AccountName=other;AccountKey={KEY1}")
+    monkeypatch.setenv("AZURE_STORAGE_SAS_TOKEN", "sv=x&sig=PRIMARYSAS")
+    monkeypatch.setattr(azure.shutil, "which", lambda name: "/usr/bin/az")
+
+    def run(command, env=None, **kwargs):
+        seen.update(env=env, command=command)
+        return type("R", (), {"returncode": 0, "stdout": '["vhds"]', "stderr": ""})()
+    monkeypatch.setattr(subprocess, "run", run)
+    assert azure.containers(SUB, "evidence01", KEY2) == ["vhds"]
+    env_seen = seen["env"]
+    assert KEY1 not in " ".join(env_seen.values()) and "AZURE_STORAGE_SAS_TOKEN" not in env_seen
+    assert env_seen["AZURE_STORAGE_CONNECTION_STRING"].startswith("DefaultEndpointsProtocol=https;AccountName=evidence01;")
+    assert f"AccountKey={KEY2};" in env_seen["AZURE_STORAGE_CONNECTION_STRING"]
+    assert KEY2 not in " ".join(seen["command"])
+
+
+def test_renew_keeps_user_delegation_unless_a_key_is_asked_for(fake_az, monkeypatch):
+    monkeypatch.setattr(azure, "blob_read_url", lambda sub, a, c, b, s, key=None: "https://x.blob.core.windows.net/c/b?sig=S")
+    cli.azure_open("evidence01/vhds/w.vhd", "w", False, "1d", SUB, lambda *_: None)
+    assert cli._azure_state()["w"]["signed_with"] == "user delegation"
+    cli.azure_renew("w", "1h", lambda *_: None)
+    assert cli._azure_state()["w"]["signed_with"] == "user delegation"
+    cli.azure_renew("w", "1h", lambda *_: None, fetch_key=True)
+    assert cli._azure_state()["w"]["signed_with"] == "secondary key"

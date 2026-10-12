@@ -1298,11 +1298,15 @@ def cmd_azure_blobs(args):
         for sub in subs:
             for account in azure.storage_accounts(sub):
                 print(f"{account['name']:<26} {account['resourceGroup']:<24} {account['kind']}")
-    elif len(parts) == 1:
-        for container in azure.containers(subscription, parts[0]):
+    key = storage_key(subscription, parts[0], args.secondary_key, args.secondary_key_file) if parts else None
+    if len(parts) == 1:
+        for container in azure.containers(subscription, parts[0], key):
             print(container)
-    else:
-        for blob in azure.blobs(subscription, parts[0], parts[1]):
+    elif parts:
+        found = azure.blobs(subscription, parts[0], parts[1], key)
+        if not found:
+            log(f"no disk images (page blobs, or .vhd/.vhdx/.img/.raw/.dd/.bin) in {parts[0]}/{parts[1]}")
+        for blob in found:
             print(f"{blob['type'] or '-':<10} {blob['size'] or 0:>14}  {blob['name']}")
 
 
@@ -1327,11 +1331,13 @@ def cmd_azure_disks(args):
 
 @_azure
 def cmd_azure_open(args):
-    azure_open(args.target, args.name, args.snapshot, args.duration, args.subscription, log)
+    azure_open(args.target, args.name, args.snapshot, args.duration, args.subscription, log,
+               fetch_key=args.secondary_key, key_file=args.secondary_key_file)
 
 
 @_azure_locked
-def azure_open(target_name: str, name: str, snapshot: bool, duration: str, subscription: str | None, log) -> dict:
+def azure_open(target_name: str, name: str, snapshot: bool, duration: str, subscription: str | None, log,
+               key: str | None = None, fetch_key: bool = False, key_file: str | None = None) -> dict:
     """Grant a read-only SAS on a snapshot (snapshotting a disk first if asked) and save it under `name`."""
     from . import azure
 
@@ -1340,7 +1346,9 @@ def azure_open(target_name: str, name: str, snapshot: bool, duration: str, subsc
     if name in _load_sources():
         raise SystemExit(f"{name!r} is already a saved name; choose another, or `azure renew` / `remove` it first")
     if not target_name.startswith("/") and target_name.count("/") >= 2:
-        return _azure_open_blob(target_name, name, duration, subscription, log)
+        return _azure_open_blob(target_name, name, duration, subscription, log, key, fetch_key, key_file)
+    if key or fetch_key or key_file:
+        raise SystemExit("a storage account key applies to ACCOUNT/CONTAINER/BLOB targets only")
     target = azure.find(target_name, subscription)
     warning = azure.readability_warning(target) if "ade" in target else None
     if warning:
@@ -1388,18 +1396,45 @@ def azure_open(target_name: str, name: str, snapshot: bool, duration: str, subsc
     return state[name]
 
 
-def _azure_open_blob(path: str, name: str, duration: str, subscription: str | None, log) -> dict:
-    """`azure open ACCOUNT/CONTAINER/BLOB`: a read-only user-delegation SAS on a VHD in a storage account."""
-    from . import azure, placement
+def storage_key(subscription: str, account: str, fetch: bool = False, key_file: str | None = None) -> str | None:
+    """The account's secondary key, for `--secondary-key` (fetched: key2 only) or `--secondary-key-file`
+    (read from a file or stdin, then confirmed to be key2). None when neither is asked for."""
+    from . import azure
 
-    account, container, blob = path.split("/", 2)
+    if fetch:
+        return azure.secondary_key(subscription, account)
+    if key_file is None:
+        return None
+    key = (sys.stdin.readline() if key_file == "-" else Path(key_file).expanduser().read_text()).strip()
+    if not key:
+        raise SystemExit("the key file is empty")
+    azure.verify_secondary_key(subscription, account, key)
+    return key
+
+
+def _storage_subscription(account: str, subscription: str | None) -> tuple[str, dict]:
+    from . import azure
+
     found = azure.find_storage_account(account) if subscription is None else None
     subscription = subscription or (found or {}).get("subscription")
     if subscription is None:
         raise SystemExit(f"no storage account {account!r} in the subscriptions you can see")
+    return subscription, found or {}
+
+
+def _azure_open_blob(path: str, name: str, duration: str, subscription: str | None, log,
+                     key: str | None = None, fetch_key: bool = False, key_file: str | None = None) -> dict:
+    """`azure open ACCOUNT/CONTAINER/BLOB`: a read-only SAS on a VHD in a storage account (user delegation,
+    or signed with the account's secondary key)."""
+    from . import azure, placement
+
+    account, container, blob = path.split("/", 2)
+    subscription, found = _storage_subscription(account, subscription)
+    key = key or storage_key(subscription, account, fetch_key, key_file)
     seconds = _parse_duration(duration)
-    log(f"granting read-only access to {account}/{container}/{blob} for {duration} (user delegation SAS)")
-    url = azure.blob_read_url(subscription, account, container, blob, seconds)
+    log(f"granting read-only access to {account}/{container}/{blob} for {duration} "
+        + ("(SAS signed with the account's secondary key)" if key else "(user delegation SAS)"))
+    url = azure.blob_read_url(subscription, account, container, blob, seconds, key)
     sas_file = CONFIG / "sas" / name
     azure.write_secret(sas_file, url)
     sources = _load_sources()
@@ -1407,9 +1442,10 @@ def _azure_open_blob(path: str, name: str, duration: str, subscription: str | No
     _save_sources(sources)
     state = _azure_state()
     state[name] = {"blob": {"subscription": subscription, "account": account, "container": container, "blob": blob},
+                   "signed_with": "secondary key" if key else "user delegation",
                    "created_by_cdexp": False, "expires": int(time.time()) + seconds}
     _save_azure_state(state)
-    if found is None:
+    if not found:
         found = next((a for a in azure.storage_accounts(subscription) if a["name"].lower() == account.lower()), {})
     placement.remember_accounts(azure.accounts())
     placement.record(name, placement.from_blob(account, container, blob, subscription, found.get("resourceGroup")))
@@ -1419,11 +1455,12 @@ def _azure_open_blob(path: str, name: str, duration: str, subscription: str | No
 
 @_azure
 def cmd_azure_renew(args):
-    azure_renew(args.name, args.duration, log)
+    azure_renew(args.name, args.duration, log, fetch_key=args.secondary_key, key_file=args.secondary_key_file)
 
 
 @_azure_locked
-def azure_renew(name: str, duration: str, log) -> dict:
+def azure_renew(name: str, duration: str, log, key: str | None = None, fetch_key: bool = False,
+                key_file: str | None = None) -> dict:
     from . import azure
 
     state = _azure_state()
@@ -1432,7 +1469,13 @@ def azure_renew(name: str, duration: str, log) -> dict:
     seconds = _parse_duration(duration)
     if "blob" in state[name]:
         b = state[name]["blob"]
-        url = azure.blob_read_url(b["subscription"], b["account"], b["container"], b["blob"], seconds)
+        if state[name].get("signed_with") == "secondary key":
+            key = key or storage_key(b["subscription"], b["account"], fetch_key, key_file) \
+                or storage_key(b["subscription"], b["account"], fetch=True)
+        else:
+            key = storage_key(b["subscription"], b["account"], fetch_key, key_file)  # only if asked for
+        url = azure.blob_read_url(b["subscription"], b["account"], b["container"], b["blob"], seconds, key)
+        state[name]["signed_with"] = "secondary key" if key else "user delegation"
     else:
         url = azure.grant_read(state[name]["snapshot"], seconds)
     azure.write_secret(CONFIG / "sas" / name, url)
@@ -1461,7 +1504,9 @@ def azure_close(name: str, delete_snapshot: bool, log) -> None:
         # A user delegation SAS cannot be revoked on its own (only every delegation key of the account at
         # once); it is forgotten here and stops working when it expires.
         log(f"forgot the read-only SAS for {entry['blob']['account']}/{entry['blob']['container']}/"
-            f"{entry['blob']['blob']}; it stays valid until {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(entry['expires']))}")
+            f"{entry['blob']['blob']}; it stays valid until {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(entry['expires']))}"
+            + ("; rotating the account's secondary key revokes it at once" if entry.get("signed_with") == "secondary key"
+               else ""))
     else:
         azure.revoke(entry["snapshot"])
         log(f"revoked access to {entry['snapshot'].rsplit('/', 1)[-1]}")
@@ -1656,11 +1701,21 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     azure = sub.add_parser("azure", help="list Azure disks/snapshots and open them (uses your `az login`)")
     azure_sub = azure.add_subparsers(dest="azure_command", required=True)
+    def secondary_key_options(p):
+        group = p.add_mutually_exclusive_group()
+        group.add_argument("--secondary-key", action="store_true",
+                           help="use the storage account's secondary access key (key2), fetched with your sign-in "
+                                "(the primary key is never used)")
+        group.add_argument("--secondary-key-file", metavar="FILE",
+                           help="the account's secondary key in FILE ('-' for stdin); used only once confirmed to be "
+                                "key2")
+
     p = azure_sub.add_parser("tenants", help="list tenants and subscriptions you can see (`az account list`)")
     p.set_defaults(func=cmd_azure_tenants)
     p = azure_sub.add_parser("blobs", help="list storage accounts, containers of ACCOUNT, or disk images in ACCOUNT/CONTAINER")
     p.add_argument("path", nargs="?", metavar="ACCOUNT[/CONTAINER]")
     p.add_argument("--subscription")
+    secondary_key_options(p)
     p.set_defaults(func=cmd_azure_blobs)
     p = azure_sub.add_parser("disks", help="list managed disks and snapshots")
     p.add_argument("--subscription")
@@ -1673,10 +1728,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--snapshot", action="store_true", help="target is a disk: snapshot it first (writes to Azure)")
     p.add_argument("--duration", default="4h", help="SAS lifetime, e.g. 30m, 4h, 1d (default 4h)")
     p.add_argument("--subscription")
+    secondary_key_options(p)
     p.set_defaults(func=cmd_azure_open)
     p = azure_sub.add_parser("renew", help="renew the SAS for a disk opened with `azure open`")
     p.add_argument("name")
     p.add_argument("--duration", default="4h")
+    secondary_key_options(p)
     p.set_defaults(func=cmd_azure_renew)
     p = azure_sub.add_parser("close", help="revoke the SAS (and optionally delete a snapshot cdexp created)")
     p.add_argument("name")

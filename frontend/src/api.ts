@@ -384,6 +384,13 @@ export const api = {
   azureTenants: async () => (await call<AzureTenant[]>("GET", "/api/azure/tenants")).data,
   azureStorageAccounts: async (subscription: string) =>
     (await call<AzureStorageAccount[]>("GET", `/api/azure/storage-accounts?subscription=${enc(subscription)}`)).data,
+  /** Hold a storage account's secondary key (key2) for this session: fetched with the sign-in, or typed in and
+   * accepted only once confirmed to be key2. The key is never sent back. */
+  takeStorageKey: async (subscription: string, account: string, how: { fetch: true } | { key: string }) =>
+    (await call<{ account: string; key: string }>("POST", "/api/azure/storage-key", { subscription, account, ...how })).data,
+  forgetStorageKey: async (account: string) =>
+    (await call<unknown>("DELETE", `/api/azure/storage-key/${enc(account)}`)).data,
+  storageKeys: async () => (await call<string[]>("GET", "/api/azure/storage-keys")).data,
   azureContainers: async (subscription: string, account: string) =>
     (await call<string[]>("GET", `/api/azure/containers?subscription=${enc(subscription)}&account=${enc(account)}`)).data,
   azureBlobs: async (subscription: string, account: string, container: string) =>

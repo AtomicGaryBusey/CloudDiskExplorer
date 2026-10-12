@@ -1187,11 +1187,30 @@ account, or the disk images in a container: page blobs, and blobs named `.vhd`, 
 `.raw`, `.dd` or `.bin`.
 
 ```
-cdexp azure blobs [ACCOUNT[/CONTAINER]] [--subscription SUBSCRIPTION]
+cdexp azure blobs [ACCOUNT[/CONTAINER]] [--subscription SUBSCRIPTION] [--secondary-key | --secondary-key-file FILE]
 ```
 
 Listing containers works with read access to the account; listing blobs needs a blob data role on
-it (Storage Blob Data Reader). Without one, the error says so.
+it (Storage Blob Data Reader). Without one, the error says so, and the account's secondary access key
+can be used instead (below).
+
+#### The secondary access key
+
+Where your sign-in has no blob data role, the storage account's access key can list blobs and sign a
+read-only SAS. Cloud Disk Explorer uses **only the secondary key (key2), never the primary**:
+
+| Option | What happens |
+|---|---|
+| `--secondary-key` | key2 is fetched with your sign-in (`az storage account keys list`, filtered inside `az` to key2, so the primary never reaches Cloud Disk Explorer). Needs permission to list the account's keys (for example Contributor, or Storage Account Key Operator) |
+| `--secondary-key-file FILE` | The key is read from `FILE` (`-` for stdin) and accepted only once confirmed to be key2 through your sign-in. The primary key, any other key, and a key that cannot be confirmed are refused |
+
+The key is never written to disk or logged, and never appears on a command line (`az` gets it as
+`AZURE_STORAGE_KEY`, which other users cannot read in the process list); errors from `az` have it
+removed. The options work with `azure blobs ACCOUNT[/CONTAINER]`, `azure open ACCOUNT/CONTAINER/BLOB`
+(a read-only service SAS for that one blob, signed with key2, at most 7 days) and `azure renew` (a
+blob opened with the secondary key is renewed with it again: fetched if no option is given). Such a
+SAS cannot be revoked on its own, but rotating the account's **secondary** key revokes every SAS
+signed with it, without disturbing anything that uses the primary key.
 
 ### azure disks
 
@@ -1227,7 +1246,8 @@ This command only reads from Azure.
 Grant read-only access to a snapshot and save the SAS URL under a name.
 
 ```
-cdexp azure open --name NAME [--snapshot] [--duration DURATION] [--subscription SUBSCRIPTION] TARGET
+cdexp azure open --name NAME [--snapshot] [--duration DURATION] [--subscription SUBSCRIPTION]
+                 [--secondary-key | --secondary-key-file FILE] TARGET
 ```
 
 | Option | Meaning |

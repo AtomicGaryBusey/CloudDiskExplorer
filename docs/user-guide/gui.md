@@ -106,7 +106,13 @@ and below each disk, as before: volumes → the filesystem root → folders.
 - Azure names are case-insensitive, and Azure reports some in capitals (`RG-WEB` and `rg-web` are one
   resource group): the tree merges them and shows the spelling with lowercase letters.
 - Listing blobs needs a blob data role on the storage account (Storage Blob Data Reader; Storage
-  Blob Delegator for the read-only SAS). Without it, the container shows that message.
+  Blob Delegator for the read-only SAS). Without it, the container says so; click the message (or
+  **Use the secondary access key…** in the account's `...` menu) to use the account's **secondary**
+  access key instead: fetched with your sign-in, or typed in and accepted only once confirmed to be
+  the secondary key. The primary key is never used. The key is kept in memory for the session only
+  (the account shows "secondary key"; **Forget the secondary key** drops it), never saved, logged or
+  sent back to the page. Blobs opened then get a read-only SAS signed with it (at most 7 days);
+  rotating the secondary key revokes them all. See [cli.md](cli.md#the-secondary-access-key).
 - `cdexp sources --tree` prints the same grouping of your saved disks.
 
 ![Snapshot and open](../screenshots/30-snapshot-and-open-dark.png)

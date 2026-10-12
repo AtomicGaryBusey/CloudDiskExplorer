@@ -776,6 +776,19 @@ Browsing what the signed-in account can see (each is the CLI's `azure ...` listi
 | `GET /api/azure/containers?subscription=ID&account=NAME` | `azure blobs ACCOUNT` | `["name", ...]` (needs a Storage Blob Data role) |
 | `GET /api/azure/blobs?subscription=ID&account=NAME&container=NAME` | `azure blobs ACCOUNT/CONTAINER` | `[{"name", "size", "type"}]`: page blobs and disk images (`.vhd`, `.vhdx`, `.img`, `.raw`, `.dd`), at most 5000 |
 
+A storage account's **secondary** access key, held in memory for the session where the sign-in has
+no blob data role (`--secondary-key`, `--secondary-key-file`):
+
+- `POST /api/azure/storage-key` `{"subscription", "account", "fetch": true}` (key2 fetched with the
+  sign-in) or `{"subscription", "account", "key": "..."}` (accepted only once confirmed to be key2).
+  Response `200` `{"account", "key": "secondary (key2), verified", "held": "in memory for this session"}`;
+  the key is never sent back. `422 bad_key`: the primary key, another key, or a key that cannot be
+  confirmed.
+- `GET /api/azure/storage-keys`: the accounts whose key is held (names only).
+- `DELETE /api/azure/storage-key/{account}`: forget it.
+
+While a key is held, `containers`, `blobs`, blob `open` and `renew` for that account use it.
+
 `POST /api/azure/open` also takes a blob as `target`: `"ACCOUNT/CONTAINER/BLOB"` (with `subscription`).
 It grants a read-only user-delegation SAS (at most 7 days; needs Storage Blob Delegator, or a data
 role) instead of a snapshot SAS. As for snapshots, the CLI is `cdexp azure open ACCOUNT/CONTAINER/BLOB`.

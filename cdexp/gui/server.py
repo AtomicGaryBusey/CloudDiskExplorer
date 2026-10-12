@@ -90,6 +90,8 @@ class App:
         self.library = Library()
         self.jobs = JobManager()
         self.analyses = Analyses(self)
+        # Verified secondary keys of storage accounts, in memory only: {account (lower case): (subscription, key)}.
+        self.storage_keys: dict[str, tuple[str, str]] = {}
         clean_stale_results()
         self.port = 0
         self.lock = threading.Lock()
@@ -404,6 +406,33 @@ class App:
         found.sort(key=lambda item: (item[0], item[1]))
         return [entry for _, _, entry in found[:FIND_LIMIT]], len(found) > FIND_LIMIT
 
+    def held_key(self, account: str) -> str | None:
+        held = self.storage_keys.get(account.lower())
+        return held[1] if held else None
+
+    def take_storage_key(self, body) -> dict:
+        """Hold a storage account's secondary key for this session: fetched (key2 only), or typed in and
+        accepted only once confirmed to be key2. Never echoed, logged or written to disk."""
+        subscription = _subscription(body)
+        account = _storage_name(body, "account")
+        key, fetch = body.get("key"), body.get("fetch") is True
+        if fetch == (key is not None):
+            raise ApiError(400, "give either key (the secondary key) or fetch: true", "bad_request")
+        if key is not None and (not isinstance(key, str) or not 20 <= len(key.strip()) <= 200):
+            raise ApiError(400, "the key must be a storage account access key", "bad_request")
+        azure = _azure_module()
+        try:
+            if fetch:
+                value = azure.secondary_key(subscription, account)
+            else:
+                value = key.strip()
+                azure.verify_secondary_key(subscription, account, value)
+        except azure.AzureError as exc:
+            message = str(exc).replace(key.strip(), "<redacted>") if key else str(exc)
+            raise ApiError(422 if "secondary" in message else 502, scrub(message), "bad_key") from None
+        self.storage_keys[account.lower()] = (subscription, value)
+        return {"account": account, "key": "secondary (key2), verified", "held": "in memory for this session"}
+
     def index_running(self, state: VolumeState) -> bool:
         if state.index_job is None:
             return False
@@ -428,9 +457,13 @@ class App:
             raise ApiError(400, "subscription must be text", "bad_request")
         snapshot = body.get("snapshot") is True
 
+        held = None
+        if not target.startswith("/") and target.count("/") >= 2:
+            held = self.held_key(target.split("/", 1)[0])
+
         def work(job):
             _azure_call(lambda: cli.azure_open(target.strip(), name, snapshot, duration, subscription,
-                                               lambda message: job.update(str(message), None)))
+                                               lambda message: job.update(str(message), None), key=held))
             self.library.forget(name)
             return f"Opened {name}; it is in the disk list"
 
@@ -480,7 +513,7 @@ def _azure_call(func):
         raise ApiError(400, scrub(str(exc.code)), "bad_request") from None
 
 
-def _subscription(query) -> str:
+def _subscription(query) -> str:  # (also a JSON body)
     subscription = query.get("subscription", "")
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", subscription):
         raise ApiError(400, "subscription must be a subscription ID", "bad_request")
@@ -537,7 +570,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, status, payload, extra=None):
         body = json.dumps(payload).encode()
-        for secret in self.app.library.secrets():  # last line of defence: never leak a SAS token
+        held = [key for _, key in self.app.storage_keys.values()]
+        for secret in [*self.app.library.secrets(), *held]:  # last line of defence: no SAS token or key
             if secret.encode() in body:
                 body = body.replace(secret.encode(), b"<redacted>")
         self._headers(status, "application/json", {"Cache-Control": "no-store", **(extra or {})}, len(body))
@@ -695,11 +729,20 @@ class Handler(BaseHTTPRequestHandler):
             case ("GET", "azure", "storage-accounts"):
                 return self._json(200, _azure_call(lambda: _azure_module().storage_accounts(_subscription(query))))
             case ("GET", "azure", "containers"):
+                account = _storage_name(query, "account")
                 return self._json(200, _azure_call(lambda: _azure_module().containers(
-                    _subscription(query), _storage_name(query, "account"))))
+                    _subscription(query), account, app.held_key(account))))
             case ("GET", "azure", "blobs"):
+                account = _storage_name(query, "account")
                 return self._json(200, _azure_call(lambda: _azure_module().blobs(
-                    _subscription(query), _storage_name(query, "account"), _storage_name(query, "container"))))
+                    _subscription(query), account, _storage_name(query, "container"), app.held_key(account))))
+            case ("GET", "azure", "storage-keys"):
+                return self._json(200, sorted(app.storage_keys))
+            case ("POST", "azure", "storage-key"):
+                return self._json(200, app.take_storage_key(self._body()))
+            case ("DELETE", "azure", "storage-key", account):
+                app.storage_keys.pop(account.lower(), None)
+                return self._json(200, {"forgotten": account})
             case ("GET", "azure", "subscriptions"):
                 return self._json(200, _azure_call(lambda: [{"id": s["id"], "name": s["name"],
                                                              "isDefault": bool(s.get("isDefault"))}
@@ -715,8 +758,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(202, app.azure_open(self._body()))
             case ("POST", "azure", "opened", name, "renew"):
                 body = self._body()
+                opened = cli._azure_state().get(name, {})
+                blob = opened.get("blob")
+                # The held key renews only what was signed with it; a user delegation SAS stays one.
+                held = app.held_key(blob["account"]) if blob and opened.get("signed_with") == "secondary key" else None
                 return self._json(200, _azure_call(lambda: {"expires": cli.azure_renew(
-                    name, _duration(body.get("duration", "4h")), lambda *_: None)["expires"]}))
+                    name, _duration(body.get("duration", "4h")), lambda *_: None, key=held)["expires"]}))
             case ("POST", "azure", "opened", name, "close"):
                 body = self._body()
                 entry = cli._azure_state().get(name)
