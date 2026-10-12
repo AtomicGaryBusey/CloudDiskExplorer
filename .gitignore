@@ -13,3 +13,5 @@ build/
 # Environment-specific Azure scripts (subscription IDs, disk names) stay local.
 spike/*.sh
 .claude/
+# Frontend build tooling
+node_modules/

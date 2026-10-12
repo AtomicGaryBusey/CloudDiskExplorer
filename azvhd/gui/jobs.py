@@ -1,0 +1,87 @@
+"""Background jobs (index builds and exports) shown in the GUI's Activities pane."""
+
+from __future__ import annotations
+
+import itertools
+import threading
+import time
+import traceback
+from typing import Callable
+
+from .state import ApiError, scrub
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Job:
+    def __init__(self, job_id: str, kind: str, title: str, **meta):
+        self.id, self.kind, self.title, self.meta = job_id, kind, title, meta
+        self.progress: float | None = None  # None means indeterminate
+        self.status = "running"             # running | done | error | cancelled
+        self.message = ""
+        self.started = time.time()
+        self.finished: float | None = None
+        self.cancel_requested = threading.Event()
+
+    def update(self, message: str | None = None, progress: float | None = None) -> None:
+        if message is not None:
+            self.message = scrub(message)
+        self.progress = progress
+
+    def check_cancelled(self) -> None:
+        if self.cancel_requested.is_set():
+            raise Cancelled()
+
+    def to_json(self) -> dict:
+        return {"id": self.id, "kind": self.kind, "title": self.title, "progress": self.progress,
+                "status": self.status, "message": self.message, "started": self.started,
+                "finished": self.finished, "cancellable": self.kind == "export", **self.meta}
+
+
+class JobManager:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.jobs: dict[str, Job] = {}
+        self._ids = itertools.count(1)
+
+    def start(self, kind: str, title: str, work: Callable[[Job], str | None], **meta) -> Job:
+        with self.lock:
+            job = Job(str(next(self._ids)), kind, title, **meta)
+            self.jobs[job.id] = job
+
+        def run():
+            try:
+                message = work(job)
+                job.status, job.progress = "done", 1.0
+                if message:
+                    job.message = scrub(message)
+            except Cancelled:
+                job.status = "cancelled"
+                job.message = "Cancelled. " + job.message
+            except ApiError as exc:
+                job.status, job.message = "error", scrub(exc.message)
+            except Exception as exc:  # report, don't kill the server
+                job.status, job.message = "error", scrub(f"{type(exc).__name__}: {exc}")
+                traceback.print_exc()
+            finally:
+                job.finished = time.time()
+
+        threading.Thread(target=run, name=f"azvhd-job-{job.id}", daemon=True).start()
+        return job
+
+    def get(self, job_id: str) -> Job:
+        with self.lock:
+            job = self.jobs.get(job_id)
+        if job is None:
+            raise ApiError(404, f"no job {job_id}", "no_job")
+        return job
+
+    def list(self) -> list[dict]:
+        with self.lock:
+            return [job.to_json() for job in self.jobs.values()]
+
+    def clear_finished(self) -> None:
+        with self.lock:
+            self.jobs = {k: v for k, v in self.jobs.items() if v.status == "running"}
