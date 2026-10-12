@@ -38,7 +38,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .. import __version__, cli
+from .. import __version__, cli, files
 from ..index import build_index
 from .export import collect_targets, export
 from .jobs import JobManager
@@ -333,7 +333,19 @@ class App:
             row = resolve_entry(state.require_index(), query.get("path", "/"), query.get("ref"))
         if row is None:
             raise ApiError(404, f"not found: {query.get('path')}", "not_found")
-        return entry_json(row)
+        result = entry_json(row)
+        result["valid_data_length"] = None
+        if row["kind"] == "file" and row["ref"] is not None and row["size"]:
+            try:
+                with state.fs_lock:
+                    volume = state.open_volume()
+                    if volume.fs_type == "ntfs":
+                        valid = files.valid_data_length(volume.fs.mft.get(row["ref"]))
+                        if valid is not None and valid < row["size"]:
+                            result["valid_data_length"] = valid
+            except Exception:
+                pass  # details only; the entry itself is still shown
+        return result
 
     def find(self, name, label, query):
         state = self.volume(name, label)

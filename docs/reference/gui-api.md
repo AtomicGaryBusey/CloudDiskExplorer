@@ -154,6 +154,9 @@ One index entry: a file, directory, symbolic link or other object.
 | `fn_btime`, `fn_mtime` | string or null | NTFS `$FILE_NAME` created and modified |
 | `link` | string or null | Symbolic link target |
 | `streams` | object | NTFS alternate data streams, `{name: size}`; `{}` otherwise |
+| `attributes` | Windows file attribute names (`read-only`, `hidden`, `system`, `archive`, `compressed`, `encrypted (EFS)`, ...) on NTFS, FAT and exFAT; `null` elsewhere |
+| `reparse` | NTFS reparse point type and tag, for example `symlink (0xa000000c)`; `null` if none |
+| `valid_data_length` | Only from `GET .../entry`: the NTFS valid data length of a file when it is below `size` (bytes past it read as zeros), else `null` |
 
 Timestamps are RFC 3339 strings in UTC with a `Z` suffix and up to nine fractional digits, with
 trailing zeros removed (no fraction if it is zero). They are strings because nanosecond integers

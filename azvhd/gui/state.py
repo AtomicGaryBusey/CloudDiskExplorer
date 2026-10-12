@@ -85,7 +85,33 @@ def entry_json(row) -> dict:
         "fn_mtime": iso_time(row["fn_mtime"]),
         "link": row["link"],
         "streams": _streams(row),  # NTFS alternate data streams: {name: size}
+        "attributes": _attributes(row),
+        "reparse": _reparse(row),
     }
+
+
+def _column(row, name):
+    try:
+        return row[name]
+    except (IndexError, KeyError):
+        return None
+
+
+def _attributes(row) -> list[str] | None:
+    """Windows file attribute names (NTFS, FAT, exFAT), or None if the filesystem has none."""
+    from ..cli import _attribute_names
+
+    value = _column(row, "attributes")
+    return _attribute_names(value) if value is not None else None
+
+
+def _reparse(row) -> str | None:
+    from ..mftfast import REPARSE_NAMES
+
+    tag = _column(row, "reparse_tag")
+    if tag is None:
+        return None
+    return "Interix symlink" if tag == 0 else f"{REPARSE_NAMES.get(tag, 'unknown')} ({tag:#010x})"
 
 
 def _streams(row) -> dict:

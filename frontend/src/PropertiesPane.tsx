@@ -1,7 +1,8 @@
 import { Button, Tooltip } from "@fluentui/react-components";
 import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular } from "@fluentui/react-icons";
 import type React from "react";
-import { startDownload, type DiskInfo, type Entry, type VolumeInfo } from "./api";
+import { useEffect, useState } from "react";
+import { api, startDownload, type DiskInfo, type Entry, type VolumeInfo } from "./api";
 import { formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable } from "./format";
 
 export type PropertiesTarget =
@@ -58,9 +59,26 @@ function secondsApart(a: string | null, b: string | null): number | null {
   return Math.abs(Date.parse(a) - Date.parse(b)) / 1000;
 }
 
-function EntryProperties({ disk, volume, entry, volumeInfo, notify }: Extract<PropertiesTarget, { kind: "entry" }> & {
+function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Extract<PropertiesTarget, { kind: "entry" }> & {
   notify: Props["notify"];
 }) {
+  // Listings carry the indexed fields; the single-entry endpoint adds details read from the volume
+  // (the NTFS valid data length). Show the listed entry at once and merge the details when they come.
+  const [details, setDetails] = useState<Entry | null>(null);
+  useEffect(() => {
+    let current = true;
+    setDetails(null);
+    if (listed.kind === "file") {
+      api
+        .entry(disk, volume, listed.path, listed.ref)
+        .then((e) => current && setDetails(e))
+        .catch(() => undefined); // details are optional
+    }
+    return () => {
+      current = false;
+    };
+  }, [disk, volume, listed.path, listed.ref, listed.kind]);
+  const entry: Entry = details && details.ref === listed.ref ? { ...listed, ...details } : listed;
   const ntfs = volumeInfo?.fs_type === "ntfs";
   const refLabel = ntfs ? "MFT record (segment)" : "Inode";
   const streams = Object.entries(entry.streams ?? {});
@@ -92,6 +110,25 @@ function EntryProperties({ disk, volume, entry, volumeInfo, notify }: Extract<Pr
       />
       <Prop name={refLabel} value={entry.ref ?? "—"} mono copy={entry.ref === null ? undefined : String(entry.ref)} />
       {entry.link && <Prop name="Link target" value={entry.link} mono copy={entry.link} />}
+      {entry.attributes && entry.attributes.length > 0 && (
+        <Prop
+          name="Attributes"
+          value={entry.attributes.join(", ")}
+          warn={
+            entry.attributes.includes("encrypted (EFS)")
+              ? "EFS-encrypted: exports contain ciphertext and the $EFS key blobs, not the plain contents"
+              : undefined
+          }
+        />
+      )}
+      {entry.reparse && <Prop name="Reparse point" value={entry.reparse} mono />}
+      {entry.valid_data_length !== null && entry.valid_data_length !== undefined && (
+        <Prop
+          name="Valid data length"
+          value={`${formatCount(entry.valid_data_length)} bytes`}
+          warn="Bytes past the valid data length read as zeros, as on Windows. The clusters there may hold older data (azvhd cat --raw)."
+        />
+      )}
       <Prop name="Disk" value={disk} />
       <Prop name="Volume" value={volumeInfo ? `${volume} (${fsLabel(volumeInfo.fs_type)})` : volume} />
 

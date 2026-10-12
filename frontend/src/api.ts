@@ -20,6 +20,12 @@ export interface Entry {
   fn_mtime: string | null;
   link: string | null;
   streams: Record<string, number>;
+  /** Windows file attributes (NTFS, FAT, exFAT); null where the filesystem has none. */
+  attributes?: string[] | null;
+  /** NTFS reparse point type, e.g. "symlink (0xa000000c)". */
+  reparse?: string | null;
+  /** Only from the single-entry endpoint: NTFS valid data length, when below the size. */
+  valid_data_length?: number | null;
 }
 
 /** Several entries can share a path (deleted + live), so entries are addressed by path and ref. */

@@ -177,7 +177,9 @@ export function FolderView(props: Props) {
   };
 
   const segments = tab.path.split("/").filter(Boolean);
-  const deletedCount = source.filter((e) => e.deleted).length;
+  // Deleted entries that match the name filter (shown, or hidden by the deleted toggle).
+  const needle = search ? "" : filter.trim().toLowerCase();
+  const deletedCount = source.filter((e) => e.deleted && (!needle || e.name.toLowerCase().includes(needle))).length;
   const atRoot = tab.path === "/";
   const volumeTitle = volumeInfo
     ? `Volume ${volumeInfo.label} (${fsLabel(volumeInfo.fs_type)}, ${formatBytes(volumeInfo.size)})`

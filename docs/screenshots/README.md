@@ -18,3 +18,5 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `11-shadow-copy-browsing.png` | Inside the shadow copy: `vss-deleted.txt`, deleted from the live volume after the shadow was taken |
 | `12-storage-spaces-overview.png` | A Storage Spaces virtual disk (`spaces:sql-data1+sql-data2#AzvhdStripe`) reassembled from two member disks |
 | `13-storage-spaces-browsing.png` | Files inside the reassembled space (BitLocker → NTFS) |
+| `14-efs-file-properties.png` | Properties of a real EFS-encrypted file: attributes, with the export warning |
+| `15-valid-data-length-properties.png` | Properties of a file whose valid data length (1 MiB) is below its size (6 MiB) |

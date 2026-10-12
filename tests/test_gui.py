@@ -239,7 +239,9 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
 
     system32 = server.json("GET", vol_url("t", label, "ls", path=f"/{names['windows']['name']}/System32", deleted=0))
     hello = next(row for row in system32 if row["name"].lower() == "hello.txt")
-    assert server.json("GET", vol_url("t", label, "entry", path=hello["path"])) == hello
+    detail = server.json("GET", vol_url("t", label, "entry", path=hello["path"]))
+    assert detail.pop("valid_data_length") is None  # only the single-entry endpoint reads it (FAT: none)
+    assert detail == hello
     server.json("GET", vol_url("t", label, "entry", path="/missing"), expect=404)
 
     found = server.json("GET", vol_url("t", label, "find", pattern="*.txt"))
