@@ -249,6 +249,7 @@ export function UnlockDialog({
   const [secret, setSecret] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [snapshot, setSnapshot] = useState("");
+  const [vault, setVault] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -259,6 +260,7 @@ export function UnlockDialog({
       setSecret("");
       setFile(null);
       setSnapshot("");
+      setVault("");
       setError(null);
       setBusy(false);
     }
@@ -285,7 +287,11 @@ export function UnlockDialog({
     try {
       let body: UnlockBody;
       if (method === "keyvault") {
-        body = snapshot.trim() ? { keyvault: true, snapshot: snapshot.trim() } : { keyvault: true };
+        body = {
+          keyvault: true,
+          ...(snapshot.trim() ? { snapshot: snapshot.trim() } : {}),
+          ...(vault.trim() ? { vault: vault.trim() } : {}),
+        };
       } else if (method === "file") {
         const data = await fileToBase64(file!);
         body = bitlocker ? { bek_base64: data } : { keyfile_base64: data };
@@ -299,7 +305,7 @@ export function UnlockDialog({
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       const hint =
-        method === "file" ? fileLabel.toLowerCase() : method === "keyvault" ? "snapshot" : secretLabel.toLowerCase();
+        method === "file" ? fileLabel.toLowerCase() : method === "keyvault" ? "snapshot or vault" : secretLabel.toLowerCase();
       setError(e instanceof ApiError && e.code === "bad_key" ? `${message}. Check the ${hint} and try again.` : message);
     } finally {
       setBusy(false);
@@ -339,6 +345,21 @@ export function UnlockDialog({
                   <Input
                     value={snapshot}
                     onChange={(_, d) => setSnapshot(d.value)}
+                    className="mono"
+                    spellCheck={false}
+                    autoComplete="off"
+                    disabled={busy}
+                  />
+                </Field>
+              )}
+              {method === "keyvault" && (
+                <Field
+                  label="Key Vault name (optional)"
+                  hint="For data disks added after encryption was enabled, whose snapshot has no encryption settings. azvhd normally finds the vault through the VM; if it can't, enter the vault name and every disk encryption key in it is tried. Only the key that unlocks the volume is saved."
+                >
+                  <Input
+                    value={vault}
+                    onChange={(_, d) => setVault(d.value)}
                     className="mono"
                     spellCheck={false}
                     autoComplete="off"

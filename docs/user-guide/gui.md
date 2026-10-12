@@ -261,6 +261,10 @@ Then choose a **Key source**:
   [cli.md](cli.md#unlock)). Leave **Snapshot** empty to use the snapshot recorded by
   `azvhd azure open` for this disk name, or enter the snapshot's name or resource ID. The request
   runs while you wait and can take a few seconds.
+  A data disk added to a VM after Azure Disk Encryption was enabled is encrypted with its own key,
+  but its snapshot has no encryption settings. azvhd then finds the vault through the VM the disk
+  is attached to and tries the keys in it. If the disk is no longer attached, enter the vault in
+  **Key Vault name (optional)**. Only the key that unlocks the volume is saved.
 - **Files** can be at most 64 KiB. The browser reads the file and sends it only to the local azvhd
   server.
 - Passwords and passphrases are typed into a password field.

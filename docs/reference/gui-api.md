@@ -373,6 +373,7 @@ Request body: exactly one of these key fields.
 | `keyfile_base64` | LUKS | A LUKS key file, base64-encoded. Decoded size 1 byte to 64 KiB. |
 | `keyvault` | both | `true`: fetch the Azure Disk Encryption secret from Key Vault with the server user's `az login`, like `azvhd unlock --keyvault` |
 | `snapshot` | with `keyvault` only | Optional snapshot name or resource ID. Default: the snapshot recorded by `azvhd azure open` for this disk name. |
+| `vault` | with `keyvault` only | Optional Key Vault name (3–24 letters, digits and hyphens). Every Azure Disk Encryption secret in the vault is tried, like `azvhd unlock --vault`. |
 
 ```json
 {"keyvault": true, "snapshot": "azvhd-web01-os-20240305101500"}
@@ -380,12 +381,16 @@ Request body: exactly one of these key fields.
 
 The server then:
 
-1. checks the request shape (exactly one key field, no other fields, `snapshot` only with
-   `keyvault`),
+1. checks the request shape (exactly one key field, no other fields, `snapshot` and `vault` only
+   with `keyvault`),
 2. refuses the attempt if the volume has had 5 failed attempts in the last 60 seconds,
 3. detects the encryption (BitLocker, LUKS, or LUKS with a detached header, as `azvhd unlock`
    does), and checks that the key field suits it,
-4. unlocks the volume with the key and looks for a filesystem inside,
+4. unlocks the volume with the key and looks for a filesystem inside. With `keyvault`, if the
+   snapshot has no Azure Disk Encryption settings (a data disk added after encryption was
+   enabled), the server follows the snapshot's source disk to its VM, finds the VM's vault, and
+   tries every ADE secret in it, as with `vault`. Trying several secrets counts as one attempt
+   for the rate limit,
 5. only if that worked: saves the key (mode 0600, the same key file the CLI uses), records the
    filesystem in `volumes.json`, and drops the cached volume list so the next
    `GET /api/disks/{disk}` shows the volume unlocked.
@@ -401,13 +406,14 @@ recognized.
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `bad_request` | Not exactly one key field, an unknown field, `snapshot` without `keyvault`, `keyvault` not `true`, an empty or too long string, invalid base64, or a decoded file that is empty or over 64 KiB |
+| 400 | `bad_request` | Not exactly one key field, an unknown field, `snapshot` or `vault` without `keyvault`, a malformed `vault`, `keyvault` not `true`, an empty or too long string, invalid base64, or a decoded file that is empty or over 64 KiB |
 | 400 | `wrong_method` | The key field does not suit the volume (for example `passphrase` for a BitLocker volume) |
 | 400 | `no_snapshot` | `keyvault` without `snapshot`, and no snapshot was recorded by `azvhd azure open` for this disk |
 | 404 | `no_disk`, `no_volume` | Unknown disk or volume |
 | 409 | `not_encrypted` | The volume is not BitLocker or LUKS encrypted |
-| 422 | `bad_key` | The key did not unlock the volume. Nothing is saved. Counts toward the rate limit. |
-| 422 | `keyvault_failed` | The snapshot has no Azure Disk Encryption settings, or uses a key-encryption key (not supported) |
+| 422 | `bad_key` | The key (or, with a vault, no key in it) unlocked the volume. Nothing is saved. Counts toward the rate limit. |
+| 422 | `no_vault` | The snapshot has no Azure Disk Encryption settings and its vault could not be found through a VM (the disk is no longer attached). Give `vault`. |
+| 422 | `keyvault_failed` | The disk uses a key-encryption key (not supported) |
 | 502 | `keyvault_failed` | The `az` CLI failed (the message is its last error line, scrubbed), or Key Vault returned a value that could not be read |
 | 429 | `rate_limited` | 5 failed attempts for this volume in the last 60 seconds. The error has `retry_after`: seconds until the next attempt is allowed. |
 | 500 | `internal` | An unexpected error. The message is fixed text (`unlock failed unexpectedly`); only the exception type is printed on the server's stderr. |
@@ -676,7 +682,8 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 | `no_snapshot` | 400 | Key Vault unlock without a snapshot, and none recorded by `azvhd azure open` |
 | `not_encrypted` | 409 | Unlock on a volume that is not BitLocker or LUKS |
 | `bad_key` | 422 | The key did not unlock the volume; nothing saved |
-| `keyvault_failed` | 422, 502 | Key Vault unlock failed: no ADE settings or a KEK (422); `az` error or unreadable secret (502) |
+| `no_vault` | 422 | Key Vault unlock: no ADE settings on the snapshot and no vault found through the VM |
+| `keyvault_failed` | 422, 502 | Key Vault unlock failed: a KEK (422); `az` error or unreadable secret (502) |
 | `rate_limited` | 429 | Too many failed unlock attempts for the volume (`retry_after`: seconds) |
 | `bad_paths` | 400 | Invalid export `paths` |
 | `bad_output` | 400 | Invalid export `output` |

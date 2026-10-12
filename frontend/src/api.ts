@@ -55,7 +55,7 @@ export type UnlockBody =
   | { bek_base64: string }
   | { passphrase: string }
   | { keyfile_base64: string }
-  | { keyvault: true; snapshot?: string };
+  | { keyvault: true; snapshot?: string; vault?: string };
 
 export interface UnlockResult {
   unlocked: true;

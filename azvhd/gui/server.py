@@ -63,6 +63,24 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
        "font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
+_VAULT_NAME = re.compile(r"[A-Za-z0-9-]{3,24}")
+
+
+class _VaultKeys:
+    """Candidate keys: every Azure Disk Encryption secret in a Key Vault, fetched lazily."""
+
+    def __init__(self, vault: str, encryption: str):
+        self.vault, self.encryption = vault, encryption
+
+    def __iter__(self):
+        try:
+            for _secret, _tags, key in cli.vault_candidates(self.vault, self.encryption):
+                yield key
+        except cli.KeyVaultError as exc:
+            status = 502 if exc.code == "azure" else 422
+            raise ApiError(status, scrub(exc), "keyvault_failed") from None
+
+
 class App:
     """Everything the request handlers share."""
 
@@ -187,10 +205,10 @@ class App:
         methods = [m for m in ("recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault")
                    if m in body]
         extra = set(body) - {"recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault",
-                             "snapshot"}
-        if len(methods) != 1 or extra or ("snapshot" in body and methods != ["keyvault"]):
+                             "snapshot", "vault"}
+        if len(methods) != 1 or extra or (("snapshot" in body or "vault" in body) and methods != ["keyvault"]):
             raise ApiError(400, "give exactly one of recovery_password, bek_base64, passphrase, keyfile_base64 "
-                                "or keyvault (snapshot only with keyvault)", "bad_request")
+                                "or keyvault (snapshot and vault only with keyvault)", "bad_request")
         method = methods[0]
         value = body[method]
         allowed = {"bitlocker": ("recovery_password", "bek_base64", "keyvault"),
@@ -221,9 +239,25 @@ class App:
             snapshot = body.get("snapshot")
             if snapshot is not None and (not isinstance(snapshot, str) or not snapshot.strip()):
                 raise ApiError(400, "snapshot must be a snapshot name or resource ID", "bad_request")
+            vault = body.get("vault")
+            if vault is not None and (not isinstance(vault, str) or not _VAULT_NAME.fullmatch(vault.strip())):
+                raise ApiError(400, "vault must be a Key Vault name (3-24 letters, digits and hyphens)", "bad_request")
+            snapshot = snapshot.strip() if snapshot else None
+            if vault:
+                # Try every Azure Disk Encryption secret in the vault (unlock_volume tries each).
+                return _VaultKeys(vault.strip(), encryption)
             try:
-                return cli.keyvault_key(name, encryption, snapshot.strip() if snapshot else None)
+                return cli.keyvault_key(name, encryption, snapshot)
             except cli.KeyVaultError as exc:
+                if exc.code == "no_ade":
+                    # A data disk added after ADE was enabled: no settings on the snapshot, but its key is
+                    # in the VM's vault. Find the vault as `azvhd unlock --keyvault` does.
+                    recorded = snapshot or cli._azure_state().get(name, {}).get("snapshot")
+                    inferred = cli.infer_vault(recorded) if recorded else None
+                    if inferred:
+                        return _VaultKeys(inferred, encryption)
+                    raise ApiError(422, "this snapshot has no Azure Disk Encryption settings, and its vault could not "
+                                        "be found through the VM; enter the Key Vault name", "no_vault") from None
                 if exc.code == "no_snapshot":
                     raise ApiError(400, "Key Vault needs the snapshot: give its name or resource ID, or open the "
                                         "disk with `azvhd azure open`", "no_snapshot") from None

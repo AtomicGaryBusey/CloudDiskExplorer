@@ -376,13 +376,30 @@ class DiskState:
             vol.encryption, extra = encryption_of(vol, all_vols)
             if not vol.encryption:
                 raise ApiError(409, f"volume {label} is not BitLocker or LUKS encrypted", "not_encrypted")
-            key = {**get_key(vol.encryption), **extra}
-            try:
-                unlock(vol, resolve_key(all_vols, key))
-            except UnlockError:
-                self._failures.setdefault(label, []).append(time.monotonic())
-                what = {"bitlocker": "BitLocker", "luks": "LUKS"}[vol.encryption]
-                raise ApiError(422, f"the key did not unlock this {what} volume", "bad_key") from None
+            got = get_key(vol.encryption)
+            what = {"bitlocker": "BitLocker", "luks": "LUKS"}[vol.encryption]
+            if isinstance(got, dict):
+                key = {**got, **extra}
+                try:
+                    unlock(vol, resolve_key(all_vols, key))
+                except UnlockError:
+                    self._failures.setdefault(label, []).append(time.monotonic())
+                    raise ApiError(422, f"the key did not unlock this {what} volume", "bad_key") from None
+            else:
+                # Several candidates (every ADE key in a vault): try each on a fresh volume object.
+                key = None
+                for candidate in got:
+                    trial = next(v for v in volumes(view, detect=False) if v.label == label)
+                    trial.encryption = vol.encryption
+                    try:
+                        unlock(trial, resolve_key(all_vols, {**candidate, **extra}))
+                    except UnlockError:
+                        continue
+                    key, vol = {**candidate, **extra}, trial
+                    break
+                if key is None:
+                    self._failures.setdefault(label, []).append(time.monotonic())
+                    raise ApiError(422, f"no key in the Key Vault unlocks this {what} volume", "bad_key")
             self._failures.pop(label, None)
             fs_type, _ = detect_filesystem(vol.fh)
             from .. import cli

@@ -591,3 +591,48 @@ def test_layout_failure_is_read_failed_everywhere(server, fat_image, monkeypatch
     for url in ("/api/disks/t", vol_url("t", "0", "ls", path="/")):
         error = server.json("GET", url, expect=502)
         assert error["code"] == "read_failed", url
+
+
+def test_unlock_from_vault_without_ade_settings(server, luks_disk, monkeypatch):
+    """A data disk added after ADE: no settings on the snapshot; the vault is found through the VM."""
+    import base64
+
+    from azvhd import azure
+
+    snap = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.Compute/snapshots/data"
+    vault_id = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/kv-ade"
+    secrets = {"https://kv-ade.vault.azure.net/secrets/other/1": "not the passphrase",
+               "https://kv-ade.vault.azure.net/secrets/right/1": LUKS_PASSPHRASE}
+
+    def fake_az(*args, subscription=None):
+        query = args[args.index("--query") + 1] if "--query" in args else None
+        if args[:2] == ("snapshot", "show"):
+            return None if query == "encryptionSettingsCollection" else "/disks/data"
+        if args[:2] == ("disk", "show"):
+            if query == "managedBy":
+                return "/vms/vm1"
+            return {"encryptionSettings": [{"diskEncryptionKey": {"sourceVault": {"id": vault_id}}}]}
+        if args[:2] == ("vm", "show"):
+            return "/disks/os"
+        if args[:3] == ("keyvault", "secret", "list"):
+            assert args[args.index("--vault-name") + 1] == "kv-ade"
+            return [{"id": url, "tags": {"DiskEncryptionKeyFileName": "x"}} for url in secrets]
+        if args[:3] == ("keyvault", "secret", "show"):
+            return base64.b64encode(secrets[args[args.index("--id") + 1]].encode()).decode()
+        raise AssertionError(args)
+
+    monkeypatch.setattr(azure, "az", fake_az)
+    server.json("POST", vol_url("enc", "0", "unlock"), {"keyvault": True, "vault": "bad name"}, expect=400)
+    server.json("POST", vol_url("enc", "0", "unlock"), {"passphrase": "x", "vault": "kv-ade"}, expect=400)
+    result = server.json("POST", vol_url("enc", "0", "unlock"), {"keyvault": True, "snapshot": snap})
+    assert result["fs_type"] == "ext"
+    assert cli.load_keys("enc")["0"]["passphrase"] in (LUKS_PASSPHRASE, LUKS_PASSPHRASE.encode())
+    _no_secret(server, LUKS_PASSPHRASE, "not the passphrase")
+
+    # An explicit vault in which no key fits: one failure, a fixed message, nothing saved.
+    secrets.pop("https://kv-ade.vault.azure.net/secrets/right/1")
+    for saved in (cli.CONFIG / "keys").glob("*.json"):
+        saved.unlink()
+    error = server.json("POST", vol_url("enc", "0", "unlock"), {"keyvault": True, "vault": "kv-ade"}, expect=422)
+    assert error["code"] == "bad_key" and "Key Vault" in error["error"]
+    assert not cli.load_keys("enc")
