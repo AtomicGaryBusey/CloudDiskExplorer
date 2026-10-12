@@ -238,6 +238,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   build on.
 - **SEC Consult**, [Pentester's Windows NTFS tricks collection](https://sec-consult.com/blog/detail/pentesters-windows-ntfs-tricks-collection/):
   the NTFS tricks tested in `tests/test_ntfs_tricks.py`.
+- **Thakur Ashutosh**, [Mastering NTFS Forensics: A Comprehensive Guide for Practitioners](https://medium.com/@ashutoshthakurofficial/mastering-ntfs-forensics-a-comprehensive-guide-for-practitioners-1236618f0d49)
+  (Medium, 2025): reviewed for coverage gaps ([coverage reviews](docs/forensics/coverage-reviews.md)).
 - **MFTparser**, [$MFTMirr (MFT Mirror): What It Holds and When NTFS Uses It](https://www.mftparser.com/en/blog/mftmirr)
   (2026): prompted the mirror comparison and the recovery through the mirror (our measurements
   differ on the mirror's size and location; see [the edge-case catalog](docs/forensics/ntfs-edge-cases.md)).

@@ -1,0 +1,27 @@
+{
+    "api.txt":  {
+                    "created":  "2014-02-03T04:05:06.0000000Z",
+                    "modified":  "2026-10-12T21:19:43.0351028Z"
+                },
+    "early.txt":  {
+                      "created":  "2026-10-12T21:19:43.0351028Z",
+                      "modified":  "2026-10-12T21:19:43.0351028Z"
+                  },
+    "keep.txt":  {
+                     "created":  "2026-10-12T21:19:43.0351028Z",
+                     "modified":  "2026-10-12T21:19:43.0351028Z"
+                 },
+    "late.txt":  {
+                     "created":  "2026-10-12T21:20:04.9250288Z",
+                     "modified":  "2026-10-12T21:20:04.9250288Z"
+                 },
+    "mid.txt":  {
+                    "created":  "2026-10-12T21:19:47.4766409Z",
+                    "modified":  "2026-10-12T21:19:47.4766409Z"
+                },
+    "shadows":  [
+                    "2026-10-12T21:19:45.3352700Z",
+                    "2026-10-12T21:20:02.7331660Z"
+                ],
+    "journal":  "Usn Journal ID   : 0x01dd5a8f6602513b\r\nFirst Usn        : 0x00000000000c0000\r\nNext Usn         : 0x00000000001fcb00\r\nLowest Valid Usn : 0x0000000000000000\r\nMax Usn          : 0x00000fffffff0000\r\nMaximum Size     : 0x0000000000100000 (  1.0 MB)\r\nAllocation Delta : 0x0000000000040000 (256.0 KB)\r\nMinimum record version supported : 2\r\nMaximum record version supported : 4\r\nWrite range tracking: Disabled\r\n"
+}

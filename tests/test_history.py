@@ -70,3 +70,64 @@ def test_logs_are_continuous_where_their_lsn_ranges_overlap(monkeypatch):
     logs["mid"] = {41: b"x", 42: b"y"}  # now inside the live log's range, and "old" reaches no copy
     merged, start, _ = history.stitch_logs(copies, lambda *_: None)
     assert start == 35  # continuous only from the live log's own oldest record
+
+
+# -- end to end on a Windows-made volume with two shadow copies ---------------------------------------
+
+import gzip
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(scope="module")
+def volume(tmp_path_factory):
+    path = tmp_path_factory.mktemp("history") / "history.vhd"
+    with gzip.open(FIX / "history.vhd.gz") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return path
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+def _report(capsys, *argv):
+    cli.main(["check-times", *argv, "--json"])
+    return json.loads(capsys.readouterr().out)
+
+
+def test_shadow_copies_widen_the_lens(env, volume, tmp_path, capsys):
+    from test_timecheck import FORGED, setmace
+
+    clean = _report(capsys, str(volume), "--history")
+    assert clean["findings"] == []  # api.txt's API time change is explained by the stitched journal
+    assert len(clean["copies"]) == 6  # three journals and three logs: live, 0@vss1, 0@vss2
+    live_only = _report(capsys, str(volume))
+    stitched_files = clean["coverage"]["usn"]["files created in the journal window"]
+    assert stitched_files > live_only["coverage"]["usn"]["files created in the journal window"]
+
+    forged = tmp_path / "forged.vhd"
+    shutil.copy(volume, forged)
+    targets = ["early.txt", "keep.txt", "mid.txt"]  # created before shadow copy 1 (two) and between the copies
+    setmace(forged, targets, FORGED)
+    for name in targets:
+        without = {f["check"] for f in _report(capsys, str(forged))["findings"] if f["path"] == f"/{name}"}
+        assert without == {"i30"}, name  # the live journal and log have forgotten these files' creation
+    findings = _report(capsys, str(forged), "--history")["findings"]
+    for name in targets:
+        with_history = {f["check"] for f in findings if f["path"] == f"/{name}"}
+        # The stitched journal and the older MFTs now see it too. (The shadow copies' $LogFile had been
+        # reset by Windows shortly before, so the log holds none of these creations.)
+        assert with_history == {"i30", "usn", "history"}, name
+    assert all(f["severity"] == "inconsistent" for f in findings)
+    assert not [f for f in findings if f["path"] == "/api.txt"]

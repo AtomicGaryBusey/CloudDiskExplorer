@@ -17,8 +17,13 @@ if (Test-Path $vhd) {
 }
 "create vdisk file=$vhd maximum=$sizeMB type=fixed" | Set-Content "$env:TEMP\h1.txt"
 diskpart /s "$env:TEMP\h1.txt" | Out-Null
-# A new fixed VHD isn't zeroed; zero it so unused space (and the shadow storage) compresses to nothing.
-fsutil file setzerodata offset=0 length=$($sizeMB * 1MB) $vhd | Out-Null
+# A new fixed VHD isn't zeroed, and `fsutil file setzerodata` didn't zero it either: write zeros, so that
+# unused space (including the unwritten part of the shadow storage) compresses to nothing. The VHD footer
+# after the data area is left alone.
+$stream = [IO.File]::Open($vhd, "Open", "ReadWrite")
+$zeros = New-Object byte[] (1MB)
+for ($i = 0; $i -lt $sizeMB; $i++) { $stream.Write($zeros, 0, $zeros.Length) }
+$stream.Close()
 @"
 select vdisk file=$vhd
 attach vdisk

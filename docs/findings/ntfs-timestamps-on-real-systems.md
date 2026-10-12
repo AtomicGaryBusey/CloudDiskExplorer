@@ -133,6 +133,20 @@ each file's created time across the copies' MFTs (100,116 files on that volume, 
 Older Azure snapshots of the same disk (`--also`) work the same way; they are the usual source of
 history in a cloud investigation, where servers rarely have shadow copies.
 
+The end-to-end test volume (`tests/azure/seed-history.ps1`: a 1 MiB journal, two shadow copies 18 s
+apart, file churn in between and after) shows what history adds. Three files created before or between
+the shadow copies were then forged as SetMace does. Without `--history`, only `$I30` caught them: the
+live journal and log had forgotten their creation. With it, the stitched journal (continuous from the
+volume's first record, across three copies) and the older MFTs caught all three too, and the API time
+change made between the copies was excused. The log added nothing: the first shadow copy's `$LogFile`
+held only 309 records in 47 pages, because Windows had reset it shortly before, so it no longer had the
+files' creation images. Logs are short-lived; journals are the history worth stitching.
+
+The first run of that seed had more churn after the second shadow copy, and the live journal no longer
+overlapped the copy's: `--history` reported the gap and did not rely on the older records. Windows also
+preallocates shadow-copy storage without zeroing it (64 MiB here, 11 MiB of it used), which is why the
+fixture's sanitizer zeroes the unused blocks.
+
 ## Not covered
 
 - `$FN` times are not compared with anything: NTFS mirrors `$SI`, not `$FN`, into `$I30`.
