@@ -23,8 +23,8 @@ All numbers are real measurements against real Azure disks, unless a line says o
 
 ## 1. The premise
 
-Microsoft once had an internal tool, VHD Explorer, that browsed the files inside an Azure VHD from
-a SAS URL. The premise for Cloud Disk Explorer:
+The goal: browse the files inside an Azure VHD from a SAS URL, without downloading the disk. The
+premise for Cloud Disk Explorer:
 
 - An Azure disk is a **fixed VHD**: a raw disk image followed by a 512-byte footer.
 - A SAS URL on a page blob or a managed-disk export accepts **HTTP `Range` requests**.
@@ -63,8 +63,7 @@ A recursive walk of `/Windows` (depth 3) on win2019:
 - **382,550 entries in 423 s**, 2,244 sequential requests, 2.2 GiB downloaded.
 - Almost all of the time was network round trips, one dependent read after another.
 
-This matches the user's memory of the original VHD Explorer: "it could be slow". The problem is
-latency, not bandwidth. Each directory index block can be found only after its parent has been
+The problem is latency, not bandwidth. Each directory index block can be found only after its parent has been
 read.
 
 ## 4. A detour: "parallelism makes it worse" (it didn't)
