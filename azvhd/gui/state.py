@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from .. import cli
 from ..blob import RemoteDisk
-from ..disk import UnlockError, detect_encryption, detect_filesystem, open_source, read_footer, unlock, volumes
+from ..disk import UnlockError, detect_encryption, detect_filesystem, encryption_of, resolve_key, open_source, read_footer, unlock, volumes
 from ..index import SCHEMA, Index
 
 
@@ -216,19 +216,21 @@ class VolumeState:
         """The parsed volume (call with fs_lock held)."""
         if self.volume is None:
             view = DiskView(self.disk_state.disk)
-            for vol in volumes(view, detect=False):
+            all_vols = volumes(view, detect=False)
+            for vol in all_vols:
                 if vol.label == self.label:
-                    vol.encryption = detect_encryption(vol.fh)
-                    if vol.encryption:
-                        from .. import cli
+                    from .. import cli
 
-                        key = cli.load_keys(self.disk_state.name).get(self.label)
+                    saved = cli.load_keys(self.disk_state.name).get(self.label)
+                    vol.encryption, _ = encryption_of(vol, all_vols, saved)
+                    if vol.encryption:
+                        key = saved
                         if key is None:
                             raise ApiError(423, f"volume {self.label} is {vol.encryption}-encrypted; unlock it with "
                                                 f"Unlock… in the GUI or `azvhd unlock {self.disk_state.name} "
                                                 f"-v {self.label} ...`", "locked")
                         try:
-                            unlock(vol, key)
+                            unlock(vol, resolve_key(all_vols, key))
                         except UnlockError:
                             # Never echo the underlying error: it could quote key material.
                             raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; "
@@ -342,15 +344,16 @@ class DiskState:
         with self.unlock_lock:
             self._check_rate(label)
             view = DiskView(self.disk)
-            vol = next((v for v in volumes(view, detect=False) if v.label == label), None)
+            all_vols = volumes(view, detect=False)
+            vol = next((v for v in all_vols if v.label == label), None)
             if vol is None:
                 raise ApiError(404, f"no volume {label!r}", "no_volume")
-            vol.encryption = detect_encryption(vol.fh)
+            vol.encryption, extra = encryption_of(vol, all_vols)
             if not vol.encryption:
                 raise ApiError(409, f"volume {label} is not BitLocker or LUKS encrypted", "not_encrypted")
-            key = get_key(vol.encryption)
+            key = {**get_key(vol.encryption), **extra}
             try:
-                unlock(vol, key)
+                unlock(vol, resolve_key(all_vols, key))
             except UnlockError:
                 self._failures.setdefault(label, []).append(time.monotonic())
                 what = {"bitlocker": "BitLocker", "luks": "LUKS"}[vol.encryption]
@@ -378,14 +381,15 @@ class DiskState:
                 keys = cli.load_keys(self.name)
                 # Filesystems inside encrypted volumes, as detected by earlier unlocks ("bitlocker:ntfs").
                 known = self._known()
-                for vol in volumes(view):
-                    encryption = detect_encryption(vol.fh) if not vol.fs_type else None
+                all_vols = volumes(view)
+                for vol in all_vols:
+                    encryption = encryption_of(vol, all_vols, keys.get(vol.label))[0] if not vol.fs_type else None
                     fs_type, description, locked = vol.fs_type, vol.description, False
                     if encryption:
                         inner = (known.get(vol.label) or "").partition(":")[2]
                         if vol.label in keys and inner in ("", "locked"):
                             # A key saved by `azvhd unlock` whose filesystem nobody has recorded yet.
-                            inner = self._probe(vol, encryption, keys[vol.label])
+                            inner = self._probe(vol, encryption, resolve_key(all_vols, keys[vol.label]))
                         if vol.label in keys and inner and inner != "locked":
                             fs_type = None if inner == "None" else inner
                             description = f"{encryption.capitalize()} (unlocked with saved key) · {description}"

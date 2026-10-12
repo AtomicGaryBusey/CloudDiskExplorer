@@ -284,6 +284,23 @@ def resolve_key(vols: list[Volume], key: dict) -> dict:
     return key
 
 
+def encryption_of(vol: Volume, all_vols: list[Volume], saved_key: dict | None = None) -> tuple[str | None, dict]:
+    """(encryption type, extra key fields) for a volume, including LUKS with a detached header.
+
+    The extra fields ({"detached_header": "LABEL:PATH"}) belong in the key that unlocks the volume.
+    """
+    encryption = detect_encryption(vol.fh)
+    if encryption:
+        return encryption, {}
+    if saved_key and "detached_header" in saved_key:
+        return "luks", {}
+    if vol.size > 2 << 30 and detect_filesystem(vol.fh)[0] is None:
+        ref = find_detached_header([v for v in all_vols if v.label != vol.label])
+        if ref:
+            return "luks", {"detached_header": ref}
+    return None, {}
+
+
 def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
     """Open one volume, detecting only its filesystem. "auto" picks the largest with a filesystem.
 
