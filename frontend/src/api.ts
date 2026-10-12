@@ -149,7 +149,8 @@ export type AnalysisKind =
   | "timeline"
   | "collect"
   | "diff"
-  | "pageranges";
+  | "pageranges"
+  | "check-disk";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 

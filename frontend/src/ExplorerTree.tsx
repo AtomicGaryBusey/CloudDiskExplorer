@@ -645,6 +645,9 @@ export function ExplorerTree(props: Props) {
               <MenuItem icon={<ArrowClockwise16Regular />} onClick={() => props.onLoadDisk(d.name, true)}>
                 Refresh
               </MenuItem>
+              <MenuItem icon={<DataUsage16Regular />} onClick={() => props.onAnalyze(d.name, null, "check-disk")}>
+                Check disk…
+              </MenuItem>
               <MenuItem icon={<DataUsage16Regular />} onClick={() => props.onAnalyze(d.name, null, "pageranges")}>
                 Page ranges…
               </MenuItem>

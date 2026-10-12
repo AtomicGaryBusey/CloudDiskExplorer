@@ -27,7 +27,8 @@ EXTENSIONS = {"csv": "csv", "json": "json", "bodyfile": "body", "txt": "txt"}
 
 # kind -> (NTFS only, option defaults as the CLI's argparse would give them)
 KINDS = {
-    "check-volume": (True, {"extract_bad": None, "json": False}),
+    "check-volume": (True, {"extract_bad": None, "extract_slack": None, "json": False}),
+    "check-disk": (False, {"extract": None, "extract_all": False, "json": False}),
     "check-times": (True, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (True, {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                        "summary": False, "format": "csv", "output": None}),
@@ -157,6 +158,9 @@ class Analyses:
         opts = dict(KINDS[kind][1])
         if kind == "check-volume":
             opts["extract_bad"] = folder("extract_bad")
+            opts["extract_slack"] = folder("extract_slack")
+        elif kind == "check-disk":
+            opts.update(extract=folder("extract"), extract_all=bool(body.get("extract_all")))
         elif kind == "check-times":
             opts.update(path=text("path") or "/", only=strings("only", TIMES_CHECKS), history=bool(body.get("history")),
                         also=strings("also") or [])
@@ -185,14 +189,18 @@ class Analyses:
     def start(self, name: str, label: str | None, kind: str, body: dict) -> dict:
         app = self.app
         if label is None:
-            if kind != "pageranges":
+            if kind not in ("pageranges", "check-disk"):
                 raise ApiError(404, "no such analysis", "no_route")
             app.disk_info(name)  # 404 for unknown disks
             disk_state = app.library.disk(name)
-            return self._run(f"Page ranges of {name}", "pageranges", name, None,
-                             lambda job, log: ops.run_pageranges(DiskView(disk_state.disk)))
-        if kind not in KINDS:
-            raise ApiError(404, f"no analysis {kind!r}", "no_route")
+            if kind == "pageranges":
+                return self._run(f"Page ranges of {name}", "pageranges", name, None,
+                                 lambda job, log: ops.run_pageranges(DiskView(disk_state.disk)))
+            opts = self._options(kind, body)
+            return self._run(f"Check disk {name}", "check-disk", name, None,
+                             lambda job, log: ops.run_check_disk(DiskView(disk_state.disk), opts, log))
+        if kind not in KINDS or kind == "check-disk":  # check-disk is disk-level
+            raise ApiError(404, f"no analysis {kind!r} for a volume", "no_route")
         state = app.volume(name, label)
         ntfs_only, _ = KINDS[kind]
         layout = next((v for v in app.disk_info(name)["volumes"] if v["label"] == label), {})

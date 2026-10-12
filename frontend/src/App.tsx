@@ -496,6 +496,7 @@ function Explorer() {
                       onUnlock={(volume) => setUnlockRequest({ disk: t.disk, volume })}
                       onRetry={() => loadDisk(t.disk, true)}
                       onPageRanges={() => requestAnalysis(t.disk, null, "pageranges")}
+                      onCheckDisk={() => requestAnalysis(t.disk, null, "check-disk")}
                     />
                   ) : t.kind === "results" ? (
                     <ResultsView tab={t} job={jobs.find((j) => j.id === t.jobId)} notify={notify} />

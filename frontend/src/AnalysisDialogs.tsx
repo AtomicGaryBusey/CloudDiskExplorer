@@ -53,6 +53,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   collect: "Collect",
   diff: "Compare volumes",
   pageranges: "Page ranges",
+  "check-disk": "Check disk",
 };
 
 const NTFS_ONLY: AnalysisKind[] = ["check-volume", "check-times", "journal", "index-slack"];
@@ -147,6 +148,8 @@ export function AnalysisDialog({
   // Shared fields.
   const [path, setPath] = useState("/");
   const [folder, setFolder] = useState("");
+  const [slackToo, setSlackToo] = useState(false);
+  const [allRegions, setAllRegions] = useState(false);
   const [useFolder, setUseFolder] = useState(false);
   // check-times
   const [only, setOnly] = useState<string[]>([]);
@@ -226,7 +229,11 @@ export function AnalysisDialog({
   const body = (): Record<string, unknown> | string => {
     switch (kind) {
       case "check-volume":
-        return useFolder ? { extract_bad: folder.trim() } : {};
+        return useFolder || slackToo
+          ? { ...(useFolder ? { extract_bad: folder.trim() } : {}), ...(slackToo ? { extract_slack: folder.trim() } : {}) }
+          : {};
+      case "check-disk":
+        return useFolder ? { extract: folder.trim(), ...(allRegions ? { extract_all: true } : {}) } : {};
       case "check-times": {
         const b: Record<string, unknown> = { path: path.trim() || "/" };
         if (only.length) b.only = only;
@@ -320,7 +327,12 @@ export function AnalysisDialog({
                     onChange={(_, d) => setUseFolder(!!d.checked)}
                     label="Export the clusters marked bad, with hashes (--extract-bad)"
                   />
-                  {useFolder && (
+                  <Checkbox
+                    checked={slackToo}
+                    onChange={(_, d) => setSlackToo(!!d.checked)}
+                    label="Export the file system slack and volume slack, with hashes (--extract-slack)"
+                  />
+                  {(useFolder || slackToo) && (
                     <Field label="Folder on this computer" hint="An absolute path; created if needed.">
                       <Input className="mono" value={folder} onChange={(_, d) => setFolder(d.value)} />
                     </Field>
@@ -525,6 +537,33 @@ export function AnalysisDialog({
                       ))}
                     </div>
                   </Field>
+                </>
+              )}
+
+              {kind === "check-disk" && (
+                <>
+                  <span>
+                    Lists what was written outside every partition (Azure Get Page Ranges, or a scan of a local image),
+                    names the structures that explain it (partition tables, backup boot sectors, stale VHD footers, data
+                    Azure writes) and reports the rest, which no file system tool looks at.
+                  </span>
+                  <Checkbox
+                    checked={useFolder}
+                    onChange={(_, d) => setUseFolder(!!d.checked)}
+                    label="Export the unexplained regions, with hashes (--extract)"
+                  />
+                  {useFolder && (
+                    <>
+                      <Checkbox
+                        checked={allRegions}
+                        onChange={(_, d) => setAllRegions(!!d.checked)}
+                        label="Every region with data, not only the unexplained ones (--extract-all)"
+                      />
+                      <Field label="Folder on this computer" hint="An absolute path; created if needed.">
+                        <Input className="mono" value={folder} onChange={(_, d) => setFolder(d.value)} />
+                      </Field>
+                    </>
+                  )}
                 </>
               )}
 

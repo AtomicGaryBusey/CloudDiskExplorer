@@ -92,3 +92,43 @@ def extract_bad(volume, disk, runs: list[tuple[int, int]], out_dir: Path) -> lis
         written.append({"lcn": lcn, "clusters": count, "file": str(path), "md5": md5.hexdigest(),
                         "sha256": sha256.hexdigest()})
     return written
+
+
+def slack_regions(volume) -> list[dict]:
+    """File system slack (after the last whole cluster) and volume slack (after the file system, to the end
+    of the partition, less a backup boot sector there). Windows leaves both empty: on four Windows volumes,
+    file system slack was all zeros and volume slack held only the backup boot sector."""
+    fh = volume.fh
+    fh.seek(0)
+    boot = fh.read(512)
+    sector = struct.unpack_from("<H", boot, 0x0B)[0]
+    fs_end = struct.unpack_from("<Q", boot, 0x28)[0] * sector
+    clusters_end = fs_end // volume.fs.cluster_size * volume.fs.cluster_size
+    regions = []
+    for kind, start, end in (("file system slack", clusters_end, fs_end), ("volume slack", fs_end, volume.size)):
+        if end <= start:
+            continue
+        fh.seek(start)
+        data = fh.read(end - start)
+        skip = 0
+        if kind == "volume slack" and data[3:11] == b"NTFS    ":
+            skip = 512  # the backup boot sector: the boot check compares it with the boot sector
+        regions.append({"kind": kind, "offset": start + skip, "length": end - start - skip,
+                        "nonzero": sum(1 for b in data[skip:] if b), "head": data[skip:skip + 16].hex()})
+    return regions
+
+
+def extract_slack(volume, regions: list[dict], out_dir: Path) -> list[dict]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for r in regions:
+        if not r["length"]:
+            continue
+        volume.fh.seek(r["offset"])
+        data = volume.fh.read(r["length"])
+        path = out_dir / f"{r['kind'].replace(' ', '-')}-{r['offset']}-{r['length']}.bin"
+        with open(path, "xb") as out:
+            out.write(data)
+        written.append({"kind": r["kind"], "offset": r["offset"], "length": r["length"], "file": str(path),
+                        "md5": hashlib.md5(data).hexdigest(), "sha256": hashlib.sha256(data).hexdigest()})
+    return written

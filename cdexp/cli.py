@@ -1175,6 +1175,15 @@ def cmd_index_slack(args):
     session.close()
 
 
+def cmd_check_disk(args):
+    """Space outside every partition (see cdexp/diskcheck.py)."""
+    from . import ops
+
+    session = Session(args, need_volume=False)
+    _emit(ops.run_check_disk(session.disk, args, log), "json" if args.json else "txt")
+    session.close()
+
+
 def cmd_check_volume(args):
     """Structural NTFS checks: $MFTMirr, the boot sector backup, $BadClus, $Extend indexes (see cdexp/ops.py)."""
     from . import ops
@@ -1688,6 +1697,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                      "backup, clusters $BadClus marks bad, and $Extend/$Reparse and $ObjId against the files")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
     p.add_argument("--extract-bad", metavar="DIR", help="write the clusters marked bad to DIR, with hashes")
+    p.add_argument("--extract-slack", metavar="DIR",
+                   help="write the file system slack and volume slack to DIR, with hashes")
+
+    p = disk_command("check-disk", cmd_check_disk,
+                     "list what was written outside every partition, explain the known structures, and report the "
+                     "rest (a hiding place no file system tool looks at)", volume=False)
+    p.add_argument("--json", action="store_true", help="print the report as JSON")
+    p.add_argument("--extract", metavar="DIR", help="write the unexplained regions to DIR, with hashes")
+    p.add_argument("--extract-all", action="store_true", help="with --extract: every region with data, not only "
+                                                               "the unexplained ones")
 
     p = disk_command("check-times", cmd_check_times,
                      "NTFS: cross-check timestamps against $I30, $UsnJrnl and $LogFile (finds direct MFT writes "

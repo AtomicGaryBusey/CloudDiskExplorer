@@ -82,14 +82,14 @@ this review:
 | File slack | `cat --slack` per file | — | No volume-wide scan for non-zero *RAM slack* (end of file to end of its sector), which Windows zero-fills |
 | Unused space in an MFT record | `stat` / `cat --record-slack` | 9.3% of records | — |
 | **Unnamed `$DATA` on a directory** | Was invisible (the index set a directory's size to 0 and `cat` refused directories) | 0 directories on all four volumes | **Built**: `stat`, `find --with dir-data`, `cat 'DIR::$DATA'`, exports as `DIR[$DATA]`, `check-volume`, the GUI |
-| Volume slack (partition end vs file system end) and file system slack (after the last whole cluster) | Not reported or extracted | Volume slack 0-512 B (the backup boot sector); file system slack 1,024-3,584 B (under one cluster) | Yes |
+| Volume slack (partition end vs file system end) and file system slack (after the last whole cluster) | Was not reported | Volume slack 0-512 B (the backup boot sector); file system slack 1,024-3,584 B (under one cluster), all zeros | **Built**: `check-volume` (`--extract-slack`) |
 | Clusters allocated beyond a file's size | Readable (`cat --slack` reads to the end of the allocation), not detected | 0-3 files per volume with a whole extra cluster | Yes (a short list to review) |
 | Extra clusters given to `$Boot` | Only the boot sector is compared | `$Boot` is 8,192 B on all four | Yes |
 | Clusters marked used that no file owns | Not detected (in the backlog) | Windows sets the `$Bitmap` bits past the last cluster (1-13 per volume), so those must be excluded | Yes |
 | Non-default cluster size | Not noted | 4 KiB on all four (the default) | Yes (a note) |
 | Data in unallocated MFT records | Deleted records are indexed | — | — |
 
-Cloud disks add a place the paper could not see: **written space outside every partition**. Azure's
+**Built**: `cdexp check-disk`. Cloud disks add a place the paper could not see: **written space outside every partition**. Azure's
 Get Page Ranges says which parts of a disk were ever written. Every test disk has some (the backup GPT
 at the end, single sectors just past NTFS partitions, which are backup boot sectors), and win2016 has
 3 MiB at the end of the disk that none of these explain. A check would have to account for the known

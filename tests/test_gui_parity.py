@@ -307,3 +307,13 @@ def test_bad_detached_header_is_not_reported_as_a_wrong_key(env, tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_check_disk_saves_what_the_cli_prints(gui, images):
+    job = _run(gui, "history", "check-disk", {}, label=False)
+    assert job["status"] == "done", job["message"]
+    for fmt, extra in (("txt", []), ("json", ["--json"])):
+        assert _saved(gui, job, fmt) == _cli(["check-disk", str(images["history"]), *extra])
+    response, _ = gui.request("POST", f"/api/disks/history/volumes/{quote(_label(gui, 'history'), safe='')}"
+                                      "/analysis/check-disk", {})
+    assert response.status == 404  # a disk-level analysis

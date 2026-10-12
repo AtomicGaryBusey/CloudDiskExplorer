@@ -401,6 +401,7 @@ cancelled). The volume must be indexed.
 | Collect… | `collect`: targets, `--deleted`, `--no-streams`, and either `--dry-run` or a folder to copy into (an export, with the manifest) | text (dry run) |
 | Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only` | text, JSON |
 | Page ranges… (the disk's `...` menu, and the disk overview) | `pageranges` | text |
+| Check disk… (the disk's `...` menu, and the disk overview) | `check-disk` | text, JSON |
 
 When an analysis finishes, its results open in a tab: the coverage and counts the CLI prints, notes,
 and the rows in pages of 500. **Save as** writes the results in each of the command's formats, and

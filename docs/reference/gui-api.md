@@ -689,6 +689,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/pageranges` with `{}`. Respo
 | `collect` | `targets`: list (`-t`), `deleted`, `streams` (default true), `dry_run`, `output`: absolute folder (required unless `dry_run`) | files (dry run) | `txt` |
 | `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list | changes | `txt`, `json` |
 | `pageranges` | — | ranges | `txt` |
+| `check-disk` (disk-level, like `pageranges`) | `extract`: absolute folder, `extract_all`: bool | regions | `txt`, `json` |
 
 Invalid options: `400 bad_request` with the CLI's own message. A failure while running (for example
 a volume without a change journal) ends the job with `status` `error` and the CLI's message.

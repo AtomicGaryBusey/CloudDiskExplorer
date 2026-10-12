@@ -314,12 +314,23 @@ def run_check_volume(session, opts, log) -> Result:
     extend_coverage, extend_findings = extendcheck.check(volume, paths, log)
     findings += [{"check": f.check, "severity": "inconsistent", "path": f.path, "ref": f.ref, "detail": f.detail}
                  for f in extend_findings]
+    slack = volcheck.slack_regions(volume)
+    for r in slack:
+        if r["nonzero"]:
+            findings.append({"check": "slack", "severity": "inconsistent",
+                             "detail": f"{r['nonzero']} non-zero bytes in the {r['kind']} ({r['length']} bytes at "
+                                       f"byte {r['offset']} of the volume; first bytes {r['head']}). Windows leaves "
+                                       f"it empty: data may be hidden there. Export it with --extract-slack"})
     extracted = (volcheck.extract_bad(volume, session.disk, bad, Path(opts.extract_bad))
                  if opts.extract_bad and bad else [])
+    if getattr(opts, "extract_slack", None):
+        extracted += volcheck.extract_slack(volume, slack, Path(opts.extract_slack))
     coverage = {"mftmirr": f"{mirror.get('records', 0)} records compared",
                 "boot": boot["status"] + (f" ({boot['where']})" if "where" in boot else ""),
                 "badclus": f"{sum(c for _, c in bad)} bad cluster(s)",
-                "dirdata": f"{len(hidden_dirs)} directories with an unnamed $DATA attribute", **extend_coverage}
+                "dirdata": f"{len(hidden_dirs)} directories with an unnamed $DATA attribute",
+                "slack": "; ".join(f"{r['kind']} {r['length']} B, {r['nonzero']} non-zero" for r in slack) or "none",
+                **extend_coverage}
     summary = {"volume": volume.label, "coverage": coverage, "extracted": extracted}
 
     def as_text(rows, summary):
@@ -331,7 +342,8 @@ def run_check_volume(session, opts, log) -> Result:
             where = f"{cli._printable(f['path'])}  @{f['ref']}: " if "path" in f else ""
             yield f"[{f['check']}] {f['severity']}: {where}{cli._printable(f['detail'])}\n"
         for item in summary["extracted"]:
-            yield f"extracted LCN {item['lcn']}+{item['clusters']} to {item['file']}  sha256={item['sha256']}\n"
+            what = f"LCN {item['lcn']}+{item['clusters']}" if "lcn" in item else f"{item['kind']} at {item['offset']}"
+            yield f"extracted {what} to {item['file']}  sha256={item['sha256']}\n"
 
     def as_json(rows, summary):
         yield json.dumps({"volume": summary["volume"], "coverage": summary["coverage"], "findings": list(rows),
@@ -610,3 +622,50 @@ def run_collect_dry(session, opts) -> Result:
     return Result("collect", [("path", "path"), ("size", "size"), ("deleted", "deleted")], rows, {"txt": as_text},
                   {"targets": names, "files": len(rows), "bytes": total},
                   [f"targets {', '.join(names)}: {len(rows)} files, {cli._size(total)}"])
+
+
+# -- check-disk --------------------------------------------------------------------------------------
+
+def run_check_disk(disk, opts, log) -> Result:
+    """Space outside every partition: what was written there and what explains it (see cdexp/diskcheck.py)."""
+    from . import diskcheck
+
+    log("surveying the space outside the partitions")
+    report = diskcheck.survey(disk)
+    rows = [{"offset": r.start, "length": r.end - r.start, "nonzero": r.nonzero, "what": r.kind,
+             "first_bytes": r.head[:16].hex(), "finding": r.kind == "unexplained" and r.nonzero > 0}
+            for r in report["regions"]]
+    chosen = [r for r in report["regions"] if r.nonzero and (opts.extract_all or r.kind == "unexplained")]
+    extracted = diskcheck.extract(disk, chosen, Path(opts.extract)) if opts.extract and chosen else []
+    summary = {"size": report["size"], "gpt": report["gpt"], "partitions": len(report["partitions"]),
+               "written ranges from": "Get Page Ranges" if report["page_ranges"] else "a scan for non-zero sectors",
+               "unpartitioned bytes": report["unpartitioned"],
+               "written outside partitions": sum(r["length"] for r in rows if r["what"] != "written, all zeros"),
+               "unexplained": f"{len(report['unexplained'])} region(s), "
+                              f"{sum(r.end - r.start for r in report['unexplained'])} bytes",
+               "extracted": extracted}
+
+    def as_text(rows, summary):
+        rows = list(rows)
+        for key in ("partitions", "gpt", "written ranges from", "unpartitioned bytes", "written outside partitions",
+                    "unexplained"):
+            yield f"{key}: {summary[key]}\n"
+        for r in rows:
+            if r["what"] == "written, all zeros":
+                continue
+            mark = "!" if r["finding"] else " "
+            yield f"{mark} {r['offset']:>16} +{r['length']:<10} {r['nonzero']:>8} non-zero  {r['what']}" + \
+                  (f"  [{r['first_bytes']}]" if r["finding"] else "") + "\n"
+        for item in summary["extracted"]:
+            yield f"extracted {item['offset']}+{item['length']} to {item['file']}  sha256={item['sha256']}\n"
+
+    def as_json(rows, summary):
+        yield json.dumps({**summary, "regions": list(rows)}, indent=2) + "\n"
+
+    result = Result("check-disk", [("offset", "offset"), ("length", "length"), ("nonzero", "non-zero"),
+                                   ("what", "what"), ("first_bytes", "first bytes"), ("finding", "finding")],
+                    rows, {"txt": as_text, "json": as_json}, summary)
+    if report["unexplained"]:
+        result.notes.append(f"{len(report['unexplained'])} unexplained region(s) with data outside the partitions "
+                            f"(marked !); export them with --extract")
+    return result

@@ -62,6 +62,7 @@ Azure CLI.
 | [`stat`](#stat) | Show all metadata for one entry | yes |
 | [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
+| [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
 | [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files | yes |
 | [`journal`](#journal) | NTFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
 | [`index-slack`](#index-slack) | NTFS: recover deleted, renamed and moved entries from directory index (`$I30`) slack | yes |
@@ -810,7 +811,7 @@ changes: the MFT mirror, the backup boot sector, the bad-cluster list, and the t
 of reparse points and object IDs.
 
 ```
-cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] DISK
+cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] [--extract-slack DIR] DISK
 ```
 
 | Check | Compares | Reported when | Clean volumes |
@@ -819,6 +820,7 @@ cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] DISK
 | `boot` | The boot sector (VBR) with its backup copy | The copy differs: the finding names the regions (jump, OEM ID, BIOS parameter block, boot code, signature). A copy that can't be found is a `note` | match on all four test volumes |
 | `badclus` | The clusters `$BadClus:$Bad` allocates, which are those NTFS marks bad | Any: a virtual disk has no bad sectors, and marking healthy clusters bad hides data from the file system | 0 |
 | `reparse` | `$Extend/$Reparse:$R` (one entry per reparse point: tag and file reference) with every file's `$REPARSE_POINT` | An entry whose file record is free or holds another file, an entry whose file has another tag or none, a file whose reparse point is not listed | 0 (46-196 reparse points per volume) |
+| `slack` | File system slack (after the last whole cluster) and volume slack (after the file system, to the partition's end, less the backup boot sector) | Any non-zero byte: Windows leaves both empty (`--extract-slack DIR` exports them) | All zeros on four volumes |
 | `dirdata` | Every directory's attributes | A directory with an unnamed `$DATA` attribute (hidden data: NTFS never creates one) | 0 |
 | `objid` | `$Extend/$ObjId:$O` (one entry per object ID, with the file reference) with every file's `$OBJECT_ID` | The same three cases for object IDs | 0 |
 
@@ -958,6 +960,49 @@ same `$I30` blocks as `check-times`: about 110 s from outside Azure.
 cdexp index-slack web01 /Users -o slack.csv
 cdexp index-slack web01 --format bodyfile >> timeline.body
 ```
+
+### check-disk
+
+List what was written outside every partition, name the structures that explain it, and report the rest.
+No file system tool looks there, so it can hide data.
+
+```
+cdexp check-disk [--json] [--extract DIR [--extract-all]] DISK
+```
+
+On an Azure disk the written regions come from Get Page Ranges, so the rest of the disk is never read; on
+a local image the unpartitioned space is scanned for non-zero sectors. Each region gets a name:
+
+| Name | What it is |
+|---|---|
+| MBR, protective MBR, GPT header and entries, backup GPT, VHD footer | The partition tables and the VHD footer |
+| NTFS backup boot sector of volume N | Just past an NTFS partition (extended Azure volumes) |
+| The sector after BitLocker volume N | That volume's backup boot sector, encrypted with it |
+| Stale VHD footer, stale GPT header, its partition entries | Left at an earlier end of a disk that was resized (all three Azure Windows OS disks tested) |
+| A 16-byte identifier at 64 KiB | On every Azure disk tested, Windows and Linux; undocumented |
+| VhdePref data (`Pref` and `ferP` headers) | Written by the Azure platform: at 128 KiB on Linux images, after the stale footer on resized Windows OS disks; undocumented |
+| GRUB boot loader | GRUB's core.img before the first partition (BIOS Linux disks) |
+| Written, all zeros | Written but empty |
+| **unexplained** | Anything else with data: a finding, marked `!`, with its first bytes |
+
+A name is a reading of the contents, so data disguised as one of these structures would get its name:
+every region is listed with its offset and size, and `--extract-all` exports them all, not only the
+unexplained ones (`--extract`). Every file gets its MD5 and SHA-256.
+
+```
+$ cdexp check-disk web01
+partitions: 4
+gpt: True
+written ranges from: Get Page Ranges
+...
+unexplained: 0 region(s), 0 bytes
+                 0 +512              12 non-zero  MBR (protective MBR on a GPT disk)
+             65536 +512              16 non-zero  a 16-byte identifier at 64 KiB (on every Azure disk tested, ...)
+      136365211648 +512              58 non-zero  stale VHD footer for a 127.000 GiB disk (creator 'wa') ...
+```
+
+On seven test disks, one region was unexplained: a random-looking sector just past the only partition of
+an Azure Disk Encryption Linux data disk.
 
 ### check-times
 

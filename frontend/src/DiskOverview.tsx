@@ -13,9 +13,10 @@ interface Props {
   onUnlock: (volume: VolumeInfo) => void;
   onRetry: () => void;
   onPageRanges: () => void;
+  onCheckDisk: () => void;
 }
 
-export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, onUnlock, onRetry, onPageRanges }: Props) {
+export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, onUnlock, onRetry, onPageRanges, onCheckDisk }: Props) {
   if (state === undefined || state === "loading")
     return (
       <div className="empty-state">
@@ -61,6 +62,12 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
             </dd>
           </>
         )}
+        <dt>Outside the partitions</dt>
+        <dd>
+          <Button size="small" icon={<DataUsage16Regular />} onClick={onCheckDisk}>
+            Check disk…
+          </Button>
+        </dd>
       </dl>
       <table className="volumes-table" style={{ borderCollapse: "collapse", minWidth: 640 }}>
         <thead>
