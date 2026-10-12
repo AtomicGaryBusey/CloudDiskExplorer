@@ -47,7 +47,11 @@ def test_unlock_index_and_extract(luks_image, range_server, tmp_path):
     disk = RemoteDisk(range_server(luks_image), cache_dir=tmp_path / "cache")
     vol = get_volume(disk, "0", keys={"0": {"passphrase": PASSPHRASE}})
     assert vol.unlocked and vol.fs_type == "ext"
-    assert vol.offset is None  # LUKS shifts data by its header, so no absolute offset for planners
+    assert vol.offset == 1024 * 1024  # data segment starts after the 1 MiB LUKS2 header area
+    vol.fh.seek(0)
+    plain_head = vol.fh.read(4096)
+    assert plain_head  # planners prefetch ciphertext at vol.offset; the decrypting stream reads the same place
+    assert disk.prefetch_ranges([(vol.offset, 4096)]) == 0  # already cached by the read above
     index.build_index(vol, disk, tmp_path / "index.sqlite", log=lambda *_: None)
     idx = index.open_index(tmp_path / "index.sqlite")
     expected = dict(line.split()[::-1] for line in (FIXTURES / "luks2.sha256").read_text().splitlines())

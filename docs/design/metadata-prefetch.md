@@ -19,8 +19,9 @@ A planner is only an optimization:
   result is not wrong.
 - Planner exceptions are caught and logged, and indexing continues with a plain walk.
 
-Planners need the volume's absolute offset on the disk. Partitions, linear LVM volumes and
-BitLocker volumes have one; striped LVM volumes and LUKS volumes don't, so they get a plain walk.
+Planners need the volume's absolute offset on the disk. Partitions, linear LVM volumes, BitLocker
+volumes and LUKS volumes (shifted by the LUKS data offset) have one. Striped or multi-segment LVM
+volumes don't, so they get a plain walk.
 
 ## NTFS: one batch
 

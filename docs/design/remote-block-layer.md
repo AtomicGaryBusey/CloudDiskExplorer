@@ -99,8 +99,8 @@ and `GET`.
 - **LVM:** linear single-segment LVs get an absolute offset. Other LVs read through dissect's LV
   stream.
 - **BitLocker and LUKS:** `disk.unlock()` replaces the volume's stream with a decrypting stream.
-  BitLocker keeps sector positions one to one, so planners can still prefetch ciphertext by offset.
-  LUKS shifts data by its header size, so LUKS volumes lose the absolute offset.
+  Both map sectors linearly. BitLocker keeps the same positions, and LUKS shifts them by its data
+  segment offset. So planners can still prefetch ciphertext by absolute offset.
 
 ## Why not FUSE or NBD underneath?
 

@@ -219,9 +219,12 @@ def unlock(vol: Volume, key: dict) -> None:
                 luks.unlock_with_key_fh(io.BytesIO(key["keyfile"]))
             else:
                 raise UnlockError("LUKS needs a passphrase or a key file")
-            vol.fh = luks.open()
-            # LUKS data starts after its header, so plaintext offsets no longer match the disk.
-            vol.offset = None
+            stream = luks.open()
+            vol.fh = stream
+            # LUKS maps sectors linearly after its header: plaintext offset X is ciphertext at
+            # header offset + X. Shift the absolute offset so prefetch planners keep working.
+            data_offset = getattr(stream, "offset", None)
+            vol.offset = vol.offset + data_offset if vol.offset is not None and data_offset is not None else None
         else:
             raise UnlockError(f"volume {vol.label} is not encrypted")
     except UnlockError:
