@@ -11,7 +11,7 @@ import {
   Link20Regular,
 } from "@fluentui/react-icons";
 import { entryKey, type Entry } from "./api";
-import { formatBytes, formatTime, kindLabel } from "./format";
+import { formatBytes, formatTime, kindLabel, printable } from "./format";
 
 export type SortColumn = "name" | "size" | "mtime" | "btime" | "kind" | "deleted" | "path";
 export interface SortState {
@@ -105,8 +105,8 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
         render: (e) => (
           <>
             <EntryIcon entry={e} />
-            <span className="name-text" title={e.deleted ? `${e.name} (deleted; recovered from filesystem metadata)` : e.name}>
-              {e.name}
+            <span className="name-text" title={e.deleted ? `${printable(e.name)} (deleted; recovered from filesystem metadata)` : printable(e.name)}>
+              {printable(e.name)}
             </span>
           </>
         ),

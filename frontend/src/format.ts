@@ -57,3 +57,17 @@ export function fsLabel(fs: string | null): string {
   if (!fs) return "unknown";
   return { ntfs: "NTFS", ext: "ext2/3/4", xfs: "XFS", fat: "FAT", exfat: "exFAT" }[fs] ?? fs;
 }
+
+/** Show control and other non-printable characters as visible escapes (\xNN, \uNNNN), like the CLI.
+ * Names come from evidence and may be crafted to hide or disguise characters (ESC, U+202E). */
+export function printable(name: string): string {
+  let out = "";
+  for (const ch of name) {
+    const cp = ch.codePointAt(0)!;
+    const invisible = cp < 0x20 || (cp >= 0x7f && cp < 0xa0) || (cp >= 0x200b && cp <= 0x200f) ||
+      (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp === 0xfeff;
+    if (!invisible) { out += ch; continue; }
+    out += cp <= 0xff ? `\\x${cp.toString(16).padStart(2, "0")}` : `\\u${cp.toString(16).padStart(4, "0")}`;
+  }
+  return out;
+}

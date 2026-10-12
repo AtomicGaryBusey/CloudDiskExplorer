@@ -2,7 +2,7 @@ import { Button, Tooltip } from "@fluentui/react-components";
 import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular } from "@fluentui/react-icons";
 import type React from "react";
 import { startDownload, type DiskInfo, type Entry, type VolumeInfo } from "./api";
-import { formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel } from "./format";
+import { formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable } from "./format";
 
 export type PropertiesTarget =
   | { kind: "entry"; disk: string; volume: string; entry: Entry; volumeInfo?: VolumeInfo }
@@ -64,17 +64,21 @@ function EntryProperties({ disk, volume, entry, volumeInfo, notify }: Extract<Pr
   const ntfs = volumeInfo?.fs_type === "ntfs";
   const refLabel = ntfs ? "MFT record (segment)" : "Inode";
   const streams = Object.entries(entry.streams ?? {});
-  // $STANDARD_INFORMATION times that predate their $FILE_NAME twins are a classic timestomping sign.
+  // A $STANDARD_INFORMATION time earlier than its $FILE_NAME twin is common on clean systems (setup,
+  // servicing, copies and moves rewrite $FILE_NAME times): 92% of entries on a stock Windows Server
+  // 2019 volume. Flag it only together with a whole-second SI time, which many timestomping tools
+  // leave behind (212 entries on the same volume). See docs/research-log.md.
+  const wholeSecond = (iso: string) => /\.0+(Z|[+-]|$)|:\d\d(Z|[+-]|$)/.test(iso);
   const stomp = (si: string | null, fn: string | null) =>
-    si && fn && Date.parse(si) < Date.parse(fn) && (secondsApart(si, fn) ?? 0) > 1
-      ? "Earlier than the $FILE_NAME time: possible timestomping"
+    si && fn && Date.parse(si) < Date.parse(fn) && (secondsApart(si, fn) ?? 0) > 1 && wholeSecond(si)
+      ? "Whole-second time earlier than the $FILE_NAME time: check for timestomping"
       : undefined;
   const time = (iso: string | null) => <span className="mono">{formatTimeFull(iso)}</span>;
   return (
     <>
       <div className="prop-section">General</div>
-      <Prop name="Name" value={entry.name || "/"} copy={entry.name} />
-      <Prop name="Path" value={entry.path} mono copy={entry.path} />
+      <Prop name="Name" value={printable(entry.name) || "/"} copy={entry.name} />
+      <Prop name="Path" value={printable(entry.path)} mono copy={entry.path} />
       <Prop name="Kind" value={kindLabel(entry)} />
       {entry.kind !== "dir" && (
         <Prop
