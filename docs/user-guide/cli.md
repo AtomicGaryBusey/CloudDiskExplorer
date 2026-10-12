@@ -722,7 +722,7 @@ the command exits 1 if any failed. An unknown `-t` target stops with
 
 ### timeline
 
-Write a [Sleuth Kit bodyfile](https://wiki.sleuthkit.org/index.php?title=Body_file) of every indexed
+Write a [Sleuth Kit bodyfile](https://wiki.sleuthkit.org/Body-file/) of every indexed
 entry, for `mactime`, Timesketch, or similar tools.
 
 ```

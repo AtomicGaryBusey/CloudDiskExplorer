@@ -42,7 +42,7 @@ is committed to `cdexp/gui/static/`, so users don't need Node.js. If you change 
 ```sh
 cd frontend
 npm ci
-npm run build        # type-checks, then writes ../cdexp/gui/static/
+npm run build        # type-checks, then writes ../cdexp/gui/static/ and its THIRD_PARTY_NOTICES.txt
 ```
 
 For live development, run the backend on a fixed port and the Vite dev server, which proxies `/api`:
@@ -76,7 +76,9 @@ There is no formatter or linter configured. Match the code around you:
 - A module docstring that explains what the module is for and any non-obvious constraints. Comments
   explain *why*, not *what*.
 - Lines up to about 120 characters.
-- Standard library first. A new dependency needs a good reason; say why in the commit message.
+- Standard library first. A new dependency needs a good reason; say why in the commit message, and
+  add it to [Credits and acknowledgements](README.md#credits-and-acknowledgements) in the README. So
+  does a specification, article, tool or project whose work the code follows.
 - Small, direct functions. No frameworks, no classes where a function will do.
 - Error messages for users are one line, start in lower case, and say what to do next where
   possible (for example `unlock it first with \`cdexp unlock ...\``). The CLI raises
