@@ -98,9 +98,21 @@ def resolve_source(name: str) -> str:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return Path(value[1:]).read_text().strip() if value.startswith("@") else value
-    if name.startswith(("http://", "https://")) or Path(name).exists():
+    if name.startswith(("http://", "https://")) or Path(name).exists() or name.startswith("spaces:"):
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `azvhd add {name} URL` or pass a URL/path")
+
+
+def open_any(source: str):
+    """Open a disk source: URL, image path, or "spaces:A+B[#Space]" (a Storage Spaces virtual disk)."""
+    if source.startswith("spaces:"):
+        from . import spaces
+
+        try:
+            return spaces.open_space(source, resolve_source, open_source, cache_dir=CACHE)
+        except spaces.SpacesError as exc:
+            raise SystemExit(f"storage spaces: {exc}")
+    return open_source(source, cache_dir=CACHE)
 
 
 class Session:
@@ -108,7 +120,7 @@ class Session:
 
     def __init__(self, args, need_volume=True):
         self.source = resolve_source(args.disk)
-        self.disk = open_source(self.source, cache_dir=CACHE)
+        self.disk = open_any(self.source)
         self.keys = load_keys(args.disk)
         self.volume = None
         if need_volume:
@@ -298,7 +310,7 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text()  # fail now if unreadable
         url = f"@{path}"
-    elif not url.startswith(("http://", "https://")):
+    elif not url.startswith(("http://", "https://", "spaces:")):
         url = str(Path(url).expanduser().resolve())
     sources = _load_sources()
     sources[args.name] = url
@@ -342,6 +354,17 @@ def cmd_info(args):
                 detached = find_detached_header(all_vols)
             if detached:
                 encryption = f"luks, header {detached}"
+        if not vol.fs_type and not encryption:
+            from . import spaces
+
+            if spaces.is_member(vol.fh):
+                try:
+                    member = spaces.parse_member(vol.fh)
+                    names = [sp.name for sp in member.spaces.values() if sp.name]
+                    kind = f"storage-spaces member (spaces: {', '.join(names) or 'none'}; " \
+                           f"open with spaces:DISK1+DISK2...)"
+                except spaces.SpacesError as exc:
+                    kind = f"storage-spaces member ({exc})"
         if encryption:
             kind = f"{encryption} ({'key saved' if vol.label in keys else 'locked'})"
         print(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
@@ -527,7 +550,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
 def cmd_unlock(args):
     """Verify and save a key for an encrypted volume (BitLocker or LUKS)."""
     source = resolve_source(args.disk)
-    disk = open_source(source, cache_dir=CACHE)
+    disk = open_any(source)
     vols = {v.label: v for v in volumes(disk, detect=False)}
     vol = vols.get(args.volume)
     if vol is None:
