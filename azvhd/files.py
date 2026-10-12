@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import re
+from pathlib import Path
 from typing import BinaryIO, Iterator
 
 from .disk import Volume
@@ -80,3 +82,45 @@ def extract(volume: Volume, disk, entry, out: BinaryIO) -> dict:
         sha256.update(data)
         total += len(data)
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest()}
+
+
+_UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\]")
+
+
+def _safe_component(name: str) -> str:
+    name = _UNSAFE.sub("_", name)
+    if name in ("", ".", ".."):
+        name = name.replace(".", "_") or "_"
+    return name
+
+
+def safe_destination(out_dir: Path, entry, taken: set) -> Path:
+    """Where to write `entry` under `out_dir`, without ever escaping it or reusing a path.
+
+    Names come from the evidence and may be hostile ("..", slashes, control characters), so each
+    component is sanitized. Different entries can share a path (a deleted file and its live
+    replacement, hard links, orphans), so a path already written in this export, or already on
+    disk, gets a suffix instead of being overwritten: " (deleted, ref N)" / " (ref N)", then a counter.
+    `taken` collects the paths written so far in this export.
+    """
+    root = Path(out_dir).resolve()
+    parts = [_safe_component(p) for p in str(entry["path"]).split("/") if p]
+    if not parts:
+        parts = ["_"]
+    candidate = root.joinpath(*parts)
+    if candidate in taken or candidate.exists():
+        stem, dot, ext = parts[-1].partition(".") if not parts[-1].startswith(".") else (parts[-1], "", "")
+        label = f"{'deleted, ' if entry['deleted'] else ''}ref {entry['ref']}" if entry["ref"] is not None else (
+            "deleted" if entry["deleted"] else "")
+        base = f"{stem} ({label})" if label else stem
+        n = 1
+        while True:
+            name = f"{base}{'' if n == 1 and label else f' {n}'}{dot}{ext}"
+            candidate = root.joinpath(*parts[:-1], name)
+            if candidate not in taken and not candidate.exists():
+                break
+            n += 1
+    if not candidate.resolve().is_relative_to(root):  # defense in depth against symlinked dirs
+        raise ValueError(f"refusing to write outside {root}: {entry['path']}")
+    taken.add(candidate)
+    return candidate

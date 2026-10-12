@@ -321,14 +321,14 @@ def cmd_cp(args):
     source = redact(session.source) if session.source.startswith("http") else session.source
     total = 0
     start = time.perf_counter()
+    taken: set = set()
     for n, entry in enumerate(targets, 1):
         if entry["deleted"] and not args.deleted:
             continue
-        relative = entry["path"].lstrip("/")
-        destination = out_dir / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with open(destination, "wb") as out:
+            destination = files.safe_destination(out_dir, entry, taken)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with open(destination, "xb") as out:  # never overwrite
                 result = files.extract(session.volume, session.disk, entry, out)
         except Exception as exc:
             log(f"  ! {entry['path']}: {exc}")

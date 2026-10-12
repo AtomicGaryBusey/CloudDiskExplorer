@@ -49,3 +49,34 @@ def test_fat_end_to_end(env, capsys, fat_image, range_server, remote):
 def test_unknown_disk(env):
     with pytest.raises(SystemExit):
         cli.main(["info", "nope"])
+
+
+def _entry(path, ref=7, deleted=0):
+    return {"path": path, "ref": ref, "deleted": deleted}
+
+
+def test_safe_destination_blocks_traversal_and_collisions(tmp_path):
+    from azvhd.files import safe_destination
+
+    taken = set()
+    root = tmp_path.resolve()
+    hostile = safe_destination(tmp_path, _entry("/../../etc/passwd"), taken)
+    assert hostile.is_relative_to(root) and ".." not in hostile.parts
+    weird = safe_destination(tmp_path, _entry("/a/b\\c\x00d"), taken)
+    assert weird.parent == root / "a" and weird.name == "b_c_d"
+
+    live = safe_destination(tmp_path, _entry("/Windows/notes.txt", ref=10), taken)
+    dead = safe_destination(tmp_path, _entry("/Windows/notes.txt", ref=99, deleted=1), taken)
+    link = safe_destination(tmp_path, _entry("/Windows/notes.txt", ref=99, deleted=1), taken)
+    assert live.name == "notes.txt"
+    assert dead.name == "notes (deleted, ref 99).txt"
+    assert link.name == "notes (deleted, ref 99) 2.txt"
+    assert len({live, dead, link}) == 3
+
+
+def test_safe_destination_does_not_overwrite_existing_files(tmp_path):
+    from azvhd.files import safe_destination
+
+    (tmp_path / "x.log").write_text("earlier export")
+    path = safe_destination(tmp_path, _entry("/x.log", ref=5), set())
+    assert path.name == "x (ref 5).log"
