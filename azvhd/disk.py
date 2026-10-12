@@ -28,6 +28,8 @@ class Volume:
     fh: io.RawIOBase = field(repr=False)
     fs_type: str | None = None
     fs: object = field(default=None, repr=False)
+    encryption: str | None = None    # "bitlocker" or "luks" when the volume is encrypted
+    unlocked: bool = False
 
     @property
     def is_contiguous(self) -> bool:
@@ -102,17 +104,31 @@ def detect_filesystem(fh):
     return None, None
 
 
-def _lvm_volumes(pv_fh):
+def _lvm_volumes(pv_fh, pv_offset: int):
+    """Yield (label, absolute offset or None, size, file object) for each LVM logical volume.
+
+    A linear LV in one segment on this PV is contiguous on disk, so it gets an absolute offset and
+    the prefetch planners can work on it. Anything else (striped, multi-segment, multi-PV) is
+    read through dissect's LV stream only.
+    """
     from dissect.volume.lvm import LVM2
 
     pv_fh.seek(0)
-    lvm = LVM2([pv_fh])
-    lvs = lvm.logical_volumes
-    items = lvs.items() if isinstance(lvs, dict) else ((lv.name, lv) for lv in lvs)
-    for name, lv in items:
-        fh = lv.open() if hasattr(lv, "open") else lv
-        size = getattr(lv, "size", None) or 0
-        yield f"lvm:{lvm.metadata.name}/{name}", size, fh
+    vg = LVM2([pv_fh]).volume_group
+    sector = 512
+    pvs = vg.physical_volumes
+    for name, lv in vg.logical_volumes.items():
+        fh = lv.open()
+        size = getattr(fh, "size", 0) or 0
+        offset = None
+        if len(lv.segments) == 1 and len(pvs) == 1:
+            segment = lv.segments[0]
+            if segment.type == "striped" and segment.stripe_count == 1 and len(segment.stripes) == 1:
+                pv_name, pv_extent = segment.stripes[0]
+                pv = pvs.get(pv_name)
+                if pv is not None:
+                    offset = pv_offset + (pv.pe_start + pv_extent * vg.extent_size) * sector
+        yield f"lvm:{vg.name}/{name}", offset, size, fh
 
 
 def volumes(disk, detect: bool = True) -> list[Volume]:
@@ -137,10 +153,11 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         vol = Volume(str(i), part.offset, part.size, desc, SubFile(disk, part.offset, part.size))
         result.append(vol)
         try:
-            for label, size, fh in _lvm_volumes(vol.fh):
-                result.append(Volume(label, None, size, "LVM logical volume", fh))
+            for label, offset, size, fh in _lvm_volumes(vol.fh, part.offset):
+                result.append(Volume(label, offset, size, "LVM logical volume", fh))
         except Exception:
             pass
+        vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position
 
     if detect:
         for vol in result:
@@ -152,33 +169,113 @@ def _layout_cache(disk):
     return disk.cache_path / "volumes.json" if getattr(disk, "cache_path", None) else None
 
 
-def get_volume(disk, label: str) -> Volume:
+def detect_encryption(fh) -> str | None:
+    fh.seek(0)
+    head = fh.read(16)
+    fh.seek(0)
+    if head[3:11] == b"-FVE-FS-":
+        return "bitlocker"
+    if head[:6] == b"LUKS\xba\xbe":
+        return "luks"
+    return None
+
+
+class UnlockError(Exception):
+    pass
+
+
+def unlock(vol: Volume, key: dict) -> None:
+    """Replace the volume's stream with a decrypting one.
+
+    `key` is {"bek": bytes} or {"recovery_password": str} for BitLocker, or {"passphrase": str} or
+    {"keyfile": bytes} for LUKS. Decryption happens locally; only ciphertext crosses the network.
+    BitLocker maps sectors one to one, so prefetch ranges computed on the plaintext still apply.
+    """
+    vol.fh.seek(0)
+    try:
+        if vol.encryption == "bitlocker":
+            from dissect.fve.bde import BDE
+
+            from . import fvefix
+
+            fvefix.patch()  # dissect.fve EOW run bug; see fvefix.py
+            bde = BDE(vol.fh)
+            if "bek" in key:
+                bde.unlock_with_bek(io.BytesIO(key["bek"]))
+            elif "recovery_password" in key:
+                bde.unlock_with_recovery_password(key["recovery_password"])
+            else:
+                raise UnlockError("BitLocker needs a BEK file or a recovery password")
+            if not bde.unlocked:
+                raise UnlockError("the key did not unlock this BitLocker volume")
+            vol.fh = bde.open()
+        elif vol.encryption == "luks":
+            from dissect.fve.luks import LUKS
+
+            luks = LUKS(vol.fh)
+            if "passphrase" in key:
+                luks.unlock_with_passphrase(key["passphrase"])
+            elif "keyfile" in key:
+                luks.unlock_with_key_fh(io.BytesIO(key["keyfile"]))
+            else:
+                raise UnlockError("LUKS needs a passphrase or a key file")
+            vol.fh = luks.open()
+            # LUKS data starts after its header, so plaintext offsets no longer match the disk.
+            vol.offset = None
+        else:
+            raise UnlockError(f"volume {vol.label} is not encrypted")
+    except UnlockError:
+        raise
+    except Exception as exc:
+        raise UnlockError(f"could not unlock volume {vol.label}: {exc}") from exc
+    vol.unlocked = True
+
+
+def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
     """Open one volume, detecting only its filesystem. "auto" picks the largest with a filesystem.
 
-    Detected filesystem types are remembered in the disk cache, so "auto" doesn't have to probe
-    every partition on every command.
+    `keys` maps volume labels to unlock keys (see `unlock`) for encrypted volumes. Detected types are
+    remembered in the disk cache, so "auto" doesn't have to probe every partition on every command.
     """
+    keys = keys or {}
     vols = volumes(disk, detect=False)
     cache = _layout_cache(disk)
     known = json.loads(cache.read_text()) if cache and cache.exists() else {}
+
+    def probe(vol) -> str | None:
+        if not vol.unlocked:
+            vol.encryption = detect_encryption(vol.fh)
+        if vol.encryption and not vol.unlocked:
+            if vol.label in keys:
+                unlock(vol, keys[vol.label])
+            else:
+                return f"{vol.encryption}:locked"
+        vol.fs_type, vol.fs = detect_filesystem(vol.fh)
+        kind = vol.fs_type
+        return f"{vol.encryption}:{kind}" if vol.encryption else kind
 
     if label == "auto":
         if not all(v.label in known for v in vols):
             for vol in vols:
                 if vol.label not in known:
-                    known[vol.label], _ = detect_filesystem(vol.fh)
+                    known[vol.label] = probe(vol)
             if cache:
                 cache.write_text(json.dumps(known))
-        candidates = [v for v in vols if known.get(v.label)]
+        def usable(v):
+            kind = known.get(v.label)
+            return kind and (not kind.endswith(":locked") or v.label in keys)
+        candidates = [v for v in vols if usable(v)] or [v for v in vols if known.get(v.label)]
         if not candidates:
             raise KeyError("no volume with a recognized filesystem")
         label = max(candidates, key=lambda v: v.size).label
 
     for vol in vols:
         if vol.label == label:
-            vol.fs_type, vol.fs = detect_filesystem(vol.fh)
-            if cache and known.get(label) != vol.fs_type:
-                known[label] = vol.fs_type
+            # Reopen fresh: probing above may have consumed or wrapped the stream.
+            vol.fh.seek(0)
+            kind = probe(vol)
+            if cache and known.get(label) != kind:
+                known[label] = kind
                 cache.write_text(json.dumps(known))
             return vol
     raise KeyError(f"no volume {label!r}; available: {', '.join(v.label for v in vols)}")

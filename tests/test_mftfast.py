@@ -125,3 +125,16 @@ def test_fuzzed_records_never_raise():
         blob += mutated
     corrupt = []
     mftfast.parse_mft(io.BytesIO(bytes(blob)), 1024, corrupt=corrupt)  # must not raise
+
+
+def test_short_reads_keep_segments_aligned():
+    """Decrypting streams can return short reads; segment numbers must not drift."""
+    records = [make_record(1, 0x1, [_attr(0x30, file_name(5, 5, f"f{i}.txt"))]) for i in range(40)]
+    data = b"".join(records)
+
+    class ShortReads(io.BytesIO):
+        def read(self, n=-1):
+            return super().read(min(n, 1000) if n and n > 0 else n)  # never a whole number of records
+
+    parsed = mftfast.parse_mft(ShortReads(data), 1024, block=4096)
+    assert [parsed[i].names[0].name for i in range(40)] == [f"f{i}.txt" for i in range(40)]

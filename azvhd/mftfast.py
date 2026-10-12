@@ -143,11 +143,17 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
     segment = 0
     pending: dict[int, Record] = {}
     extensions: list[Record] = []
+    leftover = b""
     while True:
-        data = stream.read(block - block % record_size)
-        if not data:
+        # Streams may return short reads (e.g. at BitLocker region boundaries), so carry any
+        # partial record over to the next read to keep segment numbers aligned.
+        chunk = stream.read(block - block % record_size)
+        if not chunk:
             break
-        for start in range(0, len(data) - record_size + 1, record_size):
+        data = leftover + chunk
+        usable = len(data) - len(data) % record_size
+        leftover = data[usable:]
+        for start in range(0, usable, record_size):
             try:
                 record = parse_record(segment, data[start : start + record_size])
             except (struct.error, ValueError, IndexError):

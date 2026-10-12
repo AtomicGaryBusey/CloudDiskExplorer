@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import hashlib
 import json
@@ -15,7 +16,7 @@ from pathlib import Path
 
 from . import files
 from .blob import redact
-from .disk import get_volume, open_source, read_footer, volumes
+from .disk import UnlockError, detect_encryption, get_volume, open_source, read_footer, unlock, volumes
 from .index import build_index, open_index
 
 CACHE = Path(os.environ.get("AZVHD_CACHE", Path.home() / ".cache" / "azvhd"))
@@ -47,6 +48,36 @@ def _save_sources(sources: dict) -> None:
     os.replace(tmp, path)
 
 
+def _keys_file(disk: str) -> Path:
+    return CONFIG / "keys" / f"{hashlib.sha256(disk.encode()).hexdigest()[:16]}.json"
+
+
+def load_keys(disk: str) -> dict:
+    """Unlock keys saved for a disk: {volume label: key} (see disk.unlock)."""
+    path = _keys_file(disk)
+    if not path.exists():
+        return {}
+    saved = json.loads(path.read_text())
+    keys = {}
+    for label, spec in saved.get("volumes", {}).items():
+        key = {}
+        for name, value in spec.items():
+            key[name] = base64.b64decode(value) if name in ("bek", "keyfile") else value
+        keys[label] = key
+    return keys
+
+
+def save_key(disk: str, label: str, key: dict) -> Path:
+    from .azure import write_secret
+
+    path = _keys_file(disk)
+    saved = json.loads(path.read_text()) if path.exists() else {"disk": disk, "volumes": {}}
+    saved["volumes"][label] = {name: base64.b64encode(value).decode() if isinstance(value, bytes) else value
+                               for name, value in key.items()}
+    write_secret(path, json.dumps(saved, indent=2))
+    return path
+
+
 def resolve_source(name: str) -> str:
     """A saved name, "-" (read the URL from $AZVHD_URL), a URL, or a local path."""
     if name == "-":
@@ -70,7 +101,16 @@ class Session:
     def __init__(self, args, need_volume=True):
         self.source = resolve_source(args.disk)
         self.disk = open_source(self.source, cache_dir=CACHE)
-        self.volume = get_volume(self.disk, args.volume) if need_volume else None
+        self.keys = load_keys(args.disk)
+        self.volume = None
+        if need_volume:
+            try:
+                self.volume = get_volume(self.disk, args.volume, keys=self.keys)
+            except UnlockError as exc:
+                raise SystemExit(str(exc))
+            if self.volume.encryption and not self.volume.unlocked:
+                raise SystemExit(f"volume {self.volume.label} is {self.volume.encryption}-encrypted; "
+                                 f"unlock it first with `azvhd unlock {args.disk} -v {self.volume.label} ...`")
         self._index = None
         self.rebuild = getattr(args, "rebuild", False)
 
@@ -224,9 +264,14 @@ def cmd_info(args):
     if disk.cache_path is not None:
         print(f"cache:    {disk.cache_path}")
     print("volumes:")
+    keys = load_keys(args.disk)
     for vol in volumes(disk):
         where = f"@{vol.offset}" if vol.offset is not None else ""
-        print(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {vol.fs_type or '-':6} {_printable(vol.description)} {where}")
+        kind = vol.fs_type or "-"
+        encryption = detect_encryption(vol.fh) if not vol.fs_type else None
+        if encryption:
+            kind = f"{encryption} ({'key saved' if vol.label in keys else 'locked'})"
+        print(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
     log(str(disk.stats))
     session.close()
 
@@ -377,6 +422,68 @@ def _export(session, targets, out_dir: Path, note: str) -> None:
     seconds = time.perf_counter() - start
     log(f"copied {copied} of {len(targets)} file(s), {_size(total)} in {seconds:.1f}s; manifest: {manifest_path}")
     log(str(session.disk.stats))
+
+def cmd_unlock(args):
+    """Verify and save a key for an encrypted volume (BitLocker or LUKS)."""
+    source = resolve_source(args.disk)
+    disk = open_source(source, cache_dir=CACHE)
+    vols = {v.label: v for v in volumes(disk, detect=False)}
+    vol = vols.get(args.volume)
+    if vol is None:
+        raise SystemExit(f"no volume {args.volume!r}; available: {', '.join(vols)}")
+    vol.encryption = detect_encryption(vol.fh)
+    if not vol.encryption:
+        raise SystemExit(f"volume {args.volume} is not BitLocker or LUKS encrypted")
+
+    if args.bek:
+        key = {"bek": Path(args.bek).read_bytes()}
+    elif args.recovery_password:
+        key = {"recovery_password": args.recovery_password}
+    elif args.passphrase:
+        key = {"passphrase": args.passphrase}
+    elif args.keyfile:
+        key = {"keyfile": Path(args.keyfile).read_bytes()}
+    elif args.keyvault:
+        key = _keyvault_key(args, vol.encryption)
+    else:
+        raise SystemExit("give one of --bek, --recovery-password, --passphrase, --keyfile or --keyvault")
+
+    try:
+        unlock(vol, key)
+    except UnlockError as exc:
+        raise SystemExit(str(exc))
+    from .disk import detect_filesystem
+
+    fs_type, _ = detect_filesystem(vol.fh)
+    path = save_key(args.disk, args.volume, key)
+    log(f"unlocked {vol.encryption} volume {args.volume}: {fs_type or 'no recognized filesystem'} inside")
+    log(f"key saved to {path} (mode 0600)")
+    disk.close()
+
+
+def _keyvault_key(args, encryption: str) -> dict:
+    """Fetch the Azure Disk Encryption key for this disk's snapshot from Key Vault."""
+    from . import azure
+
+    snapshot = args.snapshot or _azure_state().get(args.disk, {}).get("snapshot")
+    if not snapshot:
+        raise SystemExit("--keyvault needs the snapshot: open the disk with `azvhd azure open`, or pass --snapshot")
+    try:
+        target = azure.find(snapshot, None)
+        settings = azure.az("snapshot", "show", "--ids", target["id"], "--query", "encryptionSettingsCollection")
+        secret_urls = [s["diskEncryptionKey"]["secretUrl"] for s in (settings or {}).get("encryptionSettings") or []
+                       if s.get("diskEncryptionKey")]
+        if not secret_urls:
+            raise SystemExit("this snapshot has no Azure Disk Encryption settings")
+        if any(s.get("keyEncryptionKey") for s in settings["encryptionSettings"]):
+            raise SystemExit("this disk uses a key-encryption key (KEK); unwrapping it isn't supported yet")
+        value = azure.az("keyvault", "secret", "show", "--id", secret_urls[0], "--query", "value")
+    except azure.AzureError as exc:
+        raise SystemExit(f"azure: {exc}")
+    raw = base64.b64decode(value)
+    # ADE stores the BitLocker external key (.BEK) for Windows and the LUKS passphrase for Linux.
+    return {"bek": raw} if encryption == "bitlocker" else {"passphrase": raw}
+
 
 def cmd_collect(args):
     """Collect a built-in artifact set (see `azvhd collect --list`)."""
@@ -637,6 +744,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", required=True, help="output directory")
     p.add_argument("-r", "--recursive", action="store_true")
     p.add_argument("--deleted", action="store_true", help="also extract deleted files (best effort)")
+
+    p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume")
+    p.add_argument("disk")
+    p.add_argument("-v", "--volume", required=True, help="volume label from `info`")
+    p.add_argument("--bek", help="BitLocker external key file (.BEK)")
+    p.add_argument("--recovery-password", help="BitLocker 48-digit recovery password")
+    p.add_argument("--passphrase", help="LUKS passphrase")
+    p.add_argument("--keyfile", help="LUKS key file")
+    p.add_argument("--keyvault", action="store_true", help="fetch the Azure Disk Encryption key from Key Vault")
+    p.add_argument("--snapshot", help="with --keyvault: snapshot name or ID (default: from `azure open`)")
+    p.set_defaults(func=cmd_unlock)
 
     p = sub.add_parser("collect", help="collect a built-in artifact set (Windows/Linux triage, Azure agent)")
     p.add_argument("disk", nargs="?", help="saved name, '-' for $AZVHD_URL, a SAS URL, or a local image path")
