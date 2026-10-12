@@ -1,8 +1,10 @@
 """Export files from a volume to a local folder, writing the same azvhd-manifest.csv as `azvhd cp`.
 
-This mirrors the copy loop in cli.cmd_cp (the CLI is left untouched), adding progress reporting
-and cancellation. Output paths come from safe_destination, so two index entries with the same path
-(a deleted entry and the live file, hard links, same-named orphans) never overwrite each other.
+This mirrors cli._export (same columns; the "command" column says "gui"), adding what a server
+needs: progress reporting, cancellation, and the volume's parser lock held per file so browsing and
+downloads continue during a long export. Output paths come from files.safe_destination, so two
+entries with the same path (a deleted file and its live replacement, hard links, same-named
+orphans) never overwrite each other. tests/test_gui.py checks the header matches `azvhd cp`.
 """
 
 from __future__ import annotations
@@ -19,7 +21,8 @@ from .jobs import Job
 from .state import ApiError, VolumeState, resolve_entry, scrub
 
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
-                    "btime", "mtime", "ctime", "atime", "extracted_at", "output"]
+                    "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command"]
+COMMAND = "gui"
 
 
 def collect_targets(state: VolumeState, items: list, recursive: bool) -> list:
@@ -61,6 +64,13 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
         writer = csv.writer(manifest)
         if new_manifest:
             writer.writerow(MANIFEST_COLUMNS)
+        if len(wanted) > 1:  # fetch many small files in parallel batches first, like `azvhd cp`
+            job.update(f"Prefetching {len(wanted)} files", None)
+            try:
+                with state.fs_lock:
+                    files.prefetch_entries(state.open_volume(), disk_state.disk, wanted)
+            except Exception as exc:  # only an optimisation; each file is still read below
+                errors.append(scrub(f"prefetch: {exc}"))
         for n, entry in enumerate(wanted, 1):
             job.check_cancelled()
             job.update(f"[{n}/{len(wanted)}] {entry['path']}", done_bytes / total_bytes)
@@ -79,7 +89,8 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
             writer.writerow([source, state.label, entry["path"], result["size"], result["md5"], result["sha1"],
                              result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
                              _time(entry["ctime"]), _time(entry["atime"]),
-                             datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination)])
+                             datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination),
+                             entry["ref"], COMMAND])
             manifest.flush()
     job.meta["errors"] = errors[:100]
     summary = f"Exported {copied} of {len(wanted)} file(s) to {output}"
