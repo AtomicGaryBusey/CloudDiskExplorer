@@ -1,9 +1,13 @@
 """Read-only random access to a disk image over HTTP range requests.
 
-The disk is split into fixed-size chunks. Each chunk is fetched at most once and kept in a
-persistent on-disk cache, so reopening a disk reuses everything already downloaded. If the blob
-supports Get Page Ranges (Azure page blobs and managed-disk exports do), chunks that were never
-written are served as zeros without a request.
+The disk is cached in small fixed-size pages (64 KiB), but requests are made in larger runs:
+adjacent missing pages are merged into one GET of up to 4 MiB, and cold reads add 1 MiB of
+read-ahead. Small, scattered reads (fragmented files) therefore don't drag in whole megabytes,
+while bulk metadata prefetches still use large parallel requests.
+
+Pages are kept in a persistent on-disk cache, so reopening a disk reuses everything already
+downloaded. If the blob supports Get Page Ranges (Azure page blobs and managed-disk exports do),
+pages that were never written are served as zeros without a request.
 
 Every network request is appended to an audit log (JSONL) for chain-of-custody purposes. This
 module only ever issues HEAD and GET requests.
@@ -26,7 +30,9 @@ import requests
 from defusedxml import ElementTree
 
 X_MS_VERSION = "2021-08-06"
-DEFAULT_CHUNK = 1 << 20
+PAGE = 64 << 10
+READAHEAD = 1 << 20
+MAX_REQUEST = 4 << 20
 DEFAULT_WORKERS = 16
 RETRIES = 5
 
@@ -37,12 +43,12 @@ class Stats:
         self.requests = 0
         self.bytes = 0
         self.cache_hits = 0
-        self.zero_chunks = 0
+        self.zero_pages = 0
 
     def __str__(self):
         return (
             f"{self.requests} requests, {self.bytes / 2**20:.1f} MiB downloaded, "
-            f"{self.cache_hits} cache hits, {self.zero_chunks} unwritten chunks skipped"
+            f"{self.cache_hits} cache hits, {self.zero_pages} unwritten pages skipped"
         )
 
 
@@ -52,15 +58,15 @@ def redact(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{parts.path}"
 
 
-class ChunkStore:
-    """Persistent chunk cache: a sparse data file plus a bitmap of which chunks are present."""
+class PageStore:
+    """Persistent page cache: a sparse data file (laid out like the disk) plus a presence bitmap."""
 
-    def __init__(self, directory: Path, size: int, chunk: int):
+    def __init__(self, directory: Path, size: int, page: int):
         directory.mkdir(parents=True, exist_ok=True)
-        self.chunk = chunk
-        self.count = (size + chunk - 1) // chunk
+        self.page = page
+        self.count = (size + page - 1) // page
         self.data_path = directory / "chunks.bin"
-        self.bitmap_path = directory / "chunks.bitmap"
+        self.bitmap_path = directory / f"pages-{page}.bitmap"
         self.lock = threading.Lock()
         fd = os.open(self.data_path, os.O_RDWR | os.O_CREAT, 0o600)
         self.data = os.fdopen(fd, "r+b", buffering=0)
@@ -68,24 +74,41 @@ class ChunkStore:
             self.bitmap = bytearray(self.bitmap_path.read_bytes())
         else:
             self.bitmap = bytearray((self.count + 7) // 8)
+            self._import_legacy(directory)
         self.dirty = 0
 
-    def has(self, idx: int) -> bool:
-        return bool(self.bitmap[idx >> 3] & (1 << (idx & 7)))
+    def _import_legacy(self, directory: Path) -> None:
+        """Adopt a v0.1 cache (1 MiB chunk bitmap over the same data file)."""
+        legacy = directory / "chunks.bitmap"
+        meta = directory / "source.json"
+        if not legacy.exists() or not meta.exists():
+            return
+        chunk = json.loads(meta.read_text()).get("chunk")
+        if not chunk or chunk % self.page:
+            return
+        ratio = chunk // self.page
+        old = legacy.read_bytes()
+        for idx in range(len(old) * 8):
+            if old[idx >> 3] & (1 << (idx & 7)):
+                for page in range(idx * ratio, min((idx + 1) * ratio, self.count)):
+                    self.bitmap[page >> 3] |= 1 << (page & 7)
+        self._flush()
 
-    def get(self, idx: int) -> bytes | None:
-        if not self.has(idx):
-            return None
-        with self.lock:
-            self.data.seek(idx * self.chunk)
-            return self.data.read(self.chunk)
+    def has(self, page: int) -> bool:
+        return bool(self.bitmap[page >> 3] & (1 << (page & 7)))
 
-    def put(self, idx: int, data: bytes) -> None:
+    def get(self, page: int, length: int) -> bytes:
         with self.lock:
-            self.data.seek(idx * self.chunk)
+            self.data.seek(page * self.page)
+            return self.data.read(length)
+
+    def put_run(self, first: int, data: bytes) -> None:
+        with self.lock:
+            self.data.seek(first * self.page)
             self.data.write(data)
             # Mark present only after the data is written.
-            self.bitmap[idx >> 3] |= 1 << (idx & 7)
+            for page in range(first, first + (len(data) + self.page - 1) // self.page):
+                self.bitmap[page >> 3] |= 1 << (page & 7)
             self.dirty += 1
             if self.dirty >= 64:
                 self._flush()
@@ -109,19 +132,23 @@ class RemoteDisk(io.RawIOBase):
         self,
         url: str,
         cache_dir: Path | None = None,
-        chunk: int = DEFAULT_CHUNK,
+        page: int = PAGE,
+        readahead: int = READAHEAD,
+        max_request: int = MAX_REQUEST,
         workers: int = DEFAULT_WORKERS,
-        memory_chunks: int = 256,
+        memory_pages: int = 4096,
         use_page_ranges: bool = True,
     ):
         self.url = url
-        self.chunk_size = chunk
+        self.page = page
+        self.readahead_pages = max(1, readahead // page)
+        self.max_run = max(1, max_request // page)
         self.workers = workers
         self.stats = Stats()
         self._local = threading.local()
         self._pos = 0
         self._memory: OrderedDict[int, bytes] = OrderedDict()
-        self._memory_max = memory_chunks
+        self._memory_max = memory_pages
         self._memory_lock = threading.Lock()
         self._inflight: dict[int, threading.Event] = {}
         self._inflight_lock = threading.Lock()
@@ -132,6 +159,7 @@ class RemoteDisk(io.RawIOBase):
 
         head = self._request("HEAD", None)
         self.size = int(head.headers["Content-Length"])
+        self.pages = (self.size + page - 1) // page
         self.etag = head.headers.get("ETag", "").strip('"')
         self.last_modified = head.headers.get("Last-Modified", "")
         self.blob_type = head.headers.get("x-ms-blob-type", "")
@@ -141,16 +169,17 @@ class RemoteDisk(io.RawIOBase):
         ).hexdigest()[:24]
         if cache_dir is not None:
             directory = Path(cache_dir) / self.identity
-            self.store = ChunkStore(directory, self.size, chunk)
-            self.audit = open(directory / "audit.jsonl", "a", buffering=1)
-            self.audit.writelines(self._pending_log)
-            self._pending_log.clear()
+            directory.mkdir(parents=True, exist_ok=True)
             meta = directory / "source.json"
             if not meta.exists():
                 meta.write_text(json.dumps({
                     "url": redact(url), "size": self.size, "etag": self.etag,
-                    "last_modified": self.last_modified, "blob_type": self.blob_type, "chunk": chunk,
+                    "last_modified": self.last_modified, "blob_type": self.blob_type,
                 }, indent=2))
+            self.store = PageStore(directory, self.size, page)
+            self.audit = open(directory / "audit.jsonl", "a", buffering=1)
+            self.audit.writelines(self._pending_log)
+            self._pending_log.clear()
             self.cache_path = directory
 
         self.allocated: list[tuple[int, int]] | None = None
@@ -212,7 +241,7 @@ class RemoteDisk(io.RawIOBase):
             self.audit.write(line)
 
     def _load_page_ranges(self) -> list[tuple[int, int]] | None:
-        """Fetch the allocated-page map, in parallel 1 GiB windows. Cached alongside the chunks."""
+        """Fetch the allocated-page map, in parallel 1 GiB windows. Cached alongside the pages."""
         cached = self.cache_path / "pageranges.json" if self.cache_path else None
         if cached and cached.exists():
             return [tuple(r) for r in json.loads(cached.read_text())]
@@ -235,16 +264,16 @@ class RemoteDisk(io.RawIOBase):
             cached.write_text(json.dumps(ranges))
         return ranges
 
-    # -- chunk access ------------------------------------------------------------------------
+    # -- pages -------------------------------------------------------------------------------
 
-    def _chunk_bounds(self, idx: int) -> tuple[int, int]:
-        start = idx * self.chunk_size
-        return start, min(start + self.chunk_size, self.size)
+    def _page_length(self, page: int) -> int:
+        return min(self.page, self.size - page * self.page)
 
-    def _is_unwritten(self, idx: int) -> bool:
+    def _is_unwritten(self, page: int) -> bool:
         if self.allocated is None:
             return False
-        start, end = self._chunk_bounds(idx)
+        start = page * self.page
+        end = start + self._page_length(page)
         # Binary search for any allocated range overlapping [start, end).
         lo, hi = 0, len(self.allocated)
         while lo < hi:
@@ -255,82 +284,116 @@ class RemoteDisk(io.RawIOBase):
                 hi = mid
         return lo == len(self.allocated) or self.allocated[lo][0] >= end
 
-    def _remember(self, idx: int, data: bytes) -> None:
+    def _cached(self, page: int) -> bool:
+        return page in self._memory or (self.store is not None and self.store.has(page))
+
+    def has_page(self, page: int) -> bool:
+        return self._cached(page) or self._is_unwritten(page)
+
+    def _remember(self, page: int, data: bytes) -> None:
         with self._memory_lock:
-            self._memory[idx] = data
-            self._memory.move_to_end(idx)
+            self._memory[page] = data
+            self._memory.move_to_end(page)
             while len(self._memory) > self._memory_max:
                 self._memory.popitem(last=False)
 
-    def has_chunk(self, idx: int) -> bool:
-        return idx in self._memory or (self.store is not None and self.store.has(idx)) or self._is_unwritten(idx)
-
-    def get_chunk(self, idx: int) -> bytes:
-        """Return one chunk, from memory, the disk cache, the page map, or the network."""
-        with self._memory_lock:
-            data = self._memory.get(idx)
-            if data is not None:
-                self._memory.move_to_end(idx)
-        if data is not None:
-            with self.stats.lock:
-                self.stats.cache_hits += 1
-            return data
-
-        # Make concurrent readers of the same chunk wait for a single fetch.
-        with self._inflight_lock:
-            event = self._inflight.get(idx)
-            owner = event is None
-            if owner:
-                event = self._inflight[idx] = threading.Event()
-        if not owner:
-            event.wait()
-            return self.get_chunk(idx)
-
-        try:
-            start, end = self._chunk_bounds(idx)
-            data = self.store.get(idx) if self.store else None
-            if data is not None:
-                data = data[: end - start]
-                with self.stats.lock:
-                    self.stats.cache_hits += 1
-            elif self._is_unwritten(idx):
-                data = bytes(end - start)
-                with self.stats.lock:
-                    self.stats.zero_chunks += 1
+    def _runs(self, pages) -> list[tuple[int, int]]:
+        """Group sorted page numbers into (first, count) runs of consecutive pages, capped in size."""
+        runs: list[list[int]] = []
+        for page in pages:
+            if runs and page == runs[-1][0] + runs[-1][1] and runs[-1][1] < self.max_run:
+                runs[-1][1] += 1
             else:
-                data = self._request("GET", (start, end - 1)).content
-                if len(data) != end - start:
-                    raise OSError(f"short read for chunk {idx}: {len(data)} of {end - start} bytes")
-                if self.store:
-                    self.store.put(idx, data)
-            self._remember(idx, data)
-            return data
+                runs.append([page, 1])
+        return [tuple(r) for r in runs]
+
+    def _fetch_run(self, first: int, count: int) -> None:
+        start = first * self.page
+        end = min((first + count) * self.page, self.size)
+        data = self._request("GET", (start, end - 1)).content
+        if len(data) != end - start:
+            raise OSError(f"short read at {start}: {len(data)} of {end - start} bytes")
+        if self.store:
+            self.store.put_run(first, data)
+        for i in range(count):
+            self._remember(first + i, data[i * self.page : (i + 1) * self.page])
+
+    def _ensure(self, pages, parallel: bool = False, progress=None) -> int:
+        """Make sure every page in `pages` is cached. Returns the number of pages downloaded."""
+        claimed, waiting = [], []
+        with self._inflight_lock:
+            for page in sorted(set(pages)):
+                if self.has_page(page):
+                    continue
+                event = self._inflight.get(page)
+                if event is not None:
+                    waiting.append(event)
+                else:
+                    self._inflight[page] = threading.Event()
+                    claimed.append(page)
+        runs = self._runs(claimed)
+        try:
+            if parallel and len(runs) > 1:
+                done = 0
+                with ThreadPoolExecutor(self.workers) as pool:
+                    for _ in pool.map(lambda run: self._fetch_run(*run), runs):
+                        done += 1
+                        if progress:
+                            progress(done, len(runs))
+            else:
+                for run in runs:
+                    self._fetch_run(*run)
         finally:
             with self._inflight_lock:
-                del self._inflight[idx]
-            event.set()
+                for page in claimed:
+                    self._inflight.pop(page).set()
+        for event in waiting:
+            event.wait()
+        return len(claimed)
+
+    def get_page(self, page: int) -> bytes:
+        """Return one page, from memory, the disk cache, the page map, or the network."""
+        for _ in range(3):
+            with self._memory_lock:
+                data = self._memory.get(page)
+                if data is not None:
+                    self._memory.move_to_end(page)
+            if data is not None:
+                with self.stats.lock:
+                    self.stats.cache_hits += 1
+                return data
+            length = self._page_length(page)
+            if self.store is not None and self.store.has(page):
+                data = self.store.get(page, length)
+                self._remember(page, data)
+                with self.stats.lock:
+                    self.stats.cache_hits += 1
+                return data
+            if self._is_unwritten(page):
+                with self.stats.lock:
+                    self.stats.zero_pages += 1
+                return bytes(length)
+            # Cold read: fetch this page plus read-ahead up to the next cached page.
+            wanted = [page]
+            for nxt in range(page + 1, min(page + self.readahead_pages, self.pages)):
+                if self.has_page(nxt):
+                    break
+                wanted.append(nxt)
+            self._ensure(wanted)
+        raise OSError(f"page {page} could not be read")
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
-        """Fetch every chunk overlapping the given (offset, length) ranges in parallel.
+        """Fetch every page overlapping the given (offset, length) ranges, using parallel requests.
 
-        Only the disk cache is filled, so prefetching more than fits in memory is fine. Returns the
-        number of chunks fetched from the network.
+        Pages go to the disk cache, so prefetching more than fits in memory is fine. Returns the
+        number of pages downloaded.
         """
         wanted = set()
         for offset, length in ranges:
             if length <= 0:
                 continue
-            wanted.update(range(offset // self.chunk_size, (offset + length - 1) // self.chunk_size + 1))
-        missing = sorted(i for i in wanted if not self.has_chunk(i))
-        if not missing:
-            return 0
-        done = 0
-        with ThreadPoolExecutor(self.workers) as pool:
-            for _ in pool.map(self.get_chunk, missing):
-                done += 1
-                if progress:
-                    progress(done, len(missing))
-        return len(missing)
+            wanted.update(range(offset // self.page, (offset + length - 1) // self.page + 1))
+        return self._ensure(wanted, parallel=True, progress=progress)
 
     # -- file object -------------------------------------------------------------------------
 
@@ -358,8 +421,8 @@ class RemoteDisk(io.RawIOBase):
         n = max(0, min(n, self.size - self._pos))
         out = bytearray()
         while n:
-            idx, offset = divmod(self._pos, self.chunk_size)
-            piece = self.get_chunk(idx)[offset : offset + n]
+            page, offset = divmod(self._pos, self.page)
+            piece = self.get_page(page)[offset : offset + n]
             if not piece:
                 break
             out += piece

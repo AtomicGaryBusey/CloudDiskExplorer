@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -147,14 +148,37 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     return result
 
 
+def _layout_cache(disk):
+    return disk.cache_path / "volumes.json" if getattr(disk, "cache_path", None) else None
+
+
 def get_volume(disk, label: str) -> Volume:
-    vols = volumes(disk)
+    """Open one volume, detecting only its filesystem. "auto" picks the largest with a filesystem.
+
+    Detected filesystem types are remembered in the disk cache, so "auto" doesn't have to probe
+    every partition on every command.
+    """
+    vols = volumes(disk, detect=False)
+    cache = _layout_cache(disk)
+    known = json.loads(cache.read_text()) if cache and cache.exists() else {}
+
+    if label == "auto":
+        if not all(v.label in known for v in vols):
+            for vol in vols:
+                if vol.label not in known:
+                    known[vol.label], _ = detect_filesystem(vol.fh)
+            if cache:
+                cache.write_text(json.dumps(known))
+        candidates = [v for v in vols if known.get(v.label)]
+        if not candidates:
+            raise KeyError("no volume with a recognized filesystem")
+        label = max(candidates, key=lambda v: v.size).label
+
     for vol in vols:
         if vol.label == label:
+            vol.fs_type, vol.fs = detect_filesystem(vol.fh)
+            if cache and known.get(label) != vol.fs_type:
+                known[label] = vol.fs_type
+                cache.write_text(json.dumps(known))
             return vol
-    # Convenience: "auto" picks the largest volume with a filesystem.
-    if label == "auto":
-        with_fs = [v for v in vols if v.fs_type]
-        if with_fs:
-            return max(with_fs, key=lambda v: v.size)
     raise KeyError(f"no volume {label!r}; available: {', '.join(v.label for v in vols)}")
