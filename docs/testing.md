@@ -403,3 +403,8 @@ Each one must either decode to the full size or raise `WofError`. The first run 
 crashes, all one bug: XPRESS code lengths that over-subscribe the Huffman code overflowed the lookup
 table with `IndexError`. After the fix, 6,000 runs with two seeds produced no failures.
 `tests/test_wof.py` runs 300 of them on every test run.
+
+`tests/fuzz/fuzz_spaces.py` corrupts the `SDBB` records and the disk GUID of one member of the
+synthetic Storage Spaces pool, then parses, reassembles and reads the space. 150 runs: 63 clean
+`SpacesError` rejections, 87 reassembled (the damage hit fields azvhd doesn't use, or the
+interleave check still found exactly one layout), and no other exceptions, hangs or crashes.

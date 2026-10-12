@@ -57,7 +57,11 @@ def _metadata(guid: bytes, disk_guids: dict, space_name: str, size: int, slab: i
 
 @pytest.fixture(scope="module")
 def pool(tmp_path_factory):
-    work = tmp_path_factory.mktemp("spaces")
+    return build_pool(tmp_path_factory.mktemp("spaces"))
+
+
+def build_pool(work: Path):
+    """Stripe the multi-fs fixture across two member files in `work`: ({disk id: path}, original bytes)."""
     image = work / "virtual.img"
     with gzip.open(FIX / "multi-fs.img.gz") as src, open(image, "wb") as dst:
         shutil.copyfileobj(src, dst)
