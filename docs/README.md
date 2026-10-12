@@ -46,3 +46,5 @@ overview, then use the pages below.
 | [../SECURITY.md](../SECURITY.md) | Threat model and how to report a vulnerability |
 | [../CHANGELOG.md](../CHANGELOG.md) | Changes by version |
 | [../frontend/README.md](../frontend/README.md) | Building and developing the GUI frontend |
+
+- [benchmarks.md](benchmarks.md): home and in-Azure measurements (latency, throughput, cold index, extraction).

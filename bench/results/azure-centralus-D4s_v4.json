@@ -1,0 +1,253 @@
+{
+  "environment": {
+    "host": "azvhd-bench",
+    "platform": "Linux-6.8.0-1064-azure-x86_64-with-glibc2.35",
+    "python": "3.12.15",
+    "cpus": 4,
+    "commit": "c68958f",
+    "time": 1791799750.5727613
+  },
+  "latency": {
+    "win2019": {
+      "samples": 20,
+      "ttfb_ms_median": 29.4,
+      "ttfb_ms_p90": 33.5
+    },
+    "ubuntu2004": {
+      "samples": 20,
+      "ttfb_ms_median": 28.2,
+      "ttfb_ms_p90": 34.8
+    },
+    "win2016": {
+      "samples": 20,
+      "ttfb_ms_median": 410.4,
+      "ttfb_ms_p90": 428.5
+    }
+  },
+  "throughput": {
+    "win2019": [
+      {
+        "request_mib": 1,
+        "workers": 1,
+        "mib": 1024,
+        "seconds": 31.32,
+        "mib_s": 32.7,
+        "requests": 1153
+      },
+      {
+        "request_mib": 4,
+        "workers": 1,
+        "mib": 1024,
+        "seconds": 20.2,
+        "mib_s": 50.7,
+        "requests": 385
+      },
+      {
+        "request_mib": 4,
+        "workers": 8,
+        "mib": 1024,
+        "seconds": 5.15,
+        "mib_s": 198.6,
+        "requests": 385
+      },
+      {
+        "request_mib": 4,
+        "workers": 16,
+        "mib": 1024,
+        "seconds": 5.17,
+        "mib_s": 197.9,
+        "requests": 385
+      },
+      {
+        "request_mib": 4,
+        "workers": 32,
+        "mib": 1024,
+        "seconds": 5.7,
+        "mib_s": 179.5,
+        "requests": 385
+      },
+      {
+        "request_mib": 8,
+        "workers": 32,
+        "mib": 1024,
+        "seconds": 5.53,
+        "mib_s": 185.1,
+        "requests": 257
+      },
+      {
+        "request_mib": 16,
+        "workers": 32,
+        "mib": 1024,
+        "seconds": 5.35,
+        "mib_s": 191.6,
+        "requests": 193
+      },
+      {
+        "request_mib": 4,
+        "workers": 64,
+        "mib": 1024,
+        "seconds": 5.8,
+        "mib_s": 176.7,
+        "requests": 385
+      }
+    ],
+    "win2016": [
+      {
+        "request_mib": 1,
+        "workers": 1,
+        "mib": 1024,
+        "seconds": 137.39,
+        "mib_s": 7.5,
+        "requests": 1153
+      },
+      {
+        "request_mib": 4,
+        "workers": 1,
+        "mib": 1024,
+        "seconds": 78.82,
+        "mib_s": 13.0,
+        "requests": 385
+      },
+      {
+        "request_mib": 4,
+        "workers": 8,
+        "mib": 1024,
+        "seconds": 10.76,
+        "mib_s": 95.2,
+        "requests": 385
+      },
+      {
+        "request_mib": 4,
+        "workers": 16,
+        "mib": 1024,
+        "seconds": 6.95,
+        "mib_s": 147.4,
+        "requests": 385
+      },
+      {
+        "request_mib": 4,
+        "workers": 32,
+        "mib": 1024,
+        "seconds": 6.8,
+        "mib_s": 150.6,
+        "requests": 385
+      },
+      {
+        "request_mib": 8,
+        "workers": 32,
+        "mib": 1024,
+        "seconds": 5.96,
+        "mib_s": 171.8,
+        "requests": 257
+      },
+      {
+        "request_mib": 16,
+        "workers": 32,
+        "mib": 1024,
+        "seconds": 6.07,
+        "mib_s": 168.6,
+        "requests": 193
+      },
+      {
+        "request_mib": 4,
+        "workers": 64,
+        "mib": 1024,
+        "seconds": 6.28,
+        "mib_s": 163.1,
+        "requests": 385
+      }
+    ]
+  },
+  "index": [
+    {
+      "disk": "win2019",
+      "volume": "3",
+      "fs": "ntfs",
+      "encryption": null,
+      "open_s": 0.25,
+      "volume_s": 0.38,
+      "index_s": 5.48,
+      "total_s": 6.11,
+      "entries": 158074,
+      "requests": 170,
+      "mib": 129.0
+    },
+    {
+      "disk": "win2016",
+      "volume": "1",
+      "fs": "ntfs",
+      "encryption": null,
+      "open_s": 1.66,
+      "volume_s": 2.6,
+      "index_s": 6.86,
+      "total_s": 11.12,
+      "entries": 152475,
+      "requests": 166,
+      "mib": 117.8
+    },
+    {
+      "disk": "ubuntu2004",
+      "volume": "0",
+      "fs": "ext",
+      "encryption": null,
+      "open_s": 0.21,
+      "volume_s": 0.1,
+      "index_s": 9.0,
+      "total_s": 9.31,
+      "entries": 69221,
+      "requests": 66,
+      "mib": 64.2
+    },
+    {
+      "disk": "rhel9",
+      "volume": "lvm:rootvg/usrlv",
+      "fs": "xfs",
+      "encryption": null,
+      "open_s": 0.18,
+      "volume_s": 0.13,
+      "index_s": 6.63,
+      "total_s": 6.94,
+      "entries": 57555,
+      "requests": 566,
+      "mib": 63.1
+    },
+    {
+      "disk": "winade",
+      "volume": "3",
+      "fs": "ntfs",
+      "encryption": "bitlocker",
+      "open_s": 0.27,
+      "volume_s": 0.82,
+      "index_s": 16.34,
+      "total_s": 17.43,
+      "entries": 147411,
+      "requests": 172,
+      "mib": 126.5
+    },
+    {
+      "disk": "ubuade-os",
+      "volume": "0",
+      "fs": "ext",
+      "encryption": "luks",
+      "open_s": 0.17,
+      "volume_s": 2.72,
+      "index_s": 138.79,
+      "total_s": 141.68,
+      "entries": 76107,
+      "requests": 308,
+      "mib": 111.8
+    }
+  ],
+  "extract": [
+    {
+      "disk": "win2019",
+      "volume": "3",
+      "files": 3,
+      "mib": 92.6,
+      "seconds": 1.61,
+      "mib_s": 57.5,
+      "requests": 171,
+      "downloaded_mib": 102.9
+    }
+  ]
+}

@@ -1,0 +1,80 @@
+# Benchmarks
+
+Measured on 2026-10-12 against real Azure managed-disk snapshots, read through read-only SAS URLs.
+Every number is a **cold cache** (a fresh, empty cache directory per measurement). Raw results:
+[`bench/results/`](../bench/results/). Script: [`bench/azvhd_bench.py`](../bench/azvhd_bench.py).
+
+## Environments
+
+| | Home | Azure |
+|---|---|---|
+| Client | MacBook, home internet (about 7 MB/s when healthy) | Standard_D4s_v4 VM (4 vCPU), Ubuntu 22.04, Python 3.12 |
+| Region | US West Coast | Central US, the same region as most of the test snapshots |
+
+## Latency (time to first byte, 4 KiB reads, median of 20)
+
+| Snapshot region | From home | From Azure (Central US) |
+|---|---|---|
+| Central US | 303 ms | **28–29 ms** |
+| North Europe | (not measured) | 410 ms |
+
+## Throughput (one snapshot, 1 GiB of written data)
+
+| Request size × parallel requests | Central US → Central US | North Europe → Central US |
+|---|---|---|
+| 1 MiB × 1 | 32.7 MiB/s | 7.5 MiB/s |
+| 4 MiB × 1 | 50.7 MiB/s | 13.0 MiB/s |
+| 4 MiB × 8 | **198.6 MiB/s** | 95.2 MiB/s |
+| 4 MiB × 16 (azvhd default) | 197.9 MiB/s | 147.4 MiB/s |
+| 4 MiB × 32 | 179.5 MiB/s | 150.6 MiB/s |
+| 16 MiB × 32 | 191.6 MiB/s | 168.6 MiB/s |
+
+A single snapshot delivered about **190–200 MiB/s**, which is well above the 60 MiB/s documented
+target for one page blob. Parallel requests matter a lot: a single stream reached only 33–51 MiB/s
+in-region and 8–13 MiB/s across the Atlantic. From home, every configuration was limited by the
+home link (about 6–7 MiB/s).
+
+## Cold index (full file index of one volume)
+
+| Disk / volume | Filesystem | Entries | Downloaded | From home | From Azure |
+|---|---|---|---|---|---|
+| Windows Server 2019 C: | NTFS | 158,074 | 129 MiB | ~20 s | **6.1 s** |
+| Windows Server 2016 C: (North Europe) | NTFS | 152,475 | 118 MiB | 58 s | **11.1 s** |
+| Ubuntu 20.04 root | ext4 | 69,221 | 64 MiB | 16–32 s | **9.3 s** |
+| RHEL 9 `/usr` (LVM) | XFS | 57,555 | 63 MiB | 17 s | **6.9 s** |
+| Windows Server 2022 C: (ADE) | BitLocker + NTFS | 147,411 | 127 MiB | 24 s | **6.8 s** (17.4 s before native XTS) |
+| Ubuntu 22.04 root (ADE) | LUKS2 + ext4 | 76,107 | 112 MiB | 94 s (before native XTS) | **18.0 s** (141.7 s before native XTS) |
+
+Home figures are from the [research log](research-log.md). Home throughput varied during the
+night, so treat those figures as approximate.
+
+## Extraction
+
+| Task | From home | From Azure |
+|---|---|---|
+| SYSTEM + SOFTWARE hives + Security.evtx (92.6 MB, fragmented) | 26.7 s | **1.6 s** (57.5 MiB/s) |
+| `azvhd collect` Windows triage, 695 files, 650 MB, cold cache, index included | 53 s (with a warm cache) | **16.4 s** total (5.4 s index + 8.1 s copy) |
+
+Peak memory for the full `collect` run was 767 MB resident.
+
+## Takeaways
+
+- **Run azvhd in the same region as the evidence** when you can. In-region latency is 10× lower
+  and throughput is about 30× higher than from a typical home or office connection. A full
+  Windows triage collection takes about 16 seconds.
+- **Parallel requests are essential.** Even in-region, a single stream reaches only a quarter of
+  the available throughput.
+- **CPU becomes the limit inside Azure.** The prefetch planners reduce the network work to 1–4
+  round trips. After that, parsing and decryption dominate, which is why the native AES-XTS fix
+  (64 s → 5.4 s locally for LUKS) mattered most in the cloud.
+
+## Reproducing
+
+```sh
+python bench/azvhd_bench.py --out results.json \
+  --latency DISK --throughput DISK \
+  --index DISK:LABEL --index DISK:lvm:VG/LV \
+  --extract "DISK:LABEL:/path/one,/path/two"
+```
+
+Save the disks with `azvhd add` (or `azvhd azure open`) and unlock encrypted volumes first.

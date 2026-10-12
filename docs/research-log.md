@@ -325,7 +325,25 @@ code, found **25 real bugs**. Among them:
 Every fix now has a regression test (`tests/test_regressions.py`). Writing precise documentation
 is one of the most effective reviews we've done.
 
-## 18. Open questions
+## 18. Inside Azure: the network stops being the problem
+
+A Standard_D4s_v4 VM in Central US ran `bench/azvhd_bench.py` against the same snapshots. Full
+tables are in [benchmarks.md](benchmarks.md).
+
+- **Latency:** 28–29 ms time to first byte in-region, against about 300 ms from home.
+- **Throughput:** about **190–200 MiB/s from one snapshot** with 8–16 parallel 4 MiB requests,
+  three times the documented 60 MiB/s target for one page blob. A single stream reached only
+  33–51 MiB/s.
+- **Cold index:** NTFS 6.1 s, ext4 9.3 s, XFS on LVM 6.9 s, cross-region NTFS 11.1 s.
+- **Full Windows triage `collect`, cold:** 16.4 s for 695 files and 650 MB.
+- **Encrypted volumes became CPU-bound.** BitLocker took 17.4 s and LUKS 141.7 s before the
+  native AES-XTS change (§15), and 6.8 s and 18.0 s after it.
+
+The quota of the Visual Studio subscription mattered for this measurement: the regional limit was
+10 vCPUs, and deallocated VMs still counted against it. The Azure CLI also hid the real error
+(`QuotaExceeded`) behind its own traceback.
+
+## 19. Open questions
 
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.

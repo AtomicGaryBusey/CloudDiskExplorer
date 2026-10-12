@@ -1,0 +1,41 @@
+{
+  "environment": {
+    "host": "azvhd-bench",
+    "platform": "Linux-6.8.0-1064-azure-x86_64-with-glibc2.35",
+    "python": "3.12.15",
+    "cpus": 4,
+    "commit": "4ab9a47",
+    "time": 1791800806.6152565
+  },
+  "latency": {},
+  "throughput": {},
+  "index": [
+    {
+      "disk": "winade",
+      "volume": "3",
+      "fs": "ntfs",
+      "encryption": "bitlocker",
+      "open_s": 0.28,
+      "volume_s": 0.79,
+      "index_s": 5.77,
+      "total_s": 6.83,
+      "entries": 147411,
+      "requests": 172,
+      "mib": 126.5
+    },
+    {
+      "disk": "ubuade-os",
+      "volume": "0",
+      "fs": "ext",
+      "encryption": "luks",
+      "open_s": 0.17,
+      "volume_s": 2.48,
+      "index_s": 15.37,
+      "total_s": 18.02,
+      "entries": 76107,
+      "requests": 308,
+      "mib": 111.8
+    }
+  ],
+  "extract": []
+}
