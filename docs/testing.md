@@ -421,3 +421,8 @@ table with `IndexError`. After the fix, 6,000 runs with two seeds produced no fa
 synthetic Storage Spaces pool, then parses, reassembles and reads the space. 150 runs: 63 clean
 `SpacesError` rejections, 87 reassembled (the damage hit fields azvhd doesn't use, or the
 interleave check still found exactly one layout), and no other exceptions, hangs or crashes.
+
+`tests/fuzz/fuzz_lvm.py` corrupts the LVM label, metadata header and text metadata of a disk image
+you provide. No LVM fixture is committed, because the test disk's metadata names a real VM. On
+the RHEL 9 test disk, 200 runs each listed all 5 logical volumes or cleanly none, with no
+exceptions, hangs or crashes.
