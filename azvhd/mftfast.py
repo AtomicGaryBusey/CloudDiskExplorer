@@ -64,6 +64,7 @@ class Record:
     si: tuple | None = None          # (btime, mtime, ctime, atime) in ns
     size: int | None = None
     names: list[FileName] = field(default_factory=list)
+    streams: dict[str, int] = field(default_factory=dict)   # named $DATA streams (ADS) -> size
 
 
 def apply_fixups(buf: bytearray, sector: int = 512) -> bool:
@@ -95,9 +96,18 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
     offset = first_attr
     limit = min(used, len(buf))
     while offset + 16 <= limit:
-        attr_type, length, non_resident, name_length, _name_offset, _flags, _id = _ATTR.unpack_from(buf, offset)
+        attr_type, length, non_resident, name_length, name_offset, _flags, _id = _ATTR.unpack_from(buf, offset)
         if attr_type == END or length < 16 or offset + length > limit:
             break
+        if attr_type == DATA and name_length:
+            start = offset + name_offset
+            stream = bytes(buf[start : start + name_length * 2]).decode("utf-16-le", "surrogatepass")
+            if not non_resident:
+                record.streams[stream] = _RESIDENT.unpack_from(buf, offset + 16)[0]
+            elif struct.unpack_from("<Q", buf, offset + 16)[0] == 0:
+                record.streams[stream] = _NONRES_SIZES.unpack_from(buf, offset + 40)[1]
+            offset += length
+            continue
         if not non_resident:
             value_length, value_offset = _RESIDENT.unpack_from(buf, offset + 16)
             value = offset + value_offset
@@ -145,6 +155,8 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20) -> dict[int, Reco
         if base is None or not ext.in_use:
             continue
         base.names.extend(ext.names)
+        for stream, size in ext.streams.items():
+            base.streams.setdefault(stream, size)
         if base.size is None and ext.size is not None:
             base.size = ext.size
     return pending

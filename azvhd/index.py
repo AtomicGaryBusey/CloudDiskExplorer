@@ -8,6 +8,7 @@ the network.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import stat
 import time
@@ -28,13 +29,15 @@ CREATE TABLE IF NOT EXISTS entries (
     deleted INTEGER NOT NULL DEFAULT 0,
     btime INTEGER, mtime INTEGER, ctime INTEGER, atime INTEGER,      -- ns since epoch
     fn_btime INTEGER, fn_mtime INTEGER,                              -- NTFS $FILE_NAME times
-    link TEXT
+    link TEXT,
+    streams TEXT                 -- JSON {name: size} of NTFS alternate data streams
 );
 CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
 """
 
 ORPHAN_DIR = "/$Orphan"
+SCHEMA_VERSION = "2"
 BATCH = 5000
 
 
@@ -62,8 +65,8 @@ class Index:
 
     @property
     def complete(self) -> bool:
-        row = self.db.execute("SELECT value FROM meta WHERE key='complete'").fetchone()
-        return bool(row and row[0] == "1")
+        meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema')"))
+        return meta.get("complete") == "1" and meta.get("schema") == SCHEMA_VERSION
 
     def meta(self) -> dict:
         return dict(self.db.execute("SELECT key, value FROM meta"))
@@ -104,18 +107,19 @@ class Index:
         return self.db.execute(query)
 
     def _reset(self):
-        self.db.execute("DELETE FROM entries")
-        self.db.execute("DELETE FROM meta")
+        self.db.executescript("DROP TABLE IF EXISTS entries; DROP TABLE IF EXISTS meta;")
+        self.db.executescript(SCHEMA)
 
     def _insert(self, rows):
         self.db.executemany(
             "INSERT INTO entries (path, parent_path, name, kind, size, ref, deleted, btime, mtime, ctime, atime,"
-            " fn_btime, fn_mtime, link) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            rows,
+            " fn_btime, fn_mtime, link, streams) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [row if len(row) == 15 else (*row, None) for row in rows],
         )
 
     def _finish(self, info: dict):
         info["complete"] = "1"
+        info["schema"] = SCHEMA_VERSION
         info["built_at"] = str(int(time.time()))
         self.db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [(k, str(v)) for k, v in info.items()])
         self.db.commit()
@@ -171,10 +175,13 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     records: dict[int, tuple[int, bool, bool]] = {}
     names = []
     info_rows = {}
+    streams: dict[int, str] = {}
     for segment, record in parse_mft(mft.open(), fs._record_size).items():
         records[segment] = (record.sequence, record.in_use, record.is_dir)
         si = record.si or (None, None, None, None)
         info_rows[segment] = (0 if record.is_dir else record.size, *si)
+        if record.streams:
+            streams[segment] = json.dumps(record.streams)
         for fn in record.names:
             if fn.namespace == FILE_NAME_DOS:
                 continue
@@ -221,7 +228,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
             parent_path = resolve(parent)
         size, btime, mtime, ctime, atime = info_rows[segment]
         rows.append((_join(parent_path, name), parent_path, name, "dir" if is_dir else "file", size, segment,
-                     0 if in_use else 1, btime, mtime, ctime, atime, fn_btime, fn_mtime, None))
+                     0 if in_use else 1, btime, mtime, ctime, atime, fn_btime, fn_mtime, None, streams.get(segment)))
         if len(rows) >= BATCH:
             index._insert(rows)
             rows.clear()

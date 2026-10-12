@@ -7,6 +7,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -108,6 +109,22 @@ class Session:
             raise SystemExit(f"not found: {path}")
         return row
 
+    def entry_and_stream(self, path: str):
+        """Resolve PATH or, on NTFS, PATH:STREAM for an alternate data stream."""
+        row = self.index.lookup(path)
+        if row is not None:
+            return row, ""
+        if self.volume.fs_type == "ntfs" and ":" in path.rsplit("/", 1)[-1]:
+            base, stream = path.rsplit(":", 1)
+            row = self.index.lookup(base)
+            if row is not None:
+                streams = json.loads(row["streams"] or "{}")
+                stream = _unescape(stream)
+                if stream in streams:
+                    return row, stream
+                raise SystemExit(f"{base} has no stream {stream!r}" + (f"; streams: {', '.join(streams)}" if streams else ""))
+        raise SystemExit(f"not found: {path}")
+
     def close(self):
         if self._index is not None:
             self._index.db.close()
@@ -133,6 +150,15 @@ def _size(n) -> str:
             return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
         n /= 1024
     return str(n)
+
+
+def _printable(name: str) -> str:
+    """Escape control characters (some NTFS stream names start with \\x05) so they can be typed back."""
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in name)
+
+
+def _unescape(name: str) -> str:
+    return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m[1], 16)), name)
 
 
 def _flag(row) -> str:
@@ -202,8 +228,10 @@ def cmd_ls(args):
     rows = session.index.children(entry["path"], include_deleted=not args.no_deleted) if entry["kind"] == "dir" else [entry]
     for row in rows:
         if args.long:
+            streams = json.loads(row["streams"] or "{}")
             print(f"{_flag(row)} {_size(row['size']):>8}  {_time(row['mtime'])}  {_time(row['btime'])}  {row['name']}"
-                  + (f" -> {row['link']}" if row["link"] else ""))
+                  + (f" -> {row['link']}" if row["link"] else "")
+                  + (f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}: {', '.join(map(_printable, streams))}]" if streams else ""))
         else:
             print(row["name"] + ("/" if row["kind"] == "dir" else ""))
     session.close()
@@ -227,6 +255,26 @@ def cmd_tree(args):
     session.close()
 
 
+def cmd_stat(args):
+    session = Session(args)
+    row = session.entry(args.path)
+    fields = [("path", row["path"]), ("kind", row["kind"]), ("size", row["size"]),
+              ("ref", row["ref"]), ("deleted", bool(row["deleted"]))]
+    if row["link"]:
+        fields.append(("link", row["link"]))
+    labels = {"btime": "created", "mtime": "modified", "ctime": "changed (metadata)", "atime": "accessed",
+              "fn_btime": "$FILE_NAME created", "fn_mtime": "$FILE_NAME modified"}
+    for key, label in labels.items():
+        if row[key] is not None:
+            fields.append((label, _time(row[key])))
+    for name, size in json.loads(row["streams"] or "{}").items():
+        fields.append((f"stream :{_printable(name)}", size))
+    width = max(len(k) for k, _ in fields)
+    for key, value in fields:
+        print(f"{key:<{width}}  {value}")
+    session.close()
+
+
 def cmd_find(args):
     session = Session(args)
     for row in session.index.find(args.pattern, include_deleted=not args.no_deleted):
@@ -236,11 +284,12 @@ def cmd_find(args):
 
 def cmd_cat(args):
     session = Session(args)
-    entry = session.entry(args.path)
-    if entry["kind"] == "dir":
+    entry, ads = session.entry_and_stream(args.path)
+    if entry["kind"] == "dir" and not ads:
         raise SystemExit(f"{args.path} is a directory")
+    size = json.loads(entry["streams"])[ads] if ads else None
     out = sys.stdout.buffer
-    for data in files.stream(session.volume, session.disk, entry):
+    for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads):
         out.write(data)
     out.flush()
     log(str(session.disk.stats))
@@ -515,7 +564,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("pattern")
     p.add_argument("--no-deleted", action="store_true")
 
-    p = disk_command("cat", cmd_cat, "write a file to stdout")
+    p = disk_command("cat", cmd_cat, "write a file (or NTFS PATH:STREAM) to stdout")
+    p.add_argument("path")
+
+    p = disk_command("stat", cmd_stat, "show all metadata for one entry")
     p.add_argument("path")
 
     p = disk_command("cp", cmd_cp, "extract files with hashes and a CSV manifest")

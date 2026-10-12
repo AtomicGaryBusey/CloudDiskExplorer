@@ -76,3 +76,22 @@ def test_extension_record_names_merge_into_base():
     parsed = mftfast.parse_mft(io.BytesIO(mft + base + ext), 1024)
     assert list(parsed) == [0, 1]
     assert [n.name for n in parsed[1].names] == ["a.txt", "hardlink.txt"] and parsed[1].size == 42
+
+
+def _named_attr(attr_type, name, value):
+    encoded = name.encode("utf-16-le")
+    header_len = 24
+    name_offset = header_len
+    value_offset = (header_len + len(encoded) + 7) & ~7
+    length = (value_offset + len(value) + 7) & ~7
+    header = struct.pack("<IIBBHHHIHBB", attr_type, length, 0, len(name), name_offset, 0, 0, len(value),
+                         value_offset, 0, 0)
+    return (header + encoded).ljust(value_offset, b"\0") + value.ljust(length - value_offset, b"\0")
+
+
+def test_alternate_data_streams():
+    record = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "invoice.pdf")), _attr(0x80, b"%PDF"),
+                                  _named_attr(0x80, "Zone.Identifier", b"[ZoneTransfer]\r\nZoneId=3\r\n")])
+    parsed = mftfast.parse_record(0, record)
+    assert parsed.size == 4
+    assert parsed.streams == {"Zone.Identifier": 26}

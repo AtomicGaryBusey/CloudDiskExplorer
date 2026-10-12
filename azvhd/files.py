@@ -11,16 +11,21 @@ WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
 
 
-def open_entry(volume: Volume, entry) -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
-    """Return (file object, extents in filesystem units, unit size) for an index entry."""
+def open_entry(volume: Volume, entry, stream: str = "") -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
+    """Return (file object, extents in filesystem units, unit size) for an index entry.
+
+    `stream` names an NTFS alternate data stream; "" is the file's main contents.
+    """
     fs = volume.fs
     if volume.fs_type == "ntfs":
         record = fs.mft.get(entry["ref"])
         try:
-            runs = record.dataruns()
+            runs = record.dataruns(stream)
         except Exception:
             runs = []  # resident or unusual data; read through the parser only
-        return record.open(), runs, fs.cluster_size
+        return record.open(stream), runs, fs.cluster_size
+    if stream:
+        raise ValueError("alternate data streams exist only on NTFS")
     if volume.fs_type in ("ext", "xfs") and entry["ref"] is not None:
         node = fs.get_inode(entry["ref"])
         try:
@@ -47,8 +52,8 @@ def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
         yield volume.offset + lcn * unit + (lo - run_start), hi - lo
 
 
-def stream(volume: Volume, disk, entry, size: int | None = None) -> Iterator[bytes]:
-    fh, runs, unit = open_entry(volume, entry)
+def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "") -> Iterator[bytes]:
+    fh, runs, unit = open_entry(volume, entry, ads)
     size = size if size is not None else (entry["size"] or 0)
     offset = 0
     prefetched_to = 0
