@@ -307,6 +307,27 @@ def encryption_of(vol: Volume, all_vols: list[Volume], saved_key: dict | None = 
     return None, {}
 
 
+def shadow_copies(fh) -> list:
+    """Volume Shadow Copies on an NTFS volume stream: [(index, creation time ns, store)], oldest first."""
+    from dissect.volume import vss
+
+    from . import vssfix
+
+    vssfix.patch()  # dissect.volume can't read a shadow copy without a previous bitmap
+    try:
+        stores = vss.VSS(fh).catalog.stores
+    except Exception:
+        return []
+    filetime_epoch = 116444736000000000
+    result = []
+    for store in stores:
+        created = getattr(store, "creation_time", None)
+        ns = (created - filetime_epoch) * 100 if isinstance(created, int) and created else None
+        result.append((ns, store))
+    result.sort(key=lambda item: item[0] or 0)
+    return [(i + 1, ns, store) for i, (ns, store) in enumerate(result)]
+
+
 def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
     """Open one volume, detecting only its filesystem. "auto" picks the largest with a filesystem.
 
@@ -314,6 +335,18 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
     remembered in the disk cache, so "auto" doesn't have to probe every partition on every command.
     """
     keys = keys or {}
+    if "@vss" in label:
+        # A Volume Shadow Copy of another volume: LABEL@vssN (N counts from the oldest copy).
+        base_label, _, number = label.partition("@vss")
+        base = get_volume(disk, base_label, keys)
+        for index, created, store in shadow_copies(base.fh):
+            if str(index) == number:
+                shadow = Volume(label, None, base.size, f"Volume Shadow Copy {index} of volume {base_label}",
+                                store.open())
+                shadow.created_ns = created
+                shadow.fs_type, shadow.fs = detect_filesystem(shadow.fh)
+                return shadow
+        raise KeyError(f"volume {base_label} has no shadow copy {number}")
     vols = volumes(disk, detect=False)
     cache = _layout_cache(disk)
     known = json.loads(cache.read_text()) if cache and cache.exists() else {}

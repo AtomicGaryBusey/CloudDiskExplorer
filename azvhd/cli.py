@@ -368,6 +368,20 @@ def cmd_info(args):
         if encryption:
             kind = f"{encryption} ({'key saved' if vol.label in keys else 'locked'})"
         print(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
+    # Volume Shadow Copies on volumes azvhd can read (encrypted ones need a saved key).
+    for vol in all_vols:
+        try:
+            if vol.label in keys or vol.fs_type == "ntfs":
+                opened = get_volume(disk, vol.label, keys=keys)
+                if opened.fs_type != "ntfs":
+                    continue
+                from .disk import shadow_copies
+
+                for index, created, _store in shadow_copies(opened.fh):
+                    print(f"  [{_printable(vol.label)}@vss{index}] Volume Shadow Copy {index} of volume "
+                          f"{_printable(vol.label)}, created {_time(created)}")
+        except (UnlockError, KeyError, SystemExit):
+            continue
     log(str(disk.stats))
     session.close()
 
