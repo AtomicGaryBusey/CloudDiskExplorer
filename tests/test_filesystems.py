@@ -1,0 +1,93 @@
+"""Index and extract from real ext4, XFS and NTFS filesystems (tests/fixtures/multi-fs.img.gz).
+
+The fixture is built by tests/fixtures/make-images.sh. Reads go through the HTTP range server, so
+the prefetch planners and the page cache run exactly as they do against Azure.
+"""
+
+import gzip
+import hashlib
+import io
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from azvhd import files, index
+from azvhd.blob import RemoteDisk
+from azvhd.disk import get_volume
+
+FIXTURES = Path(__file__).parent / "fixtures"
+MANIFEST = json.loads((FIXTURES / "manifest.json").read_text())
+VOLUMES = {"ext": "0", "xfs": "1", "ntfs": "2"}
+
+
+@pytest.fixture(scope="session")
+def multi_fs_image(tmp_path_factory):
+    path = tmp_path_factory.mktemp("multi") / "disk.img"
+    with gzip.open(FIXTURES / "multi-fs.img.gz") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return path
+
+
+def _open(range_server, image, tmp_path, label):
+    disk = RemoteDisk(range_server(image), cache_dir=tmp_path / "cache")
+    return disk, get_volume(disk, label)
+
+
+@pytest.mark.parametrize("fs_type", ["ext", "xfs", "ntfs"])
+def test_index_and_extract_every_file(fs_type, multi_fs_image, range_server, tmp_path):
+    disk, volume = _open(range_server, multi_fs_image, tmp_path, VOLUMES[fs_type])
+    assert volume.fs_type == fs_type
+    idx = index.build_index(volume, disk, tmp_path / "index.sqlite", log=lambda *_: None)
+    idx = index.open_index(tmp_path / "index.sqlite")
+
+    for path, digest in MANIFEST["files"].items():
+        entry = idx.lookup(path)
+        assert entry is not None, f"{fs_type}: {path} missing from index"
+        out = io.BytesIO()
+        result = files.extract(volume, disk, entry, out)
+        assert result["sha256"] == digest, f"{fs_type}: {path} content differs"
+    assert len(idx.children("/dir1")) >= 300  # multi-block directory
+
+
+def test_ntfs_deleted_entry_and_stream(multi_fs_image, range_server, tmp_path):
+    disk, volume = _open(range_server, multi_fs_image, tmp_path, VOLUMES["ntfs"])
+    index.build_index(volume, disk, tmp_path / "index.sqlite", log=lambda *_: None)
+    idx = index.open_index(tmp_path / "index.sqlite")
+    deleted = idx.lookup(MANIFEST["deleted"])
+    assert deleted is not None and deleted["deleted"] == 1
+    known = idx.lookup("/known.txt")
+    streams = json.loads(known["streams"])
+    assert "Zone.Identifier" in streams
+    data = b"".join(files.stream(volume, disk, known, size=streams["Zone.Identifier"], ads="Zone.Identifier"))
+    assert data.startswith(b"[ZoneTransfer]")
+
+
+@pytest.mark.parametrize("fs_type", ["ext", "xfs", "ntfs"])
+def test_planner_index_matches_plain_walk(fs_type, multi_fs_image, range_server, tmp_path):
+    """A prefetch planner may only change speed, never the result."""
+    disk, volume = _open(range_server, multi_fs_image, tmp_path, VOLUMES[fs_type])
+    index.build_index(volume, disk, tmp_path / "planned.sqlite", log=lambda *_: None)
+    planned = {(r["path"], r["kind"], r["size"]) for r in index.open_index(tmp_path / "planned.sqlite").walk("/")
+               if not r["deleted"] and not r["path"].startswith("/$")}
+
+    walked_index = index.Index(tmp_path / "walked.sqlite")
+    root = volume.fs.get("/") if fs_type != "ntfs" else None
+    if fs_type == "ntfs":
+        pytest.skip("NTFS has no directory-walk builder to compare against (the MFT is the source)")
+    index._walk(root, walked_index, lambda *_: None, kind_of=index._generic_kind if fs_type == "xfs" else index._ext_kind)
+    walked_index._finish({})
+    walked = {(r["path"], r["kind"], r["size"]) for r in index.open_index(tmp_path / "walked.sqlite").walk("/")
+              if not r["path"].startswith("/$")}
+    assert planned == walked
+
+
+def test_xfs_planner_prefetches_inode_chunks(multi_fs_image, range_server, tmp_path):
+    """After the XFS planner, the directory walk should need (almost) no further requests."""
+    disk, volume = _open(range_server, multi_fs_image, tmp_path, VOLUMES["xfs"])
+    assert volume.fs.sb.sb_agcount >= 4
+    index._xfs_prefetch(volume, disk, volume.fs, lambda *_: None)
+    before = disk.stats.requests
+    index._walk(volume.fs.root, index.Index(tmp_path / "x.sqlite"), lambda *_: None, kind_of=index._generic_kind)
+    assert disk.stats.requests - before <= 2
