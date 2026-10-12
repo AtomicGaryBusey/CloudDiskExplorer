@@ -75,7 +75,9 @@ def test_clean_volume(env, image, capsys):
     report = _report(capsys, str(image))
     assert report["findings"] == []
     assert report["coverage"] == {"mftmirr": "4 records compared", "boot": "match (the volume's last sector)",
-                                  "badclus": "0 bad cluster(s)"}
+                                  "badclus": "0 bad cluster(s)",
+                                  "reparse": "0 index entries, 0 files with reparse points",
+                                  "objid": "0 index entries, 0 files with object IDs"}
 
 
 def test_changed_boot_code_is_reported(env, image, tmp_path, capsys):
@@ -101,3 +103,70 @@ def test_bad_clusters_are_reported_and_exported(env, image, tmp_path, capsys):
     assert report["extracted"][0]["sha256"] == hashlib.sha256(HIDDEN).hexdigest()
     cli.main(["cat", str(tmp_path / "badclus.img"), "/file"])  # the volume still reads normally
     assert capsys.readouterr().out == "signed binary"
+
+
+# -- $Extend/$Reparse and $Extend/$ObjId against the files (ntfs-slack.img.gz: ntfs-3g made a junction
+#    /other/junction and gave /other/new.txt an object ID, updating both indexes as NTFS does) ---------
+
+@pytest.fixture(scope="module")
+def extend_image(tmp_path_factory):
+    path = tmp_path_factory.mktemp("extend") / "ntfs.img"
+    with gzip.open(FIX / "ntfs-slack.img.gz") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return path
+
+
+def _patch_attribute(image: Path, tmp: Path, path: str, attr_type: int, offset: int, data: bytes) -> Path:
+    """Overwrite bytes of a resident attribute's value in a copy, as a direct MFT write would (NTFS's
+    $Extend indexes are left as they were). Header flags are patched with attr_type=None."""
+    copy = tmp / f"patched-{attr_type}-{offset}.img"
+    shutil.copy(image, copy)
+    with open(copy, "r+b") as fh:
+        fs = NTFS(fh)
+        segment = fs.mft.get(path).segment
+        lcn = fs.mft.get(0).dataruns()[0][0]
+        start = lcn * fs.cluster_size + segment * fs._record_size
+        raw = bytes(fs.mft.get(segment).data)
+        if attr_type is None:
+            position = offset
+        else:
+            position = struct.unpack_from("<H", raw, 0x14)[0]
+            while struct.unpack_from("<I", raw, position)[0] != attr_type:
+                position += struct.unpack_from("<I", raw, position + 4)[0]
+            position += struct.unpack_from("<H", raw, position + 0x14)[0] + offset
+        assert all(p % 512 < 510 for p in range(position, position + len(data)))  # no fixup bytes
+        fh.seek(start + position)
+        fh.write(data)
+    return copy
+
+
+def test_extend_indexes_match_on_a_clean_volume(env, extend_image, capsys):
+    report = _report(capsys, str(extend_image))
+    assert report["findings"] == []
+    assert report["coverage"]["reparse"] == "1 index entries, 1 files with reparse points"
+    assert report["coverage"]["objid"] == "1 index entries, 1 files with object IDs"
+
+
+def test_reparse_tag_changed_outside_ntfs(env, extend_image, tmp_path, capsys):
+    changed = _patch_attribute(extend_image, tmp_path, "/other/junction", 0xC0, 0, struct.pack("<I", 0xA000000C))
+    findings = _report(capsys, str(changed))["findings"]
+    assert [(f["check"], f["path"]) for f in findings] == [("reparse", "/other/junction")] * 2
+    assert "lists reparse point 0xA0000003 (MOUNT_POINT (junction)), but the file has 0xA000000C (SYMLINK)" \
+        in findings[0]["detail"]
+    assert "which $Extend/$Reparse doesn't list" in findings[1]["detail"]
+
+
+def test_file_removed_outside_ntfs(env, extend_image, tmp_path, capsys):
+    freed = _patch_attribute(extend_image, tmp_path, "/other/junction", None, 0x16, b"\x02\x00")  # dir, not in use
+    findings = _report(capsys, str(freed))["findings"]
+    assert [f["check"] for f in findings] == ["reparse"]
+    assert "but that MFT record is free" in findings[0]["detail"]
+
+
+def test_object_id_changed_outside_ntfs(env, extend_image, tmp_path, capsys):
+    changed = _patch_attribute(extend_image, tmp_path, "/other/new.txt", 0x40, 0, b"\xde\xad\xbe\xef")
+    findings = _report(capsys, str(changed))["findings"]
+    assert [(f["check"], f["path"]) for f in findings] == [("objid", "/other/new.txt")] * 2
+    assert "lists object ID 00112233445566778899aabbccddeeff for this file, but its $OBJECT_ID is deadbeef" \
+        in findings[0]["detail"]
+    assert "which $Extend/$ObjId doesn't list for it" in findings[1]["detail"]

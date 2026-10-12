@@ -60,7 +60,7 @@ Azure CLI.
 | [`stat`](#stat) | Show all metadata for one entry | yes |
 | [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
-| [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector and `$BadClus` | yes |
+| [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files | yes |
 | [`journal`](#journal) | NTFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
 | [`index-slack`](#index-slack) | NTFS: recover deleted, renamed and moved entries from directory index (`$I30`) slack | yes |
 | [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
@@ -753,8 +753,9 @@ the command exits 1 if any failed. An unknown `-t` target stops with
 
 ### check-volume
 
-Check the NTFS structures that a tool which hides data or tampers with startup changes: the MFT mirror,
-the backup boot sector and the bad-cluster list.
+Check the NTFS structures that a tool which hides data, tampers with startup or writes the MFT directly
+changes: the MFT mirror, the backup boot sector, the bad-cluster list, and the two volume-wide indexes
+of reparse points and object IDs.
 
 ```
 cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] DISK
@@ -765,6 +766,14 @@ cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] DISK
 | `mftmirr` | The first four MFT records with `$MFTMirr` (as in `check-times`) | A record differs | 0 |
 | `boot` | The boot sector (VBR) with its backup copy | The copy differs: the finding names the regions (jump, OEM ID, BIOS parameter block, boot code, signature). A copy that can't be found is a `note` | match on all four test volumes |
 | `badclus` | The clusters `$BadClus:$Bad` allocates, which are those NTFS marks bad | Any: a virtual disk has no bad sectors, and marking healthy clusters bad hides data from the file system | 0 |
+| `reparse` | `$Extend/$Reparse:$R` (one entry per reparse point: tag and file reference) with every file's `$REPARSE_POINT` | An entry whose file record is free or holds another file, an entry whose file has another tag or none, a file whose reparse point is not listed | 0 (46-196 reparse points per volume) |
+| `objid` | `$Extend/$ObjId:$O` (one entry per object ID, with the file reference) with every file's `$OBJECT_ID` | The same three cases for object IDs | 0 |
+
+NTFS updates a file's reparse point or object ID and its index entry in one transaction, so they agree
+on a healthy volume. A tool that writes the MFT directly (to plant a junction, change where a link
+points, or remove a file without NTFS) updates one side only, and Windows tools that enumerate reparse
+points through the index then don't see the change. The `reparse` and `objid` checks parse the whole
+`$MFT` again (from the cache after indexing: about 2 s on a Windows Server system volume).
 
 The backup boot sector is not always in the same place. NTFS formats put it in the volume's last
 sector, outside the sector count the boot sector gives (Windows Server 2016). A volume extended later
@@ -781,6 +790,8 @@ $ cdexp check-volume web01
 mftmirr: 4 records compared
 boot: match (the sector after the partition)
 badclus: 0 bad cluster(s)
+reparse: 46 index entries, 46 files with reparse points
+objid: 15 index entries, 15 files with object IDs
 0 finding(s)
 ```
 

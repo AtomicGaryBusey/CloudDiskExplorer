@@ -60,6 +60,6 @@ New gaps it points to:
 |---|---|---|
 | `bitlocker.info`: the `$bitlocker$` hash of each password and recovery-password protector, for Hashcat or BitCracker | A locked volume needs a key | Print the hashes so a locked volume can be attacked offline with the owner's authorization (low priority: Azure Disk Encryption keys come from Key Vault) |
 | `efs.*`: decrypt EFS files with the user's master keys and private key (DPAPI, given the password or SID) | EFS files are detected and their ciphertext exported | EFS decryption from the volume's own key material, given the user's password (large: DPAPI master keys, CAPI/CNG private keys) |
-| `reparse`: the volume-wide `$Extend/$Reparse` index | Reparse points are read per file | Compare `$Extend/$Reparse` (and `$Extend/$ObjId`) with the files that claim them: an entry without its file, or a file missing from the index, means a direct MFT write |
+| `reparse`: the volume-wide `$Extend/$Reparse` index | Reparse points were read per file | **Built**: `check-volume` compares `$Extend/$Reparse` and `$Extend/$ObjId` with the files, both ways |
 | `logfile.dump`: every `$LogFile` record with operation names | Parsed for `check-times` only | A `logfile` listing (the lower-value item from the article review above) |
 | `vbr`: the boot code disassembled | `check-volume` names the regions that differ | Out of scope: export the boot sector (`cat '/$Boot'`) for a disassembler |

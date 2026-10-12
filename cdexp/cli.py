@@ -1278,12 +1278,14 @@ def cmd_index_slack(args):
 
 def cmd_check_volume(args):
     """Structural NTFS checks: $MFTMirr, the backup boot sector and $BadClus (see cdexp/volcheck.py)."""
-    from . import mftmirror, volcheck
+    from . import extendcheck, mftmirror, volcheck
 
     session = Session(args)
     if session.volume.fs_type != "ntfs":
         raise SystemExit("check-volume works on NTFS volumes only")
     volume = session.volume
+    paths = dict(session.index.db.execute(
+        "SELECT ref, path FROM entries WHERE deleted = 0 AND ref IS NOT NULL ORDER BY path DESC"))
     mirror = mftmirror.compare(volume.fh)
     boot = volcheck.check_boot(volume, session.disk)
     bad = volcheck.bad_clusters(volume)
@@ -1310,10 +1312,13 @@ def cmd_check_volume(args):
                                    + ", ".join(f"{lcn}+{count}" for lcn, count in bad[:10])
                                    + "). A virtual disk has no bad sectors: data may be hidden there. Export "
                                      "them with --extract-bad"})
+    extend_coverage, extend_findings = extendcheck.check(volume, paths, log)
+    findings += [{"check": f.check, "severity": "inconsistent", "path": f.path, "ref": f.ref, "detail": f.detail}
+                 for f in extend_findings]
     extracted = volcheck.extract_bad(volume, session.disk, bad, Path(args.extract_bad)) if args.extract_bad and bad else []
     coverage = {"mftmirr": f"{mirror.get('records', 0)} records compared",
                 "boot": boot["status"] + (f" ({boot['where']})" if "where" in boot else ""),
-                "badclus": f"{sum(c for _, c in bad)} bad cluster(s)"}
+                "badclus": f"{sum(c for _, c in bad)} bad cluster(s)", **extend_coverage}
     if args.json:
         print(json.dumps({"volume": volume.label, "coverage": coverage, "findings": findings,
                           "extracted": extracted}, indent=2))
@@ -1322,7 +1327,8 @@ def cmd_check_volume(args):
             print(f"{name}: {value}")
         print(f"{len(findings)} finding(s)" + (":" if findings else ""))
         for f in findings:
-            print(f"[{f['check']}] {f['severity']}: {_printable(f['detail'])}")
+            where = f"{_printable(f['path'])}  @{f['ref']}: " if "path" in f else ""
+            print(f"[{f['check']}] {f['severity']}: {where}{_printable(f['detail'])}")
         for item in extracted:
             print(f"extracted LCN {item['lcn']}+{item['clusters']} to {item['file']}  sha256={item['sha256']}")
     session.close()
@@ -1753,7 +1759,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = disk_command("check-volume", cmd_check_volume,
                      "NTFS: check the volume's structures: $MFTMirr against $MFT, the boot sector against its "
-                     "backup, and clusters $BadClus marks bad")
+                     "backup, clusters $BadClus marks bad, and $Extend/$Reparse and $ObjId against the files")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
     p.add_argument("--extract-bad", metavar="DIR", help="write the clusters marked bad to DIR, with hashes")
 

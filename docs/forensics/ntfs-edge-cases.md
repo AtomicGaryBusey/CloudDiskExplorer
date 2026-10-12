@@ -107,6 +107,7 @@ Tested in `tests/test_mftmirror.py` by damaging copies of an ntfs-3g volume.
 | Backup boot sector, volume extended after formatting | The sector count covers the whole partition; the copy is the sector **just past the partition** (Server 2019 and 2022 OS disks resized by Azure) | Found there too — **new** |
 | Backup boot sector on BitLocker | Past the partition, **encrypted with the volume** (Server 2022 data volume): it reads as random bytes from the disk and matches once decrypted | Read through the volume key — **new** |
 | Boot sector changed (bootkit, wiper) | — | The regions that differ are named (jump, OEM ID, BPB, boot code, signature) — **new** (tested by changing the boot code) |
+| `$Extend/$Reparse` or `$Extend/$ObjId` out of step with the files (direct MFT write: a planted or retargeted junction, a file removed without NTFS, a changed object ID) | Index and files agree on all four test volumes: 46, 46, 196 and 9 reparse points, 13, 15, 4 and 1 object IDs | Every disagreement reported, both ways — **new** (tested by changing a junction's tag, freeing its record, and changing an object ID on an ntfs-3g volume) |
 | Clusters marked bad in `$BadClus:$Bad` | 0 on all four test volumes (no virtual disk has real bad sectors) | Reported and exportable with hashes (`--extract-bad`) — **new** (tested by marking a cluster that holds hidden data) |
 
 ## Directory index slack and MFT record slack
