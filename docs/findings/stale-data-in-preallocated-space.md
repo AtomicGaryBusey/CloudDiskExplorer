@@ -32,6 +32,14 @@ include the registry transaction logs (`SOFTWARE.LOG1`, `SOFTWARE.LOG2`, `SYSTEM
 Internet Explorer/Edge `WebCacheV01.dat`, font caches and ESE checkpoint files.
 `FontCache-FontFace.dat` (16 MiB, VDL 2.9 MiB) had **13.7 MB of non-zero stale data** past its VDL.
 
+The default Windows triage collection (`azvhd collect`, 695 files) on the same disk contains **55
+such files**, among them the `SOFTWARE`, `SAM` and `DEFAULT` hives. In **16** of them the region past
+the VDL held non-zero stale data, **5.0 MB in total**: event logs (up to 836 KB in one `.evtx`),
+`Amcache.hve`, `SRUDB.dat` and its `.jrs` logs. Before the fix, all 16 were exported with hashes
+that Windows would never produce. In the three event logs checked, the stale bytes contained no
+EVTX chunk or record signatures, so log parsers would most likely not have misread them. The
+hashes and the contamination of the content were still wrong.
+
 ## Verification
 
 **NTFS on Windows Server 2022** (`tests/azure/seed-vdl.ps1`). The script filled free space with
