@@ -244,7 +244,20 @@ def details(fs, row) -> dict:
             result["ea_problem"] = problem
     if extra.get("txf"):
         result["txf"] = True
+    times = [row[k] if k in row.keys() else None for k in
+             ("btime", "mtime", "ctime", "atime", "fn_btime", "fn_mtime", "fn_ctime", "fn_atime")]
+    from .timestamps import pattern
+
+    shown = pattern(tuple(_int(t) for t in times[:4]), tuple(_int(t) for t in times[4:]))
+    if shown:
+        result["time_pattern"] = shown
+    if extra.get("fn_dos"):
+        result["fn_dos"] = extra["fn_dos"]  # the 8.3 name's $FILE_NAME times (B, M, C, A), when they differ
     return result
+
+
+def _int(value):
+    return None if value is None else int(value)
 
 
 def owner_of(fs, security_id: int | None) -> dict | None:

@@ -283,6 +283,24 @@ def _time(ns) -> str:
         return f"(out of range: {int(ns)} ns since 1970)"
 
 
+def _ns(value) -> int | None:
+    """An index time (int, or decimal text outside 64 bits) as int ns since 1970."""
+    return None if value is None else int(value)
+
+
+def _time_full(ns) -> str:
+    """UTC time with all seven fractional digits NTFS stores (100 ns), for `stat`."""
+    if ns is None:
+        return "-"
+    ns = int(ns)
+    seconds, rest = divmod(ns, 1_000_000_000)
+    try:
+        whole = (_EPOCH + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S")
+    except (ValueError, OverflowError):
+        return f"(out of range: {ns} ns since 1970)"
+    return f"{whole}.{rest // 100:07d}Z"
+
+
 def _size(n) -> str:
     if n is None:
         return "?"
@@ -499,10 +517,25 @@ def cmd_stat(args):
     if row["link"]:
         fields.append(("link", row["link"]))
     labels = {"btime": "created", "mtime": "modified", "ctime": "changed (metadata)", "atime": "accessed",
-              "fn_btime": "$FILE_NAME created", "fn_mtime": "$FILE_NAME modified"}
+              "fn_btime": "$FILE_NAME created", "fn_mtime": "$FILE_NAME modified",
+              "fn_ctime": "$FILE_NAME changed", "fn_atime": "$FILE_NAME accessed"}
+    from . import timestamps
+
+    keys = row.keys()
     for key, label in labels.items():
-        if row[key] is not None:
-            fields.append((label, _time(row[key])))
+        if key in keys and row[key] is not None:
+            mark = timestamps.precision(_ns(row[key]))
+            fields.append((label, _time_full(row[key]) + (f"  ({mark})" if mark else "")))
+    if session.volume.fs_type == "ntfs" and "fn_ctime" in keys:
+        si = tuple(_ns(row[k]) for k in ("btime", "mtime", "ctime", "atime"))
+        fn = tuple(_ns(row[k]) for k in ("fn_btime", "fn_mtime", "fn_ctime", "fn_atime"))
+        shown = timestamps.pattern(si, fn)
+        if shown:
+            fields.append(("time pattern", shown))
+        dos = _ntfs_extra(row).get("fn_dos")
+        if dos:
+            for name, value in zip(("created", "modified", "changed", "accessed"), dos):
+                fields.append((f"$FILE_NAME (8.3) {name}", _time_full(value)))
     if row["ref"] is not None:
         names = session.index.db.execute("SELECT COUNT(*) FROM entries WHERE ref = ? AND deleted = ?",
                                          (row["ref"], row["deleted"])).fetchone()[0]
@@ -584,7 +617,14 @@ WITH_FILTERS = {
     "object-id": lambda row: "object_id" in _ntfs_extra(row),
     "short-name": lambda row: "short" in _ntfs_extra(row),
     "odd-short-name": _odd_short_name,
+    "truncated-times": lambda row: _truncated(row),
 }
+
+
+def _truncated(row) -> bool:
+    from .timestamps import truncated_si
+
+    return truncated_si(tuple(_ns(row[k]) for k in ("btime", "mtime", "ctime", "atime")))
 
 
 def _markers(row) -> str:
@@ -1032,8 +1072,8 @@ def cmd_timeline(args):
         out.write("|".join(fields) + "\n")
         if row["fn_btime"] is not None:  # NTFS $FILE_NAME times, useful for spotting timestomping
             out.write("|".join(["0", name.replace("|", "\\|") + " ($FILE_NAME)", str(row["ref"] or 0), mode, "0", "0",
-                                str(row["size"] or 0), "0", str(seconds(row["fn_mtime"])), "0",
-                                str(seconds(row["fn_btime"]))]) + "\n")
+                                str(row["size"] or 0), str(seconds(row["fn_atime"])), str(seconds(row["fn_mtime"])),
+                                str(seconds(row["fn_ctime"])), str(seconds(row["fn_btime"]))]) + "\n")
     if args.output:
         out.close()
     session.close()
@@ -1236,8 +1276,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("pattern")
     p.add_argument("--no-deleted", action="store_true")
     p.add_argument("--with", dest="with_", action="append", choices=sorted(WITH_FILTERS),
-                   help="NTFS: only entries that have this (repeatable; all must match): extended attributes, "
-                        "a TxF marker, an object ID, an 8.3 short name, or one not derived from the long name")
+                   help="only entries that have this (repeatable; all must match). NTFS: extended attributes, "
+                        "a TxF marker, an object ID, an 8.3 short name, or one not derived from the long name; "
+                        "truncated-times: created, modified and accessed at whole seconds or milliseconds, but "
+                        "changed not (what SetFileTime-based forgery tools leave, and package extractors too)")
 
     p = disk_command("cat", cmd_cat, "write a file (or NTFS PATH:STREAM) to stdout")
     p.add_argument("path")

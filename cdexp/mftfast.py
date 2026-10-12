@@ -79,6 +79,8 @@ class FileName:
     namespace: int
     btime: int | None
     mtime: int | None
+    ctime: int | None = None  # $FILE_NAME "MFT entry changed"
+    atime: int | None = None
 
 
 @dataclass
@@ -119,6 +121,15 @@ class Record:
                 extra["ea_names"] = self.ea_names[:32]
         if self.txf:
             extra["txf"] = True
+        # The 8.3 name's $FILE_NAME copy, when its times differ from the long name's. Windows doesn't
+        # always update both (0.5-3.6% of records on clean Windows Server volumes), so this is context.
+        dos = [n for n in self.names if n.namespace == FILE_NAME_DOS]
+        long = [n for n in self.names if n.namespace != FILE_NAME_DOS]
+        if dos and long:
+            times = lambda n: [n.btime, n.mtime, n.ctime, n.atime]  # noqa: E731
+            same_parent = [n for n in long if (n.parent, n.parent_seq) == (dos[0].parent, dos[0].parent_seq)]
+            if same_parent and times(same_parent[0]) != times(dos[0]):
+                extra["fn_dos"] = times(dos[0])
         return extra
 
 
@@ -208,7 +219,7 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
                 name = bytes(buf[value + 66 : value + 66 + nlen * 2]).decode("utf-16-le", "surrogatepass")
                 parent_seg, parent_seq = split_ref(parent)
                 record.names.append(FileName(parent_seg, parent_seq, name, namespace,
-                                             filetime_ns(fn_b), filetime_ns(fn_m)))
+                                             filetime_ns(fn_b), filetime_ns(fn_m), filetime_ns(_c), filetime_ns(_a)))
             elif attr_type == DATA and name_length == 0:
                 record.size = value_length
                 head = bytes(buf[value : value + value_length])

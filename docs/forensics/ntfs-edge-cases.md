@@ -80,6 +80,18 @@ that does not start with `$KERNEL.` (and kernel-mode code can write any name). T
 its marker only; the transaction log in `$Extend/$RmMetadata` is exported, not interpreted. The
 short-name check is a heuristic.
 
+## Timestamps
+
+| Case | Cloud Disk Explorer |
+|---|---|
+| All eight MACB times (`$SI` and `$FN`) | Shown to 100 ns in `stat` and the GUI, with whole-second and whole-millisecond marks and the time pattern of Galhuber and Luh (ARES 2021) — **new** (`$FN` changed and accessed were not indexed, and `stat` showed whole seconds only) |
+| `SetFileTime`-style timestomping (`/stomped.txt` in `make-ntfs-meta.sh`) | Pattern `... $SI.M < $FN.C = $SI.C`, whole-second marks, `find --with truncated-times` |
+| 8.3 name's `$FILE_NAME` times differing from the long name's | Shown separately; this is normal on 0.5-3.6% of records of clean volumes, so it is not flagged |
+| Years 1601 and 9999 | Stored and shown exactly (see File types and attributes) |
+
+Baselines from clean Windows Server volumes, and what the paper's rules mean in practice:
+[findings/ntfs-timestamps-on-real-systems.md](../findings/ntfs-timestamps-on-real-systems.md).
+
 ## SEC Consult NTFS tricks
 
 The tricks in SEC Consult's collection change how Windows *names and shows* entries; on disk they

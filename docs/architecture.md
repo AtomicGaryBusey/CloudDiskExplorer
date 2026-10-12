@@ -246,7 +246,7 @@ Timestamps: `btime` is the inode's `crtime` (ext, XFS) with no fallback, or the 
 the inode change time, and is not set on FAT.
 
 Rows are inserted in batches of 5000. When the builder finishes, `Index._finish` writes metadata
-including `complete = 1` and `schema = 5`. `Index.complete` requires both, so an interrupted build or
+including `complete = 1` and `schema = 6`. `Index.complete` requires both, so an interrupted build or
 an older schema is rebuilt.
 
 Queries (`Index`): `lookup` (by exact path; the live entry first), `lookup_all` (all entries at a
@@ -452,7 +452,8 @@ CREATE TABLE entries (
     streams TEXT,                -- JSON {name: size} of NTFS alternate data streams
     attributes INTEGER,          -- NTFS $STANDARD_INFORMATION file attributes
     reparse_tag INTEGER,         -- NTFS reparse tag (0 for an Interix symlink)
-    ntfs TEXT                    -- JSON: 8.3 short name, security ID, object ID, EA size and names, TxF
+    ntfs TEXT,                   -- JSON: 8.3 short name, security ID, object ID, EA size and names, TxF
+    fn_ctime INTEGER, fn_atime INTEGER                               -- NTFS $FILE_NAME times
 );
 CREATE INDEX entries_parent ON entries(parent_path);
 CREATE INDEX entries_path ON entries(path);
@@ -467,7 +468,8 @@ directory row (with `ref` NULL) is added when there are any.
 
 The `ntfs` column records which native-API metadata an entry has, so it can be listed and searched
 (`find --with`): `{"short": "PROGRA~1", "sec": 256, "object_id": "<hex>", "ea": 200, "ea_names":
-["$CI.CATALOGHINT"], "txf": true}`, each key only when present. The values themselves (EA contents,
+["$CI.CATALOGHINT"], "txf": true, "fn_dos": [B, M, C, A]}`, each key only when present (`fn_dos`:
+the 8.3 name's `$FILE_NAME` times, when they differ from the long name's). The values themselves (EA contents,
 birth IDs, the owner SID) are read on demand by `ntfsmeta.details`. EA names in a non-resident
 `$EA` are read during the build, after one batched prefetch of their clusters.
 
@@ -476,7 +478,7 @@ birth IDs, the owner SID) are read on demand by `ntfsmeta.details`. EA names in 
 | Key | Set by | Meaning |
 |---|---|---|
 | `complete` | all | `1` when the build finished |
-| `schema` | all | `5` (`SCHEMA_VERSION`) |
+| `schema` | all | `6` (`SCHEMA_VERSION`) |
 | `built_at` | all | Unix time |
 | `fs_type`, `volume`, `seconds` | all | Filesystem, volume label, build duration |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | Counts from the MFT parse |

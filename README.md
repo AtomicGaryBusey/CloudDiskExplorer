@@ -143,6 +143,8 @@ the volume (see `cdexp/fvefix.py`).
 - **NTFS stream syntax:** `file::$DATA`, `file:stream:$DATA`, and raw attributes such as
   `dir:$I30:$INDEX_ALLOCATION`.
 - **Volume Shadow Copies** appear as volumes `1@vss1`, ... with previous versions and deleted files.
+- **Timestamps:** all eight NTFS times to 100 ns, marked when whole seconds or milliseconds, with
+  their pattern; `find --with truncated-times` for `SetFileTime`-style timestomping.
 - **Metadata Explorer never shows:** extended attributes (decoded, searchable with
   `find --with unusual-ea`, exported as `NAME[$EA]`), object and birth IDs, owners, hand-set 8.3
   names, TxF markers, and file slack (`cat --slack`).
@@ -228,6 +230,10 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - **[paulmey/inspect-azure-vhd](https://github.com/paulmey/inspect-azure-vhd)** (ext only) and
   **[libguestfs](https://libguestfs.org)** with **[nbdkit](https://gitlab.com/nbdkit/nbdkit)** are the
   prior art we found ([research log §1](docs/research-log.md#1-the-premise)).
+- **Michael Galhuber and Robert Luh**, [Time for Truth: Forensic Analysis of NTFS Timestamps](https://doi.org/10.1145/3465481.3470016)
+  (ARES 2021) and its supplements: the eight-timestamp pattern notation and the rules of normal
+  operations and forgery tools that `stat` and [findings/ntfs-timestamps-on-real-systems.md](docs/findings/ntfs-timestamps-on-real-systems.md)
+  build on.
 - **SEC Consult**, [Pentester's Windows NTFS tricks collection](https://sec-consult.com/blog/detail/pentesters-windows-ntfs-tricks-collection/):
   the NTFS tricks tested in `tests/test_ntfs_tricks.py`.
 - **[Undocumented Functions of NTDLL](http://undocumented.ntinternals.net)**

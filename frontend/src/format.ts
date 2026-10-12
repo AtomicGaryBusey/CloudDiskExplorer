@@ -26,7 +26,10 @@ export function formatTime(iso: string | null): string {
 /** Full precision for the Properties pane. */
 export function formatTimeFull(iso: string | null): string {
   if (!iso) return "—";
-  return iso.replace("T", " ").replace("Z", " UTC");
+  // The server trims trailing zeros; show at least NTFS's seven digits (100 ns) so precision is visible.
+  const [, whole, digits = ""] = iso.match(/^([^.Z]+)(?:\.(\d+))?Z?$/) ?? [];
+  if (!whole) return iso.replace("T", " ").replace("Z", " UTC");
+  return `${whole.replace("T", " ")}.${digits.padEnd(7, "0")} UTC`;
 }
 
 export function kindLabel(entry: Entry): string {

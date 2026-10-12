@@ -42,7 +42,7 @@ from .. import __version__, cli, files
 from ..index import build_index
 from .export import collect_targets, export
 from .jobs import JobManager
-from .state import MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, entry_json, resolve_entry, scrub
+from .state import MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, entry_json, iso_time, resolve_entry, scrub
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
@@ -352,7 +352,10 @@ class App:
                     # Owner, 8.3 name, object and birth IDs, extended attributes, TxF (cdexp stat shows the same).
                     from .. import ntfsmeta
 
-                    result["ntfs"] = ntfsmeta.details(volume.fs, row)
+                    details = ntfsmeta.details(volume.fs, row)
+                    if "fn_dos" in details:  # ns integers exceed JavaScript's exact range: send text
+                        details["fn_dos"] = [iso_time(t) for t in details["fn_dos"]]
+                    result["ntfs"] = details
         except Exception:
             pass
         return result

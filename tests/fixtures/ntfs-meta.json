@@ -32,5 +32,10 @@
   "/slack.bin": {
    "size": 5000
   }
+ },
+ "stomped": {
+  "/stomped.txt": {
+   "si_unix": 1262347200
+  }
  }
 }

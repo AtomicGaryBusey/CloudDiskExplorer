@@ -494,6 +494,7 @@ Use the pattern `'*'` to search the whole volume.
 | `object-id` | An object ID | 6 to 17 |
 | `short-name` | An 8.3 short name | Most entries with long names |
 | `odd-short-name` | A short name not derived from the long name | 0 to 3 (Edge installer renames) |
+| `truncated-times` | `$SI` created, modified and accessed at whole seconds or milliseconds while changed is not: what `SetFileTime`-based timestomping tools leave | 134 to 216, nearly all under `/WindowsAzure` (the guest agent's extracted packages) |
 
 ```sh
 cdexp find web01 '*.evtx'
@@ -510,8 +511,17 @@ cdexp stat [-v LABEL] DISK PATH
 
 Output is one `key  value` pair per line: `path`, `kind`, `size`, `ref`, `deleted`, `link` (symbolic
 links only), then whichever timestamps are present (`created`, `modified`, `changed (metadata)`,
-`accessed`, `$FILE_NAME created`, `$FILE_NAME modified`), then one `stream :NAME  SIZE` line per
-NTFS alternate data stream. `ref` is the MFT segment or inode number (`None` on FAT and exFAT).
+`accessed`, and on NTFS `$FILE_NAME created`, `modified`, `changed` and `accessed`), then one
+`stream :NAME  SIZE` line per NTFS alternate data stream.
+
+Times are shown to 100 ns, the precision NTFS stores, and marked `(whole second)` or `(whole
+millisecond)` when the digits below are zero. On NTFS, `time pattern` sorts the eight times into the
+notation of Galhuber and Luh (ARES 2021), for example
+`$FN.A = $FN.B = $FN.C = $FN.M = $SI.B < $SI.M = $SI.C < $SI.A`, with `≅` for times less than 2 ms
+apart; compare it with the paper's table of patterns that normal operations leave. When the 8.3
+name's `$FILE_NAME` copy holds other times than the long name's, they are shown as
+`$FILE_NAME (8.3) ...`. See [findings/ntfs-timestamps-on-real-systems.md](../findings/ntfs-timestamps-on-real-systems.md)
+for how often each of these occurs on clean Windows volumes. `ref` is the MFT segment or inode number (`None` on FAT and exFAT).
 
 On NTFS, `stat` also shows metadata that the native NT API sets and Explorer never shows, when
 present:
@@ -530,12 +540,15 @@ kind                file
 size                2201034
 ref                 115912
 deleted             False
-created             2024-03-04T17:44:08Z
-modified            2024-03-04T17:44:09Z
-changed (metadata)  2024-03-04T17:44:09Z
-accessed            2024-03-04T17:44:09Z
-$FILE_NAME created  2024-03-04T17:44:08Z
-$FILE_NAME modified 2024-03-04T17:44:08Z
+created              2024-03-04T17:44:08.1416823Z
+modified             2024-03-04T17:44:09.0221940Z
+changed (metadata)   2024-03-04T17:44:09.0221940Z
+accessed             2024-03-04T17:44:09.0221940Z
+$FILE_NAME created   2024-03-04T17:44:08.1416823Z
+$FILE_NAME modified  2024-03-04T17:44:08.1416823Z
+$FILE_NAME changed   2024-03-04T17:44:08.1416823Z
+$FILE_NAME accessed  2024-03-04T17:44:08.1416823Z
+time pattern         $FN.A = $FN.B = $FN.C = $FN.M = $SI.B < $SI.A = $SI.C = $SI.M
 stream :Zone.Identifier  26
 ```
 
@@ -747,7 +760,8 @@ Each line is `MD5|NAME|INODE|MODE|UID|GID|SIZE|ATIME|MTIME|CTIME|CRTIME`:
 | `ATIME`, `MTIME`, `CTIME`, `CRTIME` | Unix seconds, `0` if absent |
 
 For NTFS entries that have `$FILE_NAME` times, a second line follows with ` ($FILE_NAME)` added to
-the name, `MTIME` and `CRTIME` from `$FILE_NAME`, and `ATIME` and `CTIME` set to `0`.
+the name and all four times from `$FILE_NAME`. Indexes built before schema 6 lack `$FILE_NAME`
+accessed and changed; there they are `0`.
 
 ```sh
 cdexp timeline web01 -o web01.body

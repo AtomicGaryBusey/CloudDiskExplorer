@@ -18,6 +18,9 @@ export interface Entry {
   atime: string | null;
   fn_btime: string | null;
   fn_mtime: string | null;
+  /** NTFS $FILE_NAME "MFT entry changed" and accessed times (null on indexes from before schema 6). */
+  fn_ctime?: string | null;
+  fn_atime?: string | null;
   link: string | null;
   streams: Record<string, number>;
   /** Windows file attributes (NTFS, FAT, exFAT); null where the filesystem has none. */
@@ -50,6 +53,10 @@ export interface NtfsDetails {
   ea_size?: number;
   ea_problem?: string;
   txf?: boolean;
+  /** The eight MACB times as a pattern, in the notation of Galhuber and Luh (ARES 2021). */
+  time_pattern?: string;
+  /** The 8.3 name's $FILE_NAME times (B, M, C, A) when they differ from the long name's. */
+  fn_dos?: (string | null)[];
 }
 
 /** Several entries can share a path (deleted + live), so entries are addressed by path and ref. */

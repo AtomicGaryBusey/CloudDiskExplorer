@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS entries (
     streams TEXT,                -- JSON {name: size} of NTFS alternate data streams
     attributes INTEGER,          -- NTFS $STANDARD_INFORMATION file attributes
     reparse_tag INTEGER,         -- NTFS reparse tag (0 for an Interix symlink)
-    ntfs TEXT                    -- JSON: 8.3 short name, security ID, object ID, EA size, TxF (NTFS only)
+    ntfs TEXT,                   -- JSON: 8.3 short name, security ID, object ID, EA size, TxF (NTFS only)
+    fn_ctime INTEGER, fn_atime INTEGER                               -- NTFS $FILE_NAME times
 );
 CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
@@ -44,7 +45,7 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 BATCH = 5000
 
 
@@ -154,12 +155,12 @@ class Index:
         # Times are ns since 1970 in SQLite's signed 64-bit INTEGER, which covers 1678-2262 only.
         # NTFS can hold 1601 to ~30828 (anti-forensic tools set such dates), so out-of-range values
         # are stored exactly as decimal TEXT; readers accept both.
-        rows = [tuple(_fit_int64(v) if 7 <= i <= 12 else v for i, v in enumerate(row)) for row in rows]
+        rows = [tuple(_fit_int64(v) if 7 <= i <= 12 or i >= 18 else v for i, v in enumerate(row)) for row in rows]
         self.db.executemany(
             "INSERT INTO entries (path, parent_path, name, kind, size, ref, deleted, btime, mtime, ctime, atime,"
-            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag, ntfs)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            [(*row, *([None] * (18 - len(row)))) for row in rows],
+            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag, ntfs, fn_ctime, fn_atime)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(*row, *([None] * (20 - len(row)))) for row in rows],
         )
 
     def _finish(self, info: dict):
@@ -269,7 +270,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         for fn in record.names:
             if fn.namespace == FILE_NAME_DOS:
                 continue
-            names.append((segment, fn.parent, fn.parent_seq, fn.name, fn.btime, fn.mtime))
+            names.append((segment, fn.parent, fn.parent_seq, fn.name, fn.btime, fn.mtime, fn.ctime, fn.atime))
 
     # Resolve each segment's primary path through its first (non-DOS) name.
     primary = {}
@@ -300,7 +301,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
 
     rows = []
     orphans = 0
-    for segment, parent, parent_seq, name, fn_btime, fn_mtime in names:
+    for segment, parent, parent_seq, name, fn_btime, fn_mtime, fn_ctime, fn_atime in names:
         if segment == 5:
             continue
         sequence, in_use, is_dir = records[segment]
@@ -319,7 +320,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
             kind = "junction"         # never followed: the tree comes from the MFT, so loops can't occur
         rows.append((_join(parent_path, name), parent_path, name, kind, size, segment,
                      0 if in_use else 1, btime, mtime, ctime, atime, fn_btime, fn_mtime, link, streams.get(segment),
-                     attributes, reparse_tag, ntfs_extra.get(segment)))
+                     attributes, reparse_tag, ntfs_extra.get(segment), fn_ctime, fn_atime))
         if len(rows) >= BATCH:
             index._insert(rows)
             rows.clear()

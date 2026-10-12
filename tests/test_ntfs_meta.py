@@ -11,6 +11,7 @@ import csv
 import gzip
 import json
 import random
+import re
 import shutil
 import struct
 import threading
@@ -40,8 +41,9 @@ def env(tmp_path, monkeypatch):
 
 
 def stat(capsys, image, path) -> str:
+    """`stat` output with the key column's padding collapsed to two spaces."""
     cli.main(["stat", str(image), path])
-    return capsys.readouterr().out
+    return "\n".join(re.sub(r"^(\S.*?)  +", r"\1  ", line) for line in capsys.readouterr().out.splitlines())
 
 
 def test_extended_attributes_are_listed(env, image, capsys):
@@ -71,22 +73,22 @@ def test_extended_attributes_are_exported(env, image):
 def test_object_and_birth_ids(env, image, capsys):
     out = stat(capsys, image, "/objid.txt")
     want = TRUTH["object_id"]["/objid.txt"]
-    assert f"object id            {want['object_id']}" in out
-    assert f"birth volume id      {want['birth_volume_id']}" in out
+    assert f"object id  {want['object_id']}" in out
+    assert f"birth volume id  {want['birth_volume_id']}" in out
     assert f"on node {want['node']}" in out and "made 2024-06-15" in out
 
 
 def test_short_names(env, image, capsys):
     for path, (short, generated) in TRUTH["short"].items():
         out = stat(capsys, image, path)
-        assert f"8.3 short name       {short}" in out
+        assert f"8.3 short name  {short}" in out
         assert ("not derived from the long name" in out) == (not generated)
 
 
 def test_owner(env, image, capsys):
     out = stat(capsys, image, "/owned.txt")
-    assert f"owner                {TRUTH['owner']['/owned.txt']}" in out
-    assert "group                S-1-5-32-545 (BUILTIN\\Users)" in out
+    assert f"owner  {TRUTH['owner']['/owned.txt']}" in out
+    assert "group  S-1-5-32-545 (BUILTIN\\Users)" in out
 
 
 def test_listing_markers_and_find_filters(env, image, capsys):
@@ -94,7 +96,7 @@ def test_listing_markers_and_find_filters(env, image, capsys):
     out = capsys.readouterr().out
     assert "ea.txt  [EA PAYLOAD.BIN]" in out and "eadir  [EA CONFIG]" in out and "invoice.pdf  [8.3 EVIL~1.EXE?]" in out
     expected = {"ea": {"/ea.txt", "/eadir"}, "unusual-ea": {"/ea.txt", "/eadir"}, "object-id": {"/objid.txt"},
-                "odd-short-name": {"/invoice.pdf"},
+                "odd-short-name": {"/invoice.pdf"}, "truncated-times": {"/stomped.txt"},
                 "short-name": {"/invoice.pdf", "/Long File Name.txt"}, "txf": set()}
     for name, paths in expected.items():
         cli.main(["find", str(image), "*", "--with", name])
@@ -194,3 +196,50 @@ def test_gui_properties_show_ntfs_metadata(env, image):
         httpd.shutdown()
         httpd.server_close()
         app.library.close()
+
+
+def test_timestamps_full_precision_and_pattern(env, image, capsys):
+    out = stat(capsys, image, "/stomped.txt")
+    assert "created  2010-01-01T12:00:00.0000000Z  (whole second)" in out
+    assert "$FILE_NAME accessed" in out and "$FILE_NAME changed" in out
+    # SetFileTime-style forgery: B, M and A in the past; C ("changed") is set by the system to now.
+    assert "time pattern  $FN.A = $FN.B = $FN.M = $SI.A = $SI.B = $SI.M < $FN.C = $SI.C" in out
+    ordinary = stat(capsys, image, "/owned.txt")
+    assert "(whole second)" not in ordinary and "time pattern" in ordinary
+
+
+def test_timeline_has_all_file_name_times(env, image, tmp_path):
+    body = tmp_path / "body.txt"
+    cli.main(["timeline", str(image), "-o", str(body)])
+    line = next(l for l in body.read_text().splitlines() if "/stomped.txt ($FILE_NAME)" in l)
+    fields = line.split("|")  # MD5|name|inode|mode|UID|GID|size|atime|mtime|ctime|crtime
+    assert fields[7] == fields[8] == fields[10] == "1262347200" and int(fields[9]) > 1262347200
+
+
+def test_pattern_notation():
+    from cdexp.timestamps import pattern, precision, truncated_si
+
+    t = 1_600_000_000_000_000_000
+    assert pattern((t,) * 4, (t,) * 4) == "$FN.A = $FN.B = $FN.C = $FN.M = $SI.A = $SI.B = $SI.C = $SI.M"
+    # A copy (the paper's 4.2.5): $FN and $SI.B at the copy time, $SI.M and $SI.C inherited, $SI.A last.
+    copy = pattern((t + 10**10, t, t, t + 10**10 + 5_000_000), (t + 10**10,) * 4)
+    assert copy == "$SI.C = $SI.M < $FN.A = $FN.B = $FN.C = $FN.M = $SI.B < $SI.A"
+    assert pattern((t, t + 1_000_000, None, None), (None,) * 4) == "$SI.B ≅ $SI.M"
+    assert precision(t) == "whole second" and precision(t + 5_000_000) == "whole millisecond"
+    assert precision(t + 1234500) is None and precision(None) is None
+    assert truncated_si((t, t, t + 1234500, t)) and not truncated_si((t, t, t, t))
+    assert not truncated_si((t + 100, t, t + 1234500, t))
+
+
+def test_differing_8_3_file_name_times_are_kept():
+    def file_name(parent, name, namespace, when):
+        raw = name.encode("utf-16-le")
+        return struct.pack("<QQQQQQQIIBB", parent | (1 << 48), when, when, when, when, 0, 0, 0x20, 0,
+                           len(name), namespace) + raw
+    si = struct.pack("<QQQQIIIIII", 0, 0, 0, 0, 0x20, 0, 0, 0, 0, 0) + b"\0" * 16
+    long_t, short_t = 132_000_000_000_000_000, 131_000_000_000_000_000
+    raw = _record(_resident(0x10, si), _resident(0x30, file_name(5, "Long Name.txt", 1, long_t)),
+                  _resident(0x30, file_name(5, "LONGNA~1.TXT", 2, short_t)))
+    record = mftfast.parse_record(41, raw)
+    dos = record.ntfs_extra()["fn_dos"]
+    assert dos == [mftfast.filetime_ns(short_t)] * 4

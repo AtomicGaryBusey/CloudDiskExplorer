@@ -41,6 +41,7 @@ overview, then use the pages below.
 | [findings/wof-compression.md](findings/wof-compression.md) | Finding: WOF-compressed files read as zeros; XPRESS and LZX decoding; dissect.util's XPRESS Huffman decoder drops trailing data (reported upstream) |
 | [findings/efs-ciphertext-length.md](findings/efs-ciphertext-length.md) | Finding: extracting an EFS file at its logical size loses ciphertext; verified against Windows' raw EFS export |
 | [findings/stale-data-in-preallocated-space.md](findings/stale-data-in-preallocated-space.md) | Finding: preallocated space (NTFS valid data length, XFS unwritten extents) was read as file contents; 123 such files on a clean Windows Server (reported upstream) |
+| [findings/ntfs-timestamps-on-real-systems.md](findings/ntfs-timestamps-on-real-systems.md) | Finding: how often timestamp forgery signals (whole seconds, $SI before $FN, cloned times, differing $FN copies) occur on clean Windows Server volumes, measured against Galhuber and Luh (ARES 2021) |
 | [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple spaces), reverse-engineered |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
 | [research-log.md](research-log.md) | What was tried, measured and learned while building Cloud Disk Explorer, including all performance figures |

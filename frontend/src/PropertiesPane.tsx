@@ -91,7 +91,20 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
     si && fn && Date.parse(si) < Date.parse(fn) && (secondsApart(si, fn) ?? 0) > 1 && wholeSecond(si)
       ? "Whole-second time earlier than the $FILE_NAME time: check for timestomping"
       : undefined;
-  const time = (iso: string | null) => <span className="mono">{formatTimeFull(iso)}</span>;
+  // Whole seconds or milliseconds are worth noting (forgery tools often write them, and so do
+  // package extractors: see docs/findings/ntfs-timestamps-on-real-systems.md).
+  const precisionNote = (iso: string | null | undefined) => {
+    const digits = iso?.match(/\.(\d+)/)?.[1] ?? (iso ? "" : null);
+    if (digits === null) return "";
+    const padded = digits.padEnd(7, "0");
+    return /^0+$/.test(padded) ? "  (whole second)" : /^\d{3}0{4}$/.test(padded) ? "  (whole millisecond)" : "";
+  };
+  const time = (iso: string | null | undefined) => (
+    <span className="mono">
+      {formatTimeFull(iso ?? null)}
+      {ntfs && precisionNote(iso) && <span className="time-note">{precisionNote(iso)}</span>}
+    </span>
+  );
   return (
     <>
       <div className="prop-section">General</div>
@@ -132,7 +145,9 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
       <Prop name="Disk" value={disk} />
       <Prop name="Volume" value={volumeInfo ? `${volume} (${fsLabel(volumeInfo.fs_type)})` : volume} />
 
-      {entry.ntfs && Object.keys(entry.ntfs).length > 0 && <NtfsSection info={entry.ntfs} />}
+      {entry.ntfs && Object.keys(entry.ntfs).some((k) => k !== "time_pattern" && k !== "fn_dos") && (
+        <NtfsSection info={entry.ntfs} />
+      )}
 
       <div className="prop-section">{ntfs ? "Timestamps ($STANDARD_INFORMATION, UTC)" : "Timestamps (UTC)"}</div>
       <Prop name="Created" value={time(entry.btime)} warn={ntfs ? stomp(entry.btime, entry.fn_btime) : undefined} />
@@ -145,6 +160,20 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           <div className="prop-section">$FILE_NAME timestamps (UTC)</div>
           <Prop name="$FILE_NAME created" value={time(entry.fn_btime)} />
           <Prop name="$FILE_NAME modified" value={time(entry.fn_mtime)} />
+          {entry.fn_ctime !== undefined && <Prop name="$FILE_NAME changed" value={time(entry.fn_ctime)} />}
+          {entry.fn_atime !== undefined && <Prop name="$FILE_NAME accessed" value={time(entry.fn_atime)} />}
+          {entry.ntfs?.fn_dos?.map((value, i) => (
+            <Prop key={i} name={`$FILE_NAME (8.3 name) ${["created", "modified", "changed", "accessed"][i]}`} value={time(value)} />
+          ))}
+          {entry.ntfs?.time_pattern && (
+            <Prop
+              name="Time pattern"
+              value={entry.ntfs.time_pattern}
+              mono
+              copy={entry.ntfs.time_pattern}
+              warn={undefined}
+            />
+          )}
         </>
       )}
 

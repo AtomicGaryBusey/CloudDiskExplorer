@@ -12,7 +12,7 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `06-rhel-lvm-xfs-layout.png` | RHEL 9: GPT partitions and five LVM logical volumes with XFS |
 | `06b-rhel-xfs-on-lvm-browsing.png` | Browsing XFS on an LVM logical volume |
 | `07-deleted-and-orphaned-files.png` | NTFS `$Orphan`: deleted entries recovered from MFT records, shown struck through |
-| `08-light-registry-hives.png`, `08-dark-registry-hives.png` | `Windows/System32/config` with the SYSTEM hive selected: nanosecond `$STANDARD_INFORMATION` times, MFT record |
+| `08-light-registry-hives.png`, `08-dark-registry-hives.png` | `Windows/System32/config` with the SYSTEM hive selected: owner, all eight `$STANDARD_INFORMATION` and `$FILE_NAME` times to 100 ns, and their time pattern |
 | `09-dark-volume-search.png` | Dark theme; volume-wide search for `*.evtx` |
 | `10-shadow-copy-listed.png` | Disk overview: a BitLocker volume and its Volume Shadow Copy `1@vss1` |
 | `11-shadow-copy-browsing.png` | Inside the shadow copy: `vss-deleted.txt`, deleted from the live volume after the shadow was taken |
@@ -24,3 +24,4 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `17-ntfs-tricks-stream-search.png` | Searching `*.dll` finds a DLL hidden in a directory stream (`/Windows/Tracing:test.dll`) |
 | `18-extended-attributes-properties.png` | Properties of a file with extended attributes: a hidden `PAYLOAD.BIN` EA flagged as not one of Windows' own, and a WSL `$LXUID` EA |
 | `19-object-id-properties.png` | Properties of a file with an object ID: birth volume and object IDs, with the time and MAC address encoded in them |
+| `20-timestomped-file-pattern.png` | A file timestomped the way `SetFileTime` tools leave it: whole-second created, modified and accessed times in 2010, a current "changed" time, and the pattern that shows it |

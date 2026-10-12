@@ -83,6 +83,8 @@ def entry_json(row) -> dict:
         "atime": iso_time(row["atime"]),
         "fn_btime": iso_time(row["fn_btime"]),
         "fn_mtime": iso_time(row["fn_mtime"]),
+        "fn_ctime": iso_time(_column(row, "fn_ctime")),
+        "fn_atime": iso_time(_column(row, "fn_atime")),
         "link": row["link"],
         "streams": _streams(row),  # NTFS alternate data streams: {name: size}
         "attributes": _attributes(row),

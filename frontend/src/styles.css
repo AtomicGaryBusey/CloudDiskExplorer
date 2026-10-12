@@ -576,3 +576,9 @@ body {
   color: var(--colorPaletteMarigoldForeground2);
   font-family: var(--fontFamilyMonospace);
 }
+
+.time-note {
+  display: inline-block;
+  white-space: pre;
+  color: var(--colorNeutralForeground3);
+}

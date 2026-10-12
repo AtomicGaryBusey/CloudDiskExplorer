@@ -4,7 +4,8 @@
 # extended attributes (NtSetEaFile / NtCreateFile EaBuffer) on a file and a directory, an object ID
 # with birth IDs (FSCTL_SET_OBJECT_ID), 8.3 short names set by hand (FileShortNameInformation /
 # SetFileShortName), a security descriptor with a domain user as owner (NtSetSecurityObject), and
-# file slack left by shrinking a file (FileEndOfFileInformation). ntfs-meta.json is the ground truth.
+# file slack left by shrinking a file (FileEndOfFileInformation), and a timestomped file
+# (SetFileTime-style whole seconds). ntfs-meta.json is the ground truth.
 # Needs Docker with FUSE; run from the repo root:
 #   docker run --rm --privileged -v "$PWD/tests/fixtures:/out" debian:bookworm bash /out/make-ntfs-meta.sh
 set -euo pipefail
@@ -63,6 +64,13 @@ with open(f"{m}/slack.bin", "wb") as f:
     f.write(b"S" * 8192)
 os.truncate(f"{m}/slack.bin", 5000)
 truth["slack"] = {"/slack.bin": {"size": 5000}}
+# Timestamp forgery as SetFileTime-based tools leave it (Galhuber and Luh, ARES 2021): created,
+# modified and accessed set to whole seconds in the past; ntfs-3g, like Windows, sets "changed" to now.
+open(f"{m}/stomped.txt", "w").write("timestomped")
+E = 116444736000000000
+ft = lambda unix: unix * 10_000_000 + E
+setx(f"{m}/stomped.txt", "system.ntfs_times", struct.pack("<4Q", ft(1262347200), ft(1262347200), ft(1262347200), 0))
+truth["stomped"] = {"/stomped.txt": {"si_unix": 1262347200}}
 json.dump(truth, open("/tmp/meta.json", "w"), indent=1)
 PY
 getfattr -n system.ntfs_dos_name m/invoice.pdf 2>/dev/null | tail -2 || true
