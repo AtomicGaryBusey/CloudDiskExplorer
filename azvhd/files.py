@@ -104,11 +104,11 @@ def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, prog
         progress(len(entries), len(entries))
 
 
-def extract(volume: Volume, disk, entry, out: BinaryIO) -> dict:
-    """Copy one file to `out`, returning its size and hashes."""
+def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None, ads: str = "") -> dict:
+    """Copy one file (or NTFS alternate data stream) to `out`, returning its size and hashes."""
     md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
     total = 0
-    for data in stream(volume, disk, entry):
+    for data in stream(volume, disk, entry, size=size, ads=ads):
         out.write(data)
         md5.update(data)
         sha1.update(data)

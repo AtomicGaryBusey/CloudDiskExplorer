@@ -79,6 +79,7 @@ azvhd tree web01 /Users -d 2
 azvhd cat web01 /Windows/System32/drivers/etc/hosts
 azvhd stat web01 /Users/alice/Downloads/invoice.pdf  # all timestamps, MFT reference, streams
 azvhd cp web01 /Windows/System32/config -r -o ./case42   # files + azvhd-manifest.csv
+azvhd collect web01 -o ./case42          # triage artifact set, chosen by filesystem (see --list)
 azvhd timeline web01 -o web01.body        # then: mactime -b web01.body
 azvhd pageranges web01
 ```
@@ -91,6 +92,20 @@ Several entries can share a path (a deleted file and its live replacement, or or
 same name). Commands then use the live entry and print a note listing the others. Any entry can
 be addressed by its MFT segment or inode number as `@N` (for example, `azvhd stat web01 @115912`).
 NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat PATH:STREAM`.
+
+### Triage collections
+
+`azvhd collect` copies a built-in artifact set with the same hashing and manifest as `cp`. Use
+`--list --verbose` to see the patterns, and `--dry-run` to see what would be copied.
+
+| Target | Contents |
+|---|---|
+| `windows` | `$MFT`, `$LogFile`, `$UsnJrnl:$J`, registry hives (system and per-user), event logs, Prefetch, SRUM, Amcache, scheduled tasks, WMI repository, PowerShell history, browser history, Recycle Bin, DPAPI keys |
+| `azure-windows` | Guest agent logs and goal state, extension settings and status, **scripts run through Run Command and Custom Script**, `CustomData.bin`, `unattend.xml` |
+| `linux` | `/var/log`, accounts, sudoers, cron, systemd units, SSH configuration and keys, shell histories, `/tmp` |
+| `azure-linux` | waagent goal state and `ovf-env.xml`, extension settings, status and downloaded scripts, cloud-init |
+
+Windows volumes default to `windows` + `azure-windows`; Linux volumes to `linux` + `azure-linux`.
 
 ### Handling hostile evidence
 

@@ -315,7 +315,23 @@ def cmd_cat(args):
 
 def cmd_cp(args):
     session = Session(args)
-    out_dir = Path(args.output)
+    targets = []
+    for path in args.paths:
+        entry, stream = session.entry_and_stream(path)
+        if entry["kind"] == "dir" and not stream:
+            if not args.recursive:
+                raise SystemExit(f"{path} is a directory (use -r)")
+            targets.extend((row, "") for row in session.index.walk(entry["path"]) if row["kind"] == "file")
+        else:
+            targets.append((entry, stream))
+    if not args.deleted:
+        targets = [(entry, stream) for entry, stream in targets if not entry["deleted"]]
+    _export(session, targets, Path(args.output), note="cp")
+    session.close()
+
+
+def _export(session, targets, out_dir: Path, note: str) -> None:
+    """Copy (entry, stream) pairs under out_dir with hashes, appending to azvhd-manifest.csv."""
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "azvhd-manifest.csv"
     new_manifest = not manifest_path.exists()
@@ -323,48 +339,72 @@ def cmd_cp(args):
     writer = csv.writer(manifest)
     if new_manifest:
         writer.writerow(["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
-                         "btime", "mtime", "ctime", "atime", "extracted_at", "output"])
-
-    targets = []
-    for path in args.paths:
-        entry = session.entry(path)
-        if entry["kind"] == "dir":
-            if not args.recursive:
-                raise SystemExit(f"{path} is a directory (use -r)")
-            targets.extend(row for row in session.index.walk(entry["path"]) if row["kind"] == "file")
-        else:
-            targets.append(entry)
+                         "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command"])
 
     source = redact(session.source) if session.source.startswith("http") else session.source
     total = 0
     start = time.perf_counter()
     taken: set = set()
-    if not args.deleted:
-        targets = [entry for entry in targets if not entry["deleted"]]
-    if len(targets) > 1:
-        log(f"prefetching {len(targets)} files")
-        files.prefetch_entries(session.volume, session.disk, targets)
-    for n, entry in enumerate(targets, 1):
-        if entry["deleted"] and not args.deleted:
-            continue
+    entries = [entry for entry, stream in targets if not stream]
+    if len(entries) > 1:
+        log(f"prefetching {len(entries)} files")
+        files.prefetch_entries(session.volume, session.disk, entries)
+    copied = 0
+    for n, (entry, stream) in enumerate(targets, 1):
+        shown = entry["path"] + (f":{stream}" if stream else "")
         try:
-            destination = files.safe_destination(out_dir, entry, taken)
+            target = dict(entry)
+            if stream:
+                # Streams are written next to their file as "name[stream]".
+                target["path"] = f"{entry['path']}[{stream}]"
+            destination = files.safe_destination(out_dir, target, taken)
             destination.parent.mkdir(parents=True, exist_ok=True)
+            size = json.loads(entry["streams"])[stream] if stream else None
             with open(destination, "xb") as out:  # never overwrite
-                result = files.extract(session.volume, session.disk, entry, out)
+                result = files.extract(session.volume, session.disk, entry, out, size=size, ads=stream)
         except Exception as exc:
-            log(f"  ! {_printable(entry['path'])}: {_printable(str(exc))}")
+            log(f"  ! {_printable(shown)}: {_printable(str(exc))}")
             continue
+        copied += 1
         total += result["size"]
-        writer.writerow([source, session.volume.label, entry["path"], result["size"], result["md5"], result["sha1"],
+        writer.writerow([source, session.volume.label, shown, result["size"], result["md5"], result["sha1"],
                          result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
                          _time(entry["ctime"]), _time(entry["atime"]),
-                         datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination)])
-        log(f"  [{n}/{len(targets)}] {_printable(entry['path'])} ({_size(result['size'])}) sha256={result['sha256'][:16]}…")
+                         datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
+                         note])
+        log(f"  [{n}/{len(targets)}] {_printable(shown)} ({_size(result['size'])}) sha256={result['sha256'][:16]}…")
     manifest.close()
     seconds = time.perf_counter() - start
-    log(f"copied {len(targets)} file(s), {_size(total)} in {seconds:.1f}s; manifest: {manifest_path}")
+    log(f"copied {copied} of {len(targets)} file(s), {_size(total)} in {seconds:.1f}s; manifest: {manifest_path}")
     log(str(session.disk.stats))
+
+def cmd_collect(args):
+    """Collect a built-in artifact set (see `azvhd collect --list`)."""
+    from . import targets
+
+    if args.list:
+        for name, target in targets.TARGETS.items():
+            print(f"{name:<15} {target['description']}")
+            if args.verbose:
+                for pattern in target["patterns"]:
+                    print(f"    {pattern}")
+        return
+    if not args.disk or not args.output:
+        raise SystemExit("usage: azvhd collect DISK -o OUTPUT [-t TARGET ...]")
+    session = Session(args)
+    names = args.target or targets.DEFAULTS.get(session.volume.fs_type)
+    if not names:
+        raise SystemExit(f"no default targets for {session.volume.fs_type}; pass -t (see --list)")
+    case_insensitive = session.volume.fs_type in ("ntfs", "fat", "exfat")
+    selected = list(targets.select(session.index, names, case_insensitive, include_deleted=args.deleted))
+    total = sum((json.loads(e["streams"] or "{}").get(st, 0) if st else (e["size"] or 0)) for e, st in selected)
+    log(f"targets {', '.join(names)}: {len(selected)} files, {_size(total)}")
+    if args.dry_run:
+        for entry, stream in selected:
+            print(_printable(entry["path"] + (f":{stream}" if stream else "")))
+        session.close()
+        return
+    _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
     session.close()
 
 
@@ -597,6 +637,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", required=True, help="output directory")
     p.add_argument("-r", "--recursive", action="store_true")
     p.add_argument("--deleted", action="store_true", help="also extract deleted files (best effort)")
+
+    p = sub.add_parser("collect", help="collect a built-in artifact set (Windows/Linux triage, Azure agent)")
+    p.add_argument("disk", nargs="?", help="saved name, '-' for $AZVHD_URL, a SAS URL, or a local image path")
+    p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
+    p.add_argument("-o", "--output", help="output directory")
+    p.add_argument("-t", "--target", action="append", help="target name (repeatable; default by filesystem)")
+    p.add_argument("--list", action="store_true", help="list targets")
+    p.add_argument("--verbose", action="store_true", help="with --list, show patterns")
+    p.add_argument("--dry-run", action="store_true", help="list matching files without copying")
+    p.add_argument("--deleted", action="store_true", help="include deleted files")
+    p.set_defaults(func=cmd_collect)
 
     p = disk_command("timeline", cmd_timeline, "write a bodyfile timeline (for mactime, Timesketch, etc.)")
     p.add_argument("-o", "--output")

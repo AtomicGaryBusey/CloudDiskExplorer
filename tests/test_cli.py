@@ -80,3 +80,18 @@ def test_safe_destination_does_not_overwrite_existing_files(tmp_path):
     (tmp_path / "x.log").write_text("earlier export")
     path = safe_destination(tmp_path, _entry("/x.log", ref=5), set())
     assert path.name == "x (ref 5).log"
+
+
+def test_target_patterns():
+    from azvhd.targets import compile_pattern
+
+    rx, stream = compile_pattern("/Users/*/NTUSER.DAT*", True)
+    assert rx.fullmatch("/Users/alice/ntuser.dat.LOG1") and not rx.fullmatch("/Users/a/b/NTUSER.DAT")
+    rx, _ = compile_pattern("/Windows/System32/Tasks/**", True)
+    assert rx.fullmatch("/Windows/System32/Tasks/Microsoft/Windows/X") and not rx.fullmatch("/Windows/System32/Tasks")
+    rx, _ = compile_pattern("/Packages/Plugins/*/*/Downloads/**", True)
+    assert rx.fullmatch("/Packages/Plugins/Microsoft.CPlat.Core.RunCommandWindows/1.1.9/Downloads/script0.ps1")
+    rx, stream = compile_pattern("/$Extend/$UsnJrnl:$J", True)
+    assert rx.fullmatch("/$Extend/$UsnJrnl") and stream == "$J"
+    rx, _ = compile_pattern("/var/log/**", False)
+    assert rx.fullmatch("/var/log/auth.log") and not rx.fullmatch("/VAR/log/auth.log")
