@@ -90,6 +90,9 @@ def read_footer(disk) -> VhdFooter | None:
 
 def detect_filesystem(fh):
     """Return (fs_type, fs) for the first parser that accepts the volume, or (None, None)."""
+    from . import ntfsfix
+
+    ntfsfix.patch()  # dissect.ntfs drops attributes at the end of full MFT records
     from dissect.extfs import ExtFS
     from dissect.fat import exfat, fat
     from dissect.ntfs import NTFS

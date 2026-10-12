@@ -11,7 +11,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import files
@@ -180,18 +180,35 @@ class Session:
         return rows[0]
 
     def entry_and_stream(self, path: str):
-        """Resolve PATH or, on NTFS, PATH:STREAM for an alternate data stream."""
+        """Resolve PATH, or on NTFS the Windows stream syntax NAME:STREAM[:$TYPE].
+
+        Returns (entry, stream name, attribute type or None). Examples: "f::$DATA" (main stream),
+        "f:Zone.Identifier", "f:Zone.Identifier:$DATA", "dir:$I30:$INDEX_ALLOCATION" (raw directory
+        index). The full path is tried first, so a POSIX-namespace file whose name contains ":"
+        still resolves as a file.
+        """
         if re.fullmatch(r"@\d+", path) or self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive):
-            return self.entry(path), ""
-        if self.volume.fs_type == "ntfs" and ":" in path.rsplit("/", 1)[-1]:
-            base, stream = path.rsplit(":", 1)
-            row = self.entry(base) if (re.fullmatch(r"@\d+", base) or self.index.lookup_all(
-                _unescape(base), case_insensitive=self.case_insensitive)) else None
-            if row is not None:
+            return self.entry(path), "", None
+        if self.volume.fs_type == "ntfs":
+            prefix, _, last = path.rpartition("/")
+            prefix = prefix + "/" if path.startswith("/") or prefix else ""
+            for i, ch in enumerate(last):
+                if ch != ":":
+                    continue
+                base = prefix + last[:i]
+                if not (re.fullmatch(r"@\d+", base) or self.index.lookup_all(_unescape(base), case_insensitive=self.case_insensitive)):
+                    continue
+                row = self.entry(base)
+                rest = _unescape(last[i + 1 :])
+                stream, attr = rest, "$DATA"
+                match = re.fullmatch(r"(.*):(\$[A-Za-z_]+)", rest)
+                if match and match[2].upper() in NTFS_ATTRIBUTE_TYPES:
+                    stream, attr = match[1], match[2].upper()
+                if attr != "$DATA":
+                    return row, stream, NTFS_ATTRIBUTE_TYPES[attr]
                 streams = json.loads(row["streams"] or "{}")
-                stream = _unescape(stream)
-                if stream in streams:
-                    return row, stream
+                if stream == "" or stream in streams:
+                    return row, stream, None
                 raise SystemExit(f"{_printable(base)} has no stream {_printable(stream)!r}"
                                  + (f"; streams: {', '.join(map(_printable, streams))}" if streams else ""))
         raise SystemExit(f"not found: {_printable(path)}")
@@ -204,13 +221,17 @@ class Session:
 
 # -- formatting ------------------------------------------------------------------------------
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
 def _time(ns) -> str:
+    """UTC time for ns since 1970 (int, or decimal text for values outside 64 bits)."""
     if ns is None:
         return "-"
     try:
-        return datetime.fromtimestamp(ns / 1e9, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    except (ValueError, OverflowError, OSError):
-        return "?"
+        return (_EPOCH + timedelta(microseconds=int(ns) // 1000)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError):
+        return f"(out of range: {int(ns)} ns since 1970)"
 
 
 def _size(n) -> str:
@@ -221,6 +242,15 @@ def _size(n) -> str:
             return f"{n:.0f}{unit}" if unit == "B" else f"{n:.1f}{unit}"
         n /= 1024
     return str(n)
+
+
+# NTFS attribute types addressable as NAME:STREAM:$TYPE (Windows stream syntax).
+NTFS_ATTRIBUTE_TYPES = {
+    "$STANDARD_INFORMATION": 0x10, "$ATTRIBUTE_LIST": 0x20, "$FILE_NAME": 0x30, "$OBJECT_ID": 0x40,
+    "$SECURITY_DESCRIPTOR": 0x50, "$VOLUME_NAME": 0x60, "$VOLUME_INFORMATION": 0x70, "$DATA": 0x80,
+    "$INDEX_ROOT": 0x90, "$INDEX_ALLOCATION": 0xA0, "$BITMAP": 0xB0, "$REPARSE_POINT": 0xC0,
+    "$EA_INFORMATION": 0xD0, "$EA": 0xE0, "$LOGGED_UTILITY_STREAM": 0x100,
+}
 
 
 def _printable(name: str) -> str:
@@ -244,8 +274,18 @@ def _ref_hint(row) -> str:
     return f"  @{row['ref']}" if row["deleted"] and row["ref"] is not None else ""
 
 
+_ATTRIBUTE_FLAGS = [(0x1, "read-only"), (0x2, "hidden"), (0x4, "system"), (0x20, "archive"), (0x100, "temporary"),
+                    (0x200, "sparse"), (0x400, "reparse point"), (0x800, "compressed"), (0x1000, "offline"),
+                    (0x2000, "not content indexed"), (0x4000, "encrypted (EFS)"), (0x40000, "recall on open"),
+                    (0x400000, "recall on data access")]
+
+
+def _attribute_names(value: int) -> list[str]:
+    return [name for bit, name in _ATTRIBUTE_FLAGS if value & bit]
+
+
 def _flag(row) -> str:
-    return {"dir": "d", "file": "-", "symlink": "l"}.get(row["kind"], "?") + ("x" if row["deleted"] else " ")
+    return {"dir": "d", "file": "-", "symlink": "l", "junction": "j"}.get(row["kind"], "?") + ("x" if row["deleted"] else " ")
 
 
 # -- commands --------------------------------------------------------------------------------
@@ -362,6 +402,19 @@ def cmd_stat(args):
     for key, label in labels.items():
         if row[key] is not None:
             fields.append((label, _time(row[key])))
+    if row["ref"] is not None:
+        names = session.index.db.execute("SELECT COUNT(*) FROM entries WHERE ref = ? AND deleted = ?",
+                                         (row["ref"], row["deleted"])).fetchone()[0]
+        if names > 1:
+            fields.append(("hard links", f"{names} names for this {'MFT record' if session.volume.fs_type == 'ntfs' else 'inode'}"))
+    attributes = row["attributes"] if "attributes" in row.keys() else None
+    if attributes:
+        fields.append(("attributes", f"{attributes:#x} ({', '.join(_attribute_names(attributes)) or 'none'})"))
+    tag = row["reparse_tag"] if "reparse_tag" in row.keys() else None
+    if tag is not None:
+        from .mftfast import REPARSE_NAMES
+
+        fields.append(("reparse", "interix symlink" if tag == 0 else f"{REPARSE_NAMES.get(tag, 'unknown')} ({tag:#010x})"))
     for name, size in json.loads(row["streams"] or "{}").items():
         fields.append((f"stream :{_printable(name)}", size))
     width = max(len(k) for k, _ in fields)
@@ -379,12 +432,12 @@ def cmd_find(args):
 
 def cmd_cat(args):
     session = Session(args)
-    entry, ads = session.entry_and_stream(args.path)
-    if entry["kind"] == "dir" and not ads:
-        raise SystemExit(f"{args.path} is a directory")
-    size = json.loads(entry["streams"])[ads] if ads else None
+    entry, ads, attr_type = session.entry_and_stream(args.path)
+    if entry["kind"] in ("dir", "junction") and not ads and attr_type is None:
+        raise SystemExit(f"{_printable(args.path)} is a directory")
+    size = json.loads(entry["streams"])[ads] if ads and attr_type is None else None
     out = sys.stdout.buffer
-    for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads):
+    for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type):
         out.write(data)
     out.flush()
     log(str(session.disk.stats))
@@ -395,8 +448,10 @@ def cmd_cp(args):
     session = Session(args)
     targets = []
     for path in args.paths:
-        entry, stream = session.entry_and_stream(path)
-        if entry["kind"] == "dir" and not stream:
+        entry, stream, attr_type = session.entry_and_stream(path)
+        if attr_type is not None:
+            raise SystemExit("cp copies files and data streams; use cat for other NTFS attributes")
+        if entry["kind"] in ("dir", "junction") and not stream:
             if not args.recursive:
                 raise SystemExit(f"{path} is a directory (use -r)")
             targets.extend((row, "") for row in session.index.walk(entry["path"]) if row["kind"] == "file")
@@ -425,7 +480,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     writer = csv.writer(manifest)
     if new_manifest:
         writer.writerow(["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
-                         "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command"])
+                         "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes"])
 
     source = redact(session.source) if session.source.startswith("http") else session.source
     total = 0
@@ -457,7 +512,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                          result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
                          _time(entry["ctime"]), _time(entry["atime"]),
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
-                         note])
+                         note, result.get("notes", "")])
+        if result.get("notes"):
+            log(f"  note: {_printable(shown)}: {result['notes']}")
         log(f"  [{n}/{len(targets)}] {_printable(shown)} ({_size(result['size'])}) sha256={result['sha256'][:16]}…")
     manifest.close()
     seconds = time.perf_counter() - start
@@ -499,10 +556,38 @@ def cmd_unlock(args):
         key = {"passphrase": args.passphrase}
     elif args.keyfile:
         key = {"keyfile": Path(args.keyfile).read_bytes()}
-    elif args.keyvault:
-        key = _keyvault_key(args, vol.encryption)
+    elif args.vault or args.keyvault:
+        key = None
+        if args.keyvault and not args.vault:
+            try:
+                key = keyvault_key(args.disk, vol.encryption, args.snapshot)
+            except KeyVaultError as exc:
+                if exc.code != "no_ade":
+                    raise SystemExit(str(exc))
+                snapshot = args.snapshot or _azure_state().get(args.disk, {}).get("snapshot")
+                args.vault = infer_vault(snapshot) if snapshot else None
+                if not args.vault:
+                    raise SystemExit(f"{exc}; pass --vault NAME to try every ADE key in a vault")
+                log(f"this snapshot has no ADE settings (a data disk added after encryption); "
+                    f"trying the keys in vault {args.vault}")
+        if key is None:
+            from .disk import volumes as list_volumes
+
+            for secret, tags, candidate in vault_candidates(args.vault, vol.encryption):
+                trial = {v.label: v for v in list_volumes(disk, detect=False)}[args.volume]
+                trial.encryption = vol.encryption
+                try:
+                    unlock(trial, resolve_key(list(vols.values()), {**candidate, **({"detached_header": header_ref} if header_ref else {})}))
+                except UnlockError:
+                    continue
+                log(f"key found: secret {secret}" + (f" (volume {tags.get('VolumeLetter')} on {tags.get('MachineName')})"
+                                                     if tags.get("VolumeLetter") else ""))
+                key = candidate
+                break
+            else:
+                raise SystemExit(f"no ADE key in vault {args.vault} unlocks volume {args.volume}")
     else:
-        raise SystemExit("give one of --bek, --recovery-password, --passphrase, --keyfile or --keyvault")
+        raise SystemExit("give one of --bek, --recovery-password, --passphrase, --keyfile, --keyvault or --vault")
 
     if header_ref:
         key["detached_header"] = header_ref  # saved as a reference; the header is read from the disk
@@ -569,6 +654,48 @@ def keyvault_key(disk: str, encryption: str, snapshot: str | None = None) -> dic
     return {"bek": raw} if encryption == "bitlocker" else {"passphrase": raw}
 
 
+def infer_vault(snapshot: str) -> str | None:
+    """Find the Key Vault holding ADE keys for a snapshot whose own metadata has none.
+
+    Azure records ADE settings only on the disks present when encryption was enabled. Data disks
+    added later still get BitLocker (each volume with its own key in the vault) but no settings,
+    so follow snapshot -> source disk -> VM -> the VM's OS disk settings to find the vault.
+    """
+    from . import azure
+
+    try:
+        snap = azure.find(snapshot, None)
+        source = azure.az("snapshot", "show", "--ids", snap["id"], "--query", "creationData.sourceResourceId")
+        vm = azure.az("disk", "show", "--ids", source, "--query", "managedBy") if source else None
+        if not vm:
+            return None
+        os_disk = azure.az("vm", "show", "--ids", vm, "--query", "storageProfile.osDisk.managedDisk.id")
+        settings = azure.az("disk", "show", "--ids", os_disk, "--query", "encryptionSettingsCollection")
+        for item in (settings or {}).get("encryptionSettings") or []:
+            vault_id = item.get("diskEncryptionKey", {}).get("sourceVault", {}).get("id")
+            if vault_id:
+                return vault_id.rsplit("/", 1)[-1]
+    except azure.AzureError:
+        return None
+    return None
+
+
+def vault_candidates(vault: str, encryption: str):
+    """Yield (secret name, tags, unlock key) for every Azure Disk Encryption secret in a vault."""
+    from . import azure
+
+    try:
+        secrets = azure.az("keyvault", "secret", "list", "--vault-name", vault,
+                           "--query", "[?tags.DiskEncryptionKeyFileName].{id:id, tags:tags}") or []
+        for secret in secrets:
+            value = azure.az("keyvault", "secret", "show", "--id", secret["id"], "--query", "value")
+            raw = base64.b64decode(value)
+            key = {"bek": raw} if encryption == "bitlocker" else {"passphrase": raw}
+            yield secret["id"].rsplit("/", 1)[-1], secret.get("tags") or {}, key
+    except azure.AzureError as exc:
+        raise KeyVaultError(f"azure: {exc}", "azure") from None
+
+
 def cmd_collect(args):
     """Collect a built-in artifact set (see `azvhd collect --list`)."""
     from . import targets
@@ -610,7 +737,7 @@ def cmd_timeline(args):
     out = open(args.output, "w") if args.output else sys.stdout
 
     def seconds(ns):
-        return 0 if ns is None else ns // 1_000_000_000
+        return 0 if ns is None else int(ns) // 1_000_000_000
 
     for row in session.index.timeline(include_deleted=not args.no_deleted):
         name = _printable(row["path"]) + (" (deleted)" if row["deleted"] else "")
@@ -843,6 +970,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keyfile", help="LUKS key file")
     p.add_argument("--keyvault", action="store_true", help="fetch the Azure Disk Encryption key from Key Vault")
     p.add_argument("--snapshot", help="with --keyvault: snapshot name or ID (default: from `azure open`)")
+    p.add_argument("--vault", help="try every Azure Disk Encryption key in this Key Vault")
     p.add_argument("--header", metavar="LABEL:PATH",
                    help="detached LUKS header in a file on another volume (found automatically for Azure Disk Encryption)")
     p.set_defaults(func=cmd_unlock)

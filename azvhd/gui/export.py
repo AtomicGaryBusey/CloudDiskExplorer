@@ -21,7 +21,7 @@ from .jobs import Job
 from .state import ApiError, VolumeState, resolve_entry, scrub
 
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
-                    "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command"]
+                    "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes"]
 COMMAND = "gui"
 
 
@@ -92,7 +92,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                              result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
                              _time(entry["ctime"]), _time(entry["atime"]),
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination),
-                             entry["ref"], COMMAND])
+                             entry["ref"], COMMAND, result.get("notes", "")])
             manifest.flush()
     job.meta["errors"] = errors[:100]
     summary = f"Exported {copied} of {len(wanted)} file(s) to {output}"

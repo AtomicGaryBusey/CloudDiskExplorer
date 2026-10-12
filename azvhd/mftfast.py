@@ -20,7 +20,28 @@ from dataclasses import dataclass, field
 STANDARD_INFORMATION = 0x10
 FILE_NAME = 0x30
 DATA = 0x80
+REPARSE_POINT = 0xC0
 END = 0xFFFFFFFF
+
+# Reparse tags (winnt.h). Symlinks and junctions carry a target; the others change how the file's
+# data must be read (WOF compression, deduplication, cloud placeholders) or are special entries.
+IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003   # junction / volume mount point
+IO_REPARSE_TAG_SYMLINK = 0xA000000C
+IO_REPARSE_TAG_WOF = 0x80000017           # Windows Overlay Filter (compact /exe:...)
+IO_REPARSE_TAG_DEDUP = 0x80000013
+IO_REPARSE_TAG_APPEXECLINK = 0x8000001B
+IO_REPARSE_TAG_LX_SYMLINK = 0xA000001D    # WSL symlink
+REPARSE_NAMES = {
+    0xA0000003: "junction", 0xA000000C: "symlink", 0x80000017: "wof", 0x80000013: "dedup",
+    0x8000001B: "appexeclink", 0xA000001D: "wsl-symlink", 0x80000023: "af_unix", 0x8000000A: "dfs",
+    0x80000012: "dfsr", 0x9000001A: "cloud", 0x9000101A: "cloud", 0x9000201A: "cloud", 0x9000301A: "cloud",
+    0x80000014: "nfs", 0x80000019: "globalreparse", 0xA0000027: "wci-link", 0x90001018: "wci",
+}
+
+# $STANDARD_INFORMATION file attribute flags that change how contents must be interpreted.
+ATTR_READONLY, ATTR_HIDDEN, ATTR_SYSTEM = 0x1, 0x2, 0x4
+ATTR_SPARSE, ATTR_REPARSE, ATTR_COMPRESSED, ATTR_OFFLINE, ATTR_ENCRYPTED = 0x200, 0x400, 0x800, 0x1000, 0x4000
+INTERIX_SYMLINK = b"IntxLNK\x01"
 
 FILE_NAME_DOS = 2
 FILETIME_EPOCH = 116444736000000000  # 1601-01-01 to 1970-01-01, in 100 ns units
@@ -65,6 +86,28 @@ class Record:
     size: int | None = None
     names: list[FileName] = field(default_factory=list)
     streams: dict[str, int] = field(default_factory=dict)   # named $DATA streams (ADS) -> size
+    attributes: int | None = None     # $STANDARD_INFORMATION file attributes
+    reparse_tag: int | None = None
+    link: str | None = None           # symlink / junction target (print name), or Interix symlink target
+
+
+def parse_reparse(value: bytes) -> tuple[int, str | None]:
+    """(reparse tag, link target) from a $REPARSE_POINT value. Bounds are checked; bad data gives None."""
+    tag, data_length = struct.unpack_from("<IH", value, 0)
+    data = value[8 : 8 + data_length]
+    if tag in (IO_REPARSE_TAG_SYMLINK, IO_REPARSE_TAG_MOUNT_POINT) and len(data) >= 8:
+        sub_off, sub_len, print_off, print_len = struct.unpack_from("<HHHH", data, 0)
+        base = 12 if tag == IO_REPARSE_TAG_SYMLINK else 8   # symlinks have an extra Flags field
+        buffer = data[base:]
+        name = buffer[print_off : print_off + print_len] or buffer[sub_off : sub_off + sub_len]
+        if len(name) % 2 == 0 and name:
+            target = name.decode("utf-16-le", "replace")
+            if not buffer[print_off : print_off + print_len] and target.startswith("\\??\\"):
+                target = target[4:]  # the substitute name is an NT path: \??\C:\...
+            return tag, target
+    if tag == IO_REPARSE_TAG_LX_SYMLINK and len(data) >= 4:
+        return tag, data[4:].decode("utf-8", "replace")  # version (4 bytes), then the UTF-8 target
+    return tag, None
 
 
 def apply_fixups(buf: bytearray, sector: int = 512) -> bool:
@@ -116,6 +159,10 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
                 continue
             if attr_type == STANDARD_INFORMATION and value_length >= 32:
                 record.si = tuple(filetime_ns(t) for t in _SI_TIMES.unpack_from(buf, value))
+                if value_length >= 36:
+                    record.attributes = struct.unpack_from("<I", buf, value + 32)[0]
+            elif attr_type == REPARSE_POINT and value_length >= 8:
+                record.reparse_tag, record.link = parse_reparse(bytes(buf[value : value + value_length]))
             elif attr_type == FILE_NAME and value_length >= 66:
                 parent, fn_b, fn_m, _c, _a, _al, _real, _fl, _rp, nlen, namespace = _FN.unpack_from(buf, value)
                 name = bytes(buf[value + 66 : value + 66 + nlen * 2]).decode("utf-16-le", "surrogatepass")
@@ -124,6 +171,11 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
                                              filetime_ns(fn_b), filetime_ns(fn_m)))
             elif attr_type == DATA and name_length == 0:
                 record.size = value_length
+                head = bytes(buf[value : value + value_length])
+                if head.startswith(INTERIX_SYMLINK) and record.link is None:
+                    # Interix/SFU symlink (also written by ntfs-3g): a system file holding the target.
+                    record.link = head[8:].decode("utf-16-le", "replace").rstrip("\x00")
+                    record.reparse_tag = record.reparse_tag or 0
         elif attr_type == DATA and name_length == 0:
             lowest_vcn = struct.unpack_from("<Q", buf, offset + 16)[0]
             if lowest_vcn == 0:
@@ -173,6 +225,8 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
         base.names.extend(ext.names)
         for stream, size in ext.streams.items():
             base.streams.setdefault(stream, size)
+        if base.reparse_tag is None and ext.reparse_tag is not None:
+            base.reparse_tag, base.link = ext.reparse_tag, ext.link
         if base.size is None and ext.size is not None:
             base.size = ext.size
     return pending

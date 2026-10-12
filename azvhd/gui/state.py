@@ -16,7 +16,7 @@ import re
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -58,10 +58,10 @@ def iso_time(ns) -> str | None:
     """
     if ns is None:
         return None
-    seconds, fraction = divmod(int(ns), 1_000_000_000)
+    seconds, fraction = divmod(int(ns), 1_000_000_000)  # ns may be decimal text beyond 64 bits
     try:
-        text = datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    except (ValueError, OverflowError, OSError):
+        text = (datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S")
+    except (ValueError, OverflowError):
         return None
     if fraction:
         text += "." + f"{fraction:09d}".rstrip("0")

@@ -214,3 +214,15 @@ def test_head_without_size_is_a_clean_error(tmp_path):
     with pytest.raises(RemoteError, match="did not report a size"):
         RemoteDisk(f"http://127.0.0.1:{server.server_port}/d.vhd?sig=X")
     server.shutdown()
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("CON", "_CON"), ("nul.txt", "_nul.txt"), ("COM1.log", "_COM1.log"), ("LPT9", "_LPT9"),
+    ("trailing.", "trailing_"), ("trailing ", "trailing_"), ("a:b", "a_b"), ("pipe|", "pipe_"),
+    ("con.d", "_con.d"), ("console.txt", "console.txt"), ("normal.txt", "normal.txt"),
+])
+def test_windows_safe_export_names(tmp_path, name, expected):
+    from azvhd.files import safe_destination
+
+    path = safe_destination(tmp_path, {"path": f"/names/{name}", "ref": 1, "deleted": 0}, set(), windows=True)
+    assert path.name == expected

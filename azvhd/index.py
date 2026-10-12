@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS entries (
     btime INTEGER, mtime INTEGER, ctime INTEGER, atime INTEGER,      -- ns since epoch
     fn_btime INTEGER, fn_mtime INTEGER,                              -- NTFS $FILE_NAME times
     link TEXT,
-    streams TEXT                 -- JSON {name: size} of NTFS alternate data streams
+    streams TEXT,                -- JSON {name: size} of NTFS alternate data streams
+    attributes INTEGER,          -- NTFS $STANDARD_INFORMATION file attributes
+    reparse_tag INTEGER          -- NTFS reparse tag (0 for an Interix symlink)
 );
 CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
@@ -40,7 +42,7 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 BATCH = 5000
 
 
@@ -54,6 +56,15 @@ def _ns(value) -> int | None:
         return int(value.timestamp() * 1_000_000_000)
     except (ValueError, OverflowError, OSError):
         return None
+
+
+_INT64 = (-(1 << 63), (1 << 63) - 1)
+
+
+def _fit_int64(value):
+    if isinstance(value, int) and not _INT64[0] <= value <= _INT64[1]:
+        return str(value)
+    return value
 
 
 def _join(parent: str, name: str) -> str:
@@ -126,10 +137,14 @@ class Index:
         self.db.executescript(SCHEMA)
 
     def _insert(self, rows):
+        # Times are ns since 1970 in SQLite's signed 64-bit INTEGER, which covers 1678-2262 only.
+        # NTFS can hold 1601 to ~30828 (anti-forensic tools set such dates), so out-of-range values
+        # are stored exactly as decimal TEXT; readers accept both.
+        rows = [tuple(_fit_int64(v) if 7 <= i <= 12 else v for i, v in enumerate(row)) for row in rows]
         self.db.executemany(
             "INSERT INTO entries (path, parent_path, name, kind, size, ref, deleted, btime, mtime, ctime, atime,"
-            " fn_btime, fn_mtime, link, streams) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            [row if len(row) == 15 else (*row, None) for row in rows],
+            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(*row, *([None] * (17 - len(row)))) for row in rows],
         )
 
     def _finish(self, info: dict):
@@ -191,6 +206,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     names = []
     info_rows = {}
     streams: dict[int, str] = {}
+    extra: dict[int, tuple] = {}
     corrupt: list[int] = []
     for segment, record in parse_mft(mft.open(), fs._record_size, corrupt=corrupt).items():
         records[segment] = (record.sequence, record.in_use, record.is_dir)
@@ -198,6 +214,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         info_rows[segment] = (0 if record.is_dir else record.size, *si)
         if record.streams:
             streams[segment] = json.dumps(record.streams)
+        extra[segment] = (record.attributes, record.reparse_tag, record.link)
         for fn in record.names:
             if fn.namespace == FILE_NAME_DOS:
                 continue
@@ -243,8 +260,15 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         else:
             parent_path = resolve(parent)
         size, btime, mtime, ctime, atime = info_rows[segment]
-        rows.append((_join(parent_path, name), parent_path, name, "dir" if is_dir else "file", size, segment,
-                     0 if in_use else 1, btime, mtime, ctime, atime, fn_btime, fn_mtime, None, streams.get(segment)))
+        attributes, reparse_tag, link = extra[segment]
+        kind = "dir" if is_dir else "file"
+        if reparse_tag in (0xA000000C, 0xA000001D) or (reparse_tag == 0 and link is not None):
+            kind = "symlink"          # Windows, WSL or Interix symlink
+        elif reparse_tag == 0xA0000003:
+            kind = "junction"         # never followed: the tree comes from the MFT, so loops can't occur
+        rows.append((_join(parent_path, name), parent_path, name, kind, size, segment,
+                     0 if in_use else 1, btime, mtime, ctime, atime, fn_btime, fn_mtime, link, streams.get(segment),
+                     attributes, reparse_tag))
         if len(rows) >= BATCH:
             index._insert(rows)
             rows.clear()

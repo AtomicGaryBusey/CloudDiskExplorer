@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import re
 from pathlib import Path
 from typing import BinaryIO, Iterator
@@ -14,13 +15,63 @@ WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
 
 
+class ContentsUnavailable(Exception):
+    """The file's real contents are not readable (stored elsewhere, or in a format not supported)."""
+
+
+_DEDUP, _CLOUD_MASK = 0x80000013, 0x9000001A
+
+
+def _special_ntfs_contents(fs, record, entry):
+    """Handle NTFS files whose unnamed $DATA is not their real contents.
+
+    Returns (file object, runs, unit) for WOF-compressed files, raises ContentsUnavailable when the
+    contents can't be read, or returns None for ordinary files. Never returns zeros in place of data.
+    """
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    tag = entry["reparse_tag"] if "reparse_tag" in entry.keys() else None
+    if tag is None:
+        return None
+    if tag == 0x80000017:  # WOF
+        from . import wof
+
+        try:
+            value = record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read()
+            algorithm, chunk = wof.algorithm_of(value)
+            if not record.has_stream(wof.STREAM):
+                raise ContentsUnavailable("WOF-compressed file without a WofCompressedData stream")
+            size = entry["size"] or 0
+            stream = wof.WofStream(record.open(wof.STREAM), size, algorithm, chunk)
+            try:
+                runs = record.dataruns(wof.STREAM)
+            except Exception:
+                runs = []
+        except wof.WofError as exc:
+            raise ContentsUnavailable(str(exc)) from None
+        # Prefetch ranges refer to the compressed stream, which is what is read from disk.
+        stream.prefetch_size = sum(count for _, count in runs) * fs.cluster_size
+        return stream, runs, fs.cluster_size
+    if tag == _DEDUP:
+        raise ContentsUnavailable("Data Deduplication: the contents are in the chunk store "
+                                  "(System Volume Information\\Dedup), which azvhd can't read yet")
+    if tag & 0xFFFF0FFF == _CLOUD_MASK:
+        try:
+            runs = record.dataruns("")
+        except Exception:
+            runs = []
+        if (entry["size"] or 0) > 0 and runs and all(lcn is None for lcn, _ in runs):
+            raise ContentsUnavailable("cloud files placeholder: the contents are not on this disk")
+    return None
+
+
 def node_runs(node) -> list:
     """Extents of a dissect inode: `dataruns` is a method in dissect.extfs but a property in dissect.xfs."""
     runs = node.dataruns
     return runs() if callable(runs) else runs
 
 
-def open_entry(volume: Volume, entry, stream: str = "") -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
+def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = None) -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
     """Return (file object, extents in filesystem units, unit size) for an index entry.
 
     `stream` names an NTFS alternate data stream; "" is the file's main contents.
@@ -28,9 +79,29 @@ def open_entry(volume: Volume, entry, stream: str = "") -> tuple[BinaryIO, list[
     fs = volume.fs
     if volume.fs_type == "ntfs":
         record = fs.mft.get(entry["ref"])
+        if attr_type is not None:
+            # A raw NTFS attribute other than $DATA, e.g. a directory's $I30 $INDEX_ALLOCATION.
+            from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+            code = ATTRIBUTE_TYPE_CODE(attr_type)
+            if not record.has_stream(stream, code):
+                raise ValueError(f"no {code.name} attribute named {stream!r}")
+            try:
+                runs = record.dataruns(stream, code)
+            except Exception:
+                runs = []
+            return record.open(stream, code), runs, fs.cluster_size
+        if not stream:
+            special = _special_ntfs_contents(fs, record, entry)
+            if special is not None:
+                return special
         if not stream and not record.has_stream(""):
             # Some system files ($Extend/$Quota, $Reparse, ...) hold only index attributes and no
-            # unnamed $DATA stream; their contents are empty.
+            # unnamed $DATA stream; their contents are empty. Only trust that when azvhd's own MFT
+            # parse also found no data: otherwise it is a parser failure and must not look like an
+            # empty file.
+            if entry["size"]:
+                raise ContentsUnavailable(f"the $DATA attribute of MFT record {entry['ref']} could not be read")
             return io.BytesIO(b""), [], fs.cluster_size
         try:
             runs = record.dataruns(stream)
@@ -65,9 +136,15 @@ def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
         yield volume.offset + lcn * unit + (lo - run_start), hi - lo
 
 
-def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "") -> Iterator[bytes]:
-    fh, runs, unit = open_entry(volume, entry, ads)
-    size = size if size is not None else (entry["size"] or 0)
+def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
+           attr_type: int | None = None) -> Iterator[bytes]:
+    fh, runs, unit = open_entry(volume, entry, ads, attr_type)
+    if size is None:
+        size = getattr(fh, "size", None) if attr_type is not None else entry["size"]
+    size = size or 0
+    if hasattr(fh, "prefetch_size"):  # WOF: the runs describe the compressed stream
+        disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, fh.prefetch_size)))
+        runs = []
     offset = 0
     prefetched_to = 0
     while True:
@@ -125,20 +202,39 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         sha1.update(data)
         sha256.update(data)
         total += len(data)
-    return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest()}
+    notes = []
+    attributes = entry["attributes"] if "attributes" in entry.keys() else None
+    if attributes and attributes & 0x4000 and not ads:
+        notes.append("EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt)")
+    if (entry["reparse_tag"] if "reparse_tag" in entry.keys() else None) == 0x80000017 and not ads:
+        notes.append("WOF-compressed: decompressed")
+    return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
+            "notes": "; ".join(notes)}
 
 
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\]")
 
 
-def _safe_component(name: str) -> str:
+_WINDOWS_RESERVED = re.compile(r"^(CON|PRN|AUX|NUL|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(\..*)?$", re.IGNORECASE)
+_WINDOWS_UNSAFE = re.compile(r'[<>:"|?*]')
+
+
+def _safe_component(name: str, windows: bool = False) -> str:
     name = _UNSAFE.sub("_", name)
     if name in ("", ".", ".."):
         name = name.replace(".", "_") or "_"
+    if windows:
+        # Names that Windows can't create (reserved devices, trailing dots/spaces, <>:"|?*) are
+        # changed so exports work there too; the manifest keeps the original path.
+        name = _WINDOWS_UNSAFE.sub("_", name)
+        if name != name.rstrip(". "):
+            name = name.rstrip(". ") + "_"
+        if _WINDOWS_RESERVED.match(name):
+            name = "_" + name
     return name
 
 
-def safe_destination(out_dir: Path, entry, taken: set) -> Path:
+def safe_destination(out_dir: Path, entry, taken: set, windows: bool | None = None) -> Path:
     """Where to write `entry` under `out_dir`, without ever escaping it or reusing a path.
 
     Names come from the evidence and may be hostile ("..", slashes, control characters), so each
@@ -148,7 +244,9 @@ def safe_destination(out_dir: Path, entry, taken: set) -> Path:
     `taken` collects the paths written so far in this export.
     """
     root = Path(out_dir).resolve()
-    parts = [_safe_component(p) for p in str(entry["path"]).split("/") if p]
+    if windows is None:
+        windows = os.name == "nt"
+    parts = [_safe_component(p, windows) for p in str(entry["path"]).split("/") if p]
     if not parts:
         parts = ["_"]
     candidate = root.joinpath(*parts)
