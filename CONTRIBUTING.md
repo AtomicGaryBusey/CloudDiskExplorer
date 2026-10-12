@@ -1,0 +1,201 @@
+# Contributing to azvhd
+
+Thank you for helping. azvhd is a forensic tool: people use its output as evidence. Contributions
+are held to that standard. The tool must be correct, must not change what it reads, and must stay
+safe when the evidence is hostile.
+
+- [Development setup](#development-setup)
+- [Project layout](#project-layout)
+- [Code style](#code-style)
+- [Tests](#tests)
+- [Commit messages](#commit-messages)
+- [Security-sensitive areas](#security-sensitive-areas)
+- [Documentation](#documentation)
+- [Reporting bugs](#reporting-bugs)
+- [License](#license)
+
+## Development setup
+
+You need Python 3.10 or later and [uv](https://docs.astral.sh/uv/) (or `pip` and `venv`).
+
+```sh
+git clone <repository URL>
+cd azvhd
+uv venv .venv
+uv pip install --python .venv/bin/python -e '.[dev]'
+.venv/bin/azvhd --help
+.venv/bin/pytest
+```
+
+The `dev` extra installs pytest. Some tests build a FAT image with macOS `hdiutil` and are skipped
+on other platforms. See [docs/testing.md](docs/testing.md).
+
+To work on the `azure` subcommands or `unlock --keyvault`, install the
+[Azure CLI](https://aka.ms/azure-cli). Use a test subscription.
+
+### Frontend
+
+The GUI frontend in `frontend/` is React, TypeScript and Vite, with Fluent UI. Its production build
+is committed to `azvhd/gui/static/`, so users don't need Node.js. If you change anything in
+`frontend/`, rebuild and commit the result in the same change:
+
+```sh
+cd frontend
+npm ci
+npm run build        # type-checks, then writes ../azvhd/gui/static/
+```
+
+For live development, run the backend on a fixed port and the Vite dev server, which proxies `/api`:
+
+```sh
+azvhd gui --no-browser --port 8799
+cd frontend && npm run dev            # http://localhost:5173/#token=TOKEN
+```
+
+See [frontend/README.md](frontend/README.md) for details.
+
+## Project layout
+
+| Path | Contents |
+|---|---|
+| `azvhd/` | The Python package. See [docs/architecture.md](docs/architecture.md) for each module. |
+| `azvhd/gui/` | The GUI server, and `static/` with the built frontend |
+| `frontend/` | GUI frontend source |
+| `tests/` | pytest tests |
+| `tests/fixtures/` | Committed test disk image (ext4, XFS, NTFS) and the script that builds it |
+| `tests/azure/` | Scripts that seed test VMs with known files |
+| `docs/` | Documentation. See [docs/README.md](docs/README.md). |
+| `spike/` | Early experiments. Not part of the package. |
+
+## Code style
+
+There is no formatter or linter configured. Match the code around you:
+
+- `from __future__ import annotations` at the top of each module, and type hints on public
+  functions.
+- A module docstring that explains what the module is for and any non-obvious constraints. Comments
+  explain *why*, not *what*.
+- Lines up to about 120 characters.
+- Standard library first. A new dependency needs a good reason; say why in the commit message.
+- Small, direct functions. No frameworks, no classes where a function will do.
+- Error messages for users are one line, start in lower case, and say what to do next where
+  possible (for example `unlock it first with \`azvhd unlock ...\``). The CLI raises
+  `SystemExit(message)` for expected errors.
+- Anything printed that came from the evidence goes through `cli._printable`.
+- In the frontend, match the existing TypeScript and Fluent UI patterns, and keep `api.ts` in step
+  with `azvhd/gui/server.py`.
+
+## Tests
+
+Every change needs tests, and `pytest` must pass. In particular:
+
+- Bug fixes come with a test that fails without the fix.
+- New parsing code comes with malformed-input and fuzz tests.
+- Anything that handles names from the disk is tested with hostile names (`..`, `/`, `\`, NUL,
+  control and escape characters).
+- Anything that handles URLs is tested for SAS leaks: the test URL contains `sig=SECRET`, and
+  `SECRET` must not appear in output, logs, files or API responses.
+- Changes to the GUI server keep `tests/test_gui.py`'s security tests passing, and add new ones for
+  new endpoints.
+- Changes to the manifest keep `cp`, `collect` and the GUI export in step
+  (`test_cp_manifest_header_matches_gui`).
+
+If a change affects how real Azure disks are read (the block layer, volumes, encryption, parsers),
+also run the [Azure integration checks](docs/testing.md#azure-integration-checks) and record the
+results in [docs/research-log.md](docs/research-log.md).
+
+## Commit messages
+
+Follow the style in `git log`:
+
+- A short summary line in the imperative or descriptive form, without a trailing period. Prefix it
+  with the area when that helps: `gui: ...`, `cp: ...`, `collect: ...`, `fvefix: ...`.
+- A blank line, then a body that explains what changed and why. Bulleted lists are fine for
+  several related changes. Mention measured effects with the numbers.
+- One logical change per commit. Commit the rebuilt `azvhd/gui/static/` with the frontend change
+  that produced it.
+
+Examples from the history:
+
+```
+cp: prefetch all target files in parallel batches before copying
+Harden against hostile evidence: parser faults, ambiguity, terminal escapes
+gui: download tickets, single-use launch code, collision-free exports
+```
+
+## Security-sensitive areas
+
+Read [SECURITY.md](SECURITY.md) before changing any of these.
+
+### Evidence is hostile
+
+Disk images can be crafted by an attacker. Assume every byte read from the disk is malicious:
+
+- **Parsers** (`mftfast.py`, the index builders, anything that calls dissect) must not crash, hang
+  or run out of memory on malformed input. Catch errors per record or per directory, count them,
+  and keep going. Report counts to the user.
+- **Names** must never reach the terminal unescaped (`cli._printable`) or be used to build a local
+  path without `files.safe_destination`.
+- **Exports** must never write outside the output directory and never overwrite a file (open with
+  mode `"xb"`).
+- **Ambiguity** (several entries on one path, hard links, orphans) must be visible to the user, not
+  silently resolved in a way that hides evidence.
+
+### Never print SAS tokens
+
+A SAS URL grants read access to the disk to anyone who has it.
+
+- Display URLs with `blob.redact()` (CLI) or `gui.state.scrub()` (GUI messages).
+- Never put a URL with its query string in logs, the audit log, `source.json`, the manifest, error
+  messages, exceptions you raise, or API responses.
+- Store secrets with `azure.write_secret()` (mode 0600, directory 0700).
+- Exception messages from `requests` and `urllib3` include the URL. Don't pass them through
+  unscrubbed.
+
+### Read-only toward Azure
+
+- `blob.py` sends only `HEAD` and `GET` to the storage service. Keep it that way.
+- Only the `azure` subcommands (`open`, `renew`, `close`) change anything in Azure, and only when
+  the user asks: snapshot creation needs `--snapshot`, and deletion needs `--delete-snapshot` and is
+  refused for snapshots azvhd did not create. `unlock --keyvault` reads a Key Vault secret and
+  changes nothing.
+- azvhd never grants access to a disk directly, only to snapshots.
+- Tests must not call Azure; stub `azure.az`.
+
+### The GUI server
+
+The server is reachable by any local process and any web page in the user's browser. Keep the
+Host check, the token header, the no-CORS rule, the JSON content-type requirement, single-use
+tickets, and the response scrubbing. Never accept the token in a URL.
+
+## Documentation
+
+User-facing changes need documentation updates in the same change: the
+[CLI reference](docs/user-guide/cli.md), the [GUI guide](docs/user-guide/gui.md), the
+[API reference](docs/reference/gui-api.md) and the [architecture](docs/architecture.md) as
+relevant. Add a line to [CHANGELOG.md](CHANGELOG.md) under "Unreleased" for user-visible changes.
+Don't quote performance figures in the docs without a measurement in the
+[research log](docs/research-log.md).
+
+## Reporting bugs
+
+For security vulnerabilities, **don't open a public issue**. Follow [SECURITY.md](SECURITY.md).
+
+For other bugs, open an issue with:
+
+- the azvhd version (`python -c 'import azvhd; print(azvhd.__version__)'`), Python version and
+  operating system,
+- the command you ran and its full output, **with SAS tokens, subscription IDs, resource names and
+  evidence file names removed or replaced**,
+- the filesystem and volume layout from `azvhd info` (redacted as above),
+- what you expected to happen.
+
+Python tracebacks can contain a full SAS URL. Check the last lines of any traceback before you paste
+it. Never attach disk images, cache directories (`chunks.bin` holds evidence), indexes, keys or
+`~/.config/azvhd` to an issue. If a bug only reproduces with specific evidence, say so and a
+maintainer will arrange a private way to investigate.
+
+## License
+
+azvhd is licensed under AGPL-3.0-or-later. By contributing, you agree that your contributions are
+licensed under the same terms.

@@ -1,0 +1,305 @@
+# azvhd GUI
+
+`azvhd gui` starts a local web app for browsing disks. It looks like a desktop storage explorer: a
+tree of disks, volumes and folders on the left, a tabbed file grid in the middle, a Properties pane
+on the right and an Activities pane at the bottom.
+
+The GUI uses the same saved disks, keys, caches and indexes as the command line. Anything you add,
+unlock or index in one is available in the other. See [cli.md](cli.md) for the command line, and
+[../reference/gui-api.md](../reference/gui-api.md) for the HTTP API behind the GUI.
+
+- [Starting the GUI](#starting-the-gui)
+- [Layout](#layout)
+- [Adding a disk](#adding-a-disk)
+- [Building an index](#building-an-index)
+- [Browsing](#browsing)
+- [Deleted files](#deleted-files)
+- [Downloading a file](#downloading-a-file)
+- [Exporting files](#exporting-files)
+- [Encrypted volumes](#encrypted-volumes)
+- [Removing a disk](#removing-a-disk)
+- [Security model](#security-model)
+- [Troubleshooting](#troubleshooting)
+
+## Starting the GUI
+
+```sh
+azvhd gui                     # opens your default browser
+azvhd gui --no-browser        # prints the link instead
+azvhd gui --port 8799         # fixed port (default: a random free port)
+```
+
+The server listens on `127.0.0.1` only. With the default options, azvhd prints
+
+```
+azvhd gui running at http://127.0.0.1:PORT/ (opening your browser; use --no-browser to print a link instead)
+```
+
+and opens your browser through a private launch file (see [Security model](#security-model)). With
+`--no-browser` it prints the full session link, `http://127.0.0.1:PORT/#token=...`. Open that link
+in a browser on the same machine. The `#token=...` part is the session token. Treat the link like a
+password.
+
+Stop the server with Ctrl+C in the terminal. Running index builds and exports stop with it.
+
+The frontend is prebuilt and ships inside the Python package, so you do not need Node.js. If the
+page says `the frontend is not built`, see `frontend/README.md`.
+
+If you open `http://127.0.0.1:PORT/` without the token (for example from a bookmark), the page
+shows "This page needs its session link". Use the link from the current `azvhd gui` run. Each run
+has a new token. The page keeps the token in the browser tab's session storage and removes it from
+the address bar, so reloading the tab keeps working, but a new tab or window needs the link again.
+
+## Layout
+
+<!-- screenshot: the full window with a disk expanded in the Explorer, a folder tab open, a file selected in the grid, the Properties pane and an Activities entry -->
+
+| Area | What it shows |
+|---|---|
+| Title bar | `azvhd explorer`, and the azvhd version |
+| Activity bar (far left) | Explorer, **Add disk**, and a button to show or hide Activities |
+| Explorer | The tree: **Disks**, then each saved disk, its volumes, and their folders |
+| Tabs | One tab per opened volume (and one per disk overview). Middle-click a tab to close it. |
+| Command bar | Back, Forward, Up, **Refresh**, **Download**, **Export**, **Copy path**, **Show deleted**, **Properties**, and the filter and search box |
+| Address bar | A breadcrumb: `DISK / Volume LABEL (FS, SIZE)` and the folders down to the current one |
+| File grid | The folder's contents, or search results |
+| Status bar | Item count, deleted count, and the number and total size of selected items |
+| Properties | Everything the index knows about the selected item, or about the disk on a disk tab |
+| Activities | Index builds and exports, with progress |
+
+The panes can be resized by dragging the splitters. The theme follows your operating system's light
+or dark setting.
+
+### Explorer tree
+
+- Click a **disk** to open its overview tab. The overview shows the source (the URL without its
+  SAS token), size, format (VHD type or raw image), written size, and a table of volumes with their
+  filesystem, size, description and index state.
+- Expand a disk to see its **volumes**. Each shows its label (`Volume 0`, or `lvm:VG/LV`), the
+  filesystem, the size, and `not indexed` if there is no index yet. Hover for the partition
+  description and offset.
+- Click a volume to open it in a tab. Expand an indexed volume to see its folders. Folders load as
+  you expand them. The tree shows live folders only; deleted ones appear in the grid.
+- The `...` menu on each item has more actions: **Open overview**, **Refresh** and
+  **Remove from list** for disks; **Open in new tab** and **Build index** or **Rebuild index** for
+  volumes; **Open in new tab** for folders. Middle-click a folder to open it in a new tab.
+- The buttons at the top of the Explorer add a disk and refresh everything.
+
+### File grid
+
+<!-- screenshot: the file grid with a deleted entry (struck through) and the search banner -->
+
+Columns: **Name**, **Size**, **Modified (UTC)**, **Created (UTC)**, **Kind** and **Deleted**. Search
+results add a **Path** column. Click a column header to sort; drag a header edge to resize.
+
+| Action | Mouse | Keyboard |
+|---|---|---|
+| Select | Click | Up, Down, Page Up, Page Down, Home, End |
+| Extend the selection | Shift+click | Shift with the keys above |
+| Add or remove one item | Ctrl+click or Cmd+click | |
+| Select all | | Ctrl+A or Cmd+A |
+| Clear the selection | | Escape |
+| Open a folder, or download a file | Double-click | Enter |
+| Up one level | | Backspace |
+| Back, Forward | | Alt+Left, Alt+Right |
+
+### Properties pane
+
+For a file or folder, the Properties pane shows:
+
+- **General**: name, path, kind, size (with exact bytes), whether it is deleted, the MFT record
+  (segment) number on NTFS or the inode number elsewhere, the link target for symbolic links, the
+  disk and the volume.
+- **Timestamps**: created, modified, changed (on NTFS, "MFT entry changed") and accessed, in UTC with
+  full sub-second precision. On NTFS these are the `$STANDARD_INFORMATION` times. If one is more
+  than a second earlier than its `$FILE_NAME` counterpart, it is marked "Earlier than the $FILE_NAME
+  time: possible timestomping".
+- **$FILE_NAME timestamps** (NTFS): created and modified.
+- **Alternate data streams** (NTFS): each stream's name and size, with a download button.
+
+Copy buttons next to the name, path and number put them on the clipboard.
+
+On a disk tab, the pane shows the disk's source, size, VHD type, written size and volumes.
+
+## Adding a disk
+
+<!-- screenshot: the Add disk dialog -->
+
+1. Click **Add disk** (the `+` in the activity bar or the Explorer header).
+2. Enter a **Display name**: up to 100 characters, without `/`, `\` or control characters.
+3. In **SAS URL**, enter one of:
+   - a read-only SAS URL for a disk snapshot,
+   - `@/path/to/file.sas`, the path of a file that holds the URL (azvhd re-reads the file, so a
+     renewed SAS written to it is picked up),
+   - the path of a local raw or fixed-VHD image.
+4. Click **Add**.
+
+The URL field is a password field. azvhd stores the URL in `sources.json` with mode 0600, and only
+ever shows it back without its query string. A file given with `@` must contain exactly one `http://`
+or `https://` URL; its contents are never shown, even in error messages.
+
+Adding a disk under an existing name replaces it, which is how you give a disk a new SAS URL after
+the old one expires. To create the snapshot and the SAS URL, use `azvhd azure open` on the command
+line (see [cli.md](cli.md#azure-open)). Disks opened that way appear in the GUI automatically.
+
+## Building an index
+
+Browsing and searching need a local index of the volume, the same one the CLI uses. Building it
+reads the filesystem metadata once: the whole `$MFT` on NTFS, inode tables and directories on ext,
+or inode B+trees, inode chunks and directories on XFS. On FAT and exFAT azvhd walks the directories.
+
+To build it, do one of the following:
+
+- Open the volume and click **Build index** in the tab.
+- Click **Build index** in the disk overview.
+- Choose **Build index** from the volume's `...` menu in the Explorer.
+
+<!-- screenshot: the "Build index" state of a volume tab, with a progress bar -->
+
+Progress appears in the tab and in Activities. When the build finishes, the tab loads the folder.
+If the build fails, the tab shows the error and a **Try again** button. An index build cannot be
+cancelled from the GUI.
+
+To rebuild an existing index, choose **Rebuild index** from the volume's `...` menu. Only one build
+runs per volume at a time.
+
+For performance figures, see the [research log](../research-log.md).
+
+## Browsing
+
+- Double-click a folder, or use the breadcrumb, Back, Forward and Up.
+- **Filter**: type in the box to filter the current folder by name.
+- **Search**: press Enter in the box to search the whole volume by name. Without `*` or `?`, the
+  text is searched as `*TEXT*`. With wildcards, the pattern is used as it is. Matching ignores the
+  case of ASCII letters. Results show a Path column. At most 5000 results are shown; a banner says
+  when there were more. **Clear search** returns to the folder.
+- **Copy path** copies the selected paths (one per line), or the current folder's path.
+- **Refresh** reloads the folder or the search.
+
+Paths and names are shown as the filesystem stores them. NTFS orphans (entries whose parent no
+longer exists) are under `/$Orphan`.
+
+## Deleted files
+
+On NTFS, the index includes MFT records that are no longer in use. They appear in the grid dimmed
+and struck through, with a **Deleted** marker. Other filesystems do not show deleted entries.
+
+- **Show deleted** in the command bar hides or shows them. The status bar says how many are hidden.
+- A deleted file and the live file that replaced it can have the same path. The GUI keeps track of
+  the exact entry you select (by path and MFT number), so downloads, exports and properties use
+  the one you chose.
+- Downloading or exporting a deleted file reads the clusters its metadata still points to. They may
+  have been reused by other data, so treat the content as best effort.
+
+## Downloading a file
+
+Select one file and click **Download**, double-click it, or press Enter. Your browser saves it under
+the file's name. To download an alternate data stream, use the download button next to the stream
+in the Properties pane; it is saved as `NAME_STREAM`.
+
+Downloads are not hashed or logged in a manifest. For evidence, use Export.
+
+## Exporting files
+
+<!-- screenshot: the Export dialog -->
+
+Export copies files to a folder on your computer, with the same hashing, safe file names and
+`azvhd-manifest.csv` as `azvhd cp` (see [cli.md](cli.md#the-manifest)). The manifest's `command`
+column is `gui`.
+
+1. Select files and folders in the grid, or select nothing to export the current folder.
+2. Click **Export**.
+3. Check the **Output folder**. It must be an absolute path. The default is
+   `HOME/azvhd-export/DISK-TIMESTAMP`. The folder is created if needed.
+4. Choose whether to **Include deleted files**. The box is checked by default if your selection
+   contains a deleted entry.
+5. Click **Export**.
+
+Folders are exported recursively. The export runs in the background; follow it in Activities, where
+you can **Cancel** it and copy the output folder path. Cancelling stops before the next file; files
+already written stay, with their manifest rows.
+
+Exports never overwrite a file. Entries that would land on the same path (for example a deleted
+file and its replacement, or exporting the same file twice into one folder) get a
+` (deleted, ref N)` or ` (ref N)` suffix, then a counter. File names from the disk are sanitized so
+nothing is written outside the output folder.
+
+When the export finishes, Activities shows `Exported X of Y file(s) to FOLDER`, and the number of
+failures with the first error. A file that fails is skipped and the rest continue.
+
+Export copies files only. To extract an alternate data stream with a manifest row, use
+`azvhd cp DISK 'PATH:STREAM'`.
+
+## Encrypted volumes
+
+The GUI cannot unlock a volume itself. Unlock it with the CLI, which verifies the key and saves it,
+then open the volume once with the CLI so azvhd records the filesystem inside it:
+
+```sh
+azvhd unlock DISK -v LABEL --keyvault      # Azure Disk Encryption, from Key Vault
+azvhd unlock DISK -v LABEL --bek KEY.BEK   # or --recovery-password, --passphrase, --keyfile
+azvhd index DISK -v LABEL                  # records "bitlocker:ntfs" (or similar) and builds the index
+```
+
+Use the same disk name as in the GUI. Then restart `azvhd gui`. The server reads each disk's volume
+list once per run, so **Refresh** does not pick up a newly unlocked volume.
+
+The GUI learns the filesystem inside an encrypted volume from `volumes.json` in the disk's cache
+directory, which CLI commands that open the volume (`index`, `ls`, `find` and so on) write. `unlock`
+alone does not write it.
+
+| Volume state | Shown as |
+|---|---|
+| No saved key, or a key but no recorded filesystem | `Bitlocker-encrypted, locked: run azvhd unlock DISK -v LABEL ...` (or `Luks-...`), with filesystem "unknown". The volume cannot be opened. |
+| Key saved and filesystem recorded | `Bitlocker (unlocked with saved key)`, with the filesystem inside. Open and index it as usual. |
+
+The GUI decrypts locally with the saved key. Only ciphertext is downloaded. See
+[cli.md](cli.md#unlock) and [azure/disk-encryption.md](../azure/disk-encryption.md).
+
+## Removing a disk
+
+Choose **Remove from list** from the disk's `...` menu. This removes the name from `sources.json`.
+It does not delete the cache, the index, saved keys, or a SAS file created by `azvhd azure open`,
+and it does not revoke access in Azure. Use `azvhd azure close` for that.
+
+## Security model
+
+The GUI is a web server on your machine. These measures keep other local users, other websites in
+your browser, and other processes from using it:
+
+| Measure | What it does |
+|---|---|
+| Localhost only | The server binds to `127.0.0.1`, so other machines cannot connect. |
+| Host header check | Requests are refused (HTTP 421) unless the `Host` header is exactly `127.0.0.1:PORT` or `localhost:PORT`. This defeats DNS rebinding, where a hostile website points its own domain name at 127.0.0.1. |
+| Session token | A random token is created each run. Every API request must send it in the `X-Azvhd-Token` header. The token is never accepted in a URL query string. |
+| Launch file | azvhd does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page that redirects to the session link into `$AZVHD_CONFIG/gui/` (directory mode 0700, file mode 0600), opens the browser on that file, and deletes the file after 15 seconds and when the server stops. |
+| URL fragment | The token is in the `#token=` fragment, which browsers do not send to servers or in `Referer` headers. The page moves it into session storage and removes it from the address bar. |
+| Download tickets | A plain download link cannot send a header. So the page first asks the API (with the token) for a ticket, and puts only the ticket in the link. A ticket is random, works once, expires after 60 seconds, and is bound to one disk, volume, entry and stream. |
+| No CORS | The server sends no `Access-Control-*` headers and refuses `OPTIONS` requests. JSON request bodies must have `Content-Type: application/json`, which other websites cannot send without a preflight. So other origins can neither call the API nor read its responses. |
+| Response headers | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`. Pages also get a strict `Content-Security-Policy`. API responses are `Cache-Control: no-store`. |
+| No secrets in responses | Error messages have URL query strings removed, and every JSON response is checked for the SAS tokens of the open disks. A URL file's contents are never echoed. |
+| Quiet logging | The server does not log request paths to the console, because they can name evidence files. |
+
+What this does not protect against:
+
+- Anyone who has the session token (for example from the `--no-browser` output or your browser's
+  session storage) can use the API as you, while the server runs. That includes reading any file you
+  can read through `@FILE` disk entries, and exporting to any folder you can write to.
+- Other processes running as your user can read your configuration directory, saved keys and SAS
+  files directly. The GUI does not add protection against them.
+
+See [SECURITY.md](../../SECURITY.md) for the full threat model.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| "This page needs its session link" | The tab has no token. Use the link from the current `azvhd gui` run, or restart it. |
+| "Cannot reach the azvhd gui server. Is it still running?" | The server stopped. Restart `azvhd gui` and open the new link. |
+| A disk shows "Can't open: ..." | The SAS URL expired or is wrong, or the image path no longer exists. Renew it (`azvhd azure renew NAME`) or add the disk again under the same name with a new URL, then **Refresh**. |
+| Reads fail on a disk that opened earlier in this session | The SAS URL probably expired. The server keeps an opened disk, with its URL, until it stops. Renew the SAS, then restart `azvhd gui`, or add the disk again under the same name (adding reopens it; for a disk from `azvhd azure open`, enter `@` followed by the path of its SAS file, `$AZVHD_CONFIG/sas/NAME`). |
+| An unlocked volume still shows as locked | See [Encrypted volumes](#encrypted-volumes): open it once with the CLI, then restart `azvhd gui`. |
+| A volume shows "unknown" and cannot be opened | No supported filesystem was recognized (or it is encrypted and locked). |
+| "volume ... is not indexed yet" | Build the index. |
+| `missing or wrong X-Azvhd-Token` when using the API directly | Send the token in the `X-Azvhd-Token` header. See [../reference/gui-api.md](../reference/gui-api.md). |
+| `bad Host header` | Use `127.0.0.1:PORT` or `localhost:PORT`, not another host name. |

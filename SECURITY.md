@@ -1,0 +1,259 @@
+# Security policy and threat model
+
+azvhd reads disk images that may have been prepared by an attacker, handles credentials that grant
+access to cloud disks, and runs a local web server. This page describes what azvhd defends against,
+how, and where the limits are. It also explains how to report a vulnerability.
+
+- [Reporting a vulnerability](#reporting-a-vulnerability)
+- [Supported versions](#supported-versions)
+- [Assets and trust boundaries](#assets-and-trust-boundaries)
+- [Hostile disk images](#hostile-disk-images)
+- [Credentials](#credentials)
+- [The local GUI server](#the-local-gui-server)
+- [What azvhd writes to Azure](#what-azvhd-writes-to-azure)
+- [The audit log](#the-audit-log)
+- [Local data at rest](#local-data-at-rest)
+- [Known limitations](#known-limitations)
+
+## Reporting a vulnerability
+
+**Don't report security vulnerabilities in public issues.**
+
+Use GitHub's private vulnerability reporting: on the repository page, open **Security**, then
+**Report a vulnerability**. <!-- TODO: replace with the repository's private vulnerability reporting URL once published, e.g. https://github.com/OWNER/azvhd/security/advisories/new -->
+
+Include:
+
+- the azvhd version and how you installed it,
+- what an attacker controls (a crafted disk image, a web page, a local account, ...) and what they
+  gain,
+- steps or a proof of concept. If it needs a crafted image, describe how to build it, or attach a
+  minimal synthetic image. Never send real evidence, real SAS URLs or real keys.
+
+We will acknowledge the report, keep you informed, and credit you in the advisory unless you prefer
+otherwise.
+
+## Supported versions
+
+azvhd is in early development (0.1.0.dev0). Security fixes go into the main branch. There are no
+maintained release branches yet.
+
+## Assets and trust boundaries
+
+| Asset | Why it matters |
+|---|---|
+| Integrity of extracted evidence and its manifest | Findings and court testimony depend on it |
+| The source disk and snapshot in Azure | azvhd must not change evidence |
+| SAS URLs | Anyone with one can read the disk until it expires or is revoked |
+| Encryption keys (BEK files, recovery passwords, LUKS passphrases, Key Vault secrets) | They decrypt the volume |
+| The investigator's workstation | Hostile evidence must not compromise it |
+
+| Input | Trust |
+|---|---|
+| Bytes read from the disk image: partition tables, LVM metadata, BitLocker and LUKS headers, filesystem structures, file names, file contents | **Untrusted.** May be crafted by an attacker. |
+| HTTP responses from the storage endpoint | Trusted for integrity only as far as TLS and the SAS URL's host are. azvhd checks status codes and lengths. |
+| The investigator's command line, configuration and local files | Trusted |
+| Requests to the GUI server | Untrusted until authenticated (other local users, other web pages in the browser) |
+| Output of the `az` CLI | Trusted (it is the investigator's own login) |
+
+## Hostile disk images
+
+An attacker who expects their machine to be examined can plant structures designed to crash,
+mislead or exploit the analysis tool.
+
+### Parser faults
+
+Partitions, LVM, BitLocker, LUKS and filesystems are parsed by Fox-IT's
+[dissect](https://github.com/fox-it/dissect) libraries, and NTFS MFT records for the index by
+azvhd's own `mftfast.py`.
+
+- Filesystem detection treats any parser exception as "not this filesystem". An LVM parse failure is
+  ignored.
+- `mftfast.py` bounds-checks attribute offsets and lengths against the record, rejects torn records
+  (update sequence mismatch), and catches `struct.error`, `ValueError` and `IndexError` per record.
+  A malformed record is skipped and counted (`corrupt_records` in the index metadata, and a warning
+  naming the segment numbers). It is tested with 3000 randomly mutated records.
+- Path resolution from MFT records detects parent cycles and missing or reused parents. Such
+  entries go under `/$Orphan` instead of looping.
+- The directory walkers catch errors per directory and per entry, count unreadable directories, and
+  continue.
+- Prefetch planners only decide what to download. If a planner fails on bad metadata (as the XFS
+  planner does on an unexpected B+tree block), the build falls back to the plain walk.
+- All parsing happens in pure Python. A crafted image can cause an exception, high CPU use, or high
+  memory use, but azvhd runs no code from the image.
+
+Remaining risk: denial of service. A crafted image may make a parser slow or memory-hungry, and
+azvhd has no global time or memory limit. The directory walk does not track visited directories,
+so a crafted ext, XFS or FAT image with a directory loop could make an index build run until it is
+interrupted.
+
+### Path traversal and overwrites
+
+File names come from the image and can contain `..`, `/`, `\`, NUL and control characters.
+`files.safe_destination`, used by `cp`, `collect` and the GUI export:
+
+- sanitizes every path component (control characters, `/` and `\` become `_`; `.` and `..` become
+  `_` and `__`),
+- refuses to write anywhere whose resolved path is outside the output directory, including through
+  symbolic links already present in it,
+- never reuses a path written in the same export, and never overwrites an existing file. Files are
+  opened with mode `"xb"`, so even a race cannot overwrite.
+
+The manifest maps each original path to the actual output file.
+
+### Terminal escapes
+
+A file name can contain escape sequences that change terminal colors, rewrite the screen, set the
+window title, or on some terminals do worse. The CLI never prints a name from the evidence raw:
+non-printable characters are shown as `\x` escapes (`cli._printable`). This applies to `ls`, `tree`,
+`find`, `stat`, `info`, `timeline`, `collect --dry-run` and the `cp` progress lines. File contents
+written by `cat` are not escaped: `cat` writes bytes unchanged, so redirect it to a file rather than
+to your terminal when the content is untrusted.
+
+The GUI renders names as text through React, which escapes HTML.
+
+### Colliding and ambiguous paths
+
+Several entries can share a path: a deleted file and the live file that replaced it, or orphans with
+the same name. An attacker could use this to hide a file behind a decoy. azvhd makes ambiguity
+visible rather than silently picking one:
+
+- The CLI uses the live entry and prints a note listing the others as `@N`, which can address each
+  one.
+- The GUI addresses every entry by path and MFT or inode number.
+- Exports keep colliding entries apart with ` (deleted, ref N)` or ` (ref N)` suffixes.
+
+### Content of deleted files
+
+A deleted file's clusters may have been reused. azvhd reads what the metadata points to and labels
+the entry deleted in listings, the GUI and the manifest. It does not claim the content is the
+original.
+
+## Credentials
+
+### SAS URLs
+
+A SAS URL's query string is the credential. azvhd:
+
+- stores saved URLs in `sources.json` and `sas/NAME` with mode 0600, in a configuration directory
+  created with mode 0700, written through a temporary file and an atomic rename,
+- can keep the URL in a separate file (`azvhd add NAME @FILE`, and always for `azure open`), so
+  `sources.json` holds only the file path,
+- displays URLs without their query string everywhere (`blob.redact`): `info`, `sources`, `add`,
+  the manifest's `source` column, `source.json`, and the GUI,
+- never writes the URL to the audit log,
+- derives the cache directory name from the URL **without** its query string,
+- in the GUI, removes URL query strings and SAS-like parameters from every error message
+  (`gui.state.scrub`) and replaces the SAS query string of any open disk in every JSON response,
+- never echoes the contents of a URL file given with `@`.
+
+Avoid exposing the URL yourself: don't pass it on the command line (shell history, process list),
+and prefer `@FILE`, stdin (`add NAME -`), `AZVHD_URL`, or `azvhd azure open`. Use short SAS
+durations, and revoke access with `azvhd azure close` when done.
+
+### Encryption keys
+
+`azvhd unlock` verifies a key before saving it, then saves it in `keys/<hash>.json` with mode 0600
+in a 0700 directory. Key files (BEK, LUKS key file) are stored base64-encoded; passwords and
+passphrases as given. Keys are never sent anywhere. Decryption is local, and only ciphertext is
+downloaded or cached. `--keyvault` reads the secret with your own `az` login.
+
+`--recovery-password` and `--passphrase` take the secret as a command-line argument, which other
+local users can see in the process list while the command runs, and which ends up in shell history.
+
+### Files with secrets
+
+| Path | Mode | Holds |
+|---|---|---|
+| `~/.config/azvhd/` | 0700 (if azvhd creates it) | Everything below |
+| `sources.json` | 0600 | SAS URLs, unless saved as file references |
+| `sas/NAME` | 0600 | SAS URLs from `azure open` |
+| `azure.json` | 0600 | Snapshot resource IDs (they include subscription IDs) |
+| `keys/*.json` | 0600 | Decryption keys |
+| `gui/launch-*.html` | 0600 | The GUI session token, for up to 15 seconds |
+
+If you set `AZVHD_CONFIG` to a directory that already exists, its permissions are not changed
+(except `gui/`). Make sure it is private.
+
+## The local GUI server
+
+`azvhd gui` runs an HTTP server that other local users and every web page open in your browser can
+try to reach.
+
+| Threat | Defense |
+|---|---|
+| Other machines | Binds to `127.0.0.1` only |
+| DNS rebinding (a web page's own host name resolving to 127.0.0.1) | `Host` must be exactly `127.0.0.1:PORT` or `localhost:PORT`; otherwise 421 |
+| Cross-origin requests from web pages | No CORS headers; `OPTIONS` refused; JSON bodies must be `application/json` (forces a preflight); every API call needs the `X-Azvhd-Token` header, which a cross-origin page cannot set without CORS |
+| Other local users reading the token | The token is not on any command line. The browser is opened on a 0600 launch file in a 0700 directory, deleted after 15 seconds and at exit. The token travels in the URL fragment, which is never sent to servers or in `Referer`. |
+| Token leaking through URLs | The token is never accepted in a query string. Downloads use single-use tickets that expire after 60 seconds and are bound to one disk, volume, entry and stream. |
+| Clickjacking, sniffing, referrer leaks | `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer`, strict Content-Security-Policy on pages |
+| SAS tokens in responses | Error scrubbing and a final check of every JSON body |
+| Evidence names in logs | The server does not log request paths |
+
+Out of scope: anyone who has the session token, and any process running as your user. The token is
+equivalent to your user account for azvhd's purposes: it can add disks (including `@FILE` entries
+that make azvhd read a file you can read, although its contents are not returned), read any indexed
+disk, and export to any absolute path you can write to. `azvhd gui --no-browser` prints the token on
+your terminal; keep that output private.
+
+See [docs/reference/gui-api.md](docs/reference/gui-api.md) for the API, and
+[docs/user-guide/gui.md](docs/user-guide/gui.md#security-model) for a summary.
+
+## What azvhd writes to Azure
+
+azvhd is read-only toward evidence.
+
+| Operation | Writes to Azure | When |
+|---|---|---|
+| Reading a disk (all CLI file commands and the GUI) | **Nothing.** Only HTTP `HEAD` and `GET` to the SAS URL, including `GET ?comp=pagelist`. | Always |
+| `azvhd azure disks` | Nothing (list and show) | |
+| `azvhd unlock --keyvault` | Nothing (reads snapshot settings and one Key Vault secret) | |
+| `azvhd azure open SNAPSHOT` | A read-only access grant on the snapshot (`az snapshot grant-access --access-level Read`) | Explicit command |
+| `azvhd azure open DISK --snapshot` | A new incremental snapshot of the disk in its resource group, tagged `created-by=azvhd`, then a read-only access grant on it. **Without `--snapshot`, nothing is created.** azvhd never grants access to a disk itself. | Explicit command and flag |
+| `azvhd azure renew NAME` | A new read-only access grant | Explicit command |
+| `azvhd azure close NAME` | Revokes access to the snapshot | Explicit command |
+| `azvhd azure close NAME --delete-snapshot` | Also deletes the snapshot, **only if azvhd created it** (recorded in `azure.json`). Otherwise it refuses before changing anything. | Explicit command and flag |
+
+These use your existing `az login` and its permissions. Azure records them in the subscription's
+activity log. A snapshot is a point-in-time copy, and the source disk and its VM are not modified.
+See [docs/azure/access-and-snapshots.md](docs/azure/access-and-snapshots.md).
+
+## The audit log
+
+Each remote disk's cache directory has an `audit.jsonl` with one line per HTTP request attempt:
+time, method, status, duration, and byte range or page-range window. It contains no URL or token.
+Together with `source.json` (URL without query string, size, ETag, Last-Modified) and
+`azvhd-manifest.csv`, it documents what was read and when. See
+[docs/forensics/evidence-handling.md](docs/forensics/evidence-handling.md).
+
+The audit log is a record kept on the examiner's machine. It is not signed or tamper-evident. If a
+request fails before the cache directory exists (for example the very first `HEAD` with an expired
+SAS URL), that attempt is not recorded.
+
+## Local data at rest
+
+The cache (`~/.cache/azvhd`) holds downloaded disk pages (`chunks.bin`, which can include file
+contents), indexes with every file name and timestamp, and the audit log. Extracted files go where
+you put them. Treat all of these as evidence:
+
+- `chunks.bin` is created with mode 0600. The other cache files and directories are created with your
+  umask (often world-readable). Create the cache directory with mode 0700 before first use, or point
+  `AZVHD_CACHE` at a private, encrypted location.
+- For BitLocker and LUKS volumes, the cache holds ciphertext, but the index holds plaintext file
+  names and metadata, and extracted files are plaintext.
+- `azvhd azure close` keeps the cache. Delete it when the case allows.
+
+## Known limitations
+
+These are known weaknesses in the current version:
+
+- **SAS token in tracebacks.** Some network errors (for example an HTTP 403 after the SAS expired)
+  end the CLI with a Python traceback whose last line contains the full URL including the SAS token,
+  printed to stderr. Check tracebacks before sharing them. The GUI scrubs these messages.
+- **No resource limits** on parsing hostile images (see [Parser faults](#parser-faults)).
+- **Cache permissions** follow the umask except for `chunks.bin`.
+- **Secrets as arguments**: `unlock --recovery-password` and `--passphrase`, and SAS URLs given
+  directly as `DISK` arguments, are visible in the process list.
+- **Keys keyed by the DISK argument**: if you run `unlock` with a raw URL instead of a saved name,
+  the key file records that URL, including its SAS token (the file is 0600).
