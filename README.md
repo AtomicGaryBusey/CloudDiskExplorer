@@ -26,7 +26,7 @@ filesystem's core metadata in a few large parallel batches, then builds a local 
 | XFS | AG inode B+trees level by level, then inode chunks and directory extents | full walk from the cache |
 | FAT, exFAT | (directory walk) | |
 
-Volumes inside LVM (linear logical volumes) and BitLocker get the same planners.
+Volumes inside LVM (linear logical volumes), BitLocker and LUKS get the same planners.
 
 Measured from a home connection (about 7 MB/s) against real Azure disks:
 
@@ -115,7 +115,9 @@ azvhd unlock web01 -v 3 --bek KEY.BEK     # or a BEK file, --recovery-password, 
 ```
 
 The key is verified, then saved with mode 0600. Only ciphertext crosses the network, and
-decryption happens locally. BitLocker volumes keep the fast `$MFT` prefetch, because BitLocker
+decryption happens locally. On Linux ADE disks the OS volume's LUKS header is detached (it lives in
+`/luks/osluksheader` on a separate boot partition); azvhd finds it automatically. The GUI can unlock
+volumes too (**Unlock…**). BitLocker volumes keep the fast `$MFT` prefetch, because BitLocker
 maps sectors one to one. azvhd includes fixes for two bugs in dissect.fve's handling of
 Encrypt-On-Write volumes (used by ADE), which otherwise silently return corrupt data for part of
 the volume (see `azvhd/fvefix.py`).

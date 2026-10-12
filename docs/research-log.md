@@ -17,7 +17,7 @@ All numbers are real measurements against real Azure disks, unless a line says o
 | `ubuntu2004` | Ubuntu 20.04 | 30 GiB | GPT, ext4 | Central US |
 | `rhel9` | RHEL 9 (LVM image) | 64 GiB | GPT, LVM2 `rootvg` with five XFS LVs | Central US |
 | `winade` | Windows Server 2022, Azure Disk Encryption | 127 GiB | GPT, BitLocker (Encrypt-On-Write) | Central US |
-| `ubuntuade` | Ubuntu 22.04, Azure Disk Encryption | 30 GiB + 4 GiB data | dm-crypt (LUKS) | Central US |
+| `ubuntuade` | Ubuntu 22.04, Azure Disk Encryption | 30 GiB + 4 GiB data | LUKS2, detached header for the OS volume | Central US |
 
 ---
 
@@ -262,9 +262,68 @@ number after it.
 - A SAS that you re-grant on a snapshot that is still active keeps the same URL path and ETag, so
   the cache stays valid.
 
-## 15. Open questions
+## 15. Linux Azure Disk Encryption: the header isn't where you expect
 
-- Throughput from inside the same Azure region has not been measured yet; we expect it to be much
-  faster.
-- The XFS planner does not prefetch B+tree-format directories (very large directories).
-- Linux ADE (LUKS) on a real disk: see section 16 when it is complete.
+Ubuntu 22.04 (Gen2, Standard_D2s_v3; ADE needs 8 GB of RAM to encrypt the OS disk) with a 4 GiB
+data disk, `--volume-type All`. In-place OS encryption reported `EncryptionInProgress` for about
+20 minutes.
+
+After encryption, `azvhd info` showed:
+
+- **Data disk:** a normal LUKS volume with its header in place.
+- **OS disk:** the 29.6 GiB root partition had **no LUKS signature at all**. ADE had added a
+  256 MiB **ext2** partition that holds the boot files and `/luks/osluksheader`, a 32 MiB
+  **detached LUKS2 header**. The root partition holds only ciphertext (data offset 0, segment size
+  `dynamic`, `aes-xts-plain64`).
+
+The Key Vault secret holds the passphrase. Its tags are
+`DiskEncryptionKeyFileName=LinuxPassPhraseFileName`, `MachineName` and
+`DiskEncryptionKeyEncryptionAlgorithm`. With the header from one volume and the ciphertext from
+another, the unlock took 0.6 s, and all seeded files on both volumes matched the VM's
+`SHA256SUMS`.
+
+azvhd now finds the detached header automatically. Saved keys store a reference (`1:/luks/osluksheader`),
+not the header itself.
+
+Two bugs that this disk exposed:
+
+- **The ext planner crashed on ext2.** It assumed ext4 group descriptors (`bg_itable_unused`,
+  `bg_flags`). It also lacked the fallback that every planner should have.
+- **LUKS decryption is CPU-bound.** Indexing the 29.6 GiB encrypted root took 64 s with no network
+  requests at all (everything was cached). An unencrypted ext4 volume of similar size took 3 s.
+  The cost is in decrypting the same metadata blocks over and over through dissect's
+  `CryptStream`. A decrypted-page cache above the decrypting stream is the obvious fix.
+
+## 16. "Possible timestomping" is mostly noise on its own
+
+The GUI first flagged any `$STANDARD_INFORMATION` creation time earlier than the `$FILE_NAME`
+creation time. On a clean Windows Server 2019 volume, that matched **145,576 of 158,073 entries
+(92%)**. Setup, servicing, copies and moves rewrite `$FILE_NAME` times, and `$SI` keeps the
+original time. If you require a **whole-second** `$SI` time as well (common for timestomping
+tools), the count drops to **212**. The hint now uses both conditions, and its wording asks you to
+check rather than asserting tampering. Treat any single heuristic like this as a lead, never as a
+conclusion.
+
+## 17. Documentation review as bug hunting
+
+Two rounds of writing reference documentation, each checked statement by statement against the
+code, found **25 real bugs**. Among them:
+
+- **A SAS token leaked in error tracebacks.**
+- **Keys didn't round-trip:** a saved ADE LUKS passphrase reloaded as the wrong value.
+- **A crafted image could make a directory walk loop forever.**
+- **A fix that didn't work:** `cp` filtered named deleted entries by comparing object identities
+  across two separate lookups.
+- **exFAT couldn't be browsed at all.**
+- **Some tests guarded the wrong thing.**
+
+Every fix now has a regression test (`tests/test_regressions.py`). Writing precise documentation
+is one of the most effective reviews we've done.
+
+## 18. Open questions
+
+- Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
+  higher.
+- The XFS planner doesn't prefetch B+tree-format directories (very large directories).
+- LUKS decryption speed (§15).
+- exFAT browsing (dissect.fat has only a low-level exFAT parser).

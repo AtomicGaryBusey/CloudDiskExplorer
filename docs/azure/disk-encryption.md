@@ -53,9 +53,27 @@ automatically. Details: [../findings/dissect-fve-eow.md](../findings/dissect-fve
 
 ## Linux ADE
 
-Linux ADE uses dm-crypt with LUKS headers. With ADE, the encrypted OS volume isn't the bare
-partition you might expect, so `azvhd info` shows the layout that ADE produced. Test status: see
-the [research log](../research-log.md).
+Linux ADE uses dm-crypt with LUKS, but **the OS volume has no LUKS header of its own.** ADE adds a
+small **ext2 boot partition** (256 MiB on Ubuntu 22.04) and keeps a **detached LUKS2 header** in
+`/luks/osluksheader` (32 MiB) there. The root partition holds only ciphertext. Data disks keep a
+normal in-place LUKS header.
+
+```sh
+azvhd info db01
+#   [0]  29.6G luks, header 1:/luks/osluksheader (locked)   <- root, header found automatically
+#   [1] 256.0M ext                                          <- ADE's boot partition
+azvhd unlock db01 -v 0 --keyvault                    # passphrase from Key Vault, header from [1]
+azvhd unlock db01 -v 0 --passphrase '...' --header 1:/luks/osluksheader
+```
+
+The Key Vault secret for Linux holds the passphrase (base64). Its tags are
+`DiskEncryptionKeyFileName=LinuxPassPhraseFileName`, `MachineName` and
+`DiskEncryptionKeyEncryptionAlgorithm`. Saved keys store only a reference to the detached header;
+azvhd reads the header from the disk each time it unlocks the volume.
+
+Measured on Ubuntu 22.04: the unlock took 0.6 s, and all seeded files on the OS and data volumes
+matched the VM's SHA-256 values. Indexing the encrypted root is CPU-bound at the moment (see the
+[research log](../research-log.md) §15).
 
 ## Preparing a test VM
 
