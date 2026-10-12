@@ -27,6 +27,9 @@ from ..disk import UnlockError, detect_encryption, detect_filesystem, encryption
 from ..index import SCHEMA, Index
 
 
+_ENCRYPTION_NAMES = {"bitlocker": "BitLocker", "luks": "LUKS"}
+
+
 class ApiError(Exception):
     """An error with an HTTP status and a short machine-readable code for the frontend."""
 
@@ -398,10 +401,10 @@ class DiskState:
                             inner = self._probe(vol, encryption, resolve_key(all_vols, keys[vol.label]))
                         if vol.label in keys and inner and inner != "locked":
                             fs_type = None if inner == "None" else inner
-                            description = f"{encryption.capitalize()} (unlocked with saved key) · {description}"
+                            description = f"{_ENCRYPTION_NAMES.get(encryption, encryption)} (unlocked with saved key) · {description}"
                         else:
                             locked = True
-                            description = (f"{encryption.capitalize()}-encrypted, locked: unlock it here or run "
+                            description = (f"{_ENCRYPTION_NAMES.get(encryption, encryption)}-encrypted, locked: unlock it here or run "
                                            f"`azvhd unlock {self.name} -v {vol.label} ...` · {description}")
                     vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
                                  "description": description, "offset": vol.offset,

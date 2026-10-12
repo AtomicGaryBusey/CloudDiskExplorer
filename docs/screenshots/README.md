@@ -12,4 +12,5 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `06-rhel-lvm-xfs-layout.png` | RHEL 9: GPT partitions and five LVM logical volumes with XFS |
 | `06b-rhel-xfs-on-lvm-browsing.png` | Browsing XFS on an LVM logical volume |
 | `07-deleted-and-orphaned-files.png` | NTFS `$Orphan`: deleted entries recovered from MFT records, shown struck through |
+| `08-light-registry-hives.png`, `08-dark-registry-hives.png` | `Windows/System32/config` with the SYSTEM hive selected: nanosecond `$STANDARD_INFORMATION` times, MFT record |
 | `09-dark-volume-search.png` | Dark theme; volume-wide search for `*.evtx` |
