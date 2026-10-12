@@ -72,6 +72,45 @@ or dark setting.
 
 ### Explorer tree
 
+![The Explorer tree, from tenant to folder](../screenshots/29-explorer-tree.png)
+
+The tree shows where each disk lives, as Azure Storage Explorer does:
+
+```
+Azure
+└─ tenant (name, short GUID)
+   └─ subscription (name, short GUID)
+      └─ resource group
+         ├─ Virtual machines → VM → its disks, and snapshots of them
+         ├─ Disks and snapshots      (not attached to a VM)
+         └─ Storage accounts → account → blob container → VHD blob
+Local images
+Unplaced SAS URLs
+```
+
+and below each disk, as before: volumes → the filesystem root → folders.
+
+- **Two ways in.** Disks you added (with Add disk, `cdexp add`, or by opening them through Azure)
+  are placed in the hierarchy. With **Show all Azure resources** on (the filter button at the top;
+  the default when `az login` works), the tree also lists everything your sign-in can see: every
+  VM's disks, every snapshot, every storage account, container and VHD blob, loaded as you expand
+  them. Items you have not opened are dimmed; their `...` menu offers **Open…** (a snapshot or blob:
+  a read-only SAS), or **Snapshot and open…** (a disk: Cloud Disk Explorer reads snapshots only,
+  so this first creates an incremental snapshot, which writes to your subscription and needs the
+  box ticked). When the job finishes, the item becomes a disk you can expand.
+- **Where a disk lives** is recorded when it is opened through Azure. A SAS URL pasted in for a
+  blob in your own storage account names the account, container and blob; the tree finds its
+  subscription and resource group (**Locate in Azure**; `cdexp locate`). A managed disk's or
+  snapshot's SAS URL points into a Microsoft-managed storage account and names nothing, so it goes
+  under **Unplaced SAS URLs** until you say which snapshot it is (**Place…**; `cdexp place`).
+- Azure names are case-insensitive, and Azure reports some in capitals (`RG-WEB` and `rg-web` are one
+  resource group): the tree merges them and shows the spelling with lowercase letters.
+- Listing blobs needs a blob data role on the storage account (Storage Blob Data Reader; Storage
+  Blob Delegator for the read-only SAS). Without it, the container shows that message.
+- `cdexp sources --tree` prints the same grouping of your saved disks.
+
+![Snapshot and open](../screenshots/30-snapshot-and-open-dark.png)
+
 - Click a **disk** to open its overview tab. The overview shows the source (the URL without its
   SAS token), size, format (VHD type or raw image), written size, and a table of volumes with their
   filesystem, size, description and index state, and **Open**, **Build index** or **Unlock…**
@@ -90,8 +129,9 @@ or dark setting.
 - **Refresh** on a disk re-reads the disk's source URL and volume list. If the source URL changed
   (for example after `cdexp azure renew`), the disk is reopened, unless an index build or export
   on that disk is running.
-- The buttons at the top of the Explorer add a disk and refresh everything: the list of saved
-  disks, and every disk already opened (as **Refresh** does).
+- The buttons at the top of the Explorer switch between all Azure resources and only added disks,
+  add a disk, and refresh everything: the list of saved disks, every disk already opened (as
+  **Refresh** does), and the Azure listings.
 
 ### File grid
 

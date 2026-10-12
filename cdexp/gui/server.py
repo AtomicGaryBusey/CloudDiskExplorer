@@ -142,7 +142,9 @@ class App:
     # -- disks -------------------------------------------------------------------------------
 
     def list_disks(self):
-        return [{"name": name, "description": cli._describe(value)}
+        from .. import placement
+
+        return [{"name": name, "description": cli._describe(value), "placement": _scrubbed(placement.of(name, value))}
                 for name, value in sorted(cli._load_sources().items())]
 
     def add_disk(self, body):
@@ -175,6 +177,9 @@ class App:
             raise ApiError(404, f"unknown disk {name!r}", "no_disk")
         del sources[name]
         cli._save_sources(sources)
+        from .. import placement
+
+        placement.forget(name)
         self.library.forget(name)
         return {"removed": name}
 
@@ -475,6 +480,25 @@ def _azure_call(func):
         raise ApiError(400, scrub(str(exc.code)), "bad_request") from None
 
 
+def _subscription(query) -> str:
+    subscription = query.get("subscription", "")
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", subscription):
+        raise ApiError(400, "subscription must be a subscription ID", "bad_request")
+    return subscription
+
+
+def _storage_name(query, key: str) -> str:
+    value = query.get(key, "")
+    if not re.fullmatch(r"[a-z0-9]{3,24}" if key == "account" else r"[a-z0-9$][a-z0-9-]{2,62}", value):
+        raise ApiError(400, f"{key} is not a valid storage {key} name", "bad_request")
+    return value
+
+
+def _scrubbed(placement: dict) -> dict:
+    """A placement never carries a URL query (SAS); local paths are the user's own."""
+    return {k: (scrub(v) if isinstance(v, str) else v) for k, v in placement.items()}
+
+
 def _duration(value) -> str:
     if not isinstance(value, str) or not re.fullmatch(r"\d+(\.\d+)?[smhd]|\d+", value.strip()):
         raise ApiError(400, "duration must be like 30m, 4h or 1d", "bad_request")
@@ -647,6 +671,35 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(201, app.analyses.issue_ticket(job_id, self._body()))
             case ("GET", "jobs", job_id, "result", "download"):
                 return self._result_download(job_id, query)
+            case ("POST", "disks", name, "locate"):
+                from .. import placement
+
+                if name not in cli._load_sources():
+                    raise ApiError(404, f"unknown disk {name!r}", "no_disk")
+                return self._json(200, _scrubbed(_azure_call(lambda: placement.locate(name))))
+            case ("POST", "disks", name, "place"):
+                from .. import placement
+
+                resource_id = self._body().get("resource_id")
+                if not isinstance(resource_id, str):
+                    raise ApiError(400, "resource_id is required", "bad_request")
+                return self._json(200, _scrubbed(_azure_call(lambda: placement.place(name, resource_id.strip()))))
+            case ("GET", "azure", "tenants"):
+                def tenants():
+                    from .. import placement
+
+                    azure = _azure_module()
+                    placement.remember_accounts(azure.accounts())
+                    return azure.tenants()
+                return self._json(200, _azure_call(tenants))
+            case ("GET", "azure", "storage-accounts"):
+                return self._json(200, _azure_call(lambda: _azure_module().storage_accounts(_subscription(query))))
+            case ("GET", "azure", "containers"):
+                return self._json(200, _azure_call(lambda: _azure_module().containers(
+                    _subscription(query), _storage_name(query, "account"))))
+            case ("GET", "azure", "blobs"):
+                return self._json(200, _azure_call(lambda: _azure_module().blobs(
+                    _subscription(query), _storage_name(query, "account"), _storage_name(query, "container"))))
             case ("GET", "azure", "subscriptions"):
                 return self._json(200, _azure_call(lambda: [{"id": s["id"], "name": s["name"],
                                                              "isDefault": bool(s.get("isDefault"))}

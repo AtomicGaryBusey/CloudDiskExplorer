@@ -406,12 +406,97 @@ def cmd_remove(args):
         raise SystemExit(f"unknown name {args.name!r}; see `cdexp sources`")
     del sources[args.name]
     _save_sources(sources)
+    from . import placement
+
+    placement.forget(args.name)
     log(f"removed {args.name}; its cache and any saved keys are kept (`cdexp info` shows the cache path before removal)")
 
 
 def cmd_sources(args):
-    for name, value in sorted(_load_sources().items()):
-        print(f"{name}\t{_describe(value)}")
+    if not args.tree:
+        for name, value in sorted(_load_sources().items()):
+            print(f"{name}\t{_describe(value)}")
+        return
+    for line in source_tree(_load_sources()):
+        print(line)
+
+
+def source_tree(sources: dict) -> list[str]:
+    """Saved names grouped as the GUI's Explorer tree groups them (`sources --tree`)."""
+    from . import placement
+
+    def short(guid):
+        return f" ({guid[:8]}…)" if guid else ""
+
+    tree: dict = {}
+    for name, value in sources.items():
+        p = placement.of(name, value)
+        if p["cloud"] == "azure":
+            tenant = (p.get("tenant_name") or p.get("tenant_id") or "unknown tenant") + short(p.get("tenant_id"))
+            sub = (p.get("subscription_name") or p.get("subscription_id") or "unknown subscription") \
+                + short(p.get("subscription_id"))
+            group = p.get("resource_group") or "unknown resource group"
+            if p["kind"] == "blob":
+                path = ["Azure", tenant, sub, group, "Storage accounts", p["storage_account"], p["container"],
+                        f"{p['blob']}  [{name}]"]
+            elif p.get("vm"):
+                path = ["Azure", tenant, sub, group, "Virtual machines", p["vm"], f"{p['resource_name']}  [{name}]"]
+            else:
+                path = ["Azure", tenant, sub, group, "Disks and snapshots", f"{p['resource_name']}  [{name}]"]
+        elif p["cloud"] == "local":
+            path = ["Local images", f"{name}  ({_printable(p['path'])})"]
+        else:
+            path = ["Unplaced SAS URLs", f"{name}  ({p.get('host')})"]
+        node = tree
+        for part in path:
+            node = node.setdefault(part, {})
+    lines: list[str] = []
+
+    def merge(node: dict) -> dict:
+        """Azure names are case-insensitive (one resource group comes back as both "Rg" and "RG"): merge
+        children that differ only in case, keeping the spelling with lowercase letters."""
+        merged: dict = {}
+        spelling: dict = {}
+        def combine(a: dict, b: dict) -> dict:
+            out = dict(a)
+            for key, child in b.items():
+                out[key] = combine(out[key], child) if key in out else child
+            return out
+
+        for key, child in node.items():
+            low = key.lower()
+            if low in merged:
+                merged[low] = combine(merged[low], child)
+                if key != key.upper():
+                    spelling[low] = key
+            else:
+                merged[low], spelling[low] = child, key
+        return {spelling[low]: merge(child) for low, child in merged.items()}
+
+    tree = merge(tree)
+
+    def walk(node, depth):
+        for key in sorted(node, key=str.lower):
+            lines.append("  " * depth + _printable(key))
+            walk(node[key], depth + 1)
+    walk(tree, 0)
+    return lines
+
+
+def cmd_locate(args):
+    from . import placement
+
+    p = placement.locate(args.name)
+    log(f"{args.name}: subscription {p.get('subscription_name') or p.get('subscription_id')}, "
+        f"resource group {p.get('resource_group')}")
+
+
+def cmd_place(args):
+    from . import placement
+
+    p = placement.place(args.name, args.resource_id)
+    log(f"{args.name}: {p['kind']} {p['resource_name']} in {p['resource_group']}"
+        + (f" (VM {p['vm']})" if p.get("vm") else ""))
 
 
 def cmd_info(args):
@@ -1186,6 +1271,42 @@ def azure_resources(subscription_id: str) -> list[dict]:
 
 
 @_azure
+def cmd_azure_tenants(args):
+    from . import azure, placement
+
+    found = azure.tenants()
+    placement.remember_accounts(azure.accounts())
+    for tenant in found:
+        print(f"tenant {tenant['name'] or '-'} ({tenant['id']}) {tenant['domain'] or ''}".rstrip())
+        for sub in tenant["subscriptions"]:
+            print(f"  subscription {sub['name']} ({sub['id']}){'  [default]' if sub['isDefault'] else ''}")
+
+
+@_azure
+def cmd_azure_blobs(args):
+    from . import azure
+
+    subscription = args.subscription
+    parts = args.path.split("/", 1) if args.path else []
+    if parts and subscription is None:
+        found = azure.find_storage_account(parts[0])
+        if found is None:
+            raise SystemExit(f"no storage account {parts[0]!r} in the subscriptions you can see")
+        subscription = found["subscription"]
+    if not parts:
+        subs = [subscription] if subscription else [s["id"] for s in azure.accounts() if s.get("isDefault")]
+        for sub in subs:
+            for account in azure.storage_accounts(sub):
+                print(f"{account['name']:<26} {account['resourceGroup']:<24} {account['kind']}")
+    elif len(parts) == 1:
+        for container in azure.containers(subscription, parts[0]):
+            print(container)
+    else:
+        for blob in azure.blobs(subscription, parts[0], parts[1]):
+            print(f"{blob['type'] or '-':<10} {blob['size'] or 0:>14}  {blob['name']}")
+
+
+@_azure
 def cmd_azure_disks(args):
     from . import azure
 
@@ -1214,8 +1335,12 @@ def azure_open(target_name: str, name: str, snapshot: bool, duration: str, subsc
     """Grant a read-only SAS on a snapshot (snapshotting a disk first if asked) and save it under `name`."""
     from . import azure
 
+    from . import placement
+
     if name in _load_sources():
         raise SystemExit(f"{name!r} is already a saved name; choose another, or `azure renew` / `remove` it first")
+    if not target_name.startswith("/") and target_name.count("/") >= 2:
+        return _azure_open_blob(target_name, name, duration, subscription, log)
     target = azure.find(target_name, subscription)
     warning = azure.readability_warning(target) if "ade" in target else None
     if warning:
@@ -1251,6 +1376,43 @@ def azure_open(target_name: str, name: str, snapshot: bool, duration: str, subsc
         "expires": int(time.time()) + seconds,
     }
     _save_azure_state(state)
+    try:  # where it lives, for the Explorer tree; never a reason to fail the open
+        placement.remember_accounts(azure.accounts())
+        placement.record(name, placement.describe_resource(snapshot_id))
+    except azure.AzureError:
+        try:
+            placement.record(name, placement.from_resource_id(snapshot_id))
+        except azure.AzureError:
+            log("note: could not record where this snapshot lives; `cdexp place` can")
+    log(f"saved as {name!r}; try: cdexp info {name}")
+    return state[name]
+
+
+def _azure_open_blob(path: str, name: str, duration: str, subscription: str | None, log) -> dict:
+    """`azure open ACCOUNT/CONTAINER/BLOB`: a read-only user-delegation SAS on a VHD in a storage account."""
+    from . import azure, placement
+
+    account, container, blob = path.split("/", 2)
+    found = azure.find_storage_account(account) if subscription is None else None
+    subscription = subscription or (found or {}).get("subscription")
+    if subscription is None:
+        raise SystemExit(f"no storage account {account!r} in the subscriptions you can see")
+    seconds = _parse_duration(duration)
+    log(f"granting read-only access to {account}/{container}/{blob} for {duration} (user delegation SAS)")
+    url = azure.blob_read_url(subscription, account, container, blob, seconds)
+    sas_file = CONFIG / "sas" / name
+    azure.write_secret(sas_file, url)
+    sources = _load_sources()
+    sources[name] = f"@{sas_file}"
+    _save_sources(sources)
+    state = _azure_state()
+    state[name] = {"blob": {"subscription": subscription, "account": account, "container": container, "blob": blob},
+                   "created_by_cdexp": False, "expires": int(time.time()) + seconds}
+    _save_azure_state(state)
+    if found is None:
+        found = next((a for a in azure.storage_accounts(subscription) if a["name"].lower() == account.lower()), {})
+    placement.remember_accounts(azure.accounts())
+    placement.record(name, placement.from_blob(account, container, blob, subscription, found.get("resourceGroup")))
     log(f"saved as {name!r}; try: cdexp info {name}")
     return state[name]
 
@@ -1268,7 +1430,11 @@ def azure_renew(name: str, duration: str, log) -> dict:
     if name not in state:
         raise SystemExit(f"{name!r} was not opened with `cdexp azure open`")
     seconds = _parse_duration(duration)
-    url = azure.grant_read(state[name]["snapshot"], seconds)
+    if "blob" in state[name]:
+        b = state[name]["blob"]
+        url = azure.blob_read_url(b["subscription"], b["account"], b["container"], b["blob"], seconds)
+    else:
+        url = azure.grant_read(state[name]["snapshot"], seconds)
     azure.write_secret(CONFIG / "sas" / name, url)
     state[name]["expires"] = int(time.time()) + seconds
     _save_azure_state(state)
@@ -1291,8 +1457,14 @@ def azure_close(name: str, delete_snapshot: bool, log) -> None:
         raise SystemExit(f"{name!r} was not opened with `cdexp azure open`")
     if delete_snapshot and not _created_by_us(entry):
         raise SystemExit("refusing to delete a snapshot Cloud Disk Explorer did not create (nothing was changed)")
-    azure.revoke(entry["snapshot"])
-    log(f"revoked access to {entry['snapshot'].rsplit('/', 1)[-1]}")
+    if "blob" in entry:
+        # A user delegation SAS cannot be revoked on its own (only every delegation key of the account at
+        # once); it is forgotten here and stops working when it expires.
+        log(f"forgot the read-only SAS for {entry['blob']['account']}/{entry['blob']['container']}/"
+            f"{entry['blob']['blob']}; it stays valid until {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(entry['expires']))}")
+    else:
+        azure.revoke(entry["snapshot"])
+        log(f"revoked access to {entry['snapshot'].rsplit('/', 1)[-1]}")
     if delete_snapshot:
         azure.delete_snapshot(entry["snapshot"])
         log("deleted snapshot")
@@ -1302,6 +1474,9 @@ def azure_close(name: str, delete_snapshot: bool, log) -> None:
     _save_sources(sources)
     del state[name]
     _save_azure_state(state)
+    from . import placement
+
+    placement.forget(name)
     log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
 
 
@@ -1335,7 +1510,18 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_add)
 
     p = sub.add_parser("sources", help="list saved disks")
+    p.add_argument("--tree", action="store_true",
+                   help="group them as the GUI's Explorer tree does: tenant, subscription, resource group, ...")
     p.set_defaults(func=cmd_sources)
+
+    p = sub.add_parser("locate", help="find where a saved blob SAS URL (or opened snapshot) lives in Azure")
+    p.add_argument("name")
+    p.set_defaults(func=_azure(cmd_locate))
+
+    p = sub.add_parser("place", help="say which Azure disk or snapshot a saved SAS URL is (for the tree)")
+    p.add_argument("name")
+    p.add_argument("resource_id", help="/subscriptions/.../resourceGroups/.../providers/Microsoft.Compute/snapshots/NAME")
+    p.set_defaults(func=_azure(cmd_place))
 
     disk_command("info", cmd_info, "show disk layout, volumes and filesystems", volume=False)
     disk_command("index", cmd_index, "(re)build the file index for a volume")
@@ -1470,12 +1656,19 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     azure = sub.add_parser("azure", help="list Azure disks/snapshots and open them (uses your `az login`)")
     azure_sub = azure.add_subparsers(dest="azure_command", required=True)
+    p = azure_sub.add_parser("tenants", help="list tenants and subscriptions you can see (`az account list`)")
+    p.set_defaults(func=cmd_azure_tenants)
+    p = azure_sub.add_parser("blobs", help="list storage accounts, containers of ACCOUNT, or disk images in ACCOUNT/CONTAINER")
+    p.add_argument("path", nargs="?", metavar="ACCOUNT[/CONTAINER]")
+    p.add_argument("--subscription")
+    p.set_defaults(func=cmd_azure_blobs)
     p = azure_sub.add_parser("disks", help="list managed disks and snapshots")
     p.add_argument("--subscription")
     p.add_argument("--all-subscriptions", action="store_true")
     p.set_defaults(func=cmd_azure_disks)
-    p = azure_sub.add_parser("open", help="grant read-only SAS on a snapshot and save it under a name")
-    p.add_argument("target", help="snapshot or disk name, or full resource ID")
+    p = azure_sub.add_parser("open", help="grant read-only SAS on a snapshot (or a VHD blob) and save it under a name")
+    p.add_argument("target", help="snapshot or disk name, full resource ID, or ACCOUNT/CONTAINER/BLOB for a VHD in a "
+                                   "storage account (user delegation SAS, at most 7 days)")
     p.add_argument("--name", required=True, help="short name to use with other cdexp commands")
     p.add_argument("--snapshot", action="store_true", help="target is a disk: snapshot it first (writes to Azure)")
     p.add_argument("--duration", default="4h", help="SAS lifetime, e.g. 30m, 4h, 1d (default 4h)")

@@ -737,6 +737,49 @@ These run `az`, as the CLI does, with the signed-in account.
 
 Errors: `502 azure` with the `az` message, `400 bad_request`.
 
+### The Explorer tree: where each disk lives
+
+`GET /api/disks` gives each disk a `placement`, which the Explorer tree groups by:
+
+```json
+{"name": "web01", "description": "...", "placement": {
+  "cloud": "azure", "tenant_id": "...", "tenant_name": "Contoso", "subscription_id": "...",
+  "subscription_name": "Production", "resource_group": "rg-webfarm",
+  "kind": "snapshot", "resource_name": "web01-osdisk-snap", "resource_id": "/subscriptions/.../snapshots/...",
+  "source_disk": "web01-osdisk", "vm": "web01"}}
+```
+
+| `cloud` | `kind` | Fields | Tree position |
+|---|---|---|---|
+| `azure` | `snapshot`, `disk` | tenant, subscription, `resource_group`, `resource_name`, `resource_id`, `vm` (disk's VM, or the snapshot's source disk's VM when known), `source_disk` | Azure → tenant → subscription → resource group → Virtual machines → VM (or Disks and snapshots) |
+| `azure` | `blob` | tenant, subscription and `resource_group` when known (`null` until located), `storage_account`, `container`, `blob` | … → resource group → Storage accounts → account → container → blob |
+| `unplaced` | — | `host` | Unplaced SAS URLs (a managed snapshot's SAS URL names no snapshot) |
+| `local` | — | `path` | Local images |
+
+Placements are saved in `~/.config/clouddiskexplorer/placements.json` when a disk is opened through
+Azure, and worked out from the URL for blob SAS URLs. Any of the tenant and subscription names may be
+`null` when `az` is not signed in; the tree then shows the GUIDs.
+
+- `POST /api/disks/{disk}/locate` (no body): find a blob URL's subscription and resource group
+  through `az` (`cdexp locate NAME`). Response `200`: the new `placement`.
+- `POST /api/disks/{disk}/place` `{"resource_id": "/subscriptions/.../snapshots/NAME"}`: say which
+  snapshot or disk an unplaced SAS URL is (`cdexp place NAME RESOURCE_ID`). Response `200`: the
+  `placement`.
+
+Browsing what the signed-in account can see (each is the CLI's `azure ...` listing):
+
+| Request | CLI | Response |
+|---|---|---|
+| `GET /api/azure/tenants` | `azure tenants` | `[{"id", "name", "domain", "subscriptions": [{"id", "name", "isDefault"}]}]` |
+| `GET /api/azure/resources?subscription=ID` | `azure disks --subscription ID` | as before; disks carry `vm`, snapshots `source` (the source disk's name) |
+| `GET /api/azure/storage-accounts?subscription=ID` | `azure blobs --subscription ID` | `[{"name", "resourceGroup", "id", "kind"}]` |
+| `GET /api/azure/containers?subscription=ID&account=NAME` | `azure blobs ACCOUNT` | `["name", ...]` (needs a Storage Blob Data role) |
+| `GET /api/azure/blobs?subscription=ID&account=NAME&container=NAME` | `azure blobs ACCOUNT/CONTAINER` | `[{"name", "size", "type"}]`: page blobs and disk images (`.vhd`, `.vhdx`, `.img`, `.raw`, `.dd`), at most 5000 |
+
+`POST /api/azure/open` also takes a blob as `target`: `"ACCOUNT/CONTAINER/BLOB"` (with `subscription`).
+It grants a read-only user-delegation SAS (at most 7 days; needs Storage Blob Delegator, or a data
+role) instead of a snapshot SAS. As for snapshots, the CLI is `cdexp azure open ACCOUNT/CONTAINER/BLOB`.
+
 ### Other additions
 
 - `GET .../find` takes `with`: a comma-separated list of `find --with` filters (`ea`, `object-id`,

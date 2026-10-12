@@ -68,9 +68,31 @@ export interface NtfsDetails {
 export const entryKey = (e: Pick<Entry, "path" | "ref" | "deleted" | "stream">) =>
   `${e.path}\u0000${e.ref ?? ""}\u0000${e.deleted ? 1 : 0}\u0000${e.stream ?? ""}`;
 
+/** Where a saved disk lives, for the Explorer tree (see docs/reference/gui-api.md). */
+export interface Placement {
+  cloud: "azure" | "unplaced" | "local";
+  tenant_id?: string | null;
+  tenant_name?: string | null;
+  subscription_id?: string | null;
+  subscription_name?: string | null;
+  resource_group?: string | null;
+  kind?: "snapshot" | "disk" | "blob";
+  resource_name?: string | null;
+  resource_id?: string | null;
+  source_disk?: string | null;
+  vm?: string | null;
+  storage_account?: string | null;
+  container?: string | null;
+  blob?: string | null;
+  host?: string | null;
+  path?: string | null;
+}
+
 export interface DiskSummary {
   name: string;
   description: string;
+  /** Missing from servers older than the tree hierarchy. */
+  placement?: Placement;
 }
 
 export interface VolumeInfo {
@@ -189,6 +211,26 @@ export interface AzureResource {
   vm: string | null;
   source: string | null;
   warning: string | null;
+}
+
+export interface AzureTenant {
+  id: string;
+  name: string | null;
+  domain: string | null;
+  subscriptions: AzureSubscription[];
+}
+
+export interface AzureStorageAccount {
+  name: string;
+  resourceGroup: string;
+  id: string;
+  kind: string | null;
+}
+
+export interface AzureBlob {
+  name: string;
+  size: number | null;
+  type: string | null;
 }
 
 export interface AzureOpened {
@@ -339,6 +381,22 @@ export const api = {
   azureSubscriptions: async () => (await call<AzureSubscription[]>("GET", "/api/azure/subscriptions")).data,
   azureResources: async (subscription: string) =>
     (await call<AzureResource[]>("GET", `/api/azure/resources?subscription=${enc(subscription)}`)).data,
+  azureTenants: async () => (await call<AzureTenant[]>("GET", "/api/azure/tenants")).data,
+  azureStorageAccounts: async (subscription: string) =>
+    (await call<AzureStorageAccount[]>("GET", `/api/azure/storage-accounts?subscription=${enc(subscription)}`)).data,
+  azureContainers: async (subscription: string, account: string) =>
+    (await call<string[]>("GET", `/api/azure/containers?subscription=${enc(subscription)}&account=${enc(account)}`)).data,
+  azureBlobs: async (subscription: string, account: string, container: string) =>
+    (
+      await call<AzureBlob[]>(
+        "GET",
+        `/api/azure/blobs?subscription=${enc(subscription)}&account=${enc(account)}&container=${enc(container)}`,
+      )
+    ).data,
+  locateDisk: async (name: string) =>
+    (await call<{ placement: Placement }>("POST", `/api/disks/${enc(name)}/locate`)).data,
+  placeDisk: async (name: string, resourceId: string) =>
+    (await call<{ placement: Placement }>("POST", `/api/disks/${enc(name)}/place`, { resource_id: resourceId })).data,
   azureOpened: async () => (await call<Record<string, AzureOpened>>("GET", "/api/azure/opened")).data,
   azureOpen: async (body: { target: string; name: string; snapshot: boolean; duration: string; subscription?: string }) =>
     (await call<{ job: Job }>("POST", "/api/azure/open", body)).data.job,

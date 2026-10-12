@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+// The Explorer tree. Like Azure Storage Explorer, disks are shown where they live:
+//   Azure → tenant → subscription → resource group → Virtual machines → VM → disks and snapshots
+//                                                  → Disks and snapshots
+//                                                  → Storage accounts → account → container → blob
+//   Local images · Unplaced SAS URLs
+// then, below each saved disk, its volumes, filesystem root and folders (unchanged). Saved disks are
+// placed by their `placement` (GET /api/disks). With "Show all Azure resources" on, everything the
+// `az login` account can see is listed too, loaded as each level is expanded, and can be opened from
+// here (`cdexp azure open`). Azure returns names with varying case, so grouping ignores case.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import {
   Button,
@@ -20,24 +29,54 @@ import {
   ArrowClockwise16Regular,
   ArrowClockwise20Regular,
   Beaker16Regular,
+  BoxMultiple20Regular,
+  Building20Regular,
+  Camera16Regular,
+  Camera20Regular,
+  Cloud20Regular,
+  Cube20Regular,
   DataUsage16Regular,
   Database20Regular,
   DatabaseSearch20Regular,
   Delete16Regular,
+  Desktop20Regular,
+  Document20Regular,
+  Filter20Regular,
   Folder20Filled,
+  Folder20Regular,
   FolderOpen20Filled,
   HardDrive20Regular,
   Info16Regular,
+  Key20Regular,
+  Laptop20Regular,
   LockClosed20Regular,
   LockOpen16Regular,
   MoreHorizontal20Regular,
   Open16Regular,
+  Pin16Regular,
+  QuestionCircle20Regular,
+  Search16Regular,
   ServerMultiple20Regular,
+  Storage20Regular,
   Warning16Regular,
 } from "@fluentui/react-icons";
-import { api, isLocked, type AnalysisKind, type DiskInfo, type DiskSummary, type Entry, type VolumeInfo } from "./api";
+import {
+  api,
+  isLocked,
+  type AnalysisKind,
+  type AzureBlob,
+  type AzureResource,
+  type AzureStorageAccount,
+  type AzureTenant,
+  type DiskInfo,
+  type DiskSummary,
+  type Entry,
+  type Job,
+  type VolumeInfo,
+} from "./api";
 import { AnalyzeMenuItems } from "./AnalysisDialogs";
 import { displayName, formatBytes, fsLabel } from "./format";
+import { OpenTargetDialog, PlaceDialog, type OpenTarget } from "./TreeDialogs";
 
 export type DiskState = DiskInfo | { error: string } | "loading";
 
@@ -56,15 +95,37 @@ interface Props {
   onRemoveDisk: (name: string) => void;
   /** Start an analysis: volume null for disk-level ones (page ranges). */
   onAnalyze: (disk: string, volume: VolumeInfo | null, kind: AnalysisKind) => void;
+  /** An `azure open` job started from the tree; App tracks it and reloads disks when it ends. */
+  onAzureJob: (job: Job) => void;
+  /** Re-fetch the saved disk list (after locate, place, or tenant names became known). */
+  onDisksChanged: () => void;
+  notify: (message: string, intent?: "success" | "error" | "info") => void;
   width: number;
 }
 
 type FolderState = Entry[] | "loading" | { error: string };
+type Loadable<T> = T | "loading" | { error: string };
+type SubData = { resources: AzureResource[]; accounts: AzureStorageAccount[]; accountsError: string | null };
 
 const SEP = "\u0000";
 const diskId = (d: string) => `d${SEP}${d}`;
 const volId = (d: string, v: string) => `v${SEP}${d}${SEP}${v}`;
 const folderId = (d: string, v: string, p: string) => `f${SEP}${d}${SEP}${v}${SEP}${p}`;
+const nodeId = (...parts: string[]) => parts.join(SEP);
+
+const BROWSE_KEY = "cdexp-tree-browse";
+const lc = (s: string | null | undefined) => (s ?? "").toLowerCase();
+const shortGuid = (id: string) => (id.length > 9 ? `${id.slice(0, 8)}…` : id);
+const byName = <T,>(key: (x: T) => string) => (a: T, b: T) =>
+  key(a).localeCompare(key(b), undefined, { sensitivity: "base", numeric: true });
+const isError = (x: unknown): x is { error: string } => typeof x === "object" && x !== null && "error" in x;
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Keep one display name per case-insensitive key: the variant with lowercase letters, else the first seen. */
+function better(current: string | undefined, candidate: string): string {
+  if (current === undefined) return candidate;
+  return !/[a-z]/.test(current) && /[a-z]/.test(candidate) ? candidate : current;
+}
 
 function ItemMenu({ children }: { children: React.ReactNode }) {
   return (
@@ -85,15 +146,161 @@ function ItemMenu({ children }: { children: React.ReactNode }) {
   );
 }
 
+function Hint({ value, icon, children, onClick }: { value: string; icon?: React.ReactElement; children: React.ReactNode; onClick?: () => void }) {
+  return (
+    <TreeItem itemType="leaf" value={value}>
+      <TreeItemLayout iconBefore={icon} onClick={onClick}>
+        <span className="tree-hint">{children}</span>
+      </TreeItemLayout>
+    </TreeItem>
+  );
+}
+
+function Guid({ name, id, fallback }: { name: string | null | undefined; id: string; fallback: string }) {
+  return (
+    <Tooltip content={`${name ? `${name}: ` : ""}${id}`} relationship="description">
+      <span>
+        {name || fallback}
+        {id && <span className="tree-secondary mono">{shortGuid(id)}</span>}
+      </span>
+    </Tooltip>
+  );
+}
+
+// -- grouping ---------------------------------------------------------------------------------
+
+/** A disk, snapshot or blob in the tree: a saved disk (expandable), or a browsed resource not saved yet. */
+interface Item {
+  key: string;
+  label: string;
+  kind: "snapshot" | "disk" | "blob";
+  saved?: DiskSummary;
+  resource?: AzureResource;
+  blob?: AzureBlob;
+}
+
+interface AccountNode {
+  name: string;
+  resourceGroup: string | null;
+  browsed: boolean;
+  saved: DiskSummary[];
+}
+
+interface GroupNode {
+  name: string;
+  vms: Map<string, { name: string; items: Item[] }>;
+  loose: Item[];
+  accounts: Map<string, AccountNode>;
+}
+
+interface SubNode {
+  id: string;
+  name: string | null;
+  saved: DiskSummary[];
+}
+
+interface TenantNode {
+  id: string; // "" for an unknown tenant
+  name: string | null;
+  domain: string | null;
+  subs: Map<string, SubNode>;
+}
+
+function groupOf(groups: Map<string, GroupNode>, name: string): GroupNode {
+  const key = lc(name);
+  let g = groups.get(key);
+  if (!g) {
+    g = { name, vms: new Map(), loose: [], accounts: new Map() };
+    groups.set(key, g);
+  } else g.name = better(g.name, name);
+  return g;
+}
+
+function addItem(g: GroupNode, item: Item, vm: string | null | undefined) {
+  if (vm) {
+    const key = lc(vm);
+    const node = g.vms.get(key) ?? { name: vm, items: [] };
+    node.name = better(node.name, vm);
+    node.items.push(item);
+    g.vms.set(key, node);
+  } else g.loose.push(item);
+}
+
+function savedItem(d: DiskSummary): Item {
+  const p = d.placement!;
+  return { key: `s${SEP}${d.name}`, label: d.name, kind: (p.kind ?? "snapshot") as Item["kind"], saved: d };
+}
+
+/** Resource groups of one subscription: saved disks placed there, merged with what browsing found. */
+function buildGroups(saved: DiskSummary[], browse: SubData | null): Map<string, GroupNode> {
+  const groups = new Map<string, GroupNode>();
+  const savedById = new Map<string, DiskSummary>();
+  for (const d of saved) if (d.placement?.resource_id) savedById.set(lc(d.placement.resource_id), d);
+  const matched = new Set<string>();
+  if (browse) {
+    const diskVm = new Map<string, string>();
+    for (const r of browse.resources) if (r.kind === "disk" && r.vm) diskVm.set(lc(r.name), r.vm);
+    for (const r of browse.resources) {
+      const g = groupOf(groups, r.resourceGroup);
+      const vm = r.kind === "disk" ? r.vm : r.source ? diskVm.get(lc(r.source)) : null;
+      const s = savedById.get(lc(r.id));
+      if (s) matched.add(s.name);
+      addItem(g, { key: s ? `s${SEP}${s.name}` : `r${SEP}${lc(r.id)}`, label: s ? s.name : r.name, kind: r.kind, saved: s, resource: r }, vm);
+    }
+    for (const a of browse.accounts) {
+      const g = groupOf(groups, a.resourceGroup);
+      const key = lc(a.name);
+      const node = g.accounts.get(key) ?? { name: a.name, resourceGroup: a.resourceGroup, browsed: true, saved: [] };
+      node.browsed = true;
+      g.accounts.set(key, node);
+    }
+  }
+  for (const d of saved) {
+    if (matched.has(d.name)) continue;
+    const p = d.placement!;
+    if (p.kind === "blob") {
+      const account = p.storage_account ?? "?";
+      // A located blob has its group; find the account wherever browsing put it, else under its group.
+      let node: AccountNode | undefined;
+      for (const g of groups.values()) node ??= g.accounts.get(lc(account));
+      if (!node) {
+        const g = groupOf(groups, p.resource_group ?? "(resource group unknown)");
+        node = { name: account, resourceGroup: p.resource_group ?? null, browsed: false, saved: [] };
+        g.accounts.set(lc(account), node);
+      }
+      node.saved.push(d);
+      continue;
+    }
+    addItem(groupOf(groups, p.resource_group ?? "(resource group unknown)"), savedItem(d), p.vm);
+  }
+  return groups;
+}
+
+// -- component ------------------------------------------------------------------------------
+
 export function ExplorerTree(props: Props) {
   const { disks, diskInfo, activeLocation } = props;
-  const [openItems, setOpenItems] = useState<Set<string>>(new Set(["root"]));
+  const [openItems, setOpenItems] = useState<Set<string>>(new Set(["azure", "local", "unplaced", "other"]));
   const [folders, setFolders] = useState<Record<string, FolderState>>({});
+  const [browseAll, setBrowseAll] = useState(() => localStorage.getItem(BROWSE_KEY) !== "added");
+  const [tenants, setTenants] = useState<Loadable<AzureTenant[]> | undefined>(undefined);
+  const [subData, setSubData] = useState<Record<string, Loadable<SubData>>>({});
+  const [containers, setContainers] = useState<Record<string, Loadable<string[]>>>({});
+  const [blobs, setBlobs] = useState<Record<string, Loadable<AzureBlob[]>>>({});
+  const [dialog, setDialog] = useState<{ kind: "open"; target: OpenTarget } | { kind: "place"; disk: string } | null>(null);
+  const located = useRef(new Set<string>());
+  const { onDisksChanged, notify } = props;
 
   // Index builds or refreshes invalidate the folder cache; reload whatever is open.
   useEffect(() => {
     setFolders({});
   }, [props.reloadKey]);
+
+  const toggleBrowse = () =>
+    setBrowseAll((b) => {
+      localStorage.setItem(BROWSE_KEY, b ? "added" : "all");
+      return !b;
+    });
 
   const loadFolder = useCallback(async (disk: string, volume: string, path: string) => {
     const id = folderId(disk, volume, path);
@@ -102,19 +309,162 @@ export function ExplorerTree(props: Props) {
       const rows = await api.ls(disk, volume, path, false);
       setFolders((f) => ({ ...f, [id]: rows.filter((r) => r.kind === "dir") }));
     } catch (e) {
-      setFolders((f) => ({ ...f, [id]: { error: e instanceof Error ? e.message : String(e) } }));
+      setFolders((f) => ({ ...f, [id]: { error: errorText(e) } }));
     }
   }, []);
+
+  // -- Azure browsing ------------------------------------------------------------------------
+
+  const loadTenants = useCallback(async () => {
+    setTenants("loading");
+    try {
+      setTenants(await api.azureTenants());
+      // The server fills tenant and subscription names into placements from this same call.
+      onDisksChanged();
+    } catch (e) {
+      setTenants({ error: errorText(e) });
+    }
+  }, [onDisksChanged]);
+
+  // Blob SAS URLs not yet located in a subscription: locate each once, when az is known to work.
+  useEffect(() => {
+    if (!Array.isArray(tenants) || !disks) return;
+    const pending = disks.filter(
+      (d) => d.placement?.cloud === "azure" && d.placement.kind === "blob" && !d.placement.subscription_id && !located.current.has(d.name),
+    );
+    if (!pending.length) return;
+    pending.forEach((d) => located.current.add(d.name));
+    Promise.allSettled(pending.map((d) => api.locateDisk(d.name))).then((results) => {
+      if (results.some((r) => r.status === "fulfilled")) onDisksChanged();
+    });
+  }, [tenants, disks, onDisksChanged]);
+
+  const loadSub = useCallback(async (sub: string) => {
+    setSubData((s) => ({ ...s, [sub]: "loading" }));
+    const [resources, accounts] = await Promise.allSettled([api.azureResources(sub), api.azureStorageAccounts(sub)]);
+    setSubData((s) => ({
+      ...s,
+      [sub]:
+        resources.status === "rejected"
+          ? { error: errorText(resources.reason) }
+          : {
+              resources: resources.value,
+              accounts: accounts.status === "fulfilled" ? accounts.value : [],
+              accountsError: accounts.status === "rejected" ? errorText(accounts.reason) : null,
+            },
+    }));
+  }, []);
+
+  const loadContainers = useCallback(async (sub: string, account: string) => {
+    const key = nodeId(sub, lc(account));
+    setContainers((c) => ({ ...c, [key]: "loading" }));
+    try {
+      const names = await api.azureContainers(sub, account);
+      setContainers((c) => ({ ...c, [key]: names }));
+    } catch (e) {
+      setContainers((c) => ({ ...c, [key]: { error: errorText(e) } }));
+    }
+  }, []);
+
+  const loadBlobs = useCallback(async (sub: string, account: string, container: string) => {
+    const key = nodeId(sub, lc(account), container);
+    setBlobs((b) => ({ ...b, [key]: "loading" }));
+    try {
+      const list = await api.azureBlobs(sub, account, container);
+      setBlobs((b) => ({ ...b, [key]: list }));
+    } catch (e) {
+      setBlobs((b) => ({ ...b, [key]: { error: errorText(e) } }));
+    }
+  }, []);
+
+  const browsing = browseAll && Array.isArray(tenants);
 
   const onOpenChange = (_: unknown, data: TreeOpenChangeData) => {
     const id = String(data.value);
     setOpenItems(new Set([...data.openItems].map(String)));
     if (!data.open) return;
-    const [kind, disk, volume, path] = id.split(SEP);
-    if (kind === "d" && !(disk in diskInfo)) props.onLoadDisk(disk);
-    if (kind === "f" && !(id in folders)) loadFolder(disk, volume, path);
-    if (kind === "v" && !(folderId(disk, volume, "/") in folders)) loadFolder(disk, volume, "/");
+    const [kind, a, b, c] = id.split(SEP);
+    if (kind === "d" && !(a in diskInfo)) props.onLoadDisk(a);
+    if (kind === "f" && !(id in folders)) loadFolder(a, b, c);
+    if (kind === "v" && !(folderId(a, b, "/") in folders)) loadFolder(a, b, "/");
+    if (kind === "azure" && (tenants === undefined || isError(tenants))) loadTenants();
+    if (kind === "S" && browsing && (subData[a] === undefined || isError(subData[a]))) loadSub(a);
+    if (kind === "AC" && browsing && containers[nodeId(a, lc(b))] === undefined) loadContainers(a, b);
+    if (kind === "CT" && browsing && blobs[nodeId(a, lc(b), c)] === undefined) loadBlobs(a, b, c);
   };
+
+  // The Azure root starts open: fetch tenants once at start (az not signed in just shows a hint).
+  useEffect(() => {
+    if (tenants === undefined && openItems.has("azure")) loadTenants();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Subscriptions already open when browsing becomes possible (toggle on, or tenants arrived).
+  useEffect(() => {
+    if (!browsing) return;
+    for (const id of openItems) {
+      const [kind, sub] = id.split(SEP);
+      if (kind === "S" && subData[sub] === undefined) loadSub(sub);
+    }
+  }, [browsing, openItems, subData, loadSub]);
+
+  // -- saved disks grouped by placement --------------------------------------------------------
+
+  const grouped = useMemo(() => {
+    const local: DiskSummary[] = [];
+    const unplaced: DiskSummary[] = [];
+    const other: DiskSummary[] = [];
+    const unlocated: DiskSummary[] = [];
+    const bySub = new Map<string, DiskSummary[]>();
+    for (const d of disks ?? []) {
+      const p = d.placement;
+      if (!p) other.push(d);
+      else if (p.cloud === "local") local.push(d);
+      else if (p.cloud === "unplaced") unplaced.push(d);
+      else if (p.subscription_id) {
+        const key = lc(p.subscription_id);
+        bySub.set(key, [...(bySub.get(key) ?? []), d]);
+      } else unlocated.push(d);
+    }
+    const sort = byName<DiskSummary>((d) => d.name);
+    return { local: local.sort(sort), unplaced: unplaced.sort(sort), other: other.sort(sort), unlocated: unlocated.sort(sort), bySub };
+  }, [disks]);
+
+  /** Tenants → subscriptions, from az (when signed in) merged with the saved placements. */
+  const tenantNodes = useMemo(() => {
+    const out = new Map<string, TenantNode>();
+    const subTenant = new Map<string, string>();
+    const tenant = (id: string, name: string | null, domain: string | null) => {
+      const key = lc(id);
+      const node = out.get(key) ?? { id, name, domain, subs: new Map() };
+      node.name ??= name;
+      node.domain ??= domain;
+      out.set(key, node);
+      return node;
+    };
+    const showAll = browseAll && Array.isArray(tenants);
+    if (Array.isArray(tenants)) {
+      for (const t of tenants)
+        for (const s of t.subscriptions) {
+          subTenant.set(lc(s.id), t.id);
+          if (showAll) tenant(t.id, t.name, t.domain).subs.set(lc(s.id), { id: s.id, name: s.name, saved: [] });
+        }
+    }
+    for (const [subKey, saved] of grouped.bySub) {
+      const p = saved[0].placement!;
+      const tenantId = p.tenant_id ?? subTenant.get(subKey) ?? "";
+      const az = Array.isArray(tenants) ? tenants.find((t) => lc(t.id) === lc(tenantId)) : undefined;
+      const t = tenant(tenantId, p.tenant_name ?? az?.name ?? null, az?.domain ?? null);
+      const azSub = az?.subscriptions.find((s) => lc(s.id) === subKey);
+      const node = t.subs.get(subKey) ?? { id: p.subscription_id!, name: p.subscription_name ?? azSub?.name ?? null, saved: [] };
+      node.name ??= p.subscription_name ?? azSub?.name ?? null;
+      node.saved = saved;
+      t.subs.set(subKey, node);
+    }
+    return [...out.values()].sort(byName<TenantNode>((t) => t.name ?? (t.id || "~")));
+  }, [tenants, grouped, browseAll]);
+
+  // -- rendering: volumes and folders (unchanged) ----------------------------------------------
 
   const isActive = (disk: string, volume?: string, path?: string) =>
     !!activeLocation &&
@@ -253,18 +603,20 @@ export function ExplorerTree(props: Props) {
     );
   };
 
-  const renderDisk = (d: DiskSummary) => {
+  /** A saved disk: expands to its volumes. `secondary` says what it is in Azure when that differs from its name. */
+  const renderDisk = (d: DiskSummary, icon?: React.ReactElement, secondary?: string | null) => {
     const id = diskId(d.name);
     const state = diskInfo[d.name];
+    const p = d.placement;
     return (
       <TreeItem
-        key={d.name}
+        key={id}
         itemType="branch"
         value={id}
         className={isActive(d.name) ? "tree-active" : undefined}
       >
         <TreeItemLayout
-          iconBefore={<HardDrive20Regular />}
+          iconBefore={icon ?? <HardDrive20Regular />}
           onClick={() => props.onOpenDisk(d.name)}
           actions={
             <ItemMenu>
@@ -277,6 +629,27 @@ export function ExplorerTree(props: Props) {
               <MenuItem icon={<DataUsage16Regular />} onClick={() => props.onAnalyze(d.name, null, "pageranges")}>
                 Page ranges…
               </MenuItem>
+              {p?.cloud === "unplaced" && (
+                <MenuItem icon={<Pin16Regular />} onClick={() => setDialog({ kind: "place", disk: d.name })}>
+                  Place…
+                </MenuItem>
+              )}
+              {p?.cloud === "azure" && p.kind === "blob" && !p.subscription_id && (
+                <MenuItem
+                  icon={<Search16Regular />}
+                  onClick={() =>
+                    api.locateDisk(d.name).then(
+                      () => {
+                        notify(`Located ${d.name}`, "success");
+                        onDisksChanged();
+                      },
+                      (e) => notify(`Could not locate ${d.name}: ${errorText(e)}`, "error"),
+                    )
+                  }
+                >
+                  Locate in Azure
+                </MenuItem>
+              )}
               <MenuDivider />
               <MenuItem icon={<Delete16Regular />} onClick={() => props.onRemoveDisk(d.name)}>
                 Remove from list
@@ -284,8 +657,12 @@ export function ExplorerTree(props: Props) {
             </ItemMenu>
           }
         >
-          <Tooltip content={d.description} relationship="description">
-            <span>{d.name}</span>
+          <Tooltip content={secondary ? `${secondary} (saved as ${d.name}). ${d.description}` : d.description} relationship="description">
+            {/* What it is in Azure first, the saved name after it, dimmed: the tree reads like Azure. */}
+            <span className="tree-label">
+              {secondary ?? d.name}
+              {secondary && <span className="tree-secondary">{d.name}</span>}
+            </span>
           </Tooltip>
         </TreeItemLayout>
         {openItems.has(id) && (
@@ -313,11 +690,245 @@ export function ExplorerTree(props: Props) {
     );
   };
 
+  // -- rendering: Azure ------------------------------------------------------------------------
+
+  const kindIcon = (kind: Item["kind"]) =>
+    kind === "snapshot" ? <Camera20Regular /> : kind === "blob" ? <Document20Regular /> : <HardDrive20Regular />;
+
+  /** A browsed resource that is not a saved disk yet: dimmed, with Open… or Snapshot and open…. */
+  const renderBrowsed = (item: Item, sub: string, target: OpenTarget) => {
+    const r = item.resource;
+    const open = () => setDialog({ kind: "open", target });
+    const verb = item.kind === "disk" ? "Snapshot and open…" : "Open…";
+    const details = r
+      ? [r.kind, r.osType, r.sizeGb ? `${r.sizeGb} GB` : null, r.state, r.source ? `from ${r.source}` : null, r.warning]
+          .filter(Boolean)
+          .join(" · ")
+      : item.blob
+        ? [item.blob.type, item.blob.size !== null ? formatBytes(item.blob.size) : null].filter(Boolean).join(" · ")
+        : "";
+    return (
+      <TreeItem key={item.key} itemType="leaf" value={nodeId("R", sub, item.key)} className="tree-dim">
+        <TreeItemLayout
+          iconBefore={kindIcon(item.kind)}
+          onDoubleClick={open}
+          actions={
+            <ItemMenu>
+              <MenuItem icon={item.kind === "disk" ? <Camera16Regular /> : <Open16Regular />} onClick={open}>
+                {verb}
+              </MenuItem>
+            </ItemMenu>
+          }
+        >
+          <Tooltip content={`${details}${details ? " · " : ""}not opened yet: ${verb.replace("…", "")} from the … menu`} relationship="description">
+            <span>
+              {item.label}
+              {r?.warning && <Warning16Regular className="icon-locked" aria-label={r.warning} style={{ marginLeft: 4 }} />}
+            </span>
+          </Tooltip>
+        </TreeItemLayout>
+      </TreeItem>
+    );
+  };
+
+  const renderItem = (item: Item, sub: string) => {
+    if (item.saved) {
+      const p = item.saved.placement;
+      const inAzure = item.resource?.name ?? p?.resource_name ?? p?.blob ?? null;
+      return renderDisk(item.saved, kindIcon(item.kind), inAzure && inAzure !== item.saved.name ? inAzure : item.kind);
+    }
+    const r = item.resource!;
+    return renderBrowsed(item, sub, { kind: r.kind, target: r.id, label: r.name, subscription: sub });
+  };
+
+  const branch = (value: string, icon: React.ReactElement, label: React.ReactNode, children: () => React.ReactNode, actions?: React.ReactElement) => (
+    <TreeItem key={value} itemType="branch" value={value}>
+      <TreeItemLayout iconBefore={icon} actions={actions}>
+        {label}
+      </TreeItemLayout>
+      {openItems.has(value) && <Tree>{children()}</Tree>}
+    </TreeItem>
+  );
+
+  const loadState = (state: Loadable<unknown> | undefined, value: string, retry: () => void): React.ReactNode | null => {
+    if (state === undefined || state === "loading")
+      return <Hint value={`${value}${SEP}loading`} icon={<Spinner size="extra-tiny" />}>Loading…</Hint>;
+    if (isError(state))
+      return (
+        <Hint value={`${value}${SEP}error`} icon={<Warning16Regular />} onClick={retry}>
+          {state.error} (click to retry)
+        </Hint>
+      );
+    return null;
+  };
+
+  const renderContainer = (sub: string, account: string, container: string, saved: DiskSummary[], browse: boolean) => {
+    const value = nodeId("CT", sub, account, container);
+    return branch(value, <BoxMultiple20Regular />, container, () => {
+      const key = nodeId(sub, lc(account), container);
+      const savedByBlob = new Map(saved.map((d) => [d.placement?.blob ?? d.name, d]));
+      const items: React.ReactNode[] = [];
+      const shown = new Set<string>();
+      if (browse) {
+        const state = blobs[key];
+        const pending = loadState(state, value, () => loadBlobs(sub, account, container));
+        if (pending) items.push(pending);
+        else
+          for (const b of [...(state as AzureBlob[])].sort(byName<AzureBlob>((x) => x.name))) {
+            const s = savedByBlob.get(b.name);
+            shown.add(b.name);
+            items.push(
+              s
+                ? renderDisk(s, <Document20Regular />, b.name !== s.name ? b.name : "blob")
+                : renderBrowsed({ key: `b${SEP}${b.name}`, label: b.name, kind: "blob", blob: b }, sub, {
+                    kind: "blob",
+                    target: `${account}/${container}/${b.name}`,
+                    label: b.name,
+                    subscription: sub,
+                  }),
+            );
+          }
+      }
+      for (const d of saved.filter((x) => !shown.has(x.placement?.blob ?? x.name)).sort(byName<DiskSummary>((x) => x.name)))
+        items.push(renderDisk(d, <Document20Regular />, d.placement?.blob && d.placement.blob !== d.name ? d.placement.blob : "blob"));
+      if (!items.length) items.push(<Hint key="none" value={`${value}${SEP}none`}>No page blobs or disk images</Hint>);
+      return items;
+    });
+  };
+
+  const renderAccount = (sub: string, a: AccountNode, browse: boolean) => {
+    const value = nodeId("AC", sub, a.name);
+    return branch(
+      value,
+      <Storage20Regular />,
+      a.name,
+      () => {
+        const savedByContainer = new Map<string, DiskSummary[]>();
+        for (const d of a.saved) {
+          const c = d.placement?.container ?? "?";
+          savedByContainer.set(c, [...(savedByContainer.get(c) ?? []), d]);
+        }
+        const names = new Set(savedByContainer.keys());
+        const items: React.ReactNode[] = [];
+        if (browse && a.browsed) {
+          const state = containers[nodeId(sub, lc(a.name))];
+          const pending = loadState(state, value, () => loadContainers(sub, a.name));
+          if (pending) items.push(pending);
+          else (state as string[]).forEach((c) => names.add(c));
+        }
+        for (const c of [...names].sort(byName<string>((x) => x)))
+          items.push(renderContainer(sub, a.name, c, savedByContainer.get(c) ?? [], browse && a.browsed));
+        if (!items.length) items.push(<Hint key="none" value={`${value}${SEP}none`}>No containers</Hint>);
+        return items;
+      },
+    );
+  };
+
+  const renderGroup = (sub: string, g: GroupNode, browse: boolean) => {
+    const value = nodeId("G", sub, lc(g.name));
+    return branch(value, <Cube20Regular />, g.name, () => {
+      const out: React.ReactNode[] = [];
+      const items = (list: Item[]) => [...list].sort(byName<Item>((i) => i.label)).map((i) => renderItem(i, sub));
+      if (g.vms.size)
+        out.push(
+          branch(nodeId("VMS", sub, lc(g.name)), <ServerMultiple20Regular />, "Virtual machines", () =>
+            [...g.vms.values()]
+              .sort(byName<{ name: string }>((v) => v.name))
+              .map((vm) => branch(nodeId("VM", sub, lc(g.name), lc(vm.name)), <Desktop20Regular />, vm.name, () => items(vm.items))),
+          ),
+        );
+      if (g.loose.length)
+        out.push(branch(nodeId("DS", sub, lc(g.name)), <Camera20Regular />, "Disks and snapshots", () => items(g.loose)));
+      if (g.accounts.size)
+        out.push(
+          branch(nodeId("SA", sub, lc(g.name)), <Storage20Regular />, "Storage accounts", () =>
+            [...g.accounts.values()].sort(byName<AccountNode>((a) => a.name)).map((a) => renderAccount(sub, a, browse)),
+          ),
+        );
+      if (!out.length) out.push(<Hint key="none" value={`${value}${SEP}none`}>No disks, snapshots or storage accounts</Hint>);
+      return out;
+    });
+  };
+
+  const renderSub = (s: SubNode) => {
+    const sub = s.id;
+    const value = nodeId("S", sub);
+    return branch(value, <Key20Regular />, <Guid name={s.name} id={sub} fallback="Subscription" />, () => {
+      const state = subData[sub];
+      let browse: SubData | null = null;
+      const out: React.ReactNode[] = [];
+      if (browsing) {
+        const pending = loadState(state, value, () => loadSub(sub));
+        if (pending) out.push(pending);
+        else browse = state as SubData;
+      }
+      const groups = buildGroups(s.saved, browse);
+      for (const g of [...groups.values()].sort(byName<GroupNode>((x) => x.name))) out.push(renderGroup(sub, g, !!browse));
+      if (browse?.accountsError)
+        out.push(
+          <Hint key="acct-error" value={`${value}${SEP}acct-error`} icon={<Warning16Regular />}>
+            Storage accounts not listed: {browse.accountsError}
+          </Hint>,
+        );
+      if (!out.length) out.push(<Hint key="none" value={`${value}${SEP}none`}>Nothing here</Hint>);
+      return out;
+    });
+  };
+
+  const renderAzure = () => {
+    const out: React.ReactNode[] = [];
+    if (tenants === "loading") out.push(<Hint key="loading" value="azure-loading" icon={<Spinner size="extra-tiny" />}>Loading tenants…</Hint>);
+    if (isError(tenants))
+      out.push(
+        <Hint key="signin" value="azure-signin" icon={<Info16Regular />} onClick={loadTenants}>
+          Sign in with `az login` to browse (click to retry)
+        </Hint>,
+      );
+    for (const t of tenantNodes)
+      out.push(
+        branch(
+          nodeId("T", t.id || "unknown"),
+          <Building20Regular />,
+          t.id ? <Guid name={t.name} id={t.id} fallback="Tenant" /> : "Unknown tenant",
+          () => [...t.subs.values()].sort(byName<SubNode>((s) => s.name ?? s.id)).map(renderSub),
+        ),
+      );
+    if (grouped.unlocated.length) {
+      // Blob SAS URLs whose subscription is not known yet: by storage account and container.
+      const accounts = new Map<string, AccountNode>();
+      for (const d of grouped.unlocated) {
+        const name = d.placement?.storage_account ?? "?";
+        const node = accounts.get(lc(name)) ?? { name, resourceGroup: null, browsed: false, saved: [] };
+        node.saved.push(d);
+        accounts.set(lc(name), node);
+      }
+      out.push(
+        branch("N", <Storage20Regular />, "Storage accounts not located yet", () =>
+          [...accounts.values()].sort(byName<AccountNode>((a) => a.name)).map((a) => renderAccount("", a, false)),
+        ),
+      );
+    }
+    if (!out.length) out.push(<Hint key="empty" value="azure-empty">No Azure disks added</Hint>);
+    return out;
+  };
+
+  const root = (value: string, icon: React.ReactElement, label: string, list: DiskSummary[], diskIcon: React.ReactElement) =>
+    list.length > 0 && branch(value, icon, label, () => list.map((d) => renderDisk(d, diskIcon)));
+
   return (
     <nav className="sidebar" style={{ width: props.width }} aria-label="Explorer">
       <div className="pane-header">
         Explorer
         <span className="spacer" />
+        <Tooltip content={browseAll ? "Showing all Azure resources; click to show only added disks" : "Showing only added disks; click to show all Azure resources"} relationship="label">
+          <Button
+            size="small"
+            appearance={browseAll ? "subtle" : "primary"}
+            icon={<Filter20Regular />}
+            aria-pressed={!browseAll}
+            onClick={toggleBrowse}
+          />
+        </Tooltip>
         <Tooltip content="Add disk" relationship="label">
           <Button size="small" appearance="subtle" icon={<Add20Regular />} onClick={props.onAddDisk} />
         </Tooltip>
@@ -328,33 +939,59 @@ export function ExplorerTree(props: Props) {
             icon={<ArrowClockwise20Regular />}
             onClick={() => {
               setFolders({});
+              setSubData({});
+              setContainers({});
+              setBlobs({});
               props.onReloadDisks();
+              if (openItems.has("azure")) loadTenants();
             }}
           />
         </Tooltip>
       </div>
       <div className="tree-scroll">
         <Tree aria-label="Disks" size="small" openItems={openItems} onOpenChange={onOpenChange}>
-          <TreeItem itemType="branch" value="root">
-            <TreeItemLayout iconBefore={<ServerMultiple20Regular />}>Disks</TreeItemLayout>
-            <Tree>
-              {disks === null ? (
-                <TreeItem itemType="leaf" value="root-loading">
-                  <TreeItemLayout iconBefore={<Spinner size="extra-tiny" />}>Loading…</TreeItemLayout>
-                </TreeItem>
-              ) : disks.length === 0 ? (
+          {disks === null ? (
+            <Hint value="root-loading" icon={<Spinner size="extra-tiny" />}>Loading…</Hint>
+          ) : (
+            <>
+              {branch("azure", <Cloud20Regular />, "Azure", renderAzure)}
+              {root("local", <Laptop20Regular />, "Local images", grouped.local, <HardDrive20Regular />)}
+              {root("unplaced", <QuestionCircle20Regular />, "Unplaced SAS URLs", grouped.unplaced, <HardDrive20Regular />)}
+              {root("other", <Folder20Regular />, "Other disks", grouped.other, <HardDrive20Regular />)}
+              {disks.length === 0 && (
                 <TreeItem itemType="leaf" value="root-empty">
                   <TreeItemLayout iconBefore={<Add20Regular />} onClick={props.onAddDisk}>
                     <span className="tree-hint">Add a disk…</span>
                   </TreeItemLayout>
                 </TreeItem>
-              ) : (
-                disks.map(renderDisk)
               )}
-            </Tree>
-          </TreeItem>
+            </>
+          )}
         </Tree>
       </div>
+      {dialog?.kind === "open" && (
+        <OpenTargetDialog
+          target={dialog.target}
+          onClose={() => setDialog(null)}
+          onStarted={(job) => {
+            setDialog(null);
+            props.onAzureJob(job);
+            notify(`Opening ${dialog.target.label}; see Activities`, "info");
+          }}
+        />
+      )}
+      {dialog?.kind === "place" && (
+        <PlaceDialog
+          disk={dialog.disk}
+          tenants={Array.isArray(tenants) ? tenants : null}
+          onClose={() => setDialog(null)}
+          onPlaced={() => {
+            setDialog(null);
+            notify(`Placed ${dialog.disk}`, "success");
+            onDisksChanged();
+          }}
+        />
+      )}
     </nav>
   );
 }

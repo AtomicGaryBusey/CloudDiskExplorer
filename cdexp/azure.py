@@ -139,3 +139,84 @@ def write_secret(path: Path, value: str) -> None:
     with os.fdopen(fd, "w") as f:
         f.write(value + "\n")
     os.replace(tmp, path)
+
+
+# -- tenants, storage accounts, containers and blobs (the Explorer tree; `azure tenants`, `azure blobs`) --
+
+DISK_IMAGE_SUFFIXES = (".vhd", ".vhdx", ".img", ".raw", ".dd", ".bin")
+MAX_BLOBS = 5000
+USER_DELEGATION_MAX = 7 * 86400  # Azure's limit for a user delegation key
+
+
+def accounts() -> list[dict]:
+    """Every subscription the signed-in account sees, with its tenant (`az account list`)."""
+    return az("account", "list", "--query", "[].{id:id, name:name, isDefault:isDefault, tenantId:tenantId, "
+                                            "tenantName:tenantDisplayName, tenantDomain:tenantDefaultDomain}") or []
+
+
+def tenants() -> list[dict]:
+    grouped: dict[str, dict] = {}
+    for sub in accounts():
+        tenant = grouped.setdefault(sub["tenantId"], {"id": sub["tenantId"], "name": sub.get("tenantName"),
+                                                       "domain": sub.get("tenantDomain"), "subscriptions": []})
+        tenant["subscriptions"].append({"id": sub["id"], "name": sub["name"], "isDefault": bool(sub.get("isDefault"))})
+    return sorted(grouped.values(), key=lambda t: (t["name"] or t["id"]).lower())
+
+
+def storage_accounts(subscription: str) -> list[dict]:
+    return az("storage", "account", "list", "--query", "[].{name:name, resourceGroup:resourceGroup, id:id, kind:kind}",
+              subscription=subscription) or []
+
+
+def containers(subscription: str, account: str) -> list[str]:
+    return az("storage", "container", "list", "--account-name", account, "--auth-mode", "login",
+              "--query", "[].name", subscription=subscription) or []
+
+
+def _data_plane(account: str, call):
+    """Run a blob data-plane call with the signed-in identity; explain a missing data role plainly."""
+    try:
+        return call()
+    except AzureError as exc:
+        if "auth-mode" in str(exc) or "AuthorizationPermissionMismatch" in str(exc):
+            raise AzureError(f"your sign-in has no blob data role on storage account {account}: listing blobs and "
+                             f"reading them needs Storage Blob Data Reader (and Storage Blob Delegator for a "
+                             f"read-only SAS) on the account or container") from None
+        raise
+
+
+def blobs(subscription: str, account: str, container: str) -> list[dict]:
+    """Page blobs and blobs named like disk images (anything else is not a disk)."""
+    return _data_plane(account, lambda: _blobs(subscription, account, container))
+
+
+def _blobs(subscription: str, account: str, container: str) -> list[dict]:
+    found = az("storage", "blob", "list", "--account-name", account, "--container-name", container,
+               "--auth-mode", "login", "--num-results", str(MAX_BLOBS),
+               "--query", "[].{name:name, size:properties.contentLength, type:properties.blobType}",
+               subscription=subscription) or []
+    return [b for b in found if b.get("type") == "PageBlob" or b["name"].lower().endswith(DISK_IMAGE_SUFFIXES)]
+
+
+def blob_read_url(subscription: str, account: str, container: str, blob: str, seconds: int) -> str:
+    """A read-only user-delegation SAS URL for one blob (no account key; at most 7 days)."""
+    import datetime
+
+    if seconds > USER_DELEGATION_MAX:
+        raise AzureError("a user delegation SAS lasts at most 7 days")
+    expiry = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%MZ")
+    url = _data_plane(account, lambda: az("storage", "blob", "generate-sas", "--account-name", account, "--container-name", container,
+             "--name", blob, "--permissions", "r", "--expiry", expiry, "--auth-mode", "login", "--as-user",
+             "--https-only", "--full-uri", subscription=subscription))
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise AzureError("az did not return a SAS URL")
+    return url
+
+
+def find_storage_account(account: str) -> dict | None:
+    """The subscription and resource group of a storage account, searched across every subscription."""
+    for sub in accounts():
+        for found in storage_accounts(sub["id"]):
+            if found["name"].lower() == account.lower():
+                return {**found, "subscription": sub["id"]}
+    return None

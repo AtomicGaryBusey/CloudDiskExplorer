@@ -50,7 +50,8 @@ Azure CLI.
 | Command | What it does | Needs the index |
 |---|---|---|
 | [`add`](#add) | Save a SAS URL, URL file or image path under a short name | no |
-| [`sources`](#sources) | List saved names | no |
+| [`sources`](#sources) | List saved names (`--tree`: grouped by tenant, subscription, resource group, ...) | no |
+| [`locate`](#locate), [`place`](#place) | Record where a saved SAS URL lives in Azure | no |
 | [`remove`](#remove) | Forget a saved name (cache and keys stay) | no |
 | [`info`](#info) | Show the VHD footer, size, written ranges, cache path and volumes | no |
 | [`pageranges`](#pageranges) | List the byte ranges of the disk that were ever written | no |
@@ -329,7 +330,42 @@ cdexp add lab ./images/lab.vhd
 List saved names, one per line: `NAME<TAB>DESCRIPTION`. URLs are shown without their query string.
 
 ```
-cdexp sources
+cdexp sources [--tree]
+```
+
+`--tree` groups them as the GUI's Explorer tree does: Azure → tenant → subscription → resource
+group → Virtual machines → VM (or Disks and snapshots, or Storage accounts → account → container →
+blob), then Local images and Unplaced SAS URLs. Each line ends with `[NAME]`.
+
+```
+Azure
+  Contoso (72f9a8bf…)
+    Production (4f1c2a90…)
+      rg-webfarm
+        Virtual machines
+          web01
+            web01-osdisk-case42  [web01]
+Unplaced SAS URLs
+  old-case  (md-nnhxshg5jv5z.z33.blob.storage.azure.net)
+```
+
+### locate
+
+Find where a saved blob SAS URL lives (its subscription and resource group, by looking up the
+storage account the URL names), or refresh a snapshot's VM and names. Uses your `az login`.
+
+```
+cdexp locate NAME
+```
+
+### place
+
+Say which Azure snapshot or disk a saved SAS URL is. A managed snapshot's SAS URL points into a
+Microsoft-managed storage account (`md-....blob.storage.azure.net`) and names nothing, so the tree
+cannot place it by itself.
+
+```
+cdexp place NAME /subscriptions/SUB/resourceGroups/RG/providers/Microsoft.Compute/snapshots/SNAPSHOT
 ```
 
 ### remove
@@ -1135,6 +1171,28 @@ Cloud Disk Explorer includes fixes for two bugs in `dissect.fve`'s handling of B
 volumes, which Azure Disk Encryption uses. See `cdexp/fvefix.py` and
 [findings/dissect-fve-eow.md](../findings/dissect-fve-eow.md).
 
+### azure tenants
+
+List the tenants and subscriptions your `az login` can see, with names and GUIDs (and remember the
+names for the tree).
+
+```
+cdexp azure tenants
+```
+
+### azure blobs
+
+List storage accounts (of the default subscription, or `--subscription`), the containers of an
+account, or the disk images in a container: page blobs, and blobs named `.vhd`, `.vhdx`, `.img`,
+`.raw`, `.dd` or `.bin`.
+
+```
+cdexp azure blobs [ACCOUNT[/CONTAINER]] [--subscription SUBSCRIPTION]
+```
+
+Listing containers works with read access to the account; listing blobs needs a blob data role on
+it (Storage Blob Data Reader). Without one, the error says so.
+
 ### azure disks
 
 List managed disks and snapshots, using your `az login`.
@@ -1174,11 +1232,21 @@ cdexp azure open --name NAME [--snapshot] [--duration DURATION] [--subscription 
 
 | Option | Meaning |
 |---|---|
-| `TARGET` | A snapshot or disk name (must be unique across the listed subscription), or a full resource ID |
+| `TARGET` | A snapshot or disk name (must be unique across the listed subscription), a full resource ID, or `ACCOUNT/CONTAINER/BLOB` for a VHD in a storage account |
 | `--name NAME` | The short name to use with other Cloud Disk Explorer commands (required) |
 | `--snapshot` | Required when `TARGET` is a disk: create an incremental snapshot of it first |
 | `--duration DURATION` | SAS lifetime: seconds, or a number with `s`, `m`, `h` or `d` (default `4h`) |
 | `--subscription SUBSCRIPTION` | Subscription to search when `TARGET` is a name |
+
+**A VHD blob** (`ACCOUNT/CONTAINER/BLOB`): Cloud Disk Explorer finds the account's subscription (or
+uses `--subscription`) and creates a read-only *user delegation* SAS for that one blob with your
+sign-in (`az storage blob generate-sas --as-user`): no account key is used, and it lasts at most 7
+days. This needs Storage Blob Delegator and a blob data role on the account. Nothing is written to the
+account. Such a SAS cannot be revoked on its own (only all of the account's delegation keys at once),
+so `azure close` forgets it and says until when it stays valid.
+
+Every `azure open` records where the disk lives (`$CDEXP_CONFIG/placements.json`), for the Explorer
+tree and `sources --tree`; a name that is already saved is refused.
 
 Cloud Disk Explorer never grants access to a disk itself. If `TARGET` is a disk and `--snapshot` is missing, the
 command stops without changing anything. With `--snapshot`, Cloud Disk Explorer creates an incremental snapshot

@@ -102,6 +102,14 @@ body {
   overflow: auto;
   padding-bottom: 12px;
 }
+/* One line per tree item; the full text is in the tooltip. */
+.tree-label,
+.fui-TreeItemLayout__main {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
 .tree-secondary {
   color: var(--colorNeutralForeground3);
   font-size: var(--fontSizeBase100);
@@ -113,6 +121,10 @@ body {
 .tree-hint {
   color: var(--colorNeutralForeground3);
   font-style: italic;
+}
+/* Azure resources found by browsing that are not saved disks yet. */
+.tree-dim > .fui-TreeItemLayout {
+  color: var(--colorNeutralForeground3);
 }
 
 .splitter-v {

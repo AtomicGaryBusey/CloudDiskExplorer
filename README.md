@@ -112,7 +112,9 @@ NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat
 ### Graphical browser
 
 `cdexp gui` opens a local web app in the style of Azure Storage Explorer:
-- an Explorer tree of disks, volumes and folders;
+- an Explorer tree from Entra tenant and subscription down through resource groups, VMs, snapshots,
+  storage accounts and blobs to volumes and folders, for the disks you added and (optionally)
+  everything your `az login` can see;
 - a sortable file grid with tabs;
 - a Properties pane with every timestamp and the MFT reference;
 - an Activities pane for index builds, exports and analyses;

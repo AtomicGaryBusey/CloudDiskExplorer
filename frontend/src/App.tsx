@@ -138,7 +138,7 @@ function Explorer() {
   const [unlockRequest, setUnlockRequest] = useState<UnlockRequest | null>(null);
   const [analysisRequest, setAnalysisRequest] = useState<AnalysisRequest | null>(null);
   const [sidebar, setSidebar] = useState<"explorer" | "azure">("explorer");
-  const [explorerWidth, setExplorerWidth] = useState(300);
+  const [explorerWidth, setExplorerWidth] = useState(420);
   const [propsOpen, setPropsOpen] = useState(true);
   const [propsWidth, setPropsWidth] = useState(320);
   const [activitiesOpen, setActivitiesOpen] = useState(true);
@@ -438,11 +438,17 @@ function Explorer() {
           onBuildIndex={buildIndex}
           onUnlock={(disk, volume) => setUnlockRequest({ disk, volume })}
           onAddDisk={() => setAddOpen(true)}
+          onAzureJob={(job) => {
+            setActivitiesOpen(true);
+            track(job);
+          }}
+          onDisksChanged={loadDisks}
+          notify={notify}
           onRemoveDisk={removeDisk}
           onAnalyze={(disk, volume, kind) => requestAnalysis(disk, volume, kind)}
         />
         )}
-        <Splitter direction="v" onDrag={(d) => setExplorerWidth((w) => clamp(w + d, 180, 640))} />
+        <Splitter direction="v" onDrag={(d) => setExplorerWidth((w) => clamp(w + d, 180, 800))} />
         <div className="center">
           <div className="workspace">
             <main className="editor">

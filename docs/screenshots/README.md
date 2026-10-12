@@ -33,3 +33,5 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `26-check-times-history.png` | Analyze → Check timestamps… with older copies: the journals of two shadow copies stitched to the live one |
 | `27-search-with-filter.png` | Search with a `find --with` filter: files that have an object ID |
 | `28-collect-dialog.png` | Analyze → Collect…: the built-in triage targets, with dry run or copy to a folder |
+| `29-explorer-tree.png` | The Explorer tree for a demo tenant: tenant → subscription → resource group → Virtual machines → VM → snapshot → volume → folders, and a storage account → container → VHD blobs; dimmed items are not opened yet |
+| `30-snapshot-and-open-dark.png` | Snapshot and open… on a VM's disk (dark theme): the box that allows the write to the subscription must be ticked |
