@@ -15,6 +15,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -224,12 +225,17 @@ class VolumeState:
                         key = cli.load_keys(self.disk_state.name).get(self.label)
                         if key is None:
                             raise ApiError(423, f"volume {self.label} is {vol.encryption}-encrypted; unlock it with "
-                                                f"`azvhd unlock {self.disk_state.name} -v {self.label} ...`", "locked")
+                                                f"Unlock… in the GUI or `azvhd unlock {self.disk_state.name} "
+                                                f"-v {self.label} ...`", "locked")
                         try:
                             unlock(vol, key)
-                        except UnlockError as exc:
-                            raise ApiError(423, str(exc), "locked") from None
+                        except UnlockError:
+                            # Never echo the underlying error: it could quote key material.
+                            raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; "
+                                                "unlock it again", "locked") from None
                     vol.fs_type, vol.fs = detect_filesystem(vol.fh)
+                    if vol.encryption:
+                        self.disk_state.remember(self.label, vol.encryption, vol.fs_type)
                     self.volume = vol
                     break
             else:
@@ -263,12 +269,100 @@ class VolumeState:
         self.reset_index()
 
 
+UNLOCK_FAILURES = 5          # failed unlock attempts allowed per volume ...
+UNLOCK_WINDOW = 60.0         # ... in this many seconds
+MAX_KEY_FILE = 64 * 1024     # BEK and LUKS key files, decoded
+MAX_KEY_TEXT = 1024          # passphrases and recovery passwords, in characters
+
+
 class DiskState:
     def __init__(self, name: str, source: str, disk):
         self.name, self.source, self.disk = name, source, disk
         self.lock = threading.Lock()
         self._layout: dict | None = None
         self._volumes: dict[str, VolumeState] = {}
+        # Filesystems found inside encrypted volumes ({label: "luks:ext"}), for disks with no cache
+        # directory (local images); remote disks also keep them in volumes.json, shared with the CLI.
+        self._inner: dict[str, str] = {}
+        self.unlock_lock = threading.Lock()  # one unlock attempt at a time per disk (rate limit)
+        self._failures: dict[str, list[float]] = {}
+
+    def _cache_file(self) -> Path | None:
+        return self.disk.cache_path / "volumes.json" if getattr(self.disk, "cache_path", None) else None
+
+    def _known(self) -> dict:
+        cache = self._cache_file()
+        try:
+            known = json.loads(cache.read_text()) if cache and cache.exists() else {}
+        except (OSError, ValueError):
+            known = {}
+        return {**known, **self._inner}
+
+    def remember(self, label: str, encryption: str, fs_type: str | None) -> None:
+        """Record the filesystem inside an unlocked volume, in the same format as disk.get_volume."""
+        kind = f"{encryption}:{fs_type}"
+        self._inner[label] = kind
+        cache = self._cache_file()
+        if cache is None:
+            return
+        try:
+            known = json.loads(cache.read_text()) if cache.exists() else {}
+            if known.get(label) != kind:
+                known[label] = kind
+                cache.write_text(json.dumps(known))
+        except (OSError, ValueError):
+            pass
+
+    def invalidate(self, label: str | None = None) -> None:
+        """Drop the cached layout (and one volume's parsed state) so the next request re-reads them."""
+        with self.lock:
+            self._layout = None
+            state = self._volumes.get(label) if label is not None else None
+        if state is not None:
+            # Not under fs_lock: a running download keeps its own reference and finishes normally.
+            state.volume = None
+
+    # -- unlocking ---------------------------------------------------------------------------
+
+    def _check_rate(self, label: str) -> None:
+        now = time.monotonic()
+        recent = [t for t in self._failures.get(label, []) if now - t < UNLOCK_WINDOW]
+        self._failures[label] = recent
+        if len(recent) >= UNLOCK_FAILURES:
+            wait = int(UNLOCK_WINDOW - (now - recent[0])) + 1
+            raise ApiError(429, f"too many failed unlock attempts for volume {label}; try again in {wait} s",
+                           "rate_limited", retry_after=wait)
+
+    def unlock_volume(self, label: str, get_key) -> dict:
+        """Verify a key as `azvhd unlock` does (unlock, detect the filesystem inside, save the key).
+
+        `get_key(encryption)` returns the key dict for disk.unlock, or raises ApiError. Error
+        messages never include key material or the underlying exception text.
+        """
+        with self.unlock_lock:
+            self._check_rate(label)
+            view = DiskView(self.disk)
+            vol = next((v for v in volumes(view, detect=False) if v.label == label), None)
+            if vol is None:
+                raise ApiError(404, f"no volume {label!r}", "no_volume")
+            vol.encryption = detect_encryption(vol.fh)
+            if not vol.encryption:
+                raise ApiError(409, f"volume {label} is not BitLocker or LUKS encrypted", "not_encrypted")
+            key = get_key(vol.encryption)
+            try:
+                unlock(vol, key)
+            except UnlockError:
+                self._failures.setdefault(label, []).append(time.monotonic())
+                what = {"bitlocker": "BitLocker", "luks": "LUKS"}[vol.encryption]
+                raise ApiError(422, f"the key did not unlock this {what} volume", "bad_key") from None
+            self._failures.pop(label, None)
+            fs_type, _ = detect_filesystem(vol.fh)
+            from .. import cli
+
+            cli.save_key(self.name, label, key)
+            self.remember(label, vol.encryption, fs_type)
+        self.invalidate(label)
+        return {"unlocked": True, "encryption": vol.encryption, "fs_type": fs_type}
 
     def layout(self) -> dict:
         """Disk summary and volume list (filesystem detection is cached after the first call)."""
@@ -283,22 +377,26 @@ class DiskState:
 
                 keys = cli.load_keys(self.name)
                 # Filesystems inside encrypted volumes, as detected by earlier unlocks ("bitlocker:ntfs").
-                cache = disk.cache_path / "volumes.json" if getattr(disk, "cache_path", None) else None
-                known = json.loads(cache.read_text()) if cache and cache.exists() else {}
+                known = self._known()
                 for vol in volumes(view):
                     encryption = detect_encryption(vol.fh) if not vol.fs_type else None
-                    fs_type, description = vol.fs_type, vol.description
+                    fs_type, description, locked = vol.fs_type, vol.description, False
                     if encryption:
                         inner = (known.get(vol.label) or "").partition(":")[2]
+                        if vol.label in keys and inner in ("", "locked"):
+                            # A key saved by `azvhd unlock` whose filesystem nobody has recorded yet.
+                            inner = self._probe(vol, encryption, keys[vol.label])
                         if vol.label in keys and inner and inner != "locked":
-                            fs_type = inner
+                            fs_type = None if inner == "None" else inner
                             description = f"{encryption.capitalize()} (unlocked with saved key) · {description}"
                         else:
-                            description = (f"{encryption.capitalize()}-encrypted, locked: run "
+                            locked = True
+                            description = (f"{encryption.capitalize()}-encrypted, locked: unlock it here or run "
                                            f"`azvhd unlock {self.name} -v {vol.label} ...` · {description}")
                     vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
                                  "description": description, "offset": vol.offset,
-                                 "encryption": encryption, "key_saved": bool(encryption and vol.label in keys)})
+                                 "encryption": encryption, "key_saved": bool(encryption and vol.label in keys),
+                                 "locked": locked})
                 self._layout = {
                     "size": disk.size,
                     "vhd": {"type": footer.disk_type, "size": footer.current_size} if footer else None,
@@ -310,6 +408,17 @@ class DiskState:
         layout["volumes"] = [dict(v, indexed=self.volume(v["label"]).is_indexed())
                              for v in layout["volumes"]]
         return layout
+
+    def _probe(self, vol, encryption: str, key: dict) -> str:
+        """Unlock with a saved key and record the filesystem inside; "" if the key fails."""
+        vol.encryption = encryption
+        try:
+            unlock(vol, key)
+            fs_type, _ = detect_filesystem(vol.fh)
+        except Exception:
+            return ""
+        self.remember(vol.label, encryption, fs_type)
+        return str(fs_type)
 
     def labels(self) -> list[str]:
         return [v["label"] for v in self.layout()["volumes"]]
@@ -379,6 +488,25 @@ class Library:
             with self.lock:
                 self._disks[name] = state
             return state
+
+    def refresh(self, name: str, busy: bool = False) -> None:
+        """Pick up changes made outside the GUI: a renewed or replaced source URL, or a CLI unlock.
+
+        The source is resolved again; if it changed, the disk is reopened (unless `busy`, meaning a job
+        is using it). Otherwise the cached volume list is dropped so it is read again.
+        """
+        with self.lock:
+            state = self._disks.get(name)
+        if state is None:
+            return
+        try:
+            source = cli.resolve_source(name)
+        except (SystemExit, Exception):
+            source = None
+        if source != state.source and not busy:
+            self.forget(name)
+        else:
+            state.invalidate()
 
     def forget(self, name: str) -> None:
         """Close a disk so the next request reopens it (e.g. after its SAS URL was replaced)."""
