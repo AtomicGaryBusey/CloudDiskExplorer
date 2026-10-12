@@ -16,3 +16,4 @@ spike/*.sh
 # Frontend build tooling
 node_modules/
 *.tsbuildinfo
+spike/*.md
