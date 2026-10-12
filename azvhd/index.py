@@ -269,36 +269,44 @@ def _ext_used_groups(fs):
     for group in range(fs.groups_count):
         gd = fs._read_group_desc(group)
         table = gd.bg_inode_table_lo | (getattr(gd, "bg_inode_table_hi", 0) << 32)
-        unused = gd.bg_itable_unused_lo | (getattr(gd, "bg_itable_unused_hi", 0) << 16)
-        used = 0 if gd.bg_flags & 0x1 else ipg - unused  # EXT4_BG_INODE_UNINIT
+        # ext2/ext3 descriptors have no unused-inode count or flags: the whole table is in use.
+        unused = getattr(gd, "bg_itable_unused_lo", 0) | (getattr(gd, "bg_itable_unused_hi", 0) << 16)
+        used = 0 if getattr(gd, "bg_flags", 0) & 0x1 else ipg - unused  # EXT4_BG_INODE_UNINIT
         if used:
             yield group, table, used
 
 
 def _build_ext(volume: Volume, disk, index: Index, log) -> dict:
     fs = volume.fs
-    bs, ipg, isz = fs.block_size, fs.sb.s_inodes_per_group, fs.sb.s_inode_size
     if volume.is_contiguous:
-        groups = list(_ext_used_groups(fs))
-        ranges = [(volume.offset + table * bs, used * isz) for _, table, used in groups]
-        log(f"prefetching inode tables ({sum(u for *_, u in groups)} inodes)")
-        disk.prefetch_ranges(ranges, _progress(log, "inode tables"))
-
-        ranges = []
-        for group, _, used in groups:
-            for i in range(used):
-                try:
-                    node = fs.get_inode(group * ipg + i + 1)
-                    raw = node.inode
-                    if raw.i_links_count == 0 or not stat.S_ISDIR(raw.i_mode):
-                        continue
-                    ranges.extend((volume.offset + block * bs, count * bs)
-                                  for block, count in node_runs(node) if block is not None)
-                except Exception:
-                    continue
-        log(f"prefetching directory blocks ({len(ranges)} extents)")
-        disk.prefetch_ranges(ranges, _progress(log, "directories"))
+        try:
+            _ext_prefetch(volume, disk, fs, log)
+        except Exception as exc:  # a planner failure only costs speed
+            log(f"ext prefetch stopped early ({exc}); walking directories")
     return _walk(fs.root, index, log, kind_of=_ext_kind)
+
+
+def _ext_prefetch(volume: Volume, disk, fs, log) -> None:
+    bs, ipg, isz = fs.block_size, fs.sb.s_inodes_per_group, fs.sb.s_inode_size
+    groups = list(_ext_used_groups(fs))
+    ranges = [(volume.offset + table * bs, used * isz) for _, table, used in groups]
+    log(f"prefetching inode tables ({sum(u for *_, u in groups)} inodes)")
+    disk.prefetch_ranges(ranges, _progress(log, "inode tables"))
+
+    ranges = []
+    for group, _, used in groups:
+        for i in range(used):
+            try:
+                node = fs.get_inode(group * ipg + i + 1)
+                raw = node.inode
+                if raw.i_links_count == 0 or not stat.S_ISDIR(raw.i_mode):
+                    continue
+                ranges.extend((volume.offset + block * bs, count * bs)
+                              for block, count in node_runs(node) if block is not None)
+            except Exception:
+                continue
+    log(f"prefetching directory blocks ({len(ranges)} extents)")
+    disk.prefetch_ranges(ranges, _progress(log, "directories"))
 
 
 def _ext_kind(node):

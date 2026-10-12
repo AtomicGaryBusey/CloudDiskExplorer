@@ -211,15 +211,26 @@ def unlock(vol: Volume, key: dict) -> None:
             vol.fh = bde.open()
         elif vol.encryption == "luks":
             from dissect.fve.luks import LUKS
+            from dissect.fve.luks.luks import CryptStream
 
-            luks = LUKS(vol.fh)
+            # A detached header (Azure Disk Encryption on Linux OS disks keeps it in
+            # /luks/osluksheader on a separate boot partition) is passed in as bytes.
+            header = key.get("header")
+            luks = LUKS(io.BytesIO(header) if header else vol.fh)
             if "passphrase" in key:
                 luks.unlock_with_passphrase(key["passphrase"])
             elif "keyfile" in key:
                 luks.unlock_with_key_fh(io.BytesIO(key["keyfile"]))
             else:
                 raise UnlockError("LUKS needs a passphrase or a key file")
-            stream = luks.open()
+            if header:
+                slot = luks._active_keyslot_id
+                segment = luks.find_segment(slot)
+                stream = CryptStream(vol.fh, segment.encryption, luks._active_volume_key,
+                                     luks.metadata.keyslots[slot].key_size * 8, segment.offset, segment.size,
+                                     segment.iv_tweak, segment.sector_size)
+            else:
+                stream = luks.open()
             vol.fh = stream
             # LUKS maps sectors linearly after its header: plaintext offset X is ciphertext at
             # header offset + X. Shift the absolute offset so prefetch planners keep working.
@@ -232,6 +243,45 @@ def unlock(vol: Volume, key: dict) -> None:
     except Exception as exc:
         raise UnlockError(f"could not unlock volume {vol.label}: {exc}") from exc
     vol.unlocked = True
+
+
+ADE_LUKS_HEADER = "/luks/osluksheader"
+
+
+def find_detached_header(vols: list[Volume]) -> str | None:
+    """Return "LABEL:PATH" of an Azure Disk Encryption detached LUKS header on this disk, if any."""
+    for vol in vols:
+        if vol.size > 2 << 30:  # ADE's boot partition is small (256 MiB)
+            continue
+        fs_type, fs = detect_filesystem(vol.fh)
+        if fs_type in ("ext", "fat"):
+            try:
+                fs.get(ADE_LUKS_HEADER)
+                return f"{vol.label}:{ADE_LUKS_HEADER}"
+            except Exception:
+                continue
+    return None
+
+
+def read_detached_header(vols: list[Volume], ref: str) -> bytes:
+    label, path = ref.split(":", 1)
+    for vol in vols:
+        if vol.label == label:
+            fs_type, fs = detect_filesystem(vol.fh)
+            if fs is None:
+                break
+            data = fs.get(path).open().read()
+            if data[:6] != b"LUKS\xba\xbe":
+                raise UnlockError(f"{ref} is not a LUKS header")
+            return data
+    raise UnlockError(f"detached LUKS header {ref} not found")
+
+
+def resolve_key(vols: list[Volume], key: dict) -> dict:
+    """Expand a saved key: a "detached_header" reference becomes the header bytes."""
+    if "detached_header" in key:
+        key = dict(key, header=read_detached_header(vols, key["detached_header"]))
+    return key
 
 
 def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
@@ -248,9 +298,11 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
     def probe(vol) -> str | None:
         if not vol.unlocked:
             vol.encryption = detect_encryption(vol.fh)
+            if not vol.encryption and "detached_header" in keys.get(vol.label, {}):
+                vol.encryption = "luks"
         if vol.encryption and not vol.unlocked:
             if vol.label in keys:
-                unlock(vol, keys[vol.label])
+                unlock(vol, resolve_key(vols, keys[vol.label]))
             else:
                 return f"{vol.encryption}:locked"
         vol.fs_type, vol.fs = detect_filesystem(vol.fh)

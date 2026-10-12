@@ -16,7 +16,8 @@ from pathlib import Path
 
 from . import files
 from .blob import redact, scrub
-from .disk import UnlockError, detect_encryption, get_volume, open_source, read_footer, unlock, volumes
+from .disk import (UnlockError, detect_encryption, detect_filesystem, find_detached_header, get_volume,
+                   open_source, read_footer, resolve_key, unlock, volumes)
 from .index import build_index, open_index
 
 CACHE = Path(os.environ.get("AZVHD_CACHE", Path.home() / ".cache" / "azvhd"))
@@ -288,10 +289,17 @@ def cmd_info(args):
         print(f"cache:    {disk.cache_path}")
     print("volumes:")
     keys = load_keys(args.disk)
-    for vol in volumes(disk):
+    all_vols = volumes(disk)
+    detached = ...  # looked up at most once, only if needed
+    for vol in all_vols:
         where = f"@{vol.offset}" if vol.offset is not None else ""
         kind = vol.fs_type or "-"
         encryption = detect_encryption(vol.fh) if not vol.fs_type else None
+        if not vol.fs_type and not encryption and vol.size > 2 << 30:
+            if detached is ...:
+                detached = find_detached_header(all_vols)
+            if detached:
+                encryption = f"luks, header {detached}"
         if encryption:
             kind = f"{encryption} ({'key saved' if vol.label in keys else 'locked'})"
         print(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
@@ -466,6 +474,14 @@ def cmd_unlock(args):
     if vol is None:
         raise SystemExit(f"no volume {args.volume!r}; available: {', '.join(vols)}")
     vol.encryption = detect_encryption(vol.fh)
+    header_ref = args.header
+    if not vol.encryption and not header_ref and not detect_filesystem(vol.fh)[0]:
+        # Azure Disk Encryption on Linux OS disks: LUKS with a detached header on the boot partition.
+        header_ref = find_detached_header(list(vols.values()))
+        if header_ref:
+            log(f"volume {args.volume} has no LUKS header of its own; using the detached header {header_ref}")
+    if header_ref:
+        vol.encryption = "luks"
     if not vol.encryption:
         raise SystemExit(f"volume {args.volume} is not BitLocker or LUKS encrypted")
 
@@ -482,11 +498,12 @@ def cmd_unlock(args):
     else:
         raise SystemExit("give one of --bek, --recovery-password, --passphrase, --keyfile or --keyvault")
 
+    if header_ref:
+        key["detached_header"] = header_ref  # saved as a reference; the header is read from the disk
     try:
-        unlock(vol, key)
+        unlock(vol, resolve_key(list(vols.values()), key))
     except UnlockError as exc:
         raise SystemExit(str(exc))
-    from .disk import detect_filesystem
 
     fs_type, _ = detect_filesystem(vol.fh)
     path = save_key(args.disk, args.volume, key)
@@ -798,6 +815,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keyfile", help="LUKS key file")
     p.add_argument("--keyvault", action="store_true", help="fetch the Azure Disk Encryption key from Key Vault")
     p.add_argument("--snapshot", help="with --keyvault: snapshot name or ID (default: from `azure open`)")
+    p.add_argument("--header", metavar="LABEL:PATH",
+                   help="detached LUKS header in a file on another volume (found automatically for Azure Disk Encryption)")
     p.set_defaults(func=cmd_unlock)
 
     p = sub.add_parser("collect", help="collect a built-in artifact set (Windows/Linux triage, Azure agent)")
