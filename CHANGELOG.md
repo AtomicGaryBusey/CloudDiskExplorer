@@ -20,7 +20,9 @@ measured and validated.
 - WOF-compressed files (XPRESS 4K/8K/16K, LZX) are decompressed instead of read as zeros.
 - Reparse points: symlinks, junctions, WSL and Interix links; dedup and cloud placeholders are reported.
 - Windows stream syntax (`::$DATA`, `:stream:$DATA`, raw `$I30:$INDEX_ALLOCATION`).
-- Volume Shadow Copies as `LABEL@vssN` volumes.
+- Volume Shadow Copies as `LABEL@vssN` volumes, in the CLI and the GUI.
+- `azvhd diff`: files added, removed and changed between two volumes (a shadow copy and the live volume, or two snapshots).
+- `azvhd --version`; the manifest has a `notes` column (older manifests keep their columns).
 - Windows Storage Spaces (simple layout) reassembled from member disks (`spaces:` sources).
 - ADE data disks without ADE metadata: the vault is found through the VM; `--vault` tries all keys.
 - Workarounds for dissect.ntfs (attributes dropped at the end of full MFT records) and dissect.volume (unreadable oldest shadow copy) bugs.

@@ -9,7 +9,6 @@ orphans) never overwrite each other. tests/test_gui.py checks the header matches
 
 from __future__ import annotations
 
-import csv
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,8 +19,7 @@ from ..files import safe_destination
 from .jobs import Job
 from .state import ApiError, VolumeState, resolve_entry, scrub
 
-MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
-                    "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes"]
+MANIFEST_COLUMNS = files.MANIFEST_COLUMNS
 COMMAND = "gui"
 
 
@@ -54,7 +52,6 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     output.mkdir(parents=True, exist_ok=True)
     manifest_path = output / "azvhd-manifest.csv"
     taken = {manifest_path.resolve()}  # a file named azvhd-manifest.csv on the disk must not clobber it
-    new_manifest = not manifest_path.exists()
     source = redact(disk_state.source) if disk_state.source.startswith("http") else disk_state.source
 
     wanted = [entry for entry in targets
@@ -62,10 +59,8 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     total_bytes = sum(entry["size"] or 0 for entry in wanted) or 1
     done_bytes = copied = 0
     errors: list[str] = []
-    with open(manifest_path, "a", newline="") as manifest:
-        writer = csv.writer(manifest)
-        if new_manifest:
-            writer.writerow(MANIFEST_COLUMNS)
+    manifest, write_row = files.open_manifest(manifest_path)
+    with manifest:
         if len(wanted) > 1:  # fetch many small files in parallel batches first, like `azvhd cp`
             job.update(f"Prefetching {len(wanted)} files", None)
             try:
@@ -88,7 +83,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                 continue
             done_bytes += entry["size"] or 0
             copied += 1
-            writer.writerow([source, state.label, entry["path"], result["size"], result["md5"], result["sha1"],
+            write_row([source, state.label, entry["path"], result["size"], result["md5"], result["sha1"],
                              result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
                              _time(entry["ctime"]), _time(entry["atime"]),
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination),

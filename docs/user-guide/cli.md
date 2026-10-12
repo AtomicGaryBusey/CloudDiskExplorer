@@ -52,6 +52,7 @@ Azure CLI.
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
 | [`timeline`](#timeline) | Write a Sleuth Kit bodyfile of every indexed entry | yes |
+| [`diff`](#diff) | Compare two volumes: files added, removed and changed | yes (both) |
 | [`unlock`](#unlock) | Verify and save a key for a BitLocker or LUKS volume | no |
 | [`azure disks`](#azure-disks) | List managed disks and snapshots | no |
 | [`azure open`](#azure-open) | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it | no |
@@ -75,6 +76,10 @@ Most commands take a `DISK` argument. azvhd resolves it in this order:
    automatically.
 3. A string that starts with `http://` or `https://`: used as the URL.
 4. An existing local path: a raw disk image or a fixed VHD (a raw image with a 512-byte footer).
+5. `spaces:DISK1+DISK2[+...]#NAME`: the Windows Storage Spaces virtual disk `NAME`, reassembled
+   from the member disks `DISK1`, `DISK2`, ... Each member is itself a `DISK` argument, usually a
+   saved name. Only simple (striped) spaces are supported. See
+   [Storage Spaces](#storage-spaces).
 
 Otherwise the command fails with `unknown disk 'NAME'; add it with ...`.
 
@@ -96,6 +101,7 @@ one.
 | `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. |
 | `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. |
+| `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
 | `auto` | The default. See below. |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
@@ -123,6 +129,38 @@ segment gets an absolute disk offset, so the metadata prefetch described in
 [The index](#the-index) works for it. Other layouts (striped, several segments, several physical
 volumes) are read through `dissect.volume` without the prefetch.
 
+#### Volume Shadow Copies
+
+`info` lists the shadow copies of each NTFS volume it can read (an encrypted volume needs a saved
+key) as extra volumes, with their creation times:
+
+```
+  [1@vss1] Volume Shadow Copy 1 of volume 1, created 2026-10-12T10:39:05Z
+```
+
+Every command accepts such a label: `ls`, `cat`, `cp`, `collect`, `timeline`, and so on. A shadow
+copy shows the volume as it was when the copy was taken, including files deleted since then. Use
+[`diff`](#diff) to see what changed. Shadow copies get their own index, built on first use.
+
+#### Storage Spaces
+
+A Windows Storage Spaces pool spreads a virtual disk over several physical disks. In Azure these
+are data disks of one VM, so take a snapshot of every member disk, save each one, and combine them:
+
+```sh
+azvhd add data1 @data1.sas
+azvhd add data2 @data2.sas
+azvhd add pool 'spaces:data1+data2#SqlData'
+azvhd info pool
+```
+
+`NAME` is the friendly name of the storage space. If it is wrong or missing, the error lists the
+spaces in the pool. azvhd reads the pool metadata from the members, then checks the interleave
+against the filesystem it finds in the space (see
+[findings/storage-spaces.md](../findings/storage-spaces.md)). If no interleave checks out, or more
+than one does, the command stops: azvhd never guesses. Mirror and parity spaces are not supported
+yet.
+
 Volume labels that contain `:` or `/` are fine on the command line. Index file names replace both
 characters with `_` (for example `index-lvm_rootvg_rootlv.sqlite`).
 
@@ -136,6 +174,8 @@ filesystem.
 | `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
 | `@N` | `@115912` | The entry whose MFT segment number (NTFS) or inode number (ext, XFS) is `N`. FAT and exFAT entries have no number, so `@N` does not work there. |
 | `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS only: the alternate data stream `STREAM` of `PATH`. `PATH` may also be `@N`. |
+| `PATH::$DATA`, `PATH:STREAM:$DATA` | `/boot.ini::$DATA` | The Windows forms of the same: the main stream, and a named stream. |
+| `PATH:NAME:$TYPE` | `/Windows:$I30:$INDEX_ALLOCATION` | NTFS only, `cat` only: the raw contents of an attribute of type `$TYPE` (for example `$INDEX_ALLOCATION`, `$REPARSE_POINT`, `$LOGGED_UTILITY_STREAM`). `NAME` may be empty (`PATH::$REPARSE_POINT`). Useful for carving INDX slack. |
 | `\xNN`, `\uNNNN`, `\UNNNNNNNN` | `/Docs/report.doc:\x05SummaryInformation` | A character given as 2, 4 or 8 hex digits, in a path or a stream name. azvhd prints names that contain non-printable characters in this form (see [Output conventions](#output-conventions)), so you can type them back. Some NTFS stream names start with a control character. |
 | `/$Orphan/...` | `/$Orphan/notes.txt` | NTFS entries whose parent directory no longer exists, or whose parent MFT record was reused. |
 
@@ -150,8 +190,9 @@ Things to know about paths:
   stderr that lists the others:
   `note: 2 entries share this path; using @1234. Others: @5678 (deleted)`. Address the others as
   `@N`.
-- **The `PATH:STREAM` form is used only when `PATH:STREAM` is not itself an entry** and the colon
-  is in the last path component. If the stream does not exist, the error lists the streams that do.
+- **The `PATH:STREAM` form is used only when `PATH:STREAM` is not itself an entry** (a POSIX name
+  on NTFS may contain a colon) and the colon is in the last path component. A stream name that
+  itself contains a colon works: each split is tried. If the stream does not exist, the error lists the streams that do.
 - **Escapes.** A path is first looked up exactly as typed. If nothing matches, `\xNN`, `\uNNNN`
   and `\UNNNNNNNN` escapes in it are decoded and it is looked up again. Escapes in a stream name
   are always decoded. `@N` also works for any entry with a number.
@@ -499,7 +540,9 @@ Behavior:
   but currently it is not: see [Known issues](#known-issues). azvhd reads whatever the deleted
   entry's metadata still points to. Those clusters may have been reused, so check the content.
 - **Safe paths.** Every path component is sanitized. Control characters, `/` and `\` become `_`,
-  and `.` and `..` become `_` and `__`. azvhd refuses to write anywhere outside `OUTPUT`, including
+  and `.` and `..` become `_` and `__`. On Windows, names that Windows can't create are changed
+  too: `<>:"|?*` become `_`, reserved device names get a leading `_` (`_CON`, `_aux.txt`), and a
+  trailing dot or space becomes `_`. The manifest keeps the original path. azvhd refuses to write anywhere outside `OUTPUT`, including
   through a symbolic link planted in it.
 - **No overwriting.** azvhd never overwrites a file. If the destination exists, or another entry
   in the same run already used it, the new file gets a suffix: ` (deleted, ref N)` or ` (ref N)`
@@ -535,6 +578,10 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `output` | Absolute path of the output file |
 | `ref` | MFT segment or inode number (empty on FAT and exFAT) |
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
+| `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. |
+
+Manifests written by earlier versions have no `notes` column; azvhd appends rows without it
+to such files rather than mixing column sets.
 
 `size` is what was actually read. It can differ from the indexed size, for example for a deleted
 file whose clusters were reused or are no longer allocated.
@@ -633,6 +680,39 @@ azvhd timeline web01 -o web01.body
 mactime -b web01.body -d -z UTC > web01-timeline.csv
 ```
 
+### diff
+
+Compare the indexes of two volumes and list the files that were added, removed or changed. Typical
+uses: a shadow copy against the live volume, or snapshots of the same disk taken on different days.
+
+```
+azvhd diff [-a LABEL] [-b LABEL] [--only added|removed|modified] [--json] DISK_A DISK_B
+```
+
+| Option | Meaning |
+|---|---|
+| `DISK_A`, `DISK_B` | The two disks. They can be the same disk, with different volumes. |
+| `-a`, `--volume-a LABEL` | Volume of `DISK_A` (default `auto`) |
+| `-b`, `--volume-b LABEL` | Volume of `DISK_B` (default `auto`) |
+| `--only CHANGE` | Show only this kind of change. Can be repeated. |
+| `--json` | Print a JSON list of `{change, path, kind, size, detail}` instead |
+
+Entries are matched by path (ignoring case when both volumes are NTFS, FAT or exFAT). Deleted
+entries are left out on both sides. A file counts as changed when its kind, size, modification
+time, MFT segment or inode number, or set of streams differs. Directories count only when they
+appear or disappear. Contents are not compared, so a file rewritten with the same size and a
+forged timestamp does not show up: hash both versions with `cp` if that matters.
+
+```sh
+$ azvhd diff web01 web01 -a 1@vss1 -b 1
+M /vss-before.txt   (size 30 -> 16; modified 2026-10-12T10:39:05Z -> 2026-10-12T10:39:05Z)
+- /vss-deleted.txt
+0 added, 1 removed, 5 modified
+```
+
+Output lines start with `+` (only in B), `-` (only in A) or `M` (in both, changed). The counts go
+to stderr.
+
 ### unlock
 
 Verify a key for a BitLocker or LUKS volume and save it, so other commands (and the GUI) can read
@@ -640,7 +720,8 @@ the volume.
 
 ```
 azvhd unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase PASSPHRASE
-                       | --keyfile FILE | --keyvault [--snapshot SNAPSHOT]) [--header LABEL:PATH] DISK
+                       | --keyfile FILE | --keyvault [--snapshot SNAPSHOT] | --vault VAULT)
+                       [--header LABEL:PATH] DISK
 ```
 
 | Option | Applies to | Meaning |
@@ -652,6 +733,7 @@ azvhd unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase 
 | `--keyfile FILE` | LUKS | A LUKS key file |
 | `--keyvault` | both | Fetch the Azure Disk Encryption secret for the snapshot from Key Vault, using `az` |
 | `--snapshot SNAPSHOT` | `--keyvault` | Snapshot name or resource ID. Default: the snapshot recorded by `azure open` for this `DISK` name. |
+| `--vault VAULT` | both | Try every Azure Disk Encryption secret in the Key Vault `VAULT` until one unlocks the volume. For volumes whose snapshot carries no encryption settings. |
 | `--header LABEL:PATH` | LUKS | A detached LUKS header: the file `PATH` on volume `LABEL` of the same disk. Found automatically for Azure Disk Encryption, so you normally leave it out. With `--header`, the volume is treated as LUKS. |
 
 If several key options are given, the first in the order above is used.
@@ -684,7 +766,14 @@ header is read from the disk each time the volume is unlocked.
 value is base64. For Windows it decodes to a BitLocker external key (`.BEK`); for Linux it decodes
 to the LUKS passphrase, and the secret has the tags `DiskEncryptionKeyFileName=LinuxPassPhraseFileName`,
 `MachineName` and `DiskEncryptionKeyEncryptionAlgorithm`. Disks that use a key-encryption key (KEK)
-are not supported yet; the command says so and stops. See
+are not supported yet; the command says so and stops.
+
+A **data disk added after ADE was enabled** on a Windows VM is BitLocker-encrypted with its own key
+in the same vault, but its snapshot has no encryption settings. `--keyvault` then follows the
+snapshot's source disk to the VM it is attached to, reads the VM's encryption settings, and tries
+the ADE secrets in that vault (secrets tagged with a volume letter first). If the disk is no longer
+attached, give the vault yourself with `--vault NAME`. Only secrets that unlock the volume are
+saved; the others are never written anywhere. See
 [azure/disk-encryption.md](../azure/disk-encryption.md).
 
 Keys are stored per `DISK` argument: the key file name is a hash of it. Use a saved name. If you
@@ -804,6 +893,11 @@ azvhd gui [--port PORT] [--no-browser]
 | `--no-browser` | Print the session URL, which includes the session token, instead of opening a browser |
 
 Stop it with Ctrl+C. See [gui.md](gui.md).
+
+## Version
+
+`azvhd --version` prints the version, for example `azvhd 0.1.0.dev0`. Record it in your case notes
+with the manifest.
 
 ## Exit status
 

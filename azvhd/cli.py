@@ -512,12 +512,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "azvhd-manifest.csv"
-    new_manifest = not manifest_path.exists()
-    manifest = open(manifest_path, "a", newline="")
-    writer = csv.writer(manifest)
-    if new_manifest:
-        writer.writerow(["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
-                         "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes"])
+    manifest, write_row = files.open_manifest(manifest_path)
 
     source = redact(session.source) if session.source.startswith("http") else session.source
     total = 0
@@ -545,7 +540,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             continue
         copied += 1
         total += result["size"]
-        writer.writerow([source, session.volume.label, shown, result["size"], result["md5"], result["sha1"],
+        write_row([source, session.volume.label, shown, result["size"], result["md5"], result["sha1"],
                          result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
                          _time(entry["ctime"]), _time(entry["atime"]),
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
@@ -766,6 +761,58 @@ def cmd_collect(args):
     session.close()
     if failed:
         sys.exit(1)
+
+
+def cmd_diff(args):
+    """Compare two volumes' indexes: files added, removed and modified (live entries only)."""
+    import argparse as _argparse
+
+    a = Session(_argparse.Namespace(disk=args.disk_a, volume=args.volume_a, rebuild=False))
+    b = Session(_argparse.Namespace(disk=args.disk_b, volume=args.volume_b, rebuild=False))
+    case_insensitive = a.case_insensitive and b.case_insensitive
+
+    def entries(session):
+        rows = {}
+        for row in session.index.db.execute("SELECT * FROM entries WHERE deleted = 0"):
+            key = row["path"].lower() if case_insensitive else row["path"]
+            rows[key] = row
+        return rows
+
+    old, new = entries(a), entries(b)
+    changes = []
+    for key in sorted(set(old) | set(new)):
+        before, after = old.get(key), new.get(key)
+        if before is None:
+            changes.append(("added", after, None))
+        elif after is None:
+            changes.append(("removed", before, None))
+        elif before["kind"] != "dir" or after["kind"] != "dir":
+            what = []
+            if before["kind"] != after["kind"]:
+                what.append(f"kind {before['kind']} -> {after['kind']}")
+            if before["size"] != after["size"]:
+                what.append(f"size {before['size']} -> {after['size']}")
+            if before["mtime"] != after["mtime"]:
+                what.append(f"modified {_time(before['mtime'])} -> {_time(after['mtime'])}")
+            if before["ref"] != after["ref"] and a.volume.fs_type == b.volume.fs_type:
+                what.append(f"record {before['ref']} -> {after['ref']}")
+            if (before["streams"] or "{}") != (after["streams"] or "{}"):
+                what.append("streams changed")
+            if what:
+                changes.append(("modified", after, "; ".join(what)))
+    if args.json:
+        print(json.dumps([{"change": c, "path": r["path"], "kind": r["kind"], "size": r["size"], "detail": d}
+                          for c, r, d in changes], indent=1))
+    else:
+        marks = {"added": "+", "removed": "-", "modified": "M"}
+        for change, row, detail in changes:
+            if args.only and change not in args.only:
+                continue
+            print(f"{marks[change]} {_printable(row['path'])}" + (f"   ({detail})" if detail else ""))
+    counts = {c: sum(1 for x in changes if x[0] == c) for c in ("added", "removed", "modified")}
+    log(f"{counts['added']} added, {counts['removed']} removed, {counts['modified']} modified")
+    a.close()
+    b.close()
 
 
 def cmd_timeline(args):
@@ -1025,6 +1072,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="list matching files without copying")
     p.add_argument("--deleted", action="store_true", help="include deleted files")
     p.set_defaults(func=cmd_collect)
+
+    p = sub.add_parser("diff", help="compare two volumes (e.g. a shadow copy and the live volume, or two snapshots)")
+    p.add_argument("disk_a")
+    p.add_argument("disk_b", help="may be the same disk as disk_a, with another volume")
+    p.add_argument("--volume-a", "-a", default="auto", help="volume of disk_a (e.g. 1@vss1)")
+    p.add_argument("--volume-b", "-b", default="auto")
+    p.add_argument("--only", action="append", choices=["added", "removed", "modified"])
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_diff)
 
     p = disk_command("timeline", cmd_timeline, "write a bodyfile timeline (for mactime, Timesketch, etc.)")
     p.add_argument("-o", "--output")

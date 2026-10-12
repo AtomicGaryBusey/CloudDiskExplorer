@@ -266,3 +266,31 @@ def safe_destination(out_dir: Path, entry, taken: set, windows: bool | None = No
         raise ValueError(f"refusing to write outside {root}: {entry['path']}")
     taken.add(candidate)
     return candidate
+
+
+MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
+                    "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes"]
+
+
+def open_manifest(path):
+    """Open azvhd-manifest.csv for appending. Returns (file, write_row).
+
+    A new file gets the current header. An existing file keeps its own column set: a manifest
+    written by an older version without the `notes` column gets rows without it, so one file never
+    mixes column counts.
+    """
+    import csv
+
+    columns = MANIFEST_COLUMNS
+    if path.exists() and path.stat().st_size:
+        with open(path, newline="") as existing:
+            header = next(csv.reader(existing), None)
+        if header and header == MANIFEST_COLUMNS[:len(header)]:
+            columns = header
+    new = not path.exists() or not path.stat().st_size
+    handle = open(path, "a", newline="")
+    writer = csv.writer(handle)
+    if new:
+        writer.writerow(columns)
+    width = len(columns)
+    return handle, lambda row: writer.writerow(list(row)[:width])

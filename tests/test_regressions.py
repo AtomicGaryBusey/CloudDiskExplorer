@@ -246,3 +246,23 @@ def test_undecodable_names_are_indexed(tmp_path):
     idx._finish(info)
     names = [r["name"] for r in index.open_index(tmp_path / "i.sqlite").children("/")]
     assert names == ["evil-\\xff\\xfe.bin"]
+
+
+def test_manifest_keeps_an_older_header(tmp_path):
+    import csv
+
+    from azvhd import files
+
+    path = tmp_path / "azvhd-manifest.csv"
+    path.write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n")  # written before `notes` existed
+    handle, write_row = files.open_manifest(path)
+    with handle:
+        write_row([str(i) for i in range(len(files.MANIFEST_COLUMNS))])
+    rows = list(csv.reader(path.open()))
+    assert [len(r) for r in rows] == [16, 16]
+
+    fresh = tmp_path / "new.csv"
+    handle, write_row = files.open_manifest(fresh)
+    with handle:
+        write_row(["x"] * 17)
+    assert [len(r) for r in csv.reader(fresh.open())] == [17, 17]

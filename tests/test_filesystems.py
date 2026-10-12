@@ -91,3 +91,20 @@ def test_xfs_planner_prefetches_inode_chunks(multi_fs_image, range_server, tmp_p
     before = disk.stats.requests
     index._walk(volume.fs.root, index.Index(tmp_path / "x.sqlite"), lambda *_: None, kind_of=index._generic_kind)
     assert disk.stats.requests - before <= 2
+
+
+def test_diff_volumes(multi_fs_image, tmp_path, monkeypatch, capsys):
+    import json
+
+    from azvhd import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    cli.main(["add", "m", str(multi_fs_image)])
+    capsys.readouterr()
+    cli.main(["diff", "m", "m", "-a", "0", "-b", "0", "--json"])
+    assert json.loads(capsys.readouterr().out) == []
+    cli.main(["diff", "m", "m", "-a", "0", "-b", "2", "--json"])
+    changes = {c["path"]: c["change"] for c in json.loads(capsys.readouterr().out)}
+    assert changes["/$MFT"] == "added"  # only on the NTFS volume
+    assert "removed" in changes.values()  # ext's lost+found
