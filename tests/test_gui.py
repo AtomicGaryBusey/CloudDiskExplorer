@@ -11,7 +11,8 @@ from urllib.parse import quote
 import pytest
 
 from azvhd import cli
-from azvhd.gui.export import MANIFEST_COLUMNS
+from azvhd.gui import server as gui_server
+from azvhd.gui.export import MANIFEST_COLUMNS, _safe_destination, safe_destination
 from azvhd.gui.server import make_server
 
 
@@ -41,6 +42,10 @@ class Client:
         raw = response.read()
         conn.close()
         self.bodies.append(raw)
+        assert response.getheader("Access-Control-Allow-Origin") is None  # never any CORS
+        if path.startswith("/api"):
+            assert response.getheader("Cache-Control") == "no-store"
+            assert response.getheader("Referrer-Policy") == "no-referrer"
         return response, raw
 
     def json(self, method, path, body=None, expect=200, **kwargs):
@@ -63,7 +68,9 @@ def server(env):
     httpd, app = make_server(0)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
-    yield Client(app.port, app.token)
+    client = Client(app.port, app.token)
+    client.app = app
+    yield client
     httpd.shutdown()
     httpd.server_close()
     app.library.close()
@@ -80,11 +87,43 @@ def test_token_required(server):
     response, _ = server.request("GET", "/api/disks", token="wrong")
     assert response.status == 401
     response, _ = server.request("GET", "/api/disks?token=" + server.token, token=False)
-    assert response.status == 401  # query-string token only accepted for downloads
+    assert response.status == 401  # never accepted in a URL
     assert server.json("GET", "/api/disks") == []
     # The page shell itself needs no token (it reads the token from the URL fragment).
     response, _ = server.request("GET", "/", token=False)
     assert response.status in (200, 503)
+
+
+def test_no_cors_and_options_refused(server):
+    for path in ("/api/disks", "/"):
+        response, _ = server.request("OPTIONS", path, token=False, headers={
+            "Origin": "http://evil.example", "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "x-azvhd-token"})
+        assert response.status == 405
+    # POST bodies must be JSON (a cross-site "simple" form/text POST is refused even with a token).
+    response, _ = server.request("POST", "/api/disks", token=True, headers={"Content-Type": "text/plain"})
+    assert response.status in (400, 415)
+
+
+def test_boot_code_is_single_use(server):
+    code = server.app.boot_code()
+    assert server.json("POST", "/api/session", {"boot": code}, token=False) == {"token": server.token}
+    server.json("POST", "/api/session", {"boot": code}, token=False, expect=401)
+    server.json("POST", "/api/session", {"boot": "guess"}, token=False, expect=401)
+    server.json("POST", "/api/session", {}, token=False, expect=401)
+
+
+def test_url_files_are_never_echoed(server, env, capsys):
+    secret_file = env / "notes.txt"
+    secret_file.write_text("TOPSECRET-CONTENTS line one\nline two\n")
+    response, raw = server.request("POST", "/api/disks", {"name": "x", "url": f"@{secret_file}"})
+    assert response.status == 400 and b"TOPSECRET" not in raw
+    # Saved through the CLI (which doesn't validate), opening it must not leak the contents either.
+    cli.main(["add", "y", f"@{secret_file}"])
+    capsys.readouterr()
+    response, raw = server.request("GET", "/api/disks/y")
+    assert response.status == 502 and b"TOPSECRET" not in raw
+    assert all(b"TOPSECRET" not in body for body in server.bodies)
 
 
 def test_host_header_checked(server):
@@ -124,7 +163,7 @@ def test_unreachable_disk_error_is_redacted(server):
 
 
 @pytest.mark.parametrize("remote", [False, True])
-def test_browse_download_export(server, env, fat_image, range_server, remote):
+def test_browse_download_export(server, env, fat_image, range_server, remote, monkeypatch):
     source = range_server(fat_image) if remote else str(fat_image)
     added = server.json("POST", "/api/disks", {"name": "t", "url": source}, expect=201)
     assert "SECRET" not in added["description"]
@@ -165,11 +204,30 @@ def test_browse_download_export(server, env, fat_image, range_server, remote):
     response, raw = server.request("GET", vol_url("t", label, "download", path=hello["path"]))
     assert response.status == 200 and raw == b"hello from fat\n"
     assert "attachment" in response.getheader("Content-Disposition")
-    response, raw = server.request("GET", vol_url("t", label, "download", path=big["path"], token=server.token),
+    # The session token is never accepted in a URL, even for downloads.
+    response, _ = server.request("GET", vol_url("t", label, "download", path=big["path"], token=server.token),
+                                 token=False)
+    assert response.status == 401
+    # Browser downloads use a single-use ticket bound to one path.
+    ticket = server.json("POST", vol_url("t", label, "download-ticket"), {"path": big["path"]}, expect=201)["ticket"]
+    response, _ = server.request("GET", vol_url("t", "lvm:other/lv", "download", ticket=ticket), token=False)
+    assert response.status in (401, 404)  # wrong volume: refused (and the ticket is spent)
+    ticket = server.json("POST", vol_url("t", label, "download-ticket"), {"path": big["path"]}, expect=201)["ticket"]
+    # The ticket decides the path; a path parameter cannot redirect it to another file.
+    response, raw = server.request("GET", vol_url("t", label, "download", ticket=ticket, path=hello["path"]),
                                    token=False)
     assert response.status == 200 and len(raw) == big["size"]
     big_sha = hashlib.sha256(raw).hexdigest()
-    response, _ = server.request("GET", vol_url("t", label, "download", path=hello["path"], token="bad"), token=False)
+    response, _ = server.request("GET", vol_url("t", label, "download", ticket=ticket), token=False)
+    assert response.status == 401  # single use
+    response, _ = server.request("GET", vol_url("t", label, "download", ticket="forged"), token=False)
+    assert response.status == 401
+    response, _ = server.request("POST", vol_url("t", label, "download-ticket"), {"path": big["path"]}, token=False)
+    assert response.status == 401  # issuing a ticket needs the session token
+    server.json("POST", vol_url("t", label, "download-ticket"), {"path": "/nope"}, expect=404)
+    monkeypatch.setattr(gui_server, "TICKET_SECONDS", -1)  # issued already expired
+    ticket = server.json("POST", vol_url("t", label, "download-ticket"), {"path": big["path"]}, expect=201)["ticket"]
+    response, _ = server.request("GET", vol_url("t", label, "download", ticket=ticket), token=False)
     assert response.status == 401
 
     out = env / "export"
@@ -188,10 +246,60 @@ def test_browse_download_export(server, env, fat_image, range_server, remote):
     assert rows[hello["path"]]["volume"] == label
     assert "SECRET" not in (out / "azvhd-manifest.csv").read_text()
 
+    # Same path twice in one export, then the whole thing again into the same folder: nothing is
+    # overwritten, and every manifest row's output file has that row's hash.
+    for paths in ([big["path"], big["path"]], [big["path"]]):
+        job = server.json("POST", vol_url("t", label, "export"), {"paths": paths, "output": str(out)}, expect=202)
+        assert server.wait_job(job["job"]["id"])["status"] == "done"
+    with open(out / "azvhd-manifest.csv") as f:
+        manifest = list(csv.DictReader(f))
+    outputs = [row["output"] for row in manifest]
+    assert len(outputs) == len(set(outputs)) == len(rows) + 3
+    for row in manifest:
+        with open(row["output"], "rb") as f:
+            assert hashlib.sha256(f.read()).hexdigest() == row["sha256"], row["output"]
+
     server.json("POST", vol_url("t", label, "export"), {"paths": ["/nope"], "output": str(out)}, expect=404)
     server.json("POST", vol_url("t", label, "export"), {"paths": [big["path"]], "output": "relative"}, expect=400)
 
     assert all(b"SECRET" not in body for body in server.bodies)
+
+
+@pytest.mark.parametrize("helper", [_safe_destination, safe_destination], ids=["local", "exported"])
+def test_safe_destination(tmp_path, helper):
+    out = tmp_path / "out"
+    out.mkdir()
+    root = out.resolve()
+    taken = set()
+
+    def entry(path, ref=7, deleted=False):
+        return {"path": path, "ref": ref, "deleted": deleted}
+
+    live = helper(out, entry("/Users/a/doc.txt", ref=10), taken)
+    assert live == root / "Users" / "a" / "doc.txt"
+    gone = helper(out, entry("/Users/a/doc.txt", ref=11, deleted=True), taken)
+    assert gone == root / "Users" / "a" / "doc (deleted, ref 11).txt"
+    link = helper(out, entry("/Users/a/doc.txt", ref=12), taken)
+    assert link == root / "Users" / "a" / "doc (ref 12).txt"
+    again = helper(out, entry("/Users/a/doc.txt", ref=12), taken)
+    assert again == root / "Users" / "a" / "doc (ref 12) (2).txt"
+    assert len({live, gone, link, again}) == 4
+
+    # Existing files are never reused.
+    (root / "x").write_text("already here")
+    assert helper(out, entry("/x", ref=None), taken) == root / "x (2)"
+
+    # Hostile names stay inside the output folder.
+    for path in ("/../../etc/passwd", "/a/../../b", "/./.", "/a\\..\\b", "/c\x00d/e\x07f", "/"):
+        dest = helper(out, entry(path), taken)
+        assert dest.is_relative_to(root) and dest != root, path
+        assert not any(part in ("..", ".") for part in dest.relative_to(root).parts), path
+        assert not any(c in str(dest.relative_to(root)) for c in "\\\x00\x07"), path
+
+    # A symlink planted in the output folder cannot redirect writes.
+    (root / "evil").symlink_to(tmp_path)
+    with pytest.raises(ValueError):
+        helper(out, entry("/evil/file"), taken)
 
 
 def test_cp_manifest_header_matches_gui(env, capsys, fat_image):

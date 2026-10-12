@@ -1,10 +1,18 @@
 """Local web server for the azvhd GUI: a JSON API under /api plus the built frontend.
 
-Security model: the server binds to 127.0.0.1 only; every /api request must carry a random
-per-process token (header X-Azvhd-Token; the browser page receives it in the URL fragment, which
-is never sent to the server); and requests whose Host header is not 127.0.0.1:PORT or
-localhost:PORT are rejected, which defeats DNS rebinding. SAS query strings never appear in API
-responses: errors are scrubbed and each response is checked for the open disks' SAS tokens.
+Security model:
+- The server binds to 127.0.0.1 only, and requests whose Host header is not 127.0.0.1:PORT or
+  localhost:PORT are rejected, which defeats DNS rebinding.
+- Every /api request must carry a random per-process session token in the X-Azvhd-Token header.
+  It is never accepted in a URL. The browser launched by `azvhd gui` gets a single-use boot code in
+  the URL fragment (process arguments are visible to other local users) and exchanges it for the
+  token with POST /api/session; the URL printed on the terminal carries the token itself.
+- Downloads use plain links, which cannot send headers, so the page first asks for a single-use
+  ticket (60 s, bound to one disk, volume and path) and puts only that in the URL.
+- No CORS headers are ever sent, OPTIONS is refused, and JSON bodies must be application/json,
+  so other origins cannot make preflighted requests or read responses.
+- SAS query strings never appear in API responses: errors are scrubbed and each response is
+  checked for the open disks' SAS tokens. File contents are never echoed in error messages.
 """
 
 from __future__ import annotations
@@ -31,6 +39,8 @@ from .state import ApiError, Library, VolumeState, entry_json, scrub
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
+TICKET_SECONDS = 60
+BOOT_SECONDS = 300
 MAX_BODY = 1 << 20
 NAME_RE = re.compile(r"^[^\x00-\x1f/\\]{1,100}$")
 
@@ -55,6 +65,48 @@ class App:
         self.jobs = JobManager()
         self.port = 0
         self.lock = threading.Lock()
+        self._tickets: dict[str, tuple[float, str, str, str]] = {}  # ticket -> (expiry, disk, volume, path)
+        self._boot: dict[str, float] = {}  # single-use boot code -> expiry
+
+    # -- session bootstrap and download tickets ----------------------------------------------
+
+    def boot_code(self) -> str:
+        code = secrets.token_urlsafe(24)
+        with self.lock:
+            self._boot[code] = time.monotonic() + BOOT_SECONDS
+        return code
+
+    def redeem_boot(self, code) -> str:
+        with self.lock:
+            expiry = self._boot.pop(code, None) if isinstance(code, str) else None
+        if expiry is None or expiry < time.monotonic():
+            raise ApiError(401, "this launch link was already used or has expired; "
+                                "use the URL printed by `azvhd gui`", "bad_boot")
+        return self.token
+
+    def issue_ticket(self, name, label, path) -> dict:
+        state = self.volume(name, label)
+        with state.index_lock:
+            entry = state.require_index().lookup(path)
+        if entry is None:
+            raise ApiError(404, f"not found: {path}", "not_found")
+        if entry["kind"] == "dir":
+            raise ApiError(400, f"{entry['path']} is a directory; use export", "is_directory")
+        ticket = secrets.token_urlsafe(24)
+        now = time.monotonic()
+        with self.lock:
+            self._tickets = {k: v for k, v in self._tickets.items() if v[0] > now}
+            self._tickets[ticket] = (now + TICKET_SECONDS, name, label, entry["path"])
+        return {"ticket": ticket, "expires_in": TICKET_SECONDS}
+
+    def redeem_ticket(self, ticket: str, name, label) -> str:
+        """Consume a ticket; return the path it grants if it was issued for this disk and volume."""
+        with self.lock:
+            grant = self._tickets.pop(ticket, None)
+        if grant is None or grant[0] < time.monotonic() or grant[1:3] != (name, label):
+            raise ApiError(401, "download ticket is missing, expired, already used, or for another file",
+                           "bad_ticket")
+        return grant[3]
 
     # -- disks -------------------------------------------------------------------------------
 
@@ -70,8 +122,13 @@ class App:
         if not url or url == "-":
             raise ApiError(400, "a SAS URL, @/path/to/file holding the URL, or an image path is required", "bad_url")
         if url.startswith("@"):
-            if not Path(url[1:]).expanduser().is_file():
-                raise ApiError(400, f"cannot read {url[1:]}", "bad_url")
+            # Only a file holding one http(s) URL is accepted; its contents are never echoed back.
+            try:
+                held = Path(url[1:]).expanduser().read_text(errors="replace").strip()
+            except OSError:
+                raise ApiError(400, f"cannot read {url[1:]}", "bad_url") from None
+            if not held.startswith(("http://", "https://")) or any(c.isspace() for c in held):
+                raise ApiError(400, f"{url[1:]} does not contain a single http(s) URL", "bad_url")
         elif not url.startswith(("http://", "https://")) and not Path(url).expanduser().is_file():
             raise ApiError(400, "not a URL or an existing image file", "bad_url")
         try:
@@ -239,9 +296,8 @@ class Handler(BaseHTTPRequestHandler):
         port = self.server.server_port
         return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
 
-    def _token_ok(self, supplied: str | None = None) -> bool:
-        if supplied is None:
-            supplied = self.headers.get("X-Azvhd-Token", "")
+    def _token_ok(self) -> bool:
+        supplied = self.headers.get("X-Azvhd-Token", "")
         return bool(supplied) and hmac.compare_digest(supplied.encode(), self.app.token.encode())
 
     def _body(self) -> dict:
@@ -272,6 +328,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self._dispatch("DELETE")
 
+    def do_OPTIONS(self):
+        # No CORS: refuse preflights outright so no other origin is ever granted access.
+        self._error(405, "method not allowed", "method")
+
+    do_PUT = do_PATCH = do_OPTIONS
+
     def _dispatch(self, method):
         if not self._host_ok():
             return self._error(HTTPStatus.MISDIRECTED_REQUEST, "bad Host header", "bad_host")
@@ -284,10 +346,12 @@ class Handler(BaseHTTPRequestHandler):
         # Split before unquoting so encoded "/" in volume labels (lvm:vg/lv) stays in one segment.
         parts = [unquote(p) for p in raw.split("/")[2:]]
         query = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
-        # A browser download (<a href>) cannot send headers, so only the download endpoint also
-        # accepts the token as a query parameter.
-        download = method in ("GET", "HEAD") and parts[-1:] == ["download"]
-        if not (self._token_ok() or (download and self._token_ok(query.pop("token", "")))):
+        # Only two requests go without the header: redeeming the single-use boot code, and a
+        # download carrying a single-use ticket (checked in _download). The session token itself is
+        # never read from a URL.
+        public = (method == "POST" and parts == ["session"]) or (
+            method in ("GET", "HEAD") and parts[-1:] == ["download"] and "ticket" in query)
+        if not public and not self._token_ok():
             return self._error(401, "missing or wrong X-Azvhd-Token", "bad_token")
         try:
             self._api(method, parts, query)
@@ -303,6 +367,8 @@ class Handler(BaseHTTPRequestHandler):
         app = self.app
         route = (method if method != "HEAD" else "GET", *parts)
         match route:
+            case ("POST", "session"):
+                return self._json(200, {"token": app.redeem_boot(self._body().get("boot"))})
             case ("GET", "info"):
                 return self._json(200, {"version": __version__, "find_limit": FIND_LIMIT,
                                         "home": str(Path.home())})
@@ -323,6 +389,8 @@ class Handler(BaseHTTPRequestHandler):
             case ("GET", "disks", name, "volumes", label, "find"):
                 rows, truncated = app.find(name, label, query)
                 return self._json(200, rows, {"X-Azvhd-Truncated": "1" if truncated else "0"})
+            case ("POST", "disks", name, "volumes", label, "download-ticket"):
+                return self._json(201, app.issue_ticket(name, label, str(self._body().get("path", ""))))
             case ("GET", "disks", name, "volumes", label, "download"):
                 return self._download(name, label, query)
             case ("POST", "disks", name, "volumes", label, "export"):
@@ -341,11 +409,15 @@ class Handler(BaseHTTPRequestHandler):
     def _download(self, name, label, query):
         from .. import files
 
+        if "ticket" in query:
+            path = self.app.redeem_ticket(query["ticket"], name, label)  # the ticket decides the path
+        else:
+            path = query.get("path", "")  # header-authenticated (scripts, tests)
         state = self.app.volume(name, label)
         with state.index_lock:
-            entry = state.require_index().lookup(query.get("path", ""))
+            entry = state.require_index().lookup(path)
         if entry is None:
-            raise ApiError(404, f"not found: {query.get('path')}", "not_found")
+            raise ApiError(404, f"not found: {path}", "not_found")
         if entry["kind"] == "dir":
             raise ApiError(400, f"{entry['path']} is a directory; use export", "is_directory")
         filename = entry["name"] or "download"
@@ -402,11 +474,15 @@ def run(args) -> None:
     import webbrowser
 
     server, app = make_server(args.port)
-    url = f"http://127.0.0.1:{app.port}/#token={app.token}"
-    print(f"azvhd gui running at {url}", flush=True)
+    base = f"http://127.0.0.1:{app.port}/"
+    # The terminal is private to this user, so it gets the reusable session URL.
+    print(f"azvhd gui running at {base}#token={app.token}", flush=True)
     print("Press Ctrl+C to stop.", file=sys.stderr, flush=True)
     if not args.no_browser:
-        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+        # The browser is launched with a command line other local users can see, so it only gets a
+        # single-use code that the page exchanges for the token.
+        launch = f"{base}#boot={app.boot_code()}"
+        threading.Thread(target=webbrowser.open, args=(launch,), daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

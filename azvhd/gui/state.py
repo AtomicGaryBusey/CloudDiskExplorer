@@ -301,6 +301,15 @@ class Library:
             source = ""
             try:
                 source = cli.resolve_source(name)
+            except SystemExit as exc:
+                raise ApiError(404, scrub(exc), "no_disk") from None
+            except Exception:
+                # Never include the exception text: it could quote the referenced file.
+                raise ApiError(502, f"cannot read the URL file saved for {name!r}", "open_failed") from None
+            if sources[name].startswith("@") and not source.startswith(("http://", "https://")):
+                # The file did not hold a URL. Don't treat its contents as a path (or echo them).
+                raise ApiError(502, f"the file saved for {name!r} does not contain an http(s) URL", "open_failed")
+            try:
                 disk = open_source(source, cache_dir=cli.CACHE)
             except SystemExit as exc:
                 raise ApiError(404, scrub(exc), "no_disk") from None
