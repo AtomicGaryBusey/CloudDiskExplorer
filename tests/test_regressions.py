@@ -228,3 +228,21 @@ def test_windows_safe_export_names(tmp_path, name, expected):
 
     path = safe_destination(tmp_path, {"path": f"/names/{name}", "ref": 1, "deleted": 0}, set(), windows=True)
     assert path.name == expected
+
+
+def test_undecodable_names_are_indexed(tmp_path):
+    class Node:
+        def __init__(self, inum, name=None, children=(), is_dir=False):
+            self.inum, self.filename, self.children = inum, name, list(children)
+            self.filetype = 0o040000 if is_dir else 0o100000
+
+        def iterdir(self):
+            return iter(self.children)
+
+    bad = b"evil-\xff\xfe.bin".decode("utf-8", "surrogateescape")
+    root = Node(2, children=[Node(12, bad)], is_dir=True)
+    idx = index.Index(tmp_path / "i.sqlite")
+    info = index._walk(root, idx, lambda *_: None, kind_of=index._generic_kind)
+    idx._finish(info)
+    names = [r["name"] for r in index.open_index(tmp_path / "i.sqlite").children("/")]
+    assert names == ["evil-\\xff\\xfe.bin"]

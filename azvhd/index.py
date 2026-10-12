@@ -499,6 +499,10 @@ def _walk(root, index: Index, log, kind_of) -> dict:
             errors += 1
             continue
         for name, child in children:
+            # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
+            # can't store. Keep them visible as \\xNN (files are opened by inode, not by name).
+            if any("\udc80" <= c <= "\udcff" for c in name):
+                name = name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
             child_path = _join(path, name)
             try:
                 kind = kind_of(child)

@@ -377,3 +377,23 @@ Record results, timings and any differences in the [research log](research-log.m
 - **Don't commit evidence or secrets.** No real disk images, SAS URLs, subscription IDs or keys in
   tests. Use the documentation address ranges and the all-zero subscription ID that
   `test_azure.py` uses.
+
+
+## Fuzzing
+
+`tests/fuzz/fuzz_filesystems.py` corrupts random bytes in the metadata area of the multi-filesystem
+fixture. That covers ext4 group descriptors and inode tables, XFS AG headers and inode B+trees, the
+NTFS MFT, and the GPT. Each corrupted image goes through the full open, prefetch and index
+pipeline in a subprocess with a time limit.
+
+```sh
+python tests/fuzz/fuzz_filesystems.py 200 SEED ext,xfs,ntfs,gpt
+```
+
+The acceptable outcomes are "indexed" (with whatever can still be read) and a clean "rejected".
+A hang, a crash or an internal error counts as a failure. The script exits non-zero on a hang or
+crash.
+
+Latest runs (2026-10-12): 380 corrupted volumes. The first run found an ext4 crash on names that
+aren't valid UTF-8 (fixed). Since then there have been no timeouts, crashes or internal errors.
+`tests/test_mftfast.py` separately fuzzes the MFT record parser with 3,000 mutated records.
