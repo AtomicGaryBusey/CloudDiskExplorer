@@ -71,6 +71,39 @@ def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "") 
         yield data
 
 
+def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, progress=None) -> None:
+    """Prefetch the contents of many files in parallel batches before copying them one by one.
+
+    Without this, each small file costs at least one sequential round trip. Files larger than
+    `batch` are left to stream()'s own windowed prefetch.
+    """
+    if not volume.is_contiguous:
+        return
+    pending, pending_bytes, done = [], 0, 0
+    entries = list(entries)
+    for entry in entries:
+        done += 1
+        size = entry["size"] or 0
+        if size == 0 or size > batch:
+            continue
+        try:
+            _, runs, unit = open_entry(volume, entry)
+        except Exception:
+            continue
+        ranges = list(_disk_ranges(volume, runs, unit, 0, size))
+        pending.extend(ranges)
+        pending_bytes += sum(length for _, length in ranges)
+        if pending_bytes >= batch:
+            disk.prefetch_ranges(pending)
+            pending, pending_bytes = [], 0
+            if progress:
+                progress(done, len(entries))
+    if pending:
+        disk.prefetch_ranges(pending)
+    if progress:
+        progress(len(entries), len(entries))
+
+
 def extract(volume: Volume, disk, entry, out: BinaryIO) -> dict:
     """Copy one file to `out`, returning its size and hashes."""
     md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()

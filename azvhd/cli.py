@@ -339,6 +339,11 @@ def cmd_cp(args):
     total = 0
     start = time.perf_counter()
     taken: set = set()
+    if not args.deleted:
+        targets = [entry for entry in targets if not entry["deleted"]]
+    if len(targets) > 1:
+        log(f"prefetching {len(targets)} files")
+        files.prefetch_entries(session.volume, session.disk, targets)
     for n, entry in enumerate(targets, 1):
         if entry["deleted"] and not args.deleted:
             continue
