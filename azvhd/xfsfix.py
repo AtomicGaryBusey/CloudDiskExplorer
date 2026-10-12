@@ -1,5 +1,7 @@
 """Workaround for a dissect.xfs bug: unwritten (preallocated) extents are read as data.
 
+Reported upstream as fox-it/dissect.xfs#55.
+
 XFS marks extents that were allocated but never written (fallocate, preallocation by databases
 and log writers) with the top bit of the extent record. Linux reads them as zeros; the blocks
 still hold whatever was there before, often a deleted file's data. `INode.dataruns` ignores the

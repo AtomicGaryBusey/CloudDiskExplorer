@@ -1,6 +1,6 @@
 # Finding: dissect.ntfs drops attributes near the end of full MFT records
 
-**Status:** worked around in `azvhd/ntfsfix.py`. Not yet reported upstream.
+**Status:** worked around in `azvhd/ntfsfix.py`. Reported upstream as [fox-it/dissect.ntfs#60](https://github.com/fox-it/dissect.ntfs/issues/60).
 **Affects:** dissect.ntfs as installed here.
 **Impact:** an attribute that starts in the last 72 bytes of an MFT record silently disappears. A
 file's `$DATA` can vanish, so the file looks like it has no contents, and other attributes such as

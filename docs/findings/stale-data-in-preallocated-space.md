@@ -1,7 +1,10 @@
 # Finding: preallocated space was read as file contents (NTFS ValidDataLength, XFS unwritten extents)
 
-**Status:** fixed in azvhd. NTFS: `files.ValidLengthStream` (azvhd's own reader). XFS:
-`azvhd/xfsfix.py` (a dissect.xfs bug, not yet reported upstream). ext4 was already correct.
+**Status:** fixed in azvhd. NTFS: `files.ValidLengthStream` (azvhd's own reader); the evidence was
+added to the existing upstream issue
+[fox-it/dissect.ntfs#59](https://github.com/fox-it/dissect.ntfs/issues/59). XFS: `azvhd/xfsfix.py`;
+reported upstream as [fox-it/dissect.xfs#55](https://github.com/fox-it/dissect.xfs/issues/55).
+ext4 was already correct.
 
 ## The problem
 

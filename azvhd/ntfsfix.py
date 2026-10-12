@@ -1,5 +1,7 @@
 """Workaround for a dissect.ntfs bug: attributes near the end of an MFT record are dropped.
 
+Reported upstream as fox-it/dissect.ntfs#60.
+
 `AttributeHeader` always reads 72 bytes (the size of a non-resident attribute header), even for a
 resident attribute whose header is 24 bytes. When an attribute starts in the last 72 bytes of a
 record, that read hits the end of the record and raises EOFError, which `MftRecord.attributes`

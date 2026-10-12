@@ -2,7 +2,8 @@
 
 `Store.previous_bitmap` reads a StoreBitmap at `store_previous_bitmap_offset` unconditionally. For
 the oldest (or only) shadow copy that offset is 0, so dissect parses the volume's boot sector as a
-VSS block and raises "not a valid VSS identifier"; every read of the shadow copy fails. Found on a
+VSS block and raises "not a valid VSS identifier" for every block that held data and didn't change
+after the shadow copy. Reported as fox-it/dissect.volume#67. Found on a
 volume with one shadow copy (vssadmin create shadow on Windows Server 2022).
 
 `patch()` makes an offset of 0 mean "no previous bitmap", which the read path already handles.

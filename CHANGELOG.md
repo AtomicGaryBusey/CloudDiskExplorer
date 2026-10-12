@@ -15,6 +15,7 @@ measured and validated.
 - Linux Azure Disk Encryption OS disks: LUKS with a detached header (`/luks/osluksheader` on the boot partition) is found automatically by `info`, `unlock` and the GUI; `unlock --header LABEL:PATH` names one explicitly. Saved keys keep a reference to the header, not a copy.
 - LUKS volumes keep an absolute disk offset (shifted by the data segment offset), so the prefetch planners work on them.
 - A workaround for dissect.fve Encrypt-On-Write bugs ([fox-it/dissect.fve#30](https://github.com/fox-it/dissect.fve/issues/30)).
+- Workarounds for further dissect bugs, all reported upstream: XFS unwritten extents ([fox-it/dissect.xfs#55](https://github.com/fox-it/dissect.xfs/issues/55)), NTFS attributes near the end of an MFT record ([fox-it/dissect.ntfs#60](https://github.com/fox-it/dissect.ntfs/issues/60)), NTFS valid data length (evidence added to [fox-it/dissect.ntfs#59](https://github.com/fox-it/dissect.ntfs/issues/59)), VSS stores without a previous bitmap ([fox-it/dissect.volume#67](https://github.com/fox-it/dissect.volume/issues/67)) and XPRESS Huffman's lost final symbols ([fox-it/dissect.util#144](https://github.com/fox-it/dissect.util/issues/144)).
 
 ### Windows and NTFS edge cases
 - WOF-compressed files (XPRESS 4K/8K/16K, LZX) are decompressed instead of read as zeros.

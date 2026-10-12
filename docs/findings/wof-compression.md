@@ -30,9 +30,14 @@ can't be detected.
 
 `dissect.util.compression.lzxpress_huffman.decompress` loops "while input remains". Its bit reader
 prefetches input bytes into a 32-bit buffer, so the loop ends while the last symbols are still
-buffered. A WOF chunk came out as 4,095 bytes instead of 4,096. MS-XCA streams end by output
-length, so azvhd's decoder (`azvhd/xpress.py`) decodes until the requested size has been produced.
-It also uses a 15-bit lookup table instead of a bit-by-bit tree walk.
+buffered. In the test file, 2 of 16 WOF chunks came out as 4,095 bytes instead of 4,096 (and 5
+overshot to 4,099, which is harmless once truncated). MS-XCA streams end by output length, so
+azvhd's decoder (`azvhd/xpress.py`) decodes until the requested size has been produced. It also
+uses a 15-bit lookup table instead of a bit-by-bit tree walk.
+
+Reported upstream as [fox-it/dissect.util#144](https://github.com/fox-it/dissect.util/issues/144).
+The open upstream PR #132, which rewrites this decoder, was tested against the same Windows data
+and decodes none of its 16 chunks correctly; the issue says so.
 
 ## Other reparse types that hide data
 

@@ -1,5 +1,7 @@
 """XPRESS Huffman (MS-XCA 2.2) decompression driven by the expected output size.
 
+Reported upstream as fox-it/dissect.util#144.
+
 dissect.util's decoder stops when its input position reaches the end, but its bit reader has
 already buffered the last bytes, so the final symbols of a stream can be lost (a WOF chunk came out
 4,095 bytes instead of 4,096). Here decoding stops when the requested number of bytes has been

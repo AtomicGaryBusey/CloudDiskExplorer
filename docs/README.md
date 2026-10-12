@@ -36,11 +36,11 @@ overview, then use the pages below.
 | [design/metadata-prefetch.md](design/metadata-prefetch.md) | Design of the batched metadata prefetch planners for NTFS, ext and XFS |
 | [design/fast-mft-parser.md](design/fast-mft-parser.md) | Design of the minimal NTFS MFT record parser used to build the index |
 | [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md) | Finding: dissect.fve misreads BitLocker Encrypt-On-Write volumes, and azvhd's workaround (reported upstream) |
-| [findings/dissect-ntfs-attribute-header.md](findings/dissect-ntfs-attribute-header.md) | Finding: dissect.ntfs drops attributes near the end of full MFT records |
-| [findings/dissect-vss-previous-bitmap.md](findings/dissect-vss-previous-bitmap.md) | Finding: dissect.volume can't read a shadow copy that has no previous bitmap |
-| [findings/wof-compression.md](findings/wof-compression.md) | Finding: WOF-compressed files read as zeros; XPRESS and LZX decoding; dissect.util's XPRESS Huffman decoder drops trailing data |
+| [findings/dissect-ntfs-attribute-header.md](findings/dissect-ntfs-attribute-header.md) | Finding: dissect.ntfs drops attributes near the end of full MFT records (reported upstream) |
+| [findings/dissect-vss-previous-bitmap.md](findings/dissect-vss-previous-bitmap.md) | Finding: dissect.volume can't read most of a shadow copy that has no previous bitmap (reported upstream) |
+| [findings/wof-compression.md](findings/wof-compression.md) | Finding: WOF-compressed files read as zeros; XPRESS and LZX decoding; dissect.util's XPRESS Huffman decoder drops trailing data (reported upstream) |
 | [findings/efs-ciphertext-length.md](findings/efs-ciphertext-length.md) | Finding: extracting an EFS file at its logical size loses ciphertext; verified against Windows' raw EFS export |
-| [findings/stale-data-in-preallocated-space.md](findings/stale-data-in-preallocated-space.md) | Finding: preallocated space (NTFS valid data length, XFS unwritten extents) was read as file contents; 123 such files on a clean Windows Server |
+| [findings/stale-data-in-preallocated-space.md](findings/stale-data-in-preallocated-space.md) | Finding: preallocated space (NTFS valid data length, XFS unwritten extents) was read as file contents; 123 such files on a clean Windows Server (reported upstream) |
 | [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple spaces), reverse-engineered |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
 | [research-log.md](research-log.md) | What was tried, measured and learned while building azvhd, including all performance figures |
