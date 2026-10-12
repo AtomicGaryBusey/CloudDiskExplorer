@@ -225,8 +225,6 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 
 ### Research, prior art and inspiration
 
-- **VHD Explorer**, an internal Microsoft tool that browsed Azure VHDs from a SAS URL, is the idea
-  this project recreates in the open. No code from it was used.
 - **[paulmey/inspect-azure-vhd](https://github.com/paulmey/inspect-azure-vhd)** (ext only) and
   **[libguestfs](https://libguestfs.org)** with **[nbdkit](https://gitlab.com/nbdkit/nbdkit)** are the
   prior art we found ([research log §1](docs/research-log.md#1-the-premise)).
