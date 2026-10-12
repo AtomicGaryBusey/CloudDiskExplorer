@@ -1,0 +1,30 @@
+[project]
+name = "azvhd"
+version = "0.1.0.dev0"
+description = "Browse and extract files from Azure disk VHDs over a SAS URL without downloading the disk"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.10"
+dependencies = [
+    "dissect.extfs>=3",
+    "dissect.fat>=3",
+    "dissect.ntfs>=3",
+    "dissect.volume>=3",
+    "dissect.xfs>=3",
+    "defusedxml>=0.7",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+azvhd = "azvhd.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["azure: needs AZVHD_TEST_SAS_DIR with live SAS URLs"]

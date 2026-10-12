@@ -1,0 +1,81 @@
+# azvhd
+
+Browse and extract files from Azure VM disks **without downloading the disk** and without
+attaching it to a VM. Give it a read-only SAS URL for a disk snapshot and it reads the partition
+table and filesystem over HTTPS, fetching only the parts it needs.
+
+> Working name. Status: early development (v0.1), command line only. A graphical browser is planned.
+
+## Why
+
+Forensic triage of an Azure VM usually means downloading a 127 GB disk, or attaching a copy to an
+analysis VM. azvhd reads the disk where it is. An Azure disk is a fixed-size VHD, which is a raw
+disk image with a 512-byte footer, and a SAS URL accepts HTTP range requests. So any byte of the
+disk can be read on demand.
+
+## How it stays fast
+
+Reading a filesystem one pointer at a time over the network costs one round trip per pointer.
+That's thousands of round trips for a Windows directory tree. azvhd instead fetches each
+filesystem's core metadata in a few large parallel batches, then builds a local index:
+
+| Filesystem | Prefetched first | Then |
+|---|---|---|
+| NTFS | the `$MFT` (one batch) | full tree from MFT records, including deleted entries |
+| ext2/3/4 | inode tables, then directory blocks | full walk from the cache |
+| XFS, FAT, exFAT | (directory walk; planners to come) | |
+
+Measured from a home connection (about 7 MB/s) against real Azure disks:
+
+| Disk | Full index | Downloaded |
+|---|---|---|
+| Windows Server 2019, 127 GB NTFS | 75 s, 158,074 names | 123 MiB |
+| Windows Server 2016, 127 GB NTFS (other continent) | 58 s, 152,475 names | 113 MiB |
+| Ubuntu 20.04, 30 GB ext4 | 16 s, 69,221 entries | 64 MiB |
+
+After that, browsing is local (`ls`, `find` and `tree` take well under a second), and only file
+contents are fetched. The cache is persistent, so reopening a disk costs nothing.
+
+Other details:
+
+- Never-written regions of the disk (usually over 90%) are skipped using Azure's Get Page Ranges API.
+- Every request is recorded in an audit log next to the cache. The tool only ever sends `HEAD` and `GET`.
+- Extracted files get MD5, SHA-1 and SHA-256 hashes in a CSV manifest.
+- `timeline` writes a Sleuth Kit bodyfile, including NTFS `$FILE_NAME` timestamps (useful for spotting timestomping).
+
+## Getting a SAS URL
+
+Snapshot the disk rather than exporting it directly. A snapshot leaves the source disk
+untouched, and an active export SAS prevents the VM from starting.
+
+```sh
+az snapshot create -g RG -n evidence-snap --source DISK_ID --incremental true
+az snapshot grant-access -g RG -n evidence-snap --access-level Read \
+    --duration-in-seconds 14400 --query accessSAS -o tsv > disk.sas
+```
+
+## Usage
+
+```sh
+uv pip install -e .                       # or: pip install -e .
+azvhd add web01 @disk.sas                 # save the URL under a short name (file mode 0600)
+azvhd info web01                          # VHD footer, partitions, filesystems, written ranges
+azvhd ls web01 /Windows/System32/config -l
+azvhd find web01 '*.evtx'
+azvhd tree web01 /Users -d 2
+azvhd cat web01 /Windows/System32/drivers/etc/hosts
+azvhd cp web01 /Windows/System32/config -r -o ./case42   # files + azvhd-manifest.csv
+azvhd timeline web01 -o web01.body        # then: mactime -b web01.body
+azvhd pageranges web01
+```
+
+`-v LABEL` selects a volume (labels come from `info`). The default is the largest volume with a
+recognized filesystem. Deleted NTFS entries are shown with an `x` flag, and entries whose parent
+directory no longer exists are listed under `/$Orphan`.
+
+Any command also accepts a local raw or fixed-VHD image path instead of a saved name.
+
+## License
+
+AGPL-3.0-or-later. Filesystem parsing is provided by Fox-IT's
+[dissect](https://github.com/fox-it/dissect) libraries (AGPL-3.0).
