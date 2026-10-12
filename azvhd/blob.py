@@ -184,6 +184,8 @@ class RemoteDisk(io.RawIOBase):
                     log.writelines(json.dumps({**json.loads(line), "url": redact(url)}) + "\n"
                                    for line in self._pending_log)
             raise
+        if "Content-Length" not in head.headers:
+            raise RemoteError(f"{redact(url)} did not report a size (no Content-Length in the HEAD response)")
         self.size = int(head.headers["Content-Length"])
         self.pages = (self.size + page - 1) // page
         self.etag = head.headers.get("ETag", "").strip('"')

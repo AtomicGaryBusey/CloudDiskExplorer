@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import re
 from pathlib import Path
 from typing import BinaryIO, Iterator
@@ -27,6 +28,10 @@ def open_entry(volume: Volume, entry, stream: str = "") -> tuple[BinaryIO, list[
     fs = volume.fs
     if volume.fs_type == "ntfs":
         record = fs.mft.get(entry["ref"])
+        if not stream and not record.has_stream(""):
+            # Some system files ($Extend/$Quota, $Reparse, ...) hold only index attributes and no
+            # unnamed $DATA stream; their contents are empty.
+            return io.BytesIO(b""), [], fs.cluster_size
         try:
             runs = record.dataruns(stream)
         except Exception:

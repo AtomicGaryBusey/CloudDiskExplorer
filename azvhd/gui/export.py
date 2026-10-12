@@ -44,7 +44,8 @@ def collect_targets(state: VolumeState, items: list, recursive: bool) -> list:
                     raise ApiError(400, f"{path} is a directory (enable recursive)", "is_directory")
                 targets.extend(row for row in index.walk(entry["path"]) if row["kind"] == "file")
             else:
-                targets.append(entry)
+                # Named explicitly: copied even if deleted, as `azvhd cp` does.
+                targets.append({**dict(entry), "_explicit": True})
     return targets
 
 
@@ -56,7 +57,8 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     new_manifest = not manifest_path.exists()
     source = redact(disk_state.source) if disk_state.source.startswith("http") else disk_state.source
 
-    wanted = [entry for entry in targets if not entry["deleted"] or deleted]
+    wanted = [entry for entry in targets
+              if not entry["deleted"] or deleted or (isinstance(entry, dict) and entry.get("_explicit"))]
     total_bytes = sum(entry["size"] or 0 for entry in wanted) or 1
     done_bytes = copied = 0
     errors: list[str] = []

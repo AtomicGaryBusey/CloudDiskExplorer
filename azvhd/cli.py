@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import files
 from .blob import redact, scrub
-from .disk import (UnlockError, detect_encryption, detect_filesystem, find_detached_header, get_volume,
+from .disk import (UnlockError, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
                    open_source, read_footer, resolve_key, unlock, volumes)
 from .index import build_index, open_index
 
@@ -116,6 +116,8 @@ class Session:
                 self.volume = get_volume(self.disk, args.volume, keys=self.keys)
             except (UnlockError, KeyError) as exc:
                 raise SystemExit(str(exc).strip("'\""))
+            if self.volume.fs_type == "exfat":
+                raise SystemExit(f"volume {self.volume.label} is exFAT, which azvhd can detect but not browse yet")
             if self.volume.encryption and not self.volume.unlocked:
                 raise SystemExit(f"volume {self.volume.label} is {self.volume.encryption}-encrypted; "
                                  f"unlock it first with `azvhd unlock {args.disk} -v {self.volume.label} ...`")
@@ -192,7 +194,7 @@ class Session:
                     return row, stream
                 raise SystemExit(f"{_printable(base)} has no stream {_printable(stream)!r}"
                                  + (f"; streams: {', '.join(map(_printable, streams))}" if streams else ""))
-        raise SystemExit(f"not found: {path}")
+        raise SystemExit(f"not found: {_printable(path)}")
 
     def close(self):
         if self._index is not None:
@@ -403,8 +405,8 @@ def cmd_cp(args):
     if not args.deleted:
         # Deleted entries are skipped in recursive copies unless --deleted, but an entry named
         # explicitly (a path or @N) is always copied.
-        named = {id(entry) for path in args.paths for entry, _ in [session.entry_and_stream(path)]}
-        targets = [(e, st) for e, st in targets if not e["deleted"] or id(e) in named]
+        named = {session.entry_and_stream(path)[0]["id"] for path in args.paths}
+        targets = [(e, st) for e, st in targets if not e["deleted"] or e["id"] in named]
     failed = _export(session, targets, Path(args.output), note="cp")
     session.close()
     if failed:
@@ -474,14 +476,18 @@ def cmd_unlock(args):
     if vol is None:
         raise SystemExit(f"no volume {args.volume!r}; available: {', '.join(vols)}")
     vol.encryption = detect_encryption(vol.fh)
-    header_ref = args.header
-    if not vol.encryption and not header_ref and not detect_filesystem(vol.fh)[0]:
+    header_ref = None
+    if vol.encryption == "bitlocker":
+        if args.header:
+            raise SystemExit("--header applies to LUKS; this volume is BitLocker")
+    elif args.header:
+        header_ref, vol.encryption = args.header, "luks"
+    elif not vol.encryption:
         # Azure Disk Encryption on Linux OS disks: LUKS with a detached header on the boot partition.
-        header_ref = find_detached_header(list(vols.values()))
+        vol.encryption, extra = encryption_of(vol, list(vols.values()))
+        header_ref = extra.get("detached_header")
         if header_ref:
             log(f"volume {args.volume} has no LUKS header of its own; using the detached header {header_ref}")
-    if header_ref:
-        vol.encryption = "luks"
     if not vol.encryption:
         raise SystemExit(f"volume {args.volume} is not BitLocker or LUKS encrypted")
 

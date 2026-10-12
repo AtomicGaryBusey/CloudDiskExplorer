@@ -232,10 +232,16 @@ class VolumeState:
                         try:
                             unlock(vol, resolve_key(all_vols, key))
                         except UnlockError:
+                            # Record the failure so the layout shows the volume as locked and offers Unlock….
+                            self.disk_state.remember(self.label, vol.encryption, "locked")
+                            self.disk_state.invalidate(self.label)
                             # Never echo the underlying error: it could quote key material.
                             raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; "
                                                 "unlock it again", "locked") from None
                     vol.fs_type, vol.fs = detect_filesystem(vol.fh)
+                    if vol.fs_type == "exfat":
+                        raise ApiError(422, f"volume {self.label} is exFAT, which azvhd can detect but not browse yet",
+                                       "unsupported")
                     if vol.encryption:
                         self.disk_state.remember(self.label, vol.encryption, vol.fs_type)
                     self.volume = vol

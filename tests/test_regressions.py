@@ -1,6 +1,7 @@
 """Regression tests for bugs found during documentation review (see docs/research-log.md)."""
 
 import http.server
+import json
 import threading
 from types import SimpleNamespace
 
@@ -104,3 +105,112 @@ def test_directory_loop_terminates(tmp_path):
     idx = index.Index(tmp_path / "i.sqlite")
     info = index._walk(root, idx, lambda *_: None, kind_of=index._generic_kind)
     assert info["directory_loops"] == 1
+
+
+# -- second documentation review ---------------------------------------------------------------
+
+import gzip
+import shutil
+import stat as stat_mod
+from pathlib import Path
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(scope="module")
+def multi_image(tmp_path_factory):
+    path = tmp_path_factory.mktemp("multi") / "disk.img"
+    with gzip.open(FIXTURES / "multi-fs.img.gz") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return path
+
+
+@pytest.fixture(scope="module")
+def luks_image(tmp_path_factory):
+    path = tmp_path_factory.mktemp("luks") / "luks2.img"
+    with gzip.open(FIXTURES / "luks2.img.gz") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return path
+
+
+def test_cp_copies_explicitly_named_deleted_entry(env, multi_image, capsys):
+    out = env / "out"
+    cli.main(["cp", str(multi_image), "-v", "2", "/deleted.txt", "-o", str(out)])
+    assert (out / "deleted.txt").exists() or any(out.rglob("deleted*.txt"))
+
+
+def test_cp_recursive_skips_deleted_without_flag(env, multi_image):
+    out = env / "out"
+    cli.main(["cp", str(multi_image), "-v", "2", "/", "-r", "-o", str(out)])
+    assert not any(out.rglob("deleted*.txt"))
+
+
+def test_extracted_files_and_cache_are_private(env, multi_image):
+    out = env / "out"
+    cli.main(["cp", str(multi_image), "-v", "0", "/known.txt", "-o", str(out)])
+    assert stat_mod.S_IMODE((out / "known.txt").stat().st_mode) == 0o600
+    for path in (env / "cache").rglob("*"):
+        assert stat_mod.S_IMODE(path.stat().st_mode) & 0o077 == 0, path
+
+
+def test_ntfs_paths_are_case_insensitive(env, multi_image, capsys):
+    cli.main(["cat", str(multi_image), "-v", "2", "/KNOWN.TXT"])
+    assert capsys.readouterr().out.startswith("azvhd fixture known content")
+
+
+def test_ext_paths_stay_case_sensitive(env, multi_image):
+    with pytest.raises(SystemExit):
+        cli.main(["cat", str(multi_image), "-v", "0", "/KNOWN.TXT"])
+
+
+def test_ext4_btime_is_creation_time_not_change_time(env, multi_image):
+    import argparse
+
+    session = cli.Session(argparse.Namespace(disk=str(multi_image), volume="0", rebuild=False))
+    row = session.entry("/known.txt")
+    node = session.volume.fs.get("/known.txt")
+    assert row["btime"] == node.crtime_ns
+    session.close()
+
+
+def test_unlock_records_inner_filesystem(env, luks_image, range_server):
+    url = range_server(luks_image)
+    cli.main(["add", "lk", url])
+    cli.main(["unlock", "lk", "-v", "0", "--passphrase", "azvhd-test-passphrase"])
+    layout = next((env / "cache").rglob("volumes.json"))
+    assert json.loads(layout.read_text())["0"] == "luks:ext"
+
+
+def test_fat_directory_loop_terminates(tmp_path):
+    class Entry:
+        def __init__(self, name, cluster, children=()):
+            self.name, self.cluster, self.children = name, cluster, list(children)
+
+        def is_directory(self):
+            return True
+
+        def iterdir(self):
+            return iter(self.children)
+
+    root = Entry("", 2)
+    sub = Entry("sub", 5)
+    sub.children = [Entry("again", 5)]  # same first cluster: a loop
+    root.children = [sub]
+    info = index._walk(root, index.Index(tmp_path / "i.sqlite"), lambda *_: None, kind_of=index._generic_kind)
+    assert info["directory_loops"] == 1
+
+
+def test_head_without_size_is_a_clean_error(tmp_path):
+    class NoSize(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.end_headers()
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), NoSize)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with pytest.raises(RemoteError, match="did not report a size"):
+        RemoteDisk(f"http://127.0.0.1:{server.server_port}/d.vhd?sig=X")
+    server.shutdown()

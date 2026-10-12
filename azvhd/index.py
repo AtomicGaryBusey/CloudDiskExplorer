@@ -466,7 +466,7 @@ def _walk(root, index: Index, log, kind_of) -> dict:
     stack = [("/", root)]
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
     # same directory inode twice, or the walk would not end.
-    seen = {getattr(root, "inum", None)}
+    seen = {getattr(root, "inum", None), ("cluster", getattr(root, "cluster", None))}
     while stack:
         path, node = stack.pop()
         try:
@@ -496,7 +496,10 @@ def _walk(root, index: Index, log, kind_of) -> dict:
             ))
             count += 1
             if kind == "dir":
+                # FAT has no inode numbers; a directory's first cluster identifies it instead.
                 inum = getattr(child, "inum", None)
+                if inum is None and getattr(child, "cluster", None) is not None:
+                    inum = ("cluster", child.cluster)
                 if inum is not None and inum in seen:
                     loops += 1
                     continue
