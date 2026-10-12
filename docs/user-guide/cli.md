@@ -437,7 +437,7 @@ l       11B  2024-03-01T10:02:11Z  -                     link-to-known -> known.
 | 2 | Size |
 | 3 | Modified time (`mtime`) |
 | 4 | Created time (`btime`) |
-| 5 | Name; ` -> TARGET` for symbolic links; `[+N stream(s): NAMES]` for NTFS alternate data streams |
+| 5 | Name; ` -> TARGET` for symbolic links; `[+N stream(s): NAMES]` for NTFS alternate data streams; then `[...]` markers for NTFS metadata worth a look: `EA NAMES` (extended attributes that Windows doesn't write itself), `TxF`, `8.3 NAME?` (a short name not derived from the long name) |
 
 Names that read like something else are printed in single quotes, as a shell would need them: a
 leading space, or a trailing dot or space (`'...'`, `'. '`, `'b '`, `'file. .'`). Windows strips
@@ -471,7 +471,7 @@ Find entries whose **name** (not path) matches a pattern, and NTFS alternate dat
 stream name matches it.
 
 ```
-cdexp find [-v LABEL] [--no-deleted] DISK PATTERN
+cdexp find [-v LABEL] [--no-deleted] [--with WHAT ...] DISK PATTERN
 ```
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
@@ -482,6 +482,18 @@ Output, sorted by path: `FLAGS SIZE PATH`, with the same flags as `ls -l`. Delet
 `  @N` so you can address them directly. A matching stream is printed as `PATH:STREAM` with the
 stream's size, so `find web01 '*.dll'` also finds a DLL hidden in a directory stream such as
 `/Windows/Tracing:test.dll`.
+
+`--with WHAT` keeps only NTFS entries that have the given metadata; repeat it to require several.
+Use the pattern `'*'` to search the whole volume.
+
+| `WHAT` | Entries with | On clean Windows Server 2016, 2019 and 2022 volumes |
+|---|---|---|
+| `ea` | Extended attributes | Thousands (Windows' own code integrity and kernel caches) |
+| `unusual-ea` | An EA that Windows doesn't write itself (`$KERNEL.*` names count as Windows': only kernel mode can set them) | 0 |
+| `txf` | A `$TXF_DATA` marker (Transactional NTFS) | 10 to 18 (the Credential Vault uses TxF) |
+| `object-id` | An object ID | 6 to 17 |
+| `short-name` | An 8.3 short name | Most entries with long names |
+| `odd-short-name` | A short name not derived from the long name | 0 to 3 (Edge installer renames) |
 
 ```sh
 cdexp find web01 '*.evtx'
@@ -501,6 +513,17 @@ links only), then whichever timestamps are present (`created`, `modified`, `chan
 `accessed`, `$FILE_NAME created`, `$FILE_NAME modified`), then one `stream :NAME  SIZE` line per
 NTFS alternate data stream. `ref` is the MFT segment or inode number (`None` on FAT and exFAT).
 
+On NTFS, `stat` also shows metadata that the native NT API sets and Explorer never shows, when
+present:
+
+| Field | Set by | Meaning |
+|---|---|---|
+| `owner`, `group` | `NtSetSecurityObject`, file creation | SIDs from the security descriptor in `$Secure`, with names for well-known SIDs |
+| `8.3 short name` | NTFS, or `SetFileShortName` (`FileShortNameInformation`) | Marked `not derived from the long name` when it doesn't follow Windows' generation rules: left by a rename, or set by hand to hide behind another name |
+| `object id`, `birth volume id`, `birth object id`, `domain id` | Distributed link tracking, `FSCTL_SET_OBJECT_ID` | Version 1 UUIDs show when and on which node (usually a MAC address) they were made; birth IDs survive copies to other machines |
+| `extended attributes`, `EA NAME` | `NtSetEaFile`, the EaBuffer of `NtCreateFile` | Each EA's size, `NEED_EA` flag, what it is when Windows writes it itself, and a printable preview |
+| `TxF` | Transactional NTFS (`CreateFileTransacted`) | The file took part in an NTFS transaction (`$TXF_DATA`) |
+
 ```
 path                /Users/alice/Downloads/invoice.pdf
 kind                file
@@ -516,16 +539,23 @@ $FILE_NAME modified 2024-03-04T17:44:08Z
 stream :Zone.Identifier  26
 ```
 
-`PATH` cannot be a stream; `stat` the file to see its streams.
+`PATH` cannot be a stream; `stat` the file to see its streams. Read raw attributes with `cat`, for
+example `cat DISK 'PATH::$EA'` for the extended attributes as stored.
 
 ### cat
 
 Write a file's contents, or an NTFS alternate data stream, to stdout.
 
 ```
-cdexp cat [-v LABEL] [--raw] DISK PATH
-cdexp cat [-v LABEL] [--raw] DISK PATH:STREAM
+cdexp cat [-v LABEL] [--raw | --slack] DISK PATH
+cdexp cat [-v LABEL] [--raw | --slack] DISK PATH:STREAM
 ```
+
+`--slack` writes only the file slack: the bytes from the end of the file to the end of its last
+cluster (or of its allocation). Shrinking a file (`SetEndOfFile`, `FileEndOfFileInformation`) or
+writing less than a cluster leaves older data there, which Windows never shows. The byte count, and
+how many are not zero, go to stderr. Resident, compressed, sparse and encrypted streams have no
+plain slack and are refused.
 
 Like Windows, `cat` returns zeros past an NTFS stream's valid data length (`stat` shows it when it
 is below the size). `--raw` returns the clusters there as stored on disk instead. They often hold
@@ -562,6 +592,9 @@ cdexp cp [-v LABEL] -o OUTPUT [-r] [--deleted] [--no-streams] DISK PATH [PATH ..
 
 Behavior:
 
+- **Extended attributes.** An entry's NTFS extended attributes are written next to it as
+  `NAME[$EA]`, the raw `$EA` attribute (a list of FILE_FULL_EA_INFORMATION entries); the manifest
+  row (`PATH::$EA`) names the EAs. `--no-streams` skips them too.
 - **Alternate data streams.** By default every NTFS alternate data stream of a copied file is
   copied too, and so are the streams of every directory that `-r` covers, including the starting
   directory and the root. Streams hide data that a copy of the main contents misses: a DLL in a

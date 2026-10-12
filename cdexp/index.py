@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS entries (
     link TEXT,
     streams TEXT,                -- JSON {name: size} of NTFS alternate data streams
     attributes INTEGER,          -- NTFS $STANDARD_INFORMATION file attributes
-    reparse_tag INTEGER          -- NTFS reparse tag (0 for an Interix symlink)
+    reparse_tag INTEGER,         -- NTFS reparse tag (0 for an Interix symlink)
+    ntfs TEXT                    -- JSON: 8.3 short name, security ID, object ID, EA size, TxF (NTFS only)
 );
 CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
@@ -43,7 +44,7 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 BATCH = 5000
 
 
@@ -156,8 +157,9 @@ class Index:
         rows = [tuple(_fit_int64(v) if 7 <= i <= 12 else v for i, v in enumerate(row)) for row in rows]
         self.db.executemany(
             "INSERT INTO entries (path, parent_path, name, kind, size, ref, deleted, btime, mtime, ctime, atime,"
-            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            [(*row, *([None] * (17 - len(row)))) for row in rows],
+            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag, ntfs)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(*row, *([None] * (18 - len(row)))) for row in rows],
         )
 
     def _finish(self, info: dict):
@@ -201,6 +203,38 @@ def _progress(log, label):
 
 # -- NTFS ------------------------------------------------------------------------------------
 
+def _resolve_nonresident_eas(volume: Volume, disk, parsed: dict, log) -> None:
+    """Read the EA names of records whose $EA is not resident (large EAs), so all names are indexed.
+
+    Their clusters are fetched in one parallel batch first. A read that fails leaves the names unknown.
+    """
+    from .ntfsmeta import EA_ATTRIBUTE, read_eas
+
+    pending = [seg for seg, rec in parsed.items() if rec.ea_size is not None and rec.ea_names is None and rec.in_use]
+    if not pending:
+        return
+    fs = volume.fs
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    if volume.is_contiguous:
+        ranges = []
+        for seg in pending:
+            try:
+                runs = fs.mft.get(seg).dataruns("", ATTRIBUTE_TYPE_CODE(EA_ATTRIBUTE))
+            except Exception:
+                continue
+            ranges += [(volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
+                       for lcn, count in runs if lcn is not None]
+        if ranges:
+            log(f"prefetching {len(pending)} non-resident extended attribute lists")
+            disk.prefetch_ranges(ranges)
+    for seg in pending:
+        try:
+            parsed[seg].ea_names = [ea["name"] for ea in read_eas(fs, seg)[0]]
+        except Exception:
+            pass
+
+
 def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     from .mftfast import FILE_NAME_DOS, parse_mft
 
@@ -219,15 +253,19 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     names = []
     info_rows = {}
     streams: dict[int, str] = {}
+    ntfs_extra: dict[int, str | None] = {}
     extra: dict[int, tuple] = {}
     corrupt: list[int] = []
-    for segment, record in parse_mft(mft.open(), fs._record_size, corrupt=corrupt).items():
+    parsed = parse_mft(mft.open(), fs._record_size, corrupt=corrupt)
+    _resolve_nonresident_eas(volume, disk, parsed, log)
+    for segment, record in parsed.items():
         records[segment] = (record.sequence, record.in_use, record.is_dir)
         si = record.si or (None, None, None, None)
         info_rows[segment] = (0 if record.is_dir else record.size, *si)
         if record.streams:
             streams[segment] = json.dumps(record.streams)
         extra[segment] = (record.attributes, record.reparse_tag, record.link)
+        ntfs_extra[segment] = json.dumps(record.ntfs_extra()) if record.ntfs_extra() else None
         for fn in record.names:
             if fn.namespace == FILE_NAME_DOS:
                 continue
@@ -281,7 +319,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
             kind = "junction"         # never followed: the tree comes from the MFT, so loops can't occur
         rows.append((_join(parent_path, name), parent_path, name, kind, size, segment,
                      0 if in_use else 1, btime, mtime, ctime, atime, fn_btime, fn_mtime, link, streams.get(segment),
-                     attributes, reparse_tag))
+                     attributes, reparse_tag, ntfs_extra.get(segment)))
         if len(rows) >= BATCH:
             index._insert(rows)
             rows.clear()
@@ -289,7 +327,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     root_attributes, root_reparse, _ = extra.get(5, (None, None, None))
     # The root directory can carry streams too (echo x > C:\:hidden.txt), so it keeps them like any entry.
     rows.append(("/", None, "", "dir", 0, 5, 0, *root[1:], None, None, None, streams.get(5), root_attributes,
-                 root_reparse))
+                 root_reparse, ntfs_extra.get(5)))
     if orphans:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)

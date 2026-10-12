@@ -460,7 +460,8 @@ def cmd_ls(args):
             streams = json.loads(row["streams"] or "{}")
             print(f"{_flag(row)} {_size(row['size']):>8}  {_time(row['mtime'])}  {_time(row['btime'])}  {_shown(row['name'])}"
                   + (f" -> {_printable(row['link'])}" if row["link"] else "")
-                  + (f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}: {', '.join(map(_printable, streams))}]" if streams else ""))
+                  + (f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}: {', '.join(map(_printable, streams))}]" if streams else "")
+                  + _markers(row))
         else:
             print(_shown(row["name"]) + ("/" if row["kind"] == "dir" else ""))
     own = json.loads(entry["streams"] or "{}") if entry["kind"] == "dir" else {}
@@ -524,10 +525,80 @@ def cmd_stat(args):
         fields.append(("reparse", "interix symlink" if tag == 0 else f"{REPARSE_NAMES.get(tag, 'unknown')} ({tag:#010x})"))
     for name, size in json.loads(row["streams"] or "{}").items():
         fields.append((f"stream :{_printable(name)}", size))
+    if session.volume.fs_type == "ntfs":
+        from . import ntfsmeta
+
+        info = ntfsmeta.details(session.volume.fs, row)
+        if "owner" in info:
+            fields.append(("owner", info["owner"]))
+        if info.get("group"):
+            fields.append(("group", info["group"]))
+        if "short_name" in info:
+            note = "" if info["short_name_generated"] else \
+                "  (not derived from the long name: left by a rename, or set with SetFileShortName)"
+            fields.append(("8.3 short name", info["short_name"] + note))
+        for name, guid in info.get("object_id", {}).items():
+            extra = f"  (made {guid['time']} on node {guid['node']})" if "time" in guid else ""
+            fields.append((name.replace("_", " "), guid["guid"] + extra))
+        if "eas" in info:
+            fields.append(("extended attributes", f"{len(info['eas'])} in {info['ea_size']} bytes"
+                           + (f"; {info['ea_problem']}" if "ea_problem" in info else "")
+                           + "  (export with cp; raw: cat PATH::$EA)"))
+            for ea in info["eas"]:
+                need = " NEED_EA" if ea["flags"] & ntfsmeta.FILE_NEED_EA else ""
+                known = f" ({ea['known']})" if ea["known"] else ""
+                fields.append((f"  EA {ea['name']}", f"{ea['size']} bytes{need}{known}: {ea['preview']}"))
+        if info.get("txf"):
+            fields.append(("TxF", "$TXF_DATA present: changed in an NTFS transaction (TxF)"))
     width = max(len(k) for k, _ in fields)
     for key, value in fields:
         print(f"{key:<{width}}  {_printable(str(value))}")
     session.close()
+
+
+def _ntfs_extra(row) -> dict:
+    return json.loads(row["ntfs"]) if "ntfs" in row.keys() and row["ntfs"] else {}
+
+
+def _odd_short_name(row) -> bool:
+    from .ntfsmeta import generated_short_name
+
+    short = _ntfs_extra(row).get("short")
+    return bool(short) and not generated_short_name(row["name"], short)
+
+
+def _unusual_eas(row) -> list[str]:
+    """EA names Windows doesn't write itself; all of them when the names are unknown (non-resident $EA)."""
+    from .ntfsmeta import unusual_eas
+
+    extra = _ntfs_extra(row)
+    if "ea" not in extra:
+        return []
+    return unusual_eas(extra["ea_names"]) if "ea_names" in extra else ["?"]
+
+
+WITH_FILTERS = {
+    "ea": lambda row: "ea" in _ntfs_extra(row),
+    "unusual-ea": lambda row: bool(_unusual_eas(row)),
+    "txf": lambda row: bool(_ntfs_extra(row).get("txf")),
+    "object-id": lambda row: "object_id" in _ntfs_extra(row),
+    "short-name": lambda row: "short" in _ntfs_extra(row),
+    "odd-short-name": _odd_short_name,
+}
+
+
+def _markers(row) -> str:
+    """ls -l markers for NTFS metadata that Explorer never shows."""
+    extra = _ntfs_extra(row)
+    marks = []
+    unusual = _unusual_eas(row)
+    if unusual:  # Windows' own code integrity and kernel cache EAs are on thousands of files: not marked
+        marks.append(f"EA {', '.join(map(_printable, unusual))}")
+    if extra.get("txf"):
+        marks.append("TxF")
+    if _odd_short_name(row):
+        marks.append(f"8.3 {_printable(extra['short'])}?")
+    return f"  [{', '.join(marks)}]" if marks else ""
 
 
 def cmd_find(args):
@@ -535,6 +606,8 @@ def cmd_find(args):
     found = [(row["path"], row, None) for row in session.index.find(args.pattern, include_deleted=not args.no_deleted)]
     # Alternate data stream names match too: *.dll finds C:\Windows\Tracing:x.dll.
     found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, not args.no_deleted)]
+    for name in args.with_ or []:
+        found = [item for item in found if item[2] is None and WITH_FILTERS[name](item[1])]
     for _, row, stream in sorted(found, key=lambda item: (item[0], item[2] or "")):
         size = row["size"] if stream is None else json.loads(row["streams"])[stream]
         shown = _shown(row["path"], path=True, stream=stream)
@@ -545,6 +618,18 @@ def cmd_find(args):
 def cmd_cat(args):
     session = Session(args)
     entry, ads, attr_type = session.entry_and_stream(args.path)
+    if args.slack:
+        if attr_type is not None:
+            raise SystemExit("--slack reads a file or PATH:STREAM, not another attribute")
+        try:
+            data = files.slack(session.volume, entry, ads)
+        except ValueError as exc:
+            raise SystemExit(f"{_printable(args.path)}: {exc}")
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+        log(f"{len(data)} bytes of file slack ({sum(1 for b in data if b)} not zero)")
+        session.close()
+        return
     if entry["kind"] in ("dir", "junction") and not ads and attr_type is None:
         raise SystemExit(f"{_printable(args.path)} is a directory")
     size = json.loads(entry["streams"])[ads] if ads and attr_type is None else None
@@ -565,6 +650,7 @@ def _with_streams(rows, streams: bool = True) -> list:
             targets.append((row, ""))
         if streams:
             targets.extend((row, name) for name in files.exportable_streams(row))
+            targets.extend((row, name) for name in files.exportable_extras(row))
     return targets
 
 
@@ -615,15 +701,17 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         files.prefetch_entries(session.volume, session.disk, entries)
     copied = 0
     for n, (entry, stream) in enumerate(targets, 1):
-        shown = entry["path"] + (f":{stream}" if stream else "")
+        shown = entry["path"] + (stream if stream == files.EA_TARGET else f":{stream}" if stream else "")
         try:
             target = dict(entry)
-            if stream:
+            if stream == files.EA_TARGET:
+                target["path"] = f"{entry['path']}[$EA]"
+            elif stream:
                 # Streams are written next to their file as "name[stream]".
                 target["path"] = f"{entry['path']}[{stream}]"
             destination = files.safe_destination(out_dir, target, taken)
             destination.parent.mkdir(parents=True, exist_ok=True)
-            size = json.loads(entry["streams"])[stream] if stream else None
+            size = json.loads(entry["streams"])[stream] if stream and stream != files.EA_TARGET else None
             with open(destination, "xb") as out:  # never overwrite
                 result = files.extract(session.volume, session.disk, entry, out, size=size, ads=stream)
         except Exception as exc:
@@ -1147,9 +1235,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("find", cmd_find, "find entries by name (wildcards * and ?)")
     p.add_argument("pattern")
     p.add_argument("--no-deleted", action="store_true")
+    p.add_argument("--with", dest="with_", action="append", choices=sorted(WITH_FILTERS),
+                   help="NTFS: only entries that have this (repeatable; all must match): extended attributes, "
+                        "a TxF marker, an object ID, an 8.3 short name, or one not derived from the long name")
 
     p = disk_command("cat", cmd_cat, "write a file (or NTFS PATH:STREAM) to stdout")
     p.add_argument("path")
+    p.add_argument("--slack", action="store_true",
+                   help="NTFS: only the file slack, from the end of the file to the end of its last cluster")
     p.add_argument("--raw", action="store_true",
                    help="NTFS: read past the valid data length as stored on disk (Windows reads zeros there)")
 

@@ -128,6 +128,12 @@ For a file or folder, the Properties pane shows:
   full sub-second precision. On NTFS these are the `$STANDARD_INFORMATION` times. If one is more
   than a second earlier than its `$FILE_NAME` counterpart, it is marked "Earlier than the $FILE_NAME
   time: possible timestomping".
+- **NTFS metadata**, when present: the owner and group SIDs; the 8.3 short name, with a warning when
+  it isn't derived from the long name; the object ID and birth volume, object and domain IDs (with
+  the time and node of version 1 UUIDs); the extended attributes, each with its size, its `NEED_EA`
+  flag, what it is when Windows writes it itself, and a preview, with a warning when any is not one
+  of Windows' own; and a marker for files that took part in an NTFS transaction (TxF). This is the
+  same as `cdexp stat`; see [screenshot 18](../screenshots/18-extended-attributes-properties.png).
 - **$FILE_NAME timestamps** (NTFS): created and modified.
 - **Alternate data streams** (NTFS): each stream's name and size, with a download button.
 

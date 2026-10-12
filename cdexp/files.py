@@ -162,6 +162,41 @@ def exportable_streams(entry) -> list[str]:
     return sorted(streams)
 
 
+MAX_SLACK = 64 << 20
+
+
+def slack(volume: Volume, entry, stream: str = "") -> bytes:
+    """NTFS file slack: the bytes from the end of a stream to the end of its allocation.
+
+    Shrinking a file (FileEndOfFileInformation, SetEndOfFile) or writing less than a cluster leaves
+    whatever the clusters held before in this tail; Windows never shows it. Resident, compressed,
+    sparse and encrypted streams have no plain slack and raise ValueError.
+    """
+    if volume.fs_type != "ntfs" or entry["ref"] is None:
+        raise ValueError("file slack is read for NTFS files only")
+    attributes = (entry["attributes"] if "attributes" in entry.keys() else 0) or 0
+    if attributes & (0x200 | 0x800 | 0x4000):
+        raise ValueError("sparse, compressed or encrypted streams have no plain file slack")
+    record = volume.fs.mft.get(entry["ref"])
+    attrs = [a for a in record.attributes.get(0x80, []) if a.name == stream]  # $DATA
+    if not attrs or attrs[0].header.resident:
+        raise ValueError("the stream is resident in the MFT record, so it has no file slack")
+    size, allocated = record.size(stream), record.size(stream, allocated=True)
+    fh = record.open(stream, allocated=True)
+    fh.seek(size)
+    return fh.read(min(allocated - size, MAX_SLACK))
+
+
+def exportable_extras(entry) -> list[str]:
+    """Attributes exported along with an entry besides streams: its extended attributes (EA_TARGET)."""
+    raw = entry["ntfs"] if "ntfs" in entry.keys() else None
+    if not raw or '"ea"' not in raw:
+        return []
+    if entry["ref"] is not None and entry["ref"] < 24 and entry["path"] != "/":
+        return []
+    return [EA_TARGET]
+
+
 def valid_data_length(record, stream: str = "") -> int | None:
     """ValidDataLength of a non-resident $DATA stream (None if resident or unknown)."""
     try:
@@ -357,10 +392,25 @@ def efs_metadata(volume: Volume, entry) -> bytes | None:
         return None
 
 
+EA_TARGET = "::$EA"  # an export target that is the raw $EA attribute (extended attributes), not a stream
+
+
 def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None, ads: str = "") -> dict:
-    """Copy one file (or NTFS alternate data stream) to `out`, returning its size and hashes."""
+    """Copy one file (or NTFS alternate data stream, or EA_TARGET) to `out`, returning its size and hashes."""
     md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
     total = 0
+    if ads == EA_TARGET:
+        from .ntfsmeta import EA_ATTRIBUTE, parse_eas
+
+        chunks = stream(volume, disk, entry, attr_type=EA_ATTRIBUTE)
+        data = b"".join(chunks)
+        out.write(data)
+        eas, problem = parse_eas(data)
+        names = ", ".join(ea["name"] for ea in eas)
+        return {"size": len(data), "md5": hashlib.md5(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest(),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "notes": f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
+                         + (f"; {problem}" if problem else "")}
     for data in stream(volume, disk, entry, size=size, ads=ads):
         out.write(data)
         md5.update(data)

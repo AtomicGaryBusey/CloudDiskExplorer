@@ -23,6 +23,11 @@ measured and validated.
 - Workarounds for further dissect bugs, all reported upstream: XFS unwritten extents ([fox-it/dissect.xfs#55](https://github.com/fox-it/dissect.xfs/issues/55)), NTFS attributes near the end of an MFT record ([fox-it/dissect.ntfs#60](https://github.com/fox-it/dissect.ntfs/issues/60)), NTFS valid data length (evidence added to [fox-it/dissect.ntfs#59](https://github.com/fox-it/dissect.ntfs/issues/59)), VSS stores without a previous bitmap ([fox-it/dissect.volume#67](https://github.com/fox-it/dissect.volume/issues/67)) and XPRESS Huffman's lost final symbols ([fox-it/dissect.util#144](https://github.com/fox-it/dissect.util/issues/144)).
 
 ### Windows and NTFS edge cases
+- NTFS metadata set through the native NT API is shown, searchable and exported (`docs/forensics/ntfs-edge-cases.md#native-nt-api-metadata`, `tests/fixtures/make-ntfs-meta.sh`):
+  - Extended attributes (`NtSetEaFile`) are decoded in `stat` and the GUI, exported as `NAME[$EA]`, and found with `find --with ea` or `unusual-ea` (EAs Windows doesn't write itself: 0 on clean Windows Server volumes). Before, EAs were invisible.
+  - Object IDs with birth volume, object and domain IDs (from `$Extend/$ObjId`), including the time and MAC address of version 1 UUIDs.
+  - 8.3 short names, flagged when not derived from the long name (`SetFileShortName`); owners and groups from `$Secure`; a TxF marker.
+  - `cat --slack` reads file slack. The index schema is now version 5 (older indexes are rebuilt).
 - SEC Consult's NTFS tricks collection is covered and tested (`tests/fixtures/make-ntfs-tricks.sh`, `docs/forensics/ntfs-edge-cases.md`). Fixed along the way:
   - `cp`, `collect` and GUI exports now include NTFS alternate data streams, on files and on directories (`NAME[STREAM]`); before, only the main contents were exported, so a payload in `C:\Windows\Tracing:x.dll` or an upload saved as `uploads:foo.ps1` was silently left out. `--no-streams` turns this off. NTFS system files' streams are only exported when named.
   - `find` and the GUI search match stream names (`*.dll` finds `/Windows/Tracing:test.dll`).

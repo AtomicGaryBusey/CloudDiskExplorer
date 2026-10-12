@@ -55,7 +55,8 @@ def collect_targets(state: VolumeState, items: list, recursive: bool) -> list:
                 if row["kind"] == "file":
                     targets.append(row)
                 # Alternate data streams (also on directories) are exported as NAME[STREAM], as by `cdexp cp`.
-                targets.extend({**dict(row), "_stream": name} for name in files.exportable_streams(row))
+                targets.extend({**dict(row), "_stream": name}
+                               for name in [*files.exportable_streams(row), *files.exportable_extras(row)])
     return targets
 
 
@@ -70,6 +71,8 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
               if not entry["deleted"] or deleted or (isinstance(entry, dict) and entry.get("_explicit"))]
     def size_of(entry) -> int:
         stream = entry.get("_stream") if isinstance(entry, dict) else None
+        if stream == files.EA_TARGET:
+            return json.loads(entry["ntfs"] or "{}").get("ea", 0)
         return (json.loads(entry["streams"])[stream] if stream else entry["size"]) or 0
 
     total_bytes = sum(size_of(entry) for entry in wanted) or 1
@@ -88,17 +91,19 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
         for n, entry in enumerate(wanted, 1):
             job.check_cancelled()
             stream = entry.get("_stream", "") if isinstance(entry, dict) else ""
-            shown = entry["path"] + (f":{stream}" if stream else "")
+            shown = entry["path"] + (stream if stream == files.EA_TARGET else f":{stream}" if stream else "")
             job.update(f"[{n}/{len(wanted)}] {shown}", done_bytes / total_bytes)
             try:
-                named = {**dict(entry), "path": f"{entry['path']}[{stream}]"} if stream else entry
+                suffix = "$EA" if stream == files.EA_TARGET else stream
+                named = {**dict(entry), "path": f"{entry['path']}[{suffix}]"} if stream else entry
                 destination = safe_destination(output, named, taken)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with state.fs_lock:
                     volume = state.open_volume()
                     with open(destination, "xb") as out:  # "x": never overwrite, even if raced
                         result = files.extract(volume, disk_state.disk, entry, out,
-                                               size=size_of(entry) if stream else None, ads=stream)
+                                               size=size_of(entry) if stream and stream != files.EA_TARGET else None,
+                                               ads=stream)
             except Exception as exc:
                 errors.append(scrub(f"{shown}: {exc}"))
                 continue

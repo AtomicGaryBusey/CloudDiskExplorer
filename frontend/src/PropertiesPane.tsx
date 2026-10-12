@@ -2,7 +2,7 @@ import { Button, Tooltip } from "@fluentui/react-components";
 import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular } from "@fluentui/react-icons";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { api, startDownload, type DiskInfo, type Entry, type VolumeInfo } from "./api";
+import { api, startDownload, type DiskInfo, type Entry, type GuidInfo, type NtfsDetails, type VolumeInfo } from "./api";
 import { displayName, formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable } from "./format";
 
 export type PropertiesTarget =
@@ -68,7 +68,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
   useEffect(() => {
     let current = true;
     setDetails(null);
-    if (listed.kind === "file") {
+    if (listed.kind === "file" || listed.kind === "dir") {
       api
         .entry(disk, volume, listed.path, listed.ref)
         .then((e) => current && setDetails(e))
@@ -132,6 +132,8 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
       <Prop name="Disk" value={disk} />
       <Prop name="Volume" value={volumeInfo ? `${volume} (${fsLabel(volumeInfo.fs_type)})` : volume} />
 
+      {entry.ntfs && Object.keys(entry.ntfs).length > 0 && <NtfsSection info={entry.ntfs} />}
+
       <div className="prop-section">{ntfs ? "Timestamps ($STANDARD_INFORMATION, UTC)" : "Timestamps (UTC)"}</div>
       <Prop name="Created" value={time(entry.btime)} warn={ntfs ? stomp(entry.btime, entry.fn_btime) : undefined} />
       <Prop name="Modified" value={time(entry.mtime)} warn={ntfs ? stomp(entry.mtime, entry.fn_mtime) : undefined} />
@@ -168,6 +170,71 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
             </div>
           ))}
         </>
+      )}
+    </>
+  );
+}
+
+const ID_LABELS = {
+  object_id: "Object ID",
+  birth_volume_id: "Birth volume ID",
+  birth_object_id: "Birth object ID",
+  domain_id: "Domain ID",
+} as const;
+
+function guidText(g: GuidInfo) {
+  return g.time ? `${g.guid} (made ${g.time.replace("T", " ").slice(0, 19)} UTC on node ${g.node})` : g.guid;
+}
+
+/** Metadata that the native NT API sets and Explorer never shows; the same as `cdexp stat`. */
+function NtfsSection({ info }: { info: NtfsDetails }) {
+  const ids = info.object_id ?? {};
+  return (
+    <>
+      <div className="prop-section">NTFS metadata</div>
+      {info.owner && <Prop name="Owner" value={info.owner} mono copy={info.owner} />}
+      {info.group && <Prop name="Group" value={info.group} mono />}
+      {info.short_name && (
+        <Prop
+          name="8.3 short name"
+          value={info.short_name}
+          mono
+          warn={
+            info.short_name_generated
+              ? undefined
+              : "Not derived from the long name: left by a rename, or set with SetFileShortName to hide behind another name"
+          }
+        />
+      )}
+      {(["object_id", "birth_volume_id", "birth_object_id", "domain_id"] as const).map(
+        (key) =>
+          ids[key] && (
+            <Prop key={key} name={ID_LABELS[key]} value={guidText(ids[key]!)} mono copy={ids[key]!.guid} />
+          ),
+      )}
+      {info.eas && (
+        <Prop
+          name="Extended attributes"
+          value={`${info.eas.length} in ${formatCount(info.ea_size ?? 0)} bytes`}
+          warn={
+            info.eas.some((ea) => !ea.known) || info.ea_problem
+              ? "Not all of these are EAs that Windows writes itself. Extended attributes (NtSetEaFile) are invisible " +
+                "to Explorer and most tools; malware has hidden data in them. Exports include them as NAME[$EA]." +
+                (info.ea_problem ? ` ${info.ea_problem}.` : "")
+              : undefined
+          }
+        />
+      )}
+      {info.eas?.map((ea) => (
+        <Prop
+          key={ea.name}
+          name={`EA ${printable(ea.name)}`}
+          value={`${formatCount(ea.size)} bytes${ea.flags & 0x80 ? " (NEED_EA)" : ""}${ea.known ? ` — ${ea.known}` : ""}: ${ea.preview}`}
+          mono
+        />
+      ))}
+      {info.txf && (
+        <Prop name="Transactional NTFS" value="$TXF_DATA present" warn="The file took part in an NTFS transaction (TxF). TxF is deprecated and rarely used by applications; malware has used it (process doppelgänging)" />
       )}
     </>
   );

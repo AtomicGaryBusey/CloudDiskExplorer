@@ -8,6 +8,8 @@ Cloud Disk Explorer was tested against NTFS volumes deliberately filled with edg
 - **An ntfs-3g volume** (`tests/fixtures/make-ntfs-traps.sh`). It holds what Windows refuses to
   create, such as names that differ only in case, characters that are illegal in Win32 names, and
   more than 1,024 names for one file.
+- **A third ntfs-3g volume** (`tests/fixtures/make-ntfs-meta.sh`) with metadata that the native NT
+  API sets; see [the section below](#native-nt-api-metadata). Checked by `tests/test_ntfs_meta.py`.
 - **A second ntfs-3g volume** (`tests/fixtures/make-ntfs-tricks.sh`) with the on-disk results of
   SEC Consult's [Pentester's Windows NTFS tricks collection](https://sec-consult.com/blog/detail/pentesters-windows-ntfs-tricks-collection/);
   see [the section below](#sec-consult-ntfs-tricks). `tests/test_ntfs_tricks.py` checks every file
@@ -52,6 +54,31 @@ Every row below was verified. "Fixed" means Cloud Disk Explorer got it wrong at 
 |---|---|---|
 | `mkdir "X::$INDEX_ALLOCATION"` | Creates directory `X` | Normal directory |
 | Writing to `file.txt:$I30:$INDEX_ALLOCATION` | **Converts the file into a directory.** The `$DATA` attribute is replaced by an `$I30` index root, so the original contents are destroyed, not hidden | Shown as a directory (which it now is); its raw `$I30` attributes are readable |
+
+## Native NT API metadata
+
+The [Undocumented Functions of NTDLL](http://undocumented.ntinternals.net) reference documents the
+native API under the Win32 one. These calls change what an NTFS volume holds; the right column says
+how Cloud Disk Explorer shows the result. Counts are from four clean Windows Server 2016, 2019 and
+2022 volumes, so that a planted value stands out.
+
+| Native call (information class or FSCTL) | On disk | Cloud Disk Explorer | Clean volumes |
+|---|---|---|---|
+| `NtSetInformationFile(FileBasicInformation)`: timestamps, attributes | `$STANDARD_INFORMATION` | All four times with 100 ns precision next to the `$FILE_NAME` times, and a timestomping warning; attributes | |
+| `FileRenameInformation`, `FileLinkInformation`, `FileDispositionInformation` | `$FILE_NAME`, hard links, deleted records | Every name, hard-link counts, deleted and orphaned entries | |
+| `FileEndOfFileInformation`, `FileAllocationInformation`, `SetFileValidData` | Size, allocation and valid data length | Zeros past the valid data length as on Windows (`cat --raw` for the clusters); file slack with `cat --slack` — **new** | |
+| `FileShortNameInformation` (SetFileShortName) | A DOS-namespace `$FILE_NAME` | `stat` and Properties show the 8.3 name; `ls -l` and `find --with odd-short-name` flag one not derived from the long name — **new** | 0–3 flagged, all left by the Edge installer's renames |
+| `NtSetEaFile`, `NtCreateFile` EaBuffer (`FileFullEaInformation`) | `$EA` and `$EA_INFORMATION` | Each EA decoded (name, flags, size, preview); `find --with ea` / `unusual-ea`; exported as `NAME[$EA]` — **new** (EAs were invisible) | Thousands with EAs, all Windows' own (`$CI.CATALOGHINT`, `$KERNEL.PURGE.*`); 0 unusual |
+| `FSCTL_SET_OBJECT_ID`, link tracking (`FileObjectIdInformation`) | `$OBJECT_ID`, and birth IDs in `$Extend/$ObjId` | Object ID plus birth volume, object and domain IDs, with the time and MAC address in version 1 UUIDs — **new** | 6–17 |
+| `NtSetSecurityObject`, creation | `$STANDARD_INFORMATION` SecurityId, `$Secure` | Owner and group SIDs, with well-known names — **new** | |
+| Transactions (`NtCreateTransaction`, `CreateFileTransacted`) | `$LOGGED_UTILITY_STREAM` `$TXF_DATA` | `TxF` marker; `find --with txf` — **new**. The `$Extend/$RmMetadata` files are listed and exportable | 10–18 (the Credential Vault uses TxF) |
+| `FileStreamInformation`, `FileCompressionInformation`, `FSCTL_SET_SPARSE`, `FSCTL_SET_REPARSE_POINT`, EFS | Streams, LZNT1, sparse runs, reparse points, `$EFS` | See the other sections | |
+| Names that only the native API accepts (trailing dots and spaces, `<>:"\|?*`, reserved device names) | `$FILE_NAME` | Listed exactly; quoted when ambiguous; Windows-safe exports | |
+
+Limits: EA names are classified by name only, so a user-mode program could reuse a Windows EA name
+that does not start with `$KERNEL.` (and kernel-mode code can write any name). TxF is detected by
+its marker only; the transaction log in `$Extend/$RmMetadata` is exported, not interpreted. The
+short-name check is a heuristic.
 
 ## SEC Consult NTFS tricks
 

@@ -345,6 +345,16 @@ class App:
                             result["valid_data_length"] = valid
             except Exception:
                 pass  # details only; the entry itself is still shown
+        try:
+            with state.fs_lock:
+                volume = state.open_volume()
+                if volume.fs_type == "ntfs":
+                    # Owner, 8.3 name, object and birth IDs, extended attributes, TxF (cdexp stat shows the same).
+                    from .. import ntfsmeta
+
+                    result["ntfs"] = ntfsmeta.details(volume.fs, row)
+        except Exception:
+            pass
         return result
 
     def find(self, name, label, query):

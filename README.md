@@ -143,6 +143,9 @@ the volume (see `cdexp/fvefix.py`).
 - **NTFS stream syntax:** `file::$DATA`, `file:stream:$DATA`, and raw attributes such as
   `dir:$I30:$INDEX_ALLOCATION`.
 - **Volume Shadow Copies** appear as volumes `1@vss1`, ... with previous versions and deleted files.
+- **Metadata Explorer never shows:** extended attributes (decoded, searchable with
+  `find --with unusual-ea`, exported as `NAME[$EA]`), object and birth IDs, owners, hand-set 8.3
+  names, TxF markers, and file slack (`cat --slack`).
 - **Windows Storage Spaces** (simple/striped) are reassembled from their member disks:
   `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`.
 

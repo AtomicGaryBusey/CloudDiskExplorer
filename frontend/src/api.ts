@@ -26,8 +26,30 @@ export interface Entry {
   reparse?: string | null;
   /** Only in search results: this result is the entry's NTFS alternate data stream of this name. */
   stream?: string;
+  /** Only from the single-entry endpoint on NTFS: metadata Explorer never shows (see `cdexp stat`). */
+  ntfs?: NtfsDetails;
   /** Only from the single-entry endpoint: NTFS valid data length, when below the size. */
   valid_data_length?: number | null;
+}
+
+export interface GuidInfo {
+  guid: string;
+  /** Version 1 UUIDs only: when and on which node (usually a MAC address) the ID was made. */
+  time?: string;
+  node?: string;
+}
+
+export interface NtfsDetails {
+  owner?: string;
+  group?: string;
+  short_name?: string;
+  short_name_generated?: boolean;
+  object_id?: Partial<Record<"object_id" | "birth_volume_id" | "birth_object_id" | "domain_id", GuidInfo>>;
+  /** `known` describes an EA that Windows writes itself (code integrity, kernel caches, WSL). */
+  eas?: { name: string; flags: number; size: number; preview: string; known: string | null }[];
+  ea_size?: number;
+  ea_problem?: string;
+  txf?: boolean;
 }
 
 /** Several entries can share a path (deleted + live), so entries are addressed by path and ref. */

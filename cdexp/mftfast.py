@@ -17,10 +17,16 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from .ntfsmeta import parse_eas
+
 STANDARD_INFORMATION = 0x10
 FILE_NAME = 0x30
+OBJECT_ID = 0x40
 DATA = 0x80
 REPARSE_POINT = 0xC0
+EA_INFORMATION = 0xD0
+EA = 0xE0
+LOGGED_UTILITY_STREAM = 0x100
 END = 0xFFFFFFFF
 
 # Reparse tags (winnt.h). Symlinks and junctions carry a target; the others change how the file's
@@ -89,6 +95,31 @@ class Record:
     attributes: int | None = None     # $STANDARD_INFORMATION file attributes
     reparse_tag: int | None = None
     link: str | None = None           # symlink / junction target (print name), or Interix symlink target
+    # Metadata that the native NT API can set and Explorer never shows (see docs/forensics/ntfs-edge-cases.md):
+    security_id: int | None = None    # $STANDARD_INFORMATION SecurityId: the owner and ACL in $Secure
+    object_id: bytes | None = None    # $OBJECT_ID (FSCTL_SET_OBJECT_ID, link tracking): 16-64 bytes
+    ea_size: int | None = None        # $EA size (NtSetEaFile, NtCreateFile EaBuffer)
+    ea_count: int | None = None       # EAs with FILE_NEED_EA set, from $EA_INFORMATION
+    ea_names: list[str] | None = None  # names, when $EA is resident (it nearly always is)
+    txf: bool = False                 # a $TXF_DATA logged utility stream (Transactional NTFS)
+
+    def ntfs_extra(self) -> dict:
+        """The index's `ntfs` column: what is present, so it can be listed and searched."""
+        extra = {}
+        short = [n.name for n in self.names if n.namespace == FILE_NAME_DOS]
+        if short:
+            extra["short"] = short[0]
+        if self.security_id is not None:
+            extra["sec"] = self.security_id
+        if self.object_id:
+            extra["object_id"] = self.object_id[:16].hex()
+        if self.ea_size is not None:
+            extra["ea"] = self.ea_size
+            if self.ea_names is not None:
+                extra["ea_names"] = self.ea_names[:32]
+        if self.txf:
+            extra["txf"] = True
+        return extra
 
 
 def parse_reparse(value: bytes) -> tuple[int, str | None]:
@@ -161,6 +192,15 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
                 record.si = tuple(filetime_ns(t) for t in _SI_TIMES.unpack_from(buf, value))
                 if value_length >= 36:
                     record.attributes = struct.unpack_from("<I", buf, value + 32)[0]
+                if value_length >= 56:  # NTFS 3.x: owner ID at 0x30, security ID at 0x34
+                    record.security_id = struct.unpack_from("<I", buf, value + 0x34)[0]
+            elif attr_type == OBJECT_ID and value_length >= 16:
+                record.object_id = bytes(buf[value : value + min(value_length, 64)])
+            elif attr_type == EA:
+                record.ea_size = value_length
+                record.ea_names = [ea["name"] for ea in parse_eas(bytes(buf[value : value + value_length]))[0]]
+            elif attr_type == EA_INFORMATION and value_length >= 8:
+                record.ea_count = struct.unpack_from("<H", buf, value + 2)[0]
             elif attr_type == REPARSE_POINT and value_length >= 8:
                 record.reparse_tag, record.link = parse_reparse(bytes(buf[value : value + value_length]))
             elif attr_type == FILE_NAME and value_length >= 66:
@@ -181,6 +221,12 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
             if lowest_vcn == 0:
                 _allocated, real, _initialized = _NONRES_SIZES.unpack_from(buf, offset + 40)
                 record.size = real
+        elif attr_type == EA and struct.unpack_from("<Q", buf, offset + 16)[0] == 0:
+            record.ea_size = _NONRES_SIZES.unpack_from(buf, offset + 40)[1]
+        if attr_type == LOGGED_UTILITY_STREAM and name_length:
+            start = offset + name_offset
+            if bytes(buf[start : start + name_length * 2]).decode("utf-16-le", "replace") == "$TXF_DATA":
+                record.txf = True
         offset += length
     return record
 
@@ -229,4 +275,8 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
             base.reparse_tag, base.link = ext.reparse_tag, ext.link
         if base.size is None and ext.size is not None:
             base.size = ext.size
+        for name in ("object_id", "ea_size", "ea_count", "ea_names"):
+            if getattr(base, name) is None and getattr(ext, name) is not None:
+                setattr(base, name, getattr(ext, name))
+        base.txf = base.txf or ext.txf
     return pending
