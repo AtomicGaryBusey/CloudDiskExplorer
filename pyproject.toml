@@ -35,4 +35,3 @@ exclude = ["frontend/node_modules", "frontend/*.tsbuildinfo"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["azure: needs AZVHD_TEST_SAS_DIR with live SAS URLs"]

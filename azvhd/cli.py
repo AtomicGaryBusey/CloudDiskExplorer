@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import files
-from .blob import redact
+from .blob import redact, scrub
 from .disk import UnlockError, detect_encryption, get_volume, open_source, read_footer, unlock, volumes
 from .index import build_index, open_index
 
@@ -62,17 +62,24 @@ def load_keys(disk: str) -> dict:
     for label, spec in saved.get("volumes", {}).items():
         key = {}
         for name, value in spec.items():
-            key[name] = base64.b64decode(value) if name in ("bek", "keyfile") else value
+            if isinstance(value, dict) and "base64" in value:
+                key[name] = base64.b64decode(value["base64"])
+            elif name in ("bek", "keyfile") and isinstance(value, str):
+                key[name] = base64.b64decode(value)  # files saved before typed values
+            else:
+                key[name] = value
         keys[label] = key
     return keys
 
 
 def save_key(disk: str, label: str, key: dict) -> Path:
+    """Save a verified key (mode 0600). Bytes values are stored as {"base64": ...} so they round-trip."""
     from .azure import write_secret
 
     path = _keys_file(disk)
-    saved = json.loads(path.read_text()) if path.exists() else {"disk": disk, "volumes": {}}
-    saved["volumes"][label] = {name: base64.b64encode(value).decode() if isinstance(value, bytes) else value
+    saved = json.loads(path.read_text()) if path.exists() else {"volumes": {}}
+    saved["disk"] = _describe(disk)  # never a raw SAS URL
+    saved["volumes"][label] = {name: {"base64": base64.b64encode(value).decode()} if isinstance(value, bytes) else value
                                for name, value in key.items()}
     write_secret(path, json.dumps(saved, indent=2))
     return path
@@ -106,8 +113,8 @@ class Session:
         if need_volume:
             try:
                 self.volume = get_volume(self.disk, args.volume, keys=self.keys)
-            except UnlockError as exc:
-                raise SystemExit(str(exc))
+            except (UnlockError, KeyError) as exc:
+                raise SystemExit(str(exc).strip("'\""))
             if self.volume.encryption and not self.volume.unlocked:
                 raise SystemExit(f"volume {self.volume.label} is {self.volume.encryption}-encrypted; "
                                  f"unlock it first with `azvhd unlock {args.disk} -v {self.volume.label} ...`")
@@ -143,6 +150,10 @@ class Session:
             log(f"index built in {time.perf_counter() - start:.1f}s; {self.disk.stats}")
         return self._index
 
+    @property
+    def case_insensitive(self) -> bool:
+        return self.volume is not None and self.volume.fs_type in ("ntfs", "fat", "exfat")
+
     def entry(self, path: str):
         """Resolve a path, or @N for MFT segment / inode number N.
 
@@ -154,7 +165,9 @@ class Session:
             if row is None:
                 raise SystemExit(f"no entry with reference {path[1:]}")
             return row
-        rows = self.index.lookup_all(path)
+        rows = self.index.lookup_all(path, case_insensitive=self.case_insensitive)
+        if not rows and _unescape(path) != path:
+            rows = self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive)
         if not rows:
             raise SystemExit(f"not found: {_printable(path)}")
         if len(rows) > 1:
@@ -165,17 +178,19 @@ class Session:
 
     def entry_and_stream(self, path: str):
         """Resolve PATH or, on NTFS, PATH:STREAM for an alternate data stream."""
-        if re.fullmatch(r"@\d+", path) or self.index.lookup(path) is not None:
+        if re.fullmatch(r"@\d+", path) or self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive):
             return self.entry(path), ""
         if self.volume.fs_type == "ntfs" and ":" in path.rsplit("/", 1)[-1]:
             base, stream = path.rsplit(":", 1)
-            row = self.entry(base) if (re.fullmatch(r"@\d+", base) or self.index.lookup(base)) else None
+            row = self.entry(base) if (re.fullmatch(r"@\d+", base) or self.index.lookup_all(
+                _unescape(base), case_insensitive=self.case_insensitive)) else None
             if row is not None:
                 streams = json.loads(row["streams"] or "{}")
                 stream = _unescape(stream)
                 if stream in streams:
                     return row, stream
-                raise SystemExit(f"{base} has no stream {stream!r}" + (f"; streams: {', '.join(streams)}" if streams else ""))
+                raise SystemExit(f"{_printable(base)} has no stream {_printable(stream)!r}"
+                                 + (f"; streams: {', '.join(map(_printable, streams))}" if streams else ""))
         raise SystemExit(f"not found: {path}")
 
     def close(self):
@@ -206,12 +221,20 @@ def _size(n) -> str:
 
 
 def _printable(name: str) -> str:
-    """Escape control characters (some NTFS stream names start with \\x05) so they can be typed back."""
-    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in name)
+    """Escape non-printable characters (\\xNN, \\uNNNN, \\UNNNNNNNN) so names can be typed back exactly."""
+    out = []
+    for c in name:
+        if c.isprintable():
+            out.append(c)
+        else:
+            n = ord(c)
+            out.append(f"\\x{n:02x}" if n <= 0xFF else f"\\u{n:04x}" if n <= 0xFFFF else f"\\U{n:08x}")
+    return "".join(out)
 
 
 def _unescape(name: str) -> str:
-    return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m[1], 16)), name)
+    return re.sub(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))",
+                  lambda m: chr(int(m[1] or m[2] or m[3], 16)), name)
 
 
 def _ref_hint(row) -> str:
@@ -370,13 +393,21 @@ def cmd_cp(args):
         else:
             targets.append((entry, stream))
     if not args.deleted:
-        targets = [(entry, stream) for entry, stream in targets if not entry["deleted"]]
-    _export(session, targets, Path(args.output), note="cp")
+        # Deleted entries are skipped in recursive copies unless --deleted, but an entry named
+        # explicitly (a path or @N) is always copied.
+        named = {id(entry) for path in args.paths for entry, _ in [session.entry_and_stream(path)]}
+        targets = [(e, st) for e, st in targets if not e["deleted"] or id(e) in named]
+    failed = _export(session, targets, Path(args.output), note="cp")
     session.close()
+    if failed:
+        sys.exit(1)
 
 
-def _export(session, targets, out_dir: Path, note: str) -> None:
-    """Copy (entry, stream) pairs under out_dir with hashes, appending to azvhd-manifest.csv."""
+def _export(session, targets, out_dir: Path, note: str) -> int:
+    """Copy (entry, stream) pairs under out_dir with hashes, appending to azvhd-manifest.csv.
+
+    Returns the number of files that could not be copied.
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = out_dir / "azvhd-manifest.csv"
     new_manifest = not manifest_path.exists()
@@ -421,7 +452,10 @@ def _export(session, targets, out_dir: Path, note: str) -> None:
     manifest.close()
     seconds = time.perf_counter() - start
     log(f"copied {copied} of {len(targets)} file(s), {_size(total)} in {seconds:.1f}s; manifest: {manifest_path}")
+    if copied < len(targets):
+        log(f"warning: {len(targets) - copied} file(s) failed; see the messages above")
     log(str(session.disk.stats))
+    return len(targets) - copied
 
 def cmd_unlock(args):
     """Verify and save a key for an encrypted volume (BitLocker or LUKS)."""
@@ -456,6 +490,11 @@ def cmd_unlock(args):
 
     fs_type, _ = detect_filesystem(vol.fh)
     path = save_key(args.disk, args.volume, key)
+    layout = disk.cache_path / "volumes.json" if disk.cache_path else None
+    if layout is not None:
+        known = json.loads(layout.read_text()) if layout.exists() else {}
+        known[args.volume] = f"{vol.encryption}:{fs_type}"
+        layout.write_text(json.dumps(known))
     log(f"unlocked {vol.encryption} volume {args.volume}: {fs_type or 'no recognized filesystem'} inside")
     log(f"key saved to {path} (mode 0600)")
     disk.close()
@@ -503,7 +542,10 @@ def cmd_collect(args):
     if not names:
         raise SystemExit(f"no default targets for {session.volume.fs_type}; pass -t (see --list)")
     case_insensitive = session.volume.fs_type in ("ntfs", "fat", "exfat")
-    selected = list(targets.select(session.index, names, case_insensitive, include_deleted=args.deleted))
+    try:
+        selected = list(targets.select(session.index, names, case_insensitive, include_deleted=args.deleted))
+    except KeyError as exc:
+        raise SystemExit(str(exc).strip("'\""))
     total = sum((json.loads(e["streams"] or "{}").get(st, 0) if st else (e["size"] or 0)) for e, st in selected)
     log(f"targets {', '.join(names)}: {len(selected)} files, {_size(total)}")
     if args.dry_run:
@@ -511,8 +553,10 @@ def cmd_collect(args):
             print(_printable(entry["path"] + (f":{stream}" if stream else "")))
         session.close()
         return
-    _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
+    failed = _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
     session.close()
+    if failed:
+        sys.exit(1)
 
 
 def cmd_timeline(args):
@@ -797,6 +841,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None):
+    # Caches, indexes, audit logs, keys and extracted evidence are private to this user.
+    os.umask(0o077)
     args = build_parser().parse_args(argv)
     try:
         args.func(args)
@@ -804,6 +850,17 @@ def main(argv=None):
         sys.exit(130)
     except BrokenPipeError:
         sys.exit(0)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        # Never print a raw traceback by default: exception text can carry SAS URLs or evidence data.
+        if os.environ.get("AZVHD_DEBUG"):
+            import traceback
+
+            print(scrub("".join(traceback.format_exc())), file=sys.stderr)
+        print(f"azvhd: error: {_printable(scrub(f'{type(exc).__name__}: {exc}'))}", file=sys.stderr)
+        print("(set AZVHD_DEBUG=1 for details)", file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

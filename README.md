@@ -23,7 +23,8 @@ filesystem's core metadata in a few large parallel batches, then builds a local 
 |---|---|---|
 | NTFS | the `$MFT` (one batch) | full tree from MFT records, including deleted entries |
 | ext2/3/4 | inode tables, then directory blocks | full walk from the cache |
-| XFS, FAT, exFAT | (directory walk; planners to come) | |
+| XFS | AG inode B+trees level by level, then inode chunks and directory extents | full walk from the cache |
+| FAT, exFAT | (directory walk) | |
 
 Volumes inside LVM (linear logical volumes) and BitLocker get the same planners.
 
