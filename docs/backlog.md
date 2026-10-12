@@ -20,3 +20,7 @@ From the [coverage reviews](forensics/coverage-reviews.md):
 | A `$LogFile` listing with operation names, per MFT record | Thakur Ashutosh's NTFS guide; ntfstool `logfile.dump` |
 | `$bitlocker$` hashes of password and recovery-password protectors, for authorized offline recovery | ntfstool `bitlocker.info` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys) | ntfstool `efs.*` |
+| Directories with an unnamed `$DATA` attribute (invisible today) | Cheong Kai Wee, hidden data in NTFS |
+| Volume slack, file system slack and written space outside every partition (page ranges), reported and exportable | Cheong Kai Wee, hidden data in NTFS |
+| Files allocated whole clusters beyond their size; a larger `$Boot`; a non-default cluster size | Cheong Kai Wee, hidden data in NTFS |
+| A volume-wide scan for non-zero RAM slack (opt-in: reads the last cluster of every file) | Cheong Kai Wee, hidden data in NTFS |

@@ -63,3 +63,34 @@ New gaps it points to:
 | `reparse`: the volume-wide `$Extend/$Reparse` index | Reparse points were read per file | **Built**: `check-volume` compares `$Extend/$Reparse` and `$Extend/$ObjId` with the files, both ways |
 | `logfile.dump`: every `$LogFile` record with operation names | Parsed for `check-times` only | A `logfile` listing (the lower-value item from the article review above) |
 | `vbr`: the boot code disassembled | `check-volume` names the regions that differ | Out of scope: export the boot sector (`cat '/$Boot'`) for a disassembler |
+
+## Cheong Kai Wee, *Analysis of hidden data in the NTFS file system* (Edith Cowan University, 2006)
+
+Republished by Forensic Focus
+(<https://www.forensicfocus.com/articles/analysis-of-hidden-data-in-the-ntfs-file-system/>; read through
+the Internet Archive, since the site blocks automated access). Nine places to hide data in NTFS, made by
+hand with a disk editor and found with The Sleuth Kit, foremost and chkdsk.
+
+Measured on four Windows volumes (Server 2016, 2019 and 2022 OS disks, a 2022 BitLocker data volume) for
+this review:
+
+| Technique in the paper | Cloud Disk Explorer | Clean baseline | Gap |
+|---|---|---|---|
+| Faked bad clusters (`$BadClus:$Bad` runs) | `check-volume` reports and exports them (tested) | 0 | — |
+| Boot sector vs backup | `check-volume` (the backup is past the partition on resized Azure volumes, not "the last sector", as the paper assumes from Windows XP) | match | — |
+| Alternate data streams, on files and directories | Listed, searched, exported | — | — |
+| File slack | `cat --slack` per file | — | No volume-wide scan for non-zero *RAM slack* (end of file to end of its sector), which Windows zero-fills |
+| Unused space in an MFT record | `stat` / `cat --record-slack` | 9.3% of records | — |
+| **Unnamed `$DATA` on a directory** | **Invisible**: the index sets a directory's size to 0 and `cat` refuses directories | 0 directories on all four volumes | **Yes: a blind spot** |
+| Volume slack (partition end vs file system end) and file system slack (after the last whole cluster) | Not reported or extracted | Volume slack 0-512 B (the backup boot sector); file system slack 1,024-3,584 B (under one cluster) | Yes |
+| Clusters allocated beyond a file's size | Readable (`cat --slack` reads to the end of the allocation), not detected | 0-3 files per volume with a whole extra cluster | Yes (a short list to review) |
+| Extra clusters given to `$Boot` | Only the boot sector is compared | `$Boot` is 8,192 B on all four | Yes |
+| Clusters marked used that no file owns | Not detected (in the backlog) | Windows sets the `$Bitmap` bits past the last cluster (1-13 per volume), so those must be excluded | Yes |
+| Non-default cluster size | Not noted | 4 KiB on all four (the default) | Yes (a note) |
+| Data in unallocated MFT records | Deleted records are indexed | — | — |
+
+Cloud disks add a place the paper could not see: **written space outside every partition**. Azure's
+Get Page Ranges says which parts of a disk were ever written. Every test disk has some (the backup GPT
+at the end, single sectors just past NTFS partitions, which are backup boot sectors), and win2016 has
+3 MiB at the end of the disk that none of these explain. A check would have to account for the known
+structures and report the rest.

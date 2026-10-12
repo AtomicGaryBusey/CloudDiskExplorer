@@ -250,6 +250,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - **MFTparser**, [$MFTMirr (MFT Mirror): What It Holds and When NTFS Uses It](https://www.mftparser.com/en/blog/mftmirr)
   (2026): prompted the mirror comparison and the recovery through the mirror (our measurements
   differ on the mirror's size and location; see [the edge-case catalog](docs/forensics/ntfs-edge-cases.md)).
+- **Cheong Kai Wee**, [Analysis of hidden data in the NTFS file system](https://www.forensicfocus.com/articles/analysis-of-hidden-data-in-the-ntfs-file-system/)
+  (Edith Cowan University, 2006; Forensic Focus): reviewed for coverage gaps ([coverage reviews](docs/forensics/coverage-reviews.md)).
 - **[ntfstool](https://github.com/thewhiteninja/ntfstool)** by thewhiteninja (MIT): `journal --rules`
   reads its `usn.analyze` rule format, and its USN and `$LogFile` code was a reference when we checked
   ours ([coverage reviews](docs/forensics/coverage-reviews.md)). No code is copied; the built-in rules are our own.
