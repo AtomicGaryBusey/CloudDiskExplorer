@@ -192,6 +192,46 @@ def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, prog
         progress(len(entries), len(entries))
 
 
+EFS_BLOCK = 512
+
+
+def efs_tail(volume: Volume, entry) -> bytes:
+    """Ciphertext of an EFS file's last 512-byte block beyond its logical size (b"" if none)."""
+    size = entry["size"] or 0
+    end = -(-size // EFS_BLOCK) * EFS_BLOCK
+    if volume.fs_type != "ntfs" or end == size:
+        return b""
+    try:
+        runs = volume.fs.mft.get(entry["ref"]).dataruns("")
+    except Exception:
+        return b""  # resident data: no blocks on disk beyond the size
+    unit = volume.fs.cluster_size
+    out, position = bytearray(), 0
+    for lcn, count in runs:
+        run_start, run_end = position, position + count * unit
+        position = run_end
+        lo, hi = max(size, run_start), min(end, run_end)
+        if lo >= hi:
+            continue
+        if lcn is None:
+            out += bytes(hi - lo)
+        else:
+            volume.fh.seek(lcn * unit + lo - run_start)
+            out += volume.fh.read(hi - lo)
+    return bytes(out)
+
+
+def efs_metadata(volume: Volume, entry) -> bytes | None:
+    """The raw $EFS attribute ($LOGGED_UTILITY_STREAM named "$EFS"): the encrypted file key blobs."""
+    if volume.fs_type != "ntfs" or entry["ref"] is None:
+        return None
+    try:
+        fh, _runs, _unit = open_entry(volume, entry, "$EFS", 0x100)
+        return fh.read()
+    except Exception:
+        return None
+
+
 def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None, ads: str = "") -> dict:
     """Copy one file (or NTFS alternate data stream) to `out`, returning its size and hashes."""
     md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
@@ -205,7 +245,17 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
     notes = []
     attributes = entry["attributes"] if "attributes" in entry.keys() else None
     if attributes and attributes & 0x4000 and not ads:
-        notes.append("EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt)")
+        # EFS encrypts in 512-byte blocks: the last block's ciphertext runs past the file size.
+        # Without it the end of the file can never be decrypted, so keep the whole block.
+        tail = efs_tail(volume, entry) if volume is not None else b""
+        if tail:
+            out.write(tail)
+            for h in (md5, sha1, sha256):
+                h.update(tail)
+            total += len(tail)
+        notes.append(f"EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt); "
+                     f"{total} bytes = whole 512-byte EFS blocks, file size {entry['size']}; "
+                     f"key blobs in the $EFS attribute")
     if (entry["reparse_tag"] if "reparse_tag" in entry.keys() else None) == 0x80000017 and not ads:
         notes.append("WOF-compressed: decompressed")
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
@@ -294,3 +344,20 @@ def open_manifest(path):
         writer.writerow(columns)
     width = len(columns)
     return handle, lambda row: writer.writerow(list(row)[:width])
+
+
+def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):
+    """Write an EFS file's $EFS attribute next to it as NAME[$EFS]. Returns (path, size, hashes) or None."""
+    attributes = entry["attributes"] if "attributes" in entry.keys() else None
+    if not (attributes and attributes & 0x4000):
+        return None
+    data = efs_metadata(volume, entry)
+    if not data:
+        return None
+    target = dict(entry)
+    target["path"] = f"{entry['path']}[$EFS]"
+    destination = safe_destination(out_dir, target, taken)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with open(destination, "xb") as out:
+        out.write(data)
+    return destination, len(data), {name: getattr(hashlib, name)(data).hexdigest() for name in ("md5", "sha1", "sha256")}

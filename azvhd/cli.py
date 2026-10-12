@@ -547,6 +547,15 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                          note, result.get("notes", "")])
         if result.get("notes"):
             log(f"  note: {_printable(shown)}: {result['notes']}")
+        if not stream:
+            efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
+            if efs:
+                efs_path, efs_size, hashes = efs
+                write_row([source, session.volume.label, f"{entry['path']}:$EFS:$LOGGED_UTILITY_STREAM", efs_size,
+                           hashes["md5"], hashes["sha1"], hashes["sha256"], entry["deleted"], _time(entry["btime"]),
+                           _time(entry["mtime"]), _time(entry["ctime"]), _time(entry["atime"]),
+                           datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(efs_path), entry["ref"],
+                           note, "EFS metadata: the file's encrypted key blobs (DDF/DRF)"])
         log(f"  [{n}/{len(targets)}] {_printable(shown)} ({_size(result['size'])}) sha256={result['sha256'][:16]}…")
     manifest.close()
     seconds = time.perf_counter() - start

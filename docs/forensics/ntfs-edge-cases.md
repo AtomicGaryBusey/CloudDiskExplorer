@@ -72,7 +72,7 @@ Every row below was verified. "Fixed" means azvhd got it wrong at first and now 
 | LZNT1-compressed (`compact /c`) | Correct contents (dissect decompresses them); `stat` shows `compressed` |
 | Sparse 1 GiB file with 4 KiB of data at the end | Correct; sparse runs are never downloaded |
 | Heavily fragmented 25 MiB files (29 extents) | Hash-exact |
-| EFS-encrypted | The contents are ciphertext without the user's key. Exports warn and record a note in the manifest. (EFS could not be created on the test VM as SYSTEM.) |
+| EFS-encrypted (real file, encrypted with `cipher /e` by a since-deleted user) | Exported as ciphertext up to the 512-byte EFS block boundary, which matches Windows' raw EFS export byte for byte, plus the `$EFS` key blobs as `NAME[$EFS]`; both have manifest rows — **fixed** (the last partial block was cut off, and `$EFS` was not exported). See [efs-ciphertext-length.md](../findings/efs-ciphertext-length.md) |
 | Timestamps in 1601 and 9999 (allowed by NTFS, beyond 64-bit nanoseconds) | Stored exactly — **fixed** (indexing crashed) |
 | Deleted file whose name was reused | Both versions handled; see shared-path handling in [evidence-handling.md](evidence-handling.md) |
 | Directory with 100,000 entries (multi-level B+tree index) | Indexed with the rest of the volume in 1.5 s; listed in 0.8 s |

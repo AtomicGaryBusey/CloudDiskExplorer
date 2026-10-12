@@ -266,3 +266,32 @@ def test_manifest_keeps_an_older_header(tmp_path):
     with handle:
         write_row(["x"] * 17)
     assert [len(r) for r in csv.reader(fresh.open())] == [17, 17]
+
+
+def test_efs_files_are_flagged(monkeypatch):
+    import io
+
+    from azvhd import files
+
+    monkeypatch.setattr(files, "stream", lambda *a, **k: iter([b"ciphertext"]))
+    entry = {"attributes": 0x4020, "reparse_tag": None, "size": 10}
+    assert "EFS-encrypted" in files.extract(None, None, entry, io.BytesIO())["notes"]
+    assert files.extract(None, None, entry, io.BytesIO(), ads="other")["notes"] == ""
+    assert files.extract(None, None, {"attributes": 0x20, "reparse_tag": None}, io.BytesIO())["notes"] == ""
+
+
+def test_efs_tail_keeps_the_whole_last_block():
+    import io
+    from types import SimpleNamespace
+
+    from azvhd import files
+
+    cluster = 4096
+    disk = bytearray(8 * cluster)
+    disk[2 * cluster : 3 * cluster] = bytes(range(256)) * 16  # the file's only cluster
+    record = SimpleNamespace(dataruns=lambda name: [(2, 1)])
+    fs = SimpleNamespace(cluster_size=cluster, mft=SimpleNamespace(get=lambda ref: record))
+    volume = SimpleNamespace(fs_type="ntfs", fs=fs, fh=io.BytesIO(bytes(disk)))
+    tail = files.efs_tail(volume, {"size": 1000, "ref": 40})
+    assert tail == bytes(disk[2 * cluster + 1000 : 2 * cluster + 1024])  # up to the 512-byte boundary
+    assert files.efs_tail(volume, {"size": 1024, "ref": 40}) == b""

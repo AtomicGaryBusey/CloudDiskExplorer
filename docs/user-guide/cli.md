@@ -534,7 +534,9 @@ Behavior:
 
 - **Layout.** Each file is written at its volume path under `OUTPUT`. For example,
   `/Windows/System32/config/SYSTEM` goes to `OUTPUT/Windows/System32/config/SYSTEM`. An alternate
-  data stream goes next to its file as `NAME[STREAM]`.
+  data stream goes next to its file as `NAME[STREAM]`. An EFS-encrypted file is written as
+  ciphertext up to the next 512-byte boundary (what decryption needs), and its `$EFS` key blobs go
+  next to it as `NAME[$EFS]`; see [findings/efs-ciphertext-length.md](../findings/efs-ciphertext-length.md).
 - **Deleted files.** `--deleted` controls deleted entries found by a recursive copy (`-r`).
   An entry you name explicitly, by path or `@N`, is meant to be copied even without `--deleted`,
   but currently it is not: see [Known issues](#known-issues). azvhd reads whatever the deleted

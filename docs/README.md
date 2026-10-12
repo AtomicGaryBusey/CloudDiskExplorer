@@ -39,6 +39,7 @@ overview, then use the pages below.
 | [findings/dissect-ntfs-attribute-header.md](findings/dissect-ntfs-attribute-header.md) | Finding: dissect.ntfs drops attributes near the end of full MFT records |
 | [findings/dissect-vss-previous-bitmap.md](findings/dissect-vss-previous-bitmap.md) | Finding: dissect.volume can't read a shadow copy that has no previous bitmap |
 | [findings/wof-compression.md](findings/wof-compression.md) | Finding: WOF-compressed files read as zeros; XPRESS and LZX decoding; dissect.util's XPRESS Huffman decoder drops trailing data |
+| [findings/efs-ciphertext-length.md](findings/efs-ciphertext-length.md) | Finding: extracting an EFS file at its logical size loses ciphertext; verified against Windows' raw EFS export |
 | [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple spaces), reverse-engineered |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
 | [research-log.md](research-log.md) | What was tried, measured and learned while building azvhd, including all performance figures |

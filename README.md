@@ -165,8 +165,8 @@ Windows volumes default to `windows` + `azure-windows`; Linux volumes to `linux`
 - Malformed MFT records are skipped and counted, rather than aborting the index. The ext, XFS,
   NTFS, GPT, WOF and Storage Spaces parsing paths are fuzzed (see [docs/testing.md](docs/testing.md#fuzzing)).
 - A file whose contents can't be read correctly (deduplicated, cloud placeholder, corrupt WOF data)
-  is reported as an error and never extracted as zeros. EFS-encrypted files are flagged in the
-  manifest.
+  is reported as an error and never extracted as zeros. EFS-encrypted files are exported as whole
+  ciphertext blocks with their `$EFS` key blobs, and flagged in the manifest.
 
 Any command also accepts a local raw or fixed-VHD image path instead of a saved name.
 

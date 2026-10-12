@@ -88,6 +88,19 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                              _time(entry["ctime"]), _time(entry["atime"]),
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination),
                              entry["ref"], COMMAND, result.get("notes", "")])
+            try:
+                with state.fs_lock:
+                    efs = files.export_efs_metadata(state.open_volume(), entry, output, taken)
+            except Exception as exc:
+                errors.append(scrub(f"{entry['path']}:$EFS: {exc}"))
+                efs = None
+            if efs:
+                efs_path, efs_size, hashes = efs
+                write_row([source, state.label, f"{entry['path']}:$EFS:$LOGGED_UTILITY_STREAM", efs_size,
+                           hashes["md5"], hashes["sha1"], hashes["sha256"], entry["deleted"], _time(entry["btime"]),
+                           _time(entry["mtime"]), _time(entry["ctime"]), _time(entry["atime"]),
+                           datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(efs_path),
+                           entry["ref"], COMMAND, "EFS metadata: the file's encrypted key blobs (DDF/DRF)"])
             manifest.flush()
     job.meta["errors"] = errors[:100]
     summary = f"Exported {copied} of {len(wanted)} file(s) to {output}"

@@ -384,7 +384,21 @@ Full catalog: [forensics/ntfs-edge-cases.md](forensics/ntfs-edge-cases.md). What
   ([findings/dissect-vss-previous-bitmap.md](findings/dissect-vss-previous-bitmap.md)). With it
   fixed, `LABEL@vssN` volumes show previous versions and files deleted after the shadow copy.
 
-## 21. Open questions
+## 21. EFS: the logical size is not enough
+
+Verifying EFS on a real file found a quiet data-loss bug. EFS encrypts in 512-byte blocks, so a
+file's ciphertext runs past its size, and copying `size` bytes cut the last block. Windows' raw EFS
+backup export confirmed the exact length: 14,848 bytes for a 14,800-byte file. azvhd now keeps
+whole blocks and exports the `$EFS` key blobs too
+([findings/efs-ciphertext-length.md](findings/efs-ciphertext-length.md)). Lesson: "the file's
+size" is not one number for encrypted or compressed files. Check what the format's own backup
+or export path produces.
+
+On a slow home link (about 0.35 MiB/s that night), the 1 MiB read-ahead made each of the seven
+metadata reads during a cold volume open take about 2.4 s. Read-ahead that adapts to measured
+throughput is an open idea. In-region, it doesn't matter.
+
+## 22. Open questions
 
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.
