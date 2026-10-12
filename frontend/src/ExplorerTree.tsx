@@ -33,7 +33,7 @@ import {
   Warning16Regular,
 } from "@fluentui/react-icons";
 import { api, isLocked, type DiskInfo, type DiskSummary, type Entry, type VolumeInfo } from "./api";
-import { formatBytes, fsLabel } from "./format";
+import { displayName, formatBytes, fsLabel } from "./format";
 
 export type DiskState = DiskInfo | { error: string } | "loading";
 
@@ -160,7 +160,7 @@ export function ExplorerTree(props: Props) {
               </ItemMenu>
             }
           >
-            {entry.name}
+            {displayName(entry.name)}
           </TreeItemLayout>
           {open && <Tree>{renderFolders(disk, volume, entry.path)}</Tree>}
         </TreeItem>

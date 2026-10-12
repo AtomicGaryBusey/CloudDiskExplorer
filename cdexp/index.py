@@ -9,6 +9,7 @@ the network.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import stat
 import struct
@@ -125,6 +126,18 @@ class Index:
             query += " AND deleted = 0"
         like = pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").replace("*", "%").replace("?", "_")
         return self.db.execute(query + " ORDER BY path", (like,)).fetchall()
+
+    def find_streams(self, pattern: str, include_deleted: bool = True):
+        """(entry, stream name) for NTFS alternate data streams whose name matches a * and ? pattern."""
+        regex = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
+                           re.IGNORECASE | re.DOTALL)
+        query = "SELECT * FROM entries WHERE streams IS NOT NULL AND streams != '{}'"
+        if not include_deleted:
+            query += " AND deleted = 0"
+        for row in self.db.execute(query + " ORDER BY path"):
+            for name in json.loads(row["streams"]):
+                if regex.fullmatch(name):
+                    yield row, name
 
     def timeline(self, include_deleted: bool = True):
         query = "SELECT * FROM entries"
@@ -273,7 +286,10 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
             index._insert(rows)
             rows.clear()
     root = info_rows.get(5, (0, None, None, None, None))
-    rows.append(("/", None, "", "dir", 0, 5, 0, *root[1:], None, None, None))
+    root_attributes, root_reparse, _ = extra.get(5, (None, None, None))
+    # The root directory can carry streams too (echo x > C:\:hidden.txt), so it keeps them like any entry.
+    rows.append(("/", None, "", "dir", 0, 5, 0, *root[1:], None, None, None, streams.get(5), root_attributes,
+                 root_reparse))
     if orphans:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)

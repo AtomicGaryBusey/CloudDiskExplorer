@@ -34,7 +34,7 @@ import {
 } from "@fluentui/react-icons";
 import { api, ApiError, entryKey, startDownload, type Entry, type Job, type VolumeInfo } from "./api";
 import { FileGrid, sortEntries, type SortState } from "./FileGrid";
-import { fsLabel, formatBytes, formatCount, parentPath } from "./format";
+import { displayName, fsLabel, formatBytes, formatCount, parentPath, printable } from "./format";
 
 export interface FolderTabState {
   id: string;
@@ -72,6 +72,8 @@ interface SearchResults {
 export function FolderView(props: Props) {
   const { tab, volumeInfo, jobs, notify, onSelect } = props;
   const [entries, setEntries] = useState<Entry[] | null>(null);
+  // The folder's own entry: its alternate data streams never appear among its children (the root's especially).
+  const [folder, setFolder] = useState<Entry | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [loading, setLoading] = useState(false);
   const [showDeleted, setShowDeleted] = useState(true);
@@ -85,11 +87,14 @@ export function FolderView(props: Props) {
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
     setLoading(true);
+    setFolder(null);
     try {
       const rows = await api.ls(tab.disk, tab.volume, tab.path, true);
       if (seq !== loadSeq.current) return;
       setEntries(rows);
       setError(null);
+      const own = await api.entry(tab.disk, tab.volume, tab.path).catch(() => null);
+      if (seq === loadSeq.current) setFolder(own);
     } catch (e) {
       if (seq !== loadSeq.current) return;
       setEntries(null);
@@ -133,14 +138,14 @@ export function FolderView(props: Props) {
   const single = selectedEntries.length === 1 ? selectedEntries[0] : null;
 
   const open = (entry: Entry) => {
-    if (entry.kind === "dir") props.onNavigate(entry.path);
+    if (entry.kind === "dir" && !entry.stream) props.onNavigate(entry.path);
     else download(entry);
   };
 
   const download = async (entry: Entry) => {
     try {
-      await startDownload(tab.disk, tab.volume, entry);
-      notify(`Downloading ${entry.name}`, "info");
+      await startDownload(tab.disk, tab.volume, entry, entry.stream ?? "");
+      notify(`Downloading ${entry.name}${entry.stream ? `:${entry.stream}` : ""}`, "info");
     } catch (e) {
       notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error");
     }
@@ -276,7 +281,7 @@ export function FolderView(props: Props) {
               <BreadcrumbDivider key={`d${path}`} />,
               <BreadcrumbItem key={path}>
                 <BreadcrumbButton current={i === segments.length - 1} onClick={() => props.onNavigate(path)}>
-                  {segment}
+                  {displayName(segment)}
                 </BreadcrumbButton>
               </BreadcrumbItem>,
             ];
@@ -284,6 +289,34 @@ export function FolderView(props: Props) {
         </Breadcrumb>
         {loading && <Spinner size="extra-tiny" />}
       </div>
+      {!search && folder && Object.keys(folder.streams ?? {}).length > 0 && (
+        <div className="search-banner">
+          <MessageBar intent="warning">
+            <MessageBarBody>
+              This folder itself has {Object.keys(folder.streams).length} alternate data stream(s), which are not
+              listed below:{" "}
+              {Object.entries(folder.streams).map(([name, size], i) => (
+                <span key={name}>
+                  {i > 0 && ", "}
+                  <Button
+                    size="small"
+                    appearance="transparent"
+                    className="mono"
+                    onClick={() =>
+                      startDownload(tab.disk, tab.volume, folder, name).catch((e) =>
+                        notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error"),
+                      )
+                    }
+                  >
+                    :{printable(name)} ({formatBytes(size)})
+                  </Button>
+                </span>
+              ))}
+              . Exports of this folder include them.
+            </MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
       {search && (
         <div className="search-banner">
           <MessageBar intent={search.truncated ? "warning" : "info"}>

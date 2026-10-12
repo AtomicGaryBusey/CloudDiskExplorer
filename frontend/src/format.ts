@@ -60,6 +60,16 @@ export function fsLabel(fs: string | null): string {
 
 /** Show control and other non-printable characters as visible escapes (\xNN, \uNNNN), like the CLI.
  * Names come from evidence and may be crafted to hide or disguise characters (ESC, U+202E). */
+/** A name that reads like something else: a leading space, or a trailing dot or space ("...", ". ",
+ *  "file. ."). Windows strips trailing dots and spaces, so its own tools show another name. */
+export const ambiguousName = (name: string) => name.startsWith(" ") || name.endsWith(".") || name.endsWith(" ");
+
+/** printable(), quoted when the name is ambiguous, as `cdexp ls` prints it. */
+export function displayName(name: string): string {
+  const shown = printable(name);
+  return ambiguousName(name) ? `'${shown}'` : shown;
+}
+
 export function printable(name: string): string {
   let out = "";
   for (const ch of name) {

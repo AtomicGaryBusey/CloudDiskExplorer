@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import re
 from pathlib import Path
@@ -141,6 +142,24 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         return node.open(), runs, fs.block_size
     node = fs.get(entry["path"])
     return node.open(), [], 1
+
+
+def exportable_streams(entry) -> list[str]:
+    """Names of the NTFS alternate data streams to export along with an entry (file or directory).
+
+    Streams hide data that a plain copy misses: a DLL in a directory stream (C:\\Windows\\Tracing:x.dll),
+    an upload saved as a stream (uploads:foo.ps1), Zone.Identifier marks. NTFS system files are
+    skipped, because their streams can span the whole volume ($BadClus:$Bad) or are metadata
+    ($Secure:$SDS); name one explicitly (for example /$Extend/$UsnJrnl:$J) to export it.
+    """
+    raw = entry["streams"] if "streams" in entry.keys() else None
+    streams = json.loads(raw) if raw else {}
+    if not streams:
+        return []
+    path = entry["path"]
+    if (entry["ref"] is not None and entry["ref"] < 24 and path != "/") or path.startswith("/$Extend/"):
+        return []
+    return sorted(streams)
 
 
 def valid_data_length(record, stream: str = "") -> int | None:

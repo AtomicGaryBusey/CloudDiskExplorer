@@ -3,7 +3,7 @@ import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular } from "@fluent
 import type React from "react";
 import { useEffect, useState } from "react";
 import { api, startDownload, type DiskInfo, type Entry, type VolumeInfo } from "./api";
-import { formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable } from "./format";
+import { displayName, formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable } from "./format";
 
 export type PropertiesTarget =
   | { kind: "entry"; disk: string; volume: string; entry: Entry; volumeInfo?: VolumeInfo }
@@ -95,7 +95,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
   return (
     <>
       <div className="prop-section">General</div>
-      <Prop name="Name" value={printable(entry.name) || "/"} copy={entry.name} />
+      <Prop name="Name" value={displayName(entry.name) || "/"} copy={entry.name} />
       <Prop name="Path" value={printable(entry.path)} mono copy={entry.path} />
       <Prop name="Kind" value={kindLabel(entry)} />
       {entry.kind !== "dir" && (

@@ -156,10 +156,10 @@ export function ExportDialog({
 
   if (!request) return null;
   const items = request.entries.length ? request.entries : request.folder ? [request.folder] : [];
-  const folders = items.filter((e) => e.kind === "dir").length;
+  const folders = items.filter((e) => e.kind === "dir" && !e.stream).length;
   const what =
     items.length === 1
-      ? `${items[0].path}${items[0].kind === "dir" ? " (with everything under it)" : ""}`
+      ? `${items[0].path}${items[0].stream ? `:${items[0].stream}` : items[0].kind === "dir" ? " (with everything under it)" : ""}`
       : `${items.length} items${folders ? ` (${folders} folder(s), recursively)` : ""}`;
 
   const submit = async () => {

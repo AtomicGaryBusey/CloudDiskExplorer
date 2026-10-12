@@ -100,6 +100,12 @@ or dark setting.
 Columns: **Name**, **Size**, **Modified (UTC)**, **Created (UTC)**, **Kind** and **Deleted**. Search
 results add a **Path** column. Click a column header to sort; drag a header edge to resize.
 
+Names with a leading space, or a trailing dot or space (`'...'`, `'. .'`, `'file. .'`), are shown
+in single quotes, as `cdexp ls` prints them, here and in the tree, the breadcrumbs and the
+Properties pane. Windows strips trailing dots and spaces, so its own tools can't show or open these
+entries. When the open folder itself has NTFS alternate data streams (the root directory too), a
+banner above the grid names them, with a download link for each.
+
 | Action | Mouse | Keyboard |
 |---|---|---|
 | Select | Click | Up, Down, Page Up, Page Down, Home, End |
@@ -179,8 +185,10 @@ For performance figures, see the [research log](../research-log.md).
 - **Filter**: type in the box to filter the current folder by name.
 - **Search**: press Enter in the box to search the whole volume by name. Without `*` or `?`, the
   text is searched as `*TEXT*`. With wildcards, the pattern is used as it is. Matching ignores the
-  case of ASCII letters. Results show a Path column. At most 5000 results are shown; a banner says
-  when there were more. **Clear search** returns to the folder.
+  case of ASCII letters. Results show a Path column. Alternate data stream names match too: a
+  stream result shows as `NAME:STREAM` (for example `Tracing:test.dll`), and opening, downloading
+  or exporting it acts on that stream. At most 5000 results are shown; a banner says when there were
+  more. **Clear search** returns to the folder.
 - **Copy path** copies the selected paths (one per line), or the current folder's path.
 - **Refresh** reloads the folder or the search.
 

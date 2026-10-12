@@ -24,12 +24,15 @@ export interface Entry {
   attributes?: string[] | null;
   /** NTFS reparse point type, e.g. "symlink (0xa000000c)". */
   reparse?: string | null;
+  /** Only in search results: this result is the entry's NTFS alternate data stream of this name. */
+  stream?: string;
   /** Only from the single-entry endpoint: NTFS valid data length, when below the size. */
   valid_data_length?: number | null;
 }
 
 /** Several entries can share a path (deleted + live), so entries are addressed by path and ref. */
-export const entryKey = (e: Pick<Entry, "path" | "ref" | "deleted">) => `${e.path}\u0000${e.ref ?? ""}\u0000${e.deleted ? 1 : 0}`;
+export const entryKey = (e: Pick<Entry, "path" | "ref" | "deleted" | "stream">) =>
+  `${e.path}\u0000${e.ref ?? ""}\u0000${e.deleted ? 1 : 0}\u0000${e.stream ?? ""}`;
 
 export interface DiskSummary {
   name: string;
@@ -185,7 +188,7 @@ export const api = {
   exportFiles: async (disk: string, volume: string, entries: Entry[], output: string, deleted: boolean) =>
     (
       await call<{ job: Job }>("POST", `${volBase(disk, volume)}/export`, {
-        paths: entries.map((e) => ({ path: e.path, ref: e.ref })),
+        paths: entries.map((e) => (e.stream ? { path: e.path, ref: e.ref, stream: e.stream } : { path: e.path, ref: e.ref })),
         output,
         recursive: true,
         deleted,

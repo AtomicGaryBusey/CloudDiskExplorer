@@ -314,6 +314,26 @@ def _printable(name: str) -> str:
     return "".join(out)
 
 
+def _ambiguous(name: str) -> bool:
+    """A name that reads like something else: a leading space, or a trailing dot or space ("...",
+    ". ", "b ", "file. ."). Windows strips trailing dots and spaces, so its tools see another name."""
+    return name[:1] == " " or name[-1:] in (".", " ")
+
+
+def _shown(text: str, path: bool = False, stream: str | None = None) -> str:
+    """_printable, quoted shell-style when a name (or, for a path, any component) is ambiguous.
+
+    With `stream`, the result is PATH:STREAM; only the path's components decide the quoting.
+    """
+    parts = text.split("/") if path else [text]
+    if stream is not None:
+        text = f"{text}:{stream}"
+    shown = _printable(text)
+    if any(_ambiguous(p) for p in parts):
+        shown = "'" + shown.replace("'", "'\\''") + "'"
+    return shown
+
+
 def _unescape(name: str) -> str:
     return re.sub(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))",
                   lambda m: chr(int(m[1] or m[2] or m[3], 16)), name)
@@ -438,11 +458,15 @@ def cmd_ls(args):
     for row in rows:
         if args.long:
             streams = json.loads(row["streams"] or "{}")
-            print(f"{_flag(row)} {_size(row['size']):>8}  {_time(row['mtime'])}  {_time(row['btime'])}  {_printable(row['name'])}"
+            print(f"{_flag(row)} {_size(row['size']):>8}  {_time(row['mtime'])}  {_time(row['btime'])}  {_shown(row['name'])}"
                   + (f" -> {_printable(row['link'])}" if row["link"] else "")
                   + (f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}: {', '.join(map(_printable, streams))}]" if streams else ""))
         else:
-            print(_printable(row["name"]) + ("/" if row["kind"] == "dir" else ""))
+            print(_shown(row["name"]) + ("/" if row["kind"] == "dir" else ""))
+    own = json.loads(entry["streams"] or "{}") if entry["kind"] == "dir" else {}
+    if own:  # a directory's own streams never show up as a child (the root's especially)
+        log(f"note: {_shown(entry['path'], path=True)} itself has {len(own)} alternate data stream"
+            f"{'s' if len(own) > 1 else ''}: {', '.join(map(_printable, own))} (read with cat PATH:STREAM)")
     session.close()
 
 
@@ -455,7 +479,9 @@ def cmd_tree(args):
         for i, row in enumerate(children):
             last = i == len(children) - 1
             mark = " (deleted)" if row["deleted"] else ""
-            print(f"{prefix}{'└── ' if last else '├── '}{_printable(row['name'])}{'/' if row['kind'] == 'dir' else ''}{mark}")
+            streams = json.loads(row["streams"] or "{}")
+            extra = f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}]" if streams else ""
+            print(f"{prefix}{'└── ' if last else '├── '}{_shown(row['name'])}{'/' if row['kind'] == 'dir' else ''}{mark}{extra}")
             if row["kind"] == "dir" and (args.depth is None or depth < args.depth):
                 show(row["path"], prefix + ("    " if last else "│   "), depth + 1)
 
@@ -506,8 +532,13 @@ def cmd_stat(args):
 
 def cmd_find(args):
     session = Session(args)
-    for row in session.index.find(args.pattern, include_deleted=not args.no_deleted):
-        print(f"{_flag(row)} {_size(row['size']):>8}  {_printable(row['path'])}{_ref_hint(row)}")
+    found = [(row["path"], row, None) for row in session.index.find(args.pattern, include_deleted=not args.no_deleted)]
+    # Alternate data stream names match too: *.dll finds C:\Windows\Tracing:x.dll.
+    found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, not args.no_deleted)]
+    for _, row, stream in sorted(found, key=lambda item: (item[0], item[2] or "")):
+        size = row["size"] if stream is None else json.loads(row["streams"])[stream]
+        shown = _shown(row["path"], path=True, stream=stream)
+        print(f"{_flag(row)} {_size(size):>8}  {shown}{_ref_hint(row)}")
     session.close()
 
 
@@ -526,6 +557,17 @@ def cmd_cat(args):
     session.close()
 
 
+def _with_streams(rows, streams: bool = True) -> list:
+    """(entry, stream) export targets: each file's contents, then every row's alternate data streams."""
+    targets = []
+    for row in rows:
+        if row["kind"] == "file":
+            targets.append((row, ""))
+        if streams:
+            targets.extend((row, name) for name in files.exportable_streams(row))
+    return targets
+
+
 def cmd_cp(args):
     session = Session(args)
     targets = []
@@ -536,9 +578,13 @@ def cmd_cp(args):
         if entry["kind"] in ("dir", "junction") and not stream:
             if not args.recursive:
                 raise SystemExit(f"{path} is a directory (use -r)")
-            targets.extend((row, "") for row in session.index.walk(entry["path"]) if row["kind"] == "file")
-        else:
+            # Directories are not files, but their alternate data streams are (C:\Windows\Tracing:x.dll).
+            rows = [entry, *session.index.walk(entry["path"])]
+            targets.extend(_with_streams(rows, streams=not args.no_streams))
+        elif stream:
             targets.append((entry, stream))
+        else:
+            targets.extend(_with_streams([entry], streams=not args.no_streams))
     if not args.deleted:
         # Deleted entries are skipped in recursive copies unless --deleted, but an entry named
         # explicitly (a path or @N) is always copied.
@@ -806,6 +852,14 @@ def cmd_collect(args):
     case_insensitive = session.volume.fs_type in ("ntfs", "fat", "exfat")
     try:
         selected = list(targets.select(session.index, names, case_insensitive, include_deleted=args.deleted))
+        if not args.no_streams:  # e.g. Zone.Identifier on downloads, or data hidden in a stream
+            expanded, seen = [], set()
+            for entry, stream in selected:
+                for item in [(entry, stream)] if stream else _with_streams([entry]):
+                    if (item[0]["id"], item[1]) not in seen:
+                        seen.add((item[0]["id"], item[1]))
+                        expanded.append(item)
+            selected = expanded
     except KeyError as exc:
         raise SystemExit(str(exc).strip("'\""))
     total = sum((json.loads(e["streams"] or "{}").get(st, 0) if st else (e["size"] or 0)) for e, st in selected)
@@ -1107,6 +1161,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", required=True, help="output directory")
     p.add_argument("-r", "--recursive", action="store_true")
     p.add_argument("--deleted", action="store_true", help="also extract deleted files (best effort)")
+    p.add_argument("--no-streams", action="store_true",
+                   help="NTFS: skip alternate data streams (exported by default as NAME[STREAM])")
 
     p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume")
     p.add_argument("disk")
@@ -1131,6 +1187,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--verbose", action="store_true", help="with --list, show patterns")
     p.add_argument("--dry-run", action="store_true", help="list matching files without copying")
     p.add_argument("--deleted", action="store_true", help="include deleted files")
+    p.add_argument("--no-streams", action="store_true", help="NTFS: skip alternate data streams of collected files")
     p.set_defaults(func=cmd_collect)
 
     p = sub.add_parser("diff", help="compare two volumes (e.g. a shadow copy and the live volume, or two snapshots)")

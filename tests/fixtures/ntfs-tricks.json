@@ -1,0 +1,33 @@
+{
+ "files": {
+  "/file": "19fef6b53215305c7dd44bcbe8a08eccc897ca7742e78fdc4301facb980c114f",
+  "/file. .": "1de8057fb4ed719cd6ce1243f2191969af62c725c24ad07d329508812340a482",
+  "/filex x": "1303fe3ec85d1bf89f08ef0a54f25ab9ecf2347a300e2019008405a14e0bcde0",
+  "/plain.txt": "543e33c48b3c23d3b3ef151358533bc206fa0225ba66b89933a795451f016479",
+  "/test": "3435b0755376445b98106e8fea1df103fda22061453e681a0ba936eb0946e652",
+  "/test. .": "9f99e7790a48f79fcae2cb4057cc0c83c0cf61cf6c1793201caab61c00b6d148",
+  "/. /inside.txt": "6ea1bf7add4db1a8624641cc7e66a31dcdcf5c4a76f4a6569f2ffb80c2a0e7af",
+  "/. ./inside.txt": "b4c4d5bd3a9cc5777eafa975ce05c77766326b13f7bcfb6fbf1bdd27a2f56e5d",
+  "/.. /inside.txt": "a7fca2545907879e8869332d7d72a8fab546e6d3ecca87031d2461cafd6ad9c7",
+  "/.../inside.txt": "e118a0c05db6a9f65dff9012ada2c8b4008e9c3891dd34378a74fbbab44029ed",
+  "/.../.../deeper.txt": "c4610c4452b75c45a22a1bc5c6431f8b2826f4507210020e2801256b88a26e40",
+  "/..../inside.txt": "328da96defde8769ab389975f17df4cf2cbd7626b2a73c11f62ad341e08dbb52",
+  "/b /inside.txt": "0ee45f62337d851b93eaca48d4415e1c6fd20004d3a152599813c99b1a01e5b9"
+ },
+ "streams": {
+  "/Windows/Tracing:test.dll": "5a8b1b9c4df1be17545436876d7b09a9704a2030d174fee64f3325c9e65e70f8",
+  "/uploadedData:foo.ps1": "b05473af293d2a562b4e051c22866fd159dba634eb7b3e533f8fe7c774fc1306",
+  "/plain.txt:Zone.Identifier": "eacd09517ce90d34ba562171d15ac40d302f0e691b439f91be1b6406e25f5913",
+  "/plain.txt:<b>x\"y*z?|<i>": "c17d013a33b4bc7b5fa7fab3ee8f8fadc59d06adae6e67b8fe89279de042ce1a",
+  "/plain.txt:..": "6e75ea0c7a56b8dded673a41bb146e40058c352e429e913ed0b89330fc175f50",
+  "/:abc.txt": "6bca6d207665a29e9010fa867bb3a01947d294b66c3500ef0bf5aeb854ac8f53",
+  "/...:hidden.txt": "116f20dc23a4e22f974a1143dea8237d53b03a9cefb22dbb52daa388334b505b",
+  "/test. .:foobar.txt": "1934a1dc866dfd87878e7fe340a60f4c2d252707141c96611d7735634cf72bf4"
+ },
+ "links": {
+  "/links/...": "/Windows/System32",
+  "/links/chain1": "chain2",
+  "/links/chain2": "chain3",
+  "/links/chain3": "/Windows/System32"
+ }
+}

@@ -571,3 +571,8 @@ body {
     width: 160px !important;
   }
 }
+
+.stream-suffix {
+  color: var(--colorPaletteMarigoldForeground2);
+  font-family: var(--fontFamilyMonospace);
+}

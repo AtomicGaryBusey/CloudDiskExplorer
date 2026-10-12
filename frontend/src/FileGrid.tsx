@@ -11,7 +11,7 @@ import {
   Link20Regular,
 } from "@fluentui/react-icons";
 import { entryKey, type Entry } from "./api";
-import { formatBytes, formatTime, kindLabel, printable } from "./format";
+import { ambiguousName, displayName, formatBytes, formatTime, kindLabel, printable } from "./format";
 
 export type SortColumn = "name" | "size" | "mtime" | "btime" | "kind" | "deleted" | "path";
 export interface SortState {
@@ -32,7 +32,7 @@ const ROW = 28;
 const OVERSCAN = 12;
 
 function EntryIcon({ entry }: { entry: Entry }) {
-  if (entry.kind === "dir")
+  if (entry.kind === "dir" && !entry.stream)
     return entry.deleted ? (
       <FolderProhibited20Regular className="icon-folder" />
     ) : (
@@ -105,8 +105,16 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
         render: (e) => (
           <>
             <EntryIcon entry={e} />
-            <span className="name-text" title={e.deleted ? `${printable(e.name)} (deleted; recovered from filesystem metadata)` : printable(e.name)}>
-              {printable(e.name)}
+            <span
+              className="name-text"
+              title={[
+                displayName(e.name) + (e.stream ? `:${printable(e.stream)} (alternate data stream)` : ""),
+                e.deleted ? "deleted; recovered from filesystem metadata" : "",
+                ambiguousName(e.name) ? "the name ends with a dot or space, which Windows tools strip" : "",
+              ].filter(Boolean).join("\n")}
+            >
+              {displayName(e.name)}
+              {e.stream && <span className="stream-suffix">:{printable(e.stream)}</span>}
             </span>
           </>
         ),
@@ -115,7 +123,13 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
     if (showPath)
       cols.push({ id: "path", label: "Path", width: 380, render: (e) => <span title={e.path}>{e.path}</span> });
     cols.push(
-      { id: "size", label: "Size", width: 96, right: true, render: (e) => (e.kind === "dir" ? "" : formatBytes(e.size)) },
+      {
+        id: "size",
+        label: "Size",
+        width: 96,
+        right: true,
+        render: (e) => (e.stream ? formatBytes(e.streams[e.stream] ?? null) : e.kind === "dir" ? "" : formatBytes(e.size)),
+      },
       { id: "mtime", label: "Modified (UTC)", width: 160, render: (e) => formatTime(e.mtime) },
       { id: "btime", label: "Created (UTC)", width: 160, render: (e) => formatTime(e.btime) },
       { id: "kind", label: "Kind", width: 100, render: (e) => kindLabel(e) },

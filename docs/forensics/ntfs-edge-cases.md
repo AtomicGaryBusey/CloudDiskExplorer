@@ -8,6 +8,10 @@ Cloud Disk Explorer was tested against NTFS volumes deliberately filled with edg
 - **An ntfs-3g volume** (`tests/fixtures/make-ntfs-traps.sh`). It holds what Windows refuses to
   create, such as names that differ only in case, characters that are illegal in Win32 names, and
   more than 1,024 names for one file.
+- **A second ntfs-3g volume** (`tests/fixtures/make-ntfs-tricks.sh`) with the on-disk results of
+  SEC Consult's [Pentester's Windows NTFS tricks collection](https://sec-consult.com/blog/detail/pentesters-windows-ntfs-tricks-collection/);
+  see [the section below](#sec-consult-ntfs-tricks). `tests/test_ntfs_tricks.py` checks every file
+  and stream against what Linux reads.
 
 Every row below was verified. "Fixed" means Cloud Disk Explorer got it wrong at first and now handles it.
 
@@ -48,6 +52,29 @@ Every row below was verified. "Fixed" means Cloud Disk Explorer got it wrong at 
 |---|---|---|
 | `mkdir "X::$INDEX_ALLOCATION"` | Creates directory `X` | Normal directory |
 | Writing to `file.txt:$I30:$INDEX_ALLOCATION` | **Converts the file into a directory.** The `$DATA` attribute is replaced by an `$I30` index root, so the original contents are destroyed, not hidden | Shown as a directory (which it now is); its raw `$I30` attributes are readable |
+
+## SEC Consult NTFS tricks
+
+The tricks in SEC Consult's collection change how Windows *names and shows* entries; on disk they
+are ordinary directories, files and streams. Cloud Disk Explorer reads the MFT, so it sees them as
+they are. The point is to show them clearly and to export them completely.
+
+| # | Trick | On disk | Cloud Disk Explorer |
+|---|---|---|---|
+| 1 | Create a folder where only files are allowed: `mkdir "X::$INDEX_ALLOCATION"` (CVE-2018-1036) | A normal directory | Listed and exported as a directory |
+| 2 | Hide a payload in a stream of a directory: `C:\Windows\Tracing:test.dll` | A named `$DATA` attribute on a directory | `ls -l` and `stat` list it; `find '*.dll'` finds it; `cp -r`, `collect` and GUI exports write it as `Tracing[test.dll]` — **fixed** (exports skipped all streams, and `find` ignored stream names) |
+| 2 | Upload-filter bypass: a file named `:foo.ps1` lands at `uploadedData:foo.ps1` | A stream on the upload directory | As above — **fixed** |
+| 2 | Stream names with characters Windows forbids in file names (`<b>x"y*z?\|<i>`, `..`) | Legal in stream names | Shown and read exactly; exports keep them inside the output folder (`..` becomes `__`) |
+| 3 | `...`, `....` directories (made with `::$INDEX_ALLOCATION` or `mkdir "....\....\"`) that Explorer can't open and that loop PowerShell's `Get-ChildItem -Recurse` | Directories named `...` | Listed as `'...'` (quoted), browsed and exported normally; nothing loops, because the tree comes from the MFT — **fixed** (names were not marked) |
+| 4 | A junction named `...` that hides its target from `dir`, chained junctions | Reparse points | Target shown (`stat`, `ls -l`); never followed |
+| 5 | A stream on the root directory, `echo 123 > C:\:abc.txt`, which `dir /r` hides | A named stream on MFT record 5 | `stat /` lists it, `ls /` notes it on stderr, the GUI shows a banner, exports write `[abc.txt]` — **fixed** (the root's streams were dropped from the index) |
+| 5 | A stream on `...` or on `test. .`, which `dir /r` and `streams.exe` can't see | Named streams | Listed, read and exported like any other stream |
+| 5 | Directories named `. .`, `.. `, `. `, `b ` (trailing dots and spaces that Windows strips) | Directories with those names | Shown quoted (`'. .'`, `'.. '`) so they can't pass for `.` and `..`; exports on Windows rename them (`_`, with a ` (ref N)` suffix) and the manifest keeps the real name — **fixed** (names were not marked) |
+| 6 | Hide a process binary: `file. .` runs, while tools show the signed `file` or `filex x` | Three files: `file`, `file. .`, `filex x` | Each listed and read separately; `'file. .'` is quoted so it stands out next to `file` |
+| — | `cmd.exe` obfuscation (`^`, `""`, `%VAR:~0,-N%`, `/\/` separators, UNC paths) | Not a filesystem trick | Out of scope; such command lines are found in collected logs and scripts |
+
+The GUI search finds stream names too (a result shows as `Tracing:test.dll`), and quotes the same
+names in the grid, the tree, the breadcrumbs and the Properties pane.
 
 ## Names
 

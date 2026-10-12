@@ -354,8 +354,14 @@ class App:
             raise ApiError(400, "pattern is required", "bad_pattern")
         include_deleted = query.get("deleted", "1") != "0"
         with state.index_lock:
-            rows = state.require_index().find(pattern, include_deleted)
-        return [entry_json(row) for row in rows[:FIND_LIMIT]], len(rows) > FIND_LIMIT
+            index = state.require_index()
+            found = [(row["path"], "", entry_json(row)) for row in index.find(pattern, include_deleted)]
+            # Alternate data stream names match too (*.dll finds C:\Windows\Tracing:x.dll); such a
+            # result is the owning entry plus "stream".
+            found += [(row["path"], stream, {**entry_json(row), "stream": stream})
+                      for row, stream in index.find_streams(pattern, include_deleted)]
+        found.sort(key=lambda item: (item[0], item[1]))
+        return [entry for _, _, entry in found[:FIND_LIMIT]], len(found) > FIND_LIMIT
 
     def start_export(self, name, label, body):
         state = self.volume(name, label)

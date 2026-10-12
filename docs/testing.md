@@ -115,6 +115,7 @@ records the operating system's own view (sizes and SHA-256 values) as ground tru
 | Fixture | Script | Contents | Tests |
 |---|---|---|---|
 | `ntfs-traps.img.gz`, `ntfs-traps.json` | `make-ntfs-traps.sh` | An ntfs-3g volume with what Windows refuses to create: case-only name differences, Win32-illegal names, 1,101 hard links, colon names | `test_ntfs_traps.py` |
+| `ntfs-tricks.img.gz`, `ntfs-tricks.json` | `make-ntfs-tricks.sh` | An ntfs-3g volume with the on-disk results of SEC Consult's NTFS tricks: `...`/`. .`/`.. `/`b ` directories, streams on directories, on `...`, on `test. .` and on the root, stream names with `<>"*?\|` and `..`, `file` / `file. .` twins, links named `...` | `test_ntfs_tricks.py` (CLI and GUI) |
 | `wof/` | captured from Windows | `WofCompressedData` streams (XPRESS 4K, LZX) with Windows' hashes | `test_wof.py` |
 | `prealloc-xfs.img.gz`, `prealloc-ext4.img.gz`, `prealloc.json` | `make-prealloc.sh` | `fallocate` over blocks of deleted files: an all-unwritten file, a partly written one, and one with a hole, an unwritten extent, then data | `test_prealloc.py` |
 | `exfat.img.gz`, `exfat.json` | `make-exfat.sh` | 310 files: long and Unicode names, a 300-entry directory over several clusters, interleaved fragmented files, a file extended without writing, a recoverable deleted file | `test_exfat.py` |

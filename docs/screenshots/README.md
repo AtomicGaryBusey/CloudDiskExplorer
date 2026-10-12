@@ -20,3 +20,5 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `13-storage-spaces-browsing.png` | Files inside the reassembled space (BitLocker → NTFS) |
 | `14-efs-file-properties.png` | Properties of a real EFS-encrypted file: attributes, with the export warning |
 | `15-valid-data-length-properties.png` | Properties of a file whose valid data length (1 MiB) is below its size (6 MiB) |
+| `16-ntfs-tricks-root.png` | SEC Consult NTFS tricks volume: `...`, `. .`, `.. `, `b ` shown quoted, and a banner for the root directory's own alternate data stream |
+| `17-ntfs-tricks-stream-search.png` | Searching `*.dll` finds a DLL hidden in a directory stream (`/Windows/Tracing:test.dll`) |

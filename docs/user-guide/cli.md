@@ -439,6 +439,15 @@ l       11B  2024-03-01T10:02:11Z  -                     link-to-known -> known.
 | 4 | Created time (`btime`) |
 | 5 | Name; ` -> TARGET` for symbolic links; `[+N stream(s): NAMES]` for NTFS alternate data streams |
 
+Names that read like something else are printed in single quotes, as a shell would need them: a
+leading space, or a trailing dot or space (`'...'`, `'. '`, `'b '`, `'file. .'`). Windows strips
+trailing dots and spaces from names, so Explorer and `cmd` can't show or open such entries, and
+`. ` or `.. ` would otherwise look like `.` and `..`. Copy the quoted name as it is into the next
+command.
+
+A directory's own alternate data streams are not among its children. When the listed directory has
+streams (the root directory too: `echo x > C:\:hidden.txt`), `ls` names them in a note on stderr.
+
 ### tree
 
 Print a directory tree.
@@ -453,11 +462,13 @@ cdexp tree [-v LABEL] [-d DEPTH] [--no-deleted] DISK [PATH]
 | `-d`, `--depth DEPTH` | Levels to show. `1` shows only the immediate children. Default: unlimited. |
 | `--no-deleted` | Hide deleted entries |
 
-Directories have a trailing `/`. Deleted entries end with ` (deleted)`.
+Directories have a trailing `/`. Deleted entries end with ` (deleted)`. Entries with NTFS alternate
+data streams end with `[+N stream(s)]`. Names are quoted as by `ls`.
 
 ### find
 
-Find entries whose **name** (not path) matches a pattern.
+Find entries whose **name** (not path) matches a pattern, and NTFS alternate data streams whose
+stream name matches it.
 
 ```
 cdexp find [-v LABEL] [--no-deleted] DISK PATTERN
@@ -468,7 +479,9 @@ Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so yo
 expand it.
 
 Output, sorted by path: `FLAGS SIZE PATH`, with the same flags as `ls -l`. Deleted entries end with
-`  @N` so you can address them directly.
+`  @N` so you can address them directly. A matching stream is printed as `PATH:STREAM` with the
+stream's size, so `find web01 '*.dll'` also finds a DLL hidden in a directory stream such as
+`/Windows/Tracing:test.dll`.
 
 ```sh
 cdexp find web01 '*.evtx'
@@ -535,7 +548,7 @@ For evidence you intend to keep, use `cp`, which also records hashes.
 Extract files to a local directory, hash them, and append a row per file to a CSV manifest.
 
 ```
-cdexp cp [-v LABEL] -o OUTPUT [-r] [--deleted] DISK PATH [PATH ...]
+cdexp cp [-v LABEL] -o OUTPUT [-r] [--deleted] [--no-streams] DISK PATH [PATH ...]
 ```
 
 | Option | Meaning |
@@ -544,9 +557,18 @@ cdexp cp [-v LABEL] -o OUTPUT [-r] [--deleted] DISK PATH [PATH ...]
 | `-o`, `--output OUTPUT` | Output directory (required). Created if needed. |
 | `-r`, `--recursive` | Required to copy a directory. Copies every file below it (symbolic links and other non-file entries are skipped). |
 | `--deleted` | Also extract deleted files (best effort). |
+| `--no-streams` | NTFS: copy only the files' main contents, without their alternate data streams |
 | `-v`, `--volume LABEL` | Volume (default `auto`) |
 
 Behavior:
+
+- **Alternate data streams.** By default every NTFS alternate data stream of a copied file is
+  copied too, and so are the streams of every directory that `-r` covers, including the starting
+  directory and the root. Streams hide data that a copy of the main contents misses: a DLL in a
+  directory stream (`C:\Windows\Tracing:test.dll`), an upload saved as a stream
+  (`uploads:foo.ps1`), `Zone.Identifier` marks of downloads. The streams of NTFS system files
+  (`$BadClus:$Bad` spans the whole volume) are skipped; name one to copy it, for example
+  `/$Extend/$UsnJrnl:$J`.
 
 - **Layout.** Each file is written at its volume path under `OUTPUT`. For example,
   `/Windows/System32/config/SYSTEM` goes to `OUTPUT/Windows/System32/config/SYSTEM`. An alternate
@@ -619,7 +641,7 @@ Extract a built-in artifact set, with the same hashing, safe paths and manifest 
 
 ```
 cdexp collect --list [--verbose]
-cdexp collect [-v LABEL] -o OUTPUT [-t TARGET ...] [--dry-run] [--deleted] DISK
+cdexp collect [-v LABEL] -o OUTPUT [-t TARGET ...] [--dry-run] [--deleted] [--no-streams] DISK
 ```
 
 | Option | Meaning |
@@ -630,6 +652,7 @@ cdexp collect [-v LABEL] -o OUTPUT [-t TARGET ...] [--dry-run] [--deleted] DISK
 | `-t`, `--target TARGET` | A target to collect. Repeat for several. Default: chosen by filesystem. |
 | `--dry-run` | Print the matching paths on stdout and copy nothing |
 | `--deleted` | Include deleted files |
+| `--no-streams` | NTFS: skip the alternate data streams of collected files (collected by default, as by `cp`) |
 | `-v`, `--volume LABEL` | Volume (default `auto`) |
 
 | Target | Contents |

@@ -23,6 +23,12 @@ measured and validated.
 - Workarounds for further dissect bugs, all reported upstream: XFS unwritten extents ([fox-it/dissect.xfs#55](https://github.com/fox-it/dissect.xfs/issues/55)), NTFS attributes near the end of an MFT record ([fox-it/dissect.ntfs#60](https://github.com/fox-it/dissect.ntfs/issues/60)), NTFS valid data length (evidence added to [fox-it/dissect.ntfs#59](https://github.com/fox-it/dissect.ntfs/issues/59)), VSS stores without a previous bitmap ([fox-it/dissect.volume#67](https://github.com/fox-it/dissect.volume/issues/67)) and XPRESS Huffman's lost final symbols ([fox-it/dissect.util#144](https://github.com/fox-it/dissect.util/issues/144)).
 
 ### Windows and NTFS edge cases
+- SEC Consult's NTFS tricks collection is covered and tested (`tests/fixtures/make-ntfs-tricks.sh`, `docs/forensics/ntfs-edge-cases.md`). Fixed along the way:
+  - `cp`, `collect` and GUI exports now include NTFS alternate data streams, on files and on directories (`NAME[STREAM]`); before, only the main contents were exported, so a payload in `C:\Windows\Tracing:x.dll` or an upload saved as `uploads:foo.ps1` was silently left out. `--no-streams` turns this off. NTFS system files' streams are only exported when named.
+  - `find` and the GUI search match stream names (`*.dll` finds `/Windows/Tracing:test.dll`).
+  - The root directory's streams (`echo x > C:\:hidden.txt`) were dropped from the index; `ls` and the GUI now also point out a folder's own streams.
+  - Names with a leading space or a trailing dot or space (`...`, `. .`, `.. `, `file. .`) are shown quoted in the CLI and the GUI, so they can't pass for `.`, `..` or another file.
+  - The GUI's folder tree showed entry names without escaping control characters; it now escapes them as the grid does.
 - WOF-compressed files (XPRESS 4K/8K/16K, LZX) are decompressed instead of read as zeros.
 - Reparse points: symlinks, junctions, WSL and Interix links; dedup and cloud placeholders are reported.
 - Windows stream syntax (`::$DATA`, `:stream:$DATA`, raw `$I30:$INDEX_ALLOCATION`).
