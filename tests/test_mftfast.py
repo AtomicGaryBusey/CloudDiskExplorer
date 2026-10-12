@@ -95,3 +95,33 @@ def test_alternate_data_streams():
     parsed = mftfast.parse_record(0, record)
     assert parsed.size == 4
     assert parsed.streams == {"Zone.Identifier": 26}
+
+
+def test_malformed_records_do_not_abort_parsing():
+    good = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "ok.txt"))])
+    # A non-resident $DATA header claiming to extend past the record end: struct would read out of bounds.
+    bad = bytearray(make_record(1, 0x1, [_nonresident_data(1)]))
+    attr_at = 56
+    struct.pack_into("<I", bad, attr_at + 4, 1024 - attr_at)  # length to the very end of the record
+    struct.pack_into("<I", bad, 24, 1024)                       # bytes in use: whole record
+    bad[1016:1024] = bytes(8)
+    corrupt = []
+    parsed = mftfast.parse_mft(io.BytesIO(bytes(bad) + good + b"FILE" + b"\xff" * 1020), 1024, corrupt=corrupt)
+    assert parsed[1].names[0].name == "ok.txt"
+
+
+def test_fuzzed_records_never_raise():
+    import random
+
+    rng = random.Random(1234)
+    si = struct.pack("<QQQQ", FT_2020, FT_2020, FT_2020, FT_2020) + b"\0" * 16
+    seed = make_record(1, 0x1, [_attr(0x10, si), _attr(0x30, file_name(5, 5, "seed.bin")),
+                                _named_attr(0x80, "ads", b"x" * 40), _nonresident_data(12345)])
+    blob = bytearray()
+    for _ in range(3000):
+        mutated = bytearray(seed)
+        for _ in range(rng.randint(1, 12)):
+            mutated[rng.randrange(len(mutated))] = rng.randrange(256)
+        blob += mutated
+    corrupt = []
+    mftfast.parse_mft(io.BytesIO(bytes(blob)), 1024, corrupt=corrupt)  # must not raise

@@ -104,19 +104,32 @@ class Session:
         return self._index
 
     def entry(self, path: str):
-        row = self.index.lookup(path)
-        if row is None:
-            raise SystemExit(f"not found: {path}")
-        return row
+        """Resolve a path, or @N for MFT segment / inode number N.
+
+        Several entries can share a path (e.g. a deleted file and its live replacement). The live
+        one is used, with a warning listing the others so they can be addressed as @N.
+        """
+        if re.fullmatch(r"@\d+", path):
+            row = self.index.lookup_ref(int(path[1:]))
+            if row is None:
+                raise SystemExit(f"no entry with reference {path[1:]}")
+            return row
+        rows = self.index.lookup_all(path)
+        if not rows:
+            raise SystemExit(f"not found: {_printable(path)}")
+        if len(rows) > 1:
+            others = ", ".join(f"@{r['ref']}{' (deleted)' if r['deleted'] else ''}" for r in rows[1:])
+            log(f"note: {len(rows)} entries share this path; using @{rows[0]['ref']}"
+                f"{' (deleted)' if rows[0]['deleted'] else ''}. Others: {others}")
+        return rows[0]
 
     def entry_and_stream(self, path: str):
         """Resolve PATH or, on NTFS, PATH:STREAM for an alternate data stream."""
-        row = self.index.lookup(path)
-        if row is not None:
-            return row, ""
+        if re.fullmatch(r"@\d+", path) or self.index.lookup(path) is not None:
+            return self.entry(path), ""
         if self.volume.fs_type == "ntfs" and ":" in path.rsplit("/", 1)[-1]:
             base, stream = path.rsplit(":", 1)
-            row = self.index.lookup(base)
+            row = self.entry(base) if (re.fullmatch(r"@\d+", base) or self.index.lookup(base)) else None
             if row is not None:
                 streams = json.loads(row["streams"] or "{}")
                 stream = _unescape(stream)
@@ -159,6 +172,10 @@ def _printable(name: str) -> str:
 
 def _unescape(name: str) -> str:
     return re.sub(r"\\x([0-9a-fA-F]{2})", lambda m: chr(int(m[1], 16)), name)
+
+
+def _ref_hint(row) -> str:
+    return f"  @{row['ref']}" if row["deleted"] and row["ref"] is not None else ""
 
 
 def _flag(row) -> str:
@@ -209,7 +226,7 @@ def cmd_info(args):
     print("volumes:")
     for vol in volumes(disk):
         where = f"@{vol.offset}" if vol.offset is not None else ""
-        print(f"  [{vol.label}] {_size(vol.size):>8} {vol.fs_type or '-':6} {vol.description} {where}")
+        print(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {vol.fs_type or '-':6} {_printable(vol.description)} {where}")
     log(str(disk.stats))
     session.close()
 
@@ -229,11 +246,11 @@ def cmd_ls(args):
     for row in rows:
         if args.long:
             streams = json.loads(row["streams"] or "{}")
-            print(f"{_flag(row)} {_size(row['size']):>8}  {_time(row['mtime'])}  {_time(row['btime'])}  {row['name']}"
-                  + (f" -> {row['link']}" if row["link"] else "")
+            print(f"{_flag(row)} {_size(row['size']):>8}  {_time(row['mtime'])}  {_time(row['btime'])}  {_printable(row['name'])}"
+                  + (f" -> {_printable(row['link'])}" if row["link"] else "")
                   + (f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}: {', '.join(map(_printable, streams))}]" if streams else ""))
         else:
-            print(row["name"] + ("/" if row["kind"] == "dir" else ""))
+            print(_printable(row["name"]) + ("/" if row["kind"] == "dir" else ""))
     session.close()
 
 
@@ -246,11 +263,11 @@ def cmd_tree(args):
         for i, row in enumerate(children):
             last = i == len(children) - 1
             mark = " (deleted)" if row["deleted"] else ""
-            print(f"{prefix}{'└── ' if last else '├── '}{row['name']}{'/' if row['kind'] == 'dir' else ''}{mark}")
+            print(f"{prefix}{'└── ' if last else '├── '}{_printable(row['name'])}{'/' if row['kind'] == 'dir' else ''}{mark}")
             if row["kind"] == "dir" and (args.depth is None or depth < args.depth):
                 show(row["path"], prefix + ("    " if last else "│   "), depth + 1)
 
-    print(root)
+    print(_printable(root))
     show(root, "", 1)
     session.close()
 
@@ -271,14 +288,14 @@ def cmd_stat(args):
         fields.append((f"stream :{_printable(name)}", size))
     width = max(len(k) for k, _ in fields)
     for key, value in fields:
-        print(f"{key:<{width}}  {value}")
+        print(f"{key:<{width}}  {_printable(str(value))}")
     session.close()
 
 
 def cmd_find(args):
     session = Session(args)
     for row in session.index.find(args.pattern, include_deleted=not args.no_deleted):
-        print(f"{_flag(row)} {_size(row['size']):>8}  {row['path']}")
+        print(f"{_flag(row)} {_size(row['size']):>8}  {_printable(row['path'])}{_ref_hint(row)}")
     session.close()
 
 
@@ -331,14 +348,14 @@ def cmd_cp(args):
             with open(destination, "xb") as out:  # never overwrite
                 result = files.extract(session.volume, session.disk, entry, out)
         except Exception as exc:
-            log(f"  ! {entry['path']}: {exc}")
+            log(f"  ! {_printable(entry['path'])}: {_printable(str(exc))}")
             continue
         total += result["size"]
         writer.writerow([source, session.volume.label, entry["path"], result["size"], result["md5"], result["sha1"],
                          result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
                          _time(entry["ctime"]), _time(entry["atime"]),
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination)])
-        log(f"  [{n}/{len(targets)}] {entry['path']} ({_size(result['size'])}) sha256={result['sha256'][:16]}…")
+        log(f"  [{n}/{len(targets)}] {_printable(entry['path'])} ({_size(result['size'])}) sha256={result['sha256'][:16]}…")
     manifest.close()
     seconds = time.perf_counter() - start
     log(f"copied {len(targets)} file(s), {_size(total)} in {seconds:.1f}s; manifest: {manifest_path}")
@@ -355,7 +372,7 @@ def cmd_timeline(args):
         return 0 if ns is None else ns // 1_000_000_000
 
     for row in session.index.timeline(include_deleted=not args.no_deleted):
-        name = row["path"] + (" (deleted)" if row["deleted"] else "")
+        name = _printable(row["path"]) + (" (deleted)" if row["deleted"] else "")
         mode = {"dir": "d/drwxr-xr-x", "file": "r/rrwxr-xr-x", "symlink": "l/lrwxrwxrwx"}.get(row["kind"], "-/----------")
         fields = ["0", name.replace("|", "\\|"), str(row["ref"] or 0), mode, "0", "0", str(row["size"] or 0),
                   str(seconds(row["atime"])), str(seconds(row["mtime"])), str(seconds(row["ctime"])),

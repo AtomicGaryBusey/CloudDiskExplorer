@@ -85,7 +85,7 @@ def apply_fixups(buf: bytearray, sector: int = 512) -> bool:
 
 def parse_record(segment: int, raw: bytes) -> Record | None:
     """Parse one MFT record. Returns None for empty, corrupt or torn records."""
-    if raw[:4] != b"FILE":
+    if raw[:4] != b"FILE" or len(raw) < 64:
         return None
     buf = bytearray(raw)
     if not apply_fixups(buf):
@@ -133,8 +133,13 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
     return record
 
 
-def parse_mft(stream, record_size: int, block: int = 16 << 20) -> dict[int, Record]:
-    """Parse a whole $MFT data stream, merging extension records into their base records."""
+def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | None = None) -> dict[int, Record]:
+    """Parse a whole $MFT data stream, merging extension records into their base records.
+
+    Segments whose records could not be parsed are appended to `corrupt` if given.
+    """
+    if corrupt is None:
+        corrupt = []
     segment = 0
     pending: dict[int, Record] = {}
     extensions: list[Record] = []
@@ -143,7 +148,12 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20) -> dict[int, Reco
         if not data:
             break
         for start in range(0, len(data) - record_size + 1, record_size):
-            record = parse_record(segment, data[start : start + record_size])
+            try:
+                record = parse_record(segment, data[start : start + record_size])
+            except (struct.error, ValueError, IndexError):
+                # A corrupt (or deliberately malformed) record must not abort the whole index.
+                record = None
+                corrupt.append(segment)
             if record is not None:
                 if record.base:
                     extensions.append(record)

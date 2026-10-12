@@ -77,6 +77,7 @@ azvhd ls web01 /Windows/System32/config -l
 azvhd find web01 '*.evtx'
 azvhd tree web01 /Users -d 2
 azvhd cat web01 /Windows/System32/drivers/etc/hosts
+azvhd stat web01 /Users/alice/Downloads/invoice.pdf  # all timestamps, MFT reference, streams
 azvhd cp web01 /Windows/System32/config -r -o ./case42   # files + azvhd-manifest.csv
 azvhd timeline web01 -o web01.body        # then: mactime -b web01.body
 azvhd pageranges web01
@@ -85,6 +86,20 @@ azvhd pageranges web01
 `-v LABEL` selects a volume (labels come from `info`). The default is the largest volume with a
 recognized filesystem. Deleted NTFS entries are shown with an `x` flag, and entries whose parent
 directory no longer exists are listed under `/$Orphan`.
+
+Several entries can share a path (a deleted file and its live replacement, or orphans with the
+same name). Commands then use the live entry and print a note listing the others. Any entry can
+be addressed by its MFT segment or inode number as `@N` (for example, `azvhd stat web01 @115912`).
+NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat PATH:STREAM`.
+
+### Handling hostile evidence
+
+- File names from the disk are never printed raw: control characters are shown as `\xNN`, so a
+  crafted name can't send escape sequences to your terminal.
+- `cp` sanitizes every path component, never writes outside the output directory, and never
+  overwrites a file. Colliding entries get a ` (deleted, ref N)` suffix. The manifest maps each
+  original path to its output file.
+- Malformed MFT records are skipped and counted, rather than aborting the index.
 
 Any command also accepts a local raw or fixed-VHD image path instead of a saved name.
 

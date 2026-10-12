@@ -77,6 +77,13 @@ class Index:
             "SELECT * FROM entries WHERE path = ? ORDER BY deleted LIMIT 1", (path,)
         ).fetchone()
 
+    def lookup_all(self, path: str):
+        path = "/" + path.strip("/") if path.strip("/") else "/"
+        return self.db.execute("SELECT * FROM entries WHERE path = ? ORDER BY deleted, ref", (path,)).fetchall()
+
+    def lookup_ref(self, ref: int):
+        return self.db.execute("SELECT * FROM entries WHERE ref = ? ORDER BY deleted LIMIT 1", (ref,)).fetchone()
+
     def children(self, path: str, include_deleted: bool = True):
         path = "/" + path.strip("/") if path.strip("/") else "/"
         query = "SELECT * FROM entries WHERE parent_path = ?"
@@ -176,7 +183,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     names = []
     info_rows = {}
     streams: dict[int, str] = {}
-    for segment, record in parse_mft(mft.open(), fs._record_size).items():
+    corrupt: list[int] = []
+    for segment, record in parse_mft(mft.open(), fs._record_size, corrupt=corrupt).items():
         records[segment] = (record.sequence, record.in_use, record.is_dir)
         si = record.si or (None, None, None, None)
         info_rows[segment] = (0 if record.is_dir else record.size, *si)
@@ -239,7 +247,11 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     index._insert(rows)
     deleted = sum(1 for _, in_use, _ in records.values() if not in_use)
     log(f"indexed {len(names)} names from {len(records)} MFT records ({deleted} not in use, {orphans} orphaned)")
-    return {"records": len(records), "names": len(names), "deleted_records": deleted, "orphans": orphans}
+    if corrupt:
+        log(f"warning: {len(corrupt)} MFT records could not be parsed (segments {corrupt[:10]}"
+            f"{'...' if len(corrupt) > 10 else ''})")
+    return {"records": len(records), "names": len(names), "deleted_records": deleted, "orphans": orphans,
+            "corrupt_records": len(corrupt)}
 
 
 # -- ext2/3/4 --------------------------------------------------------------------------------
