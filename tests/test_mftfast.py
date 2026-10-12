@@ -1,0 +1,78 @@
+import io
+import struct
+
+from azvhd import mftfast
+
+FT_2020 = 132223104000000000  # 2020-01-01T00:00:00Z as FILETIME
+NS_2020 = 1577836800 * 10**9
+
+
+def _attr(attr_type, value, name_length=0):
+    header_len = 24
+    length = (header_len + len(value) + 7) & ~7
+    header = struct.pack("<IIBBHHHIHBB", attr_type, length, 0, name_length, 0, 0, 0, len(value), header_len, 0, 0)
+    return (header + value).ljust(length, b"\0")
+
+
+def _nonresident_data(real_size):
+    length = 72
+    header = struct.pack("<IIBBHHH", mftfast.DATA, length, 1, 0, 0, 0, 0)
+    body = struct.pack("<QQHHI", 0, 0, 64, 0, 0) + struct.pack("<QQQ", real_size, real_size, real_size)
+    return (header + body).ljust(length, b"\0")
+
+
+def make_record(segment_seq, flags, attrs, base_ref=0, size=1024):
+    usa_offset, usa_count, first_attr = 48, size // 512 + 1, 56
+    body = b"".join(attrs) + struct.pack("<I", mftfast.END)
+    header = struct.pack("<4sHHQHHHHIIQH", b"FILE", usa_offset, usa_count, 0, segment_seq, 1, first_attr, flags,
+                         first_attr + len(body), size, base_ref, 0)
+    buf = bytearray(header.ljust(first_attr, b"\0") + body)
+    buf = buf.ljust(size, b"\0")
+    # Install the update sequence array: USN 0x0101, saving each sector's last two bytes.
+    usn = b"\x01\x01"
+    buf[usa_offset : usa_offset + 2] = usn
+    for i in range(1, usa_count):
+        end = i * 512
+        buf[usa_offset + 2 * i : usa_offset + 2 * i + 2] = buf[end - 2 : end]
+        buf[end - 2 : end] = usn
+    return bytes(buf)
+
+
+def file_name(parent_seg, parent_seq, name, namespace=1):
+    encoded = name.encode("utf-16-le")
+    return struct.pack("<QQQQQQQIIBB", parent_seg | (parent_seq << 48), FT_2020, FT_2020, 0, 0, 0, 0, 0, 0,
+                       len(name), namespace) + encoded
+
+
+def test_parses_names_times_and_sizes():
+    si = struct.pack("<QQQQ", FT_2020, FT_2020 + 10, 0, FT_2020) + b"\0" * 16
+    records = [
+        make_record(1, 0x3, [_attr(0x10, si), _attr(0x30, file_name(5, 5, "Windows"))]),        # dir
+        make_record(7, 0x1, [_attr(0x10, si), _attr(0x30, file_name(0, 1, "SYSTEM")),
+                             _attr(0x30, file_name(0, 1, "SYSTEM~1", namespace=2)), _nonresident_data(14680064)]),
+        make_record(3, 0x0, [_attr(0x30, file_name(0, 1, "gone.txt")), _attr(0x80, b"abc")]),   # deleted, resident
+        b"\0" * 1024,                                                                           # empty slot
+    ]
+    parsed = mftfast.parse_mft(io.BytesIO(b"".join(records)), 1024)
+    assert set(parsed) == {0, 1, 2}
+    assert parsed[0].is_dir and parsed[0].in_use and parsed[0].names[0].name == "Windows"
+    assert parsed[0].si[0] == NS_2020 and parsed[0].si[1] == NS_2020 + 1000
+    assert parsed[1].size == 14680064 and [n.name for n in parsed[1].names] == ["SYSTEM", "SYSTEM~1"]
+    assert parsed[1].names[0].parent == 0 and parsed[1].names[0].parent_seq == 1
+    assert not parsed[2].in_use and parsed[2].size == 3
+
+
+def test_torn_record_is_skipped():
+    record = bytearray(make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "x"))]))
+    record[510:512] = b"\x99\x99"  # sector end no longer matches the USN
+    assert mftfast.parse_record(0, bytes(record)) is None
+
+
+def test_extension_record_names_merge_into_base():
+    mft = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "$MFT"))])
+    base = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "a.txt"))])
+    ext = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "hardlink.txt")), _nonresident_data(42)],
+                      base_ref=1 | (1 << 48))
+    parsed = mftfast.parse_mft(io.BytesIO(mft + base + ext), 1024)
+    assert list(parsed) == [0, 1]
+    assert [n.name for n in parsed[1].names] == ["a.txt", "hardlink.txt"] and parsed[1].size == 42

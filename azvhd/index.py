@@ -155,8 +155,7 @@ def _progress(log, label):
 # -- NTFS ------------------------------------------------------------------------------------
 
 def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
-    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE, FILE_NAME_DOS
-    from dissect.ntfs.util import segment_reference
+    from .mftfast import FILE_NAME_DOS, parse_mft
 
     fs = volume.fs
     mft = fs.mft.get(0)
@@ -172,35 +171,14 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     records: dict[int, tuple[int, bool, bool]] = {}
     names = []
     info_rows = {}
-    for record in fs.mft.segments():
-        header = record.header
-        if segment_reference(header.BaseFileRecordSegment) != 0:
-            continue  # extension record; its attributes belong to the base record
-        segment = record.segment
-        in_use = bool(header.Flags & 0x0001)
-        is_dir = bool(header.Flags & 0x0002)
-        records[segment] = (header.SequenceNumber, in_use, is_dir)
-
-        si = record.attributes.get(ATTRIBUTE_TYPE_CODE.STANDARD_INFORMATION) or []
-        si = si[0] if si else None
-        try:
-            size = 0 if is_dir else record.size()
-        except Exception:
-            size = None
-        info_rows[segment] = (
-            size,
-            _ns(getattr(si, "creation_time_ns", None)) if si else None,
-            _ns(getattr(si, "last_modification_time_ns", None)) if si else None,
-            _ns(getattr(si, "last_change_time_ns", None)) if si else None,
-            _ns(getattr(si, "last_access_time_ns", None)) if si else None,
-        )
-        for attr in record.attributes.get(ATTRIBUTE_TYPE_CODE.FILE_NAME) or []:
-            fn = getattr(attr, "attribute", attr)
-            if fn.attr.Flags == FILE_NAME_DOS:
+    for segment, record in parse_mft(mft.open(), fs._record_size).items():
+        records[segment] = (record.sequence, record.in_use, record.is_dir)
+        si = record.si or (None, None, None, None)
+        info_rows[segment] = (0 if record.is_dir else record.size, *si)
+        for fn in record.names:
+            if fn.namespace == FILE_NAME_DOS:
                 continue
-            parent = fn.attr.ParentDirectory
-            names.append((segment, segment_reference(parent), parent.SequenceNumber, fn.file_name,
-                          _ns(fn.creation_time_ns), _ns(fn.last_modification_time_ns)))
+            names.append((segment, fn.parent, fn.parent_seq, fn.name, fn.btime, fn.mtime))
 
     # Resolve each segment's primary path through its first (non-DOS) name.
     primary = {}
