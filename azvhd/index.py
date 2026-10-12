@@ -11,10 +11,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import stat
+import struct
 import time
 from pathlib import Path
 
 from .disk import Volume
+from .files import node_runs
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -142,7 +144,7 @@ def open_index(path: Path) -> Index:
 def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     index = Index(path)
     index._reset()
-    builders = {"ntfs": _build_ntfs, "ext": _build_ext}
+    builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs}
     builder = builders.get(volume.fs_type, _build_walk)
     start = time.perf_counter()
     info = builder(volume, disk, index, log)
@@ -285,7 +287,7 @@ def _build_ext(volume: Volume, disk, index: Index, log) -> dict:
                     if raw.i_links_count == 0 or not stat.S_ISDIR(raw.i_mode):
                         continue
                     ranges.extend((volume.offset + block * bs, count * bs)
-                                  for block, count in node.dataruns() if block is not None)
+                                  for block, count in node_runs(node) if block is not None)
                 except Exception:
                     continue
         log(f"prefetching directory blocks ({len(ranges)} extents)")
@@ -302,6 +304,114 @@ def _ext_kind(node):
     if stat.S_ISLNK(mode):
         return "symlink"
     return "other"
+
+
+# -- XFS -------------------------------------------------------------------------------------
+#
+# XFS has no fixed inode tables: each allocation group (AG) keeps an inode B+tree (inobt) whose
+# records locate 64-inode chunks. Walking it block by block costs one round trip per block, so the
+# planner fetches level by level across all AGs at once: AG headers, then each inobt level, then
+# the inode chunks, then the directory blocks. Formats: xfs_format.h (short-form btree blocks,
+# xfs_inobt_rec), all big-endian.
+
+_XFS_SBLOCK = struct.Struct(">4sHHII")        # magic, level, numrecs, leftsib, rightsib
+_XFS_INOBT_REC = struct.Struct(">IHBBQ")       # startino, holemask, count, freecount, free (sparse form)
+_XFS_INOBT_REC_OLD = struct.Struct(">IIQ")     # startino, freecount, free
+_XFS_INOBT_MAGIC = (b"IAB3", b"IABT")
+
+
+def _xfs_read(disk, offset: int, length: int) -> bytes:
+    disk.seek(offset)
+    return disk.read(length)
+
+
+def _build_xfs(volume: Volume, disk, index: Index, log) -> dict:
+    fs = volume.fs
+    if volume.is_contiguous:
+        try:
+            _xfs_prefetch(volume, disk, fs, log)
+        except Exception as exc:  # a planner failure only costs speed
+            log(f"xfs prefetch stopped early ({exc}); walking directories")
+    return _walk(fs.root, index, log, kind_of=_generic_kind)
+
+
+def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
+    sb = fs.sb
+    bs, sect = sb.sb_blocksize, sb.sb_sectsize
+    ag_bytes = sb.sb_agblocks * bs
+    base = volume.offset
+    crc = sb.sb_versionnum & 0xF == 5
+    header = 56 if crc else 16
+    sparse = bool(getattr(sb, "sb_features_incompat", 0) & 0x2)  # XFS_SB_FEAT_INCOMPAT_SPINODES
+    inopblog, agblklog = sb.sb_inopblog, sb.sb_agblklog
+    ag_count = sb.sb_agcount
+
+    # Batch 1: the AGI of every AG (third sector of the AG).
+    disk.prefetch_ranges([(base + ag * ag_bytes, 4 * sect) for ag in range(ag_count)])
+    level_blocks = []  # (ag, agbno, expected level)
+    for ag in range(ag_count):
+        agi = _xfs_read(disk, base + ag * ag_bytes + 2 * sect, 40)
+        if agi[:4] != b"XAGI":
+            raise ValueError(f"AG {ag}: bad AGI magic")
+        root, level = struct.unpack_from(">II", agi, 20)
+        level_blocks.append((ag, root, level - 1))
+
+    # Batch 2..: the inobt of every AG, one tree level at a time.
+    records = []  # (ag, startino, free mask, holemask)
+    while level_blocks:
+        disk.prefetch_ranges([(base + ag * ag_bytes + bno * bs, bs) for ag, bno, _ in level_blocks])
+        next_level = []
+        for ag, bno, level in level_blocks:
+            block = _xfs_read(disk, base + ag * ag_bytes + bno * bs, bs)
+            magic, blevel, numrecs, _, _ = _XFS_SBLOCK.unpack_from(block, 0)
+            if magic not in _XFS_INOBT_MAGIC or blevel != level:
+                raise ValueError(f"AG {ag} block {bno}: not an inobt block at level {level}")
+            if blevel > 0:
+                maxrecs = (bs - header) // 8  # 4-byte key + 4-byte pointer
+                pointers = struct.unpack_from(f">{numrecs}I", block, header + maxrecs * 4)
+                next_level.extend((ag, ptr, blevel - 1) for ptr in pointers)
+            else:
+                for i in range(numrecs):
+                    offset = header + i * 16
+                    if sparse:
+                        startino, holemask, _count, _freecount, free = _XFS_INOBT_REC.unpack_from(block, offset)
+                    else:
+                        startino, _freecount, free = _XFS_INOBT_REC_OLD.unpack_from(block, offset)
+                        holemask = 0
+                    records.append((ag, startino, free, holemask))
+        level_blocks = next_level
+
+    # Batch 3: the inode chunks holding allocated inodes.
+    chunk_bytes = 64 * sb.sb_inodesize
+    used_inodes = []
+    ranges = []
+    for ag, startino, free, holemask in records:
+        allocated = [i for i in range(64) if not (free >> i) & 1 and not (holemask >> (i // 4)) & 1]
+        if not allocated:
+            continue
+        agbno = startino >> inopblog
+        ranges.append((base + ag * ag_bytes + agbno * bs, chunk_bytes))
+        used_inodes.extend((ag << (agblklog + inopblog)) | (startino + i) for i in allocated)
+    log(f"prefetching XFS inode chunks ({len(used_inodes)} inodes in {ag_count} AGs)")
+    disk.prefetch_ranges(ranges, _progress(log, "inode chunks"))
+
+    # Batch 4: blocks of every directory stored in extents (short-form directories live in the inode).
+    ranges = []
+    dirs = 0
+    for inum in used_inodes:
+        try:
+            node = fs.get_inode(inum)
+            if not stat.S_ISDIR(node.filetype):
+                continue
+            dirs += 1
+            for block, count in node_runs(node):
+                if block is not None:
+                    # dissect already converts AG-encoded block numbers to linear blocks
+                    ranges.append((volume.offset + block * bs, count * bs))
+        except Exception:
+            continue
+    log(f"prefetching XFS directory blocks ({dirs} directories, {len(ranges)} extents)")
+    disk.prefetch_ranges(ranges, _progress(log, "directories"))
 
 
 # -- generic directory walk ------------------------------------------------------------------

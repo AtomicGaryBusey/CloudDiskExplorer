@@ -13,6 +13,12 @@ WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
 
 
+def node_runs(node) -> list:
+    """Extents of a dissect inode: `dataruns` is a method in dissect.extfs but a property in dissect.xfs."""
+    runs = node.dataruns
+    return runs() if callable(runs) else runs
+
+
 def open_entry(volume: Volume, entry, stream: str = "") -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
     """Return (file object, extents in filesystem units, unit size) for an index entry.
 
@@ -31,7 +37,7 @@ def open_entry(volume: Volume, entry, stream: str = "") -> tuple[BinaryIO, list[
     if volume.fs_type in ("ext", "xfs") and entry["ref"] is not None:
         node = fs.get_inode(entry["ref"])
         try:
-            runs = node.dataruns()
+            runs = node_runs(node)
         except Exception:
             runs = []
         return node.open(), runs, fs.block_size
