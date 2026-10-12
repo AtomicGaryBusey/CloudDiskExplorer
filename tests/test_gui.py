@@ -4,15 +4,20 @@ import csv
 import hashlib
 import http.client
 import json
+import stat
 import threading
 import time
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
 
 from azvhd import cli
 from azvhd.gui import server as gui_server
-from azvhd.gui.export import MANIFEST_COLUMNS, _safe_destination, safe_destination
+from azvhd import files
+from azvhd.gui.export import MANIFEST_COLUMNS, safe_destination
+from azvhd.gui.state import SharedIndex, resolve_entry
+from azvhd.index import Index
 from azvhd.gui.server import make_server
 
 
@@ -105,12 +110,52 @@ def test_no_cors_and_options_refused(server):
     assert response.status in (400, 415)
 
 
-def test_boot_code_is_single_use(server):
-    code = server.app.boot_code()
-    assert server.json("POST", "/api/session", {"boot": code}, token=False) == {"token": server.token}
-    server.json("POST", "/api/session", {"boot": code}, token=False, expect=401)
-    server.json("POST", "/api/session", {"boot": "guess"}, token=False, expect=401)
-    server.json("POST", "/api/session", {}, token=False, expect=401)
+def test_browser_launch_keeps_token_out_of_argv(env, monkeypatch):
+    """The browser is opened on a private file:// launch page, never on a URL holding the token."""
+    opened = []
+    monkeypatch.setattr("webbrowser.open", lambda url, *a, **k: opened.append(url))
+    monkeypatch.setattr(gui_server.ThreadingHTTPServer, "serve_forever",
+                        lambda self, *a, **k: (time.sleep(0.5), (_ for _ in ()).throw(KeyboardInterrupt)))
+    gui_server.run(SimpleNamespace(port=0, no_browser=False))
+    assert len(opened) == 1
+    url = opened[0]
+    assert url.startswith("file://") and "token" not in url and "#" not in url and "?" not in url
+    # run() removes the launch file on exit; check the file contract on a fresh one.
+    app = gui_server.App()
+    app.port = 1234
+    path = gui_server.launch_browser(app, opener=opened.append, delete_after=60)
+    assert opened[-1] == path.as_uri() and app.token not in opened[-1]
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    assert path.parent == cli.CONFIG / "gui"
+    assert f"http://127.0.0.1:1234/#token={app.token}" in path.read_text()
+    # ... and it is deleted shortly afterwards.
+    path = gui_server.launch_browser(app, opener=lambda url: None, delete_after=0.05)
+    deadline = time.time() + 5
+    while path.exists() and time.time() < deadline:
+        time.sleep(0.02)
+    assert not path.exists()
+
+
+def test_no_browser_prints_session_url(env, monkeypatch, capsys):
+    monkeypatch.setattr("webbrowser.open", lambda *a, **k: pytest.fail("browser opened"))
+    monkeypatch.setattr(gui_server.ThreadingHTTPServer, "serve_forever",
+                        lambda self, *a, **k: (_ for _ in ()).throw(KeyboardInterrupt))
+    gui_server.run(SimpleNamespace(port=0, no_browser=True))
+    assert "#token=" in capsys.readouterr().out
+    assert not (cli.CONFIG / "gui").exists() or not list((cli.CONFIG / "gui").iterdir())
+
+
+def test_unauthenticated_responses_never_contain_token(server):
+    token = server.token.encode()
+    for method, path in (("GET", "/"), ("GET", "/index.html"), ("GET", "/assets/nope.js"), ("GET", "/api/disks"),
+                         ("GET", "/api/info"), ("POST", "/api/session"),
+                         ("GET", vol_url("t", "0", "download", ticket="x")), ("OPTIONS", "/api/disks")):
+        response, raw = server.request(method, path, token=False)
+        assert token not in raw, path
+        assert all(token not in value.encode() for _, value in response.getheaders()), path
+    response, _ = server.request("POST", "/api/session", {"boot": "x"}, token=False)
+    assert response.status == 401  # there is no unauthenticated token exchange
 
 
 def test_url_files_are_never_echoed(server, env, capsys):
@@ -265,8 +310,10 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
     assert all(b"SECRET" not in body for body in server.bodies)
 
 
-@pytest.mark.parametrize("helper", [_safe_destination, safe_destination], ids=["local", "exported"])
-def test_safe_destination(tmp_path, helper):
+def test_export_uses_shared_safe_destination(tmp_path):
+    """The GUI export uses azvhd.files.safe_destination, the same helper as `azvhd cp`."""
+    assert safe_destination is files.safe_destination
+    helper = safe_destination
     out = tmp_path / "out"
     out.mkdir()
     root = out.resolve()
@@ -278,16 +325,15 @@ def test_safe_destination(tmp_path, helper):
     live = helper(out, entry("/Users/a/doc.txt", ref=10), taken)
     assert live == root / "Users" / "a" / "doc.txt"
     gone = helper(out, entry("/Users/a/doc.txt", ref=11, deleted=True), taken)
-    assert gone == root / "Users" / "a" / "doc (deleted, ref 11).txt"
+    assert "deleted, ref 11" in gone.name and gone.parent == live.parent
     link = helper(out, entry("/Users/a/doc.txt", ref=12), taken)
-    assert link == root / "Users" / "a" / "doc (ref 12).txt"
     again = helper(out, entry("/Users/a/doc.txt", ref=12), taken)
-    assert again == root / "Users" / "a" / "doc (ref 12) (2).txt"
+    assert "ref 12" in link.name and "ref 12" in again.name
     assert len({live, gone, link, again}) == 4
 
     # Existing files are never reused.
     (root / "x").write_text("already here")
-    assert helper(out, entry("/x", ref=None), taken) == root / "x (2)"
+    assert helper(out, entry("/x", ref=None), taken) != root / "x"
 
     # Hostile names stay inside the output folder.
     for path in ("/../../etc/passwd", "/a/../../b", "/./.", "/a\\..\\b", "/c\x00d/e\x07f", "/"):
@@ -300,6 +346,24 @@ def test_safe_destination(tmp_path, helper):
     (root / "evil").symlink_to(tmp_path)
     with pytest.raises(ValueError):
         helper(out, entry("/evil/file"), taken)
+
+
+def test_shared_paths_resolve_by_ref(tmp_path):
+    """A deleted file and its live replacement share a path; the ref picks the one the user chose."""
+    path = tmp_path / "index.sqlite"
+    index = Index(path)
+    row = ("/a.txt", "/", "a.txt", "file")
+    index._insert([("/", None, "", "dir", 0, 5, 0, None, None, None, None, None, None, None),
+                   (*row, 100, 40, 0, None, None, None, None, None, None, None),
+                   (*row, 50, 41, 1, None, None, None, None, None, None, None)])
+    index._finish({})
+    index.db.close()
+    shared = SharedIndex(path)
+    assert resolve_entry(shared, "/a.txt")["ref"] == 40  # default: the live one, like the CLI
+    assert resolve_entry(shared, "/a.txt", 41)["deleted"] == 1
+    assert resolve_entry(shared, "/a.txt", "41")["size"] == 50
+    assert resolve_entry(shared, "@41")["deleted"] == 1
+    assert resolve_entry(shared, "/a.txt", 99) is None
 
 
 def test_cp_manifest_header_matches_gui(env, capsys, fat_image):

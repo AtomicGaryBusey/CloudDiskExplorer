@@ -8,73 +8,32 @@ and cancellation. Output paths come from safe_destination, so two index entries 
 from __future__ import annotations
 
 import csv
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import files
 from ..blob import redact
 from ..cli import _time
+from ..files import safe_destination
 from .jobs import Job
-from .state import ApiError, VolumeState, scrub
+from .state import ApiError, VolumeState, resolve_entry, scrub
 
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
                     "btime", "mtime", "ctime", "atime", "extracted_at", "output"]
 
-_UNSAFE = re.compile(r'[\x00-\x1f\x7f/\\]')
 
+def collect_targets(state: VolumeState, items: list, recursive: bool) -> list:
+    """Resolve the requested items to file entries, like `azvhd cp`.
 
-def _safe_component(name: str) -> str:
-    name = _UNSAFE.sub("_", name)
-    return {"": "_", ".": "_", "..": "__"}.get(name, name)
-
-
-def _safe_destination(out_dir: Path, entry, taken: set) -> Path:
-    """A path under out_dir for this entry that no earlier entry (or existing file) is using.
-
-    Each component is sanitized (no "..", ".", "/", "\\", NUL or control characters). On a clash the
-    name gets " (deleted, ref N)" or " (ref N)", then a counter, before the extension. Chosen paths
-    are added to `taken`.
+    Each item is a path, "@N" (MFT segment / inode N), or {"path": ..., "ref": N} to pick one of
+    several entries sharing a path.
     """
-    root = Path(out_dir).resolve()
-    parts = [_safe_component(p) for p in entry["path"].split("/") if p]
-    if not parts:
-        parts = ["_"]
-    parent = root.joinpath(*parts[:-1])
-    if not parent.resolve().is_relative_to(root):  # e.g. a symlink already in out_dir
-        raise ValueError(f"{entry['path']}: output path escapes the output folder")
-    name = parts[-1]
-    stem, dot, ext = name.rpartition(".")
-    if not stem:  # no extension, or a dotfile
-        stem, dot, ext = name, "", ""
-    ref = entry["ref"]
-    tag = (f" (deleted, ref {ref})" if entry["deleted"] else f" (ref {ref})") if ref is not None else \
-        (" (deleted)" if entry["deleted"] else "")
-    candidates = [name] + ([f"{stem}{tag}{dot}{ext}"] if tag else [])
-    counter = 2
-    while True:
-        for candidate in candidates:
-            path = parent / candidate
-            if path not in taken and not path.exists() and not path.is_symlink():
-                taken.add(path)
-                return path
-        candidates = [f"{stem}{tag} ({counter}){dot}{ext}"]
-        counter += 1
-
-
-try:  # prefer the shared helper once it exists in azvhd.files, so `cp` and the GUI agree exactly
-    from ..files import safe_destination
-except ImportError:
-    safe_destination = _safe_destination
-
-
-def collect_targets(state: VolumeState, paths: list[str], recursive: bool) -> list:
-    """Resolve the requested paths to file entries, like `azvhd cp`."""
     targets = []
     with state.index_lock:
         index = state.require_index()
-        for path in paths:
-            entry = index.lookup(path)
+        for item in items:
+            path, ref = (item.get("path", ""), item.get("ref")) if isinstance(item, dict) else (item, None)
+            entry = resolve_entry(index, str(path), ref)
             if entry is None:
                 raise ApiError(404, f"not found: {path}", "not_found")
             if entry["kind"] == "dir":

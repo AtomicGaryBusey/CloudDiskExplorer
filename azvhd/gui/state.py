@@ -10,6 +10,7 @@ continue while a long download holds the parser.
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import sqlite3
@@ -79,7 +80,20 @@ def entry_json(row) -> dict:
         "fn_btime": iso_time(row["fn_btime"]),
         "fn_mtime": iso_time(row["fn_mtime"]),
         "link": row["link"],
+        "streams": _streams(row),  # NTFS alternate data streams: {name: size}
     }
+
+
+def _streams(row) -> dict:
+    try:
+        value = row["streams"]
+    except (IndexError, KeyError):
+        return {}
+    try:
+        streams = json.loads(value or "{}")
+    except ValueError:
+        return {}
+    return streams if isinstance(streams, dict) else {}
 
 
 class DiskView(io.RawIOBase):
@@ -116,9 +130,9 @@ class DiskView(io.RawIOBase):
         out = bytearray()
         disk = self.disk
         while n:
-            if isinstance(disk, RemoteDisk):
-                idx, offset = divmod(self._pos, disk.chunk_size)
-                piece = disk.get_chunk(idx)[offset: offset + n]
+            if isinstance(disk, RemoteDisk):  # get_page is thread-safe; only the position isn't
+                page, offset = divmod(self._pos, disk.page)
+                piece = disk.get_page(page)[offset: offset + n]
             else:
                 piece = os.pread(disk.fileno(), n, self._pos)
             if not piece:
@@ -159,12 +173,28 @@ def index_is_complete(path: Path) -> bool:
     try:
         db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            row = db.execute("SELECT value FROM meta WHERE key='complete'").fetchone()
+            return Index.complete.fget(SimpleNamespace(db=db))  # same rule (incl. schema) as the CLI
         finally:
             db.close()
     except sqlite3.Error:
         return False
-    return bool(row and row[0] == "1")
+
+
+def resolve_entry(index: Index, path: str, ref=None):
+    """The entry at `path`; with `ref`, the one with that MFT segment / inode number.
+
+    Several entries can share a path (a deleted file and its live replacement, same-named orphans),
+    so the GUI always sends the ref of the row the user picked. "@N" paths work like the CLI's.
+    """
+    if ref is None and re.fullmatch(r"@\d+", path or ""):
+        return index.lookup_ref(int(path[1:]))
+    if ref is None:
+        return index.lookup(path)
+    try:
+        ref = int(ref)
+    except (TypeError, ValueError):
+        raise ApiError(400, "ref must be an integer", "bad_ref") from None
+    return next((row for row in index.lookup_all(path) if row["ref"] == ref), None)
 
 
 class VolumeState:
