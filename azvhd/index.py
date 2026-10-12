@@ -344,8 +344,8 @@ def _walk(root, index: Index, log, kind_of) -> dict:
                 child_path, path, name, kind,
                 _safe(lambda: child.size) if kind != "dir" else 0,
                 getattr(child, "inum", None), 0,
-                _ns(_safe(lambda: child.crtime_ns)), _ns(_safe(lambda: child.mtime_ns)),
-                _ns(_safe(lambda: child.ctime_ns)), _ns(_safe(lambda: child.atime_ns)),
+                _time(child, "crtime", "ctime"), _time(child, "mtime"),
+                _time(child, "ctime") if not _is_fat(child) else None, _time(child, "atime"),
                 None, None, link,
             ))
             count += 1
@@ -358,6 +358,23 @@ def _walk(root, index: Index, log, kind_of) -> dict:
     index._insert(rows)
     log(f"indexed {count} entries ({errors} unreadable directories)")
     return {"names": count, "unreadable_dirs": errors}
+
+
+def _is_fat(node) -> bool:
+    return hasattr(node, "is_directory")  # dissect.fat entries; their ctime is the creation time
+
+
+def _time(node, *names) -> int | None:
+    """First available timestamp among names, preferring the *_ns variant, as ns since epoch."""
+    for name in names:
+        if name == "crtime" and _is_fat(node):
+            continue
+        value = _safe(lambda: getattr(node, f"{name}_ns"))
+        if value is None:
+            value = _safe(lambda: getattr(node, name))
+        if value is not None:
+            return _ns(value)
+    return None
 
 
 def _safe(getter):
