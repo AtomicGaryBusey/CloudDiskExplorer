@@ -1,0 +1,410 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Breadcrumb,
+  BreadcrumbButton,
+  BreadcrumbDivider,
+  BreadcrumbItem,
+  Button,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  ProgressBar,
+  SearchBox,
+  Spinner,
+  Toolbar,
+  ToolbarButton,
+  ToolbarDivider,
+  ToolbarToggleButton,
+  Tooltip,
+} from "@fluentui/react-components";
+import {
+  ArrowClockwise20Regular,
+  ArrowDownload20Regular,
+  ArrowExportLtr20Regular,
+  ArrowLeft20Regular,
+  ArrowRight20Regular,
+  ArrowUp20Regular,
+  Copy20Regular,
+  DatabaseSearchRegular,
+  Delete20Regular,
+  Dismiss16Regular,
+  HardDrive20Regular,
+  PanelRight20Regular,
+  WarningRegular,
+} from "@fluentui/react-icons";
+import { api, ApiError, entryKey, startDownload, type Entry, type Job, type VolumeInfo } from "./api";
+import { FileGrid, sortEntries, type SortState } from "./FileGrid";
+import { fsLabel, formatBytes, formatCount, parentPath } from "./format";
+
+export interface FolderTabState {
+  id: string;
+  kind: "folder";
+  disk: string;
+  volume: string;
+  path: string;
+  back: string[];
+  forward: string[];
+}
+
+interface Props {
+  tab: FolderTabState;
+  active: boolean;
+  volumeInfo: VolumeInfo | undefined;
+  jobs: Job[];
+  findLimit: number;
+  propertiesOpen: boolean;
+  onToggleProperties: () => void;
+  onNavigate: (path: string) => void;
+  onBack: () => void;
+  onForward: () => void;
+  onSelect: (entry: Entry | null) => void;
+  onExport: (entries: Entry[]) => void;
+  onBuildIndex: () => void;
+  notify: (message: string, intent?: "success" | "error" | "info") => void;
+}
+
+interface SearchResults {
+  pattern: string;
+  entries: Entry[];
+  truncated: boolean;
+}
+
+export function FolderView(props: Props) {
+  const { tab, volumeInfo, jobs, notify, onSelect } = props;
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [showDeleted, setShowDeleted] = useState(true);
+  const [filter, setFilter] = useState("");
+  const [search, setSearch] = useState<SearchResults | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [sort, setSort] = useState<SortState>({ column: "name", direction: "asc" });
+  const loadSeq = useRef(0);
+
+  const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    setLoading(true);
+    try {
+      const rows = await api.ls(tab.disk, tab.volume, tab.path, true);
+      if (seq !== loadSeq.current) return;
+      setEntries(rows);
+      setError(null);
+    } catch (e) {
+      if (seq !== loadSeq.current) return;
+      setEntries(null);
+      setError(e instanceof ApiError ? e : new ApiError(String(e), 0, "error"));
+    } finally {
+      if (seq === loadSeq.current) setLoading(false);
+    }
+  }, [tab.disk, tab.volume, tab.path]);
+
+  useEffect(() => {
+    setSelected(new Set());
+    setSearch(null);
+    setFilter("");
+    onSelect(null);
+    load();
+  }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // An index build for this volume: show its progress, then load when it finishes.
+  const indexJob = useMemo(
+    () =>
+      [...jobs]
+        .filter((j) => j.kind === "index" && j.disk === tab.disk && j.volume === tab.volume)
+        .sort((a, b) => b.started - a.started)[0],
+    [jobs, tab.disk, tab.volume],
+  );
+  const notIndexed = error?.code === "not_indexed";
+  useEffect(() => {
+    if (notIndexed && indexJob?.status === "done") load();
+  }, [notIndexed, indexJob?.status, load]);
+
+  const source = search ? search.entries : entries ?? [];
+  const rows = useMemo(() => {
+    const needle = search ? "" : filter.trim().toLowerCase();
+    const visible = source.filter(
+      (e) => (showDeleted || !e.deleted) && (!needle || e.name.toLowerCase().includes(needle)),
+    );
+    return sortEntries(visible, sort);
+  }, [source, showDeleted, filter, search, sort]);
+
+  const selectedEntries = useMemo(() => rows.filter((e) => selected.has(entryKey(e))), [rows, selected]);
+  const single = selectedEntries.length === 1 ? selectedEntries[0] : null;
+
+  const open = (entry: Entry) => {
+    if (entry.kind === "dir") props.onNavigate(entry.path);
+    else download(entry);
+  };
+
+  const download = async (entry: Entry) => {
+    try {
+      await startDownload(tab.disk, tab.volume, entry);
+      notify(`Downloading ${entry.name}`, "info");
+    } catch (e) {
+      notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error");
+    }
+  };
+
+  const copyPath = async () => {
+    const text = selectedEntries.length ? selectedEntries.map((e) => e.path).join("\n") : tab.path;
+    try {
+      await navigator.clipboard.writeText(text);
+      notify(selectedEntries.length > 1 ? `Copied ${selectedEntries.length} paths` : `Copied ${text}`, "success");
+    } catch {
+      notify("Could not access the clipboard", "error");
+    }
+  };
+
+  const runSearch = async (raw: string) => {
+    const text = raw.trim();
+    if (!text) {
+      setSearch(null);
+      return;
+    }
+    const pattern = /[*?]/.test(text) ? text : `*${text}*`;
+    setSearching(true);
+    try {
+      const result = await api.find(tab.disk, tab.volume, pattern, true);
+      setSearch({ pattern, ...result });
+      setSelected(new Set());
+      onSelect(null);
+    } catch (e) {
+      notify(`Search failed: ${e instanceof Error ? e.message : e}`, "error");
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const segments = tab.path.split("/").filter(Boolean);
+  const deletedCount = source.filter((e) => e.deleted).length;
+  const atRoot = tab.path === "/";
+  const volumeTitle = volumeInfo
+    ? `Volume ${volumeInfo.label} (${fsLabel(volumeInfo.fs_type)}, ${formatBytes(volumeInfo.size)})`
+    : `Volume ${tab.volume}`;
+
+  return (
+    <>
+      <div className="commandbar">
+        <Toolbar
+          aria-label="Folder commands"
+          size="small"
+          checkedValues={{ view: [...(showDeleted ? ["deleted"] : []), ...(props.propertiesOpen ? ["props"] : [])] }}
+          onCheckedValueChange={(_, data) => {
+            setShowDeleted(data.checkedItems.includes("deleted"));
+            if (data.checkedItems.includes("props") !== props.propertiesOpen) props.onToggleProperties();
+          }}
+        >
+          <Tooltip content="Back (Alt+Left)" relationship="label">
+            <ToolbarButton icon={<ArrowLeft20Regular />} disabled={!tab.back.length} onClick={props.onBack} />
+          </Tooltip>
+          <Tooltip content="Forward (Alt+Right)" relationship="label">
+            <ToolbarButton icon={<ArrowRight20Regular />} disabled={!tab.forward.length} onClick={props.onForward} />
+          </Tooltip>
+          <Tooltip content="Up one level (Backspace)" relationship="label">
+            <ToolbarButton
+              icon={<ArrowUp20Regular />}
+              disabled={atRoot && !search}
+              onClick={() => (search ? setSearch(null) : props.onNavigate(parentPath(tab.path)))}
+            />
+          </Tooltip>
+          <ToolbarButton aria-label="Refresh" title="Refresh" icon={<ArrowClockwise20Regular />} onClick={() => (search ? runSearch(search.pattern) : load())}>
+            <span className="cmd-label">Refresh</span>
+          </ToolbarButton>
+          <ToolbarDivider />
+          <ToolbarButton
+            aria-label="Download"
+            title="Download the selected file"
+            icon={<ArrowDownload20Regular />}
+            disabled={!single || single.kind === "dir"}
+            onClick={() => single && download(single)}
+          >
+            <span className="cmd-label">Download</span>
+          </ToolbarButton>
+          <Tooltip
+            content={selectedEntries.length ? "Export the selected items with hashes and a manifest" : "Export this folder"}
+            relationship="description"
+          >
+            <ToolbarButton
+              aria-label="Export"
+              icon={<ArrowExportLtr20Regular />}
+              disabled={!!error || (!selectedEntries.length && !!search)}
+              onClick={() => props.onExport(selectedEntries)}
+            >
+              <span className="cmd-label">Export</span>
+            </ToolbarButton>
+          </Tooltip>
+          <ToolbarButton aria-label="Copy path" title="Copy path" icon={<Copy20Regular />} onClick={copyPath}>
+            <span className="cmd-label">Copy path</span>
+          </ToolbarButton>
+          <ToolbarDivider />
+          <ToolbarToggleButton name="view" value="deleted" aria-label="Show deleted" title="Show deleted entries" icon={<Delete20Regular />}>
+            <span className="cmd-label">Show deleted</span>
+          </ToolbarToggleButton>
+          <ToolbarToggleButton name="view" value="props" aria-label="Properties" title="Show the Properties pane" icon={<PanelRight20Regular />}>
+            <span className="cmd-label">Properties</span>
+          </ToolbarToggleButton>
+        </Toolbar>
+        <SearchBox
+          size="small"
+          style={{ width: 260 }}
+          placeholder="Filter; Enter searches the volume"
+          aria-label="Filter this folder by name, or press Enter to search the whole volume (wildcards * and ?)"
+          value={filter}
+          onChange={(_, data) => {
+            setFilter(data.value);
+            if (!data.value) setSearch(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") runSearch(filter);
+          }}
+          contentAfter={searching ? <Spinner size="extra-tiny" /> : undefined}
+        />
+      </div>
+      <div className="addressbar">
+        <Breadcrumb size="small" aria-label="Location">
+          <BreadcrumbItem>
+            <BreadcrumbButton icon={<HardDrive20Regular />} onClick={() => props.onNavigate("/")} current={atRoot}>
+              {tab.disk} / {volumeTitle}
+            </BreadcrumbButton>
+          </BreadcrumbItem>
+          {segments.map((segment, i) => {
+            const path = "/" + segments.slice(0, i + 1).join("/");
+            return [
+              <BreadcrumbDivider key={`d${path}`} />,
+              <BreadcrumbItem key={path}>
+                <BreadcrumbButton current={i === segments.length - 1} onClick={() => props.onNavigate(path)}>
+                  {segment}
+                </BreadcrumbButton>
+              </BreadcrumbItem>,
+            ];
+          })}
+        </Breadcrumb>
+        {loading && <Spinner size="extra-tiny" />}
+      </div>
+      {search && (
+        <div className="search-banner">
+          <MessageBar intent={search.truncated ? "warning" : "info"}>
+            <MessageBarBody>
+              Search results for <b className="mono">{search.pattern}</b> in the whole volume:{" "}
+              {formatCount(search.entries.length)} item(s)
+              {search.truncated && ` (showing the first ${formatCount(props.findLimit)}; refine the pattern)`}
+            </MessageBarBody>
+            <MessageBarActions>
+              <Button
+                size="small"
+                icon={<Dismiss16Regular />}
+                onClick={() => {
+                  setSearch(null);
+                  setFilter("");
+                }}
+              >
+                Clear search
+              </Button>
+            </MessageBarActions>
+          </MessageBar>
+        </div>
+      )}
+      <div className="view-body">
+        {notIndexed ? (
+          <BuildIndex job={indexJob} volumeInfo={volumeInfo} onBuild={props.onBuildIndex} />
+        ) : error ? (
+          <div className="empty-state">
+            <WarningRegular className="big-icon" />
+            <div className="card">
+              <b>Can&apos;t show {tab.path}</b>
+              <span>{error.message}</span>
+              <Button onClick={load}>Try again</Button>
+            </div>
+          </div>
+        ) : entries === null ? (
+          <div className="empty-state">
+            <Spinner label="Loading…" />
+          </div>
+        ) : (
+          <FileGrid
+            rows={rows}
+            sort={sort}
+            onSort={setSort}
+            selected={selected}
+            showPath={!!search}
+            label={search ? "Search results" : `Contents of ${tab.path}`}
+            emptyText={
+              search
+                ? "No matches."
+                : filter
+                  ? "No items match the filter. Press Enter to search the whole volume."
+                  : "This folder is empty."
+            }
+            onSelect={(keys, focused) => {
+              setSelected(keys);
+              onSelect(keys.size ? focused : null);
+            }}
+            onOpen={open}
+            onUp={atRoot ? undefined : () => props.onNavigate(parentPath(tab.path))}
+          />
+        )}
+      </div>
+      <div className="statusbar" role="status">
+        {!error && entries !== null && (
+          <>
+            <span>
+              {formatCount(rows.length)} item(s)
+              {!showDeleted && deletedCount > 0 && ` (${formatCount(deletedCount)} deleted hidden)`}
+              {showDeleted && deletedCount > 0 && `, ${formatCount(deletedCount)} deleted`}
+            </span>
+            {selectedEntries.length > 0 && (
+              <span>
+                {formatCount(selectedEntries.length)} selected
+                {selectedEntries.every((e) => e.kind !== "dir") &&
+                  `, ${formatBytes(selectedEntries.reduce((s, e) => s + (e.size ?? 0), 0))}`}
+              </span>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function BuildIndex({ job, volumeInfo, onBuild }: { job?: Job; volumeInfo?: VolumeInfo; onBuild: () => void }) {
+  const running = job?.status === "running";
+  const failed = job?.status === "error";
+  const noFs = volumeInfo && !volumeInfo.fs_type;
+  return (
+    <div className="empty-state">
+      <DatabaseSearchRegular className="big-icon" />
+      <div className="card">
+        <b style={{ fontSize: "var(--fontSizeBase400)" }}>
+          {running ? "Building the index…" : "This volume hasn't been indexed yet"}
+        </b>
+        {noFs ? (
+          <span>No supported filesystem was recognized on this volume, so it can&apos;t be browsed.</span>
+        ) : running ? (
+          <>
+            <ProgressBar className="progress" value={job?.progress ?? undefined} thickness="large" />
+            <span className="mono" style={{ fontSize: "var(--fontSizeBase100)" }}>
+              {job?.message || "Starting…"}
+            </span>
+          </>
+        ) : (
+          <>
+            <span>
+              azvhd reads the filesystem metadata once ({volumeInfo?.fs_type === "ntfs" ? "the $MFT" : "directories and inodes"}) and
+              keeps a local index, so browsing and searching are instant afterwards. This one-time step usually takes
+              2 to 75 seconds and downloads only metadata.
+            </span>
+            {failed && (
+              <MessageBar intent="error">
+                <MessageBarBody>{job?.message}</MessageBarBody>
+              </MessageBar>
+            )}
+            <Button appearance="primary" icon={<DatabaseSearchRegular />} onClick={onBuild}>
+              {failed ? "Try again" : "Build index"}
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

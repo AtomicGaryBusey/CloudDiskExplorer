@@ -1,0 +1,522 @@
+"""Local web server for the azvhd GUI: a JSON API under /api plus the built frontend.
+
+Security model:
+- The server binds to 127.0.0.1 only, and requests whose Host header is not 127.0.0.1:PORT or
+  localhost:PORT are rejected, which defeats DNS rebinding.
+- Every /api request must carry a random per-process session token in the X-Azvhd-Token header.
+  It is never accepted in a URL. The page learns it from its URL fragment (#token=..., never sent
+  to the server). Because process arguments are visible to other local users, the browser is not
+  launched with that URL: as Jupyter does, `azvhd gui` writes a launch page (mode 0600, in a 0700
+  directory under the config dir) that redirects to it, opens the browser on the file:// path, and
+  deletes the file shortly afterwards. With --no-browser the URL is printed on the terminal.
+- Downloads use plain links, which cannot send headers, so the page first asks for a single-use
+  ticket (60 s, bound to one disk, volume and path) and puts only that in the URL.
+- No CORS headers are ever sent, OPTIONS is refused, and JSON bodies must be application/json,
+  so other origins cannot make preflighted requests or read responses.
+- SAS query strings never appear in API responses: errors are scrubbed and each response is
+  checked for the open disks' SAS tokens. File contents are never echoed in error messages.
+"""
+
+from __future__ import annotations
+
+import hmac
+import json
+import mimetypes
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qs, quote, unquote, urlsplit
+
+from .. import __version__, cli
+from ..index import build_index
+from .export import collect_targets, export
+from .jobs import JobManager
+from .state import ApiError, Library, VolumeState, entry_json, resolve_entry, scrub
+
+STATIC = Path(__file__).parent / "static"
+FIND_LIMIT = 5000
+TICKET_SECONDS = 60
+LAUNCH_FILE_SECONDS = 15  # how long the browser launch page (which holds the token) exists
+MAX_BODY = 1 << 20
+NAME_RE = re.compile(r"^[^\x00-\x1f/\\]{1,100}$")
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+# Fluent UI (Griffel) injects <style> elements at runtime, hence 'unsafe-inline' for styles only.
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+class App:
+    """Everything the request handlers share."""
+
+    def __init__(self, token: str | None = None):
+        self.token = token or secrets.token_urlsafe(32)
+        self.library = Library()
+        self.jobs = JobManager()
+        self.port = 0
+        self.lock = threading.Lock()
+        # ticket -> (expiry, disk, volume, path, ref, stream)
+        self._tickets: dict[str, tuple] = {}
+
+    # -- download tickets --------------------------------------------------------------------
+
+    def downloadable(self, name, label, path, ref=None, stream=""):
+        """Resolve a file (and optional NTFS alternate data stream) for download."""
+        state = self.volume(name, label)
+        with state.index_lock:
+            entry = resolve_entry(state.require_index(), str(path), ref)
+        if entry is None:
+            raise ApiError(404, f"not found: {path}", "not_found")
+        if entry["kind"] == "dir":
+            raise ApiError(400, f"{entry['path']} is a directory; use export", "is_directory")
+        stream = str(stream or "")
+        if stream and stream not in entry_json(entry)["streams"]:
+            raise ApiError(404, f"{entry['path']} has no stream {stream!r}", "no_stream")
+        return state, entry, stream
+
+    def issue_ticket(self, name, label, body) -> dict:
+        _, entry, stream = self.downloadable(name, label, body.get("path", ""), body.get("ref"), body.get("stream"))
+        ticket = secrets.token_urlsafe(24)
+        now = time.monotonic()
+        with self.lock:
+            self._tickets = {k: v for k, v in self._tickets.items() if v[0] > now}
+            self._tickets[ticket] = (now + TICKET_SECONDS, name, label, entry["path"], entry["ref"], stream)
+        return {"ticket": ticket, "expires_in": TICKET_SECONDS}
+
+    def redeem_ticket(self, ticket: str, name, label) -> tuple:
+        """Consume a ticket; return the (path, ref, stream) it grants if issued for this disk and volume."""
+        with self.lock:
+            grant = self._tickets.pop(ticket, None)
+        if grant is None or grant[0] < time.monotonic() or grant[1:3] != (name, label):
+            raise ApiError(401, "download ticket is missing, expired, already used, or for another file",
+                           "bad_ticket")
+        return grant[3:]
+
+    # -- disks -------------------------------------------------------------------------------
+
+    def list_disks(self):
+        return [{"name": name, "description": cli._describe(value)}
+                for name, value in sorted(cli._load_sources().items())]
+
+    def add_disk(self, body):
+        name = str(body.get("name", "")).strip()
+        url = str(body.get("url", "")).strip()
+        if not NAME_RE.match(name):
+            raise ApiError(400, "a disk name is required (no slashes or control characters)", "bad_name")
+        if not url or url == "-":
+            raise ApiError(400, "a SAS URL, @/path/to/file holding the URL, or an image path is required", "bad_url")
+        if url.startswith("@"):
+            # Only a file holding one http(s) URL is accepted; its contents are never echoed back.
+            try:
+                held = Path(url[1:]).expanduser().read_text(errors="replace").strip()
+            except OSError:
+                raise ApiError(400, f"cannot read {url[1:]}", "bad_url") from None
+            if not held.startswith(("http://", "https://")) or any(c.isspace() for c in held):
+                raise ApiError(400, f"{url[1:]} does not contain a single http(s) URL", "bad_url")
+        elif not url.startswith(("http://", "https://")) and not Path(url).expanduser().is_file():
+            raise ApiError(400, "not a URL or an existing image file", "bad_url")
+        try:
+            cli.cmd_add(SimpleNamespace(name=name, url=url))  # same normalization and 0600 storage as the CLI
+        except OSError as exc:
+            raise ApiError(400, scrub(f"cannot save disk: {exc}"), "bad_url") from None
+        self.library.forget(name)  # a replaced URL takes effect on the next request
+        return {"name": name, "description": cli._describe(cli._load_sources()[name])}
+
+    def remove_disk(self, name):
+        sources = cli._load_sources()
+        if name not in sources:
+            raise ApiError(404, f"unknown disk {name!r}", "no_disk")
+        del sources[name]
+        cli._save_sources(sources)
+        self.library.forget(name)
+        return {"removed": name}
+
+    def disk_info(self, name):
+        state = self.library.disk(name)
+        try:
+            layout = state.layout()
+        except ApiError:
+            raise
+        except Exception as exc:
+            raise ApiError(502, f"cannot read disk {name!r}: {scrub(exc)}", "read_failed") from None
+        return {"name": name, "description": cli._describe(cli._load_sources().get(name, "")), **layout}
+
+    def volume(self, name, label) -> VolumeState:
+        disk = self.library.disk(name)
+        if label not in disk.labels():
+            raise ApiError(404, f"no volume {label!r} on {name!r}", "no_volume")
+        return disk.volume(label)
+
+    # -- index -------------------------------------------------------------------------------
+
+    def start_index(self, name, label, body):
+        state = self.volume(name, label)
+        rebuild = bool(body.get("rebuild"))
+        with self.lock:
+            if state.index_job is not None:
+                job = self.jobs.get(state.index_job)
+                if job.status == "running":
+                    return {"job": job.to_json()}
+            if state.is_indexed() and not rebuild:
+                return {"job": None, "indexed": True}
+
+            def work(job):
+                pattern = re.compile(r"(\d+)/(\d+) chunks")
+
+                def log(message):
+                    match = pattern.search(message)
+                    progress = int(match[1]) / max(1, int(match[2])) if match else None
+                    job.update(message.strip(), progress)
+
+                try:
+                    with state.fs_lock:
+                        volume = state.open_volume()
+                        if not volume.fs_type:
+                            raise ApiError(409, f"volume {label} has no recognized filesystem", "no_filesystem")
+                        state.reset_index()
+                        start = time.perf_counter()
+                        index = build_index(volume, state.disk_state.disk, state.index_path, log=log)
+                        index.db.close()
+                    state.reset_index()
+                    return f"Indexed in {time.perf_counter() - start:.1f}s ({index_summary(state)})"
+                finally:
+                    state.index_job = None
+
+            job = self.jobs.start("index", f"Index {name} / {label}", work, disk=name, volume=label)
+            state.index_job = job.id
+            return {"job": job.to_json()}
+
+    # -- browsing ----------------------------------------------------------------------------
+
+    def ls(self, name, label, query):
+        state = self.volume(name, label)
+        include_deleted = query.get("deleted", "1") != "0"
+        with state.index_lock:
+            index = state.require_index()
+            entry = index.lookup(query.get("path", "/"))
+            if entry is None:
+                raise ApiError(404, f"not found: {query.get('path')}", "not_found")
+            rows = index.children(entry["path"], include_deleted) if entry["kind"] == "dir" else [entry]
+            return [entry_json(row) for row in rows]
+
+    def entry(self, name, label, query):
+        state = self.volume(name, label)
+        with state.index_lock:
+            row = resolve_entry(state.require_index(), query.get("path", "/"), query.get("ref"))
+        if row is None:
+            raise ApiError(404, f"not found: {query.get('path')}", "not_found")
+        return entry_json(row)
+
+    def find(self, name, label, query):
+        state = self.volume(name, label)
+        pattern = query.get("pattern", "").strip()
+        if not pattern:
+            raise ApiError(400, "pattern is required", "bad_pattern")
+        include_deleted = query.get("deleted", "1") != "0"
+        with state.index_lock:
+            rows = state.require_index().find(pattern, include_deleted)
+        return [entry_json(row) for row in rows[:FIND_LIMIT]], len(rows) > FIND_LIMIT
+
+    def start_export(self, name, label, body):
+        state = self.volume(name, label)
+        paths = body.get("paths")
+        def valid(item):
+            return isinstance(item, str) or (isinstance(item, dict) and isinstance(item.get("path"), str))
+
+        if not isinstance(paths, list) or not paths or not all(valid(p) for p in paths):
+            raise ApiError(400, 'paths must be a non-empty list of paths, "@N", or {"path", "ref"} objects',
+                           "bad_paths")
+        output = str(body.get("output", "")).strip()
+        if not output:
+            raise ApiError(400, "an output folder is required", "bad_output")
+        output_path = Path(output).expanduser()
+        if not output_path.is_absolute():
+            raise ApiError(400, "the output folder must be an absolute path", "bad_output")
+        if output_path.exists() and not output_path.is_dir():
+            raise ApiError(400, f"{output_path} is not a folder", "bad_output")
+        targets = collect_targets(state, paths, bool(body.get("recursive", True)))
+        deleted = bool(body.get("deleted", False))
+        title = f"Export {len(paths)} item(s) from {name} / {label}"
+        job = self.jobs.start("export", title, lambda job: export(job, state, targets, output_path, deleted),
+                              disk=name, volume=label, output=str(output_path))
+        return {"job": job.to_json()}
+
+
+def index_summary(state: VolumeState) -> str:
+    with state.index_lock:
+        index = state.get_index()
+        meta = index.meta() if index else {}
+    return f"{meta.get('names', '?')} names"
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "azvhd-gui"
+    sys_version = ""
+    app: App  # set on the subclass created by make_server
+
+    def log_message(self, format, *args):
+        pass  # request paths can name evidence files; keep the console quiet
+
+    # -- plumbing ----------------------------------------------------------------------------
+
+    def _headers(self, status, content_type, extra=None, length=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        for key, value in {**SECURITY_HEADERS, **(extra or {})}.items():
+            self.send_header(key, value)
+        self.end_headers()
+
+    def _json(self, status, payload, extra=None):
+        body = json.dumps(payload).encode()
+        for secret in self.app.library.secrets():  # last line of defence: never leak a SAS token
+            if secret.encode() in body:
+                body = body.replace(secret.encode(), b"<redacted>")
+        self._headers(status, "application/json", {"Cache-Control": "no-store", **(extra or {})}, len(body))
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _error(self, status, message, code="error", **extra):
+        self._json(status, {"error": scrub(message), "code": code, **extra})
+
+    def _host_ok(self) -> bool:
+        port = self.server.server_port
+        return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def _token_ok(self) -> bool:
+        supplied = self.headers.get("X-Azvhd-Token", "")
+        return bool(supplied) and hmac.compare_digest(supplied.encode(), self.app.token.encode())
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY:
+            raise ApiError(413, "request body too large", "too_large")
+        if not length:
+            return {}
+        if "application/json" not in self.headers.get("Content-Type", ""):
+            raise ApiError(415, "expected application/json", "bad_content_type")
+        try:
+            body = json.loads(self.rfile.read(length))
+        except ValueError:
+            raise ApiError(400, "invalid JSON", "bad_json") from None
+        if not isinstance(body, dict):
+            raise ApiError(400, "expected a JSON object", "bad_json")
+        return body
+
+    def do_GET(self):
+        self._dispatch("GET")
+
+    def do_HEAD(self):
+        self._dispatch("HEAD")
+
+    def do_POST(self):
+        self._dispatch("POST")
+
+    def do_DELETE(self):
+        self._dispatch("DELETE")
+
+    def do_OPTIONS(self):
+        # No CORS: refuse preflights outright so no other origin is ever granted access.
+        self._error(405, "method not allowed", "method")
+
+    do_PUT = do_PATCH = do_OPTIONS
+
+    def _dispatch(self, method):
+        if not self._host_ok():
+            return self._error(HTTPStatus.MISDIRECTED_REQUEST, "bad Host header", "bad_host")
+        url = urlsplit(self.path)
+        raw = url.path
+        if not raw.startswith("/api/") and raw != "/api":
+            if method not in ("GET", "HEAD"):
+                return self._error(405, "method not allowed", "method")
+            return self._static(raw)
+        # Split before unquoting so encoded "/" in volume labels (lvm:vg/lv) stays in one segment.
+        parts = [unquote(p) for p in raw.split("/")[2:]]
+        query = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+        # The only API request without the header is a download carrying a single-use ticket
+        # (checked in _download). The session token itself is never read from a URL.
+        public = method in ("GET", "HEAD") and parts[-1:] == ["download"] and "ticket" in query
+        if not public and not self._token_ok():
+            return self._error(401, "missing or wrong X-Azvhd-Token", "bad_token")
+        try:
+            self._api(method, parts, query)
+        except ApiError as exc:
+            self._error(exc.status, exc.message, exc.code, **exc.extra)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:
+            print(scrub(f"azvhd gui: {method} {raw}: {type(exc).__name__}: {exc}"), file=sys.stderr)
+            self._error(500, f"{type(exc).__name__}: {exc}", "internal")
+
+    def _api(self, method, parts, query):
+        app = self.app
+        route = (method if method != "HEAD" else "GET", *parts)
+        match route:
+            case ("GET", "info"):
+                return self._json(200, {"version": __version__, "find_limit": FIND_LIMIT,
+                                        "home": str(Path.home())})
+            case ("GET", "disks"):
+                return self._json(200, app.list_disks())
+            case ("POST", "disks"):
+                return self._json(201, app.add_disk(self._body()))
+            case ("GET", "disks", name):
+                return self._json(200, app.disk_info(name))
+            case ("DELETE", "disks", name):
+                return self._json(200, app.remove_disk(name))
+            case ("POST", "disks", name, "volumes", label, "index"):
+                return self._json(202, app.start_index(name, label, self._body()))
+            case ("GET", "disks", name, "volumes", label, "ls"):
+                return self._json(200, app.ls(name, label, query))
+            case ("GET", "disks", name, "volumes", label, "entry"):
+                return self._json(200, app.entry(name, label, query))
+            case ("GET", "disks", name, "volumes", label, "find"):
+                rows, truncated = app.find(name, label, query)
+                return self._json(200, rows, {"X-Azvhd-Truncated": "1" if truncated else "0"})
+            case ("POST", "disks", name, "volumes", label, "download-ticket"):
+                return self._json(201, app.issue_ticket(name, label, self._body()))
+            case ("GET", "disks", name, "volumes", label, "download"):
+                return self._download(name, label, query)
+            case ("POST", "disks", name, "volumes", label, "export"):
+                return self._json(202, app.start_export(name, label, self._body()))
+            case ("GET", "jobs"):
+                return self._json(200, app.jobs.list())
+            case ("DELETE", "jobs"):
+                app.jobs.clear_finished()
+                return self._json(200, app.jobs.list())
+            case ("POST", "jobs", job_id, "cancel"):
+                job = app.jobs.get(job_id)
+                job.cancel_requested.set()
+                return self._json(200, job.to_json())
+        raise ApiError(404, "no such API endpoint", "no_route")
+
+    def _download(self, name, label, query):
+        from .. import files
+
+        if "ticket" in query:  # the ticket alone decides what is downloaded
+            path, ref, stream = self.app.redeem_ticket(query["ticket"], name, label)
+        else:  # header-authenticated (scripts, tests)
+            path, ref, stream = query.get("path", ""), query.get("ref"), query.get("stream", "")
+        state, entry, stream = self.app.downloadable(name, label, path, ref, stream)
+        filename = (entry["name"] or "download") + (f"_{stream}" if stream else "")
+        fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
+        disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+        size = entry_json(entry)["streams"][stream] if stream else None
+        with state.fs_lock:
+            volume = state.open_volume()
+            chunks = files.stream(volume, state.disk_state.disk, entry, size=size, ads=stream)
+            try:
+                first = next(chunks, b"")
+            except Exception as exc:
+                raise ApiError(502, f"cannot read {entry['path']}: {scrub(exc)}", "read_failed") from None
+            # No Content-Length: the response ends when the connection closes (HTTP/1.0), so a file
+            # whose recorded size is wrong is never padded or cut short.
+            self._headers(200, "application/octet-stream",
+                          {"Content-Disposition": disposition, "Cache-Control": "no-store"})
+            if self.command == "HEAD":
+                return
+            self.wfile.write(first)
+            for data in chunks:
+                self.wfile.write(data)
+
+    def _static(self, raw):
+        path = unquote(raw).lstrip("/") or "index.html"
+        target = (STATIC / path).resolve()
+        root = STATIC.resolve()
+        if not target.is_relative_to(root) or not target.is_file():
+            target = root / "index.html"  # single-page app: unknown paths get the shell
+            if not target.is_file():
+                body = b"azvhd gui: the frontend is not built (see frontend/README.md)\n"
+                self._headers(503, "text/plain; charset=utf-8", length=len(body))
+                return self.wfile.write(body)
+        data = target.read_bytes()
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if content_type.startswith("text/") or target.suffix in (".js", ".json", ".svg"):
+            content_type = {".js": "text/javascript", ".json": "application/json",
+                            ".svg": "image/svg+xml"}.get(target.suffix, content_type) + "; charset=utf-8"
+        cache = "public, max-age=31536000, immutable" if "/assets/" in f"/{path}" else "no-store"
+        self._headers(200, content_type, {"Cache-Control": cache, "Content-Security-Policy": CSP}, len(data))
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+
+def make_server(port: int = 0, app: App | None = None) -> tuple[ThreadingHTTPServer, App]:
+    app = app or App()
+    handler = type("BoundHandler", (Handler,), {"app": app})
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server.daemon_threads = True
+    app.port = server.server_port
+    return server, app
+
+
+def session_url(app: App) -> str:
+    return f"http://127.0.0.1:{app.port}/#token={app.token}"
+
+
+def write_launch_file(app: App) -> Path:
+    """A page that redirects to the session URL, readable only by this user.
+
+    The browser is opened on this file rather than on the URL, so the token never appears in a
+    process command line (which other local users can read).
+    """
+    directory = cli.CONFIG / "gui"
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    directory.chmod(0o700)  # also tighten a directory that already existed
+    path = directory / f"launch-{secrets.token_hex(8)}.html"
+    target = json.dumps(session_url(app))
+    page = ("<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer>"
+            f"<title>azvhd</title><script>location.replace({target});</script>"
+            "<p>Opening azvhd&hellip;</p>")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(page)
+    return path
+
+
+def launch_browser(app: App, opener=None, delete_after: float = LAUNCH_FILE_SECONDS) -> Path:
+    """Open the browser via a private launch file, deleted after `delete_after` seconds."""
+    if opener is None:
+        import webbrowser
+
+        opener = webbrowser.open
+    path = write_launch_file(app)
+    timer = threading.Timer(delete_after, path.unlink, kwargs={"missing_ok": True})
+    timer.daemon = True
+    timer.start()
+    app.launch_files = [*getattr(app, "launch_files", []), path]
+    opener(path.as_uri())
+    return path
+
+
+def run(args) -> None:
+    server, app = make_server(args.port)
+    if args.no_browser:
+        # The user's own terminal: print the session URL to open by hand.
+        print(f"azvhd gui running at {session_url(app)}", flush=True)
+    else:
+        print(f"azvhd gui running at http://127.0.0.1:{app.port}/ (opening your browser; "
+              "use --no-browser to print a link instead)", flush=True)
+        threading.Thread(target=launch_browser, args=(app,), daemon=True).start()
+    print("Press Ctrl+C to stop.", file=sys.stderr, flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+        app.library.close()
+        for path in getattr(app, "launch_files", []):
+            path.unlink(missing_ok=True)

@@ -792,6 +792,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("--delete-snapshot", action="store_true")
     p.set_defaults(func=cmd_azure_close)
+    from . import gui; gui.register(sub)  # noqa: E702
     return parser
 
 
