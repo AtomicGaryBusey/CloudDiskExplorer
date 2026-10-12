@@ -36,10 +36,11 @@ CREATE TABLE IF NOT EXISTS entries (
 );
 CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
+CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 BATCH = 5000
 
 
@@ -79,9 +80,14 @@ class Index:
             "SELECT * FROM entries WHERE path = ? ORDER BY deleted LIMIT 1", (path,)
         ).fetchone()
 
-    def lookup_all(self, path: str):
+    def lookup_all(self, path: str, case_insensitive: bool = False):
+        """All entries at a path (several can share one). NTFS and FAT match names case-insensitively."""
         path = "/" + path.strip("/") if path.strip("/") else "/"
-        return self.db.execute("SELECT * FROM entries WHERE path = ? ORDER BY deleted, ref", (path,)).fetchall()
+        rows = self.db.execute("SELECT * FROM entries WHERE path = ? ORDER BY deleted, ref", (path,)).fetchall()
+        if not rows and case_insensitive:
+            rows = self.db.execute("SELECT * FROM entries WHERE path = ? COLLATE NOCASE ORDER BY deleted, ref",
+                                   (path,)).fetchall()
+        return rows
 
     def lookup_ref(self, ref: int):
         return self.db.execute("SELECT * FROM entries WHERE ref = ? ORDER BY deleted LIMIT 1", (ref,)).fetchone()
@@ -448,8 +454,11 @@ def _children(node):
 
 def _walk(root, index: Index, log, kind_of) -> dict:
     rows = [("/", None, "", "dir", 0, getattr(root, "inum", None), 0, None, None, None, None, None, None, None)]
-    count, errors = 0, 0
+    count, errors, loops = 0, 0, 0
     stack = [("/", root)]
+    # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
+    # same directory inode twice, or the walk would not end.
+    seen = {getattr(root, "inum", None)}
     while stack:
         path, node = stack.pop()
         try:
@@ -473,12 +482,17 @@ def _walk(root, index: Index, log, kind_of) -> dict:
                 child_path, path, name, kind,
                 _safe(lambda: child.size) if kind != "dir" else 0,
                 getattr(child, "inum", None), 0,
-                _time(child, "crtime", "ctime"), _time(child, "mtime"),
+                _time(child, "ctime") if _is_fat(child) else _time(child, "crtime"), _time(child, "mtime"),
                 _time(child, "ctime") if not _is_fat(child) else None, _time(child, "atime"),
                 None, None, link,
             ))
             count += 1
             if kind == "dir":
+                inum = getattr(child, "inum", None)
+                if inum is not None and inum in seen:
+                    loops += 1
+                    continue
+                seen.add(inum)
                 stack.append((child_path, child))
             if len(rows) >= BATCH:
                 index._insert(rows)
@@ -486,7 +500,9 @@ def _walk(root, index: Index, log, kind_of) -> dict:
                 log(f"  indexed {count} entries")
     index._insert(rows)
     log(f"indexed {count} entries ({errors} unreadable directories)")
-    return {"names": count, "unreadable_dirs": errors}
+    if loops:
+        log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
+    return {"names": count, "unreadable_dirs": errors, "directory_loops": loops}
 
 
 def _is_fat(node) -> bool:
@@ -496,8 +512,6 @@ def _is_fat(node) -> bool:
 def _time(node, *names) -> int | None:
     """First available timestamp among names, preferring the *_ns variant, as ns since epoch."""
     for name in names:
-        if name == "crtime" and _is_fat(node):
-            continue
         value = _safe(lambda: getattr(node, f"{name}_ns"))
         if value is None:
             value = _safe(lambda: getattr(node, name))

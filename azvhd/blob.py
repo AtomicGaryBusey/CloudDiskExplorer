@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import json
 import os
 import threading
@@ -50,6 +51,21 @@ class Stats:
             f"{self.requests} requests, {self.bytes / 2**20:.1f} MiB downloaded, "
             f"{self.cache_hits} cache hits, {self.zero_pages} unwritten pages skipped"
         )
+
+
+class RemoteError(OSError):
+    """A request to the blob failed. The message never contains a SAS token."""
+
+
+_BARE_SAS_QUERY = re.compile(r"\?[^\s'\"<>)?]*\bsig=[^\s'\"<>)]*")
+_SAS_QUERY = re.compile(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>)]*")
+
+
+def scrub(text: str) -> str:
+    """Remove query strings (SAS tokens) from any URLs in text, e.g. exception messages."""
+    text = _SAS_QUERY.sub(r"\1?<redacted>", str(text))
+    # Libraries also quote bare paths ("url: /disk.vhd?sv=...&sig=..."): drop any query with a signature.
+    return _BARE_SAS_QUERY.sub("?<redacted>", text)
 
 
 def redact(url: str) -> str:
@@ -157,7 +173,17 @@ class RemoteDisk(io.RawIOBase):
         self.cache_path = None
         self._pending_log: list[str] = []  # entries logged before the audit file exists
 
-        head = self._request("HEAD", None)
+        try:
+            head = self._request("HEAD", None)
+        except RemoteError:
+            # The cache directory is named after the blob's identity, which needs this HEAD. Keep
+            # the failed attempts in a shared log so they are not lost from the audit trail.
+            if cache_dir is not None:
+                Path(cache_dir).mkdir(parents=True, exist_ok=True)
+                with open(Path(cache_dir) / "unopened-requests.jsonl", "a") as log:
+                    log.writelines(json.dumps({**json.loads(line), "url": redact(url)}) + "\n"
+                                   for line in self._pending_log)
+            raise
         self.size = int(head.headers["Content-Length"])
         self.pages = (self.size + page - 1) // page
         self.etag = head.headers.get("ETag", "").strip('"')
@@ -203,6 +229,7 @@ class RemoteDisk(io.RawIOBase):
         if byte_range is not None:
             headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
         last_error = None
+        target = redact(url or self.url)
         for attempt in range(RETRIES):
             start = time.perf_counter()
             status = None
@@ -211,22 +238,24 @@ class RemoteDisk(io.RawIOBase):
                 status = response.status_code
                 if status in (429, 500, 503) and attempt < RETRIES - 1:
                     last_error = f"HTTP {status}"
+                elif status >= 400:
+                    hint = {403: " (the SAS may have expired or been revoked)", 404: " (blob not found)"}.get(status, "")
+                    raise RemoteError(f"HTTP {status} {response.reason} from {target}{hint}")
                 else:
-                    response.raise_for_status()
                     if method == "GET" and byte_range is not None and status != 206:
-                        raise OSError(f"server ignored Range header (HTTP {status})")
+                        raise RemoteError(f"{target} ignored the Range header (HTTP {status})")
                     with self.stats.lock:
                         self.stats.requests += 1
                         self.stats.bytes += len(response.content) if method == "GET" else 0
                     return response
             except requests.RequestException as exc:
-                last_error = repr(exc)
+                last_error = scrub(f"{type(exc).__name__}: {exc}")
                 if attempt == RETRIES - 1:
-                    raise
+                    raise RemoteError(f"request to {target} failed: {last_error}") from None
             finally:
                 self._log(method, byte_range, status, time.perf_counter() - start, headers)
             time.sleep(0.5 * 2**attempt)
-        raise OSError(f"giving up after {RETRIES} attempts: {last_error}")
+        raise RemoteError(f"giving up on {target} after {RETRIES} attempts: {last_error}")
 
     def _log(self, method, byte_range, status, seconds, headers):
         entry = {"t": time.time(), "method": method, "status": status, "seconds": round(seconds, 4)}
