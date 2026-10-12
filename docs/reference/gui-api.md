@@ -72,7 +72,7 @@ ticket alone decides what is downloaded. Tickets are issued by
 | `Content-Type` does not contain `application/json` | `415`, `bad_content_type` |
 | Not valid JSON | `400`, `bad_json` |
 | Valid JSON but not an object | `400`, `bad_json` |
-| `Content-Length` not a number | `500`, `internal` |
+| `Content-Length` not an integer, or negative | `400`, `bad_request` |
 
 Requiring `application/json` means a browser on another origin cannot send the body without a CORS
 preflight, and preflights (`OPTIONS`) are always refused.
@@ -110,7 +110,7 @@ Errors are JSON objects:
 |---|---|
 | `error` | A human-readable message. URL query strings, and anything that looks like a SAS query (`sig=`, `sv=`, `se=` and similar parameters), are replaced with `?<redacted>`. |
 | `code` | A short machine-readable code. See the [error code index](#error-code-index). |
-| others | Some errors add fields. `not_indexed` adds `job`: the ID of a running index build for the volume, or `null`. |
+| others | Some errors add fields. `not_indexed` adds `job`: the ID of a running index build for the volume, or `null`. `rate_limited` adds `retry_after`: seconds to wait. |
 
 An unexpected exception gives `500` with code `internal` and the message
 `ExceptionType: message` (scrubbed). It is also printed, scrubbed, on the server's stderr.
@@ -210,6 +210,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `POST` | [`/api/disks`](#post-apidisks) | 201 | Save a disk |
 | `GET` | [`/api/disks/{disk}`](#get-apidisksdisk) | 200 | Open a disk; layout and volumes |
 | `DELETE` | [`/api/disks/{disk}`](#delete-apidisksdisk) | 200 | Remove a saved disk |
+| `POST` | [`/api/disks/{disk}/volumes/{label}/unlock`](#post-apidisksdiskvolumeslabelunlock) | 200 | Verify and save a key for an encrypted volume |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/index`](#post-apidisksdiskvolumeslabelindex) | 202 | Start an index build |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/ls`](#get-apidisksdiskvolumeslabells) | 200 | List a directory |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/entry`](#get-apidisksdiskvolumeslabelentry) | 200 | One entry |
@@ -229,10 +230,17 @@ Errors common to every volume endpoint (`/api/disks/{disk}/volumes/{label}/...`)
 |---|---|---|
 | 404 | `no_disk` | `{disk}` is not a saved name, or its saved value cannot be resolved |
 | 502 | `open_failed` | The disk cannot be opened (network error, expired SAS, unreadable or invalid URL file) |
-| 500 | `internal` | The disk opened, but reading its layout failed. (`GET /api/disks/{disk}` reports the same failure as `502 read_failed`.) |
+| 502 | `read_failed` | The disk opened, but its layout (partitions and volumes) could not be read |
 | 404 | `no_volume` | `{label}` is not one of the disk's volume labels |
+| 423 | `locked` | The volume is encrypted and no key is saved for it. Every volume endpoint except [`unlock`](#post-apidisksdiskvolumeslabelunlock) returns this. |
 
 Endpoints that read the index also return `409 not_indexed` when the volume has no complete index.
+
+A volume with a saved key passes this check even if the key no longer unlocks it. Endpoints that
+only read the index (`ls`, `entry`, `find`, `download-ticket`) then still work on an existing
+index, and reading the volume itself fails with `423 locked`
+(`the saved key no longer unlocks volume LABEL; unlock it again`): as the response of `download`,
+or in the job of an index build or export.
 
 ### GET /api/info
 
@@ -295,8 +303,12 @@ tested; `GET /api/disks/{disk}` opens it.
 ### GET /api/disks/{disk}
 
 Open the disk (if not already open) and return its layout. The first call for a disk sends a `HEAD`
-request and reads the partition table and filesystem headers. The volume list is computed once per
-server run and then cached; `indexed` is recomputed on each call.
+request and reads the partition table and filesystem headers. The volume list is then cached until
+a refresh, a successful unlock, or the disk is reopened; `indexed` is recomputed on each call.
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `refresh` | `0` | `1` (any value other than empty or `0`): resolve the disk's source again (re-reading an `@FILE`) and, if it changed, close and reopen the disk, unless an index or export job on this disk is running. Then re-read the volume list. Use it after `azvhd azure renew`, `azvhd add`, or `azvhd unlock` on the command line. |
 
 Response `200`:
 
@@ -310,10 +322,10 @@ Response `200`:
   "page_ranges": 5021,
   "volumes": [
     {"label": "0", "size": 524288000, "fs_type": "ntfs", "description": "type=7",
-     "offset": 1048576, "encryption": null, "key_saved": false, "indexed": true},
+     "offset": 1048576, "encryption": null, "key_saved": false, "locked": false, "indexed": true},
     {"label": "1", "size": 135840923648, "fs_type": "ntfs",
      "description": "Bitlocker (unlocked with saved key) · type=7",
-     "offset": 525336576, "encryption": "bitlocker", "key_saved": true, "indexed": false}
+     "offset": 525336576, "encryption": "bitlocker", "key_saved": true, "locked": false, "indexed": false}
   ]
 }
 ```
@@ -325,11 +337,12 @@ Response `200`:
 | `written_bytes`, `page_ranges` | Total bytes and number of written page ranges (Azure page blobs only), else `null` |
 | `volumes[].label` | Volume label, as in `azvhd info` |
 | `volumes[].size` | Bytes |
-| `volumes[].fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, or `null`. For an encrypted volume, the filesystem inside if a key is saved and a previous CLI session recorded it in `volumes.json`, else `null`. |
-| `volumes[].description` | Partition type and name, `LVM logical volume`, or `whole disk`. Encrypted volumes have a prefix: `Bitlocker (unlocked with saved key) · ` or `Bitlocker-encrypted, locked: run \`azvhd unlock DISK -v LABEL ...\` · ` (`Luks` for LUKS). |
+| `volumes[].fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, or `null`. For an encrypted volume, the filesystem inside if a saved key unlocks the volume (taken from `volumes.json`, or found by unlocking once with the saved key if nothing is recorded), else `null`. |
+| `volumes[].description` | Partition type and name, `LVM logical volume`, or `whole disk`. Encrypted volumes have a prefix: `Bitlocker (unlocked with saved key) · ` or ``Bitlocker-encrypted, locked: unlock it here or run `azvhd unlock DISK -v LABEL ...` · `` (`Luks` for LUKS). |
 | `volumes[].offset` | Absolute byte offset on the disk, or `null` (LVM) |
-| `volumes[].encryption` | `bitlocker`, `luks` or `null` |
+| `volumes[].encryption` | `bitlocker`, `luks` or `null`. `luks` includes a volume whose LUKS header is detached (Linux Azure Disk Encryption), found as `azvhd unlock` finds it. |
 | `volumes[].key_saved` | `true` if a key is saved for this volume |
+| `volumes[].locked` | `true` for an encrypted volume that cannot be opened: no key is saved, or no filesystem is recorded and the saved key failed when tried. Unlock it with [`POST .../unlock`](#post-apidisksdiskvolumeslabelunlock). |
 | `volumes[].indexed` | `true` if a complete index exists |
 
 Errors: `404 no_disk`, `502 open_failed`, `502 read_failed`.
@@ -343,6 +356,72 @@ Response `200`: `{"removed": "web01"}`
 
 Errors: `404 no_disk`.
 
+### POST /api/disks/{disk}/volumes/{label}/unlock
+
+Verify a key for an encrypted volume and save it, like `azvhd unlock` (see
+[cli.md](../user-guide/cli.md#unlock)). This is the only volume endpoint that works on a locked
+volume. The call is synchronous: it returns when the key has been checked (a Key Vault request can
+take a few seconds).
+
+Request body: exactly one of these key fields.
+
+| Field | Volume | Value |
+|---|---|---|
+| `recovery_password` | BitLocker | The recovery password: a non-empty string of at most 1024 characters |
+| `bek_base64` | BitLocker | A BEK file, base64-encoded. Decoded size 1 byte to 64 KiB. |
+| `passphrase` | LUKS | A non-empty string of at most 1024 characters |
+| `keyfile_base64` | LUKS | A LUKS key file, base64-encoded. Decoded size 1 byte to 64 KiB. |
+| `keyvault` | both | `true`: fetch the Azure Disk Encryption secret from Key Vault with the server user's `az login`, like `azvhd unlock --keyvault` |
+| `snapshot` | with `keyvault` only | Optional snapshot name or resource ID. Default: the snapshot recorded by `azvhd azure open` for this disk name. |
+
+```json
+{"keyvault": true, "snapshot": "azvhd-web01-os-20240305101500"}
+```
+
+The server then:
+
+1. checks the request shape (exactly one key field, no other fields, `snapshot` only with
+   `keyvault`),
+2. refuses the attempt if the volume has had 5 failed attempts in the last 60 seconds,
+3. detects the encryption (BitLocker, LUKS, or LUKS with a detached header, as `azvhd unlock`
+   does), and checks that the key field suits it,
+4. unlocks the volume with the key and looks for a filesystem inside,
+5. only if that worked: saves the key (mode 0600, the same key file the CLI uses), records the
+   filesystem in `volumes.json`, and drops the cached volume list so the next
+   `GET /api/disks/{disk}` shows the volume unlocked.
+
+Response `200`:
+
+```json
+{"unlocked": true, "encryption": "luks", "fs_type": "ext"}
+```
+
+`encryption` is `bitlocker` or `luks`. `fs_type` is the filesystem inside, or `null` if none was
+recognized.
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `bad_request` | Not exactly one key field, an unknown field, `snapshot` without `keyvault`, `keyvault` not `true`, an empty or too long string, invalid base64, or a decoded file that is empty or over 64 KiB |
+| 400 | `wrong_method` | The key field does not suit the volume (for example `passphrase` for a BitLocker volume) |
+| 400 | `no_snapshot` | `keyvault` without `snapshot`, and no snapshot was recorded by `azvhd azure open` for this disk |
+| 404 | `no_disk`, `no_volume` | Unknown disk or volume |
+| 409 | `not_encrypted` | The volume is not BitLocker or LUKS encrypted |
+| 422 | `bad_key` | The key did not unlock the volume. Nothing is saved. Counts toward the rate limit. |
+| 422 | `keyvault_failed` | The snapshot has no Azure Disk Encryption settings, or uses a key-encryption key (not supported) |
+| 502 | `keyvault_failed` | The `az` CLI failed (the message is its last error line, scrubbed), or Key Vault returned a value that could not be read |
+| 429 | `rate_limited` | 5 failed attempts for this volume in the last 60 seconds. The error has `retry_after`: seconds until the next attempt is allowed. |
+| 500 | `internal` | An unexpected error. The message is fixed text (`unlock failed unexpectedly`); only the exception type is printed on the server's stderr. |
+
+Plus the request body errors and the other common volume errors (`502 open_failed`,
+`502 read_failed`).
+
+Only `bad_key` failures count toward the rate limit. The count is kept in memory per open disk; it
+starts again when the server restarts or the disk is reopened.
+
+Key material never appears in responses, error messages or logs: every error message in this
+endpoint is fixed text or comes from Azure, never from the key or from the exception raised while
+unlocking.
+
 ### POST /api/disks/{disk}/volumes/{label}/index
 
 Start building the volume's index in the background. The index file is the same one the CLI uses.
@@ -355,9 +434,10 @@ Request body (optional): `{"rebuild": true}`
 | A complete index exists and `rebuild` is not true | `{"job": null, "indexed": true}` |
 | Otherwise | `{"job": JOB}` (a new `index` job) |
 
-Errors returned by the request: the common volume errors. Errors during the build are reported in
-the job (`status: "error"`), for example `volume LABEL has no recognized filesystem`, or the locked
-message for an encrypted volume without a saved key.
+Errors returned by the request: the request body errors and the common volume errors (including
+`423 locked`). Errors during the build are reported in the job (`status: "error"`), for example
+`volume LABEL has no recognized filesystem`, or `the saved key no longer unlocks volume LABEL;
+unlock it again`.
 
 The build holds the volume's parser lock, so downloads and exports on the same volume wait for it.
 Browsing the old index is not possible during a rebuild.
@@ -464,12 +544,13 @@ the stream.
 
 | Status | Code | When |
 |---|---|---|
-| 401 | `bad_ticket` | Ticket unknown, expired, already used, or issued for another disk or volume. A ticket presented for the wrong disk or volume is consumed. |
+| 401 | `bad_ticket` | Ticket unknown, expired, already used, or issued for another disk or volume. A ticket presented with `GET` for the wrong disk or volume is consumed. |
 | 404, 400, 409 | as for `download-ticket` | The entry cannot be downloaded |
 | 423 | `locked` | The volume is encrypted and has no saved key, or the saved key does not unlock it |
 | 502 | `read_failed` | The first chunk could not be read. Errors after the headers have been sent end the connection early. |
 
-A `HEAD` request with a ticket also consumes the ticket.
+A `HEAD` request with a ticket checks the ticket (and the entry) but does not consume it, so a
+later `GET` with the same ticket still works.
 
 The download holds the volume's parser lock for its whole duration. Other downloads, exports and
 index builds on the same volume wait. Browsing (which uses only the index) continues.
@@ -576,11 +657,12 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 | `too_large` | 413 | Body over 1 MiB |
 | `bad_content_type` | 415 | Body is not `application/json` |
 | `bad_json` | 400 | Body is not a JSON object |
+| `bad_request` | 400 | Bad `Content-Length` (not an integer, or negative), or an invalid unlock body |
 | `bad_name` | 400 | Invalid disk name |
 | `bad_url` | 400 | Invalid disk URL or path |
 | `no_disk` | 404 | Unknown disk |
 | `open_failed` | 502 | The disk could not be opened |
-| `read_failed` | 502 | Reading the disk layout or a file failed |
+| `read_failed` | 502 | Reading the disk layout (any disk or volume endpoint) or the first chunk of a download failed |
 | `no_volume` | 404 | Unknown volume label |
 | `not_indexed` | 409 | The volume has no index (`job`: running build ID or `null`) |
 | `not_found` | 404 | No such entry |
@@ -589,14 +671,20 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 | `is_directory` | 400 | A directory where a file is needed |
 | `no_stream` | 404 | No such alternate data stream |
 | `bad_ticket` | 401 | Download ticket invalid, expired, used, or for another volume |
-| `locked` | 423 | Encrypted volume without a working saved key |
+| `locked` | 423 | Encrypted volume without a saved key (any volume endpoint except `unlock`), or whose saved key no longer unlocks it (`download`) |
+| `wrong_method` | 400 | The unlock key field does not suit the volume's encryption |
+| `no_snapshot` | 400 | Key Vault unlock without a snapshot, and none recorded by `azvhd azure open` |
+| `not_encrypted` | 409 | Unlock on a volume that is not BitLocker or LUKS |
+| `bad_key` | 422 | The key did not unlock the volume; nothing saved |
+| `keyvault_failed` | 422, 502 | Key Vault unlock failed: no ADE settings or a KEK (422); `az` error or unreadable secret (502) |
+| `rate_limited` | 429 | Too many failed unlock attempts for the volume (`retry_after`: seconds) |
 | `bad_paths` | 400 | Invalid export `paths` |
 | `bad_output` | 400 | Invalid export `output` |
 | `no_job` | 404 | Unknown job ID |
 | `internal` | 500 | Unexpected server error |
 
-Job-level errors (`no_filesystem`, `locked` during a build) appear only in the job's `message`,
-not as HTTP responses.
+Job-level errors (`no_filesystem`, and `locked` when a saved key fails during a build or export)
+appear only in the job's `message`, not as HTTP responses.
 
 ## Example session
 
@@ -610,6 +698,8 @@ H=(-H "X-Azvhd-Token: $T")
 
 curl -s "${H[@]}" $B/disks
 curl -s "${H[@]}" $B/disks/web01
+curl -s "${H[@]}" "$B/disks/web01?refresh=1"                  # after `azvhd azure renew web01`
+curl -s "${H[@]}" -H 'Content-Type: application/json' -X POST $B/disks/web01/volumes/1/unlock -d '{"keyvault": true}'
 curl -s "${H[@]}" -H 'Content-Type: application/json' -d '{}' -X POST $B/disks/web01/volumes/1/index
 curl -s "${H[@]}" $B/jobs
 curl -s "${H[@]}" "$B/disks/web01/volumes/1/ls?path=/Users&deleted=0"

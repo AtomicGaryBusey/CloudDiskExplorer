@@ -65,18 +65,18 @@ flowchart TD
 
 | Module | Responsibility | Key classes and functions |
 |---|---|---|
-| `azvhd/cli.py` | Command-line parsing, saved sources, keys, Azure state, output formatting, `cp`/`collect` export | `main`, `build_parser`, `Session`, `resolve_source`, `load_keys`, `save_key`, `_export`, `cmd_*`, `_printable`, `CACHE`, `CONFIG` |
-| `azvhd/blob.py` | Read-only random access over HTTP range requests, page cache, Get Page Ranges, audit log | `RemoteDisk`, `PageStore`, `LocalDisk`, `Stats`, `redact` |
-| `azvhd/disk.py` | VHD footer, partitions, LVM logical volumes, encryption detection and unlock, filesystem detection, volume selection | `open_source`, `read_footer`, `volumes`, `get_volume`, `detect_filesystem`, `detect_encryption`, `unlock`, `Volume`, `SubFile`, `UnlockError` |
+| `azvhd/cli.py` | Command-line parsing, saved sources, keys, Azure state, output formatting, `cp`/`collect` export | `main`, `build_parser`, `Session`, `resolve_source`, `load_keys`, `save_key`, `keyvault_key`, `KeyVaultError`, `_export`, `cmd_*`, `_printable`, `_unescape`, `CACHE`, `CONFIG` |
+| `azvhd/blob.py` | Read-only random access over HTTP range requests, page cache, Get Page Ranges, audit log | `RemoteDisk`, `PageStore`, `LocalDisk`, `Stats`, `RemoteError`, `redact`, `scrub` |
+| `azvhd/disk.py` | VHD footer, partitions, LVM logical volumes, encryption detection (including detached LUKS headers) and unlock, filesystem detection, volume selection | `open_source`, `read_footer`, `volumes`, `get_volume`, `detect_filesystem`, `detect_encryption`, `encryption_of`, `find_detached_header`, `read_detached_header`, `resolve_key`, `unlock`, `Volume`, `SubFile`, `UnlockError`, `ADE_LUKS_HEADER` |
 | `azvhd/fvefix.py` | Runtime patch for two `dissect.fve` bugs with BitLocker Encrypt-On-Write volumes | `patch`, `_iter_run_state`, `bitmap_runs` |
-| `azvhd/index.py` | SQLite index schema, builders and prefetch planners per filesystem, queries | `Index`, `build_index`, `open_index`, `_build_ntfs`, `_build_ext`, `_build_xfs`, `_xfs_prefetch`, `_build_walk`, `_walk`, `SCHEMA`, `SCHEMA_VERSION` |
+| `azvhd/index.py` | SQLite index schema, builders and prefetch planners per filesystem, queries | `Index`, `build_index`, `open_index`, `_build_ntfs`, `_build_ext`, `_ext_prefetch`, `_build_xfs`, `_xfs_prefetch`, `_build_walk`, `_walk`, `SCHEMA`, `SCHEMA_VERSION` |
 | `azvhd/mftfast.py` | Minimal NTFS MFT record parser for the index | `parse_mft`, `parse_record`, `apply_fixups`, `Record`, `FileName` |
 | `azvhd/files.py` | Open an index entry's data, stream it with windowed prefetch, hash it, choose safe output paths | `open_entry`, `node_runs`, `stream`, `extract`, `prefetch_entries`, `safe_destination` |
 | `azvhd/targets.py` | Built-in `collect` artifact sets and pattern matching | `TARGETS`, `DEFAULTS`, `compile_pattern`, `select` |
 | `azvhd/azure.py` | Azure operations through the `az` CLI | `az`, `list_resources`, `find`, `create_snapshot`, `grant_read`, `revoke`, `delete_snapshot`, `readability_warning`, `write_secret` |
 | `azvhd/gui/__init__.py` | Registers the `gui` subcommand (imports the server lazily) | `register` |
-| `azvhd/gui/server.py` | HTTP server: routing, authentication, tickets, static files, browser launch | `App`, `Handler`, `make_server`, `run`, `launch_browser`, `write_launch_file` |
-| `azvhd/gui/state.py` | Open disks, volumes and indexes shared across request threads; error scrubbing | `Library`, `DiskState`, `VolumeState`, `DiskView`, `SharedIndex`, `ApiError`, `scrub`, `entry_json`, `resolve_entry` |
+| `azvhd/gui/server.py` | HTTP server: routing, authentication, tickets, unlock requests, static files, browser launch | `App`, `Handler`, `make_server`, `run`, `launch_browser`, `write_launch_file` |
+| `azvhd/gui/state.py` | Open disks, volumes and indexes shared across request threads; unlock verification and rate limiting; error scrubbing | `Library`, `DiskState`, `VolumeState`, `DiskView`, `SharedIndex`, `ApiError`, `scrub`, `entry_json`, `resolve_entry`, `UNLOCK_FAILURES`, `UNLOCK_WINDOW` |
 | `azvhd/gui/jobs.py` | Background jobs for index builds and exports | `JobManager`, `Job`, `Cancelled` |
 | `azvhd/gui/export.py` | GUI export with the same manifest as `cp` | `collect_targets`, `export`, `MANIFEST_COLUMNS` |
 | `azvhd/gui/static/` | The built frontend (committed) | |
@@ -102,7 +102,10 @@ Both expose the same small interface: `read`, `seek`, `tell`, `size`, `cache_pat
 `x-ms-blob-type`. The cache identity is the first 24 hex digits of
 `sha256(redacted URL | size | ETag | Last-Modified)`, where the redacted URL is the URL without its
 query string. With a cache directory, `RemoteDisk` creates `CACHE/<identity>/`, writes
-`source.json` once, opens the `PageStore` and appends to `audit.jsonl`.
+`source.json` once, opens the `PageStore` and appends to `audit.jsonl`, starting with the log
+lines of the requests made so far. If the `HEAD` fails, there is no identity and so no directory:
+the failed attempts are appended to `CACHE/unopened-requests.jsonl`, each with a `url` key (the URL
+without its query string), and the `RemoteError` is raised again.
 
 **Get Page Ranges.** For page blobs (`x-ms-blob-type: PageBlob`), `_load_page_ranges` fetches the
 written-range list with `GET ?comp=pagelist`, in parallel 1 GiB windows set by the `x-ms-range`
@@ -124,10 +127,18 @@ workers, `DEFAULT_WORKERS`) when prefetching. Pages already being fetched by ano
 waited for, not fetched twice (`_inflight` events). A response must be `206` with exactly the
 requested length.
 
-**Retries.** Each request is tried up to 5 times, with backoff of 0.5, 1, 2 and 4 seconds. `429`,
-`500` and `503` responses and network errors are retried. Other HTTP errors are also retried
-(`raise_for_status` raises inside the retry loop) and then re-raised. Every attempt is logged to
+**Retries and errors.** Each request is tried up to 5 times, with backoff of 0.5, 1, 2 and 4
+seconds. `429`, `500` and `503` responses and network errors (`requests.RequestException`) are
+retried. Any other status of 400 or more fails at once, without retries. Failures raise
+`blob.RemoteError` (an `OSError`), whose message never contains a SAS token: it names the URL
+without its query string, adds a hint for 403 (`the SAS may have expired or been revoked`) and
+404 (`blob not found`), and passes `requests` exception text through `blob.scrub`. A ranged `GET`
+that is not answered with `206` also raises `RemoteError`. Every attempt is logged to
 `audit.jsonl`.
+
+`blob.scrub(text)` replaces the query string of every `http(s)://` URL in a text with
+`?<redacted>`, and also any bare query that contains `sig=` (as in `requests` messages such as
+`url: /disk.vhd?sv=...&sig=...`). `blob.redact(url)` drops a URL's query string.
 
 **Prefetch.** `prefetch_ranges([(offset, length), ...])` converts byte ranges to pages and fetches
 them all in parallel. The index planners and `files.py` use it to turn thousands of small reads
@@ -159,9 +170,10 @@ object), `fs_type`, `fs`, `encryption` and `unlocked`. `is_contiguous` is true w
 offsets into disk offsets.
 
 `disk.get_volume(disk, label, keys)` opens one volume. For `auto`, it probes every volume once,
-records the result in `volumes.json` (`"ntfs"`, `"bitlocker:ntfs"`, `"luks:locked"`, `null`, ...)
-and picks the largest usable one. It then reopens the chosen volume, unlocking it with a saved key if
-needed, and updates `volumes.json`.
+records the result in `volumes.json` (`"ntfs"`, `"bitlocker:ntfs"`, `"luks:locked"`, `null`, ...;
+remote disks only) and picks the largest usable one. It then reopens the chosen volume, unlocking
+it with a saved key if needed, and updates `volumes.json`. A volume without its own BitLocker or
+LUKS signature is treated as LUKS if its saved key has a `detached_header` reference.
 
 ### 4. Encryption
 
@@ -173,14 +185,25 @@ needed, and updates `volumes.json`.
 | Type | Key | Library | Offset afterwards |
 |---|---|---|---|
 | BitLocker | `bek` (BEK file bytes) or `recovery_password` | `dissect.fve.bde.BDE` | Unchanged: BitLocker maps sectors one to one, so the `$MFT` prefetch still applies |
-| LUKS | `passphrase` or `keyfile` | `dissect.fve.luks.LUKS` | `None`: data starts after the LUKS header |
+| LUKS | `passphrase` or `keyfile`, plus optionally `header` (the bytes of a detached header) | `dissect.fve.luks.LUKS`; with a detached header, the header is parsed from `header` and a `CryptStream` is built over the volume | Shifted by the data segment offset (`stream.offset`): LUKS maps sectors linearly after its header, so the planners still apply. `None` if the volume had no offset. |
 
 Before using BitLocker, `unlock` calls `fvefix.patch()`, which replaces
 `BitlockerStream._iter_run_state` in `dissect.fve` with a version that handles Encrypt-On-Write
 volumes correctly. See [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md).
 
+**Detached LUKS headers.** Azure Disk Encryption on a Linux OS disk leaves the root volume with no
+LUKS header; the header (LUKS2, 32 MiB) is the file `/luks/osluksheader` (`ADE_LUKS_HEADER`) on a
+256 MiB ext2 boot partition. `find_detached_header(vols)` returns `"LABEL:/luks/osluksheader"` for
+the first volume of at most 2 GiB with an ext or FAT filesystem that has that file.
+`encryption_of(vol, all_vols, saved_key)` is the shared detection used by the GUI (the CLI's `info`
+and `unlock` use `find_detached_header` directly, with nearly the same rules): the signature from `detect_encryption`; else `luks` if the
+saved key has a `detached_header`; else, for a volume over 2 GiB with no recognized filesystem,
+`luks` plus `{"detached_header": ref}` if another volume holds the header. A saved key stores only
+the reference; `resolve_key(vols, key)` replaces it with the header bytes (`read_detached_header`,
+which checks the LUKS magic) each time the volume is unlocked.
+
 Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded from
-`CONFIG/keys/` by `cli.load_keys`.
+`CONFIG/keys/` by `cli.load_keys`; byte values are stored as `{"base64": ...}`.
 
 ### 5. Filesystem parsers
 
@@ -202,7 +225,7 @@ are made, never the resulting index (`tests/test_filesystems.py` checks this for
 | Builder | Filesystem | Steps |
 |---|---|---|
 | `_build_ntfs` | NTFS | If contiguous, prefetch every `$MFT` data run with `disk.prefetch_ranges`. Read the `$MFT` stream through dissect and parse it with `mftfast.parse_mft`. Resolve each record's path from its first non-DOS `$FILE_NAME`, checking that the parent record exists, is a directory and has the expected sequence number; otherwise the entry goes under `/$Orphan`. Insert one row per non-DOS name (so hard links get one row each). Records not in use are marked deleted. |
-| `_build_ext` | ext2/3/4 | If contiguous, prefetch the used part of every inode table (from the group descriptors, skipping uninitialized groups), then the blocks of every directory inode. Then walk the tree with dissect. |
+| `_build_ext` | ext2/3/4 | If contiguous, `_ext_prefetch` fetches the used part of every inode table (from the group descriptors, skipping uninitialized groups; ext2 and ext3 descriptors have no unused-inode count, so their whole table), then the blocks of every directory inode. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
 | `_build_xfs` | XFS | If contiguous, `_xfs_prefetch` fetches, in batches across all allocation groups: every AGI header, then each level of every inode B+tree, then the inode chunks that hold allocated inodes, then the blocks of every extent-format directory. It parses the AGI and B+tree blocks itself with `struct`. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
 | `_build_walk` | FAT, exFAT | Walk the tree with dissect, depth first, with no prefetch. |
 
@@ -213,13 +236,23 @@ records (from `$ATTRIBUTE_LIST`) are merged into their base record. A record tha
 error is skipped and its segment number is reported as corrupt. Partial records left over from a
 short read are carried into the next read, so segment numbers stay aligned on decrypting streams.
 
+`_walk` (used by every builder except NTFS) walks depth first with an explicit stack, catching
+errors per directory and per entry. It never descends into a directory inode it has already
+entered, so a crafted directory loop cannot make it run forever; skipped loops are counted in
+`directory_loops` and logged as a warning. Entries without an inode number (FAT) are not tracked.
+Timestamps: `btime` is the inode's `crtime` (ext, XFS) with no fallback, or the FAT creation time
+(`ctime` in `dissect.fat`; FAT entries are recognized by their `is_directory` method); `ctime` is
+the inode change time, and is not set on FAT.
+
 Rows are inserted in batches of 5000. When the builder finishes, `Index._finish` writes metadata
-including `complete = 1` and `schema = 2`. `Index.complete` requires both, so an interrupted build or
+including `complete = 1` and `schema = 3`. `Index.complete` requires both, so an interrupted build or
 an older schema is rebuilt.
 
-Queries (`Index`): `lookup` and `lookup_all` (by exact path; the live entry first), `lookup_ref`,
-`children` (directories first, then case-insensitive name), `walk`, `find` (SQL `LIKE` on the name,
-with `*` and `?` translated) and `timeline` (all rows).
+Queries (`Index`): `lookup` (by exact path; the live entry first), `lookup_all` (all entries at a
+path, live first; with `case_insensitive=True` it tries an exact match first, then `COLLATE NOCASE`),
+`lookup_ref`, `children` (directories first, then case-insensitive name), `walk`, `find` (SQL `LIKE`
+on the name, with `*` and `?` translated) and `timeline` (all rows). The CLI passes
+`case_insensitive=True` on NTFS, FAT and exFAT.
 
 ### 7. Reading and extracting files
 
@@ -244,7 +277,11 @@ destination with mode `"xb"`, so an existing file is never overwritten.
 
 ### 8. The CLI
 
-`cli.main` parses arguments with `argparse` and calls a `cmd_*` function. File-level commands build a
+`cli.main` sets the umask to 077, parses arguments with `argparse` and calls a `cmd_*` function. It
+lets `SystemExit` (one-line expected errors, exit 1), `KeyboardInterrupt` (exit 130) and
+`BrokenPipeError` (exit 0) through, and turns any other exception into one line,
+`azvhd: error: TYPE: MESSAGE`, scrubbed with `blob.scrub` and escaped with `_printable`, with exit
+status 2. With `AZVHD_DEBUG` set, it also prints the scrubbed traceback. File-level commands build a
 `Session`:
 
 ```mermaid
@@ -272,11 +309,22 @@ sequenceDiagram
 `CACHE/local-<hash>/index-LABEL.sqlite` for local images, where the hash covers the absolute path,
 size and modification time. `:` and `/` in the label become `_`.
 
-`Session.entry` resolves `@N` and paths, warning on stderr when several entries share a path.
+`Session.entry` resolves `@N` and paths (as typed, then with escapes decoded by `_unescape`;
+case-insensitively on NTFS, FAT and exFAT), warning on stderr when several entries share a path.
 `Session.entry_and_stream` adds NTFS `PATH:STREAM`. `cli._export` is shared by `cp` and `collect`:
-prefetch, then for each target `safe_destination`, `extract`, and a manifest row.
+prefetch, then for each target `safe_destination`, `extract`, and a manifest row. It returns the
+number of failed files, and both commands exit 1 if it is not zero.
 
-`_printable` escapes non-printable characters from the evidence before anything is printed.
+`_printable` escapes non-printable characters from the evidence (`\xNN`, `\uNNNN`, `\UNNNNNNNN`)
+before anything is printed; `_unescape` reverses it.
+
+`cmd_unlock` detects the encryption (including a detached header through `find_detached_header`,
+or `--header`), builds the key, unlocks with `resolve_key`, saves the key with `save_key` (mode
+0600; the `disk` field is `_describe(disk)`, never a raw SAS URL) and writes
+`"<encryption>:<fs>"` for the volume to `volumes.json`. `keyvault_key` fetches an Azure Disk
+Encryption secret (base64: BEK bytes for BitLocker, the passphrase for LUKS) and raises
+`KeyVaultError` with a `code` (`no_snapshot`, `no_ade`, `kek_unsupported`, `azure`); the GUI uses it
+too.
 
 ### 9. The GUI
 
@@ -308,8 +356,15 @@ flowchart LR
   filesystem, `cli.save_key`), records the filesystem, invalidates the layout and the volume's
   parsed state, and rate-limits failed attempts per volume. Key Vault keys come from
   `cli.keyvault_key`, shared with `azvhd unlock --keyvault`.
+- `DiskState.layout` uses `disk.encryption_of`, so detached-header LUKS volumes are found as in the
+  CLI. Each volume entry has `locked`. `App.volume` refuses a locked volume without a saved key with
+  HTTP 423 for every volume endpoint except unlock.
+- `DiskState.unlock_volume` runs under `unlock_lock` (one attempt at a time per disk). Failed
+  attempts (`bad_key` only) are kept per volume label in memory; after `UNLOCK_FAILURES` (5) within
+  `UNLOCK_WINDOW` (60 s), further attempts get HTTP 429. Error messages are fixed text, so no key
+  material or exception text is echoed.
 - `VolumeState` opens the volume through its own `DiskView`, unlocking with the saved key (HTTP 423
-  if there is none), and opens the index as a `SharedIndex`. The index path is computed with the
+  if there is none or it fails), and opens the index as a `SharedIndex`. The index path is computed with the
   CLI's `Session.index_path`, so the CLI and GUI share index files.
 - `JobManager` runs index builds and exports in daemon threads and keeps their status for
   `/api/jobs`.
@@ -338,7 +393,7 @@ See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
 ├── sas/                         0700
 │   └── NAME                     0600  one SAS URL
 ├── keys/                        0700
-│   └── <sha256(name)[:16]>.json 0600  {"disk": name, "volumes": {label: key}}
+│   └── <sha256(name)[:16]>.json 0600  {"disk": description, "volumes": {label: key}}
 └── gui/                         0700
     └── launch-<16 hex>.html     0600  transient (deleted after 15 s)
 ```
@@ -347,9 +402,10 @@ See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
 
 ```
 ~/.cache/azvhd/
+├── unopened-requests.jsonl      request attempts for disks whose first HEAD failed
 ├── <24 hex>/                    one per remote disk (identity: redacted URL, size, ETag, Last-Modified)
 │   ├── source.json
-│   ├── chunks.bin               0600
+│   ├── chunks.bin
 │   ├── pages-65536.bitmap
 │   ├── pageranges.json          page blobs only
 │   ├── volumes.json             after the first volume selection
@@ -359,7 +415,9 @@ See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
     └── index-<label>.sqlite
 ```
 
-Files without a mode listed are created with the process umask.
+`cli.main` sets the umask to 077, so everything azvhd creates is private: files 0600 and
+directories 0700. (`chunks.bin`, `sources.json`, `sas/`, `keys/`, `azure.json` and `gui/` also
+request these modes explicitly.)
 
 | File | Format |
 |---|---|
@@ -368,7 +426,8 @@ Files without a mode listed are created with the process umask.
 | `pages-65536.bitmap` | One bit per page, least significant bit first within each byte: page `n` is bit `n & 7` of byte `n >> 3`. A bit is set only after the page's data is written. Flushed (through a temporary file and rename) every 64 runs and on close. |
 | `chunks.bitmap` | Legacy v0.1 bitmap (1 MiB chunks). Converted to `pages-65536.bitmap` when found together with a `chunk` size in `source.json`. |
 | `pageranges.json` | `[[start, end], ...]`: written byte ranges, `end` exclusive, sorted. |
-| `volumes.json` | `{label: kind}` where `kind` is a filesystem type, `"bitlocker:<fs>"`, `"luks:<fs>"`, `"<type>:locked"`, or `null`. |
+| `volumes.json` | `{label: kind}` where `kind` is a filesystem type, `"bitlocker:<fs>"`, `"luks:<fs>"`, `"<type>:locked"`, or `null`. Written by `get_volume`, `azvhd unlock` and the GUI. `<fs>` is `None` when no filesystem was recognized inside an unlocked volume. |
+| `unopened-requests.jsonl` (cache root) | Audit lines (as in `audit.jsonl`, plus `url` without query string) for disks whose first `HEAD` failed, so no cache directory exists. |
 | `audit.jsonl` | One JSON object per HTTP attempt: `t`, `method`, `status`, `seconds`, and `range` or `x-ms-range`. No URL. Line-buffered, append-only. |
 | `index-<label>.sqlite` | See below. |
 
@@ -392,6 +451,7 @@ CREATE TABLE entries (
 );
 CREATE INDEX entries_parent ON entries(parent_path);
 CREATE INDEX entries_path ON entries(path);
+CREATE INDEX entries_path_nocase ON entries(path COLLATE NOCASE);
 ```
 
 `path` is not unique: several rows can share a path (a deleted NTFS record and its live
@@ -405,11 +465,11 @@ directory row (with `ref` NULL) is added when there are any.
 | Key | Set by | Meaning |
 |---|---|---|
 | `complete` | all | `1` when the build finished |
-| `schema` | all | `2` (`SCHEMA_VERSION`) |
+| `schema` | all | `3` (`SCHEMA_VERSION`) |
 | `built_at` | all | Unix time |
 | `fs_type`, `volume`, `seconds` | all | Filesystem, volume label, build duration |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | Counts from the MFT parse |
-| `names`, `unreadable_dirs` | ext, XFS, FAT, exFAT | Entries indexed, directories that raised errors |
+| `names`, `unreadable_dirs`, `directory_loops` | ext, XFS, FAT, exFAT | Entries indexed, directories that raised errors, directories not entered again because their inode was already walked |
 
 ## Threading
 
@@ -435,7 +495,8 @@ protected as follows:
 |---|---|---|
 | `App.lock` | Download tickets; starting index jobs | Ticket issue and redeem; index job start |
 | `Library.lock`, per-name opening locks | The open-disk table | Lookup and insert; opening one disk does not block others |
-| `DiskState.lock` | Layout cache, `VolumeState` table | Computing the layout (first call) |
+| `DiskState.lock` | Layout cache, `VolumeState` table | Computing the layout (first call, and after a refresh or unlock) |
+| `DiskState.unlock_lock` | Failed-attempt counters; one unlock at a time per disk | A whole unlock attempt, including a Key Vault request |
 | `VolumeState.fs_lock` (re-entrant) | The volume's dissect objects | Opening the volume; a whole index build; a whole download; each file of an export; the export's initial prefetch |
 | `VolumeState.index_lock` | The volume's `SharedIndex` (SQLite, opened with `check_same_thread=False`) | Each query; opening and closing the index |
 | `JobManager.lock` | The job table | Create, list, clear |
