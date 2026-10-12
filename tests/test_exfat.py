@@ -93,3 +93,38 @@ def test_fat_chain_loop_is_an_error(volume, tmp_path):
 def test_not_exfat():
     with pytest.raises(exfat.ExfatError):
         exfat.ExFAT(io.BytesIO(bytes(4096)))
+
+
+def _set(primary_type, name, count=None):
+    """A minimal entry set: File + Stream + one Name entry (in use, or deleted)."""
+    live = primary_type == exfat.FILE
+    primary = bytearray(32); primary[0] = primary_type; primary[1] = 2 if count is None else count
+    stream = bytearray(32); stream[0] = 0xC0 if live else 0x40; stream[3] = len(name)
+    named = bytearray(32); named[0] = 0xC1 if live else 0x41
+    named[2 : 2 + 2 * len(name)] = name.encode("utf-16-le")
+    return bytes(primary + stream + named)
+
+
+def test_a_bad_secondary_count_does_not_hide_following_entries(volume):
+    _, _, _, image = volume
+    fs = exfat.ExFAT(open(image, "rb"))
+    # A deleted set claiming 4 secondaries but owning 2, then a live set: the live set must survive.
+    data = _set(exfat.FILE_DELETED, "x", count=4) + _set(exfat.FILE, "LIVE")
+    sets, _ = fs._raw_entries(data + bytes(64), 0)
+    names = [fs._parse_set(o, p, s).name for o, p, s in sets]
+    assert "LIVE" in names
+
+
+def test_oversized_directory_is_refused(volume):
+    _, _, _, image = volume
+    fs = exfat.ExFAT(open(image, "rb"))
+    huge = exfat.Entry("big", 0, exfat.ATTR_DIRECTORY, False, 1 << 40, 1 << 40, 2, True, True, None, None, None)
+    with pytest.raises(exfat.ExfatError, match="256 MiB"):
+        fs.directory(huge)
+
+
+def test_contiguous_runs_are_one_range(volume):
+    _, _, _, image = volume
+    fs = exfat.ExFAT(open(image, "rb"))
+    entry = exfat.Entry("f", 0, 0x20, False, 10 * fs.cluster_size + 1, 0, 2, True, True, None, None, None)
+    assert fs.runs(entry) == [(fs.cluster_offset(2), 11 * fs.cluster_size)]

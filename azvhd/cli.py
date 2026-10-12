@@ -554,7 +554,11 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         if result.get("notes"):
             log(f"  note: {_printable(shown)}: {result['notes']}")
         if not stream:
-            efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
+            try:
+                efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
+            except Exception as exc:
+                log(f"  ! {_printable(shown)}:$EFS: {_printable(str(exc))}")
+                efs = None
             if efs:
                 efs_path, efs_size, hashes = efs
                 write_row([source, session.volume.label, f"{entry['path']}:$EFS:$LOGGED_UTILITY_STREAM", efs_size,
@@ -815,14 +819,14 @@ def cmd_diff(args):
                 what.append("streams changed")
             if what:
                 changes.append(("modified", after, "; ".join(what)))
+    if args.only:
+        changes = [change for change in changes if change[0] in args.only]
     if args.json:
         print(json.dumps([{"change": c, "path": r["path"], "kind": r["kind"], "size": r["size"], "detail": d}
                           for c, r, d in changes], indent=1))
     else:
         marks = {"added": "+", "removed": "-", "modified": "M"}
         for change, row, detail in changes:
-            if args.only and change not in args.only:
-                continue
             print(f"{marks[change]} {_printable(row['path'])}" + (f"   ({detail})" if detail else ""))
     counts = {c: sum(1 for x in changes if x[0] == c) for c in ("added", "removed", "modified")}
     log(f"{counts['added']} added, {counts['removed']} removed, {counts['modified']} modified")

@@ -20,6 +20,7 @@ ENTRY = 32
 FILE, FILE_DELETED = 0x85, 0x05
 STREAM, NAME = 0x40, 0x41  # in-use bit (0x80) cleared
 END_OF_CHAIN = 0xFFFFFFF8
+MAX_DIRECTORY = 256 << 20  # exFAT spec: a directory is at most 256 MiB
 ATTR_DIRECTORY = 0x10
 
 
@@ -95,7 +96,8 @@ class ExFAT:
         if not 2 <= self.root_cluster < self.cluster_count + 2:
             raise ExfatError("exFAT root directory cluster out of range")
         self.label = ""
-        for entry_type, data in self._raw_entries(self._read_clusters(self._chain(self.root_cluster)), 0)[1]:
+        root = self._read_clusters(self._chain(self.root_cluster, MAX_DIRECTORY // self.cluster_size))
+        for entry_type, data in self._raw_entries(root, 0)[1]:
             if entry_type == 0x83:  # volume label
                 self.label = data[2 : 2 + 2 * min(data[1], 11)].decode("utf-16-le", "replace")
 
@@ -144,6 +146,11 @@ class ExFAT:
 
     def runs(self, entry: Entry) -> list[tuple[int, int]]:
         """(volume byte offset, length) of the file's clusters, merged where consecutive."""
+        if entry.contiguous and entry.allocated and entry.size:
+            count = -(-entry.size // self.cluster_size)
+            if entry.first_cluster < 2 or entry.first_cluster + count > self.cluster_count + 2:
+                raise ExfatError("file extends beyond the cluster heap")
+            return [(self.cluster_offset(entry.first_cluster), count * self.cluster_size)]
         runs: list[list[int]] = []
         for cluster in self.clusters(entry):
             offset = self.cluster_offset(cluster)
@@ -173,7 +180,12 @@ class ExFAT:
             if entry_type in (FILE, FILE_DELETED):
                 count = data[i + 1]
                 secondaries = [data[i + ENTRY * k : i + ENTRY * (k + 1)] for k in range(1, count + 1)]
-                if 2 <= count <= 18 and all(len(s) == ENTRY for s in secondaries):
+                # Every secondary must be a secondary of this set: in use (0xC0-0xFF) for a live set,
+                # deleted (0x40-0x7F) for a deleted one. Otherwise a damaged or hostile count would
+                # swallow the entry sets that follow.
+                wanted = 0xC0 if entry_type == FILE else 0x40
+                if 2 <= count <= 18 and all(len(s) == ENTRY and s[0] & 0xC0 == wanted for s in secondaries) \
+                        and self._parse_set(base + i, data[i : i + ENTRY], secondaries) is not None:
                     sets.append((base + i, data[i : i + ENTRY], secondaries))
                     i += ENTRY * (count + 1)
                     continue
@@ -210,8 +222,10 @@ class ExFAT:
     def directory(self, entry: Entry | None = None) -> list[Entry]:
         """Entries of a directory (the root if `entry` is None), deleted ones included."""
         if entry is None:
-            clusters = self._chain(self.root_cluster)
+            clusters = self._chain(self.root_cluster, MAX_DIRECTORY // self.cluster_size)
         else:
+            if entry.size > MAX_DIRECTORY:
+                raise ExfatError(f"directory {entry.name!r} claims {entry.size} bytes (the maximum is 256 MiB)")
             clusters = self.clusters(entry)
         data = self._read_clusters(clusters)
         result = []

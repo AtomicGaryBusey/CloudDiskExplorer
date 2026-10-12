@@ -108,3 +108,6 @@ def test_diff_volumes(multi_fs_image, tmp_path, monkeypatch, capsys):
     changes = {c["path"]: c["change"] for c in json.loads(capsys.readouterr().out)}
     assert changes["/$MFT"] == "added"  # only on the NTFS volume
     assert "removed" in changes.values()  # ext's lost+found
+
+    cli.main(["diff", "m", "m", "-a", "0", "-b", "2", "--json", "--only", "added"])
+    assert {c["change"] for c in json.loads(capsys.readouterr().out)} == {"added"}
