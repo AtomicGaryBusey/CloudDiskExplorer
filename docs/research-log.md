@@ -398,7 +398,17 @@ On a slow home link (about 0.35 MiB/s that night), the 1 MiB read-ahead made eac
 metadata reads during a cold volume open take about 2.4 s. Read-ahead that adapts to measured
 throughput is an open idea. In-region, it doesn't matter.
 
-## 22. Open questions
+## 22. Preallocated space: the other half of "file size isn't one number"
+
+The EFS lesson led straight to two more bugs of the same kind. dissect.ntfs ignores NTFS's valid
+data length, and dissect.xfs ignores the unwritten flag on extents. Both returned the stale disk
+blocks under preallocated space as file contents. On a clean Server 2019, 123 files are affected,
+among them the registry transaction logs. Windows' hashes (on a seeded volume) and Linux's hashes
+(on Docker-built XFS and ext4 images) are the ground truth. azvhd now matches both, and keeps the
+stale data reachable on purpose with `cat --raw`
+([findings/stale-data-in-preallocated-space.md](findings/stale-data-in-preallocated-space.md)).
+
+## 23. Open questions
 
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.

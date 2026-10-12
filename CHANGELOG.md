@@ -21,6 +21,7 @@ measured and validated.
 - Reparse points: symlinks, junctions, WSL and Interix links; dedup and cloud placeholders are reported.
 - Windows stream syntax (`::$DATA`, `:stream:$DATA`, raw `$I30:$INDEX_ALLOCATION`).
 - Volume Shadow Copies as `LABEL@vssN` volumes, in the CLI and the GUI.
+- Preallocated space reads as zeros, as on Windows and Linux: NTFS data past the valid data length, and XFS unwritten extents (a dissect.xfs bug). Previously a deleted file's data could be returned as file contents. `cat --raw` reads past the NTFS valid data length on purpose.
 - EFS files: exported as whole 512-byte ciphertext blocks (verified against Windows' raw EFS export) plus the `$EFS` attribute.
 - `azvhd diff`: files added, removed and changed between two volumes (a shadow copy and the live volume, or two snapshots).
 - `azvhd --version`; the manifest has a `notes` column (older manifests keep their columns).

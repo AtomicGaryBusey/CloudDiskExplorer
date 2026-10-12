@@ -499,9 +499,14 @@ stream :Zone.Identifier  26
 Write a file's contents, or an NTFS alternate data stream, to stdout.
 
 ```
-azvhd cat [-v LABEL] DISK PATH
-azvhd cat [-v LABEL] DISK PATH:STREAM
+azvhd cat [-v LABEL] [--raw] DISK PATH
+azvhd cat [-v LABEL] [--raw] DISK PATH:STREAM
 ```
+
+Like Windows, `cat` returns zeros past an NTFS stream's valid data length (`stat` shows it when it
+is below the size). `--raw` returns the clusters there as stored on disk instead. They often hold
+a deleted file's data. See
+[findings/stale-data-in-preallocated-space.md](../findings/stale-data-in-preallocated-space.md).
 
 The bytes are written unchanged. Redirect them to a file or pipe them to another tool. Directories
 are refused. The network statistics line goes to stderr.

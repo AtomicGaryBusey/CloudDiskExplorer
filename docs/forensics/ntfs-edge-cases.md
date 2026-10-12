@@ -71,6 +71,7 @@ Every row below was verified. "Fixed" means azvhd got it wrong at first and now 
 |---|---|
 | LZNT1-compressed (`compact /c`) | Correct contents (dissect decompresses them); `stat` shows `compressed` |
 | Sparse 1 GiB file with 4 KiB of data at the end | Correct; sparse runs are never downloaded |
+| Valid data length below the file size (`fsutil file createnew`, `SetLength`) over clusters of a deleted file | Zeros past the VDL, matching Windows' hash; a manifest note; `stat` shows the VDL; `cat --raw` shows the stale clusters — **fixed** (the deleted data was returned as file contents). See [stale-data-in-preallocated-space.md](../findings/stale-data-in-preallocated-space.md) |
 | Heavily fragmented 25 MiB files (29 extents) | Hash-exact |
 | EFS-encrypted (real file, encrypted with `cipher /e` by a since-deleted user) | Exported as ciphertext up to the 512-byte EFS block boundary, which matches Windows' raw EFS export byte for byte, plus the `$EFS` key blobs as `NAME[$EFS]`; both have manifest rows — **fixed** (the last partial block was cut off, and `$EFS` was not exported). See [efs-ciphertext-length.md](../findings/efs-ciphertext-length.md) |
 | Timestamps in 1601 and 9999 (allowed by NTFS, beyond 64-bit nanoseconds) | Stored exactly — **fixed** (indexing crashed) |

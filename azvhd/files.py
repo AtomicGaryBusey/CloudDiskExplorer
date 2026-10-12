@@ -71,10 +71,12 @@ def node_runs(node) -> list:
     return runs() if callable(runs) else runs
 
 
-def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = None) -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
+def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = None,
+               raw: bool = False) -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
     """Return (file object, extents in filesystem units, unit size) for an index entry.
 
-    `stream` names an NTFS alternate data stream; "" is the file's main contents.
+    `stream` names an NTFS alternate data stream; "" is the file's main contents. `raw` reads NTFS
+    data past the valid data length as stored on disk instead of as zeros (for slack analysis).
     """
     fs = volume.fs
     if volume.fs_type == "ntfs":
@@ -107,7 +109,13 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
             runs = record.dataruns(stream)
         except Exception:
             runs = []  # resident or unusual data; read through the parser only
-        return record.open(stream), runs, fs.cluster_size
+        fh = record.open(stream)
+        valid = valid_data_length(record, stream)
+        if not raw and valid is not None and valid < entry_size(fh, entry, stream):
+            # Windows returns zeros past the valid data length; the clusters there hold whatever was
+            # on disk before (often another file's old data), so never present them as contents.
+            fh = ValidLengthStream(fh, valid)
+        return fh, runs, fs.cluster_size
     if stream:
         raise ValueError("alternate data streams exist only on NTFS")
     if volume.fs_type in ("ext", "xfs") and entry["ref"] is not None:
@@ -119,6 +127,71 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         return node.open(), runs, fs.block_size
     node = fs.get(entry["path"])
     return node.open(), [], 1
+
+
+def valid_data_length(record, stream: str = "") -> int | None:
+    """ValidDataLength of a non-resident $DATA stream (None if resident or unknown)."""
+    try:
+        for attr in record.attributes.DATA:
+            if attr.name != stream:
+                continue
+            header = attr.header
+            if header.resident or header.lowest_vcn:
+                continue
+            return header.header.Form.Nonresident.ValidDataLength
+    except Exception:
+        return None
+    return None
+
+
+def entry_size(fh, entry, stream: str) -> int:
+    size = getattr(fh, "size", None)
+    if size is None:
+        size = entry["size"] if not stream else 0
+    return size or 0
+
+
+class ValidLengthStream(io.RawIOBase):
+    """A file stream whose bytes past `valid` read as zeros, as on Windows (NTFS ValidDataLength)."""
+
+    def __init__(self, fh, valid: int):
+        super().__init__()
+        self.fh, self.valid = fh, valid
+        self.size = getattr(fh, "size", None)
+        self._pos = 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self._pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self._pos = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self.size or 0}[whence] + offset
+        return self._pos
+
+    def read(self, n=-1):
+        end = self.size if n is None or n < 0 else min(self.size, self._pos + n)
+        if end <= self._pos:
+            return b""
+        out = b""
+        if self._pos < self.valid:
+            self.fh.seek(self._pos)
+            out = self.fh.read(min(end, self.valid) - self._pos)
+            if len(out) < min(end, self.valid) - self._pos:
+                self._pos += len(out)
+                return out
+        out += bytes(end - self._pos - len(out))
+        self._pos = end
+        return out
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[: len(data)] = data
+        return len(data)
 
 
 def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
@@ -137,19 +210,20 @@ def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
 
 
 def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
-           attr_type: int | None = None) -> Iterator[bytes]:
-    fh, runs, unit = open_entry(volume, entry, ads, attr_type)
+           attr_type: int | None = None, raw: bool = False) -> Iterator[bytes]:
+    fh, runs, unit = open_entry(volume, entry, ads, attr_type, raw=raw)
     if size is None:
         size = getattr(fh, "size", None) if attr_type is not None else entry["size"]
     size = size or 0
     if hasattr(fh, "prefetch_size"):  # WOF: the runs describe the compressed stream
         disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, fh.prefetch_size)))
         runs = []
+    fetch_limit = min(size, fh.valid) if isinstance(fh, ValidLengthStream) else size
     offset = 0
     prefetched_to = 0
     while True:
-        if runs and offset >= prefetched_to and offset < size:
-            window_end = min(size, offset + WINDOW)
+        if runs and offset >= prefetched_to and offset < fetch_limit:
+            window_end = min(fetch_limit, offset + WINDOW)
             disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, offset, window_end)))
             prefetched_to = window_end
         data = fh.read(READ)
@@ -175,9 +249,11 @@ def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, prog
         if size == 0 or size > batch:
             continue
         try:
-            _, runs, unit = open_entry(volume, entry)
+            fh, runs, unit = open_entry(volume, entry)
         except Exception:
             continue
+        if isinstance(fh, ValidLengthStream):
+            size = min(size, fh.valid)
         ranges = list(_disk_ranges(volume, runs, unit, 0, size))
         pending.extend(ranges)
         pending_bytes += sum(length for _, length in ranges)
@@ -256,6 +332,15 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         notes.append(f"EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt); "
                      f"{total} bytes = whole 512-byte EFS blocks, file size {entry['size']}; "
                      f"key blobs in the $EFS attribute")
+    if volume is not None and volume.fs_type == "ntfs" and entry["ref"] is not None:
+        try:
+            valid = valid_data_length(volume.fs.mft.get(entry["ref"]), ads)
+        except Exception:
+            valid = None
+        logical = entry["size"] if not ads else size
+        if valid is not None and logical and valid < logical:
+            notes.append(f"bytes {valid}-{logical} are past the valid data length and read as zeros, as on "
+                         f"Windows (the clusters there may hold older data)")
     if (entry["reparse_tag"] if "reparse_tag" in entry.keys() else None) == 0x80000017 and not ads:
         notes.append("WOF-compressed: decompressed")
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),

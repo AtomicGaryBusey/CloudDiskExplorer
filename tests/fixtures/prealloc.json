@@ -1,0 +1,3 @@
+{
+  "xfs": {"/prealloc.bin": {"size": 8388608, "sha256": "2daeb1f36095b44b318410b3f4e8b5d989dcc7bb023d1426c492dab0a3053e74"}, "/partial.bin": {"size": 6291456, "sha256": "fa4aefd44f532e63aae275e9798cbe1325ffbd2c1ca745e410675f31ea92b2c7"}, "/holey.bin": {"size": 3149824, "sha256": "848804be48cc5244e6a995e866b576e3889557ae9cb25930d032af592d5d2fc8"}},
+  "ext4": {"/prealloc.bin": {"size": 8388608, "sha256": "2daeb1f36095b44b318410b3f4e8b5d989dcc7bb023d1426c492dab0a3053e74"}, "/partial.bin": {"size": 6291456, "sha256": "fa4aefd44f532e63aae275e9798cbe1325ffbd2c1ca745e410675f31ea92b2c7"}, "/holey.bin": {"size": 3149824, "sha256": "848804be48cc5244e6a995e866b576e3889557ae9cb25930d032af592d5d2fc8"}}}

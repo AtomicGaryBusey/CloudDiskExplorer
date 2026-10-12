@@ -447,6 +447,13 @@ def cmd_stat(args):
     attributes = row["attributes"] if "attributes" in row.keys() else None
     if attributes:
         fields.append(("attributes", f"{attributes:#x} ({', '.join(_attribute_names(attributes)) or 'none'})"))
+    if session.volume.fs_type == "ntfs" and row["ref"] is not None and row["kind"] == "file":
+        try:
+            valid = files.valid_data_length(session.volume.fs.mft.get(row["ref"]))
+        except Exception:
+            valid = None
+        if valid is not None and row["size"] and valid < row["size"]:
+            fields.append(("valid data length", f"{valid} (bytes past it read as zeros; `cat --raw` shows the disk)"))
     tag = row["reparse_tag"] if "reparse_tag" in row.keys() else None
     if tag is not None:
         from .mftfast import REPARSE_NAMES
@@ -474,7 +481,8 @@ def cmd_cat(args):
         raise SystemExit(f"{_printable(args.path)} is a directory")
     size = json.loads(entry["streams"])[ads] if ads and attr_type is None else None
     out = sys.stdout.buffer
-    for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type):
+    for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
+                             raw=args.raw):
         out.write(data)
     out.flush()
     log(str(session.disk.stats))
@@ -1047,6 +1055,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = disk_command("cat", cmd_cat, "write a file (or NTFS PATH:STREAM) to stdout")
     p.add_argument("path")
+    p.add_argument("--raw", action="store_true",
+                   help="NTFS: read past the valid data length as stored on disk (Windows reads zeros there)")
 
     p = disk_command("stat", cmd_stat, "show all metadata for one entry")
     p.add_argument("path")

@@ -40,6 +40,7 @@ overview, then use the pages below.
 | [findings/dissect-vss-previous-bitmap.md](findings/dissect-vss-previous-bitmap.md) | Finding: dissect.volume can't read a shadow copy that has no previous bitmap |
 | [findings/wof-compression.md](findings/wof-compression.md) | Finding: WOF-compressed files read as zeros; XPRESS and LZX decoding; dissect.util's XPRESS Huffman decoder drops trailing data |
 | [findings/efs-ciphertext-length.md](findings/efs-ciphertext-length.md) | Finding: extracting an EFS file at its logical size loses ciphertext; verified against Windows' raw EFS export |
+| [findings/stale-data-in-preallocated-space.md](findings/stale-data-in-preallocated-space.md) | Finding: preallocated space (NTFS valid data length, XFS unwritten extents) was read as file contents; 123 such files on a clean Windows Server |
 | [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple spaces), reverse-engineered |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
 | [research-log.md](research-log.md) | What was tried, measured and learned while building azvhd, including all performance figures |
