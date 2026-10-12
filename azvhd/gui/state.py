@@ -137,8 +137,14 @@ class DiskView(io.RawIOBase):
             if isinstance(disk, RemoteDisk):  # get_page is thread-safe; only the position isn't
                 page, offset = divmod(self._pos, disk.page)
                 piece = disk.get_page(page)[offset: offset + n]
-            else:
+            elif isinstance(disk, io.FileIO):
                 piece = os.pread(disk.fileno(), n, self._pos)
+            else:
+                # Composite disks (Storage Spaces) keep one position; serialize their reads.
+                lock = disk.__dict__.setdefault("_azvhd_read_lock", threading.Lock())
+                with lock:
+                    disk.seek(self._pos)
+                    piece = disk.read(n)
             if not piece:
                 break
             out += piece
@@ -217,6 +223,16 @@ class VolumeState:
 
     def open_volume(self):
         """The parsed volume (call with fs_lock held)."""
+        if self.volume is None and "@vss" in self.label:
+            from .. import cli
+            from ..disk import get_volume
+
+            try:
+                self.volume = get_volume(DiskView(self.disk_state.disk), self.label,
+                                         keys=cli.load_keys(self.disk_state.name))
+            except (KeyError, UnlockError):
+                raise ApiError(404, f"no shadow copy {self.label!r}", "no_volume") from None
+            return self.volume
         if self.volume is None:
             view = DiskView(self.disk_state.disk)
             all_vols = volumes(view, detect=False)
@@ -410,6 +426,7 @@ class DiskState:
                                  "description": description, "offset": vol.offset,
                                  "encryption": encryption, "key_saved": bool(encryption and vol.label in keys),
                                  "locked": locked})
+                vols += self._shadow_volumes(view, vols, keys)
                 self._layout = {
                     "size": disk.size,
                     "vhd": {"type": footer.disk_type, "size": footer.current_size} if footer else None,
@@ -421,6 +438,25 @@ class DiskState:
         layout["volumes"] = [dict(v, indexed=self.volume(v["label"]).is_indexed())
                              for v in layout["volumes"]]
         return layout
+
+    def _shadow_volumes(self, view, vols: list, keys: dict) -> list:
+        """Volume Shadow Copies of readable NTFS volumes, as extra volumes LABEL@vssN."""
+        from ..disk import get_volume, shadow_copies
+
+        extra = []
+        for info in vols:
+            if info["fs_type"] != "ntfs" or info.get("locked"):
+                continue
+            try:
+                base = get_volume(view, info["label"], keys=keys)
+                for index, created, _store in shadow_copies(base.fh):
+                    extra.append({"label": f"{info['label']}@vss{index}", "size": info["size"], "fs_type": "ntfs",
+                                  "description": f"Volume Shadow Copy {index} of volume {info['label']}, "
+                                                 f"created {iso_time(created) or 'unknown'}",
+                                  "offset": None, "encryption": None, "key_saved": False, "locked": False})
+            except Exception:
+                continue  # shadow copies are a bonus: never fail the layout because of them
+        return extra
 
     def _probe(self, vol, encryption: str, key: dict) -> str:
         """Unlock with a saved key and record the filesystem inside; "" if the key fails."""
@@ -491,7 +527,7 @@ class Library:
                 # The file did not hold a URL. Don't treat its contents as a path (or echo them).
                 raise ApiError(502, f"the file saved for {name!r} does not contain an http(s) URL", "open_failed")
             try:
-                disk = open_source(source, cache_dir=cli.CACHE)
+                disk = cli.open_any(source)
             except SystemExit as exc:
                 raise ApiError(404, scrub(exc), "no_disk") from None
             except Exception as exc:

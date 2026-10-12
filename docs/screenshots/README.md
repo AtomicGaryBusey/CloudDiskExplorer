@@ -14,3 +14,7 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `07-deleted-and-orphaned-files.png` | NTFS `$Orphan`: deleted entries recovered from MFT records, shown struck through |
 | `08-light-registry-hives.png`, `08-dark-registry-hives.png` | `Windows/System32/config` with the SYSTEM hive selected: nanosecond `$STANDARD_INFORMATION` times, MFT record |
 | `09-dark-volume-search.png` | Dark theme; volume-wide search for `*.evtx` |
+| `10-shadow-copy-listed.png` | Disk overview: a BitLocker volume and its Volume Shadow Copy `1@vss1` |
+| `11-shadow-copy-browsing.png` | Inside the shadow copy: `vss-deleted.txt`, deleted from the live volume after the shadow was taken |
+| `12-storage-spaces-overview.png` | A Storage Spaces virtual disk (`spaces:sql-data1+sql-data2#AzvhdStripe`) reassembled from two member disks |
+| `13-storage-spaces-browsing.png` | Files inside the reassembled space (BitLocker → NTFS) |
