@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from .. import cli
 from ..blob import RemoteDisk
-from ..disk import detect_filesystem, open_source, read_footer, volumes
+from ..disk import UnlockError, detect_encryption, detect_filesystem, open_source, read_footer, unlock, volumes
 from ..index import SCHEMA, Index
 
 
@@ -217,6 +217,18 @@ class VolumeState:
             view = DiskView(self.disk_state.disk)
             for vol in volumes(view, detect=False):
                 if vol.label == self.label:
+                    vol.encryption = detect_encryption(vol.fh)
+                    if vol.encryption:
+                        from .. import cli
+
+                        key = cli.load_keys(self.disk_state.name).get(self.label)
+                        if key is None:
+                            raise ApiError(423, f"volume {self.label} is {vol.encryption}-encrypted; unlock it with "
+                                                f"`azvhd unlock {self.disk_state.name} -v {self.label} ...`", "locked")
+                        try:
+                            unlock(vol, key)
+                        except UnlockError as exc:
+                            raise ApiError(423, str(exc), "locked") from None
                     vol.fs_type, vol.fs = detect_filesystem(vol.fh)
                     self.volume = vol
                     break
@@ -267,9 +279,26 @@ class DiskState:
                 footer = read_footer(view)
                 written = sum(end - start for start, end in disk.allocated) if disk.allocated is not None else None
                 vols = []
+                from .. import cli
+
+                keys = cli.load_keys(self.name)
+                # Filesystems inside encrypted volumes, as detected by earlier unlocks ("bitlocker:ntfs").
+                cache = disk.cache_path / "volumes.json" if getattr(disk, "cache_path", None) else None
+                known = json.loads(cache.read_text()) if cache and cache.exists() else {}
                 for vol in volumes(view):
-                    vols.append({"label": vol.label, "size": vol.size, "fs_type": vol.fs_type,
-                                 "description": vol.description, "offset": vol.offset})
+                    encryption = detect_encryption(vol.fh) if not vol.fs_type else None
+                    fs_type, description = vol.fs_type, vol.description
+                    if encryption:
+                        inner = (known.get(vol.label) or "").partition(":")[2]
+                        if vol.label in keys and inner and inner != "locked":
+                            fs_type = inner
+                            description = f"{encryption.capitalize()} (unlocked with saved key) · {description}"
+                        else:
+                            description = (f"{encryption.capitalize()}-encrypted, locked: run "
+                                           f"`azvhd unlock {self.name} -v {vol.label} ...` · {description}")
+                    vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
+                                 "description": description, "offset": vol.offset,
+                                 "encryption": encryption, "key_saved": bool(encryption and vol.label in keys)})
                 self._layout = {
                     "size": disk.size,
                     "vhd": {"type": footer.disk_type, "size": footer.current_size} if footer else None,

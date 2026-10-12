@@ -4,7 +4,7 @@ Browse and extract files from Azure VM disks **without downloading the disk** an
 attaching it to a VM. Give it a read-only SAS URL for a disk snapshot and it reads the partition
 table and filesystem over HTTPS, fetching only the parts it needs.
 
-> Working name. Status: early development (v0.1), command line only. A graphical browser is planned.
+> Working name. Status: early development (v0.1). Command line, plus a local graphical browser (`azvhd gui`).
 
 ## Why
 
@@ -24,6 +24,8 @@ filesystem's core metadata in a few large parallel batches, then builds a local 
 | NTFS | the `$MFT` (one batch) | full tree from MFT records, including deleted entries |
 | ext2/3/4 | inode tables, then directory blocks | full walk from the cache |
 | XFS, FAT, exFAT | (directory walk; planners to come) | |
+
+Volumes inside LVM (linear logical volumes) and BitLocker get the same planners.
 
 Measured from a home connection (about 7 MB/s) against real Azure disks:
 
@@ -92,6 +94,30 @@ Several entries can share a path (a deleted file and its live replacement, or or
 same name). Commands then use the live entry and print a note listing the others. Any entry can
 be addressed by its MFT segment or inode number as `@N` (for example, `azvhd stat web01 @115912`).
 NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat PATH:STREAM`.
+
+### Graphical browser
+
+`azvhd gui` opens a local web app in the style of Azure Storage Explorer:
+- an Explorer tree of disks, volumes and folders;
+- a sortable file grid with tabs;
+- a Properties pane with every timestamp and the MFT reference;
+- an Activities pane for index builds and exports.
+
+It listens on 127.0.0.1 only and requires a per-session token, which reaches the browser through a
+private launch file and never through the command line. It sends no CORS headers.
+
+### Encrypted volumes (BitLocker, LUKS, Azure Disk Encryption)
+
+```sh
+azvhd unlock web01 -v 3 --keyvault       # ADE: fetch the key for the snapshot from Key Vault
+azvhd unlock web01 -v 3 --bek KEY.BEK     # or a BEK file, --recovery-password, --passphrase, --keyfile
+```
+
+The key is verified, then saved with mode 0600. Only ciphertext crosses the network, and
+decryption happens locally. BitLocker volumes keep the fast `$MFT` prefetch, because BitLocker
+maps sectors one to one. azvhd includes fixes for two bugs in dissect.fve's handling of
+Encrypt-On-Write volumes (used by ADE), which otherwise silently return corrupt data for part of
+the volume (see `azvhd/fvefix.py`).
 
 ### Triage collections
 
