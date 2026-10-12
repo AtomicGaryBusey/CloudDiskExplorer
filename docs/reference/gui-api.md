@@ -1,0 +1,623 @@
+# GUI HTTP API reference
+
+`azvhd gui` serves a JSON API under `/api` and the built frontend at every other path. The server is
+`azvhd/gui/server.py` (a stdlib `ThreadingHTTPServer`); server-side state is in
+`azvhd/gui/state.py`, background jobs in `azvhd/gui/jobs.py`, and exports in
+`azvhd/gui/export.py`. This page documents the API as implemented there. The frontend's typed
+client is `frontend/src/api.ts`.
+
+The API is meant for the bundled frontend and for local scripts and tests. It has no versioning
+guarantee yet.
+
+- [Connecting](#connecting)
+- [Request processing](#request-processing)
+- [Authentication](#authentication)
+- [Request bodies](#request-bodies)
+- [Responses and errors](#responses-and-errors)
+- [Data types](#data-types)
+- [Endpoints](#endpoints)
+- [Static files](#static-files)
+- [Error code index](#error-code-index)
+- [Example session](#example-session)
+
+## Connecting
+
+| Item | Value |
+|---|---|
+| Address | `http://127.0.0.1:PORT`. The server binds to `127.0.0.1` only. `PORT` is `--port`, or a random free port. |
+| Protocol | HTTP/1.0 (`BaseHTTPRequestHandler` default): one request per connection. |
+| Token | Printed by `azvhd gui --no-browser` in the URL fragment: `http://127.0.0.1:PORT/#token=TOKEN`. 32 random bytes, URL-safe base64. New each run. |
+
+## Request processing
+
+Every request goes through these steps, in order:
+
+1. **Host check.** The `Host` header must be exactly `127.0.0.1:PORT` or `localhost:PORT`. Otherwise
+   the response is `421` with code `bad_host`. This applies to static files too.
+2. **Method.** `OPTIONS`, `PUT` and `PATCH` always get `405` (`method`). For paths outside `/api`,
+   only `GET` and `HEAD` are allowed (`405` otherwise) and the request is served as a
+   [static file](#static-files).
+3. **Path parsing.** The path after `/api/` is split on `/` **before** percent-decoding, so an
+   encoded slash (`%2F`) stays inside one segment. This is how volume labels such as `lvm:vg/lv`
+   are passed: `/api/disks/web01/volumes/lvm%3Avg%2Flv/ls`. Encode disk names, labels and job IDs
+   with `encodeURIComponent` or equivalent.
+4. **Query string.** Parsed with blank values kept. If a parameter repeats, the last value wins.
+5. **Authentication.** See [Authentication](#authentication). Failure: `401` (`bad_token`).
+6. **Routing.** `HEAD` is routed like `GET`; the response has headers but no body. An unknown route
+   gets `404` (`no_route`).
+
+## Authentication
+
+Every `/api` request must send the session token in a header:
+
+```
+X-Azvhd-Token: TOKEN
+```
+
+The token is compared in constant time. It is **never** accepted in a query string or a cookie.
+
+The only exception is a download that carries a ticket: `GET` or `HEAD` on
+`/api/disks/{disk}/volumes/{label}/download` with a `ticket` query parameter needs no token. The
+ticket alone decides what is downloaded. Tickets are issued by
+[`POST .../download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket), which needs the token.
+
+## Request bodies
+
+`POST` endpoints read an optional JSON body:
+
+| Condition | Result |
+|---|---|
+| No body (`Content-Length` absent or `0`) | Treated as `{}` |
+| `Content-Length` over 1 MiB (1,048,576 bytes) | `413`, `too_large` |
+| `Content-Type` does not contain `application/json` | `415`, `bad_content_type` |
+| Not valid JSON | `400`, `bad_json` |
+| Valid JSON but not an object | `400`, `bad_json` |
+| `Content-Length` not a number | `500`, `internal` |
+
+Requiring `application/json` means a browser on another origin cannot send the body without a CORS
+preflight, and preflights (`OPTIONS`) are always refused.
+
+## Responses and errors
+
+### Headers
+
+Every response, including static files and errors, has:
+
+| Header | Value |
+|---|---|
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `X-Frame-Options` | `DENY` |
+| `Cross-Origin-Opener-Policy` | `same-origin` |
+| `Cross-Origin-Resource-Policy` | `same-origin` |
+| `Server` | `azvhd-gui` (no Python version) |
+
+JSON responses also have `Content-Type: application/json`, `Content-Length`, and
+`Cache-Control: no-store`. No response ever has `Access-Control-*` headers.
+
+Before a JSON body is sent, the server replaces any occurrence of the query string (SAS token) of
+any open disk with `<redacted>`.
+
+### Errors
+
+Errors are JSON objects:
+
+```json
+{"error": "volume 0 is not indexed yet", "code": "not_indexed", "job": null}
+```
+
+| Key | Meaning |
+|---|---|
+| `error` | A human-readable message. URL query strings, and anything that looks like a SAS query (`sig=`, `sv=`, `se=` and similar parameters), are replaced with `?<redacted>`. |
+| `code` | A short machine-readable code. See the [error code index](#error-code-index). |
+| others | Some errors add fields. `not_indexed` adds `job`: the ID of a running index build for the volume, or `null`. |
+
+An unexpected exception gives `500` with code `internal` and the message
+`ExceptionType: message` (scrubbed). It is also printed, scrubbed, on the server's stderr.
+
+## Data types
+
+### Entry
+
+One index entry: a file, directory, symbolic link or other object.
+
+```json
+{
+  "path": "/Users/alice/Downloads/invoice.pdf",
+  "parent_path": "/Users/alice/Downloads",
+  "name": "invoice.pdf",
+  "kind": "file",
+  "size": 2201034,
+  "ref": 115912,
+  "deleted": false,
+  "btime": "2024-03-04T17:44:08.1234567Z",
+  "mtime": "2024-03-04T17:44:09Z",
+  "ctime": "2024-03-04T17:44:09Z",
+  "atime": "2024-03-04T17:44:09Z",
+  "fn_btime": "2024-03-04T17:44:08.1234567Z",
+  "fn_mtime": "2024-03-04T17:44:08.1234567Z",
+  "link": null,
+  "streams": {"Zone.Identifier": 26}
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `path` | string | Absolute path in the volume, `/`-separated |
+| `parent_path` | string or null | Parent directory's path; `null` for `/` |
+| `name` | string | Last path component; `""` for `/` |
+| `kind` | string | `file`, `dir`, `symlink` or `other` |
+| `size` | integer or null | Size in bytes as indexed (`0` for directories) |
+| `ref` | integer or null | MFT segment number (NTFS) or inode number (ext, XFS); `null` on FAT and exFAT, and for `/$Orphan` |
+| `deleted` | boolean | `true` for NTFS MFT records not in use |
+| `btime`, `mtime`, `ctime`, `atime` | string or null | Created, modified, metadata changed, accessed. See the [timestamp table](../user-guide/cli.md#timestamps). |
+| `fn_btime`, `fn_mtime` | string or null | NTFS `$FILE_NAME` created and modified |
+| `link` | string or null | Symbolic link target |
+| `streams` | object | NTFS alternate data streams, `{name: size}`; `{}` otherwise |
+
+Timestamps are RFC 3339 strings in UTC with a `Z` suffix and up to nine fractional digits, with
+trailing zeros removed (no fraction if it is zero). They are strings because nanosecond integers
+exceed JavaScript's exact integer range.
+
+Several entries can share a `path` (for example a deleted file and its live replacement). Use
+`path` plus `ref` to address one exactly.
+
+### Job
+
+A background index build or export.
+
+```json
+{
+  "id": "3",
+  "kind": "export",
+  "title": "Export 2 item(s) from web01 / 1",
+  "progress": 0.42,
+  "status": "running",
+  "message": "[17/40] /Windows/System32/config/SYSTEM",
+  "started": 1709634001.53,
+  "finished": null,
+  "cancellable": true,
+  "disk": "web01",
+  "volume": "1",
+  "output": "/home/me/azvhd-export/web01-2024-03-05-10-20-01"
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | Sequential ID, unique for the server's lifetime |
+| `kind` | string | `index` or `export` |
+| `title` | string | Human-readable description |
+| `progress` | number or null | 0.0 to 1.0, or `null` when unknown. `1.0` when done. |
+| `status` | string | `running`, `done`, `error` or `cancelled` |
+| `message` | string | Latest progress line; on completion, a summary; on error, the error. Scrubbed of SAS tokens. |
+| `started`, `finished` | number, number or null | Unix times (seconds, fractional) |
+| `cancellable` | boolean | `true` for exports. Index builds cannot be cancelled. |
+| `disk`, `volume` | string | The disk name and volume label |
+| `output` | string | Exports only: the output folder |
+| `errors` | array of strings | Exports only, once the export has finished (not after cancellation or an unexpected error): up to 100 per-file error messages |
+
+Index build progress comes from the build's own log lines. `progress` is set while a `N/M chunks`
+line is being reported (the `$MFT`, inode table and directory prefetches) and is `null` otherwise.
+Export progress is the fraction of bytes copied, by indexed size.
+
+## Endpoints
+
+| Method | Path | Success | Purpose |
+|---|---|---|---|
+| `GET` | [`/api/info`](#get-apiinfo) | 200 | Server version and limits |
+| `GET` | [`/api/disks`](#get-apidisks) | 200 | List saved disks |
+| `POST` | [`/api/disks`](#post-apidisks) | 201 | Save a disk |
+| `GET` | [`/api/disks/{disk}`](#get-apidisksdisk) | 200 | Open a disk; layout and volumes |
+| `DELETE` | [`/api/disks/{disk}`](#delete-apidisksdisk) | 200 | Remove a saved disk |
+| `POST` | [`/api/disks/{disk}/volumes/{label}/index`](#post-apidisksdiskvolumeslabelindex) | 202 | Start an index build |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/ls`](#get-apidisksdiskvolumeslabells) | 200 | List a directory |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/entry`](#get-apidisksdiskvolumeslabelentry) | 200 | One entry |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/find`](#get-apidisksdiskvolumeslabelfind) | 200 | Search by name |
+| `POST` | [`/api/disks/{disk}/volumes/{label}/download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket) | 201 | Get a single-use download ticket |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/download`](#get-apidisksdiskvolumeslabeldownload) | 200 | Download a file or stream |
+| `POST` | [`/api/disks/{disk}/volumes/{label}/export`](#post-apidisksdiskvolumeslabelexport) | 202 | Start an export |
+| `GET` | [`/api/jobs`](#get-apijobs) | 200 | List jobs |
+| `DELETE` | [`/api/jobs`](#delete-apijobs) | 200 | Clear finished jobs |
+| `POST` | [`/api/jobs/{id}/cancel`](#post-apijobsidcancel) | 200 | Request cancellation |
+
+All endpoints need the token, except `download` with a ticket. `HEAD` works wherever `GET` does.
+
+Errors common to every volume endpoint (`/api/disks/{disk}/volumes/{label}/...`):
+
+| Status | Code | When |
+|---|---|---|
+| 404 | `no_disk` | `{disk}` is not a saved name, or its saved value cannot be resolved |
+| 502 | `open_failed` | The disk cannot be opened (network error, expired SAS, unreadable or invalid URL file) |
+| 500 | `internal` | The disk opened, but reading its layout failed. (`GET /api/disks/{disk}` reports the same failure as `502 read_failed`.) |
+| 404 | `no_volume` | `{label}` is not one of the disk's volume labels |
+
+Endpoints that read the index also return `409 not_indexed` when the volume has no complete index.
+
+### GET /api/info
+
+Server information.
+
+Response `200`:
+
+```json
+{"version": "0.1.0.dev0", "find_limit": 5000, "home": "/home/me"}
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | azvhd version |
+| `find_limit` | Maximum number of results `find` returns |
+| `home` | The user's home directory (the frontend uses it for the default export folder) |
+
+### GET /api/disks
+
+Saved disks from `sources.json`, sorted by name.
+
+Response `200`:
+
+```json
+[
+  {"name": "lab", "description": "/cases/lab.vhd"},
+  {"name": "web01", "description": "URL in /home/me/.config/azvhd/sas/web01"},
+  {"name": "web02", "description": "https://md-xxxx.blob.storage.azure.net/xxxx/abcd"}
+]
+```
+
+`description` is the URL without its query string, `URL in FILE` for a URL file, or the image path.
+
+### POST /api/disks
+
+Save a disk under a name, like `azvhd add`. An existing name is replaced, and if it was open, it is
+closed so the next request reopens it with the new value.
+
+Request body:
+
+```json
+{"name": "web01", "url": "https://...?sv=...&sig=..."}
+```
+
+| Field | Rules |
+|---|---|
+| `name` | 1 to 100 characters, with no `/`, `\` or control characters (after trimming whitespace) |
+| `url` | One of: an `http://` or `https://` URL; `@PATH` where `PATH` (with `~` expanded) is a readable file containing a single URL with no whitespace; or the path of an existing local file (an image) |
+
+Response `201`: `{"name": "web01", "description": "https://.../abcd"}`
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `bad_name` | Missing or invalid name |
+| 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, a path that is not an existing file, or the configuration could not be written |
+
+The contents of an `@` file are never included in a response, including errors. The URL is not
+tested; `GET /api/disks/{disk}` opens it.
+
+### GET /api/disks/{disk}
+
+Open the disk (if not already open) and return its layout. The first call for a disk sends a `HEAD`
+request and reads the partition table and filesystem headers. The volume list is computed once per
+server run and then cached; `indexed` is recomputed on each call.
+
+Response `200`:
+
+```json
+{
+  "name": "web01",
+  "description": "URL in /home/me/.config/azvhd/sas/web01",
+  "size": 136367309312,
+  "vhd": {"type": "fixed", "size": 136367308800},
+  "written_bytes": 15247757312,
+  "page_ranges": 5021,
+  "volumes": [
+    {"label": "0", "size": 524288000, "fs_type": "ntfs", "description": "type=7",
+     "offset": 1048576, "encryption": null, "key_saved": false, "indexed": true},
+    {"label": "1", "size": 135840923648, "fs_type": "ntfs",
+     "description": "Bitlocker (unlocked with saved key) · type=7",
+     "offset": 525336576, "encryption": "bitlocker", "key_saved": true, "indexed": false}
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `size` | Blob or file size in bytes |
+| `vhd` | VHD footer `{type, size}` (`type` is `fixed`, `dynamic`, `differencing` or `unknown`), or `null` for a raw image |
+| `written_bytes`, `page_ranges` | Total bytes and number of written page ranges (Azure page blobs only), else `null` |
+| `volumes[].label` | Volume label, as in `azvhd info` |
+| `volumes[].size` | Bytes |
+| `volumes[].fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, or `null`. For an encrypted volume, the filesystem inside if a key is saved and a previous CLI session recorded it in `volumes.json`, else `null`. |
+| `volumes[].description` | Partition type and name, `LVM logical volume`, or `whole disk`. Encrypted volumes have a prefix: `Bitlocker (unlocked with saved key) · ` or `Bitlocker-encrypted, locked: run \`azvhd unlock DISK -v LABEL ...\` · ` (`Luks` for LUKS). |
+| `volumes[].offset` | Absolute byte offset on the disk, or `null` (LVM) |
+| `volumes[].encryption` | `bitlocker`, `luks` or `null` |
+| `volumes[].key_saved` | `true` if a key is saved for this volume |
+| `volumes[].indexed` | `true` if a complete index exists |
+
+Errors: `404 no_disk`, `502 open_failed`, `502 read_failed`.
+
+### DELETE /api/disks/{disk}
+
+Remove the name from `sources.json` and close the disk if it is open. Cache, index, keys and any SAS
+file are kept. Nothing in Azure is changed.
+
+Response `200`: `{"removed": "web01"}`
+
+Errors: `404 no_disk`.
+
+### POST /api/disks/{disk}/volumes/{label}/index
+
+Start building the volume's index in the background. The index file is the same one the CLI uses.
+
+Request body (optional): `{"rebuild": true}`
+
+| Situation | Response `202` |
+|---|---|
+| A build for this volume is already running | `{"job": JOB}` (the running job) |
+| A complete index exists and `rebuild` is not true | `{"job": null, "indexed": true}` |
+| Otherwise | `{"job": JOB}` (a new `index` job) |
+
+Errors returned by the request: the common volume errors. Errors during the build are reported in
+the job (`status: "error"`), for example `volume LABEL has no recognized filesystem`, or the locked
+message for an encrypted volume without a saved key.
+
+The build holds the volume's parser lock, so downloads and exports on the same volume wait for it.
+Browsing the old index is not possible during a rebuild.
+
+### GET /api/disks/{disk}/volumes/{label}/ls
+
+List a directory.
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `path` | `/` | Directory path. Leading and trailing slashes are optional. If several entries share the path, the live one is used. |
+| `deleted` | `1` | `0` to leave out deleted entries; any other value includes them |
+
+Response `200`: an array of [Entry](#entry): the directory's children, directories first, then by
+name without regard to case. If `path` is a file, the array holds just that entry.
+
+Errors: common volume errors, `409 not_indexed`, `404 not_found`.
+
+### GET /api/disks/{disk}/volumes/{label}/entry
+
+One entry.
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `path` | `/` | Path, or `@N` for MFT segment or inode `N` when `ref` is absent |
+| `ref` | | Integer. Selects the entry at `path` with this number. |
+
+Without `ref`, the live entry at `path` is returned if there are several. With `ref`, the entry at
+`path` whose number is `ref`.
+
+Response `200`: an [Entry](#entry).
+
+Errors: common volume errors, `409 not_indexed`, `400 bad_ref` (not an integer), `404 not_found`.
+
+### GET /api/disks/{disk}/volumes/{label}/find
+
+Search the whole volume by name.
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `pattern` | required | Name pattern. `*` matches any run of characters, `?` one character, everything else is literal. Matched against the name only, ignoring the case of ASCII letters. Surrounding whitespace is trimmed. |
+| `deleted` | `1` | `0` to leave out deleted entries |
+
+Response `200`: an array of up to 5000 [Entry](#entry) objects, sorted by path. The response header
+`X-Azvhd-Truncated` is `1` if more entries matched, else `0`.
+
+The frontend wraps plain text as `*TEXT*` before calling this endpoint; the API does not.
+
+Errors: common volume errors, `409 not_indexed`, `400 bad_pattern` (empty).
+
+### POST /api/disks/{disk}/volumes/{label}/download-ticket
+
+Issue a single-use download ticket.
+
+Request body:
+
+```json
+{"path": "/Users/alice/Downloads/invoice.pdf", "ref": 115912, "stream": "Zone.Identifier"}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `path` | yes | Path, or `@N` (when `ref` is absent) |
+| `ref` | no | Integer or integer string; selects one of several entries sharing `path` |
+| `stream` | no | NTFS alternate data stream name; `""` or absent for the file's contents |
+
+Response `201`: `{"ticket": "TICKET", "expires_in": 60}`
+
+The ticket is random (24 bytes, URL-safe base64), valid for 60 seconds, usable once, and bound to
+this disk, volume, entry (path and number) and stream.
+
+| Status | Code | When |
+|---|---|---|
+| 404 | `not_found` | No such entry |
+| 400 | `is_directory` | The entry is a directory (use export) |
+| 404 | `no_stream` | The entry has no stream by that name |
+| 400 | `bad_ref` | `ref` is not an integer |
+| 409 | `not_indexed` | The volume has no index |
+
+Plus the common volume errors.
+
+### GET /api/disks/{disk}/volumes/{label}/download
+
+Stream a file's contents, or an NTFS alternate data stream.
+
+Two ways to call it:
+
+| Form | Authentication | Parameters |
+|---|---|---|
+| Ticket | none (the ticket) | `ticket`. Any `path`, `ref` or `stream` parameters are ignored. |
+| Header | `X-Azvhd-Token` | `path`, optional `ref`, optional `stream`, as for `download-ticket` |
+
+Response `200`:
+
+| Header | Value |
+|---|---|
+| `Content-Type` | `application/octet-stream` |
+| `Content-Disposition` | `attachment; filename="ASCII-NAME"; filename*=UTF-8''PERCENT-ENCODED-NAME`. The name is the entry name, plus `_STREAM` for a stream. In the plain `filename`, characters other than letters, digits, `.`, `_`, space and `-` are replaced with `_`. |
+| `Cache-Control` | `no-store` |
+
+There is **no `Content-Length`**: the body ends when the connection closes. This is deliberate, so a
+file whose recorded size is wrong is neither padded nor cut short. A client should read to the end of
+the stream.
+
+| Status | Code | When |
+|---|---|---|
+| 401 | `bad_ticket` | Ticket unknown, expired, already used, or issued for another disk or volume. A ticket presented for the wrong disk or volume is consumed. |
+| 404, 400, 409 | as for `download-ticket` | The entry cannot be downloaded |
+| 423 | `locked` | The volume is encrypted and has no saved key, or the saved key does not unlock it |
+| 502 | `read_failed` | The first chunk could not be read. Errors after the headers have been sent end the connection early. |
+
+A `HEAD` request with a ticket also consumes the ticket.
+
+The download holds the volume's parser lock for its whole duration. Other downloads, exports and
+index builds on the same volume wait. Browsing (which uses only the index) continues.
+
+### POST /api/disks/{disk}/volumes/{label}/export
+
+Start exporting files to a local folder, with hashes and `azvhd-manifest.csv` (the same format as
+`azvhd cp`, with `command` set to `gui`). See
+[the manifest](../user-guide/cli.md#the-manifest).
+
+Request body:
+
+```json
+{
+  "paths": ["/Windows/System32/config", {"path": "/Users/a/notes.txt", "ref": 4711}, "@115912"],
+  "output": "/cases/42/export",
+  "recursive": true,
+  "deleted": false
+}
+```
+
+| Field | Required | Default | Meaning |
+|---|---|---|---|
+| `paths` | yes | | Non-empty array. Each item is a path string, `"@N"`, or `{"path": ..., "ref": N}` (`ref` may be `null`). |
+| `output` | yes | | Absolute path of the output folder (`~` is expanded). Created if needed. Must not be an existing non-directory. |
+| `recursive` | no | `true` | Export directories recursively (files only). If `false`, a directory item is an error. |
+| `deleted` | no | `false` | Include deleted entries. Without it, deleted entries are skipped, even if named directly. |
+
+Items are resolved when the request is made. Response `202`: `{"job": JOB}` (an `export` job).
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `bad_paths` | `paths` is missing, empty, or has an item of the wrong type |
+| 400 | `bad_output` | `output` is missing, relative, or an existing file |
+| 404 | `not_found` | An item does not exist |
+| 400 | `is_directory` | A directory item with `recursive: false` |
+| 400 | `bad_ref` | A `ref` is not an integer |
+| 409 | `not_indexed` | The volume has no index |
+
+Plus the common volume errors.
+
+The job then:
+
+1. prefetches the contents of all files in parallel batches (a failure here is recorded in `errors`
+   and the export continues),
+2. copies the files one by one, holding the volume's parser lock per file, never overwriting
+   (output names come from the same `safe_destination` helper as `azvhd cp`),
+3. appends one manifest row per file copied, flushing after each row.
+
+It checks for cancellation before each file. Per-file failures are collected in `errors` and the
+export continues. On completion `message` is
+`Exported X of Y file(s) to FOLDER`, with `; N failed (first: ...)` appended if any failed.
+
+Alternate data streams cannot be exported through this endpoint.
+
+### GET /api/jobs
+
+All jobs since the server started (or since the last clear), in creation order.
+
+Response `200`: an array of [Job](#job).
+
+### DELETE /api/jobs
+
+Remove every job that is not running.
+
+Response `200`: the remaining jobs, as for `GET /api/jobs`.
+
+### POST /api/jobs/{id}/cancel
+
+Request cancellation of a job. The request has no body.
+
+Response `200`: the [Job](#job). For an export, `status` becomes `cancelled` before the next file
+is copied, and `message` starts with `Cancelled. `. Index builds ignore the request.
+
+Errors: `404 no_job`.
+
+## Static files
+
+`GET` and `HEAD` on any path outside `/api` serve the built frontend from `azvhd/gui/static/`
+without a token (the Host check still applies).
+
+| Request | Response |
+|---|---|
+| `/` | `index.html` |
+| A file under `static/` | That file. Paths that resolve outside `static/` are not served. |
+| Anything else | `index.html` (single-page app) |
+| `index.html` missing | `503`, `text/plain`: `azvhd gui: the frontend is not built (see frontend/README.md)` |
+
+Static responses have `Content-Security-Policy:
+default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
+font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
+(`'unsafe-inline'` for styles is needed by Fluent UI, which injects `<style>` elements.) Files under
+`/assets/` have `Cache-Control: public, max-age=31536000, immutable`; everything else `no-store`.
+Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
+
+## Error code index
+
+| Code | Status | Meaning |
+|---|---|---|
+| `bad_host` | 421 | `Host` header is not `127.0.0.1:PORT` or `localhost:PORT` |
+| `method` | 405 | `OPTIONS`, `PUT`, `PATCH`, or a non-`GET`/`HEAD` request for a static path |
+| `bad_token` | 401 | Missing or wrong `X-Azvhd-Token` |
+| `no_route` | 404 | No such API endpoint |
+| `too_large` | 413 | Body over 1 MiB |
+| `bad_content_type` | 415 | Body is not `application/json` |
+| `bad_json` | 400 | Body is not a JSON object |
+| `bad_name` | 400 | Invalid disk name |
+| `bad_url` | 400 | Invalid disk URL or path |
+| `no_disk` | 404 | Unknown disk |
+| `open_failed` | 502 | The disk could not be opened |
+| `read_failed` | 502 | Reading the disk layout or a file failed |
+| `no_volume` | 404 | Unknown volume label |
+| `not_indexed` | 409 | The volume has no index (`job`: running build ID or `null`) |
+| `not_found` | 404 | No such entry |
+| `bad_ref` | 400 | `ref` is not an integer |
+| `bad_pattern` | 400 | Empty search pattern |
+| `is_directory` | 400 | A directory where a file is needed |
+| `no_stream` | 404 | No such alternate data stream |
+| `bad_ticket` | 401 | Download ticket invalid, expired, used, or for another volume |
+| `locked` | 423 | Encrypted volume without a working saved key |
+| `bad_paths` | 400 | Invalid export `paths` |
+| `bad_output` | 400 | Invalid export `output` |
+| `no_job` | 404 | Unknown job ID |
+| `internal` | 500 | Unexpected server error |
+
+Job-level errors (`no_filesystem`, `locked` during a build) appear only in the job's `message`,
+not as HTTP responses.
+
+## Example session
+
+```sh
+azvhd gui --no-browser --port 8799
+# azvhd gui running at http://127.0.0.1:8799/#token=TOKEN
+
+T=TOKEN
+B=http://127.0.0.1:8799/api
+H=(-H "X-Azvhd-Token: $T")
+
+curl -s "${H[@]}" $B/disks
+curl -s "${H[@]}" $B/disks/web01
+curl -s "${H[@]}" -H 'Content-Type: application/json' -d '{}' -X POST $B/disks/web01/volumes/1/index
+curl -s "${H[@]}" $B/jobs
+curl -s "${H[@]}" "$B/disks/web01/volumes/1/ls?path=/Users&deleted=0"
+curl -s "${H[@]}" "$B/disks/web01/volumes/1/find?pattern=*.evtx" -D - -o /dev/null | grep -i truncated
+curl -s "${H[@]}" "$B/disks/web01/volumes/1/download?path=/Windows/System32/drivers/etc/hosts" -o hosts
+curl -s "${H[@]}" -H 'Content-Type: application/json' -X POST $B/disks/web01/volumes/1/export \
+     -d '{"paths": ["/Windows/System32/winevt/Logs"], "output": "/cases/42/evtx"}'
+```
+
+Avoid putting the token in a command line on a shared machine: other users can read process
+arguments. Read it from a file or the environment instead.

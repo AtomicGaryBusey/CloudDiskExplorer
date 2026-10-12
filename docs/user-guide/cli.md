@@ -1,0 +1,955 @@
+# azvhd command-line reference
+
+This page covers every `azvhd` subcommand and flag, the output formats, exit status, environment
+variables, and where azvhd keeps its files. It ends with an end-to-end investigation walkthrough.
+
+For the graphical browser, see [gui.md](gui.md). For how azvhd works internally, see
+[../architecture.md](../architecture.md).
+
+- [Installation](#installation)
+- [Command summary](#command-summary)
+- [Concepts](#concepts)
+  - [The DISK argument](#the-disk-argument)
+  - [Volume labels](#volume-labels)
+  - [Path syntax](#path-syntax)
+  - [The index](#the-index)
+  - [Output conventions](#output-conventions)
+  - [Timestamps](#timestamps)
+- [Commands](#commands)
+- [Exit status](#exit-status)
+- [Environment variables](#environment-variables)
+- [Files, keys and caches](#files-keys-and-caches)
+- [Known issues](#known-issues)
+- [Walkthrough: an end-to-end investigation](#walkthrough-an-end-to-end-investigation)
+
+## Installation
+
+azvhd needs Python 3.10 or later.
+
+```sh
+uv pip install -e .        # or: pip install -e .
+azvhd --help
+```
+
+The `azure` subcommands and `unlock --keyvault` also need the
+[Azure CLI](https://aka.ms/azure-cli) (`az`), signed in with `az login`. No other command uses the
+Azure CLI.
+
+## Command summary
+
+| Command | What it does | Needs the index |
+|---|---|---|
+| [`add`](#add) | Save a SAS URL, URL file or image path under a short name | no |
+| [`sources`](#sources) | List saved names | no |
+| [`info`](#info) | Show the VHD footer, size, written ranges, cache path and volumes | no |
+| [`pageranges`](#pageranges) | List the byte ranges of the disk that were ever written | no |
+| [`index`](#index) | Build (or rebuild) the file index for a volume | builds it |
+| [`ls`](#ls) | List a directory | yes |
+| [`tree`](#tree) | Show a directory tree | yes |
+| [`find`](#find) | Find entries by name, with `*` and `?` wildcards | yes |
+| [`stat`](#stat) | Show all metadata for one entry | yes |
+| [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
+| [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
+| [`collect`](#collect) | Extract a built-in triage artifact set | yes |
+| [`timeline`](#timeline) | Write a Sleuth Kit bodyfile of every indexed entry | yes |
+| [`unlock`](#unlock) | Verify and save a key for a BitLocker or LUKS volume | no |
+| [`azure disks`](#azure-disks) | List managed disks and snapshots | no |
+| [`azure open`](#azure-open) | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it | no |
+| [`azure renew`](#azure-renew) | Grant a new SAS for a name opened with `azure open` | no |
+| [`azure close`](#azure-close) | Revoke the SAS, and optionally delete a snapshot that azvhd created | no |
+| [`gui`](#gui) | Start the local graphical browser | no |
+
+Commands that need the index build it on first use and reuse it afterwards. See
+[The index](#the-index).
+
+## Concepts
+
+### The DISK argument
+
+Most commands take a `DISK` argument. azvhd resolves it in this order:
+
+1. `-`: read the URL from the `AZVHD_URL` environment variable. If the variable is unset or empty,
+   the command fails with `AZVHD_URL is not set`.
+2. A name saved with [`add`](#add) or [`azure open`](#azure-open). If the saved value is
+   `@/path/to/file`, azvhd reads the URL from that file each time, so a renewed SAS is used
+   automatically.
+3. A string that starts with `http://` or `https://`: used as the URL.
+4. An existing local path: a raw disk image or a fixed VHD (a raw image with a 512-byte footer).
+
+Otherwise the command fails with `unknown disk 'NAME'; add it with ...`.
+
+Saved names win over everything except `-`. If a saved name happens to match a local file name,
+the saved entry is used.
+
+> [!CAUTION]
+> Passing a SAS URL directly on the command line puts the SAS token in your shell history and in
+> the process list, where other local users can see it. Prefer `azvhd add NAME @FILE`,
+> `azvhd add NAME -` (reads stdin), `azvhd azure open`, or `AZVHD_URL` with `-`.
+
+### Volume labels
+
+`azvhd info` lists the volumes on a disk. Commands that work on files take `-v LABEL` to choose
+one.
+
+| Label | Meaning |
+|---|---|
+| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. |
+| `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
+| `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. |
+| `auto` | The default. See below. |
+
+`auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
+is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,
+`auto` picks the largest one and the command stops with a message that tells you to unlock it.
+azvhd stores the detected filesystem of each volume in `volumes.json` in the disk's cache
+directory, so `auto` does not probe every partition on every command.
+
+Recognized filesystems are NTFS, ext2/3/4, XFS, FAT and exFAT, tried in that order. Encrypted
+volumes are BitLocker (including Azure Disk Encryption on Windows) and LUKS (including Azure Disk
+Encryption on Linux).
+
+LVM support covers volume groups on a single physical volume. A linear logical volume in one
+segment gets an absolute disk offset, so the metadata prefetch described in
+[The index](#the-index) works for it. Other layouts (striped, several segments, several physical
+volumes) are read through `dissect.volume` without the prefetch.
+
+Volume labels that contain `:` or `/` are fine on the command line. Index file names replace both
+characters with `_` (for example `index-lvm_rootvg_rootlv.sqlite`).
+
+### Path syntax
+
+Paths refer to entries in the volume's index. They always use `/` as the separator, on every
+filesystem.
+
+| Form | Example | Meaning |
+|---|---|---|
+| `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
+| `@N` | `@115912` | The entry whose MFT segment number (NTFS) or inode number (ext, XFS) is `N`. FAT and exFAT entries have no number, so `@N` does not work there. |
+| `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS only: the alternate data stream `STREAM` of `PATH`. `PATH` may also be `@N`. |
+| `\xNN` in a stream name | `/Docs/report.doc:\x05SummaryInformation` | A character given as two hex digits. Some NTFS stream names start with a control character. `ls -l` and `stat` print them in this form so you can type them back. |
+| `/$Orphan/...` | `/$Orphan/notes.txt` | NTFS entries whose parent directory no longer exists, or whose parent MFT record was reused. |
+
+Things to know about paths:
+
+- **Path lookups are exact and case-sensitive, even on NTFS and FAT.** Use the case that `ls`
+  shows. FAT short (8.3) names appear in upper case, for example `HELLO.TXT`. `find` matches
+  ASCII letters without regard to case, so use it when you are unsure of the case.
+- **Several entries can share a path.** Examples are a deleted file and the live file that replaced
+  it, or two orphans with the same name. Commands then use the live entry and print a note on
+  stderr that lists the others:
+  `note: 2 entries share this path; using @1234. Others: @5678 (deleted)`. Address the others as
+  `@N`.
+- **The `PATH:STREAM` form is used only when `PATH:STREAM` is not itself an entry** and the colon
+  is in the last path component. If the stream does not exist, the error lists the streams that do.
+- **`\xNN` escapes are decoded only in stream names.** To reach a file or directory whose name
+  contains a control character, find its number with `find` or `ls -l` and use `@N`.
+- **Hard links** (NTFS names in several directories, ext hard links) appear once per name. On NTFS
+  they all have the same `@N`.
+- **NTFS DOS (8.3) names** are not indexed separately. Only the Win32 or POSIX names appear.
+
+### The index
+
+File-level commands work from a local SQLite index of the volume. The first command that needs it
+builds it and prints `building index for volume LABEL (FS); this is a one-time cost` on stderr.
+Later commands reuse it without network access for metadata. Only file contents are read from the
+disk.
+
+How the index is built depends on the filesystem:
+
+| Filesystem | Metadata prefetch | Parser | Deleted entries |
+|---|---|---|---|
+| NTFS | The whole `$MFT`, in one batch of parallel requests (when the volume is contiguous on disk) | azvhd's own MFT record parser (`azvhd/mftfast.py`) | Yes: MFT records not in use, flagged deleted |
+| ext2/3/4 | Used inode tables, then directory blocks (when contiguous) | Directory walk with `dissect.extfs` | No |
+| XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs it and continues without it. | Directory walk with `dissect.xfs` | No |
+| FAT, exFAT | None | Directory walk with dissect | No |
+
+"Contiguous" means the volume has an absolute offset on the disk: a partition, a linear LVM
+volume in one segment, or a BitLocker volume. LUKS volumes and other LVM layouts are indexed
+without the prefetch.
+
+NTFS details:
+
+- Malformed MFT records are skipped and counted. The build prints
+  `warning: N MFT records could not be parsed (segments ...)` instead of failing.
+- Entries whose parent no longer exists (deleted, or its record was reused with a new sequence
+  number) are placed under `/$Orphan`.
+
+The index is stored per disk and volume. For remote disks it is in the disk's cache directory; for
+local images it is in `$AZVHD_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
+An index is reused only if it was completed and has the current schema version, so an interrupted
+build is redone. To force a rebuild, run [`azvhd index`](#index).
+
+For performance measurements, see the [research log](../research-log.md). The design of the
+prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), and the MFT parser in
+[design/fast-mft-parser.md](../design/fast-mft-parser.md).
+
+### Output conventions
+
+- **stdout** carries the command's result: listings, file contents, JSON, bodyfiles.
+- **stderr** carries progress, notes, warnings, and a network statistics line such as
+  `12 requests, 3.4 MiB downloaded, 210 cache hits, 0 unwritten pages skipped`.
+- **Names from the disk are never printed raw.** Any character that Python does not consider
+  printable (control characters, and Unicode format and separator characters other than space) is
+  shown as a `\x` escape. A crafted file name cannot send escape sequences to your terminal.
+- **Sizes** in listings are human-readable (`B`, `K`, `M`, `G`, `T`, in powers of 1024). `stat`
+  and the manifest give exact byte counts.
+- **SAS tokens are not printed.** URLs are shown without their query string, for example
+  `https://md-xxxx.blob.storage.azure.net/xxxx/abcd`. See [Known issues](#known-issues) for an
+  exception.
+
+### Timestamps
+
+The index stores timestamps as nanoseconds since the Unix epoch, in UTC. The CLI prints them as
+`YYYY-MM-DDTHH:MM:SSZ` (UTC, whole seconds), `-` when absent, and `?` when out of range.
+
+| Field | `stat` label | NTFS | ext2/3/4, XFS | FAT, exFAT |
+|---|---|---|---|---|
+| `btime` | created | `$STANDARD_INFORMATION` creation | inode creation time (`crtime`) if the parser provides it; otherwise the inode change time | creation time |
+| `mtime` | modified | `$STANDARD_INFORMATION` modification | modification time | modification time |
+| `ctime` | changed (metadata) | `$STANDARD_INFORMATION` MFT entry change | inode change time | not set |
+| `atime` | accessed | `$STANDARD_INFORMATION` access | access time | access time (FAT records a date only) |
+| `fn_btime` | $FILE_NAME created | `$FILE_NAME` creation | not set | not set |
+| `fn_mtime` | $FILE_NAME modified | `$FILE_NAME` modification | not set | not set |
+
+On NTFS, a `$STANDARD_INFORMATION` time that is earlier than its `$FILE_NAME` counterpart can
+indicate timestomping. `stat` and `timeline` include both sets of times.
+
+## Commands
+
+In the synopses, `DISK` is described in [The DISK argument](#the-disk-argument). Every command
+accepts `-h`/`--help`.
+
+### add
+
+Save a URL, URL file, or image path under a short name.
+
+```
+azvhd add NAME URL
+```
+
+| `URL` value | Stored as |
+|---|---|
+| `https://...` or `http://...` | The URL itself |
+| `-` | The first line read from stdin |
+| `@FILE` | `@` plus the absolute path of `FILE`. The file is read now to check it is readable, and again by each command, so a renewed SAS written to the same file is used automatically. |
+| anything else | The absolute path, treated as a local image |
+
+Names are saved in `$AZVHD_CONFIG/sources.json` with mode 0600. An existing name is replaced. On
+success, stderr shows `saved NAME -> DESCRIPTION`, where the description is the URL without its
+query string, `URL in FILE`, or the image path.
+
+```sh
+azvhd add web01 @./web01.sas
+az snapshot grant-access ... --query accessSAS -o tsv | azvhd add web01 -
+azvhd add lab ./images/lab.vhd
+```
+
+`add` does not check that the URL works. Run `azvhd info NAME` to check it.
+
+### sources
+
+List saved names, one per line: `NAME<TAB>DESCRIPTION`. URLs are shown without their query string.
+
+```
+azvhd sources
+```
+
+### info
+
+Show the disk layout.
+
+```
+azvhd info DISK
+```
+
+Example output (stdout):
+
+```
+source:   https://md-xxxx.blob.storage.azure.net/xxxx/abcd
+size:     136367309312 (127.00 GiB)
+vhd:      fixed VHD, 127.00 GiB
+written:  14.20 GiB (11.2%) in 5021 page ranges
+cache:    /home/me/.cache/azvhd/3f9c2b7e1d0a4c5b6e7f8a9b
+volumes:
+  [0]   500.0M ntfs   type=7 @1048576
+  [1]   126.5G bitlocker (locked) type=7 @525336576
+```
+
+| Line | Meaning |
+|---|---|
+| `source` | The URL without its query string, or the local path |
+| `size` | Size of the blob or file in bytes, including any VHD footer |
+| `vhd` | The VHD footer's disk type and size, or `no footer (raw image)` |
+| `written` | Only for Azure page blobs: bytes in written page ranges, and the number of ranges |
+| `cache` | Only for remote disks: the cache directory |
+| `volumes` | One line per volume: `[LABEL] SIZE KIND DESCRIPTION @OFFSET` |
+
+`KIND` is the filesystem (`ntfs`, `ext`, `xfs`, `fat`, `exfat`), `-` if none was recognized, or for
+an encrypted volume `bitlocker` or `luks` followed by `(locked)` or `(key saved)`. `DESCRIPTION` is
+the partition type (and name, on GPT) or `LVM logical volume`. `@OFFSET` is the absolute byte
+offset on the disk; LVM volumes have none. Values above are illustrative.
+
+`info` probes every volume. The network statistics line goes to stderr.
+
+### pageranges
+
+List the byte ranges of the disk that were ever written, as reported by Azure's Get Page Ranges
+API.
+
+```
+azvhd pageranges DISK
+```
+
+Output: one tab-separated line per range, `START<TAB>END<TAB>LENGTH`, in bytes, with `END`
+exclusive. A summary goes to stderr:
+`N ranges, X GiB written of Y GiB`.
+
+Only Azure page blobs (which includes managed disk and snapshot exports) support this. For other
+sources the command fails with `this source does not support Get Page Ranges`. azvhd uses the same
+list to serve never-written regions as zeros without downloading them.
+
+### index
+
+Build the index for a volume, replacing any existing index, and print its metadata as JSON.
+
+```
+azvhd index [-v LABEL] DISK
+```
+
+| Option | Meaning |
+|---|---|
+| `-v`, `--volume LABEL` | Volume to index (default `auto`) |
+
+Progress goes to stderr. The JSON on stdout has string values. Keys depend on the filesystem:
+
+| Key | Filesystems | Meaning |
+|---|---|---|
+| `fs_type`, `volume`, `seconds`, `complete`, `schema`, `built_at` | all | Filesystem, volume label, build time, completion flag (`"1"`), schema version, Unix time of the build |
+| `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
+| `names`, `unreadable_dirs` | ext, XFS, FAT, exFAT | Entries indexed, directories that could not be read |
+
+You only need `index` to force a rebuild. Other commands build the index on demand.
+
+### ls
+
+List a directory, or show one entry if `PATH` is a file.
+
+```
+azvhd ls [-v LABEL] [-l] [--no-deleted] DISK [PATH]
+```
+
+| Option | Meaning |
+|---|---|
+| `PATH` | Directory or file (default `/`) |
+| `-v`, `--volume LABEL` | Volume (default `auto`) |
+| `-l`, `--long` | Long format |
+| `--no-deleted` | Hide deleted entries |
+
+Directories come first, then other entries, sorted by name without regard to case. The short format
+prints one name per line, with `/` after directories. The long format prints:
+
+```
+d        0B  2024-03-01T10:02:11Z  2023-11-20T08:15:00Z  Users
+-     2.1M  2024-03-04T17:44:09Z  2024-03-04T17:44:08Z  invoice.pdf  [+1 stream: Zone.Identifier]
+-x   18.0K  2024-03-02T12:00:00Z  2024-03-02T11:59:58Z  dropper.ps1
+l       11B  2024-03-01T10:02:11Z  -                     link-to-known -> known.txt
+```
+
+| Column | Meaning |
+|---|---|
+| 1 | Kind: `d` directory, `-` file, `l` symbolic link, `?` other. A following `x` marks a deleted entry. |
+| 2 | Size |
+| 3 | Modified time (`mtime`) |
+| 4 | Created time (`btime`) |
+| 5 | Name; ` -> TARGET` for symbolic links; `[+N stream(s): NAMES]` for NTFS alternate data streams |
+
+### tree
+
+Print a directory tree.
+
+```
+azvhd tree [-v LABEL] [-d DEPTH] [--no-deleted] DISK [PATH]
+```
+
+| Option | Meaning |
+|---|---|
+| `PATH` | Root of the tree (default `/`) |
+| `-d`, `--depth DEPTH` | Levels to show. `1` shows only the immediate children. Default: unlimited. |
+| `--no-deleted` | Hide deleted entries |
+
+Directories have a trailing `/`. Deleted entries end with ` (deleted)`.
+
+### find
+
+Find entries whose **name** (not path) matches a pattern.
+
+```
+azvhd find [-v LABEL] [--no-deleted] DISK PATTERN
+```
+
+`*` matches any run of characters and `?` matches one character. Other characters are literal.
+Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so your shell does not
+expand it.
+
+Output, sorted by path: `FLAGS SIZE PATH`, with the same flags as `ls -l`. Deleted entries end with
+`  @N` so you can address them directly.
+
+```sh
+azvhd find web01 '*.evtx'
+azvhd find web01 'ConsoleHost_history.txt'
+```
+
+### stat
+
+Show every indexed field of one entry.
+
+```
+azvhd stat [-v LABEL] DISK PATH
+```
+
+Output is one `key  value` pair per line: `path`, `kind`, `size`, `ref`, `deleted`, `link` (symbolic
+links only), then whichever timestamps are present (`created`, `modified`, `changed (metadata)`,
+`accessed`, `$FILE_NAME created`, `$FILE_NAME modified`), then one `stream :NAME  SIZE` line per
+NTFS alternate data stream. `ref` is the MFT segment or inode number (`None` on FAT and exFAT).
+
+```
+path                /Users/alice/Downloads/invoice.pdf
+kind                file
+size                2201034
+ref                 115912
+deleted             False
+created             2024-03-04T17:44:08Z
+modified            2024-03-04T17:44:09Z
+changed (metadata)  2024-03-04T17:44:09Z
+accessed            2024-03-04T17:44:09Z
+$FILE_NAME created  2024-03-04T17:44:08Z
+$FILE_NAME modified 2024-03-04T17:44:08Z
+stream :Zone.Identifier  26
+```
+
+`PATH` cannot be a stream; `stat` the file to see its streams.
+
+### cat
+
+Write a file's contents, or an NTFS alternate data stream, to stdout.
+
+```
+azvhd cat [-v LABEL] DISK PATH
+azvhd cat [-v LABEL] DISK PATH:STREAM
+```
+
+The bytes are written unchanged. Redirect them to a file or pipe them to another tool. Directories
+are refused. The network statistics line goes to stderr.
+
+```sh
+azvhd cat web01 /Windows/System32/drivers/etc/hosts
+azvhd cat web01 '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
+azvhd cat web01 @115912 > invoice.pdf
+```
+
+For evidence you intend to keep, use `cp`, which also records hashes.
+
+### cp
+
+Extract files to a local directory, hash them, and append a row per file to a CSV manifest.
+
+```
+azvhd cp [-v LABEL] -o OUTPUT [-r] [--deleted] DISK PATH [PATH ...]
+```
+
+| Option | Meaning |
+|---|---|
+| `PATH ...` | Files, directories, `@N` references, or `PATH:STREAM` |
+| `-o`, `--output OUTPUT` | Output directory (required). Created if needed. |
+| `-r`, `--recursive` | Required to copy a directory. Copies every file below it (symbolic links and other non-file entries are skipped). |
+| `--deleted` | Also extract deleted files (best effort). |
+| `-v`, `--volume LABEL` | Volume (default `auto`) |
+
+Behavior:
+
+- **Layout.** Each file is written at its volume path under `OUTPUT`. For example,
+  `/Windows/System32/config/SYSTEM` goes to `OUTPUT/Windows/System32/config/SYSTEM`. An alternate
+  data stream goes next to its file as `NAME[STREAM]`.
+- **Deleted files.** Without `--deleted`, deleted entries are left out, even ones you name
+  explicitly with `@N`. With `--deleted`, azvhd reads whatever the deleted entry's metadata still
+  points to. Those clusters may have been reused, so check the content.
+- **Safe paths.** Every path component is sanitized. Control characters, `/` and `\` become `_`,
+  and `.` and `..` become `_` and `__`. azvhd refuses to write anywhere outside `OUTPUT`, including
+  through a symbolic link planted in it.
+- **No overwriting.** azvhd never overwrites a file. If the destination exists, or another entry
+  in the same run already used it, the new file gets a suffix: ` (deleted, ref N)` or ` (ref N)`
+  for entries with a number, then a counter (` 2`, ` 3`, ...). Entries without a number (FAT,
+  exFAT) get a counter alone. The suffix goes before the first `.` in the name, for example
+  `notes (deleted, ref 99).txt` or `HELLO 1.TXT`.
+- **Prefetch.** When copying more than one file, azvhd first fetches the contents of all files up
+  to 256 MiB each in parallel batches (contiguous volumes only), then copies them one by one.
+- **Errors.** A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped;
+  the rest continue. The summary line `copied X of Y file(s), ...` shows how many succeeded. The
+  command still exits 0, so check the summary or compare the manifest with what you asked for.
+
+Progress on stderr shows `[n/total] PATH (SIZE) sha256=...` per file.
+
+#### The manifest
+
+`OUTPUT/azvhd-manifest.csv` is created with a header row if it does not exist. Later runs into the
+same directory append to it. `cp`, `collect` and the GUI's Export all write the same columns:
+
+| Column | Content |
+|---|---|
+| `source` | The URL without its query string, or the local image path |
+| `volume` | Volume label |
+| `path` | Path in the volume; `PATH:STREAM` for an alternate data stream |
+| `size` | Bytes written to the output file |
+| `md5`, `sha1`, `sha256` | Hashes of the bytes written |
+| `deleted` | `1` if the entry was deleted, else `0` |
+| `btime`, `mtime`, `ctime`, `atime` | Indexed timestamps, UTC, or `-` |
+| `extracted_at` | UTC time the row was written |
+| `output` | Absolute path of the output file |
+| `ref` | MFT segment or inode number (empty on FAT and exFAT) |
+| `command` | `cp`, `collect TARGET,...`, or `gui` |
+
+`size` is what was actually read. It can differ from the indexed size, for example for a deleted
+file whose clusters were reused or are no longer allocated.
+
+To check extracted files later:
+
+```sh
+python3 -c 'import csv,hashlib,sys
+for r in csv.DictReader(open(sys.argv[1])):
+    h = hashlib.sha256(open(r["output"],"rb").read()).hexdigest()
+    print("OK " if h == r["sha256"] else "BAD", r["output"])' case42/azvhd-manifest.csv
+```
+
+### collect
+
+Extract a built-in artifact set, with the same hashing, safe paths and manifest as `cp`.
+
+```
+azvhd collect --list [--verbose]
+azvhd collect [-v LABEL] -o OUTPUT [-t TARGET ...] [--dry-run] [--deleted] DISK
+```
+
+| Option | Meaning |
+|---|---|
+| `--list` | List the targets and exit. No `DISK` is needed. |
+| `--verbose` | With `--list`, also print each target's patterns |
+| `-o`, `--output OUTPUT` | Output directory (required unless `--list`) |
+| `-t`, `--target TARGET` | A target to collect. Repeat for several. Default: chosen by filesystem. |
+| `--dry-run` | Print the matching paths on stdout and copy nothing |
+| `--deleted` | Include deleted files |
+| `-v`, `--volume LABEL` | Volume (default `auto`) |
+
+| Target | Contents |
+|---|---|
+| `windows` | `$MFT`, `$LogFile`, `$Boot`, `$Secure:$SDS`, `$UsnJrnl:$J` and `:$Max`, registry hives (system, per-user, RegBack, Amcache), event logs, Prefetch, SRUM, scheduled tasks, WMI repository, Startup folders, PowerShell history, Recent items, browser history (Chrome, Edge, Firefox), WebCache, ConnectedDevicesPlatform, Recycle Bin, `System32/LogFiles`, IIS logs, `hosts`, DPAPI master keys |
+| `azure-windows` | `/WindowsAzure` agent logs, config and goal state; extension `Downloads` (scripts run by Run Command and Custom Script), `RuntimeSettings` and `Status` under `/Packages/Plugins`; `/AzureData/CustomData.bin`; `unattend.xml` and Panther and Sysprep logs |
+| `linux` | `/var/log`, accounts (`passwd`, `shadow`, `group`, `gshadow`), sudoers, host configuration, cron, systemd units, `rc.local`, `init.d`, SSH configuration and keys, shell profiles and histories, `/tmp`, `/var/tmp`, `/dev/shm` |
+| `azure-linux` | waagent goal state and `ovf-env.xml`, extension config, status and downloaded scripts, `/var/log/azure`, `waagent.log`, cloud-init data, logs and configuration, `/etc/waagent.conf` |
+
+Run `azvhd collect --list --verbose` for the exact patterns. Some of these files contain secrets
+(`shadow`, SSH private keys, `ovf-env.xml`, extension settings). Handle the output accordingly.
+
+Default targets by filesystem:
+
+| Filesystem | Default targets |
+|---|---|
+| NTFS, FAT | `windows`, `azure-windows` |
+| ext, XFS | `linux`, `azure-linux` |
+| exFAT | none: pass `-t` |
+
+Pattern rules:
+
+- Patterns are absolute paths matched against the full index path of each file entry.
+- `*` matches within one path component, `?` matches one character, and `**` matches any number of
+  components. `DIR/**` matches every file below `DIR`.
+- `PATH:STREAM` selects an NTFS alternate data stream.
+- Matching ignores case on NTFS, FAT and exFAT, and is case-sensitive on ext and XFS.
+- Each file (or stream) is collected once, even if several patterns match it.
+
+stderr shows `targets NAMES: N files, SIZE` before copying. The manifest's `command` column is
+`collect` followed by the target names.
+
+### timeline
+
+Write a [Sleuth Kit bodyfile](https://wiki.sleuthkit.org/index.php?title=Body_file) of every indexed
+entry, for `mactime`, Timesketch, or similar tools.
+
+```
+azvhd timeline [-v LABEL] [-o OUTPUT] [--no-deleted] DISK
+```
+
+| Option | Meaning |
+|---|---|
+| `-o`, `--output OUTPUT` | Write to this file instead of stdout |
+| `--no-deleted` | Leave out deleted entries |
+
+Each line is `MD5|NAME|INODE|MODE|UID|GID|SIZE|ATIME|MTIME|CTIME|CRTIME`:
+
+| Field | Value |
+|---|---|
+| `MD5` | Always `0` |
+| `NAME` | The path, with control characters escaped and `|` written as `\|`. Deleted entries end with ` (deleted)`. |
+| `INODE` | MFT segment or inode number, `0` if none |
+| `MODE` | `d/drwxr-xr-x` (directory), `r/rrwxr-xr-x` (file), `l/lrwxrwxrwx` (symbolic link), `-/----------` (other). These are fixed values, not the real permissions. |
+| `UID`, `GID` | Always `0` |
+| `SIZE` | Indexed size |
+| `ATIME`, `MTIME`, `CTIME`, `CRTIME` | Unix seconds, `0` if absent |
+
+For NTFS entries that have `$FILE_NAME` times, a second line follows with ` ($FILE_NAME)` added to
+the name, `MTIME` and `CRTIME` from `$FILE_NAME`, and `ATIME` and `CTIME` set to `0`.
+
+```sh
+azvhd timeline web01 -o web01.body
+mactime -b web01.body -d -z UTC > web01-timeline.csv
+```
+
+### unlock
+
+Verify a key for a BitLocker or LUKS volume and save it, so other commands (and the GUI) can read
+the volume.
+
+```
+azvhd unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase PASSPHRASE
+                       | --keyfile FILE | --keyvault [--snapshot SNAPSHOT]) DISK
+```
+
+| Option | Applies to | Meaning |
+|---|---|---|
+| `-v`, `--volume LABEL` | | The encrypted volume, from `info` (required; `auto` is not accepted) |
+| `--bek FILE` | BitLocker | A BitLocker external key file (`.BEK`) |
+| `--recovery-password PASSWORD` | BitLocker | The 48-digit recovery password |
+| `--passphrase PASSPHRASE` | LUKS | A LUKS passphrase |
+| `--keyfile FILE` | LUKS | A LUKS key file |
+| `--keyvault` | both | Fetch the Azure Disk Encryption secret for the snapshot from Key Vault, using `az` |
+| `--snapshot SNAPSHOT` | `--keyvault` | Snapshot name or resource ID. Default: the snapshot recorded by `azure open` for this `DISK` name. |
+
+If several key options are given, the first in the order above is used.
+
+What happens:
+
+1. azvhd checks that the volume starts with a BitLocker or LUKS header. Otherwise it fails with
+   `volume LABEL is not BitLocker or LUKS encrypted`.
+2. It unlocks the volume with the key. A wrong key fails with an error and nothing is saved.
+3. It detects the filesystem inside and saves the key to
+   `$AZVHD_CONFIG/keys/<hash>.json` with mode 0600. stderr shows
+   `unlocked bitlocker volume LABEL: ntfs inside` and the key file path.
+
+Only ciphertext is downloaded. Decryption happens on your machine. A BitLocker volume keeps its
+offset on the disk, so the NTFS `$MFT` prefetch still works. LUKS volumes are indexed without the
+prefetch.
+
+`--keyvault` runs `az snapshot show` to read the snapshot's `encryptionSettingsCollection`, then
+`az keyvault secret show` to read the secret. You need read access to that secret. The secret is a
+BitLocker external key for Windows and a LUKS passphrase for Linux. Disks that use a
+key-encryption key (KEK) are not supported yet; the command says so and stops. See
+[azure/disk-encryption.md](../azure/disk-encryption.md).
+
+Keys are stored per `DISK` argument, so use a saved name. If you pass a raw URL instead, the key
+file is keyed by the whole URL, and the URL (with its SAS token) is stored in that 0600 file.
+
+> [!CAUTION]
+> `--recovery-password` and `--passphrase` put the secret in your shell history and the process
+> list. Prefer `--bek`, `--keyfile` or `--keyvault` where you can, or clear your history afterwards.
+
+azvhd includes fixes for two bugs in `dissect.fve`'s handling of BitLocker Encrypt-On-Write
+volumes, which Azure Disk Encryption uses. See `azvhd/fvefix.py` and
+[findings/dissect-fve-eow.md](../findings/dissect-fve-eow.md).
+
+### azure disks
+
+List managed disks and snapshots, using your `az login`.
+
+```
+azvhd azure disks [--subscription SUBSCRIPTION] [--all-subscriptions]
+```
+
+| Option | Meaning |
+|---|---|
+| `--subscription SUBSCRIPTION` | List this subscription only |
+| `--all-subscriptions` | List every enabled subscription |
+
+By default only the default subscription is listed. Output:
+
+```
+# subscription NAME (SUBSCRIPTION-ID)
+disk     web01-os                                                rg-prod          westeurope     Windows    127G Attached    vm=web01
+snapshot azvhd-web01-os-20240305101500                           rg-prod          westeurope     Windows    127G Unattached  from=web01-os
+         ! Azure Disk Encryption (BitLocker/dm-crypt inside the guest): files need the key from Key Vault
+```
+
+Columns are kind, name, resource group, location, OS type, size, disk state, and the VM that uses
+the disk (`vm=`) or the snapshot's source (`from=`). A `!` line warns about disks azvhd cannot read
+as-is: Azure Disk Encryption (needs the key, see [`unlock`](#unlock)) and Confidential VM disks
+(encrypted with keys bound to the VM; cannot be read).
+
+This command only reads from Azure.
+
+### azure open
+
+Grant read-only access to a snapshot and save the SAS URL under a name.
+
+```
+azvhd azure open --name NAME [--snapshot] [--duration DURATION] [--subscription SUBSCRIPTION] TARGET
+```
+
+| Option | Meaning |
+|---|---|
+| `TARGET` | A snapshot or disk name (must be unique across the listed subscription), or a full resource ID |
+| `--name NAME` | The short name to use with other azvhd commands (required) |
+| `--snapshot` | Required when `TARGET` is a disk: create an incremental snapshot of it first |
+| `--duration DURATION` | SAS lifetime: seconds, or a number with `s`, `m`, `h` or `d` (default `4h`) |
+| `--subscription SUBSCRIPTION` | Subscription to search when `TARGET` is a name |
+
+azvhd never grants access to a disk itself. If `TARGET` is a disk and `--snapshot` is missing, the
+command stops without changing anything. With `--snapshot`, azvhd creates an incremental snapshot
+in the disk's resource group, named `azvhd-<disk name>-<UTC timestamp>` and tagged
+`created-by=azvhd`, `azvhd-source=<disk name>` and `azvhd-created=<timestamp>`.
+
+Then azvhd runs `az snapshot grant-access --access-level Read` and:
+
+- writes the SAS URL to `$AZVHD_CONFIG/sas/NAME` (mode 0600),
+- saves `NAME` in `sources.json` as `@$AZVHD_CONFIG/sas/NAME`,
+- records the snapshot ID, whether azvhd created it, and the expiry time in
+  `$AZVHD_CONFIG/azure.json` (mode 0600).
+
+Writes to Azure: the snapshot (only with `--snapshot`) and the access grant. See
+[azure/access-and-snapshots.md](../azure/access-and-snapshots.md) for the Azure side.
+
+### azure renew
+
+Grant a new read-only SAS for a name opened with `azure open`, and replace the saved URL.
+
+```
+azvhd azure renew [--duration DURATION] NAME
+```
+
+`--duration` works as in `azure open` (default `4h`). Commands that read the name pick up the new
+URL automatically. Writes to Azure: a new access grant.
+
+### azure close
+
+Revoke access, and optionally delete the snapshot.
+
+```
+azvhd azure close [--delete-snapshot] NAME
+```
+
+| Option | Meaning |
+|---|---|
+| `--delete-snapshot` | Also delete the snapshot. Allowed only if azvhd created it with `azure open --snapshot`. |
+
+azvhd runs `az snapshot revoke-access`, then (with `--delete-snapshot`) `az snapshot delete`. It
+removes `sas/NAME`, the `sources.json` entry and the `azure.json` record. If you ask to delete a
+snapshot that azvhd did not create, the command refuses before changing anything.
+
+The local cache and index are kept. Delete the directory shown by `azvhd info` when you no longer
+need them.
+
+### gui
+
+Start the graphical browser: a local web server on 127.0.0.1 plus a browser page.
+
+```
+azvhd gui [--port PORT] [--no-browser]
+```
+
+| Option | Meaning |
+|---|---|
+| `--port PORT` | Port to listen on (default: a random free port) |
+| `--no-browser` | Print the session URL, which includes the session token, instead of opening a browser |
+
+Stop it with Ctrl+C. See [gui.md](gui.md).
+
+## Exit status
+
+| Status | When |
+|---|---|
+| `0` | Success. Also for `cp` and `collect` when some files failed (see the summary line), and when the output pipe is closed early (for example `azvhd cat ... | head`). |
+| `1` | An error reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk`, an expired or invalid key, or an `azure: ...` error from the Azure CLI. Also an unexpected error, printed as a Python traceback. |
+| `2` | Invalid command-line arguments (argparse usage error). |
+| `130` | Interrupted with Ctrl+C. |
+
+## Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AZVHD_CONFIG` | `~/.config/azvhd` | Configuration directory: saved names, SAS files, keys, Azure state, GUI launch files |
+| `AZVHD_CACHE` | `~/.cache/azvhd` | Cache directory: downloaded pages, audit logs, indexes |
+| `AZVHD_URL` | | The URL used when `DISK` is `-` |
+
+`XDG_CONFIG_HOME` and `XDG_CACHE_HOME` are not consulted. `AZVHD_GUI_URL` is used only by the
+frontend development server; see `frontend/README.md`.
+
+## Files, keys and caches
+
+### Configuration (`$AZVHD_CONFIG`)
+
+| Path | Mode | Written by | Content |
+|---|---|---|---|
+| `$AZVHD_CONFIG/` | 0700 when azvhd creates it | | |
+| `sources.json` | 0600 | `add`, `azure open`, `azure close`, GUI | `{NAME: VALUE}` where `VALUE` is a URL, `@/path/to/url-file`, or a local image path |
+| `sas/NAME` | 0600 (directory 0700) | `azure open`, `azure renew` | One SAS URL |
+| `azure.json` | 0600 | `azure open`, `azure renew`, `azure close` | `{NAME: {"snapshot": ID, "created_by_azvhd": bool, "expires": UNIX_TIME}}` |
+| `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock` | `{"disk": NAME, "volumes": {LABEL: KEY}}`. `KEY` has one of `bek` or `keyfile` (base64), `recovery_password` or `passphrase`. The file name is the first 16 hex digits of the SHA-256 of `NAME`. |
+| `gui/launch-<16 hex>.html` | 0600 (directory 0700) | `gui` | A page that redirects the browser to the session URL. Deleted after 15 seconds and when the server stops. |
+
+The directory modes apply when azvhd creates the directory. `gui` also tightens an existing `gui/`
+directory to 0700. Back up and protect this directory like any other credential store. Anyone who
+can read it can read the disks while the SAS URLs are valid, and can decrypt the volumes whose keys
+are saved.
+
+### Cache (`$AZVHD_CACHE`)
+
+Each remote disk gets a directory named by the first 24 hex digits of a SHA-256 over the URL
+without its query string, the size, the ETag and the Last-Modified time. A renewed SAS for the same
+snapshot reuses the cache as long as the URL without its query string is unchanged. Local images
+get `local-<24 hex>/`, based on the absolute path, size and modification time, and hold only
+indexes.
+
+| File | Content |
+|---|---|
+| `source.json` | URL without query string, size, ETag, Last-Modified, blob type |
+| `chunks.bin` | Sparse file laid out like the disk, holding the downloaded 64 KiB pages (mode 0600) |
+| `pages-65536.bitmap` | One bit per page: set when the page is in `chunks.bin` |
+| `pageranges.json` | Written page ranges from Get Page Ranges, as `[start, end)` pairs (page blobs only) |
+| `volumes.json` | Detected filesystem per volume label, for example `{"0": "ntfs", "1": "bitlocker:ntfs", "2": null}` |
+| `audit.jsonl` | One JSON line per HTTP request |
+| `index-LABEL.sqlite` | The volume's index |
+
+`chunks.bin` is created with mode 0600. The other files, and the cache directories, are created
+with your default permissions (umask). They hold file names, metadata and parts of the evidence, so
+keep the cache on storage you control. To restrict it, create `$AZVHD_CACHE` with mode 0700 before
+first use.
+
+A cache from azvhd v0.1 (1 MiB chunks, `chunks.bitmap`) is adopted automatically.
+
+### The audit log
+
+`audit.jsonl` records every HTTP request azvhd sends for that disk, including retries:
+
+```json
+{"t": 1709634001.53, "method": "GET", "status": 206, "seconds": 0.0841, "range": [1048576, 5242879]}
+{"t": 1709634001.21, "method": "GET", "status": 200, "seconds": 0.12, "x-ms-range": "bytes=0-1073741823"}
+```
+
+| Key | Meaning |
+|---|---|
+| `t` | Unix time the request started |
+| `method` | `HEAD` or `GET`. azvhd sends no other methods to the blob. |
+| `status` | HTTP status, or `null` if no response was received |
+| `seconds` | Duration |
+| `range` | Inclusive byte range requested, for data reads |
+| `x-ms-range` | The window of a Get Page Ranges request |
+
+The log never contains the URL or SAS token. Requests made before the cache directory exists (the
+first `HEAD`) are written once it is created. If that first `HEAD` fails, nothing is logged.
+
+## Known issues
+
+These are current behaviors to be aware of:
+
+- An HTTP error from the storage service (for example HTTP 403 after the SAS expires) can end the
+  command with a Python traceback whose last line includes the full URL, **including the SAS
+  token**. Don't paste such tracebacks into tickets without removing the query string.
+- A volume label that does not exist (`-v 9`) and an unknown `collect -t` target end with a Python
+  `KeyError` traceback instead of a one-line message. The message at the end still names the valid
+  choices.
+- On ext and XFS, `btime` falls back to the inode change time when the filesystem does not provide a
+  creation time.
+
+## Walkthrough: an end-to-end investigation
+
+This example triages a Windows VM, `web01`, in resource group `rg-prod`. All names are
+placeholders.
+
+**1. Find the disk.**
+
+```sh
+az login
+azvhd azure disks
+```
+
+Check the `!` lines. If the disk uses Azure Disk Encryption you will need the key (step 4). A
+Confidential VM disk cannot be read.
+
+**2. Snapshot it and get read-only access.** This is the step that writes to Azure.
+
+```sh
+azvhd azure open web01-os --snapshot --name web01 --duration 8h
+```
+
+The source disk is not modified, and the VM keeps running. Record the snapshot name from the output
+in your case notes.
+
+**3. Look at the layout.**
+
+```sh
+azvhd info web01
+```
+
+Note the volume labels, the cache directory, and the written size.
+
+**4. Unlock, if encrypted.**
+
+```sh
+azvhd unlock web01 -v 1 --keyvault
+```
+
+**5. Build the index.**
+
+```sh
+azvhd index web01 -v 1 > web01-index.json
+```
+
+This downloads the filesystem metadata once. Later commands are local except for file contents.
+
+**6. Explore.**
+
+```sh
+azvhd ls web01 -v 1 /Users -l
+azvhd find web01 -v 1 '*.ps1'
+azvhd tree web01 -v 1 /ProgramData/Microsoft/Windows/Start\ Menu -d 3
+azvhd stat web01 -v 1 /Users/alice/Downloads/invoice.pdf
+azvhd cat web01 -v 1 '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
+```
+
+Look for `x` flags (deleted) and `/$Orphan`. Compare `created` with `$FILE_NAME created` in `stat`.
+
+**7. Collect triage artifacts.**
+
+```sh
+azvhd collect web01 -v 1 -o ./case42 --dry-run | less
+azvhd collect web01 -v 1 -o ./case42
+```
+
+**8. Extract anything else of interest.** Address deleted or same-path entries by number.
+
+```sh
+azvhd cp web01 -v 1 -o ./case42 /Users/alice/Downloads/invoice.pdf '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
+azvhd cp web01 -v 1 -o ./case42 --deleted @115912
+```
+
+**9. Build a timeline.**
+
+```sh
+azvhd timeline web01 -v 1 -o ./case42/web01.body
+mactime -b ./case42/web01.body -d -z UTC > ./case42/web01-timeline.csv
+```
+
+**10. Preserve the record.** Keep with your case notes:
+
+- `./case42/azvhd-manifest.csv` (hashes and provenance of every extracted file),
+- `web01-index.json`,
+- the disk's `audit.jsonl`, `source.json` and `pageranges.json` from the cache directory shown by
+  `azvhd info`.
+
+**11. Clean up.**
+
+```sh
+azvhd azure close web01 --delete-snapshot     # or without --delete-snapshot, to keep it
+rm -r ~/.cache/azvhd/<cache directory>         # when you no longer need the local copy
+```
+
+For evidence-handling guidance, see [forensics/evidence-handling.md](../forensics/evidence-handling.md).
+For what to look for in the Azure guest artifacts, see
+[forensics/azure-artifacts.md](../forensics/azure-artifacts.md).
