@@ -411,7 +411,7 @@ recognized.
 | 400 | `no_snapshot` | `keyvault` without `snapshot`, and no snapshot was recorded by `azvhd azure open` for this disk |
 | 404 | `no_disk`, `no_volume` | Unknown disk or volume |
 | 409 | `not_encrypted` | The volume is not BitLocker or LUKS encrypted |
-| 422 | `bad_key` | The key (or, with a vault, no key in it) unlocked the volume. Nothing is saved. Counts toward the rate limit. |
+| 422 | `bad_key` | The key did not unlock the volume (with a vault: none of its keys did). Nothing is saved. Counts toward the rate limit. |
 | 422 | `no_vault` | The snapshot has no Azure Disk Encryption settings and its vault could not be found through a VM (the disk is no longer attached). Give `vault`. |
 | 422 | `keyvault_failed` | The disk uses a key-encryption key (not supported) |
 | 502 | `keyvault_failed` | The `az` CLI failed (the message is its last error line, scrubbed), or Key Vault returned a value that could not be read |
