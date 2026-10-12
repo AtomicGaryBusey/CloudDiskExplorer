@@ -118,6 +118,20 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         return fh, runs, fs.cluster_size
     if stream:
         raise ValueError("alternate data streams exist only on NTFS")
+    if volume.fs_type == "exfat":
+        from .exfat import ExfatError, ExfatStream
+
+        try:
+            found = fs.entry_at(entry["ref"])
+        except ExfatError:
+            found = _exfat_by_path(fs, entry)
+        try:
+            fh = ExfatStream(fs, found, raw=raw)
+        except ExfatError as exc:
+            raise ContentsUnavailable(str(exc)) from None
+        sector = fs.sector_size
+        runs = [(offset // sector, length // sector) for offset, length in fh.run_list]
+        return fh, runs, sector
     if volume.fs_type in ("ext", "xfs") and entry["ref"] is not None:
         node = fs.get_inode(entry["ref"])
         try:
@@ -194,6 +208,22 @@ class ValidLengthStream(io.RawIOBase):
         return len(data)
 
 
+def _exfat_by_path(fs, entry):
+    """Find an exFAT entry set by walking its path (for sets that cross into another cluster)."""
+    from .exfat import ExfatError
+
+    directory = None
+    parts = [p for p in entry["path"].split("/") if p]
+    for depth, part in enumerate(parts):
+        last = depth == len(parts) - 1
+        matches = [e for e in fs.directory(directory) if e.name.lower() == part.lower()
+                   and (not last or e.offset == entry["ref"]) and (last or (e.is_dir and not e.deleted))]
+        if not matches:
+            raise ExfatError(f"exFAT entry {entry['path']} not found")
+        directory = matches[0]
+    return directory
+
+
 def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
     """Absolute disk ranges backing file bytes [start, end)."""
     if not volume.is_contiguous:
@@ -218,7 +248,7 @@ def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
     if hasattr(fh, "prefetch_size"):  # WOF: the runs describe the compressed stream
         disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, fh.prefetch_size)))
         runs = []
-    fetch_limit = min(size, fh.valid) if isinstance(fh, ValidLengthStream) else size
+    fetch_limit = min(size, fh.valid) if isinstance(getattr(fh, "valid", None), int) else size
     offset = 0
     prefetched_to = 0
     while True:

@@ -128,8 +128,6 @@ class Session:
                 self.volume = get_volume(self.disk, args.volume, keys=self.keys)
             except (UnlockError, KeyError) as exc:
                 raise SystemExit(str(exc).strip("'\""))
-            if self.volume.fs_type == "exfat":
-                raise SystemExit(f"volume {self.volume.label} is exFAT, which azvhd can detect but not browse yet")
             if self.volume.encryption and not self.volume.unlocked:
                 raise SystemExit(f"volume {self.volume.label} is {self.volume.encryption}-encrypted; "
                                  f"unlock it first with `azvhd unlock {args.disk} -v {self.volume.label} ...`")

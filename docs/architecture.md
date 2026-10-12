@@ -208,7 +208,7 @@ Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded f
 ### 5. Filesystem parsers
 
 `detect_filesystem(fh)` tries, in order, `dissect.ntfs.NTFS`, `dissect.extfs.ExtFS`,
-`dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and `dissect.fat.exfat.ExFAT`, and returns the first that
+`dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and azvhd's own `exfat.ExFAT`, and returns the first that
 accepts the volume as `(fs_type, fs)`: `ntfs`, `ext`, `xfs`, `fat` or `exfat`. Any exception from a
 parser means "not this filesystem".
 
@@ -227,7 +227,8 @@ are made, never the resulting index (`tests/test_filesystems.py` checks this for
 | `_build_ntfs` | NTFS | If contiguous, prefetch every `$MFT` data run with `disk.prefetch_ranges`. Read the `$MFT` stream through dissect and parse it with `mftfast.parse_mft`. Resolve each record's path from its first non-DOS `$FILE_NAME`, checking that the parent record exists, is a directory and has the expected sequence number; otherwise the entry goes under `/$Orphan`. Insert one row per non-DOS name (so hard links get one row each). Records not in use are marked deleted. |
 | `_build_ext` | ext2/3/4 | If contiguous, `_ext_prefetch` fetches the used part of every inode table (from the group descriptors, skipping uninitialized groups; ext2 and ext3 descriptors have no unused-inode count, so their whole table), then the blocks of every directory inode. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
 | `_build_xfs` | XFS | If contiguous, `_xfs_prefetch` fetches, in batches across all allocation groups: every AGI header, then each level of every inode B+tree, then the inode chunks that hold allocated inodes, then the blocks of every extent-format directory. It parses the AGI and B+tree blocks itself with `struct`. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
-| `_build_walk` | FAT, exFAT | Walk the tree with dissect, depth first, with no prefetch. |
+| `_build_exfat` | exFAT | Walk the directories with `azvhd/exfat.py`, including deleted entry sets; `ref` is the byte offset of each entry's File directory entry. Directories are tracked by first cluster against loops. |
+| `_build_walk` | FAT | Walk the tree with dissect, depth first, with no prefetch. |
 
 `mftfast.parse_record` reads only `$STANDARD_INFORMATION` (four timestamps), `$FILE_NAME` (name,
 parent reference, namespace, two timestamps) and `$DATA` (unnamed: size; named: alternate data
@@ -262,7 +263,8 @@ on the name, with `*` and `?` translated) and `timeline` (all rows). The CLI pas
 |---|---|
 | NTFS | `fs.mft.get(ref)`; `record.open(stream)`; extents from `record.dataruns(stream)` in clusters |
 | ext, XFS | `fs.get_inode(ref)`; `node.open()`; extents from `files.node_runs(node)` in blocks (`dataruns` is a method in `dissect.extfs` and a property in `dissect.xfs`) |
-| FAT, exFAT | `fs.get(path)`; no extents |
+| FAT | `fs.get(path)`; no extents |
+| exFAT | `fs.entry_at(ref)` (falling back to a path lookup for entry sets that cross a cluster), then `ExfatStream`, which reads zeros past the valid data length; extents in sectors |
 
 `files.stream` reads in 4 MiB chunks. Before reading each 64 MiB window of a file, it prefetches the
 disk ranges behind that window in parallel (contiguous volumes only). `files.extract` writes the

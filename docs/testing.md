@@ -107,6 +107,18 @@ docker run --rm --privileged -v "$PWD/tests/fixtures:/out" debian:bookworm bash 
 The script writes `luks2.img.gz` and `luks2.sha256`. Commit both together. BitLocker has no
 image fixture: it is covered by `test_fvefix.py` and by the Azure integration checks.
 
+### Other fixtures
+
+All are built in Docker (`--privileged`, for loop mounts) by a script next to them, and each
+records the operating system's own view (sizes and SHA-256 values) as ground truth:
+
+| Fixture | Script | Contents | Tests |
+|---|---|---|---|
+| `ntfs-traps.img.gz`, `ntfs-traps.json` | `make-ntfs-traps.sh` | An ntfs-3g volume with what Windows refuses to create: case-only name differences, Win32-illegal names, 1,101 hard links, colon names | `test_ntfs_traps.py` |
+| `wof/` | captured from Windows | `WofCompressedData` streams (XPRESS 4K, LZX) with Windows' hashes | `test_wof.py` |
+| `prealloc-xfs.img.gz`, `prealloc-ext4.img.gz`, `prealloc.json` | `make-prealloc.sh` | `fallocate` over blocks of deleted files: an all-unwritten file, a partly written one, and one with a hole, an unwritten extent, then data | `test_prealloc.py` |
+| `exfat.img.gz`, `exfat.json` | `make-exfat.sh` | 310 files: long and Unicode names, a 300-entry directory over several clusters, interleaved fragmented files, a file extended without writing, a recoverable deleted file | `test_exfat.py` |
+
 ## What each test file covers
 
 ### `tests/test_blob.py`: the remote block layer
@@ -394,7 +406,8 @@ The acceptable outcomes are "indexed" (with whatever can still be read) and a cl
 A hang, a crash or an internal error counts as a failure. The script exits non-zero on a hang or
 crash.
 
-Latest runs (2026-10-12): 380 corrupted volumes. The first run found an ext4 crash on names that
+Latest runs (2026-10-12): 380 corrupted volumes, then 310 more (exFAT included) that also read every
+file's contents. The first run found an ext4 crash on names that
 aren't valid UTF-8 (fixed). Since then there have been no timeouts, crashes or internal errors.
 `tests/test_mftfast.py` separately fuzzes the MFT record parser with 3,000 mutated records.
 

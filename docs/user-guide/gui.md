@@ -349,6 +349,5 @@ See [SECURITY.md](../../SECURITY.md) for the full threat model.
 | "too many failed unlock attempts for volume ...; try again in N s" | 5 attempts with a wrong key failed within a minute. Wait the number of seconds shown, then check the key and try again. |
 | A volume shows "unknown" and cannot be opened | No supported filesystem was recognized. |
 | "volume ... is not indexed yet" | Build the index. |
-| An index build on an exFAT volume fails with `AttributeError: 'ExFAT' object has no attribute 'get'` | A known issue: exFAT volumes are detected but cannot be indexed yet. See [cli.md](cli.md#known-issues). |
 | `missing or wrong X-Azvhd-Token` when using the API directly | Send the token in the `X-Azvhd-Token` header. See [../reference/gui-api.md](../reference/gui-api.md). |
 | `bad Host header` | Use `127.0.0.1:PORT` or `localhost:PORT`, not another host name. |

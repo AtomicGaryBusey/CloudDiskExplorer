@@ -172,7 +172,7 @@ filesystem.
 | Form | Example | Meaning |
 |---|---|---|
 | `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
-| `@N` | `@115912` | The entry whose MFT segment number (NTFS) or inode number (ext, XFS) is `N`. FAT and exFAT entries have no number, so `@N` does not work there. |
+| `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume) is `N`. FAT entries have no number, so `@N` does not work there. |
 | `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS only: the alternate data stream `STREAM` of `PATH`. `PATH` may also be `@N`. |
 | `PATH::$DATA`, `PATH:STREAM:$DATA` | `/boot.ini::$DATA` | The Windows forms of the same: the main stream, and a named stream. |
 | `PATH:NAME:$TYPE` | `/Windows:$I30:$INDEX_ALLOCATION` | NTFS only, `cat` only: the raw contents of an attribute of type `$TYPE` (for example `$INDEX_ALLOCATION`, `$REPARSE_POINT`, `$LOGGED_UTILITY_STREAM`). `NAME` may be empty (`PATH::$REPARSE_POINT`). Useful for carving INDX slack. |
@@ -214,7 +214,8 @@ How the index is built depends on the filesystem:
 | NTFS | The whole `$MFT`, in one batch of parallel requests (when the volume is contiguous on disk) | azvhd's own MFT record parser (`azvhd/mftfast.py`) | Yes: MFT records not in use, flagged deleted |
 | ext2/3/4 | Used inode tables, then directory blocks (when contiguous). ext2 and ext3 group descriptors have no unused-inode count, so their whole inode tables are fetched. If the planner fails, the build logs `ext prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.extfs` | No |
 | XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs `xfs prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.xfs` | No |
-| FAT, exFAT | None | Directory walk with dissect | No |
+| FAT | None | Directory walk with dissect | No |
+| exFAT | None | azvhd's own reader (`azvhd/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters (which may have been reused); fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are listed but not entered. |
 
 "Contiguous" means the volume has an absolute offset on the disk: a partition, a linear LVM
 volume in one segment, a BitLocker volume, or a LUKS volume on one of these (its offset is shifted
@@ -225,7 +226,7 @@ The directory walk never enters the same directory inode twice. A crafted image 
 directory contains itself or an ancestor is indexed without looping: the walk skips the repeated
 directory, counts it in the index metadata (`directory_loops`), and prints
 `warning: N directory loops skipped (a directory reachable from itself)`. Entries without an inode
-number (FAT and exFAT) are not tracked this way.
+number (FAT) are tracked by their first cluster instead, and exFAT directories by theirs.
 
 NTFS details:
 
@@ -1033,12 +1034,12 @@ with an extra `url` key holding the URL without its query string.
 
 These are current behaviors to be aware of:
 
-- **`cp` skips deleted entries named explicitly.** An entry you name by path or `@N` is meant to
-  be copied even without `--deleted`, but currently it is left out, the summary says
-  `copied 0 of 0 file(s)`, and the command exits 0. Pass `--deleted` to copy a deleted entry.
-- **exFAT volumes are detected but cannot be indexed.** The directory walk calls `get()` on the
-  filesystem object, which `dissect.fat`'s exFAT parser does not provide, so `index` (and every
-  command that needs the index) ends with `azvhd: error: AttributeError: ...`.
+- **Storage Spaces:** only simple (striped) spaces. Mirror and parity spaces are reported, not read.
+- **EFS** files are exported as ciphertext; azvhd does not decrypt them.
+- **Data Deduplication** and cloud placeholder files are reported as unreadable (their data is
+  elsewhere).
+- **XFS B+tree-format directories** (very large directories) are read during the walk rather than
+  prefetched. That costs a few round trips per such directory; none occurred on the test disks.
 
 ## Walkthrough: an end-to-end investigation
 

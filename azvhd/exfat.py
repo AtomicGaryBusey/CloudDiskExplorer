@@ -1,0 +1,310 @@
+"""exFAT reader: directory entries, deleted entry sets, FAT chains and valid data length.
+
+dissect.fat's ExFAT class parses the whole directory tree, recursively, when the volume is opened.
+It skips deleted entries, does not protect against directory loops, and ignores the valid data
+length. azvhd needs a lazy, hostile-input-safe reader that the index walker drives, so this module
+reads the on-disk format directly (Microsoft's exFAT specification). Everything is little-endian.
+
+Entries are identified by the byte offset of their File directory entry in the volume. The index
+stores that offset as the entry's `ref`, so `@N` works and a deleted entry can be reopened exactly.
+"""
+
+from __future__ import annotations
+
+import io
+import struct
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+ENTRY = 32
+FILE, FILE_DELETED = 0x85, 0x05
+STREAM, NAME = 0x40, 0x41  # in-use bit (0x80) cleared
+END_OF_CHAIN = 0xFFFFFFF8
+ATTR_DIRECTORY = 0x10
+
+
+class ExfatError(ValueError):
+    pass
+
+
+@dataclass
+class Entry:
+    name: str
+    offset: int                 # byte offset of the File entry in the volume (the index `ref`)
+    attributes: int
+    deleted: bool
+    size: int                   # DataLength
+    valid: int                  # ValidDataLength: bytes past it read as zeros
+    first_cluster: int
+    contiguous: bool            # NoFatChain: clusters are consecutive, the FAT is not used
+    allocated: bool             # AllocationPossible: 0 means no clusters at all
+    btime: int | None
+    mtime: int | None
+    atime: int | None
+
+    @property
+    def is_dir(self) -> bool:
+        return bool(self.attributes & ATTR_DIRECTORY)
+
+
+def _timestamp(value: int, centiseconds: int, utc_offset: int) -> int | None:
+    """An exFAT timestamp as ns since 1970 (UTC when the entry records its offset)."""
+    if not value:
+        return None
+    date, time_ = value >> 16, value & 0xFFFF
+    try:
+        moment = datetime(1980 + (date >> 9), (date >> 5) & 15, date & 31,
+                          time_ >> 11, (time_ >> 5) & 63, (time_ & 31) * 2, tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    moment += timedelta(milliseconds=10 * min(centiseconds, 199))
+    if utc_offset & 0x80:  # OffsetValid: the time is local time at this offset (15-minute units)
+        quarters = utc_offset & 0x7F
+        if quarters >= 64:
+            quarters -= 128
+        moment -= timedelta(minutes=15 * quarters)
+    return int(moment.timestamp()) * 1_000_000_000 + moment.microsecond * 1000
+
+
+def set_checksum(primary: bytes, secondaries: list[bytes]) -> int:
+    """EntrySetChecksum (exFAT spec 6.3.3): over every byte of the set except the checksum field."""
+    checksum = 0
+    for index, byte in enumerate(primary + b"".join(secondaries)):
+        if index in (2, 3):
+            continue
+        checksum = (((checksum << 15) | (checksum >> 1)) + byte) & 0xFFFF
+    return checksum
+
+
+class ExFAT:
+    def __init__(self, fh):
+        self.fh = fh
+        fh.seek(0)
+        boot = fh.read(512)
+        if len(boot) < 512 or boot[3:11] != b"EXFAT   " or boot[510:512] != b"\x55\xaa":
+            raise ExfatError("not an exFAT boot sector")
+        (self.fat_offset, self.fat_length, heap_offset, self.cluster_count,
+         self.root_cluster) = struct.unpack_from("<IIIII", boot, 80)
+        sector_shift, cluster_shift = boot[108], boot[109]
+        if not 9 <= sector_shift <= 12 or sector_shift + cluster_shift > 25:
+            raise ExfatError("invalid exFAT sector or cluster size")
+        self.sector_size = 1 << sector_shift
+        self.cluster_size = 1 << (sector_shift + cluster_shift)
+        self.heap = heap_offset * self.sector_size
+        self.fat = self.fat_offset * self.sector_size
+        if not 2 <= self.root_cluster < self.cluster_count + 2:
+            raise ExfatError("exFAT root directory cluster out of range")
+        self.label = ""
+        for entry_type, data in self._raw_entries(self._read_clusters(self._chain(self.root_cluster)), 0)[1]:
+            if entry_type == 0x83:  # volume label
+                self.label = data[2 : 2 + 2 * min(data[1], 11)].decode("utf-16-le", "replace")
+
+    # -- clusters -----------------------------------------------------------------------------
+
+    def cluster_offset(self, cluster: int) -> int:
+        if not 2 <= cluster < self.cluster_count + 2:
+            raise ExfatError(f"cluster {cluster} is outside the cluster heap")
+        return self.heap + (cluster - 2) * self.cluster_size
+
+    def _chain(self, first: int, limit: int | None = None) -> list[int]:
+        """Follow the FAT from `first`. Stops at the end marker; a loop or a bad link is an error."""
+        limit = min(limit or self.cluster_count, self.cluster_count)
+        chain, seen = [], set()
+        cluster = first
+        while cluster < END_OF_CHAIN:
+            if cluster in seen or not 2 <= cluster < self.cluster_count + 2:
+                raise ExfatError(f"corrupt FAT chain at cluster {cluster}")
+            seen.add(cluster)
+            chain.append(cluster)
+            if len(chain) >= limit:
+                break
+            self.fh.seek(self.fat + 4 * cluster)
+            raw = self.fh.read(4)
+            if len(raw) < 4:
+                raise ExfatError("FAT is truncated")
+            cluster = struct.unpack("<I", raw)[0]
+        return chain
+
+    def clusters(self, entry: Entry) -> list[int]:
+        if not entry.allocated or not entry.size:
+            return []
+        count = -(-entry.size // self.cluster_size)
+        if entry.contiguous:
+            if entry.first_cluster < 2 or entry.first_cluster + count > self.cluster_count + 2:
+                raise ExfatError("file extends beyond the cluster heap")
+            return list(range(entry.first_cluster, entry.first_cluster + count))
+        if entry.deleted:
+            # Deleting a file leaves its FAT entries alone but frees the clusters, so a chain read
+            # now may belong to newer files. Only contiguous deleted files can be recovered.
+            raise ExfatError("deleted fragmented file: its cluster chain is no longer reliable")
+        chain = self._chain(entry.first_cluster, count)
+        if len(chain) < count:
+            raise ExfatError("FAT chain is shorter than the file")
+        return chain
+
+    def runs(self, entry: Entry) -> list[tuple[int, int]]:
+        """(volume byte offset, length) of the file's clusters, merged where consecutive."""
+        runs: list[list[int]] = []
+        for cluster in self.clusters(entry):
+            offset = self.cluster_offset(cluster)
+            if runs and runs[-1][0] + runs[-1][1] == offset:
+                runs[-1][1] += self.cluster_size
+            else:
+                runs.append([offset, self.cluster_size])
+        return [(o, n) for o, n in runs]
+
+    def _read_clusters(self, clusters: list[int]) -> bytes:
+        out = bytearray()
+        for cluster in clusters:
+            self.fh.seek(self.cluster_offset(cluster))
+            out += self.fh.read(self.cluster_size)
+        return bytes(out)
+
+    # -- directories --------------------------------------------------------------------------
+
+    def _raw_entries(self, data: bytes, base: int):
+        """Split a directory's bytes into entry sets: ([(offset, primary, secondaries)], [other])."""
+        sets, other = [], []
+        i = 0
+        while i + ENTRY <= len(data):
+            entry_type = data[i]
+            if entry_type == 0x00:  # end of directory
+                break
+            if entry_type in (FILE, FILE_DELETED):
+                count = data[i + 1]
+                secondaries = [data[i + ENTRY * k : i + ENTRY * (k + 1)] for k in range(1, count + 1)]
+                if 2 <= count <= 18 and all(len(s) == ENTRY for s in secondaries):
+                    sets.append((base + i, data[i : i + ENTRY], secondaries))
+                    i += ENTRY * (count + 1)
+                    continue
+            elif entry_type & 0x80 and entry_type not in (0xC0, 0xC1):
+                other.append((entry_type, data[i : i + ENTRY]))
+            i += ENTRY
+        return sets, other
+
+    def _parse_set(self, offset: int, primary: bytes, secondaries: list[bytes]) -> Entry | None:
+        deleted = primary[0] == FILE_DELETED
+        stream = secondaries[0]
+        if stream[0] & 0x7F != STREAM or (not deleted and stream[0] != 0xC0):
+            return None
+        name_length = stream[3]
+        names = [s for s in secondaries[1:] if s[0] & 0x7F == NAME]
+        if not names or (not deleted and any(s[0] != 0xC1 for s in names)):
+            return None
+        name = b"".join(s[2:32] for s in names).decode("utf-16-le", "replace")[:name_length]
+        attributes, = struct.unpack_from("<H", primary, 4)
+        created, modified, accessed = struct.unpack_from("<III", primary, 8)
+        flags = stream[1]
+        valid, = struct.unpack_from("<Q", stream, 8)
+        first_cluster, = struct.unpack_from("<I", stream, 20)
+        size, = struct.unpack_from("<Q", stream, 24)
+        return Entry(
+            name=name, offset=offset, attributes=attributes, deleted=deleted, size=size,
+            valid=min(valid, size), first_cluster=first_cluster, contiguous=bool(flags & 2),
+            allocated=bool(flags & 1),
+            btime=_timestamp(created, primary[20], primary[22]),
+            mtime=_timestamp(modified, primary[21], primary[23]),
+            atime=_timestamp(accessed, 0, primary[24]),
+        )
+
+    def directory(self, entry: Entry | None = None) -> list[Entry]:
+        """Entries of a directory (the root if `entry` is None), deleted ones included."""
+        if entry is None:
+            clusters = self._chain(self.root_cluster)
+        else:
+            clusters = self.clusters(entry)
+        data = self._read_clusters(clusters)
+        result = []
+        # An entry set can cross a cluster boundary, so parse the joined bytes and map each set's
+        # position back to the volume offset of its cluster.
+        sets, _ = self._raw_entries(data, 0)
+        for position, primary, secondaries in sets:
+            cluster = clusters[position // self.cluster_size]
+            offset = self.cluster_offset(cluster) + position % self.cluster_size
+            parsed = self._parse_set(offset, primary, secondaries)
+            if parsed is not None and parsed.name:
+                result.append(parsed)
+        return result
+
+    def entry_at(self, offset: int) -> Entry:
+        """Re-read the entry set whose File entry is at volume byte `offset` (an index `ref`)."""
+        if offset < self.heap or (offset - self.heap) % ENTRY:
+            raise ExfatError(f"no exFAT directory entry at offset {offset}")
+        self.fh.seek(offset)
+        primary = self.fh.read(ENTRY)
+        if len(primary) < ENTRY or primary[0] not in (FILE, FILE_DELETED):
+            raise ExfatError(f"no exFAT directory entry at offset {offset}")
+        count = primary[1]
+        if not 2 <= count <= 18:
+            raise ExfatError(f"corrupt exFAT entry set at offset {offset}")
+        if (offset - self.heap) % self.cluster_size + ENTRY * (count + 1) > self.cluster_size:
+            # The set continues in the directory's next cluster, which need not be adjacent; the
+            # caller finds it again through its directory instead.
+            raise ExfatError(f"exFAT entry set at offset {offset} crosses a cluster boundary")
+        rest = self.fh.read(ENTRY * count)
+        secondaries = [rest[ENTRY * k : ENTRY * (k + 1)] for k in range(count)]
+        parsed = self._parse_set(offset, primary, secondaries) if len(rest) == ENTRY * count else None
+        if parsed is not None and not parsed.deleted and \
+                set_checksum(primary, secondaries) != struct.unpack_from("<H", primary, 2)[0]:
+            parsed = None  # not the entry set the index recorded (or damaged since)
+        if parsed is None:
+            raise ExfatError(f"corrupt exFAT entry set at offset {offset}")
+        return parsed
+
+    def open(self, entry: Entry) -> "ExfatStream":
+        return ExfatStream(self, entry)
+
+
+class ExfatStream(io.RawIOBase):
+    """A file's contents: its clusters up to DataLength, zeros past ValidDataLength (as Windows)."""
+
+    def __init__(self, fs: ExFAT, entry: Entry, raw: bool = False):
+        super().__init__()
+        self.fs, self.entry = fs, entry
+        self.size = entry.size
+        self.valid = entry.size if raw else entry.valid
+        self.run_list = fs.runs(entry)
+        self._pos = 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self._pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self._pos = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self.size}[whence] + offset
+        return self._pos
+
+    def read(self, n=-1):
+        end = self.size if n is None or n < 0 else min(self.size, self._pos + n)
+        out = bytearray()
+        while self._pos < end:
+            if self._pos >= self.valid:
+                out += bytes(end - self._pos)
+                self._pos = end
+                break
+            stop = min(end, self.valid)
+            position = 0
+            for offset, length in self.run_list:
+                if position + length > self._pos:
+                    take = min(stop - self._pos, position + length - self._pos)
+                    self.fs.fh.seek(offset + self._pos - position)
+                    data = self.fs.fh.read(take)
+                    if not data:
+                        raise ExfatError("short read from the cluster heap")
+                    out += data
+                    self._pos += len(data)
+                    break
+                position += length
+            else:
+                raise ExfatError("file data runs end before its size")
+        return bytes(out)
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[: len(data)] = data
+        return len(data)

@@ -165,7 +165,7 @@ def open_index(path: Path) -> Index:
 def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     index = Index(path)
     index._reset()
-    builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs}
+    builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat}
     builder = builders.get(volume.fs_type, _build_walk)
     start = time.perf_counter()
     info = builder(volume, disk, index, log)
@@ -450,6 +450,59 @@ def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
             continue
     log(f"prefetching XFS directory blocks ({dirs} directories, {len(ranges)} extents)")
     disk.prefetch_ranges(ranges, _progress(log, "directories"))
+
+
+# -- exFAT ------------------------------------------------------------------------------------
+
+def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
+    """Walk an exFAT volume with azvhd's own reader, including deleted entry sets.
+
+    `ref` is the byte offset of each entry's File directory entry in the volume, so `@N` and the
+    content reader find the exact entry again, deleted or not. Deleted directories are listed but
+    not entered: their clusters may already belong to other files.
+    """
+    from .exfat import ExfatError
+
+    fs = volume.fs
+    rows = [("/", None, "", "dir", 0, None, 0, None, None, None, None, None, None, None, None, ATTR_DIR_EXFAT)]
+    count = errors = loops = 0
+    stack = [("/", None)]
+    seen = {fs.root_cluster}
+    while stack:
+        path, directory = stack.pop()
+        try:
+            children = fs.directory(directory)
+        except (ExfatError, OSError) as exc:
+            errors += 1
+            log(f"  unreadable directory {path}: {exc}")
+            continue
+        for child in children:
+            child_path = _join(path, child.name)
+            kind = "dir" if child.is_dir else "file"
+            rows.append((child_path, path, child.name, kind, 0 if child.is_dir else child.size, child.offset,
+                         int(child.deleted), child.btime, child.mtime, None, child.atime, None, None, None, None,
+                         child.attributes))
+            count += 1
+            if child.is_dir and not child.deleted:
+                key = child.first_cluster if child.allocated else None
+                if key is not None and key in seen:
+                    loops += 1
+                    continue
+                if key is not None:
+                    seen.add(key)
+                stack.append((child_path, child))
+            if len(rows) >= BATCH:
+                index._insert(rows)
+                rows.clear()
+                log(f"  indexed {count} entries")
+    index._insert(rows)
+    log(f"indexed {count} entries ({errors} unreadable directories)")
+    if loops:
+        log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
+    return {"names": count, "unreadable_dirs": errors, "directory_loops": loops}
+
+
+ATTR_DIR_EXFAT = 0x10
 
 
 # -- generic directory walk ------------------------------------------------------------------

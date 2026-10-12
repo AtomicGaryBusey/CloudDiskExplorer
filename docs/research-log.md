@@ -408,10 +408,21 @@ among them the registry transaction logs. Windows' hashes (on a seeded volume) a
 stale data reachable on purpose with `cat --raw`
 ([findings/stale-data-in-preallocated-space.md](findings/stale-data-in-preallocated-space.md)).
 
-## 23. Open questions
+## 23. exFAT, with its own reader
+
+dissect.fat's exFAT class parses the whole tree recursively when the volume opens. It skips deleted
+entries, has no loop protection, and ignores the valid data length. Rather than patch it, azvhd now
+reads exFAT itself (`azvhd/exfat.py`, about 300 lines from Microsoft's specification). It reads
+directory entry sets lazily, verifies the set checksum before reopening an entry by offset, follows
+FAT chains with loop and range checks, and reads zeros past the valid data length. It lists deleted
+entry sets, and recovers contiguous deleted files from their old clusters. A Linux-built image
+with 310 files (long and Unicode names, a 300-entry multi-cluster directory, interleaved fragmented
+files, a file extended without writing, deleted files) matches Linux's hashes. The deleted file is
+recovered byte for byte. 150 corrupted images: no hangs or crashes.
+
+## 24. Open questions
 
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
-- exFAT browsing (dissect.fat has only a low-level exFAT parser).
 - Storage Spaces mirror/parity layouts; EFS decryption with a user's key; deduplicated files.

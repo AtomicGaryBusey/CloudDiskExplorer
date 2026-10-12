@@ -102,8 +102,8 @@ azvhd's own `mftfast.py`.
   memory use, but azvhd runs no code from the image.
 
 Remaining risk: denial of service. A crafted image may make a parser slow or memory-hungry, and
-azvhd has no global time or memory limit. exFAT is detected but not browsed, so it is not walked
-at all.
+azvhd has no global time or memory limit. The exFAT reader limits every FAT chain to the volume's
+cluster count and rejects chains that loop or leave the cluster heap.
 
 ### Path traversal and overwrites
 
@@ -290,8 +290,7 @@ you put them. Treat all of these as evidence:
 
 These are known weaknesses in the current version:
 
-- **No resource limits** on parsing hostile images, and no directory-loop protection on FAT and
-  exFAT (see [Parser faults](#parser-faults)).
+- **No resource limits** on parsing hostile images (see [Parser faults](#parser-faults)).
 - **Secrets as arguments**: `unlock --recovery-password` and `--passphrase`, and SAS URLs given
   directly as `DISK` arguments, are visible in the process list.
 - **Unlock rate limit in memory**: the GUI's failed-attempt count starts again when the server

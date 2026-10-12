@@ -95,11 +95,13 @@ def detect_filesystem(fh):
     ntfsfix.patch()  # dissect.ntfs drops attributes at the end of full MFT records
     xfsfix.patch()  # dissect.xfs reads unwritten (preallocated) extents as data
     from dissect.extfs import ExtFS
-    from dissect.fat import exfat, fat
+    from dissect.fat import fat
     from dissect.ntfs import NTFS
     from dissect.xfs import XFS
 
-    for name, parser in (("ntfs", NTFS), ("ext", ExtFS), ("xfs", XFS), ("fat", fat.FATFS), ("exfat", exfat.ExFAT)):
+    from .exfat import ExFAT
+
+    for name, parser in (("ntfs", NTFS), ("ext", ExtFS), ("xfs", XFS), ("fat", fat.FATFS), ("exfat", ExFAT)):
         try:
             fh.seek(0)
             return name, parser(fh)
