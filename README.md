@@ -28,13 +28,18 @@ filesystem's core metadata in a few large parallel batches, then builds a local 
 
 Volumes inside LVM (linear logical volumes), BitLocker and LUKS get the same planners.
 
-Measured from a home connection (about 7 MB/s) against real Azure disks:
+Measured against real Azure disk snapshots with a cold cache, from a home connection (about
+7 MB/s) and from a VM in the same Azure region ([full results](docs/benchmarks.md)):
 
-| Disk | Full index | Downloaded |
-|---|---|---|
-| Windows Server 2019, 127 GB NTFS | 75 s, 158,074 names | 123 MiB |
-| Windows Server 2016, 127 GB NTFS (other continent) | 58 s, 152,475 names | 113 MiB |
-| Ubuntu 20.04, 30 GB ext4 | 16 s, 69,221 entries | 64 MiB |
+| Disk | Entries | Downloaded | From home | In the same region |
+|---|---|---|---|---|
+| Windows Server 2019, 127 GB, NTFS | 158,074 | 129 MiB | ~20 s | 6.1 s |
+| Windows Server 2022, ADE (BitLocker + NTFS) | 147,411 | 127 MiB | 24 s | 6.8 s |
+| Ubuntu 20.04, 30 GB, ext4 | 69,221 | 64 MiB | 16–32 s | 9.3 s |
+| RHEL 9 `/usr` on LVM, XFS | 57,555 | 63 MiB | 17 s | 6.9 s |
+| Ubuntu 22.04, ADE (LUKS2 + ext4) | 76,107 | 112 MiB | (not remeasured) | 18.0 s |
+
+A full Windows triage collection (695 files, 650 MB, index included) takes 16 seconds in-region.
 
 After that, browsing is local (`ls`, `find` and `tree` take well under a second), and only file
 contents are fetched. The cache is persistent, so reopening a disk costs nothing.
@@ -84,6 +89,7 @@ azvhd stat web01 /Users/alice/Downloads/invoice.pdf  # all timestamps, MFT refer
 azvhd cp web01 /Windows/System32/config -r -o ./case42   # files + azvhd-manifest.csv
 azvhd collect web01 -o ./case42          # triage artifact set, chosen by filesystem (see --list)
 azvhd timeline web01 -o web01.body        # then: mactime -b web01.body
+azvhd diff web01 web01 -a 3@vss1 -b 3     # what changed since the shadow copy (also: two snapshots)
 azvhd pageranges web01
 ```
 
@@ -156,7 +162,11 @@ Windows volumes default to `windows` + `azure-windows`; Linux volumes to `linux`
 - `cp` sanitizes every path component, never writes outside the output directory, and never
   overwrites a file. Colliding entries get a ` (deleted, ref N)` suffix. The manifest maps each
   original path to its output file.
-- Malformed MFT records are skipped and counted, rather than aborting the index.
+- Malformed MFT records are skipped and counted, rather than aborting the index. The ext, XFS,
+  NTFS, GPT, WOF and Storage Spaces parsing paths are fuzzed (see [docs/testing.md](docs/testing.md#fuzzing)).
+- A file whose contents can't be read correctly (deduplicated, cloud placeholder, corrupt WOF data)
+  is reported as an error and never extracted as zeros. EFS-encrypted files are flagged in the
+  manifest.
 
 Any command also accepts a local raw or fixed-VHD image path instead of a saved name.
 
