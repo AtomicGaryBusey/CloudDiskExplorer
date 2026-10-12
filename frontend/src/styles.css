@@ -380,6 +380,12 @@ body {
   color: var(--colorPaletteMarigoldForeground2, #c19c00);
   flex: none;
 }
+
+.icon-locked {
+  color: var(--colorPaletteDarkOrangeForeground1, #da3b01);
+  flex: none;
+  vertical-align: text-bottom;
+}
 .icon-file {
   color: var(--colorNeutralForeground3);
   flex: none;

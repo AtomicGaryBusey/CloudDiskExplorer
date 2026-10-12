@@ -298,9 +298,16 @@ flowchart LR
 ```
 
 - `Library` opens each saved disk on first use and keeps it open for the life of the server.
-  `forget(name)` closes it (when a disk is replaced or removed).
+  `forget(name)` closes it (when a disk is replaced or removed). `refresh(name)` (from
+  `GET /api/disks/{disk}?refresh=1`) resolves the source again and reopens the disk if its URL
+  changed and no job is using it; otherwise it drops the cached layout.
 - `DiskState` holds the disk object and caches its layout (the volume list) after the first call.
-  It finds the filesystem inside an encrypted volume from `volumes.json` when a key is saved.
+  It finds the filesystem inside an encrypted volume from `volumes.json` (or, for local images, an
+  in-memory record) when a key is saved; if nothing is recorded yet, it unlocks with the saved key
+  once to find out. `unlock_volume` verifies a key as `azvhd unlock` does (unlock, detect the
+  filesystem, `cli.save_key`), records the filesystem, invalidates the layout and the volume's
+  parsed state, and rate-limits failed attempts per volume. Key Vault keys come from
+  `cli.keyvault_key`, shared with `azvhd unlock --keyvault`.
 - `VolumeState` opens the volume through its own `DiskView`, unlocking with the saved key (HTTP 423
   if there is none), and opens the index as a `SharedIndex`. The index path is computed with the
   CLI's `Session.index_path`, so the CLI and GUI share index files.
@@ -316,7 +323,8 @@ flowchart LR
 login. It lists disks and snapshots with `az resource list` and `az disk|snapshot show --ids`,
 creates incremental snapshots tagged `created-by=azvhd`, grants and revokes read-only access, and
 deletes snapshots. `write_secret` writes files with mode 0600 in a 0700 directory, through a
-temporary file and an atomic rename. Only the `azure` subcommands and `unlock --keyvault` call it.
+temporary file and an atomic rename. Only the `azure` subcommands and Key Vault unlocks (`unlock --keyvault`, and the GUI's Key Vault
+option, both through `cli.keyvault_key`) call it.
 See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
 
 ## On-disk layout

@@ -36,7 +36,8 @@ azvhd unlock db01  -v 1 --passphrase '...'        # LUKS
 
 `unlock` checks that the key opens the volume, reports the filesystem inside, and saves the key
 under `~/.config/azvhd/keys/` with mode 0600. Later commands, and the GUI, unlock the volume
-automatically. Treat that directory as sensitive: anyone who can read it can decrypt the volume.
+automatically. In the GUI, **Unlock…** on a locked volume does the same, with Key Vault, a BEK or
+key file, or a recovery password or passphrase. Treat that directory as sensitive: anyone who can read it can decrypt the volume.
 
 ## What we measured (Windows Server 2022, ADE)
 

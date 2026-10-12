@@ -37,6 +37,30 @@ export interface VolumeInfo {
   description: string;
   offset: number | null;
   indexed: boolean;
+  /** "bitlocker" or "luks" for an encrypted volume, else null. */
+  encryption: "bitlocker" | "luks" | null;
+  /** A key is saved for this volume (by Unlock… or `azvhd unlock`). */
+  key_saved: boolean;
+  /** Encrypted, and no saved key unlocks it: it cannot be opened or indexed until unlocked. */
+  locked?: boolean;
+}
+
+/** An encrypted volume that must be unlocked before it can be opened or indexed. */
+export const isLocked = (v: Pick<VolumeInfo, "encryption" | "key_saved" | "locked">) =>
+  !!v.encryption && (v.locked ?? !v.key_saved);
+
+/** Exactly one unlock method. File contents are sent base64-encoded; nothing is echoed back. */
+export type UnlockBody =
+  | { recovery_password: string }
+  | { bek_base64: string }
+  | { passphrase: string }
+  | { keyfile_base64: string }
+  | { keyvault: true; snapshot?: string };
+
+export interface UnlockResult {
+  unlocked: true;
+  encryption: "bitlocker" | "luks";
+  fs_type: string | null;
 }
 
 export interface DiskInfo extends DiskSummary {
@@ -129,7 +153,11 @@ export const api = {
   disks: async () => (await call<DiskSummary[]>("GET", "/api/disks")).data,
   addDisk: async (name: string, url: string) => (await call<DiskSummary>("POST", "/api/disks", { name, url })).data,
   removeDisk: async (name: string) => (await call<unknown>("DELETE", `/api/disks/${enc(name)}`)).data,
-  disk: async (name: string) => (await call<DiskInfo>("GET", `/api/disks/${enc(name)}`)).data,
+  /** With refresh, the server re-reads the source URL and the volume list (e.g. after a CLI unlock). */
+  disk: async (name: string, refresh = false) =>
+    (await call<DiskInfo>("GET", `/api/disks/${enc(name)}${refresh ? "?refresh=1" : ""}`)).data,
+  unlock: async (disk: string, volume: string, body: UnlockBody) =>
+    (await call<UnlockResult>("POST", `${volBase(disk, volume)}/unlock`, body)).data,
   ls: async (disk: string, volume: string, path: string, deleted = true) =>
     (await call<Entry[]>("GET", `${volBase(disk, volume)}/ls?path=${enc(path)}&deleted=${deleted ? 1 : 0}`)).data,
   entry: async (disk: string, volume: string, path: string, ref?: number | null) =>

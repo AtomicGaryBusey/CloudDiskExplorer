@@ -519,23 +519,45 @@ def cmd_unlock(args):
 
 def _keyvault_key(args, encryption: str) -> dict:
     """Fetch the Azure Disk Encryption key for this disk's snapshot from Key Vault."""
+    try:
+        return keyvault_key(args.disk, encryption, args.snapshot)
+    except KeyVaultError as exc:
+        raise SystemExit(str(exc))
+
+
+class KeyVaultError(Exception):
+    """Fetching an Azure Disk Encryption key failed. `code` says why, for callers other than the CLI."""
+
+    def __init__(self, message: str, code: str):
+        super().__init__(message)
+        self.code = code
+
+
+def keyvault_key(disk: str, encryption: str, snapshot: str | None = None) -> dict:
+    """The Azure Disk Encryption key for a saved disk, as an unlock key (see disk.unlock).
+
+    `snapshot` is a snapshot name or ID; by default, the one recorded by `azvhd azure open`.
+    Raises KeyVaultError with code "no_snapshot", "no_ade", "kek_unsupported" or "azure".
+    """
     from . import azure
 
-    snapshot = args.snapshot or _azure_state().get(args.disk, {}).get("snapshot")
+    snapshot = snapshot or _azure_state().get(disk, {}).get("snapshot")
     if not snapshot:
-        raise SystemExit("--keyvault needs the snapshot: open the disk with `azvhd azure open`, or pass --snapshot")
+        raise KeyVaultError("--keyvault needs the snapshot: open the disk with `azvhd azure open`, or pass --snapshot",
+                            "no_snapshot")
     try:
         target = azure.find(snapshot, None)
         settings = azure.az("snapshot", "show", "--ids", target["id"], "--query", "encryptionSettingsCollection")
         secret_urls = [s["diskEncryptionKey"]["secretUrl"] for s in (settings or {}).get("encryptionSettings") or []
                        if s.get("diskEncryptionKey")]
         if not secret_urls:
-            raise SystemExit("this snapshot has no Azure Disk Encryption settings")
+            raise KeyVaultError("this snapshot has no Azure Disk Encryption settings", "no_ade")
         if any(s.get("keyEncryptionKey") for s in settings["encryptionSettings"]):
-            raise SystemExit("this disk uses a key-encryption key (KEK); unwrapping it isn't supported yet")
+            raise KeyVaultError("this disk uses a key-encryption key (KEK); unwrapping it isn't supported yet",
+                                "kek_unsupported")
         value = azure.az("keyvault", "secret", "show", "--id", secret_urls[0], "--query", "value")
     except azure.AzureError as exc:
-        raise SystemExit(f"azure: {exc}")
+        raise KeyVaultError(f"azure: {exc}", "azure") from None
     raw = base64.b64decode(value)
     # ADE stores the BitLocker external key (.BEK) for Windows and the LUKS passphrase for Linux.
     return {"bek": raw} if encryption == "bitlocker" else {"passphrase": raw}

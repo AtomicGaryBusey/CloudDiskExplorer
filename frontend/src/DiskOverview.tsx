@@ -1,6 +1,6 @@
 import { Button, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
-import { DatabaseSearch20Regular, Open16Regular } from "@fluentui/react-icons";
-import type { Job } from "./api";
+import { DatabaseSearch20Regular, LockClosed16Regular, LockOpen16Regular, Open16Regular } from "@fluentui/react-icons";
+import { isLocked, type Job, type VolumeInfo } from "./api";
 import type { DiskState } from "./ExplorerTree";
 import { formatBytes, formatCount, fsLabel } from "./format";
 
@@ -10,10 +10,11 @@ interface Props {
   jobs: Job[];
   onOpenVolume: (label: string) => void;
   onBuildIndex: (label: string) => void;
+  onUnlock: (volume: VolumeInfo) => void;
   onRetry: () => void;
 }
 
-export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, onRetry }: Props) {
+export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, onUnlock, onRetry }: Props) {
   if (state === undefined || state === "loading")
     return (
       <div className="empty-state">
@@ -73,22 +74,32 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
             const job = jobs.find(
               (j) => j.kind === "index" && j.disk === name && j.volume === v.label && j.status === "running",
             );
+            const locked = isLocked(v);
+            const openable = !!v.fs_type && !locked;
             return (
               <tr key={v.label} style={{ borderTop: "1px solid var(--colorNeutralStroke2)" }}>
                 <td style={{ padding: "6px 12px 6px 0" }} className="mono">
-                  {v.label}
+                  {locked && <LockClosed16Regular className="icon-locked" aria-label="Locked" />} {v.label}
                 </td>
-                <td style={{ padding: "6px 12px 6px 0" }}>{fsLabel(v.fs_type)}</td>
+                <td style={{ padding: "6px 12px 6px 0" }}>
+                  {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : "LUKS"}, locked` : fsLabel(v.fs_type)}
+                </td>
                 <td style={{ padding: "6px 12px 6px 0", textAlign: "right" }}>{formatBytes(v.size)}</td>
                 <td style={{ padding: "6px 12px 6px 0" }}>{v.description}</td>
                 <td style={{ padding: "6px 12px 6px 0" }}>
-                  {job ? <Spinner size="extra-tiny" label="Indexing…" /> : v.indexed ? "Ready" : v.fs_type ? "Not built" : "—"}
+                  {job ? <Spinner size="extra-tiny" label="Indexing…" /> : v.indexed ? "Ready" : openable ? "Not built" : "—"}
                 </td>
                 <td style={{ padding: "6px 0", display: "flex", gap: 6 }}>
-                  <Button size="small" icon={<Open16Regular />} disabled={!v.fs_type} onClick={() => onOpenVolume(v.label)}>
-                    Open
-                  </Button>
-                  {v.fs_type && !v.indexed && !job && (
+                  {locked ? (
+                    <Button size="small" appearance="primary" icon={<LockOpen16Regular />} onClick={() => onUnlock(v)}>
+                      Unlock…
+                    </Button>
+                  ) : (
+                    <Button size="small" icon={<Open16Regular />} disabled={!openable} onClick={() => onOpenVolume(v.label)}>
+                      Open
+                    </Button>
+                  )}
+                  {openable && !v.indexed && !job && (
                     <Button
                       size="small"
                       appearance="primary"

@@ -13,12 +13,16 @@ Security model:
   ticket (60 s, bound to one disk, volume and path) and puts only that in the URL.
 - No CORS headers are ever sent, OPTIONS is refused, and JSON bodies must be application/json,
   so other origins cannot make preflighted requests or read responses.
+- Unlock keys (passphrases, recovery passwords, key files) are never echoed in responses, errors or
+  logs, and failed unlock attempts are rate-limited per volume.
 - SAS query strings never appear in API responses: errors are scrubbed and each response is
   checked for the open disks' SAS tokens. File contents are never echoed in error messages.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
 import json
 import mimetypes
@@ -38,7 +42,7 @@ from .. import __version__, cli
 from ..index import build_index
 from .export import collect_targets, export
 from .jobs import JobManager
-from .state import ApiError, Library, VolumeState, entry_json, resolve_entry, scrub
+from .state import MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, entry_json, resolve_entry, scrub
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
@@ -96,10 +100,13 @@ class App:
             self._tickets[ticket] = (now + TICKET_SECONDS, name, label, entry["path"], entry["ref"], stream)
         return {"ticket": ticket, "expires_in": TICKET_SECONDS}
 
-    def redeem_ticket(self, ticket: str, name, label) -> tuple:
-        """Consume a ticket; return the (path, ref, stream) it grants if issued for this disk and volume."""
+    def redeem_ticket(self, ticket: str, name, label, consume: bool = True) -> tuple:
+        """Consume a ticket; return the (path, ref, stream) it grants if issued for this disk and volume.
+
+        With consume=False (HEAD requests) the ticket is checked but stays valid.
+        """
         with self.lock:
-            grant = self._tickets.pop(ticket, None)
+            grant = self._tickets.pop(ticket, None) if consume else self._tickets.get(ticket)
         if grant is None or grant[0] < time.monotonic() or grant[1:3] != (name, label):
             raise ApiError(401, "download ticket is missing, expired, already used, or for another file",
                            "bad_ticket")
@@ -144,21 +151,95 @@ class App:
         self.library.forget(name)
         return {"removed": name}
 
-    def disk_info(self, name):
+    def _layout(self, name) -> dict:
         state = self.library.disk(name)
         try:
-            layout = state.layout()
+            return state.layout()
         except ApiError:
             raise
         except Exception as exc:
-            raise ApiError(502, f"cannot read disk {name!r}: {scrub(exc)}", "read_failed") from None
+            raise ApiError(502, f"cannot read disk {name!r}: {scrub(exc, state.secret())}", "read_failed") from None
+
+    def disk_info(self, name, refresh=False):
+        if refresh:
+            busy = any(j["status"] == "running" and j.get("disk") == name for j in self.jobs.list())
+            self.library.refresh(name, busy=busy)
+        layout = self._layout(name)
         return {"name": name, "description": cli._describe(cli._load_sources().get(name, "")), **layout}
 
-    def volume(self, name, label) -> VolumeState:
-        disk = self.library.disk(name)
-        if label not in disk.labels():
+    def volume(self, name, label, allow_locked=False) -> VolumeState:
+        info = next((v for v in self._layout(name)["volumes"] if v["label"] == label), None)
+        if info is None:
             raise ApiError(404, f"no volume {label!r} on {name!r}", "no_volume")
-        return disk.volume(label)
+        if info.get("locked") and not allow_locked and label not in cli.load_keys(name):
+            raise ApiError(423, f"volume {label} is {info['encryption']}-encrypted; unlock it with Unlock… in the "
+                                f"GUI or `azvhd unlock {name} -v {label} ...`", "locked")
+        return self.library.disk(name).volume(label)
+
+    # -- unlocking ---------------------------------------------------------------------------
+
+    def unlock(self, name, label, body) -> dict:
+        """Verify and save a key for an encrypted volume, like `azvhd unlock`.
+
+        Key material is never echoed: every error message here is fixed text.
+        """
+        self.volume(name, label, allow_locked=True)  # 404 for unknown disks and volumes
+        methods = [m for m in ("recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault")
+                   if m in body]
+        extra = set(body) - {"recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault",
+                             "snapshot"}
+        if len(methods) != 1 or extra or ("snapshot" in body and methods != ["keyvault"]):
+            raise ApiError(400, "give exactly one of recovery_password, bek_base64, passphrase, keyfile_base64 "
+                                "or keyvault (snapshot only with keyvault)", "bad_request")
+        method = methods[0]
+        value = body[method]
+        allowed = {"bitlocker": ("recovery_password", "bek_base64", "keyvault"),
+                   "luks": ("passphrase", "keyfile_base64", "keyvault")}
+
+        def get_key(encryption):
+            if method not in allowed[encryption]:
+                raise ApiError(400, f"{method} cannot unlock a {encryption} volume", "wrong_method")
+            if method in ("recovery_password", "passphrase"):
+                if not isinstance(value, str) or not value or len(value) > MAX_KEY_TEXT:
+                    raise ApiError(400, f"{method} must be a non-empty string of at most {MAX_KEY_TEXT} characters",
+                                   "bad_request")
+                return {method: value}
+            if method in ("bek_base64", "keyfile_base64"):
+                if not isinstance(value, str) or not value or len(value) > (MAX_KEY_FILE // 3 + 1) * 4 + 4:
+                    raise ApiError(400, f"{method} must be base64 of a file of at most {MAX_KEY_FILE // 1024} KiB",
+                                   "bad_request")
+                try:
+                    data = base64.b64decode(value, validate=True)
+                except (binascii.Error, ValueError):
+                    raise ApiError(400, f"{method} is not valid base64", "bad_request") from None
+                if not data or len(data) > MAX_KEY_FILE:
+                    raise ApiError(400, f"the file must be 1 byte to {MAX_KEY_FILE // 1024} KiB", "bad_request")
+                return {"bek" if method == "bek_base64" else "keyfile": data}
+            # Key Vault (Azure Disk Encryption), through the az CLI; runs synchronously.
+            if value is not True:
+                raise ApiError(400, "keyvault must be true", "bad_request")
+            snapshot = body.get("snapshot")
+            if snapshot is not None and (not isinstance(snapshot, str) or not snapshot.strip()):
+                raise ApiError(400, "snapshot must be a snapshot name or resource ID", "bad_request")
+            try:
+                return cli.keyvault_key(name, encryption, snapshot.strip() if snapshot else None)
+            except cli.KeyVaultError as exc:
+                if exc.code == "no_snapshot":
+                    raise ApiError(400, "Key Vault needs the snapshot: give its name or resource ID, or open the "
+                                        "disk with `azvhd azure open`", "no_snapshot") from None
+                status = 502 if exc.code == "azure" else 422
+                raise ApiError(status, scrub(exc), "keyvault_failed") from None
+            except Exception:
+                raise ApiError(502, "Key Vault returned a key azvhd could not read", "keyvault_failed") from None
+
+        try:
+            return self.library.disk(name).unlock_volume(label, get_key)
+        except ApiError:
+            raise
+        except Exception as exc:
+            # Fixed text only: an unexpected exception could carry key material.
+            print(f"azvhd gui: unlock {label}: {type(exc).__name__}", file=sys.stderr)
+            raise ApiError(500, "unlock failed unexpectedly", "internal") from None
 
     # -- index -------------------------------------------------------------------------------
 
@@ -302,7 +383,12 @@ class Handler(BaseHTTPRequestHandler):
         return bool(supplied) and hmac.compare_digest(supplied.encode(), self.app.token.encode())
 
     def _body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ApiError(400, "bad Content-Length", "bad_request") from None
+        if length < 0:
+            raise ApiError(400, "bad Content-Length", "bad_request")
         if length > MAX_BODY:
             raise ApiError(413, "request body too large", "too_large")
         if not length:
@@ -374,9 +460,11 @@ class Handler(BaseHTTPRequestHandler):
             case ("POST", "disks"):
                 return self._json(201, app.add_disk(self._body()))
             case ("GET", "disks", name):
-                return self._json(200, app.disk_info(name))
+                return self._json(200, app.disk_info(name, refresh=query.get("refresh", "0") not in ("", "0")))
             case ("DELETE", "disks", name):
                 return self._json(200, app.remove_disk(name))
+            case ("POST", "disks", name, "volumes", label, "unlock"):
+                return self._json(200, app.unlock(name, label, self._body()))
             case ("POST", "disks", name, "volumes", label, "index"):
                 return self._json(202, app.start_index(name, label, self._body()))
             case ("GET", "disks", name, "volumes", label, "ls"):
@@ -407,7 +495,7 @@ class Handler(BaseHTTPRequestHandler):
         from .. import files
 
         if "ticket" in query:  # the ticket alone decides what is downloaded
-            path, ref, stream = self.app.redeem_ticket(query["ticket"], name, label)
+            path, ref, stream = self.app.redeem_ticket(query["ticket"], name, label, consume=self.command != "HEAD")
         else:  # header-authenticated (scripts, tests)
             path, ref, stream = query.get("path", ""), query.get("ref"), query.get("stream", "")
         state, entry, stream = self.app.downloadable(name, label, path, ref, stream)

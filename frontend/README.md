@@ -33,6 +33,9 @@ another backend port, set `AZVHD_GUI_URL=http://127.0.0.1:PORT` before `npm run 
   from the URL fragment once, keeps it in `sessionStorage`, and removes it from the address bar.
 - Downloads ask for a single-use ticket (`POST .../download-ticket`) and put only that in the
   link. The token is never placed in a URL.
+- Unlock sends the key once, in a `POST .../unlock` body (key files base64-encoded after being read
+  in the browser), and clears it from component state afterwards. Locked volumes (`encryption`
+  set and `locked` true) get a lock icon and **Unlock…** instead of Open and Build index.
 - Entries are addressed by path **and** ref (MFT segment or inode), because a deleted entry and
   its live replacement can share a path.
 
@@ -46,7 +49,7 @@ another backend port, set `AZVHD_GUI_URL=http://127.0.0.1:PORT` before `npm run 
 | `src/FileGrid.tsx` | Virtualized, sortable, multi-select data grid |
 | `src/PropertiesPane.tsx` | All index fields, $FILE_NAME times, alternate data streams |
 | `src/ActivitiesPane.tsx` | Index and export jobs with progress |
-| `src/Dialogs.tsx` | Add disk, Export |
+| `src/Dialogs.tsx` | Add disk, Export, Unlock (encrypted volumes) |
 | `src/api.ts` | Typed API client |
 
 The look follows the general layout of desktop storage-browser tools. No third-party product

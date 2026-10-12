@@ -381,3 +381,213 @@ def test_volume_labels_with_slashes_route(server, fat_image):
     assert error["code"] == "no_volume"  # routed as one label, not an unknown endpoint
     error = server.json("GET", "/api/disks/t/volumes/0/bogus", expect=404)
     assert error["code"] == "no_route"
+
+
+# -- unlocking encrypted volumes ---------------------------------------------------------------
+
+LUKS_PASSPHRASE = "azvhd-test-passphrase"
+
+
+@pytest.fixture(scope="module")
+def luks_image(tmp_path_factory):
+    import gzip
+    import shutil
+    from pathlib import Path
+
+    path = tmp_path_factory.mktemp("luks") / "luks2.img"
+    with gzip.open(Path(__file__).parent / "fixtures" / "luks2.img.gz") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return path
+
+
+@pytest.fixture
+def luks_disk(server, luks_image, range_server):
+    server.json("POST", "/api/disks", {"name": "enc", "url": range_server(luks_image)}, expect=201)
+    return "enc"
+
+
+def _no_secret(server, *secrets):
+    for body in server.bodies:
+        for secret in ("SECRET", *secrets):
+            assert secret.encode() not in body, secret
+
+
+def test_unlock_luks_volume(server, luks_disk, capsys):
+    info = server.json("GET", "/api/disks/enc")
+    vol = info["volumes"][0]
+    assert vol["encryption"] == "luks" and vol["key_saved"] is False and vol["locked"] is True
+    assert vol["fs_type"] is None
+
+    # Locked: browsing, indexing and downloading are refused with 423.
+    for method, url in (("GET", vol_url("enc", "0", "ls", path="/")), ("POST", vol_url("enc", "0", "index")),
+                        ("GET", vol_url("enc", "0", "download", path="/x"))):
+        response, raw = server.request(method, url, {} if method == "POST" else None)
+        assert response.status == 423 and json.loads(raw)["code"] == "locked", url
+
+    # The token is required.
+    response, _ = server.request("POST", vol_url("enc", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE}, token=False)
+    assert response.status == 401
+    response, _ = server.request("POST", vol_url("enc", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE}, token="bad")
+    assert response.status == 401
+    # JSON only.
+    response, _ = server.request("POST", vol_url("enc", "0", "unlock"),
+                                 headers={"Content-Type": "text/plain", "Content-Length": "2"})
+    assert response.status in (400, 415)
+    assert not cli.load_keys("enc")
+
+    # Wrong passphrase: 422, nothing saved, the guess is not echoed.
+    wrong = "wrong-guess-9f3c1a"
+    error = server.json("POST", vol_url("enc", "0", "unlock"), {"passphrase": wrong}, expect=422)
+    assert error["code"] == "bad_key"
+    assert not cli.load_keys("enc")
+    assert server.json("GET", "/api/disks/enc")["volumes"][0]["locked"] is True
+
+    # Wrong method for LUKS, malformed bodies.
+    for body in ({"recovery_password": "1"}, {"bek_base64": "AAAA"}, {}, {"passphrase": ""},
+                 {"passphrase": 1}, {"passphrase": "a", "keyfile_base64": "AAAA"}, {"keyfile_base64": "!!!"},
+                 {"passphrase": "a", "snapshot": "s"}, {"passphrase": "a", "other": 1},
+                 {"keyfile_base64": "A" * 200_000}):
+        error = server.json("POST", vol_url("enc", "0", "unlock"), body, expect=400)
+        assert error["code"] in ("bad_request", "wrong_method"), body
+    server.json("POST", vol_url("enc", "9", "unlock"), {"passphrase": "x"}, expect=404)
+
+    # The right passphrase unlocks, saves the key, and the volume reports the filesystem inside.
+    result = server.json("POST", vol_url("enc", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE})
+    assert result == {"unlocked": True, "encryption": "luks", "fs_type": "ext"}
+    assert cli.load_keys("enc")["0"]["passphrase"] in (LUKS_PASSPHRASE, LUKS_PASSPHRASE.encode())
+    vol = server.json("GET", "/api/disks/enc")["volumes"][0]
+    assert vol["fs_type"] == "ext" and vol["key_saved"] is True and vol["locked"] is False
+
+    # ... and it opens: index, then ls.
+    job = server.json("POST", vol_url("enc", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    assert server.json("GET", vol_url("enc", "0", "ls", path="/"))
+
+    _no_secret(server, LUKS_PASSPHRASE, wrong)
+    out = capsys.readouterr()
+    assert LUKS_PASSPHRASE not in out.out + out.err and wrong not in out.out + out.err
+
+
+def test_unlock_with_key_file_and_size_limit(server, luks_disk):
+    import base64
+
+    big = base64.b64encode(b"x" * (64 * 1024 + 1)).decode()
+    server.json("POST", vol_url("enc", "0", "unlock"), {"keyfile_base64": big}, expect=400)
+    # The fixture's passphrase as a key file (LUKS key files are raw passphrase bytes).
+    keyfile = base64.b64encode(LUKS_PASSPHRASE.encode()).decode()
+    result = server.json("POST", vol_url("enc", "0", "unlock"), {"keyfile_base64": keyfile})
+    assert result["fs_type"] == "ext"
+    assert cli.load_keys("enc")["0"] == {"keyfile": LUKS_PASSPHRASE.encode()}
+    _no_secret(server, keyfile, LUKS_PASSPHRASE)
+
+
+def test_unlock_rate_limit(server, luks_disk, monkeypatch):
+    from azvhd.gui import state as gui_state
+
+    for i in range(gui_state.UNLOCK_FAILURES):
+        server.json("POST", vol_url("enc", "0", "unlock"), {"passphrase": f"guess-{i}"}, expect=422)
+    error = server.json("POST", vol_url("enc", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE}, expect=429)
+    assert error["code"] == "rate_limited" and error["retry_after"] > 0
+    assert not cli.load_keys("enc")  # not even tried
+    # Once the window has passed, attempts are allowed again.
+    real = time.monotonic
+    monkeypatch.setattr(gui_state.time, "monotonic", lambda: real() + gui_state.UNLOCK_WINDOW + 1)
+    server.json("POST", vol_url("enc", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE})
+
+
+def test_unlock_from_key_vault(server, luks_disk, monkeypatch):
+    import base64
+
+    from azvhd import azure
+
+    snap = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.Compute/snapshots/ev"
+    calls = []
+
+    def fake_az(*args, subscription=None):
+        calls.append(args)
+        if args[:2] == ("snapshot", "show"):
+            return {"enabled": True, "encryptionSettings": [
+                {"diskEncryptionKey": {"secretUrl": "https://kv.vault.azure.net/secrets/s/1"}}]}
+        if args[:3] == ("keyvault", "secret", "show"):
+            return base64.b64encode(LUKS_PASSPHRASE.encode()).decode()
+        raise AssertionError(args)
+
+    monkeypatch.setattr(azure, "az", fake_az)
+    # No snapshot recorded by `azvhd azure open` and none given.
+    error = server.json("POST", vol_url("enc", "0", "unlock"), {"keyvault": True}, expect=400)
+    assert error["code"] == "no_snapshot" and not calls
+    server.json("POST", vol_url("enc", "0", "unlock"), {"keyvault": "yes"}, expect=400)
+
+    result = server.json("POST", vol_url("enc", "0", "unlock"), {"keyvault": True, "snapshot": snap})
+    assert result["fs_type"] == "ext"
+    assert ("keyvault", "secret", "show", "--id", "https://kv.vault.azure.net/secrets/s/1", "--query", "value") in calls
+    assert cli.load_keys("enc")["0"]["passphrase"] in (LUKS_PASSPHRASE, LUKS_PASSPHRASE.encode())
+    _no_secret(server, LUKS_PASSPHRASE, base64.b64encode(LUKS_PASSPHRASE.encode()).decode())
+
+    # Azure errors are reported, scrubbed, as keyvault_failed.
+    def failing_az(*args, subscription=None):
+        raise azure.AzureError("ERROR: (Forbidden) no access")
+
+    monkeypatch.setattr(azure, "az", failing_az)
+    error = server.json("POST", vol_url("enc", "0", "unlock"), {"keyvault": True, "snapshot": snap}, expect=502)
+    assert error["code"] == "keyvault_failed" and "Forbidden" in error["error"]
+
+
+def test_cli_unlock_seen_after_refresh(server, luks_disk, capsys):
+    """A key saved by `azvhd unlock` shows up when the GUI refreshes the disk."""
+    assert server.json("GET", "/api/disks/enc")["volumes"][0]["locked"] is True
+    cli.main(["unlock", "enc", "-v", "0", "--passphrase", LUKS_PASSPHRASE])
+    capsys.readouterr()
+    vol = server.json("GET", "/api/disks/enc?refresh=1")["volumes"][0]
+    assert vol["locked"] is False and vol["fs_type"] == "ext"
+
+
+def test_refresh_reopens_replaced_source(server, fat_image, tmp_path, capsys):
+    import shutil
+
+    copy = tmp_path / "copy.img"
+    shutil.copy(fat_image, copy)
+    server.json("POST", "/api/disks", {"name": "r", "url": str(fat_image)}, expect=201)
+    server.json("GET", "/api/disks/r")
+    cli.main(["add", "r", str(copy)])  # replaced outside the GUI
+    assert server.app.library.disk("r").source != cli.resolve_source("r")
+    server.json("GET", "/api/disks/r")  # without refresh, the open disk is kept
+    assert server.app.library.disk("r").source != cli.resolve_source("r")
+    server.json("GET", "/api/disks/r?refresh=1")
+    assert server.app.library.disk("r").source == cli.resolve_source("r")
+
+
+def test_head_does_not_consume_ticket(server, fat_image):
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    big = next(r for r in server.json("GET", vol_url("t", label, "ls", path="/")) if r["name"].lower() == "big.bin")
+    ticket = server.json("POST", vol_url("t", label, "download-ticket"), {"path": big["path"]}, expect=201)["ticket"]
+    response, _ = server.request("HEAD", vol_url("t", label, "download", ticket=ticket), token=False)
+    assert response.status == 200
+    response, raw = server.request("GET", vol_url("t", label, "download", ticket=ticket), token=False)
+    assert response.status == 200 and len(raw) == big["size"]
+    response, _ = server.request("GET", vol_url("t", label, "download", ticket=ticket), token=False)
+    assert response.status == 401
+
+
+def test_bad_content_length(server):
+    for value in ("abc", "-5"):
+        response, raw = server.request("POST", "/api/disks", headers={"Content-Type": "application/json",
+                                                                     "Content-Length": value})
+        assert response.status == 400 and json.loads(raw)["code"] == "bad_request", value
+
+
+def test_layout_failure_is_read_failed_everywhere(server, fat_image, monkeypatch):
+    from azvhd.gui import state as gui_state
+
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+
+    def broken(self):
+        raise OSError("disk went away")
+
+    monkeypatch.setattr(gui_state.DiskState, "layout", broken)
+    for url in ("/api/disks/t", vol_url("t", "0", "ls", path="/")):
+        error = server.json("GET", url, expect=502)
+        assert error["code"] == "read_failed", url

@@ -27,3 +27,5 @@ measured and validated.
 
 ### GUI
 - `azvhd gui`: a local web app in the style of Azure Storage Explorer (Fluent UI). Token-protected, localhost only.
+- Unlock BitLocker and LUKS volumes in the GUI (Key Vault, BEK or key file, recovery password or passphrase), with the same verification and key storage as `azvhd unlock`, and a per-volume limit on failed attempts.
+- **Refresh** re-reads the disk's source URL and volume list, so a renewed SAS or a CLI unlock is picked up without restarting.
