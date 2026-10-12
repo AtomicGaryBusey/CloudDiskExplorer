@@ -14,7 +14,7 @@ TARGETS: dict[str, dict] = {
         "description": "Windows triage: registry, event logs, execution artifacts, NTFS metadata, user activity",
         "patterns": [
             # NTFS metadata
-            "/$MFT", "/$LogFile", "/$Boot", "/$Secure:$SDS", "/$Extend/$UsnJrnl:$J", "/$Extend/$UsnJrnl:$Max",
+            "/$MFT", "/$MFTMirr", "/$LogFile", "/$Boot", "/$Secure:$SDS", "/$Extend/$UsnJrnl:$J", "/$Extend/$UsnJrnl:$Max",
             # Registry
             "/Windows/System32/config/SAM*", "/Windows/System32/config/SECURITY*",
             "/Windows/System32/config/SOFTWARE*", "/Windows/System32/config/SYSTEM*",

@@ -101,7 +101,16 @@ def detect_filesystem(fh):
 
     from .exfat import ExFAT
 
-    for name, parser in (("ntfs", NTFS), ("ext", ExtFS), ("xfs", XFS), ("fat", fat.FATFS), ("exfat", ExFAT)):
+    from .mftmirror import open_ntfs
+
+    try:
+        # Falls back to $MFTMirr's copy of a broken $MFT record 0-3, as Windows does at mount.
+        fs, mirrored = open_ntfs(fh)
+        fs.cdexp_mirrored = mirrored
+        return "ntfs", fs
+    except Exception:
+        pass
+    for name, parser in (("ext", ExtFS), ("xfs", XFS), ("fat", fat.FATFS), ("exfat", ExFAT)):
         try:
             fh.seek(0)
             return name, parser(fh)

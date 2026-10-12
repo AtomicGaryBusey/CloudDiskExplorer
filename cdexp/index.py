@@ -337,8 +337,17 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     if corrupt:
         log(f"warning: {len(corrupt)} MFT records could not be parsed (segments {corrupt[:10]}"
             f"{'...' if len(corrupt) > 10 else ''})")
+    from .mftmirror import compare, describe
+
+    mirror = compare(volume.fh)
+    mismatch = describe(mirror)
+    if mismatch:
+        log(f"warning: {mismatch}")
+    if getattr(fs, "cdexp_mirrored", None):
+        log(f"warning: $MFT records {fs.cdexp_mirrored} are broken; the volume was opened through $MFTMirr's copies")
     return {"records": len(records), "names": len(names), "deleted_records": deleted, "orphans": orphans,
-            "corrupt_records": len(corrupt)}
+            "corrupt_records": len(corrupt), "mftmirr": json.dumps(mirror),
+            "opened_through_mftmirr": json.dumps(getattr(fs, "cdexp_mirrored", []))}
 
 
 # -- ext2/3/4 --------------------------------------------------------------------------------

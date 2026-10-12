@@ -122,6 +122,17 @@ of them. We measured how closely each follows the MFT on the clean Server 2016, 
 whose creation it still holds. On the 24 MiB test volume the log had already wrapped past the first
 files created, which shows how short its memory is.
 
+## Older copies: `check-times --history`
+
+Shadow copies preserve `$LogFile` and `$UsnJrnl:$J` as they were. On the traps volume, which has one
+shadow copy, the copy's log ends at LSN 27,133,427 and the live log at 50,353,103: log pages written
+after the copy were preserved in their old state, so the copy really is an older log, and stitching
+the two recovered 117 records the live log had already overwritten. `--history` stitches journals by
+journal ID and USN and logs by LSN, uses them only where they are continuous up to now, and compares
+each file's created time across the copies' MFTs (100,116 files on that volume, no differences).
+Older Azure snapshots of the same disk (`--also`) work the same way; they are the usual source of
+history in a cloud investigation, where servers rarely have shadow copies.
+
 ## Not covered
 
 - `$FN` times are not compared with anything: NTFS mirrors `$SI`, not `$FN`, into `$I30`.

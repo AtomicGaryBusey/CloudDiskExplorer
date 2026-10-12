@@ -742,7 +742,8 @@ updating them; timestomping through the Windows API (`SetFileTime`) updates them
 so it is not reported here (`find --with truncated-times` and the time pattern cover that).
 
 ```
-cdexp check-times [-v LABEL] [--only i30|usn|logfile ...] [--json] DISK [PATH]
+cdexp check-times [-v LABEL] [--only i30|usn|logfile|history ...] [--json]
+                  [--history] [--also SOURCE[:VOLUME] ...] DISK [PATH]
 ```
 
 | Option | Meaning |
@@ -750,9 +751,12 @@ cdexp check-times [-v LABEL] [--only i30|usn|logfile ...] [--json] DISK [PATH]
 | `PATH` | Check this directory and everything under it (default `/`) |
 | `--only CHECK` | Run only this check; repeat for several |
 | `--json` | Print the coverage and findings as JSON |
+| `--history` | Also use older copies of the volume: every Volume Shadow Copy of it, and the `--also` sources (see below) |
+| `--also SOURCE[:VOLUME]` | An older snapshot of the same disk: a saved name, URL or image path, with the volume label (default: the same label). Accepted only if its NTFS volume serial number matches. Repeatable |
 
 | Check | Compares | Reported when | Clean volumes |
 |---|---|---|---|
+| `mftmirr` | The first four MFT records with their copies in `$MFTMirr` (a few KiB; also done at every index build) | A record differs; the finding says which copy is intact | 0 |
 | `i30` | Each file's `$SI` created and modified times with the copies in its directory's `$I30` index entry, which NTFS updates together | The created time differs (`inconsistent`); the modified time is more than a minute behind the entry (`note`) | 0 of 163,000-250,000 entries |
 | `usn` | `$SI` created with the time of the file's `FILE_CREATE` record in `$Extend/$UsnJrnl:$J` | Later than the record; or more than a minute earlier with no `BASIC_INFO_CHANGE` record (an API time change) and no file-name tunneling (a name freed in the same directory within 15 s) to explain it | 0 |
 | `logfile` | `$SI` created with the value NTFS logged in `$LogFile` when it created the record's current instance, plus later logged changes | They differ and the journal shows neither an API change nor tunneling | 0 |
@@ -774,6 +778,30 @@ logfile: log records 63759; files whose creation the log still holds 520
     $SI created 2011-05-02T07:06:40.0000000Z, but the entry 'invoice.exe' in its directory's $I30 index
     still says 2026-10-12T20:40:00.0973652Z. NTFS updates both together, so $SI was changed outside NTFS
     (a direct MFT write such as SetMace)
+```
+
+**Older copies (`--history`).** The live journal and log are circular, so they forget. A shadow copy,
+or an older Azure snapshot of the same disk, keeps the journal and log as they were when it was
+taken. With `--history`:
+
+- The journals of all copies are stitched by journal ID and USN (a USN is the record's offset in the
+  journal and only grows), and the logs by LSN. Each copy's window is printed (`copy ...` lines).
+- A gap between copies (records lost between them) and a journal whose ID changed (it was deleted and
+  recreated, for example with `fsutil usn deletejournal`) are reported as notes.
+- The `usn` and `logfile` checks use the stitched records, but only from the newest gap onwards: a
+  gap could hide the record that excuses a difference.
+- A fourth check, `history`, compares each file's `$SI` created time in every older copy with today's
+  (same MFT record and sequence number). A creation time changes only through the API, which the
+  journal records, or through a direct MFT write. If the stitched journal covers everything since the
+  copy and holds no `BASIC_INFO_CHANGE` record for the file, the change is reported as
+  `inconsistent`; if the journal doesn't reach back that far, as a `note`.
+
+Each copy adds its MFT, journal and log to what is read: another 100-200 MiB per copy on a Windows
+Server system volume, much less for shadow copies, which share unchanged blocks with the live volume.
+
+```sh
+cdexp check-times web01 --history                       # every shadow copy of the volume
+cdexp check-times web01 --history --also web01-march    # plus an older snapshot of the same disk
 ```
 
 See [findings/ntfs-timestamps-on-real-systems.md](../findings/ntfs-timestamps-on-real-systems.md) for

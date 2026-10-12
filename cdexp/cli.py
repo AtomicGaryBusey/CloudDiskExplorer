@@ -442,6 +442,8 @@ def cmd_info(args):
                     kind = f"storage-spaces member ({exc})"
         if encryption:
             kind = f"{encryption} ({'key saved' if vol.label in keys else 'locked'})"
+        if getattr(vol.fs, "cdexp_mirrored", None):
+            where += f"  ($MFT records {vol.fs.cdexp_mirrored} broken: opened through $MFTMirr)"
         print(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
     # Volume Shadow Copies on volumes cdexp can read (encrypted ones need a saved key).
     for vol in all_vols:
@@ -1075,29 +1077,91 @@ def cmd_check_times(args):
         paths.setdefault(ref, path)
     directories = sorted({ref for ref, _, kind in rows if kind == "dir"})
     wanted = None if root == "/" else set(paths)
-    checks = args.only or ["i30", "usn", "logfile"]
+    checks = args.only or ["mftmirr", "i30", "usn", "logfile"] + (["history"] if args.history else [])
     started = time.perf_counter()
     reports = {}
+    stitched = log_records = log_from = None
+    history_lines: list[str] = []
+    copies = None
+    if args.history or args.also:
+        from . import history
+
+        others = []
+        for spec in args.also:
+            name, _, label = spec.rpartition(":") if ":" in spec and not spec.startswith(("http:", "https:")) \
+                else (spec, "", "")
+            name = name or spec
+            other = open_any(resolve_source(name))
+            others.append((name, other, label or session.volume.label, load_keys(name)))
+        try:
+            copies = history.gather(session.disk, session.volume.label, session.keys, others, log)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        log(f"history: {len(copies) - 1} older cop{'y' if len(copies) == 2 else 'ies'} of volume {session.volume.label}")
+        journals = history.read_journals(copies, log)
+        stitched = history.stitch_journals(journals)
+        log_records, log_from, log_lines = history.stitch_logs(copies, log)
+        history_lines = stitched.windows + log_lines
+    if "mftmirr" in checks:
+        from .mftmirror import NAMES, compare, describe
+
+        mirror = compare(session.volume.fh)
+        report = timecheck.Report(coverage={"records compared": mirror.get("records", 0)})
+        if describe(mirror):
+            for item in mirror["differ"]:
+                report.findings.append(timecheck.Finding(
+                    "mftmirr", item["record"], f"/{NAMES[item['record']]}", describe({"differ": [item]})))
+        if getattr(session.volume.fs, "cdexp_mirrored", None):
+            report.coverage["opened through the mirror"] = session.volume.fs.cdexp_mirrored
+        reports["mftmirr"] = report
     if "i30" in checks:
         log("check 1/3: $I30 index entries")
         reports["i30"] = timecheck.check_i30(session.volume, session.disk, db, directories, paths, log)
     if "usn" in checks:
         log("check 2/3: $UsnJrnl change journal")
-        reports["usn"] = timecheck.check_usn(session.volume, session.disk, wanted, paths, log)
+        if stitched is not None:
+            window = (f"stitched from {len(copies)} copies, continuous since {timecheck._fmt(stitched.continuous_since)}"
+                      if stitched.continuous_since else "empty")
+            reports["usn"] = timecheck.check_usn(session.volume, session.disk, wanted, paths, log,
+                                                 records=stitched.records, window=window)
+        else:
+            reports["usn"] = timecheck.check_usn(session.volume, session.disk, wanted, paths, log)
     if "logfile" in checks:
         log("check 3/3: $LogFile")
         # Time changes made through the API are in the change journal; the $LogFile check needs them.
-        journal = reports.get("usn") or timecheck.check_usn(session.volume, session.disk, wanted, paths, log)
-        reports["logfile"] = timecheck.check_logfile(session.volume, session.disk, wanted, paths, log,
-                                                     api_changed=journal.api_changed, tunneled=journal.tunneled)
+        journal = reports.get("usn") or timecheck.check_usn(
+            session.volume, session.disk, wanted, paths, log, records=stitched.records if stitched else None)
+        reports["logfile"] = timecheck.check_logfile(
+            session.volume, session.disk, wanted, paths, log, api_changed=journal.api_changed,
+            tunneled=journal.tunneled, records=log_records, continuous_from=log_from,
+            journal_from=stitched.continuous_since if stitched else None)
+    if "history" in checks and copies is not None:
+        log("check 4/4: older copies of the MFT")
+        journal = reports.get("usn") or timecheck.check_usn(
+            session.volume, session.disk, wanted, paths, log, records=stitched.records)
+        reports["history"] = history.check_history(copies, wanted, paths, journal.api_changed,
+                                                   stitched.continuous_since, log)
+        for gap in stitched.gaps:
+            reports["history"].findings.append(timecheck.Finding(
+                "history", 0, "/$Extend/$UsnJrnl",
+                f"the stitched change journals have a gap between USN {gap[0]} and {gap[1]}: records were "
+                f"lost between the copies, so older ones are reported but not relied on", "note"))
+        for before, after in stitched.id_changes:
+            reports["history"].findings.append(timecheck.Finding(
+                "history", 0, "/$Extend/$UsnJrnl",
+                f"the change journal has a different ID in {after} than in {before}: it was deleted and "
+                f"recreated in between (fsutil usn deletejournal is an anti-forensic step; some backup and "
+                f"indexing software also does it)", "note"))
     # A file with an 8.3 name has two index entries: report each finding once.
     findings = list({(f.check, f.ref, f.detail.split(" in its directory")[0]): f
                      for report in reports.values() for f in report.findings}.values())
     if args.json:
-        print(json.dumps({"volume": session.volume.label, "path": root,
+        print(json.dumps({"volume": session.volume.label, "path": root, "copies": history_lines,
                           "coverage": {name: report.coverage for name, report in reports.items()},
                           "findings": [vars(f) for f in findings]}, indent=2))
     else:
+        for line in history_lines:
+            print(f"copy {line}")
         for name, report in reports.items():
             print(f"{name}: " + "; ".join(f"{k} {v}" for k, v in report.coverage.items()))
         print(f"{len(findings)} finding(s)" + (":" if findings else ""))
@@ -1390,8 +1454,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                      "NTFS: cross-check timestamps against $I30, $UsnJrnl and $LogFile (finds direct MFT writes "
                      "such as SetMace; reads about as much as indexing)")
     p.add_argument("path", nargs="?", default="/", help="check this directory and everything under it (default /)")
-    p.add_argument("--only", action="append", choices=["i30", "usn", "logfile"], help="run only these checks")
+    p.add_argument("--only", action="append", choices=["mftmirr", "i30", "usn", "logfile", "history"],
+                   help="run only these checks")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
+    p.add_argument("--history", action="store_true",
+                   help="also use older copies of the volume: its shadow copies and --also sources. Their "
+                        "change journals and logs are stitched to the live ones, and each file's created time is "
+                        "compared with every older copy's (reads each copy's MFT, journal and log too)")
+    p.add_argument("--also", action="append", default=[], metavar="SOURCE[:VOLUME]",
+                   help="with --history: an older snapshot of the same disk (saved name, URL or image), "
+                        "its volume label defaulting to this one's; repeatable")
 
     p = disk_command("timeline", cmd_timeline, "write a bodyfile timeline (for mactime, Timesketch, etc.)")
     p.add_argument("-o", "--output")

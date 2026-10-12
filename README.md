@@ -238,6 +238,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   build on.
 - **SEC Consult**, [Pentester's Windows NTFS tricks collection](https://sec-consult.com/blog/detail/pentesters-windows-ntfs-tricks-collection/):
   the NTFS tricks tested in `tests/test_ntfs_tricks.py`.
+- **MFTparser**, [$MFTMirr (MFT Mirror): What It Holds and When NTFS Uses It](https://www.mftparser.com/en/blog/mftmirr)
+  (2026): prompted the mirror comparison and the recovery through the mirror (our measurements
+  differ on the mirror's size and location; see [the edge-case catalog](docs/forensics/ntfs-edge-cases.md)).
 - **[Undocumented Functions of NTDLL](http://undocumented.ntinternals.net)**
   ([mirror](https://undocumented-ntinternals.github.io)), documented by Tomasz Nowak, Bo Branten and
   the ReactOS project: the native API calls whose effects `tests/test_ntfs_meta.py` checks.

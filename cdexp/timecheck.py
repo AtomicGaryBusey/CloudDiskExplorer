@@ -144,8 +144,17 @@ def check_i30(volume, disk, index_db, directories: list[int], paths: dict[int, s
 
 # -- 2. $UsnJrnl -----------------------------------------------------------------------------------
 
+def journal_id(volume) -> int | None:
+    """The change journal's ID (from $Extend/$UsnJrnl:$Max); a new ID means the journal was recreated."""
+    try:
+        raw = volume.fs.mft.get("$Extend/$UsnJrnl").open("$Max").read(32)
+    except Exception:
+        return None
+    return struct.unpack_from("<Q", raw, 16)[0] if len(raw) >= 24 else None
+
+
 def read_usn(volume, disk, log, limit: int = 4 << 30):
-    """Yield (file ref, parent ref, timestamp ns, reason, name) from $Extend/$UsnJrnl:$J (version 2 records)."""
+    """Yield (file ref, parent ref, timestamp ns, reason, name, usn) from $Extend/$UsnJrnl:$J (version 2)."""
     fs = volume.fs
     record = fs.mft.get("$Extend/$UsnJrnl")
     runs = record.dataruns("$J")
@@ -176,14 +185,19 @@ def _usn_records(buf: bytes):
         if major != 2 or length < _USN_V2.size or off + length > len(buf):
             off += 8
             continue
-        (_, _, _, fref, pref, _usn, ts, reason, _src, _sec, _attrs, nlen, noff) = _USN_V2.unpack_from(buf, off)
+        (_, _, _, fref, pref, usn, ts, reason, _src, _sec, _attrs, nlen, noff) = _USN_V2.unpack_from(buf, off)
         name = buf[off + noff : off + noff + nlen].decode("utf-16-le", "replace") if noff + nlen <= length else ""
-        yield fref, pref, filetime_ns(ts), reason, name
+        yield fref, pref, filetime_ns(ts), reason, name, usn
         off += (length + 7) & ~7
 
 
-def check_usn(volume, disk, wanted: set[int] | None, paths: dict[int, str], log) -> Report:
-    """Compare $SI.B of each file with the time of its FILE_CREATE record in the change journal."""
+def check_usn(volume, disk, wanted: set[int] | None, paths: dict[int, str], log, records: list | None = None,
+              window: str | None = None) -> Report:
+    """Compare $SI.B of each file with the time of its FILE_CREATE record in the change journal.
+
+    `records` replaces the live journal (for example, journals stitched from shadow copies, which must be
+    continuous up to now: a gap could hide the record that explains a difference).
+    """
     fs = volume.fs
     report = Report()
     creates: dict[tuple[int, int], int] = {}
@@ -191,12 +205,13 @@ def check_usn(volume, disk, wanted: set[int] | None, paths: dict[int, str], log)
     taken: dict[tuple[int, int], list[tuple[int, str, int]]] = {}
     gone: dict[tuple[int, str], list[int]] = {}
     count, first, last = 0, None, None
-    try:
-        records = list(read_usn(volume, disk, log))
-    except Exception as exc:
-        report.coverage = {"journal": f"not readable ({type(exc).__name__})"}
-        return report
-    for fref, pref, ts, reason, name in records:
+    if records is None:
+        try:
+            records = list(read_usn(volume, disk, log))
+        except Exception as exc:
+            report.coverage = {"journal": f"not readable ({type(exc).__name__})"}
+            return report
+    for fref, pref, ts, reason, name, _usn in records:
         if ts is None:
             continue
         count += 1
@@ -253,7 +268,7 @@ def check_usn(volume, disk, wanted: set[int] | None, paths: dict[int, str], log)
                        if any(0 <= when - left <= TUNNEL_NS for parent, name, when in names
                               for left in gone.get((parent, name), []))}
     report.coverage = {"journal records": count, "files created in the journal window": checked,
-                       "journal window": f"{_fmt(first)} to {_fmt(last)}" if first else "empty"}
+                       "journal window": window or (f"{_fmt(first)} to {_fmt(last)}" if first else "empty")}
     return report
 
 
@@ -363,7 +378,15 @@ def _resident_si(raw: bytes) -> tuple[int, int] | None:
 
 def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], log,
                   api_changed: set[tuple[int, int]] | None = None,
-                  tunneled: set[tuple[int, int]] | None = None) -> Report:
+                  tunneled: set[tuple[int, int]] | None = None, records: dict[int, bytes] | None = None,
+                  continuous_from: int | None = None, journal_from: int | None = None) -> Report:
+    """Compare $SI.B of each file created within the log's reach with the logged creation image.
+
+    `records` replaces the live log (logs stitched from shadow copies). Images older than
+    `continuous_from` (the LSN from which the stitched log has no gap) are used only when the change
+    journal reaches back past the file's creation (`journal_from`, ns): a creation time changes only
+    through the API or tunneling, which the journal records, or through a direct write.
+    """
     """Compare each MFT record whose last logged change wrote its $SI times with what was logged."""
     fs = volume.fs
     report = Report()
@@ -374,11 +397,12 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
                   if lcn is not None]
         log(f"prefetching $LogFile ({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
         disk.prefetch_ranges(ranges)
-    try:
-        records = read_logfile(logfile.open().read())
-    except Exception as exc:
-        report.coverage = {"log": f"not readable ({type(exc).__name__}: {exc})"}
-        return report
+    if records is None:
+        try:
+            records = read_logfile(logfile.open().read())
+        except Exception as exc:
+            report.coverage = {"log": f"not readable ({type(exc).__name__}: {exc})"}
+            return report
     # Logged operations that change an MFT record, by segment, in LSN order.
     events: dict[int, list[tuple[int, int, int, int, bytes]]] = {}
     for lsn, body in records.items():
@@ -419,6 +443,11 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
             continue
         created = bytearray(image[logged[1] : logged[1] + 8])
         source = ops[first][0]
+        if continuous_from is not None and source < continuous_from:
+            # From an older copy of the log, across a gap: only usable if the journal covers since then.
+            logged_ns = filetime_ns(struct.unpack("<Q", bytes(created))[0])
+            if journal_from is None or logged_ns is None or journal_from > logged_ns:
+                continue
         for lsn, redo, rec_off, off, payload in ops[first + 1 :]:
             if redo != LFS_UPDATE_RESIDENT or rec_off != si_offset:
                 continue

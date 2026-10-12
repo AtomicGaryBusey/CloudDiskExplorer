@@ -80,6 +80,23 @@ that does not start with `$KERNEL.` (and kernel-mode code can write any name). T
 its marker only; the transaction log in `$Extend/$RmMetadata` is exported, not interpreted. The
 short-name check is a heuristic.
 
+## The MFT mirror ($MFTMirr)
+
+Prompted by MFTparser's [$MFTMirr (MFT Mirror): What It Holds and When NTFS Uses It](https://www.mftparser.com/en/blog/mftmirr)
+(May 2026). Measured on Windows Server 2016, 2019 and 2022 volumes, two of its claims don't hold
+there: the mirror holds **4 records** (one 4 KiB cluster: `$MFT`, `$MFTMirr`, `$LogFile`, `$Volume`),
+not 16, and it sits at **LCN 2**, near the start of the volume, not in the middle. All four mirrors
+matched `$MFT` exactly.
+
+| Case | Cloud Disk Explorer |
+|---|---|
+| Mirror differs from `$MFT` (corruption, a crash between the two writes, a wiper or editor that changed one copy) | Every index build compares the copies and warns; `check-times` reports which record differs and which copy is intact — **new** |
+| `$MFT` record 0 broken (it locates the whole MFT) | The volume is opened through the mirror's intact copy, as Windows does at mount; `info` says so — **new** (the volume could not be opened) |
+| Both copies broken | Reported as unreadable, never guessed |
+| Collection | `collect -t windows` now includes `$MFTMirr` |
+
+Tested in `tests/test_mftmirror.py` by damaging copies of an ntfs-3g volume.
+
 ## Timestamps
 
 | Case | Cloud Disk Explorer |
