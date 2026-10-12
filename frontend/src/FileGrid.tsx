@@ -1,0 +1,314 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type React from "react";
+import {
+  ArrowSortDown16Regular,
+  ArrowSortUp16Regular,
+  Delete16Regular,
+  Document20Regular,
+  DocumentDismiss20Regular,
+  Folder20Filled,
+  FolderProhibited20Regular,
+  Link20Regular,
+} from "@fluentui/react-icons";
+import { entryKey, type Entry } from "./api";
+import { formatBytes, formatTime, kindLabel } from "./format";
+
+export type SortColumn = "name" | "size" | "mtime" | "btime" | "kind" | "deleted" | "path";
+export interface SortState {
+  column: SortColumn;
+  direction: "asc" | "desc";
+}
+
+interface Column {
+  id: SortColumn;
+  label: string;
+  width: number;
+  right?: boolean;
+  render: (e: Entry) => React.ReactNode;
+  title?: string;
+}
+
+const ROW = 28;
+const OVERSCAN = 12;
+
+function EntryIcon({ entry }: { entry: Entry }) {
+  if (entry.kind === "dir")
+    return entry.deleted ? (
+      <FolderProhibited20Regular className="icon-folder" />
+    ) : (
+      <Folder20Filled className="icon-folder" />
+    );
+  if (entry.kind === "symlink") return <Link20Regular className="icon-file" />;
+  return entry.deleted ? <DocumentDismiss20Regular className="icon-file" /> : <Document20Regular className="icon-file" />;
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+export function sortEntries(rows: Entry[], sort: SortState): Entry[] {
+  const dir = sort.direction === "asc" ? 1 : -1;
+  const value = (e: Entry): string | number => {
+    switch (sort.column) {
+      case "size":
+        return e.size ?? -1;
+      case "mtime":
+        return e.mtime ?? "";
+      case "btime":
+        return e.btime ?? "";
+      case "kind":
+        return kindLabel(e);
+      case "deleted":
+        return e.deleted ? 1 : 0;
+      case "path":
+        return e.path;
+      default:
+        return e.name;
+    }
+  };
+  return [...rows].sort((a, b) => {
+    // Folders first, like a file manager, whatever the sort column.
+    if ((a.kind === "dir") !== (b.kind === "dir")) return a.kind === "dir" ? -1 : 1;
+    const va = value(a);
+    const vb = value(b);
+    let c = typeof va === "number" && typeof vb === "number" ? va - vb : collator.compare(String(va), String(vb));
+    if (c === 0) c = collator.compare(a.name, b.name);
+    return c * dir;
+  });
+}
+
+interface Props {
+  rows: Entry[];
+  sort: SortState;
+  onSort: (sort: SortState) => void;
+  selected: Set<string>;
+  onSelect: (keys: Set<string>, focused: Entry | null) => void;
+  onOpen: (entry: Entry) => void;
+  onUp?: () => void;
+  showPath?: boolean;
+  emptyText: string;
+  label: string;
+}
+
+export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp, showPath, emptyText, label }: Props) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [height, setHeight] = useState(400);
+  const [focus, setFocus] = useState(0);
+  const anchor = useRef(0);
+  const [widths, setWidths] = useState<Record<string, number>>({});
+
+  const columns: Column[] = useMemo(() => {
+    const cols: Column[] = [
+      {
+        id: "name",
+        label: "Name",
+        width: 340,
+        render: (e) => (
+          <>
+            <EntryIcon entry={e} />
+            <span className="name-text" title={e.deleted ? `${e.name} (deleted; recovered from filesystem metadata)` : e.name}>
+              {e.name}
+            </span>
+          </>
+        ),
+      },
+    ];
+    if (showPath)
+      cols.push({ id: "path", label: "Path", width: 380, render: (e) => <span title={e.path}>{e.path}</span> });
+    cols.push(
+      { id: "size", label: "Size", width: 96, right: true, render: (e) => (e.kind === "dir" ? "" : formatBytes(e.size)) },
+      { id: "mtime", label: "Modified (UTC)", width: 160, render: (e) => formatTime(e.mtime) },
+      { id: "btime", label: "Created (UTC)", width: 160, render: (e) => formatTime(e.btime) },
+      { id: "kind", label: "Kind", width: 100, render: (e) => kindLabel(e) },
+      {
+        id: "deleted",
+        label: "Deleted",
+        width: 90,
+        render: (e) =>
+          e.deleted ? (
+            <span className="deleted-flag">
+              <Delete16Regular /> Deleted
+            </span>
+          ) : (
+            ""
+          ),
+      },
+    );
+    return cols.map((c) => ({ ...c, width: widths[c.id] ?? c.width }));
+  }, [showPath, widths]);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setHeight(el.clientHeight));
+    observer.observe(el);
+    setHeight(el.clientHeight);
+    return () => observer.disconnect();
+  }, []);
+
+  // New listing: back to the top.
+  useEffect(() => {
+    setFocus(0);
+    anchor.current = 0;
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [rows.length === 0 ? "" : rows[0]?.parent_path, showPath]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const first = Math.max(0, Math.floor(scrollTop / ROW) - OVERSCAN);
+  const last = Math.min(rows.length, Math.ceil((scrollTop + height) / ROW) + OVERSCAN);
+
+  const scrollIntoView = useCallback(
+    (index: number) => {
+      const el = scroller.current;
+      if (!el) return;
+      const top = index * ROW;
+      const header = 30;
+      if (top < el.scrollTop) el.scrollTop = top;
+      else if (top + ROW > el.scrollTop + el.clientHeight - header) el.scrollTop = top + ROW - el.clientHeight + header;
+    },
+    [],
+  );
+
+  const selectIndex = useCallback(
+    (index: number, mode: "single" | "toggle" | "range") => {
+      if (!rows.length) return;
+      index = Math.max(0, Math.min(rows.length - 1, index));
+      let keys: Set<string>;
+      if (mode === "range") {
+        const [a, b] = [Math.min(anchor.current, index), Math.max(anchor.current, index)];
+        keys = new Set(rows.slice(a, b + 1).map(entryKey));
+      } else if (mode === "toggle") {
+        keys = new Set(selected);
+        const key = entryKey(rows[index]);
+        if (keys.has(key)) keys.delete(key);
+        else keys.add(key);
+        anchor.current = index;
+      } else {
+        keys = new Set([entryKey(rows[index])]);
+        anchor.current = index;
+      }
+      setFocus(index);
+      onSelect(keys, rows[index]);
+      scrollIntoView(index);
+    },
+    [rows, selected, onSelect, scrollIntoView],
+  );
+
+  const onKeyDown = (ev: React.KeyboardEvent) => {
+    const page = Math.max(1, Math.floor(height / ROW) - 1);
+    const mode = ev.shiftKey ? "range" : "single";
+    const moves: Record<string, number> = {
+      ArrowDown: focus + 1,
+      ArrowUp: focus - 1,
+      PageDown: focus + page,
+      PageUp: focus - page,
+      Home: 0,
+      End: rows.length - 1,
+    };
+    if (ev.key in moves) {
+      ev.preventDefault();
+      selectIndex(moves[ev.key], mode);
+    } else if (ev.key === "Enter" && rows[focus]) {
+      ev.preventDefault();
+      onOpen(rows[focus]);
+    } else if (ev.key === "Backspace" && onUp) {
+      ev.preventDefault();
+      onUp();
+    } else if ((ev.key === "a" || ev.key === "A") && (ev.metaKey || ev.ctrlKey)) {
+      ev.preventDefault();
+      onSelect(new Set(rows.map(entryKey)), rows[focus] ?? null);
+    } else if (ev.key === "Escape") {
+      onSelect(new Set(), null);
+    }
+  };
+
+  const startResize = (ev: React.MouseEvent, column: Column) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const startX = ev.clientX;
+    const startWidth = column.width;
+    const move = (e: MouseEvent) =>
+      setWidths((w) => ({ ...w, [column.id]: Math.max(60, startWidth + e.clientX - startX) }));
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  const totalWidth = columns.reduce((sum, c) => sum + c.width, 0);
+
+  return (
+    <div
+      ref={scroller}
+      className="grid"
+      role="grid"
+      aria-label={label}
+      aria-rowcount={rows.length + 1}
+      aria-multiselectable
+      tabIndex={0}
+      onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}
+      onKeyDown={onKeyDown}
+    >
+      <div className="grid-header" role="row" aria-rowindex={1} style={{ width: totalWidth }}>
+        {columns.map((c) => {
+          const active = sort.column === c.id;
+          return (
+            <button
+              key={c.id}
+              role="columnheader"
+              aria-sort={active ? (sort.direction === "asc" ? "ascending" : "descending") : "none"}
+              className={`grid-hcell${c.right ? " right" : ""}`}
+              style={{ width: c.width }}
+              onClick={() =>
+                onSort({ column: c.id, direction: active && sort.direction === "asc" ? "desc" : "asc" })
+              }
+            >
+              {c.label}
+              {active && (sort.direction === "asc" ? <ArrowSortUp16Regular /> : <ArrowSortDown16Regular />)}
+              <span className="col-resizer" onMouseDown={(e) => startResize(e, c)} onClick={(e) => e.stopPropagation()} />
+            </button>
+          );
+        })}
+      </div>
+      {rows.length === 0 ? (
+        <div className="grid-empty">{emptyText}</div>
+      ) : (
+        <div style={{ height: rows.length * ROW, position: "relative", width: totalWidth }}>
+          {rows.slice(first, last).map((entry, i) => {
+            const index = first + i;
+            const key = entryKey(entry);
+            const isSelected = selected.has(key);
+            return (
+              <div
+                key={key}
+                role="row"
+                aria-rowindex={index + 2}
+                aria-selected={isSelected}
+                className={`grid-row${isSelected ? " selected" : ""}${index === focus ? " focused" : ""}${
+                  entry.deleted ? " deleted" : ""
+                }`}
+                style={{ position: "absolute", top: index * ROW, left: 0, width: totalWidth }}
+                onMouseDown={(e) => {
+                  if (e.button !== 0) return;
+                  selectIndex(index, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "single");
+                }}
+                onDoubleClick={() => onOpen(entry)}
+              >
+                {columns.map((c) => (
+                  <div
+                    key={c.id}
+                    role="gridcell"
+                    className={`grid-cell${c.right ? " right" : ""}`}
+                    style={{ width: c.width }}
+                  >
+                    {c.render(entry)}
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

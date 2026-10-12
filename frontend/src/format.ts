@@ -1,0 +1,59 @@
+import type { Entry } from "./api";
+
+export function formatBytes(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "";
+  if (n < 1024) return `${n} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let value = n / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value.toFixed(value < 10 ? 2 : value < 100 ? 1 : 0)} ${units[unit]}`;
+}
+
+export function formatCount(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+/** "2024-01-02T03:04:05.1234567Z" -> "2024-01-02 03:04:05" (UTC, for the grid). */
+export function formatTime(iso: string | null): string {
+  if (!iso) return "";
+  return iso.replace("T", " ").replace(/(\.\d+)?Z$/, "");
+}
+
+/** Full precision for the Properties pane. */
+export function formatTimeFull(iso: string | null): string {
+  if (!iso) return "—";
+  return iso.replace("T", " ").replace("Z", " UTC");
+}
+
+export function kindLabel(entry: Entry): string {
+  switch (entry.kind) {
+    case "dir":
+      return "Folder";
+    case "file":
+      return "File";
+    case "symlink":
+      return "Symbolic link";
+    default:
+      return "Other";
+  }
+}
+
+export function parentPath(path: string): string {
+  if (path === "/" || !path) return "/";
+  const parent = path.replace(/\/[^/]*$/, "");
+  return parent === "" ? "/" : parent;
+}
+
+export function baseName(path: string): string {
+  if (path === "/") return "/";
+  return path.split("/").pop() ?? path;
+}
+
+export function fsLabel(fs: string | null): string {
+  if (!fs) return "unknown";
+  return { ntfs: "NTFS", ext: "ext2/3/4", xfs: "XFS", fat: "FAT", exfat: "exFAT" }[fs] ?? fs;
+}

@@ -1,0 +1,183 @@
+// Client for the azvhd gui JSON API. Every request carries the per-process token, which the
+// server hands to the page in the URL fragment (#token=...). The fragment is never sent over the
+// network; we move it to sessionStorage and strip it from the address bar.
+
+export type Kind = "file" | "dir" | "symlink" | "other";
+
+export interface Entry {
+  path: string;
+  parent_path: string | null;
+  name: string;
+  kind: Kind;
+  size: number | null;
+  ref: number | null;
+  deleted: boolean;
+  btime: string | null;
+  mtime: string | null;
+  ctime: string | null;
+  atime: string | null;
+  fn_btime: string | null;
+  fn_mtime: string | null;
+  link: string | null;
+  streams: Record<string, number>;
+}
+
+/** Several entries can share a path (deleted + live), so entries are addressed by path and ref. */
+export const entryKey = (e: Pick<Entry, "path" | "ref" | "deleted">) => `${e.path}\u0000${e.ref ?? ""}\u0000${e.deleted ? 1 : 0}`;
+
+export interface DiskSummary {
+  name: string;
+  description: string;
+}
+
+export interface VolumeInfo {
+  label: string;
+  size: number;
+  fs_type: string | null;
+  description: string;
+  offset: number | null;
+  indexed: boolean;
+}
+
+export interface DiskInfo extends DiskSummary {
+  size: number;
+  vhd: { type: string; size: number } | null;
+  written_bytes: number | null;
+  page_ranges: number | null;
+  volumes: VolumeInfo[];
+}
+
+export interface Job {
+  id: string;
+  kind: "index" | "export";
+  title: string;
+  progress: number | null;
+  status: "running" | "done" | "error" | "cancelled";
+  message: string;
+  started: number;
+  finished: number | null;
+  cancellable: boolean;
+  disk?: string;
+  volume?: string;
+  output?: string;
+  errors?: string[];
+}
+
+export interface ServerInfo {
+  version: string;
+  find_limit: number;
+  home: string;
+}
+
+const TOKEN_KEY = "azvhd-token";
+
+function readToken(): string {
+  const match = window.location.hash.match(/token=([^&]+)/);
+  if (match) {
+    sessionStorage.setItem(TOKEN_KEY, decodeURIComponent(match[1]));
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+  return sessionStorage.getItem(TOKEN_KEY) ?? "";
+}
+
+export const token = readToken();
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public code: string,
+    public job: string | null = null,
+  ) {
+    super(message);
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<{ data: T; response: Response }> {
+  const headers: Record<string, string> = { "X-Azvhd-Token": token };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError("Cannot reach the azvhd gui server. Is it still running?", 0, "offline");
+  }
+  const text = await response.text();
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = { error: text };
+  }
+  if (!response.ok) {
+    const err = (data ?? {}) as { error?: string; code?: string; job?: string | null };
+    throw new ApiError(err.error ?? `HTTP ${response.status}`, response.status, err.code ?? "error", err.job ?? null);
+  }
+  return { data: data as T, response };
+}
+
+const enc = encodeURIComponent;
+const volBase = (disk: string, volume: string) => `/api/disks/${enc(disk)}/volumes/${enc(volume)}`;
+
+export const api = {
+  info: async () => (await call<ServerInfo>("GET", "/api/info")).data,
+  disks: async () => (await call<DiskSummary[]>("GET", "/api/disks")).data,
+  addDisk: async (name: string, url: string) => (await call<DiskSummary>("POST", "/api/disks", { name, url })).data,
+  removeDisk: async (name: string) => (await call<unknown>("DELETE", `/api/disks/${enc(name)}`)).data,
+  disk: async (name: string) => (await call<DiskInfo>("GET", `/api/disks/${enc(name)}`)).data,
+  ls: async (disk: string, volume: string, path: string, deleted = true) =>
+    (await call<Entry[]>("GET", `${volBase(disk, volume)}/ls?path=${enc(path)}&deleted=${deleted ? 1 : 0}`)).data,
+  entry: async (disk: string, volume: string, path: string, ref?: number | null) =>
+    (
+      await call<Entry>(
+        "GET",
+        `${volBase(disk, volume)}/entry?path=${enc(path)}${ref !== null && ref !== undefined ? `&ref=${ref}` : ""}`,
+      )
+    ).data,
+  find: async (disk: string, volume: string, pattern: string, deleted = true) => {
+    const { data, response } = await call<Entry[]>(
+      "GET",
+      `${volBase(disk, volume)}/find?pattern=${enc(pattern)}&deleted=${deleted ? 1 : 0}`,
+    );
+    return { entries: data, truncated: response.headers.get("X-Azvhd-Truncated") === "1" };
+  },
+  index: async (disk: string, volume: string, rebuild = false) =>
+    (await call<{ job: Job | null; indexed?: boolean }>("POST", `${volBase(disk, volume)}/index`, { rebuild })).data,
+  exportFiles: async (disk: string, volume: string, entries: Entry[], output: string, deleted: boolean) =>
+    (
+      await call<{ job: Job }>("POST", `${volBase(disk, volume)}/export`, {
+        paths: entries.map((e) => ({ path: e.path, ref: e.ref })),
+        output,
+        recursive: true,
+        deleted,
+      })
+    ).data,
+  jobs: async () => (await call<Job[]>("GET", "/api/jobs")).data,
+  clearJobs: async () => (await call<Job[]>("DELETE", "/api/jobs")).data,
+  cancelJob: async (id: string) => (await call<Job>("POST", `/api/jobs/${enc(id)}/cancel`)).data,
+  downloadTicket: async (disk: string, volume: string, entry: Entry, stream = "") =>
+    (
+      await call<{ ticket: string }>("POST", `${volBase(disk, volume)}/download-ticket`, {
+        path: entry.path,
+        ref: entry.ref,
+        stream,
+      })
+    ).data.ticket,
+};
+
+/** Plain links cannot send headers, so a download link carries a single-use ticket, never the token. */
+export async function startDownload(disk: string, volume: string, entry: Entry, stream = "") {
+  const ticket = await api.downloadTicket(disk, volume, entry, stream);
+  const a = document.createElement("a");
+  a.href = `${volBase(disk, volume)}/download?ticket=${enc(ticket)}`;
+  a.download = stream ? `${entry.name}_${stream}` : entry.name;
+  a.rel = "noopener noreferrer";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}

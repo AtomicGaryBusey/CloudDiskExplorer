@@ -15,3 +15,4 @@ spike/*.sh
 .claude/
 # Frontend build tooling
 node_modules/
+*.tsbuildinfo
