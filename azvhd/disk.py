@@ -192,6 +192,9 @@ def unlock(vol: Volume, key: dict) -> None:
     BitLocker maps sectors one to one, so prefetch ranges computed on the plaintext still apply.
     """
     vol.fh.seek(0)
+    from . import fastcrypto
+
+    fastcrypto.patch()  # native AES-XTS instead of dissect's per-block Python loop
     try:
         if vol.encryption == "bitlocker":
             from dissect.fve.bde import BDE

@@ -9,6 +9,7 @@ dependencies = [
     "dissect.extfs>=3",
     "dissect.fat>=3",
     "dissect.fve>=4",
+    "cryptography>=42",
     "dissect.ntfs>=3",
     "dissect.volume>=3",
     "dissect.xfs>=3",

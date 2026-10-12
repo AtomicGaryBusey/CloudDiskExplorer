@@ -289,10 +289,15 @@ Two bugs that this disk exposed:
 
 - **The ext planner crashed on ext2.** It assumed ext4 group descriptors (`bg_itable_unused`,
   `bg_flags`). It also lacked the fallback that every planner should have.
-- **LUKS decryption is CPU-bound.** Indexing the 29.6 GiB encrypted root took 64 s with no network
+- **LUKS decryption was CPU-bound.** Indexing the 29.6 GiB encrypted root took 64 s with no network
   requests at all (everything was cached). An unencrypted ext4 volume of similar size took 3 s.
-  The cost is in decrypting the same metadata blocks over and over through dissect's
-  `CryptStream`. A decrypted-page cache above the decrypting stream is the obvious fix.
+  The profile ruled out a missing cache: dissect.fve only uses pycryptodome, which has no XTS mode,
+  so dissect implements XTS in Python. That means 32 single-block AES calls plus Python XORs and a
+  big-integer tweak update per 512-byte sector, or 19 million AES calls for one directory walk.
+  `azvhd/fastcrypto.py` replaces the per-sector routine with the `cryptography` package's native
+  AES-XTS. It is byte-identical to dissect's output for 128- and 256-bit keys and for 512- and
+  4096-byte sectors (tests/test_fastcrypto.py). Result: the same index went from **64 s to 5.4 s**.
+  BitLocker volumes use the same XTS path and benefit too.
 
 ## 16. "Possible timestomping" is mostly noise on its own
 
@@ -325,5 +330,4 @@ is one of the most effective reviews we've done.
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
-- LUKS decryption speed (§15).
 - exFAT browsing (dissect.fat has only a low-level exFAT parser).
