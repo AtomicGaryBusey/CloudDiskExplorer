@@ -55,7 +55,9 @@ def resolve_source(name: str) -> str:
         return url
     sources = _load_sources()
     if name in sources:
-        return sources[name]
+        value = sources[name]
+        # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
+        return Path(value[1:]).read_text().strip() if value.startswith("@") else value
     if name.startswith(("http://", "https://")) or Path(name).exists():
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `azvhd add {name} URL` or pass a URL/path")
@@ -144,16 +146,26 @@ def cmd_add(args):
     if url == "-":
         url = sys.stdin.readline().strip()
     elif url.startswith("@"):
-        url = Path(url[1:]).expanduser().read_text().strip()
+        path = Path(url[1:]).expanduser().resolve()
+        path.read_text()  # fail now if unreadable
+        url = f"@{path}"
+    elif not url.startswith(("http://", "https://")):
+        url = str(Path(url).expanduser().resolve())
     sources = _load_sources()
     sources[args.name] = url
     _save_sources(sources)
-    log(f"saved {args.name} -> {redact(url) if url.startswith('http') else url}")
+    log(f"saved {args.name} -> {_describe(url)}")
+
+
+def _describe(value: str) -> str:
+    if value.startswith("@"):
+        return f"URL in {value[1:]}"
+    return redact(value) if value.startswith(("http://", "https://")) else value
 
 
 def cmd_sources(args):
-    for name, url in sorted(_load_sources().items()):
-        print(f"{name}\t{redact(url) if url.startswith('http') else url}")
+    for name, value in sorted(_load_sources().items()):
+        print(f"{name}\t{_describe(value)}")
 
 
 def cmd_info(args):
