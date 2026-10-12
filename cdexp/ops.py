@@ -304,6 +304,13 @@ def run_check_volume(session, opts, log) -> Result:
                                    + ", ".join(f"{lcn}+{count}" for lcn, count in bad[:10])
                                    + "). A virtual disk has no bad sectors: data may be hidden there. Export "
                                      "them with --extract-bad"})
+    hidden_dirs = [(row["ref"], row["path"], json.loads(row["ntfs"])["dir_data"]) for row in session.index.db.execute(
+        "SELECT ref, path, ntfs FROM entries WHERE kind = 'dir' AND ntfs LIKE '%\"dir_data\"%'")]
+    for ref, path, size in hidden_dirs:
+        findings.append({"check": "dirdata", "severity": "inconsistent", "path": path, "ref": ref,
+                         "detail": f"the directory has an unnamed $DATA attribute ({size} bytes). NTFS never "
+                                   f"creates one and Windows never shows it: data was hidden there by editing the "
+                                   f"MFT. Read it with `cat '{path}::$DATA'`; exports include it as [$DATA]"})
     extend_coverage, extend_findings = extendcheck.check(volume, paths, log)
     findings += [{"check": f.check, "severity": "inconsistent", "path": f.path, "ref": f.ref, "detail": f.detail}
                  for f in extend_findings]
@@ -311,7 +318,8 @@ def run_check_volume(session, opts, log) -> Result:
                  if opts.extract_bad and bad else [])
     coverage = {"mftmirr": f"{mirror.get('records', 0)} records compared",
                 "boot": boot["status"] + (f" ({boot['where']})" if "where" in boot else ""),
-                "badclus": f"{sum(c for _, c in bad)} bad cluster(s)", **extend_coverage}
+                "badclus": f"{sum(c for _, c in bad)} bad cluster(s)",
+                "dirdata": f"{len(hidden_dirs)} directories with an unnamed $DATA attribute", **extend_coverage}
     summary = {"volume": volume.label, "coverage": coverage, "extracted": extracted}
 
     def as_text(rows, summary):

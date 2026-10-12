@@ -231,6 +231,8 @@ def details(fs, row) -> dict:
             result["object_id"] = parse_object_id(raw)
         except Exception:
             result["object_id"] = {"object_id": {"guid": str(uuid.UUID(bytes_le=bytes.fromhex(extra["object_id"])))}}
+    if "dir_data" in extra:
+        result["dir_data"] = extra["dir_data"]
     if "ea" in extra and row["ref"] is not None:
         try:
             eas, problem, _ = read_eas(fs, row["ref"])

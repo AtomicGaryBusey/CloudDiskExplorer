@@ -121,6 +121,10 @@ class Record:
                 extra["ea_names"] = self.ea_names[:32]
         if self.txf:
             extra["txf"] = True
+        if self.is_dir and self.size is not None:
+            # An unnamed $DATA attribute on a directory: NTFS never creates one, Windows never shows it,
+            # and chkdsk accepts it, so it hides data (Cheong Kai Wee, 2006). Its size; 0 if empty.
+            extra["dir_data"] = self.size
         # The 8.3 name's $FILE_NAME copy, when its times differ from the long name's. Windows doesn't
         # always update both (0.5-3.6% of records on clean Windows Server volumes), so this is context.
         dos = [n for n in self.names if n.namespace == FILE_NAME_DOS]

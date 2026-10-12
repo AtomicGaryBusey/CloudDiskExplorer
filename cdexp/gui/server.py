@@ -108,7 +108,7 @@ class App:
             entry = resolve_entry(state.require_index(), str(path), ref)
         if entry is None:
             raise ApiError(404, f"not found: {path}", "not_found")
-        if entry["kind"] == "dir" and variant != "record-slack":
+        if entry["kind"] == "dir" and variant not in ("record-slack", "dir-data"):
             raise ApiError(400, f"{entry['path']} is a directory; use export", "is_directory")
         stream = str(stream or "")
         if stream and stream not in entry_json(entry)["streams"]:
@@ -117,9 +117,9 @@ class App:
 
     def issue_ticket(self, name, label, body) -> dict:
         variant = body.get("variant") or ""
-        if variant not in ("", "raw", "slack", "record-slack"):
-            raise ApiError(400, "variant must be raw, slack or record-slack (cat --raw, --slack, --record-slack)",
-                           "bad_request")
+        if variant not in ("", "raw", "slack", "record-slack", "dir-data"):
+            raise ApiError(400, "variant must be raw, slack, record-slack or dir-data (cat --raw, --slack, "
+                                "--record-slack, cat DIR::$DATA)", "bad_request")
         _, entry, stream = self.downloadable(name, label, body.get("path", ""), body.get("ref"), body.get("stream"),
                                              variant)
         ticket = secrets.token_urlsafe(24)
@@ -826,6 +826,10 @@ class Handler(BaseHTTPRequestHandler):
             from ..ntfsmeta import record_slack
 
             return iter([record_slack(volume.fs, entry["ref"])])
+        if variant == "dir-data":  # `cat DIR::$DATA`: a directory's unnamed $DATA attribute
+            if '"dir_data"' not in (entry["ntfs"] or ""):
+                raise ApiError(404, f"{entry['path']} has no unnamed $DATA attribute", "no_stream")
+            return files.stream(volume, state.disk_state.disk, entry, attr_type=files.DATA_ATTRIBUTE)
         if variant == "slack":
             try:
                 return iter([files.slack(volume, entry, stream)])

@@ -188,13 +188,25 @@ def slack(volume: Volume, entry, stream: str = "") -> bytes:
 
 
 def exportable_extras(entry) -> list[str]:
-    """Attributes exported along with an entry besides streams: its extended attributes (EA_TARGET)."""
+    """Attributes exported along with an entry besides streams: its extended attributes (EA_TARGET), and a
+    directory's unnamed $DATA attribute (DIR_DATA_TARGET), which only hidden data would be in."""
     raw = entry["ntfs"] if "ntfs" in entry.keys() else None
-    if not raw or '"ea"' not in raw:
+    if not raw:
         return []
+    extra = json.loads(raw)
     if entry["ref"] is not None and entry["ref"] < 24 and entry["path"] != "/":
         return []
-    return [EA_TARGET]
+    return ([EA_TARGET] if "ea" in extra else []) + ([DIR_DATA_TARGET] if "dir_data" in extra else [])
+
+
+def target_suffix(stream: str) -> str:
+    """How an export target is named next to its file or directory: NAME[STREAM], NAME[$EA], NAME[$DATA]."""
+    return {EA_TARGET: "$EA", DIR_DATA_TARGET: "$DATA"}.get(stream, stream)
+
+
+def target_shown(path: str, stream: str) -> str:
+    """How an export target is written in the manifest and logs: PATH:STREAM, PATH::$EA, PATH::$DATA."""
+    return path + (stream if stream in (EA_TARGET, DIR_DATA_TARGET) else f":{stream}" if stream else "")
 
 
 def valid_data_length(record, stream: str = "") -> int | None:
@@ -393,12 +405,21 @@ def efs_metadata(volume: Volume, entry) -> bytes | None:
 
 
 EA_TARGET = "::$EA"  # an export target that is the raw $EA attribute (extended attributes), not a stream
+DIR_DATA_TARGET = "::$DATA"  # a directory's unnamed $DATA attribute (directories have none: hidden data)
+DATA_ATTRIBUTE = 0x80
 
 
 def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None, ads: str = "") -> dict:
     """Copy one file (or NTFS alternate data stream, or EA_TARGET) to `out`, returning its size and hashes."""
     md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
     total = 0
+    if ads == DIR_DATA_TARGET:
+        data = b"".join(stream(volume, disk, entry, attr_type=DATA_ATTRIBUTE))
+        out.write(data)
+        return {"size": len(data), "md5": hashlib.md5(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest(),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "notes": "the directory's unnamed $DATA attribute: NTFS never creates one and Windows never shows "
+                         "it, so its contents were put there by hand (hidden data)"}
     if ads == EA_TARGET:
         from .ntfsmeta import EA_ATTRIBUTE, parse_eas
 

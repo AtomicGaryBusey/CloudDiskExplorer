@@ -60,6 +60,8 @@ export interface NtfsDetails {
   in_use?: boolean;
   /** Bytes after the record's end-of-attributes marker; often earlier file names. */
   record_slack?: { size: number; nonzero: number; names: string[] };
+  /** A directory's unnamed $DATA attribute (its size): NTFS never creates one, so it holds hidden data. */
+  dir_data?: number;
   /** The 8.3 name's $FILE_NAME times (B, M, C, A) when they differ from the long name's. */
   fn_dos?: (string | null)[];
 }
@@ -240,6 +242,7 @@ export interface AzureOpened {
 }
 
 export const FIND_FILTERS = [
+  "dir-data",
   "ea",
   "object-id",
   "odd-short-name",
@@ -250,7 +253,7 @@ export const FIND_FILTERS = [
 ] as const;
 export type FindFilter = (typeof FIND_FILTERS)[number];
 
-export type DownloadVariant = "" | "slack" | "record-slack" | "raw";
+export type DownloadVariant = "" | "slack" | "record-slack" | "raw" | "dir-data";
 
 export interface ServerInfo {
   version: string;

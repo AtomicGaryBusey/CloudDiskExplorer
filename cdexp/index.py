@@ -45,7 +45,7 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"  # 7: dir_data (a directory's unnamed $DATA) in ntfs
 BATCH = 5000
 
 

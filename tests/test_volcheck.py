@@ -76,6 +76,7 @@ def test_clean_volume(env, image, capsys):
     assert report["findings"] == []
     assert report["coverage"] == {"mftmirr": "4 records compared", "boot": "match (the volume's last sector)",
                                   "badclus": "0 bad cluster(s)",
+                                  "dirdata": "0 directories with an unnamed $DATA attribute",
                                   "reparse": "0 index entries, 0 files with reparse points",
                                   "objid": "0 index entries, 0 files with object IDs"}
 

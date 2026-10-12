@@ -162,6 +162,9 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
                 ? [["slack", "Download file slack", "cdexp cat --slack: from the end of the file to the end of its last cluster"]]
                 : []),
               ["record-slack", "Download MFT record slack", "cdexp cat --record-slack: the bytes after the end of the MFT record"],
+              ...(entry.kind === "dir" && entry.ntfs?.dir_data !== undefined
+                ? [["dir-data", "Download the hidden $DATA", "cdexp cat 'DIR::$DATA': the directory's unnamed $DATA attribute"]]
+                : []),
               ...(entry.valid_data_length !== null && entry.valid_data_length !== undefined && entry.size !== null && entry.valid_data_length < entry.size
                 ? [["raw", "Download raw (past valid data length)", "cdexp cat --raw: the clusters past the valid data length as stored on disk"]]
                 : []),
@@ -303,6 +306,14 @@ function NtfsSection({ info }: { info: NtfsDetails }) {
           mono
         />
       ))}
+      {info.dir_data !== undefined && (
+        <Prop
+          name="Unnamed $DATA on a directory"
+          value={`${formatCount(info.dir_data)} bytes`}
+          mono
+          warn="NTFS never gives a directory an unnamed $DATA attribute and Windows never shows one: this is data hidden by editing the MFT (cdexp cat 'DIR::$DATA')."
+        />
+      )}
       {info.record_slack && (
         <Prop
           name="MFT record slack"

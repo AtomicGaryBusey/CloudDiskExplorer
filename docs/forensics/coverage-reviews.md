@@ -81,7 +81,7 @@ this review:
 | Alternate data streams, on files and directories | Listed, searched, exported | — | — |
 | File slack | `cat --slack` per file | — | No volume-wide scan for non-zero *RAM slack* (end of file to end of its sector), which Windows zero-fills |
 | Unused space in an MFT record | `stat` / `cat --record-slack` | 9.3% of records | — |
-| **Unnamed `$DATA` on a directory** | **Invisible**: the index sets a directory's size to 0 and `cat` refuses directories | 0 directories on all four volumes | **Yes: a blind spot** |
+| **Unnamed `$DATA` on a directory** | Was invisible (the index set a directory's size to 0 and `cat` refused directories) | 0 directories on all four volumes | **Built**: `stat`, `find --with dir-data`, `cat 'DIR::$DATA'`, exports as `DIR[$DATA]`, `check-volume`, the GUI |
 | Volume slack (partition end vs file system end) and file system slack (after the last whole cluster) | Not reported or extracted | Volume slack 0-512 B (the backup boot sector); file system slack 1,024-3,584 B (under one cluster) | Yes |
 | Clusters allocated beyond a file's size | Readable (`cat --slack` reads to the end of the allocation), not detected | 0-3 files per volume with a whole extra cluster | Yes (a short list to review) |
 | Extra clusters given to `$Boot` | Only the boot sector is compared | `$Boot` is 8,192 B on all four | Yes |

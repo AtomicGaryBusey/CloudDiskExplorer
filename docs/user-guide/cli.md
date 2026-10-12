@@ -630,6 +630,10 @@ cdexp cat [-v LABEL] [--raw | --slack] DISK PATH:STREAM
 
 `--record-slack` writes the slack of the file's MFT record instead (see `stat`).
 
+`cat 'DIR::$DATA'` writes a directory's unnamed `$DATA` attribute. NTFS never gives a directory one and
+Windows never shows it, so anything there was hidden by editing the MFT; `stat`, `find --with dir-data`
+and `check-volume` point it out, and `cp`, `collect` and GUI exports copy it as `DIR[$DATA]`.
+
 `--slack` writes only the file slack: the bytes from the end of the file to the end of its last
 cluster (or of its allocation). Shrinking a file (`SetEndOfFile`, `FileEndOfFileInformation`) or
 writing less than a cluster leaves older data there, which Windows never shows. The byte count, and
@@ -815,6 +819,7 @@ cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] DISK
 | `boot` | The boot sector (VBR) with its backup copy | The copy differs: the finding names the regions (jump, OEM ID, BIOS parameter block, boot code, signature). A copy that can't be found is a `note` | match on all four test volumes |
 | `badclus` | The clusters `$BadClus:$Bad` allocates, which are those NTFS marks bad | Any: a virtual disk has no bad sectors, and marking healthy clusters bad hides data from the file system | 0 |
 | `reparse` | `$Extend/$Reparse:$R` (one entry per reparse point: tag and file reference) with every file's `$REPARSE_POINT` | An entry whose file record is free or holds another file, an entry whose file has another tag or none, a file whose reparse point is not listed | 0 (46-196 reparse points per volume) |
+| `dirdata` | Every directory's attributes | A directory with an unnamed `$DATA` attribute (hidden data: NTFS never creates one) | 0 |
 | `objid` | `$Extend/$ObjId:$O` (one entry per object ID, with the file reference) with every file's `$OBJECT_ID` | The same three cases for object IDs | 0 |
 
 NTFS updates a file's reparse point or object ID and its index entry in one transaction, so they agree

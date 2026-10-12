@@ -680,6 +680,10 @@ def cmd_stat(args):
                 fields.append((f"  EA {ea['name']}", f"{ea['size']} bytes{need}{known}: {ea['preview']}"))
         if info.get("txf"):
             fields.append(("TxF", "$TXF_DATA present: changed in an NTFS transaction (TxF)"))
+        if "dir_data" in info:
+            fields.append(("$DATA (directory)", f"{info['dir_data']} bytes in an unnamed $DATA attribute: NTFS never "
+                                                 f"gives a directory one, so this is hidden data "
+                                                 f"(cat '{_printable(row['path'])}::$DATA')"))
         if "sequence" in info:
             note = "" if info["in_use"] else " (the record is free; NTFS raised the sequence number when it was freed)"
             if row["deleted"] and info["in_use"]:
@@ -722,6 +726,7 @@ WITH_FILTERS = {
     "unusual-ea": lambda row: bool(_unusual_eas(row)),
     "txf": lambda row: bool(_ntfs_extra(row).get("txf")),
     "object-id": lambda row: "object_id" in _ntfs_extra(row),
+    "dir-data": lambda row: "dir_data" in _ntfs_extra(row),
     "short-name": lambda row: "short" in _ntfs_extra(row),
     "odd-short-name": _odd_short_name,
     "truncated-times": lambda row: _truncated(row),
@@ -789,7 +794,12 @@ def cmd_cat(args):
         session.close()
         return
     if entry["kind"] in ("dir", "junction") and not ads and attr_type is None:
-        raise SystemExit(f"{_printable(args.path)} is a directory")
+        if args.path.endswith("::$DATA") and "dir_data" in _ntfs_extra(entry):
+            attr_type = files.DATA_ATTRIBUTE  # the directory's own unnamed $DATA: hidden data
+        else:
+            hint = (f"; it has an unnamed $DATA attribute, read it with `cat {_printable(args.path)}::$DATA`"
+                    if "dir_data" in _ntfs_extra(entry) else "")
+            raise SystemExit(f"{_printable(args.path)} is a directory{hint}")
     size = json.loads(entry["streams"])[ads] if ads and attr_type is None else None
     out = sys.stdout.buffer
     for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
@@ -859,17 +869,16 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         files.prefetch_entries(session.volume, session.disk, entries)
     copied = 0
     for n, (entry, stream) in enumerate(targets, 1):
-        shown = entry["path"] + (stream if stream == files.EA_TARGET else f":{stream}" if stream else "")
+        shown = files.target_shown(entry["path"], stream)
         try:
             target = dict(entry)
-            if stream == files.EA_TARGET:
-                target["path"] = f"{entry['path']}[$EA]"
-            elif stream:
-                # Streams are written next to their file as "name[stream]".
-                target["path"] = f"{entry['path']}[{stream}]"
+            if stream:
+                # Streams (and $EA, a directory's $DATA) are written next to their file as "name[stream]".
+                target["path"] = f"{entry['path']}[{files.target_suffix(stream)}]"
             destination = files.safe_destination(out_dir, target, taken)
             destination.parent.mkdir(parents=True, exist_ok=True)
-            size = json.loads(entry["streams"])[stream] if stream and stream != files.EA_TARGET else None
+            size = (json.loads(entry["streams"])[stream]
+                    if stream and stream not in (files.EA_TARGET, files.DIR_DATA_TARGET) else None)
             with open(destination, "xb") as out:  # never overwrite
                 result = files.extract(session.volume, session.disk, entry, out, size=size, ads=stream)
         except Exception as exc:
