@@ -85,10 +85,46 @@ So on real systems:
 that ntfs-3g, unlike the Windows API, also rewrites the `$FN` times; `tests/test_ntfs_meta.py`
 checks the pattern, the precision marks, the filter and the timeline.
 
+## Catching direct MFT writes: `cdexp check-times`
+
+A forger who writes the MFT directly (SetMace) can set all eight times to anything, so the pattern
+looks clean. But NTFS keeps three other records in step with the MFT, and a direct write updates none
+of them. We measured how closely each follows the MFT on the clean Server 2016, 2019 and 2022 volumes:
+
+- **`$I30` index entries** hold a copy of each file's times, and NTFS mirrors **`$SI`** (not `$FN`)
+  into them, including after `SetFileTime`. The entry's created time equalled `$SI.B` for all 250,135
+  entries of the Server 2019 volume except 8 NTFS system files; the modified time equalled `$SI.M` for
+  99.94%, and the rest were 1 to 33 seconds behind (NTFS writes `$SI` a moment later). A `$I30` created
+  time that differs from `$SI.B` is therefore a direct MFT write. 80 MiB of index buffers; 57 s to fetch
+  from outside Azure, 14 s to compare.
+- **`$UsnJrnl:$J` change journal**: a file's `FILE_CREATE` record carries its real creation time.
+  `$SI.B` was never later than it. It was earlier for 13-16% of the files created within the journal's
+  window, and every one of those was explained by a `BASIC_INFO_CHANGE` record (the creation time was
+  set through the API, as installers and copy tools do) or by **file-name tunneling**: when a file takes
+  a name that left the same directory less than 15 seconds before, NTFS gives it the old file's creation
+  time, unlogged (Windows Update and ESE logs, settings files rewritten in place). On the Windows-made
+  test volume, tunneling restored the deleted file's original creation time, not the time an API call
+  had set on it since. The journal record can also be written a second or two after the creation
+  (Server 2016), so "earlier" needs a margin; one minute is used.
+- **`$LogFile`**: every MFT record header holds the LSN of the last logged change to it. NTFS logs a
+  new record's full image (InitializeFileRecordSegment), so for files created within the log's window
+  the logged `$SI.B` can be compared with the record. NTFS does not log every time change, though: the
+  modified, changed and accessed times are often updated without a log record, and so are created
+  times set through the API by some installers and the ones tunneling restores. Comparing only the
+  created time, and excusing the files the journal shows changing through the API or by tunneling, left
+  0 differences among 25 to 520 checkable files per volume. Our `$LogFile` parser (LFS 1.1 restart area,
+  RCRD pages with update sequence arrays, records spanning pages) is in `cdexp/timecheck.py`; dissect
+  has none.
+
+`check-times` runs all three (optional: it reads 110-185 MiB). The Windows-made fixture
+(`tests/azure/seed-timecheck.ps1`) is tampered the way SetMace does it in `tests/test_timecheck.py`:
+`$I30` catches every forged file, the journal catches those created in its window, and the log those
+whose creation it still holds. On the 24 MiB test volume the log had already wrapped past the first
+files created, which shows how short its memory is.
+
 ## Not covered
 
-- Comparing `$FN` times with the copies in the parent directory's `$I30` index entries, and with
-  `$LogFile` and `$UsnJrnl` records (the cross-checks that expose direct MFT writes such as SetMace)
-  is not automated. `collect` exports `$LogFile`, `$UsnJrnl:$J` and the `$I30` attributes
-  (`cat 'DIR:$I30:$INDEX_ALLOCATION'`) for other tools.
+- `$FN` times are not compared with anything: NTFS mirrors `$SI`, not `$FN`, into `$I30`.
+- Files changed before the journal's and the log's windows are checked by `$I30` alone; a forger who
+  also rewrites the `$I30` entry (and its index buffer's update sequence array) is not caught by it.
 - Classifying a pattern as a specific operation or application is left to the examiner.

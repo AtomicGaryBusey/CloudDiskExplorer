@@ -144,7 +144,9 @@ the volume (see `cdexp/fvefix.py`).
   `dir:$I30:$INDEX_ALLOCATION`.
 - **Volume Shadow Copies** appear as volumes `1@vss1`, ... with previous versions and deleted files.
 - **Timestamps:** all eight NTFS times to 100 ns, marked when whole seconds or milliseconds, with
-  their pattern; `find --with truncated-times` for `SetFileTime`-style timestomping.
+  their pattern; `find --with truncated-times` for `SetFileTime`-style timestomping; and
+  `check-times`, which cross-checks them against `$I30`, the change journal and `$LogFile` to catch
+  direct MFT writes such as SetMace.
 - **Metadata Explorer never shows:** extended attributes (decoded, searchable with
   `find --with unusual-ea`, exported as `NAME[$EA]`), object and birth IDs, owners, hand-set 8.3
   names, TxF markers, and file slack (`cat --slack`).

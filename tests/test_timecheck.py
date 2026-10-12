@@ -1,0 +1,177 @@
+"""`cdexp check-times`: timestamps cross-checked against $I30, $UsnJrnl and $LogFile.
+
+tests/fixtures/timecheck.vhd.gz is a small NTFS volume that Windows Server 2022 made itself
+(tests/azure/seed-timecheck.ps1, free clusters zeroed with tests/fixtures/zero-free-clusters.py), so its
+$I30 indexes, change journal and transaction log are real. timecheck.json holds the times Windows
+reported. The tests then do what SetMace does: write new $SI and $FILE_NAME times straight into MFT
+records, bypassing NTFS, and check that the three cross-checks see it.
+"""
+
+import gzip
+import json
+import random
+import shutil
+import struct
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, timecheck
+
+FIX = Path(__file__).parent / "fixtures"
+WINDOWS = json.loads((FIX / "timecheck.json").read_text())
+PARTITION = 65536
+FORGED = 129_490_000_000_000_000  # in May 2011, as a FILETIME (100 ns since 1601)
+
+
+@pytest.fixture(scope="module")
+def clean(tmp_path_factory):
+    path = tmp_path_factory.mktemp("timecheck") / "timecheck.vhd"
+    with gzip.open(FIX / "timecheck.vhd.gz") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return path
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+class _Window:
+    def __init__(self, fh, base):
+        self.fh, self.base, self.pos = fh, base, 0
+
+    def seek(self, offset, whence=0):
+        self.pos = offset if whence == 0 else self.pos + offset
+        return self.pos
+
+    def tell(self):
+        return self.pos
+
+    def read(self, n=-1):
+        self.fh.seek(self.base + self.pos)
+        data = self.fh.read(n)
+        self.pos += len(data)
+        return data
+
+
+def setmace(image: Path, names: list[str], filetime: int) -> dict[str, int]:
+    """Write `filetime` into all $SI and $FILE_NAME times of the named root files, directly in the MFT.
+
+    Like SetMace: the record bytes change (with a valid update sequence array) and nothing else does,
+    not the record's LSN, the $I30 index entry, the change journal or the transaction log.
+    """
+    from dissect.ntfs import NTFS
+
+    segments = {}
+    with open(image, "r+b") as fh:
+        fs = NTFS(_Window(fh, PARTITION))
+        runs = fs.mft.get(0).dataruns()
+        size = fs._record_size
+        for name in names:
+            record = fs.mft.get(f"/{name}")
+            segment = record.segment
+            segments[name] = segment
+            # Where the record is on disk: walk the $MFT's runs.
+            position, start = segment * size, None
+            for lcn, count in runs:
+                length = count * fs.cluster_size
+                if position < length:
+                    start = PARTITION + lcn * fs.cluster_size + position
+                    break
+                position -= length
+            fh.seek(start)
+            raw = bytearray(fh.read(size))
+            usa_offset, usa_count = struct.unpack_from("<HH", raw, 4)
+            usn = bytes(raw[usa_offset : usa_offset + 2])
+            for i in range(1, usa_count):  # undo the fixups
+                raw[i * 512 - 2 : i * 512] = raw[usa_offset + 2 * i : usa_offset + 2 * i + 2]
+            offset = struct.unpack_from("<H", raw, 0x14)[0]
+            while True:
+                attr_type, length = struct.unpack_from("<II", raw, offset)
+                if attr_type == 0xFFFFFFFF:
+                    break
+                value = offset + struct.unpack_from("<H", raw, offset + 20)[0]
+                if attr_type == 0x10:
+                    struct.pack_into("<4Q", raw, value, *(filetime,) * 4)
+                elif attr_type == 0x30:
+                    struct.pack_into("<4Q", raw, value + 8, *(filetime,) * 4)
+                offset += length
+            for i in range(1, usa_count):  # redo them
+                raw[usa_offset + 2 * i : usa_offset + 2 * i + 2] = raw[i * 512 - 2 : i * 512]
+                raw[i * 512 - 2 : i * 512] = usn
+            fh.seek(start)
+            fh.write(raw)
+    return segments
+
+
+def run(image, capsys, *extra) -> dict:
+    cli.main(["check-times", str(image), "--json", *extra])
+    return json.loads(capsys.readouterr().out)
+
+
+def test_windows_made_volume_is_consistent(env, clean, capsys):
+    report = run(clean, capsys)
+    assert report["findings"] == []
+    assert report["coverage"]["i30"]["entries checked"] > 300  # the root and /many have index buffers
+    assert report["coverage"]["usn"]["files created in the journal window"] > 300
+    assert report["coverage"]["logfile"]["files whose creation the log still holds"] > 100
+
+
+def test_api_timestomping_is_not_flagged(env, clean, capsys):
+    """Times set through SetFileTime are mirrored into $I30 and recorded by the journal: not an anomaly."""
+    assert WINDOWS["api-stomped.txt"]["created"].startswith("2015-06-01")
+    assert run(clean, capsys)["findings"] == []
+    cli.main(["stat", str(clean), "/api-stomped.txt"])
+    assert "2015-06-01T10:00:00.0000000Z" in capsys.readouterr().out
+
+
+def test_direct_mft_write_is_caught(env, clean, tmp_path, capsys):
+    forged = tmp_path / "forged.vhd"
+    shutil.copy(clean, forged)
+    segments = setmace(forged, ["target.txt", "target2.txt", "normal.txt"], FORGED)
+    cli.main(["stat", str(forged), "/target2.txt"])
+    assert "created              2011-05-" in capsys.readouterr().out  # the forgery took: readers now see 2011
+    findings = run(forged, capsys)["findings"]
+    by_file: dict[str, set] = {}
+    for finding in findings:
+        by_file.setdefault(finding["path"], set()).add(finding["check"])
+    # normal.txt was created recently enough that the circular $LogFile still holds its creation:
+    # all three records contradict the MFT.
+    assert by_file["/normal.txt"] == {"i30", "usn", "logfile"}
+    # target2.txt was created first; on this small volume the log has wrapped past it since.
+    assert by_file["/target2.txt"] == {"i30", "usn"}
+    # target.txt had a real API time change, which explains a journal/log difference; $I30 still catches it.
+    assert "i30" in by_file["/target.txt"]
+    assert set(by_file) == {"/target.txt", "/target2.txt", "/normal.txt"}
+    assert {f["ref"] for f in findings} == set(segments.values())
+    assert all(f["severity"] == "inconsistent" for f in findings)
+
+
+def test_scoped_and_single_checks(env, clean, tmp_path, capsys):
+    forged = tmp_path / "forged.vhd"
+    shutil.copy(clean, forged)
+    setmace(forged, ["normal.txt"], FORGED)
+    only_i30 = run(forged, capsys, "--only", "i30")
+    assert set(only_i30["coverage"]) == {"i30"} and [f["check"] for f in only_i30["findings"]] == ["i30"]
+    scoped = run(forged, capsys, "/many")
+    assert scoped["findings"] == [] and scoped["path"] == "/many"
+    cli.main(["check-times", str(forged)])
+    text = capsys.readouterr().out
+    assert "[logfile] inconsistent: /normal.txt" in text and "written outside NTFS" in text
+
+
+def test_parsers_survive_garbage():
+    rng = random.Random(7)
+    for _ in range(300):
+        blob = bytes(rng.randrange(256) for _ in range(rng.randrange(0, 4096)))
+        list(timecheck._usn_records(blob))
+        page = b"RCRD" + blob[4:]
+        try:
+            timecheck.read_logfile(b"RSTR" + blob[4:] + page * 3)
+        except (ValueError, struct.error):
+            pass
+    with pytest.raises(ValueError):
+        timecheck.read_logfile(b"\0" * 8192)

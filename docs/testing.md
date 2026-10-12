@@ -115,6 +115,7 @@ records the operating system's own view (sizes and SHA-256 values) as ground tru
 | Fixture | Script | Contents | Tests |
 |---|---|---|---|
 | `ntfs-traps.img.gz`, `ntfs-traps.json` | `make-ntfs-traps.sh` | An ntfs-3g volume with what Windows refuses to create: case-only name differences, Win32-illegal names, 1,101 hard links, colon names | `test_ntfs_traps.py` |
+| `timecheck.vhd.gz`, `timecheck.json` | `tests/azure/seed-timecheck.ps1` on Windows Server 2022, then `zero-free-clusters.py` | A small NTFS volume that Windows made, with real `$I30` index buffers, change journal and `$LogFile`; an API-timestomped file, a tunneled file, and targets that the test rewrites in the MFT as SetMace does | `test_timecheck.py` |
 | `ntfs-meta.img.gz`, `ntfs-meta.json` | `make-ntfs-meta.sh` | An ntfs-3g volume with native-API metadata: extended attributes on a file and a directory, an object ID with birth IDs, hand-set 8.3 names, a domain-user owner, file slack | `test_ntfs_meta.py` (CLI and GUI; TxF on a synthetic record) |
 | `ntfs-tricks.img.gz`, `ntfs-tricks.json` | `make-ntfs-tricks.sh` | An ntfs-3g volume with the on-disk results of SEC Consult's NTFS tricks: `...`/`. .`/`.. `/`b ` directories, streams on directories, on `...`, on `test. .` and on the root, stream names with `<>"*?\|` and `..`, `file` / `file. .` twins, links named `...` | `test_ntfs_tricks.py` (CLI and GUI) |
 | `wof/` | captured from Windows | `WofCompressedData` streams (XPRESS 4K, LZX) with Windows' hashes | `test_wof.py` |

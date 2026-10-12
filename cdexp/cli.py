@@ -1055,6 +1055,58 @@ def cmd_diff(args):
     b.close()
 
 
+def cmd_check_times(args):
+    """Cross-check NTFS timestamps against $I30, $UsnJrnl and $LogFile (see cdexp/timecheck.py)."""
+    from . import timecheck
+
+    session = Session(args)
+    if session.volume.fs_type != "ntfs":
+        raise SystemExit("check-times works on NTFS volumes only")
+    root = session.entry(args.path)["path"]
+    db = session.index.db
+    if root == "/":
+        rows = db.execute("SELECT ref, path, kind FROM entries WHERE deleted = 0 AND ref IS NOT NULL").fetchall()
+    else:
+        like = root.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+        rows = db.execute("SELECT ref, path, kind FROM entries WHERE deleted = 0 AND ref IS NOT NULL AND "
+                          "(path = ? OR path LIKE ? ESCAPE '\\')", (root, like)).fetchall()
+    paths: dict[int, str] = {}
+    for ref, path, _ in rows:
+        paths.setdefault(ref, path)
+    directories = sorted({ref for ref, _, kind in rows if kind == "dir"})
+    wanted = None if root == "/" else set(paths)
+    checks = args.only or ["i30", "usn", "logfile"]
+    started = time.perf_counter()
+    reports = {}
+    if "i30" in checks:
+        log("check 1/3: $I30 index entries")
+        reports["i30"] = timecheck.check_i30(session.volume, session.disk, db, directories, paths, log)
+    if "usn" in checks:
+        log("check 2/3: $UsnJrnl change journal")
+        reports["usn"] = timecheck.check_usn(session.volume, session.disk, wanted, paths, log)
+    if "logfile" in checks:
+        log("check 3/3: $LogFile")
+        # Time changes made through the API are in the change journal; the $LogFile check needs them.
+        journal = reports.get("usn") or timecheck.check_usn(session.volume, session.disk, wanted, paths, log)
+        reports["logfile"] = timecheck.check_logfile(session.volume, session.disk, wanted, paths, log,
+                                                     api_changed=journal.api_changed, tunneled=journal.tunneled)
+    # A file with an 8.3 name has two index entries: report each finding once.
+    findings = list({(f.check, f.ref, f.detail.split(" in its directory")[0]): f
+                     for report in reports.values() for f in report.findings}.values())
+    if args.json:
+        print(json.dumps({"volume": session.volume.label, "path": root,
+                          "coverage": {name: report.coverage for name, report in reports.items()},
+                          "findings": [vars(f) for f in findings]}, indent=2))
+    else:
+        for name, report in reports.items():
+            print(f"{name}: " + "; ".join(f"{k} {v}" for k, v in report.coverage.items()))
+        print(f"{len(findings)} finding(s)" + (":" if findings else ""))
+        for f in sorted(findings, key=lambda f: (f.path, f.check)):
+            print(f"[{f.check}] {f.severity}: {_shown(f.path, path=True)}  @{f.ref}\n    {_printable(f.detail)}")
+    log(f"{time.perf_counter() - started:.1f} s; {session.disk.stats}")
+    session.close()
+
+
 def cmd_timeline(args):
     """Write a Sleuth Kit bodyfile (mactime-compatible) of every indexed entry."""
     session = Session(args)
@@ -1333,6 +1385,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--only", action="append", choices=["added", "removed", "modified"])
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_diff)
+
+    p = disk_command("check-times", cmd_check_times,
+                     "NTFS: cross-check timestamps against $I30, $UsnJrnl and $LogFile (finds direct MFT writes "
+                     "such as SetMace; reads about as much as indexing)")
+    p.add_argument("path", nargs="?", default="/", help="check this directory and everything under it (default /)")
+    p.add_argument("--only", action="append", choices=["i30", "usn", "logfile"], help="run only these checks")
+    p.add_argument("--json", action="store_true", help="print the report as JSON")
 
     p = disk_command("timeline", cmd_timeline, "write a bodyfile timeline (for mactime, Timesketch, etc.)")
     p.add_argument("-o", "--output")

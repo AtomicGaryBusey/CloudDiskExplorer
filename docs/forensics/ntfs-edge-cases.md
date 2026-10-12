@@ -86,6 +86,7 @@ short-name check is a heuristic.
 |---|---|
 | All eight MACB times (`$SI` and `$FN`) | Shown to 100 ns in `stat` and the GUI, with whole-second and whole-millisecond marks and the time pattern of Galhuber and Luh (ARES 2021) — **new** (`$FN` changed and accessed were not indexed, and `stat` showed whole seconds only) |
 | `SetFileTime`-style timestomping (`/stomped.txt` in `make-ntfs-meta.sh`) | Pattern `... $SI.M < $FN.C = $SI.C`, whole-second marks, `find --with truncated-times` |
+| Direct MFT write of `$SI` and `$FN` times (SetMace), emulated on a Windows-made volume | `cdexp check-times`: the `$I30` entry, the journal's `FILE_CREATE` record and the `$LogFile` creation image contradict it (each within its reach) — **new**; 0 findings on three clean volumes |
 | 8.3 name's `$FILE_NAME` times differing from the long name's | Shown separately; this is normal on 0.5-3.6% of records of clean volumes, so it is not flagged |
 | Years 1601 and 9999 | Stored and shown exactly (see File types and attributes) |
 

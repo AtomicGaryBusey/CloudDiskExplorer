@@ -60,6 +60,7 @@ Azure CLI.
 | [`stat`](#stat) | Show all metadata for one entry | yes |
 | [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
+| [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
 | [`timeline`](#timeline) | Write a Sleuth Kit bodyfile of every indexed entry | yes |
 | [`diff`](#diff) | Compare two volumes: files added, removed and changed | yes (both) |
@@ -732,6 +733,51 @@ stderr shows `targets NAMES: N files, SIZE` before copying. The manifest's `comm
 `collect` followed by the target names. As with `cp`, failed files are reported and skipped, and
 the command exits 1 if any failed. An unknown `-t` target stops with
 `unknown target 'NAME'; available: ...`.
+
+### check-times
+
+Cross-check NTFS timestamps against three records that NTFS keeps in step with the MFT. A tool that
+writes the MFT directly, such as SetMace, changes `$STANDARD_INFORMATION` and `$FILE_NAME` without
+updating them; timestomping through the Windows API (`SetFileTime`) updates them as NTFS itself does,
+so it is not reported here (`find --with truncated-times` and the time pattern cover that).
+
+```
+cdexp check-times [-v LABEL] [--only i30|usn|logfile ...] [--json] DISK [PATH]
+```
+
+| Option | Meaning |
+|---|---|
+| `PATH` | Check this directory and everything under it (default `/`) |
+| `--only CHECK` | Run only this check; repeat for several |
+| `--json` | Print the coverage and findings as JSON |
+
+| Check | Compares | Reported when | Clean volumes |
+|---|---|---|---|
+| `i30` | Each file's `$SI` created and modified times with the copies in its directory's `$I30` index entry, which NTFS updates together | The created time differs (`inconsistent`); the modified time is more than a minute behind the entry (`note`) | 0 of 163,000-250,000 entries |
+| `usn` | `$SI` created with the time of the file's `FILE_CREATE` record in `$Extend/$UsnJrnl:$J` | Later than the record; or more than a minute earlier with no `BASIC_INFO_CHANGE` record (an API time change) and no file-name tunneling (a name freed in the same directory within 15 s) to explain it | 0 |
+| `logfile` | `$SI` created with the value NTFS logged in `$LogFile` when it created the record's current instance, plus later logged changes | They differ and the journal shows neither an API change nor tunneling | 0 |
+
+The check is optional because it reads every directory's `$I30` index buffers, the 64 MiB `$LogFile`
+and the allocated part of the journal: 110-185 MiB on a Windows Server system volume, about a minute
+from outside Azure (20 s once cached). Each check prints its coverage. The journal and the log only
+reach back so far (on the test volumes, days to weeks of journal and the last hours of log), so a file
+changed earlier is checked by `i30` alone. A file whose times were also changed through the API is
+excused by `usn` and `logfile`, since that change explains a difference; `i30` still checks it.
+
+```
+$ cdexp check-times web01
+i30: directories 30321; entries checked 250131; unreadable directories 0
+usn: journal records 234209; files created in the journal window 2545; journal window ...
+logfile: log records 63759; files whose creation the log still holds 520
+1 finding(s):
+[i30] inconsistent: /Users/alice/Downloads/invoice.exe  @118804
+    $SI created 2011-05-02T07:06:40.0000000Z, but the entry 'invoice.exe' in its directory's $I30 index
+    still says 2026-10-12T20:40:00.0973652Z. NTFS updates both together, so $SI was changed outside NTFS
+    (a direct MFT write such as SetMace)
+```
+
+See [findings/ntfs-timestamps-on-real-systems.md](../findings/ntfs-timestamps-on-real-systems.md) for
+the measurements behind each rule.
 
 ### timeline
 
