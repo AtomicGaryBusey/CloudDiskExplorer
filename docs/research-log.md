@@ -63,8 +63,8 @@ A recursive walk of `/Windows` (depth 3) on win2019:
 - **382,550 entries in 423 s**, 2,244 sequential requests, 2.2 GiB downloaded.
 - Almost all of the time was network round trips, one dependent read after another.
 
-The problem is latency, not bandwidth. Each directory index block can be found only after its parent has been
-read.
+The problem is latency, not bandwidth. Each directory index block can be found only after its
+parent has been read.
 
 ## 4. A detour: "parallelism makes it worse" (it didn't)
 
