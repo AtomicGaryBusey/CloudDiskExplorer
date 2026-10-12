@@ -1,0 +1,270 @@
+# Research log
+
+This log records what we tried, what we measured, and what we learned while building azvhd. It
+keeps the dead ends and the mistakes, because they explain why the design looks the way it does.
+All numbers are real measurements against real Azure disks, unless a line says otherwise.
+
+**Test setup**
+
+- Client: a MacBook on a home internet connection, in the US Pacific time zone. Its throughput
+  varied during the work between about 0.7 MB/s and 7 MB/s, as noted below.
+- Disks: managed-disk snapshots, read through read-only SAS URLs.
+
+| Name | OS | Size | Layout | Region |
+|---|---|---|---|---|
+| `win2016` | Windows Server 2016 | 127 GiB | MBR (Gen1), NTFS | North Europe |
+| `win2019` | Windows Server 2019 | 127 GiB | GPT (Gen2), NTFS + EFI FAT | Central US |
+| `ubuntu2004` | Ubuntu 20.04 | 30 GiB | GPT, ext4 | Central US |
+| `rhel9` | RHEL 9 (LVM image) | 64 GiB | GPT, LVM2 `rootvg` with five XFS LVs | Central US |
+| `winade` | Windows Server 2022, Azure Disk Encryption | 127 GiB | GPT, BitLocker (Encrypt-On-Write) | Central US |
+| `ubuntuade` | Ubuntu 22.04, Azure Disk Encryption | 30 GiB + 4 GiB data | dm-crypt (LUKS) | Central US |
+
+---
+
+## 1. The premise
+
+Microsoft once had an internal tool, VHD Explorer, that browsed the files inside an Azure VHD from
+a SAS URL. The premise for azvhd:
+
+- An Azure disk is a **fixed VHD**: a raw disk image followed by a 512-byte footer.
+- A SAS URL on a page blob or a managed-disk export accepts **HTTP `Range` requests**.
+
+So any byte of the disk can be read on demand. Everything else (partition tables, filesystems)
+is a parsing problem over an abstract `read(offset, length)`.
+
+Prior art we found: [paulmey/inspect-azure-vhd](https://github.com/paulmey/inspect-azure-vhd)
+(ext2/3/4 only, archived in 2021). libguestfs with nbdkit works on Linux, but it starts a VM
+appliance, and opening a SAS URL directly fails because the query string gets percent-encoded. We
+found nothing for NTFS.
+
+## 2. Spike: does it work at all?
+
+`spike/vhdspike.py` used an HTTP range reader with a 1 MiB chunk cache, plus Fox-IT's dissect
+parsers.
+
+| Disk | `info` (footer, partitions, filesystem detection) |
+|---|---|
+| win2019 | 1.8 s, 11 requests |
+| ubuntu2004 | 0.9 s, 5 requests |
+| win2016 (another continent) | 6.6 s, 9 requests |
+
+All partition tables (MBR and GPT) and filesystems (NTFS, FAT, ext4) were detected correctly. File
+reads were correct: the SYSTEM registry hive started with `regf`, and `Security.evtx` with
+`ElfFile`.
+
+**Get Page Ranges** works on managed-disk snapshot SAS URLs. Only **7 to 8.5% of each disk had
+ever been written** (for example, 9.28 GiB of 127 GiB on win2019). Unwritten pages read as zeros,
+so they never need to be downloaded.
+
+## 3. The 7-minute directory listing
+
+A recursive walk of `/Windows` (depth 3) on win2019:
+
+- **382,550 entries in 423 s**, 2,244 sequential requests, 2.2 GiB downloaded.
+- Almost all of the time was network round trips, one dependent read after another.
+
+This matches the user's memory of the original VHD Explorer: "it could be slow". The problem is
+latency, not bandwidth. Each directory index block can be found only after its parent has been
+read.
+
+## 4. A detour: "parallelism makes it worse" (it didn't)
+
+We tried to prefetch the 126 MiB `$MFT` with 32 parallel requests. It looked catastrophic: about
+2 MiB/s, and individual requests took 14 s or more. Concurrency sweeps showed even single streams
+at 0.7 MiB/s.
+
+Generic downloads from unrelated servers (OVH, Hetzner) were also at 0.7 to 1.2 MB/s, so the
+**client's internet connection had degraded**. The laptop had slept and woken up. On a different
+network:
+
+| Concurrency | Throughput (win2019, Central US) |
+|---|---|
+| 1 stream, 4 MiB requests | 3.0 MiB/s |
+| 8 streams, 4 MiB requests | 5.7 MiB/s |
+| 16 streams, 1 MiB requests | 6.0 MiB/s (close to the ~7 MB/s line rate) |
+
+Single 64 MiB reads reached 1.7 MB/s from North Europe (time to first byte 1.29 s) and 4.9 MB/s
+from Central US (0.37 s).
+
+Lessons:
+
+- Always measure a baseline against unrelated hosts before you draw conclusions about Azure.
+- Parallel requests fill the client's link. The published per-page-blob targets (up to 500
+  requests/s and 60 MiB/s) are well above what a home connection can use.
+
+A second mistake from the same evening: we thought a run had "hung" because it showed no output and
+few connections. In fact the `$MFT` prefetch had finished in **17.3 s at 7 MiB/s**. The slow part
+was the directory walk that came after it. The output was buffered through a pipe. Make progress
+output unbuffered.
+
+## 5. The breakthrough: don't walk directories, read the metadata table
+
+Every NTFS MFT record holds its own `$FILE_NAME` attributes, and each one includes the parent
+directory's reference. So the whole tree can be built from the `$MFT` alone, with no directory
+traversal:
+
+| Approach (win2019) | Coverage | Time | Requests |
+|---|---|---|---|
+| Directory walk | `/Windows`, 3 levels | 423 s | 2,244 sequential |
+| Prefetch `$MFT`, build tree in memory | Whole volume, all depths (128,943 records, 163,568 names) | 16.5 s download + 50 s parse | 132 parallel, then **zero** |
+
+This also exposes forensic data that a directory walk never shows: MFT records that are not in use
+(deleted files) and orphans whose parent directory is gone.
+
+**The general principle** (the user stated it first): pull each filesystem's core metadata first,
+in large parallel batches, then send later reads straight to their offsets in the blob. A
+filesystem's metadata is a graph. If you fetch it **one level at a time, each level as a single
+parallel batch**, the number of round trips equals the depth of the graph (1 to 4) instead of the
+number of directories (thousands). See [design/metadata-prefetch.md](design/metadata-prefetch.md).
+
+## 6. ext4: same principle, smaller win
+
+ubuntu2004 (ext4, 240 block groups):
+
+- Batch 1: the used part of each inode table (7 ranges, 75,745 inode slots), 5.8 s.
+- Batch 2: blocks of all 9,825 directories, 7.9 s.
+- Walk: 69,221 entries in 11.2 s with **zero** requests. 27 s in total.
+- Plain walk with 1 MiB read-ahead chunks: 41 s.
+
+The gain is only about 1.5×, because ext4's `flex_bg` places metadata close together, so large
+read-ahead chunks already capture much of it. NTFS is where the large difference is.
+
+## 7. v0.1, and the parse becomes the bottleneck
+
+With the prefetch, a cold NTFS index was 75 s, but only about 17 s of that was network. Profiling
+showed about **400 µs per MFT record** in dissect's generic structure parser, which parses every
+attribute of every record. The index needs only `$STANDARD_INFORMATION`, `$FILE_NAME` and the
+unnamed `$DATA` size.
+
+A purpose-built parser using `struct` (`azvhd/mftfast.py`) parses win2019's 123,822 records in
+**0.8 s**. Validation: we compared it field by field with dissect for **all 238,734 records** of
+win2019 and win2016: names, parent references, sizes, timestamps and flags. There were **zero
+mismatches**. An index rebuild from cache dropped from 75 s to **1.9 s**. See
+[design/fast-mft-parser.md](design/fast-mft-parser.md).
+
+## 8. Fragmented files and the page cache
+
+Extracting SYSTEM, SOFTWARE and Security.evtx (92.6 MB) downloaded **214 MiB** with 1 MiB chunks.
+The audit log showed no duplicate requests. The overhead came from registry hives fragmented into
+many small pieces, each rounded out to whole megabytes.
+
+The fix was to **separate cache granularity from request size**:
+
+- Pages are 64 KiB.
+- Adjacent missing pages merge into requests of up to 4 MiB.
+- Cold reads get 1 MiB of read-ahead.
+
+The same extraction now downloads **102.9 MiB** and takes 26.7 s instead of 35 s. The SHA-256 of
+SYSTEM (`bc2a8224…`) matched the spike's independent extraction. See
+[design/remote-block-layer.md](design/remote-block-layer.md).
+
+## 9. Many small files: batch them too
+
+`cp -r /$Orphan --deleted` on win2016 (112 files, 17.3 MB, from North Europe) took **80 s**: one
+sequential round trip per file, at about 0.7 s each across the Atlantic. Prefetching all target
+files' extents in parallel batches before copying them took **14 s**, with identical hashes.
+
+## 10. Hostile evidence: three review findings, three real bugs
+
+Background security reviews of our own commits found:
+
+1. **Parser robustness.** One malformed MFT record could raise an exception and abort the whole
+   index, which an attacker can use as an anti-forensic trick. Now each record is parsed on its
+   own, and failures are counted. A fuzz test mutates 3,000 records.
+2. **Evidence confusion.** Several entries can share a path. On win2016, two **different** deleted
+   DLLs share the path `/$Orphan/api-ms-win-core-memory-l1-1-0.dll` (19,256 and 19,704 bytes). `cp`
+   used to silently overwrite one with the other while the manifest listed both hashes. Now
+   exports never overwrite: they add a ` (deleted, ref N)` suffix. Commands warn about shared
+   paths, and `@N` addresses an entry by its MFT reference.
+3. **Terminal escape injection.** File names were printed raw. Now control characters are shown as
+   `\xNN`. The RHEL test plants a file named `evil\x1b[31mRED\x1b[0m.txt` to verify this.
+
+A related finding: `cp` used to join paths from the evidence directly onto the output directory, so
+a crafted name could write outside it. Now every component is sanitized, and the result must stay
+under the output root.
+
+## 11. Triage collections and Azure-specific evidence
+
+`azvhd collect` copies built-in artifact sets (the `windows`, `azure-windows`, `linux` and
+`azure-linux` targets):
+
+- win2019: 695 files, 650 MB in 53 s. Only 251 MiB was downloaded; the rest came from cache or
+  unwritten pages.
+- It recovered a **Run Command script**, `/Packages/Plugins/Microsoft.CPlat.Core.RunCommandWindows/1.1.9/Downloads/script0.ps1`
+  (content: `Whoami`). This shows exactly what someone ran on the VM through the Azure control
+  plane.
+- ubuntu2004 showed that both the Custom Script extension and Run Command for Linux had been used.
+
+See [forensics/azure-artifacts.md](forensics/azure-artifacts.md).
+
+## 12. LVM and XFS (RHEL 9)
+
+- dissect's LVM API is `LVM2(...).volume_group.logical_volumes` (a dict). Our first code called a
+  non-existent attribute and silently found no LVs.
+- For a **linear LV in one segment**, the absolute disk offset is: partition offset +
+  (`pe_start` + first extent × `extent_size`) × 512. With that offset, the prefetch planners also
+  work on LVM. We verified it by comparing reads at the computed offset with dissect's LV stream.
+- All 10 seeded files on the root LV matched the `SHA256SUMS` recorded on the VM. They included a
+  50 MB multi-extent file, a Unicode name, a hard link and the hostile escape-sequence name.
+
+**XFS planner.** XFS has no fixed inode tables: each allocation group's inode B+tree (inobt)
+locates 64-inode chunks. The planner fetches AGI headers, then each inobt level across all AGs,
+then the inode chunks, then directory extents.
+
+| RHEL `/usr` LV (57,555 entries, 4 AGs) | Time | Downloaded |
+|---|---|---|
+| Plain walk | 293.2 s | 251.4 MiB |
+| Planner | **17.2 s** | 63.1 MiB |
+
+While we built it, we found that `dissect.xfs` exposes `dataruns` as a **property**, but
+`dissect.extfs` has it as a **method**. Our code called it as a method and swallowed the error, so
+XFS directory and file prefetch were silently skipped. The planner got 65 s before the fix and
+17 s after it.
+
+## 13. BitLocker over HTTP (Azure Disk Encryption, Windows)
+
+ADE stores the BitLocker external key (BEK, 218 bytes) as a Key Vault secret. The secret has the
+tags `DiskEncryptionKeyFileName`, `MachineName`, `VolumeLabel` and `VolumeLetter`. The snapshot's
+`encryptionSettingsCollection` points to that secret. With dissect.fve:
+
+- Unlock in 5.7 s, after downloading **8.2 MiB** of a 127 GiB disk. Only ciphertext crosses the
+  network.
+- BitLocker maps sectors one to one, so the `$MFT` prefetch still works: it fetches ciphertext in
+  bulk, and decryption is local.
+
+Two bugs on the way:
+
+1. **Ours:** "Not a BDE volume". dissect reads the boot sector from the stream's current position,
+   and our LVM probe had left each partition stream positioned somewhere else. Fix: rewind after
+   probing.
+2. **dissect.fve's, and serious:** the first index of the encrypted C: drive had **1,863 orphans**,
+   compared with 6 on an unencrypted Server 2019. Unmodified dissect.fve 4.6 returned **22,948 of
+   120,064 MFT records without a `FILE` signature** when we read with 16 MiB blocks, and 44 when we
+   read with 1 KiB blocks. There was no error. Two bugs in Encrypt-On-Write handling were the
+   cause. See [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md); reported as
+   [fox-it/dissect.fve#30](https://github.com/fox-it/dissect.fve/issues/30).
+
+After the workaround: 147,411 names and 25 orphans. All 6 seeded files matched the SHA-256 values
+that Windows recorded, and the `Zone.Identifier` stream was intact.
+
+While we chased that bug we also fixed a latent bug of our own. `mftfast` assumed that a stream
+returns full reads. BitLocker's stream can return a short read, which would shift every segment
+number after it.
+
+## 14. Things that bit us in the Azure CLI
+
+- `az snapshot grant-access` returns the URL as `accessSAS`. JMESPath is case-sensitive, so
+  `--query accessSas` returns nothing, and there is no error.
+- `az disk list` without `-g` failed in CLI 2.91 ("the following arguments are required"). We list
+  disks by resource type instead.
+- In zsh, `set -- $x` does not split words. The spike's first snapshot script failed for this
+  reason.
+- A SAS that you re-grant on a snapshot that is still active keeps the same URL path and ETag, so
+  the cache stays valid.
+
+## 15. Open questions
+
+- Throughput from inside the same Azure region has not been measured yet; we expect it to be much
+  faster.
+- The XFS planner does not prefetch B+tree-format directories (very large directories).
+- Linux ADE (LUKS) on a real disk: see section 16 when it is complete.

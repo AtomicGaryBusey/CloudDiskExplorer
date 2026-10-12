@@ -1,0 +1,98 @@
+# Design: batched metadata prefetch
+
+## The principle
+
+Reading a filesystem means following pointers: a directory points to entries, entries point to
+inodes, and inodes point to blocks. Read over a network one pointer at a time, every pointer
+costs a round trip. A Windows system volume has thousands of directories, which is why browsing a
+remote disk naively takes minutes ([research log](../research-log.md) §3: 382,550 entries in 423 s).
+
+azvhd treats each filesystem's metadata as a graph and fetches it **level by level**. Each level is
+one parallel batch. The number of round trips becomes the depth of the graph (1 to 4) instead of
+the number of directories. When the batches are done, the normal parser (dissect, or our own)
+walks the structures entirely from cache.
+
+A planner is only an optimization:
+
+- It fills the cache. It never decides what the filesystem contains.
+- If it fails or misses something, the parser still reads what it needs. That costs time, but the
+  result is not wrong.
+- Planner exceptions are caught and logged, and indexing continues with a plain walk.
+
+Planners need the volume's absolute offset on the disk. Partitions, linear LVM volumes and
+BitLocker volumes have one; striped LVM volumes and LUKS volumes don't, so they get a plain walk.
+
+## NTFS: one batch
+
+The Master File Table is a flat array of 1 KiB records. Every file and directory has a record, and
+each record's `$FILE_NAME` attribute names its parent directory.
+
+1. Read the `$MFT`'s own data runs, from record 0.
+2. Prefetch all of them in one parallel batch (126 MiB on win2019: 17 s at 7 MiB/s).
+3. Parse every record with `mftfast` (0.8 s) and build the full tree in memory from parent
+   references.
+
+No directory index (`$I30`) is read at all. Results:
+
+- win2019: 158,074 names indexed in about 20 s cold. Rebuilding from cache takes 1.9 s.
+- The index also contains records that are not in use (deleted files) and orphans (entries whose
+  parent record was deleted or reused, detected by comparing sequence numbers). Orphans are placed
+  under `/$Orphan`.
+
+## ext2/3/4: two batches
+
+Inode tables sit at fixed locations, which the block group descriptors give.
+
+1. **Inode tables.** For each group, prefetch `inodes_per_group - bg_itable_unused` inodes. Groups
+   flagged `INODE_UNINIT` are skipped. With `flex_bg` these ranges merge into a few large runs.
+2. **Directory blocks.** Parse each used inode from cache. For each directory, prefetch the blocks
+   in its extents.
+
+Then the walk runs from cache. On ubuntu2004 (69,221 entries) this took 27 s, against 41 s for a
+plain walk with 1 MiB read-ahead. The win is smaller than for NTFS because ext4 already keeps its
+metadata close together.
+
+## XFS: level by level through the inode B+trees
+
+XFS allocates inodes dynamically. Each allocation group (AG) has an inode B+tree (the inobt)
+whose leaf records locate 64-inode chunks.
+
+1. **AG headers.** Prefetch the first sectors of every AG (superblock, AGF, AGI). Read `agi_root`
+   and `agi_level` from each AGI.
+2. **inobt levels.** Fetch all AGs' root blocks in one batch, then all their children in the next
+   batch, down to the leaves. The planner parses the short-form B+tree blocks itself (`IAB3` for
+   v5, `IABT` for v4, big-endian). Leaf records give `startino`, the free mask and, on sparse-inode
+   filesystems, the hole mask.
+3. **Inode chunks.** For each record with allocated inodes, prefetch the chunk at
+   `agbno = startino >> inopblog`.
+4. **Directory blocks.** For each directory inode in extent format, prefetch its extents.
+   Short-form directories are stored inside the inode, so they are already cached.
+
+RHEL 9 `/usr` (57,555 entries): 293 s with a plain walk, **17 s** with the planner.
+
+Not yet covered: directories in B+tree format (very large directories), whose extent maps are
+themselves B+trees. They are read on demand.
+
+## FAT and exFAT
+
+These still use a plain directory walk. The FAT table is small, but directories are cluster
+chains scattered in the data area. A planner would batch directory clusters level by level. EFI
+partitions are small, so this has a low priority.
+
+## Content prefetch
+
+The same principle applies to file contents:
+
+- `files.stream()` prefetches each file's extents in 64 MiB windows before it reads them.
+- `files.prefetch_entries()` prefetches many files in batches of 256 MiB before a multi-file
+  export. On win2016, 112 small files took 14 s instead of 80 s.
+
+## Adding a planner
+
+A planner is a function `(volume, disk, fs, log)` that calls `disk.prefetch_ranges([(offset,
+length), ...])` one level at a time, then lets the normal builder walk. Rules:
+
+- Use absolute disk offsets: `volume.offset` plus the filesystem-relative offset.
+- Never trust on-disk values without bounds checks. Catch exceptions and fall back to a plain walk.
+- Validate the planner by comparing its index with a plain walk's index (same entry count and
+  paths), and measure both from a cold cache.
