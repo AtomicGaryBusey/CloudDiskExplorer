@@ -3,7 +3,7 @@
 Usage: python tests/fuzz/fuzz_lvm.py IMAGE PV_OFFSET WORK_DIR SEED ITERATIONS
 
 IMAGE is a disk image (it may be sparse: only the partition table and the first MiB of the LVM
-physical volume are needed). PV_OFFSET is the byte offset of the PV partition (from `azvhd info`).
+physical volume are needed). PV_OFFSET is the byte offset of the PV partition (from `cdexp info`).
 No LVM fixture ships with the repo: the test disk's metadata names a real VM. The run on
 2026-10-12 used the RHEL 9 test disk: 200 runs, every one listed all 5 logical volumes or cleanly
 none; no exceptions, hangs or crashes.
@@ -14,8 +14,8 @@ src, PV, work = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 rng = random.Random(int(sys.argv[4]))
 CHILD = r'''
 import json, sys
-from azvhd.blob import LocalDisk
-from azvhd.disk import volumes
+from cdexp.blob import LocalDisk
+from cdexp.disk import volumes
 try:
     vols = volumes(LocalDisk(sys.argv[1]), detect=False)
     print(json.dumps({"outcome": "ok", "lvs": sum(1 for v in vols if v.label.startswith("lvm:"))}))

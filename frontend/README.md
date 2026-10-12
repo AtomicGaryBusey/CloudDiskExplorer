@@ -1,10 +1,10 @@
 # Cloud Disk Explorer GUI frontend
 
-The browser UI for `azvhd gui`: React + TypeScript, built with Vite, using
+The browser UI for `cdexp gui`: React + TypeScript, built with Vite, using
 [Fluent UI React v9](https://react.fluentui.dev/) and
 [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) (both MIT).
 
-The production build is written to `../azvhd/gui/static/` and **committed**, so people who
+The production build is written to `../cdexp/gui/static/` and **committed**, so people who
 `pip install` Cloud Disk Explorer don't need Node. Rebuild and commit it whenever you change anything here.
 
 ## Build
@@ -12,7 +12,7 @@ The production build is written to `../azvhd/gui/static/` and **committed**, so 
 ```sh
 cd frontend
 npm ci            # or: npm install
-npm run build     # type-checks, then writes ../azvhd/gui/static/
+npm run build     # type-checks, then writes ../cdexp/gui/static/
 ```
 
 ## Develop
@@ -20,16 +20,16 @@ npm run build     # type-checks, then writes ../azvhd/gui/static/
 Run the backend on a fixed port, then the Vite dev server, which proxies `/api` to it:
 
 ```sh
-azvhd gui --no-browser --port 8799        # prints http://127.0.0.1:8799/#token=...
+cdexp gui --no-browser --port 8799        # prints http://127.0.0.1:8799/#token=...
 cd frontend && npm run dev                # http://localhost:5173
 ```
 
-Open `http://localhost:5173/#token=TOKEN`, using the token printed by `azvhd gui`. To use
-another backend port, set `AZVHD_GUI_URL=http://127.0.0.1:PORT` before `npm run dev`.
+Open `http://localhost:5173/#token=TOKEN`, using the token printed by `cdexp gui`. To use
+another backend port, set `CDEXP_GUI_URL=http://127.0.0.1:PORT` before `npm run dev`.
 
 ## How it talks to the server
 
-- Every API call sends the per-process token in the `X-Azvhd-Token` header. The page reads it
+- Every API call sends the per-process token in the `X-Cdexp-Token` header. The page reads it
   from the URL fragment once, keeps it in `sessionStorage`, and removes it from the address bar.
 - Downloads ask for a single-use ticket (`POST .../download-ticket`) and put only that in the
   link. The token is never placed in a URL.

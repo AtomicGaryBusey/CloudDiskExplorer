@@ -1,10 +1,10 @@
 """Azure helpers built on the `az` CLI: list disks and snapshots, grant and revoke read-only SAS.
 
-Using the user's existing `az login` keeps azvhd free of Azure SDK dependencies and works with
+Using the user's existing `az login` keeps cdexp free of Azure SDK dependencies and works with
 whatever account, tenant and cloud the investigator already uses.
 
 Writes to Azure happen only in `open` (grant access; with --snapshot, also create a snapshot),
-`renew` and `close`. The source disk is never modified: azvhd reads snapshots, never the disk.
+`renew` and `close`. The source disk is never modified: cdexp reads snapshots, never the disk.
 """
 
 from __future__ import annotations
@@ -104,9 +104,9 @@ def find(target: str, subscription: str | None) -> dict:
 def create_snapshot(disk_id: str, name: str | None = None) -> str:
     parts = parse_id(disk_id)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-    name = name or f"azvhd-{parts['name'][:50]}-{stamp}"
+    name = name or f"cdexp-{parts['name'][:50]}-{stamp}"
     result = az("snapshot", "create", "-g", parts["rg"], "-n", name, "--source", disk_id, "--incremental", "true",
-                "--tags", "created-by=azvhd", f"azvhd-source={parts['name']}", f"azvhd-created={stamp}",
+                "--tags", "created-by=CloudDiskExplorer", f"cdexp-source={parts['name']}", f"cdexp-created={stamp}",
                 subscription=parts["sub"])
     return result["id"]
 

@@ -1,12 +1,12 @@
-"""Local web server for the azvhd GUI: a JSON API under /api plus the built frontend.
+"""Local web server for the cdexp GUI: a JSON API under /api plus the built frontend.
 
 Security model:
 - The server binds to 127.0.0.1 only, and requests whose Host header is not 127.0.0.1:PORT or
   localhost:PORT are rejected, which defeats DNS rebinding.
-- Every /api request must carry a random per-process session token in the X-Azvhd-Token header.
+- Every /api request must carry a random per-process session token in the X-Cdexp-Token header.
   It is never accepted in a URL. The page learns it from its URL fragment (#token=..., never sent
   to the server). Because process arguments are visible to other local users, the browser is not
-  launched with that URL: as Jupyter does, `azvhd gui` writes a launch page (mode 0600, in a 0700
+  launched with that URL: as Jupyter does, `cdexp gui` writes a launch page (mode 0600, in a 0700
   directory under the config dir) that redirects to it, opens the browser on the file:// path, and
   deletes the file shortly afterwards. With --no-browser the URL is printed on the terminal.
 - Downloads use plain links, which cannot send headers, so the page first asks for a single-use
@@ -191,13 +191,13 @@ class App:
             raise ApiError(404, f"no volume {label!r} on {name!r}", "no_volume")
         if info.get("locked") and not allow_locked and label not in cli.load_keys(name):
             raise ApiError(423, f"volume {label} is {info['encryption']}-encrypted; unlock it with Unlock… in the "
-                                f"GUI or `azvhd unlock {name} -v {label} ...`", "locked")
+                                f"GUI or `cdexp unlock {name} -v {label} ...`", "locked")
         return self.library.disk(name).volume(label)
 
     # -- unlocking ---------------------------------------------------------------------------
 
     def unlock(self, name, label, body) -> dict:
-        """Verify and save a key for an encrypted volume, like `azvhd unlock`.
+        """Verify and save a key for an encrypted volume, like `cdexp unlock`.
 
         Key material is never echoed: every error message here is fixed text.
         """
@@ -251,7 +251,7 @@ class App:
             except cli.KeyVaultError as exc:
                 if exc.code == "no_ade":
                     # A data disk added after ADE was enabled: no settings on the snapshot, but its key is
-                    # in the VM's vault. Find the vault as `azvhd unlock --keyvault` does.
+                    # in the VM's vault. Find the vault as `cdexp unlock --keyvault` does.
                     recorded = snapshot or cli._azure_state().get(name, {}).get("snapshot")
                     inferred = cli.infer_vault(recorded) if recorded else None
                     if inferred:
@@ -260,7 +260,7 @@ class App:
                                         "be found through the VM; enter the Key Vault name", "no_vault") from None
                 if exc.code == "no_snapshot":
                     raise ApiError(400, "Key Vault needs the snapshot: give its name or resource ID, or open the "
-                                        "disk with `azvhd azure open`", "no_snapshot") from None
+                                        "disk with `cdexp azure open`", "no_snapshot") from None
                 status = 502 if exc.code == "azure" else 422
                 raise ApiError(status, scrub(exc), "keyvault_failed") from None
             except Exception:
@@ -272,7 +272,7 @@ class App:
             raise
         except Exception as exc:
             # Fixed text only: an unexpected exception could carry key material.
-            print(f"azvhd gui: unlock {label}: {type(exc).__name__}", file=sys.stderr)
+            print(f"cdexp gui: unlock {label}: {type(exc).__name__}", file=sys.stderr)
             raise ApiError(500, "unlock failed unexpectedly", "internal") from None
 
     # -- index -------------------------------------------------------------------------------
@@ -390,7 +390,7 @@ def index_summary(state: VolumeState) -> str:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "azvhd-gui"
+    server_version = "cdexp-gui"
     sys_version = ""
     app: App  # set on the subclass created by make_server
 
@@ -425,7 +425,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
 
     def _token_ok(self) -> bool:
-        supplied = self.headers.get("X-Azvhd-Token", "")
+        supplied = self.headers.get("X-Cdexp-Token", "")
         return bool(supplied) and hmac.compare_digest(supplied.encode(), self.app.token.encode())
 
     def _body(self) -> dict:
@@ -483,7 +483,7 @@ class Handler(BaseHTTPRequestHandler):
         # (checked in _download). The session token itself is never read from a URL.
         public = method in ("GET", "HEAD") and parts[-1:] == ["download"] and "ticket" in query
         if not public and not self._token_ok():
-            return self._error(401, "missing or wrong X-Azvhd-Token", "bad_token")
+            return self._error(401, "missing or wrong X-Cdexp-Token", "bad_token")
         try:
             self._api(method, parts, query)
         except ApiError as exc:
@@ -491,7 +491,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as exc:
-            print(scrub(f"azvhd gui: {method} {raw}: {type(exc).__name__}: {exc}"), file=sys.stderr)
+            print(scrub(f"cdexp gui: {method} {raw}: {type(exc).__name__}: {exc}"), file=sys.stderr)
             self._error(500, f"{type(exc).__name__}: {exc}", "internal")
 
     def _api(self, method, parts, query):
@@ -519,7 +519,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.entry(name, label, query))
             case ("GET", "disks", name, "volumes", label, "find"):
                 rows, truncated = app.find(name, label, query)
-                return self._json(200, rows, {"X-Azvhd-Truncated": "1" if truncated else "0"})
+                return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0"})
             case ("POST", "disks", name, "volumes", label, "download-ticket"):
                 return self._json(201, app.issue_ticket(name, label, self._body()))
             case ("GET", "disks", name, "volumes", label, "download"):
@@ -573,7 +573,7 @@ class Handler(BaseHTTPRequestHandler):
         if not target.is_relative_to(root) or not target.is_file():
             target = root / "index.html"  # single-page app: unknown paths get the shell
             if not target.is_file():
-                body = b"azvhd gui: the frontend is not built (see frontend/README.md)\n"
+                body = b"cdexp gui: the frontend is not built (see frontend/README.md)\n"
                 self._headers(503, "text/plain; charset=utf-8", length=len(body))
                 return self.wfile.write(body)
         data = target.read_bytes()
@@ -639,9 +639,9 @@ def run(args) -> None:
     server, app = make_server(args.port)
     if args.no_browser:
         # The user's own terminal: print the session URL to open by hand.
-        print(f"azvhd gui running at {session_url(app)}", flush=True)
+        print(f"cdexp gui running at {session_url(app)}", flush=True)
     else:
-        print(f"azvhd gui running at http://127.0.0.1:{app.port}/ (opening your browser; "
+        print(f"cdexp gui running at http://127.0.0.1:{app.port}/ (opening your browser; "
               "use --no-browser to print a link instead)", flush=True)
         threading.Thread(target=launch_browser, args=(app,), daemon=True).start()
     print("Press Ctrl+C to stop.", file=sys.stderr, flush=True)

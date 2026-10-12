@@ -1,4 +1,4 @@
-// Client for the azvhd gui JSON API. Every request carries the per-process token, which the
+// Client for the cdexp gui JSON API. Every request carries the per-process token, which the
 // server hands to the page in the URL fragment (#token=...). The fragment is never sent over the
 // network; we move it to sessionStorage and strip it from the address bar.
 
@@ -45,7 +45,7 @@ export interface VolumeInfo {
   indexed: boolean;
   /** "bitlocker" or "luks" for an encrypted volume, else null. */
   encryption: "bitlocker" | "luks" | null;
-  /** A key is saved for this volume (by Unlock… or `azvhd unlock`). */
+  /** A key is saved for this volume (by Unlock… or `cdexp unlock`). */
   key_saved: boolean;
   /** Encrypted, and no saved key unlocks it: it cannot be opened or indexed until unlocked. */
   locked?: boolean;
@@ -99,7 +99,7 @@ export interface ServerInfo {
   home: string;
 }
 
-const TOKEN_KEY = "azvhd-token";
+const TOKEN_KEY = "cdexp-token";
 
 function readToken(): string {
   const match = window.location.hash.match(/token=([^&]+)/);
@@ -124,7 +124,7 @@ export class ApiError extends Error {
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<{ data: T; response: Response }> {
-  const headers: Record<string, string> = { "X-Azvhd-Token": token };
+  const headers: Record<string, string> = { "X-Cdexp-Token": token };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let response: Response;
   try {
@@ -178,7 +178,7 @@ export const api = {
       "GET",
       `${volBase(disk, volume)}/find?pattern=${enc(pattern)}&deleted=${deleted ? 1 : 0}`,
     );
-    return { entries: data, truncated: response.headers.get("X-Azvhd-Truncated") === "1" };
+    return { entries: data, truncated: response.headers.get("X-Cdexp-Truncated") === "1" };
   },
   index: async (disk: string, volume: string, rebuild = false) =>
     (await call<{ job: Job | null; indexed?: boolean }>("POST", `${volBase(disk, volume)}/index`, { rebuild })).data,

@@ -1,10 +1,10 @@
-"""Export files from a volume to a local folder, writing the same azvhd-manifest.csv as `azvhd cp`.
+"""Export files from a volume to a local folder, writing the same cdexp-manifest.csv as `cdexp cp`.
 
 This mirrors cli._export (same columns; the "command" column says "gui"), adding what a server
 needs: progress reporting, cancellation, and the volume's parser lock held per file so browsing and
 downloads continue during a long export. Output paths come from files.safe_destination, so two
 entries with the same path (a deleted file and its live replacement, hard links, same-named
-orphans) never overwrite each other. tests/test_gui.py checks the header matches `azvhd cp`.
+orphans) never overwrite each other. tests/test_gui.py checks the header matches `cdexp cp`.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ COMMAND = "gui"
 
 
 def collect_targets(state: VolumeState, items: list, recursive: bool) -> list:
-    """Resolve the requested items to file entries, like `azvhd cp`.
+    """Resolve the requested items to file entries, like `cdexp cp`.
 
     Each item is a path, "@N" (MFT segment / inode N), or {"path": ..., "ref": N} to pick one of
     several entries sharing a path.
@@ -42,7 +42,7 @@ def collect_targets(state: VolumeState, items: list, recursive: bool) -> list:
                     raise ApiError(400, f"{path} is a directory (enable recursive)", "is_directory")
                 targets.extend(row for row in index.walk(entry["path"]) if row["kind"] == "file")
             else:
-                # Named explicitly: copied even if deleted, as `azvhd cp` does.
+                # Named explicitly: copied even if deleted, as `cdexp cp` does.
                 targets.append({**dict(entry), "_explicit": True})
     return targets
 
@@ -50,8 +50,8 @@ def collect_targets(state: VolumeState, items: list, recursive: bool) -> list:
 def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool) -> str:
     disk_state = state.disk_state
     output.mkdir(parents=True, exist_ok=True)
-    manifest_path = output / "azvhd-manifest.csv"
-    taken = {manifest_path.resolve()}  # a file named azvhd-manifest.csv on the disk must not clobber it
+    manifest_path = output / "cdexp-manifest.csv"
+    taken = {manifest_path.resolve()}  # a file named cdexp-manifest.csv on the disk must not clobber it
     source = redact(disk_state.source) if disk_state.source.startswith("http") else disk_state.source
 
     wanted = [entry for entry in targets
@@ -61,7 +61,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     errors: list[str] = []
     manifest, write_row = files.open_manifest(manifest_path)
     with manifest:
-        if len(wanted) > 1:  # fetch many small files in parallel batches first, like `azvhd cp`
+        if len(wanted) > 1:  # fetch many small files in parallel batches first, like `cdexp cp`
             job.update(f"Prefetching {len(wanted)} files", None)
             try:
                 with state.fs_lock:

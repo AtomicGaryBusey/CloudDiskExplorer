@@ -1,6 +1,6 @@
 # Research log
 
-This log records what we tried, what we measured, and what we learned while building azvhd. It
+This log records what we tried, what we measured, and what we learned while building Cloud Disk Explorer. It
 keeps the dead ends and the mistakes, because they explain why the design looks the way it does.
 All numbers are real measurements against real Azure disks, unless a line says otherwise.
 
@@ -136,7 +136,7 @@ showed about **400 µs per MFT record** in dissect's generic structure parser, w
 attribute of every record. The index needs only `$STANDARD_INFORMATION`, `$FILE_NAME` and the
 unnamed `$DATA` size.
 
-A purpose-built parser using `struct` (`azvhd/mftfast.py`) parses win2019's 123,822 records in
+A purpose-built parser using `struct` (`cdexp/mftfast.py`) parses win2019's 123,822 records in
 **0.8 s**. Validation: we compared it field by field with dissect for **all 238,734 records** of
 win2019 and win2016: names, parent references, sizes, timestamps and flags. There were **zero
 mismatches**. An index rebuild from cache dropped from 75 s to **1.9 s**. See
@@ -185,7 +185,7 @@ under the output root.
 
 ## 11. Triage collections and Azure-specific evidence
 
-`azvhd collect` copies built-in artifact sets (the `windows`, `azure-windows`, `linux` and
+`cdexp collect` copies built-in artifact sets (the `windows`, `azure-windows`, `linux` and
 `azure-linux` targets):
 
 - win2019: 695 files, 650 MB in 53 s. Only 251 MiB was downloaded; the rest came from cache or
@@ -268,7 +268,7 @@ Ubuntu 22.04 (Gen2, Standard_D2s_v3; ADE needs 8 GB of RAM to encrypt the OS dis
 data disk, `--volume-type All`. In-place OS encryption reported `EncryptionInProgress` for about
 20 minutes.
 
-After encryption, `azvhd info` showed:
+After encryption, `cdexp info` showed:
 
 - **Data disk:** a normal LUKS volume with its header in place.
 - **OS disk:** the 29.6 GiB root partition had **no LUKS signature at all**. ADE had added a
@@ -294,7 +294,7 @@ Two bugs that this disk exposed:
   The profile ruled out a missing cache: dissect.fve only uses pycryptodome, which has no XTS mode,
   so dissect implements XTS in Python. That means 32 single-block AES calls plus Python XORs and a
   big-integer tweak update per 512-byte sector, or 19 million AES calls for one directory walk.
-  `azvhd/fastcrypto.py` replaces the per-sector routine with the `cryptography` package's native
+  `cdexp/fastcrypto.py` replaces the per-sector routine with the `cryptography` package's native
   AES-XTS. It is byte-identical to dissect's output for 128- and 256-bit keys and for 512- and
   4096-byte sectors (tests/test_fastcrypto.py). Result: the same index went from **64 s to 5.4 s**.
   BitLocker volumes use the same XTS path and benefit too.
@@ -327,7 +327,7 @@ is one of the most effective reviews we've done.
 
 ## 18. Inside Azure: the network stops being the problem
 
-A Standard_D4s_v4 VM in Central US ran `bench/azvhd_bench.py` against the same snapshots. Full
+A Standard_D4s_v4 VM in Central US ran `bench/cdexp_bench.py` against the same snapshots. Full
 tables are in [benchmarks.md](benchmarks.md).
 
 - **Latency:** 28–29 ms time to first byte in-region, against about 300 ms from home.
@@ -412,7 +412,7 @@ stale data reachable on purpose with `cat --raw`
 
 dissect.fat's exFAT class parses the whole tree recursively when the volume opens. It skips deleted
 entries, has no loop protection, and ignores the valid data length. Rather than patch it, Cloud Disk Explorer now
-reads exFAT itself (`azvhd/exfat.py`, about 300 lines from Microsoft's specification). It reads
+reads exFAT itself (`cdexp/exfat.py`, about 300 lines from Microsoft's specification). It reads
 directory entry sets lazily, verifies the set checksum before reopening an entry by offset, follows
 FAT chains with loop and range checks, and reads zeros past the valid data length. It lists deleted
 entry sets, and recovers contiguous deleted files from their old clusters. A Linux-built image

@@ -20,10 +20,10 @@ You need Python 3.10 or later and [uv](https://docs.astral.sh/uv/) (or `pip` and
 
 ```sh
 git clone <repository URL>
-cd azvhd
+cd cdexp
 uv venv .venv
 uv pip install --python .venv/bin/python -e '.[dev]'
-.venv/bin/azvhd --help
+.venv/bin/cdexp --help
 .venv/bin/pytest
 ```
 
@@ -36,19 +36,19 @@ To work on the `azure` subcommands or `unlock --keyvault`, install the
 ### Frontend
 
 The GUI frontend in `frontend/` is React, TypeScript and Vite, with Fluent UI. Its production build
-is committed to `azvhd/gui/static/`, so users don't need Node.js. If you change anything in
+is committed to `cdexp/gui/static/`, so users don't need Node.js. If you change anything in
 `frontend/`, rebuild and commit the result in the same change:
 
 ```sh
 cd frontend
 npm ci
-npm run build        # type-checks, then writes ../azvhd/gui/static/
+npm run build        # type-checks, then writes ../cdexp/gui/static/
 ```
 
 For live development, run the backend on a fixed port and the Vite dev server, which proxies `/api`:
 
 ```sh
-azvhd gui --no-browser --port 8799
+cdexp gui --no-browser --port 8799
 cd frontend && npm run dev            # http://localhost:5173/#token=TOKEN
 ```
 
@@ -58,8 +58,8 @@ See [frontend/README.md](frontend/README.md) for details.
 
 | Path | Contents |
 |---|---|
-| `azvhd/` | The Python package. See [docs/architecture.md](docs/architecture.md) for each module. |
-| `azvhd/gui/` | The GUI server, and `static/` with the built frontend |
+| `cdexp/` | The Python package. See [docs/architecture.md](docs/architecture.md) for each module. |
+| `cdexp/gui/` | The GUI server, and `static/` with the built frontend |
 | `frontend/` | GUI frontend source |
 | `tests/` | pytest tests |
 | `tests/fixtures/` | Committed test images (ext4, XFS and NTFS; LUKS2 with ext4 inside) and the scripts that build them |
@@ -79,11 +79,11 @@ There is no formatter or linter configured. Match the code around you:
 - Standard library first. A new dependency needs a good reason; say why in the commit message.
 - Small, direct functions. No frameworks, no classes where a function will do.
 - Error messages for users are one line, start in lower case, and say what to do next where
-  possible (for example `unlock it first with \`azvhd unlock ...\``). The CLI raises
+  possible (for example `unlock it first with \`cdexp unlock ...\``). The CLI raises
   `SystemExit(message)` for expected errors.
 - Anything printed that came from the evidence goes through `cli._printable`.
 - In the frontend, match the existing TypeScript and Fluent UI patterns, and keep `api.ts` in step
-  with `azvhd/gui/server.py`.
+  with `cdexp/gui/server.py`.
 
 ## Tests
 
@@ -112,7 +112,7 @@ Follow the style in `git log`:
   with the area when that helps: `gui: ...`, `cp: ...`, `collect: ...`, `fvefix: ...`.
 - A blank line, then a body that explains what changed and why. Bulleted lists are fine for
   several related changes. Mention measured effects with the numbers.
-- One logical change per commit. Commit the rebuilt `azvhd/gui/static/` with the frontend change
+- One logical change per commit. Commit the rebuilt `cdexp/gui/static/` with the frontend change
   that produced it.
 
 Examples from the history:
@@ -187,16 +187,16 @@ For security vulnerabilities, **don't open a public issue**. Follow [SECURITY.md
 
 For other bugs, open an issue with:
 
-- the Cloud Disk Explorer version (`python -c 'import azvhd; print(azvhd.__version__)'`), Python version and
+- the Cloud Disk Explorer version (`python -c 'import cdexp; print(cdexp.__version__)'`), Python version and
   operating system,
 - the command you ran and its full output, **with SAS tokens, subscription IDs, resource names and
   evidence file names removed or replaced**,
-- the filesystem and volume layout from `azvhd info` (redacted as above),
+- the filesystem and volume layout from `cdexp info` (redacted as above),
 - what you expected to happen.
 
 Cloud Disk Explorer removes SAS query strings from its error messages, and from the traceback printed with
-`AZVHD_DEBUG=1`, but check any output before you paste it. Never attach disk images, cache directories (`chunks.bin` holds evidence), indexes, keys or
-`~/.config/azvhd` to an issue. If a bug only reproduces with specific evidence, say so and a
+`CDEXP_DEBUG=1`, but check any output before you paste it. Never attach disk images, cache directories (`chunks.bin` holds evidence), indexes, keys or
+`~/.config/clouddiskexplorer` to an issue. If a bug only reproduces with specific evidence, say so and a
 maintainer will arrange a private way to investigate.
 
 ## License

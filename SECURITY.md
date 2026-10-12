@@ -20,7 +20,7 @@ how, and where the limits are. It also explains how to report a vulnerability.
 **Don't report security vulnerabilities in public issues.**
 
 Use GitHub's private vulnerability reporting: on the repository page, open **Security**, then
-**Report a vulnerability**. <!-- TODO: replace with the repository's private vulnerability reporting URL once published, e.g. https://github.com/OWNER/azvhd/security/advisories/new -->
+**Report a vulnerability**. <!-- TODO: replace with the repository's private vulnerability reporting URL once published, e.g. https://github.com/OWNER/cdexp/security/advisories/new -->
 
 Include:
 
@@ -155,7 +155,7 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
 
 - stores saved URLs in `sources.json` and `sas/NAME` with mode 0600, in a configuration directory
   created with mode 0700, written through a temporary file and an atomic rename,
-- can keep the URL in a separate file (`azvhd add NAME @FILE`, and always for `azure open`), so
+- can keep the URL in a separate file (`cdexp add NAME @FILE`, and always for `azure open`), so
   `sources.json` holds only the file path,
 - displays URLs without their query string everywhere (`blob.redact`): `info`, `sources`, `add`,
   the manifest's `source` column, `source.json`, and the GUI,
@@ -163,9 +163,9 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
 - derives the cache directory name from the URL **without** its query string,
 - in the CLI, reports network and HTTP errors as `blob.RemoteError`, whose message names the URL
   without its query string. The top-level error handler prints every unexpected error as one line,
-  `azvhd: error: ...`, after removing URL query strings with `blob.scrub` (which also catches the
+  `cdexp: error: ...`, after removing URL query strings with `blob.scrub` (which also catches the
   bare `/path?...&sig=...` form that `requests` uses), and never prints a raw traceback. With
-  `AZVHD_DEBUG=1` the traceback is printed, scrubbed the same way,
+  `CDEXP_DEBUG=1` the traceback is printed, scrubbed the same way,
 - in the GUI, removes URL query strings and SAS-like parameters from every error message
   (`gui.state.scrub`) and replaces the SAS query string of any open disk in every JSON response,
 - never writes the URL into a key file: its `disk` field is the saved name, or the URL without its
@@ -173,12 +173,12 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
 - never echoes the contents of a URL file given with `@`.
 
 Avoid exposing the URL yourself: don't pass it on the command line (shell history, process list),
-and prefer `@FILE`, stdin (`add NAME -`), `AZVHD_URL`, or `azvhd azure open`. Use short SAS
-durations, and revoke access with `azvhd azure close` when done.
+and prefer `@FILE`, stdin (`add NAME -`), `CDEXP_URL`, or `cdexp azure open`. Use short SAS
+durations, and revoke access with `cdexp azure close` when done.
 
 ### Encryption keys
 
-`azvhd unlock` verifies a key before saving it, then saves it in `keys/<hash>.json` with mode 0600
+`cdexp unlock` verifies a key before saving it, then saves it in `keys/<hash>.json` with mode 0600
 in a 0700 directory. Byte values (BEK files, LUKS key files, and a binary passphrase such as one
 from Key Vault) are stored as `{"base64": ...}`; recovery passwords and typed passphrases as
 strings. For Linux Azure Disk Encryption, the key file also holds a `detached_header` reference
@@ -203,7 +203,7 @@ characters.
 
 | Path | Mode | Holds |
 |---|---|---|
-| `~/.config/azvhd/` | 0700 (if Cloud Disk Explorer creates it) | Everything below |
+| `~/.config/clouddiskexplorer/` | 0700 (if Cloud Disk Explorer creates it) | Everything below |
 | `sources.json` | 0600 | SAS URLs, unless saved as file references |
 | `sas/NAME` | 0600 | SAS URLs from `azure open` |
 | `azure.json` | 0600 | Snapshot resource IDs (they include subscription IDs) |
@@ -211,19 +211,19 @@ characters.
 | `gui/launch-*.html` | 0600 | The GUI session token, for up to 15 seconds |
 
 Cloud Disk Explorer sets its umask to 077, so these modes also apply to anything else it creates. If you set
-`AZVHD_CONFIG` to a directory that already exists, its permissions are not changed (except `gui/`).
+`CDEXP_CONFIG` to a directory that already exists, its permissions are not changed (except `gui/`).
 Make sure it is private.
 
 ## The local GUI server
 
-`azvhd gui` runs an HTTP server that other local users and every web page open in your browser can
+`cdexp gui` runs an HTTP server that other local users and every web page open in your browser can
 try to reach.
 
 | Threat | Defense |
 |---|---|
 | Other machines | Binds to `127.0.0.1` only |
 | DNS rebinding (a web page's own host name resolving to 127.0.0.1) | `Host` must be exactly `127.0.0.1:PORT` or `localhost:PORT`; otherwise 421 |
-| Cross-origin requests from web pages | No CORS headers; `OPTIONS` refused; JSON bodies must be `application/json` (forces a preflight); every API call needs the `X-Azvhd-Token` header, which a cross-origin page cannot set without CORS |
+| Cross-origin requests from web pages | No CORS headers; `OPTIONS` refused; JSON bodies must be `application/json` (forces a preflight); every API call needs the `X-Cdexp-Token` header, which a cross-origin page cannot set without CORS |
 | Other local users reading the token | The token is not on any command line. The browser is opened on a 0600 launch file in a 0700 directory, deleted after 15 seconds and at exit. The token travels in the URL fragment, which is never sent to servers or in `Referer`. |
 | Token leaking through URLs | The token is never accepted in a query string. Downloads use single-use tickets that expire after 60 seconds and are bound to one disk, volume, entry and stream. A `HEAD` request checks a ticket without using it up. |
 | Guessing unlock keys | At most 5 failed unlock attempts per volume per minute; then HTTP 429. Keys are never echoed. |
@@ -234,7 +234,7 @@ try to reach.
 Out of scope: anyone who has the session token, and any process running as your user. The token is
 equivalent to your user account for Cloud Disk Explorer's purposes: it can add disks (including `@FILE` entries
 that make Cloud Disk Explorer read a file you can read, although its contents are not returned), read any indexed
-disk, and export to any absolute path you can write to. `azvhd gui --no-browser` prints the token on
+disk, and export to any absolute path you can write to. `cdexp gui --no-browser` prints the token on
 your terminal; keep that output private.
 
 See [docs/reference/gui-api.md](docs/reference/gui-api.md) for the API, and
@@ -247,13 +247,13 @@ Cloud Disk Explorer is read-only toward evidence.
 | Operation | Writes to Azure | When |
 |---|---|---|
 | Reading a disk (all CLI file commands and the GUI) | **Nothing.** Only HTTP `HEAD` and `GET` to the SAS URL, including `GET ?comp=pagelist`. | Always |
-| `azvhd azure disks` | Nothing (list and show) | |
-| `azvhd unlock --keyvault`, and Key Vault in the GUI's **Unlock…** | Nothing (reads snapshot settings and one Key Vault secret) | |
-| `azvhd azure open SNAPSHOT` | A read-only access grant on the snapshot (`az snapshot grant-access --access-level Read`) | Explicit command |
-| `azvhd azure open DISK --snapshot` | A new incremental snapshot of the disk in its resource group, tagged `created-by=azvhd`, then a read-only access grant on it. **Without `--snapshot`, nothing is created.** Cloud Disk Explorer never grants access to a disk itself. | Explicit command and flag |
-| `azvhd azure renew NAME` | A new read-only access grant | Explicit command |
-| `azvhd azure close NAME` | Revokes access to the snapshot | Explicit command |
-| `azvhd azure close NAME --delete-snapshot` | Also deletes the snapshot, **only if Cloud Disk Explorer created it** (recorded in `azure.json`). Otherwise it refuses before changing anything. | Explicit command and flag |
+| `cdexp azure disks` | Nothing (list and show) | |
+| `cdexp unlock --keyvault`, and Key Vault in the GUI's **Unlock…** | Nothing (reads snapshot settings and one Key Vault secret) | |
+| `cdexp azure open SNAPSHOT` | A read-only access grant on the snapshot (`az snapshot grant-access --access-level Read`) | Explicit command |
+| `cdexp azure open DISK --snapshot` | A new incremental snapshot of the disk in its resource group, tagged `created-by=CloudDiskExplorer`, then a read-only access grant on it. **Without `--snapshot`, nothing is created.** Cloud Disk Explorer never grants access to a disk itself. | Explicit command and flag |
+| `cdexp azure renew NAME` | A new read-only access grant | Explicit command |
+| `cdexp azure close NAME` | Revokes access to the snapshot | Explicit command |
+| `cdexp azure close NAME --delete-snapshot` | Also deletes the snapshot, **only if Cloud Disk Explorer created it** (recorded in `azure.json`). Otherwise it refuses before changing anything. | Explicit command and flag |
 
 These use your existing `az login` and its permissions. Azure records them in the subscription's
 activity log. A snapshot is a point-in-time copy, and the source disk and its VM are not modified.
@@ -264,7 +264,7 @@ See [docs/azure/access-and-snapshots.md](docs/azure/access-and-snapshots.md).
 Each remote disk's cache directory has an `audit.jsonl` with one line per HTTP request attempt:
 time, method, status, duration, and byte range or page-range window. It contains no URL or token.
 Together with `source.json` (URL without query string, size, ETag, Last-Modified) and
-`azvhd-manifest.csv`, it documents what was read and when. See
+`cdexp-manifest.csv`, it documents what was read and when. See
 [docs/forensics/evidence-handling.md](docs/forensics/evidence-handling.md).
 
 The audit log is a record kept on the examiner's machine. It is not signed or tamper-evident. If the
@@ -274,17 +274,17 @@ its query string.
 
 ## Local data at rest
 
-The cache (`~/.cache/azvhd`) holds downloaded disk pages (`chunks.bin`, which can include file
+The cache (`~/.cache/clouddiskexplorer`) holds downloaded disk pages (`chunks.bin`, which can include file
 contents), indexes with every file name and timestamp, and the audit log. Extracted files go where
 you put them. Treat all of these as evidence:
 
 - Cloud Disk Explorer sets its umask to 077, so the cache, indexes, audit logs, saved keys and extracted files
   (including GUI exports) are created readable only by you: files 0600, directories 0700.
-  Directories that already existed keep their mode. Point `AZVHD_CACHE` at a private, encrypted
+  Directories that already existed keep their mode. Point `CDEXP_CACHE` at a private, encrypted
   location if you can.
 - For BitLocker and LUKS volumes, the cache holds ciphertext, but the index holds plaintext file
   names and metadata, and extracted files are plaintext.
-- `azvhd azure close` keeps the cache. Delete it when the case allows.
+- `cdexp azure close` keeps the cache. Delete it when the case allows.
 
 ## Known limitations
 
@@ -295,5 +295,5 @@ These are known weaknesses in the current version:
   directly as `DISK` arguments, are visible in the process list.
 - **Unlock rate limit in memory**: the GUI's failed-attempt count starts again when the server
   restarts or the disk is reopened.
-- **Directories that already exist** (`AZVHD_CONFIG`, `AZVHD_CACHE`, an export folder) keep their
+- **Directories that already exist** (`CDEXP_CONFIG`, `CDEXP_CACHE`, an export folder) keep their
   permissions; only what Cloud Disk Explorer creates is made private.

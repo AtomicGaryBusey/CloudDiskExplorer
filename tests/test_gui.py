@@ -1,4 +1,4 @@
-"""API tests for `azvhd gui` (stdlib HTTP client only)."""
+"""API tests for `cdexp gui` (stdlib HTTP client only)."""
 
 import csv
 import hashlib
@@ -12,13 +12,13 @@ from urllib.parse import quote
 
 import pytest
 
-from azvhd import cli
-from azvhd.gui import server as gui_server
-from azvhd import files
-from azvhd.gui.export import MANIFEST_COLUMNS, safe_destination
-from azvhd.gui.state import SharedIndex, resolve_entry
-from azvhd.index import Index
-from azvhd.gui.server import make_server
+from cdexp import cli
+from cdexp.gui import server as gui_server
+from cdexp import files
+from cdexp.gui.export import MANIFEST_COLUMNS, safe_destination
+from cdexp.gui.state import SharedIndex, resolve_entry
+from cdexp.index import Index
+from cdexp.gui.server import make_server
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ class Client:
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
         hdrs = {"Host": host or f"127.0.0.1:{self.port}", **(headers or {})}
         if token:
-            hdrs["X-Azvhd-Token"] = self.token if token is True else token
+            hdrs["X-Cdexp-Token"] = self.token if token is True else token
         data = None
         if body is not None:
             data = json.dumps(body).encode()
@@ -103,7 +103,7 @@ def test_no_cors_and_options_refused(server):
     for path in ("/api/disks", "/"):
         response, _ = server.request("OPTIONS", path, token=False, headers={
             "Origin": "http://evil.example", "Access-Control-Request-Method": "GET",
-            "Access-Control-Request-Headers": "x-azvhd-token"})
+            "Access-Control-Request-Headers": "x-cdexp-token"})
         assert response.status == 405
     # POST bodies must be JSON (a cross-site "simple" form/text POST is refused even with a token).
     response, _ = server.request("POST", "/api/disks", token=True, headers={"Content-Type": "text/plain"})
@@ -283,7 +283,7 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
                       expect=202)["job"]
     done = server.wait_job(job["id"])
     assert done["status"] == "done", done
-    with open(out / "azvhd-manifest.csv") as f:
+    with open(out / "cdexp-manifest.csv") as f:
         reader = csv.DictReader(f)
         assert reader.fieldnames == MANIFEST_COLUMNS
         rows = {row["path"]: row for row in reader}
@@ -291,14 +291,14 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
     assert (out / big["path"].lstrip("/")).read_bytes() == raw
     assert (out / hello["path"].lstrip("/")).read_text() == "hello from fat\n"
     assert rows[hello["path"]]["volume"] == label
-    assert "SECRET" not in (out / "azvhd-manifest.csv").read_text()
+    assert "SECRET" not in (out / "cdexp-manifest.csv").read_text()
 
     # Same path twice in one export, then the whole thing again into the same folder: nothing is
     # overwritten, and every manifest row's output file has that row's hash.
     for paths in ([big["path"], big["path"]], [big["path"]]):
         job = server.json("POST", vol_url("t", label, "export"), {"paths": paths, "output": str(out)}, expect=202)
         assert server.wait_job(job["job"]["id"])["status"] == "done"
-    with open(out / "azvhd-manifest.csv") as f:
+    with open(out / "cdexp-manifest.csv") as f:
         manifest = list(csv.DictReader(f))
     outputs = [row["output"] for row in manifest]
     assert len(outputs) == len(set(outputs)) == len(rows) + 3
@@ -313,7 +313,7 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
 
 
 def test_export_uses_shared_safe_destination(tmp_path):
-    """The GUI export uses azvhd.files.safe_destination, the same helper as `azvhd cp`."""
+    """The GUI export uses cdexp.files.safe_destination, the same helper as `cdexp cp`."""
     assert safe_destination is files.safe_destination
     helper = safe_destination
     out = tmp_path / "out"
@@ -369,11 +369,11 @@ def test_shared_paths_resolve_by_ref(tmp_path):
 
 
 def test_cp_manifest_header_matches_gui(env, capsys, fat_image):
-    """The GUI export writes the same manifest columns as `azvhd cp`."""
+    """The GUI export writes the same manifest columns as `cdexp cp`."""
     cli.main(["add", "t", str(fat_image)])
     big = next(n for n in (cli.main(["ls", "t", "/"]) or capsys.readouterr().out.split()) if n.lower() == "big.bin")
     cli.main(["cp", "t", f"/{big}", "-o", str(env / "cp")])
-    with open(env / "cp" / "azvhd-manifest.csv") as f:
+    with open(env / "cp" / "cdexp-manifest.csv") as f:
         assert next(csv.reader(f)) == MANIFEST_COLUMNS
 
 
@@ -484,7 +484,7 @@ def test_unlock_with_key_file_and_size_limit(server, luks_disk):
 
 
 def test_unlock_rate_limit(server, luks_disk, monkeypatch):
-    from azvhd.gui import state as gui_state
+    from cdexp.gui import state as gui_state
 
     for i in range(gui_state.UNLOCK_FAILURES):
         server.json("POST", vol_url("enc", "0", "unlock"), {"passphrase": f"guess-{i}"}, expect=422)
@@ -500,7 +500,7 @@ def test_unlock_rate_limit(server, luks_disk, monkeypatch):
 def test_unlock_from_key_vault(server, luks_disk, monkeypatch):
     import base64
 
-    from azvhd import azure
+    from cdexp import azure
 
     snap = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.Compute/snapshots/ev"
     calls = []
@@ -515,7 +515,7 @@ def test_unlock_from_key_vault(server, luks_disk, monkeypatch):
         raise AssertionError(args)
 
     monkeypatch.setattr(azure, "az", fake_az)
-    # No snapshot recorded by `azvhd azure open` and none given.
+    # No snapshot recorded by `cdexp azure open` and none given.
     error = server.json("POST", vol_url("enc", "0", "unlock"), {"keyvault": True}, expect=400)
     assert error["code"] == "no_snapshot" and not calls
     server.json("POST", vol_url("enc", "0", "unlock"), {"keyvault": "yes"}, expect=400)
@@ -536,7 +536,7 @@ def test_unlock_from_key_vault(server, luks_disk, monkeypatch):
 
 
 def test_cli_unlock_seen_after_refresh(server, luks_disk, capsys):
-    """A key saved by `azvhd unlock` shows up when the GUI refreshes the disk."""
+    """A key saved by `cdexp unlock` shows up when the GUI refreshes the disk."""
     assert server.json("GET", "/api/disks/enc")["volumes"][0]["locked"] is True
     cli.main(["unlock", "enc", "-v", "0", "--passphrase", LUKS_PASSPHRASE])
     capsys.readouterr()
@@ -582,7 +582,7 @@ def test_bad_content_length(server):
 
 
 def test_layout_failure_is_read_failed_everywhere(server, fat_image, monkeypatch):
-    from azvhd.gui import state as gui_state
+    from cdexp.gui import state as gui_state
 
     server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
 
@@ -599,7 +599,7 @@ def test_unlock_from_vault_without_ade_settings(server, luks_disk, monkeypatch):
     """A data disk added after ADE: no settings on the snapshot; the vault is found through the VM."""
     import base64
 
-    from azvhd import azure
+    from cdexp import azure
 
     snap = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.Compute/snapshots/data"
     vault_id = "/subscriptions/0/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/kv-ade"

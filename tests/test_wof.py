@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from azvhd import lzx, wof, xpress
+from cdexp import lzx, wof, xpress
 
 FIX = Path(__file__).parent / "fixtures" / "wof"
 CASES = {

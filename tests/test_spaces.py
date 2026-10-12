@@ -1,4 +1,4 @@
-"""Storage Spaces reassembly against a synthetic pool built in the on-disk format azvhd reads.
+"""Storage Spaces reassembly against a synthetic pool built in the on-disk format cdexp reads.
 
 The real-disk check (two Azure data disks, a 2-column simple space with BitLocker inside, files
 verified against Windows' SHA-256) is in docs/findings/storage-spaces.md; this test guards the
@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from azvhd import spaces
-from azvhd.disk import SubFile
+from cdexp import spaces
+from cdexp.disk import SubFile
 
 UNIT = spaces.UNIT
 FIX = Path(__file__).parent / "fixtures"

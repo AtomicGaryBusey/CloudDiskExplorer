@@ -1,6 +1,6 @@
 #!/bin/bash
 # Seed known artifacts on a Linux test VM (run as root via `az vm run-command invoke`).
-# azvhd integration tests compare extracted files against /evidence-test/SHA256SUMS.
+# cdexp integration tests compare extracted files against /evidence-test/SHA256SUMS.
 set -e
 T=/evidence-test
 mkdir -p $T/sub/deeper $T/.hidden

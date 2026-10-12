@@ -99,7 +99,7 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
                 return special
         if not stream and not record.has_stream(""):
             # Some system files ($Extend/$Quota, $Reparse, ...) hold only index attributes and no
-            # unnamed $DATA stream; their contents are empty. Only trust that when azvhd's own MFT
+            # unnamed $DATA stream; their contents are empty. Only trust that when cdexp's own MFT
             # parse also found no data: otherwise it is a parser failure and must not look like an
             # empty file.
             if entry["size"]:
@@ -438,7 +438,7 @@ MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256",
 
 
 def open_manifest(path):
-    """Open azvhd-manifest.csv for appending. Returns (file, write_row).
+    """Open cdexp-manifest.csv for appending. Returns (file, write_row).
 
     A new file gets the current header. An existing file keeps its own column set: a manifest
     written by an older version without the `notes` column gets rows without it, so one file never

@@ -1,4 +1,4 @@
-"""azvhd command line: browse and extract files from a remote (or local) disk image."""
+"""cdexp command line: browse and extract files from a remote (or local) disk image."""
 
 from __future__ import annotations
 
@@ -20,8 +20,20 @@ from .disk import (UnlockError, detect_encryption, detect_filesystem, encryption
                    open_source, read_footer, resolve_key, unlock, volumes)
 from .index import build_index, open_index
 
-CACHE = Path(os.environ.get("AZVHD_CACHE", Path.home() / ".cache" / "azvhd"))
-CONFIG = Path(os.environ.get("AZVHD_CONFIG", Path.home() / ".config" / "azvhd"))
+APP_DIR = "clouddiskexplorer"
+LEGACY_DIR = "azvhd"  # the folder name before the rename to Cloud Disk Explorer (2026-10-12)
+
+
+def _app_dir(kind: str, env: str) -> Path:
+    """~/.config or ~/.cache folder, unless CDEXP_<env> (or the older AZVHD_<env>) names one."""
+    for name in (f"CDEXP_{env}", f"AZVHD_{env}"):
+        if os.environ.get(name):
+            return Path(os.environ[name])
+    return Path.home() / f".{kind}" / APP_DIR
+
+
+CACHE = _app_dir("cache", "CACHE")
+CONFIG = _app_dir("config", "CONFIG")
 
 
 def log(message: str) -> None:
@@ -47,6 +59,33 @@ def _save_sources(sources: dict) -> None:
     with os.fdopen(fd, "w") as f:
         json.dump(sources, f, indent=2)
     os.replace(tmp, path)
+
+
+def _created_by_us(entry: dict) -> bool:
+    """Whether a recorded snapshot was made by this tool (records from before the rename say azvhd)."""
+    return bool(entry.get("created_by_cdexp") or entry.get("created_by_azvhd"))
+
+
+def migrate_legacy_dirs() -> None:
+    """Move ~/.config/azvhd and ~/.cache/azvhd (the tool's earlier name) to the current folders, once.
+
+    Saved sources that point at a SAS file ("@path") name the old folder, so they are rewritten too.
+    Nothing happens when a folder was chosen with an environment variable or the new one exists.
+    """
+    home = Path.home()
+    for kind, current in (("config", CONFIG), ("cache", CACHE)):
+        legacy = home / f".{kind}" / LEGACY_DIR
+        if current == home / f".{kind}" / APP_DIR and not current.exists() and legacy.is_dir():
+            legacy.rename(current)
+            log(f"moved {legacy} to {current} (Cloud Disk Explorer's folder; the tool was called azvhd before)")
+    if CONFIG != home / ".config" / APP_DIR:
+        return
+    old_prefix = f"@{home / '.config' / LEGACY_DIR}{os.sep}"
+    sources = _load_sources()
+    renamed = {name: f"@{CONFIG}{os.sep}{value[len(old_prefix):]}"
+               for name, value in sources.items() if isinstance(value, str) and value.startswith(old_prefix)}
+    if renamed:
+        _save_sources({**sources, **renamed})
 
 
 def _keys_file(disk: str) -> Path:
@@ -87,11 +126,11 @@ def save_key(disk: str, label: str, key: dict) -> Path:
 
 
 def resolve_source(name: str) -> str:
-    """A saved name, "-" (read the URL from $AZVHD_URL), a URL, or a local path."""
+    """A saved name, "-" (read the URL from $CDEXP_URL), a URL, or a local path."""
     if name == "-":
-        url = os.environ.get("AZVHD_URL")
+        url = os.environ.get("CDEXP_URL")
         if not url:
-            raise SystemExit("AZVHD_URL is not set")
+            raise SystemExit("CDEXP_URL is not set")
         return url
     sources = _load_sources()
     if name in sources:
@@ -100,7 +139,7 @@ def resolve_source(name: str) -> str:
         return Path(value[1:]).read_text().strip() if value.startswith("@") else value
     if name.startswith(("http://", "https://")) or Path(name).exists() or name.startswith("spaces:"):
         return name
-    raise SystemExit(f"unknown disk {name!r}; add it with `azvhd add {name} URL` or pass a URL/path")
+    raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
 
 
 def open_any(source: str):
@@ -130,7 +169,7 @@ class Session:
                 raise SystemExit(str(exc).strip("'\""))
             if self.volume.encryption and not self.volume.unlocked:
                 raise SystemExit(f"volume {self.volume.label} is {self.volume.encryption}-encrypted; "
-                                 f"unlock it first with `azvhd unlock {args.disk} -v {self.volume.label} ...`")
+                                 f"unlock it first with `cdexp unlock {args.disk} -v {self.volume.label} ...`")
         self._index = None
         self.rebuild = getattr(args, "rebuild", False)
 
@@ -366,7 +405,7 @@ def cmd_info(args):
         if encryption:
             kind = f"{encryption} ({'key saved' if vol.label in keys else 'locked'})"
         print(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
-    # Volume Shadow Copies on volumes azvhd can read (encrypted ones need a saved key).
+    # Volume Shadow Copies on volumes cdexp can read (encrypted ones need a saved key).
     for vol in all_vols:
         try:
             if vol.label in keys or vol.fs_type == "ntfs":
@@ -512,12 +551,12 @@ def cmd_cp(args):
 
 
 def _export(session, targets, out_dir: Path, note: str) -> int:
-    """Copy (entry, stream) pairs under out_dir with hashes, appending to azvhd-manifest.csv.
+    """Copy (entry, stream) pairs under out_dir with hashes, appending to cdexp-manifest.csv.
 
     Returns the number of files that could not be copied.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
-    manifest_path = out_dir / "azvhd-manifest.csv"
+    manifest_path = out_dir / "cdexp-manifest.csv"
     manifest, write_row = files.open_manifest(manifest_path)
 
     source = redact(session.source) if session.source.startswith("http") else session.source
@@ -678,14 +717,14 @@ class KeyVaultError(Exception):
 def keyvault_key(disk: str, encryption: str, snapshot: str | None = None) -> dict:
     """The Azure Disk Encryption key for a saved disk, as an unlock key (see disk.unlock).
 
-    `snapshot` is a snapshot name or ID; by default, the one recorded by `azvhd azure open`.
+    `snapshot` is a snapshot name or ID; by default, the one recorded by `cdexp azure open`.
     Raises KeyVaultError with code "no_snapshot", "no_ade", "kek_unsupported" or "azure".
     """
     from . import azure
 
     snapshot = snapshot or _azure_state().get(disk, {}).get("snapshot")
     if not snapshot:
-        raise KeyVaultError("--keyvault needs the snapshot: open the disk with `azvhd azure open`, or pass --snapshot",
+        raise KeyVaultError("--keyvault needs the snapshot: open the disk with `cdexp azure open`, or pass --snapshot",
                             "no_snapshot")
     try:
         target = azure.find(snapshot, None)
@@ -748,7 +787,7 @@ def vault_candidates(vault: str, encryption: str):
 
 
 def cmd_collect(args):
-    """Collect a built-in artifact set (see `azvhd collect --list`)."""
+    """Collect a built-in artifact set (see `cdexp collect --list`)."""
     from . import targets
 
     if args.list:
@@ -759,7 +798,7 @@ def cmd_collect(args):
                     print(f"    {pattern}")
         return
     if not args.disk or not args.output:
-        raise SystemExit("usage: azvhd collect DISK -o OUTPUT [-t TARGET ...]")
+        raise SystemExit("usage: cdexp collect DISK -o OUTPUT [-t TARGET ...]")
     session = Session(args)
     names = args.target or targets.DEFAULTS.get(session.volume.fs_type)
     if not names:
@@ -963,11 +1002,11 @@ def cmd_azure_open(args):
     previous = state.get(args.name, {})
     state[args.name] = {
         "snapshot": snapshot_id,
-        "created_by_azvhd": created or (previous.get("created_by_azvhd") and previous.get("snapshot") == snapshot_id),
+        "created_by_cdexp": created or (_created_by_us(previous) and previous.get("snapshot") == snapshot_id),
         "expires": int(time.time()) + seconds,
     }
     _save_azure_state(state)
-    log(f"saved as {args.name!r}; try: azvhd info {args.name}")
+    log(f"saved as {args.name!r}; try: cdexp info {args.name}")
 
 
 @_azure
@@ -976,7 +1015,7 @@ def cmd_azure_renew(args):
 
     state = _azure_state()
     if args.name not in state:
-        raise SystemExit(f"{args.name!r} was not opened with `azvhd azure open`")
+        raise SystemExit(f"{args.name!r} was not opened with `cdexp azure open`")
     seconds = _parse_duration(args.duration)
     url = azure.grant_read(state[args.name]["snapshot"], seconds)
     azure.write_secret(CONFIG / "sas" / args.name, url)
@@ -992,8 +1031,8 @@ def cmd_azure_close(args):
     state = _azure_state()
     entry = state.get(args.name)
     if entry is None:
-        raise SystemExit(f"{args.name!r} was not opened with `azvhd azure open`")
-    if args.delete_snapshot and not entry.get("created_by_azvhd"):
+        raise SystemExit(f"{args.name!r} was not opened with `cdexp azure open`")
+    if args.delete_snapshot and not _created_by_us(entry):
         raise SystemExit("refusing to delete a snapshot Cloud Disk Explorer did not create (nothing was changed)")
     azure.revoke(entry["snapshot"])
     log(f"revoked access to {entry['snapshot'].rsplit('/', 1)[-1]}")
@@ -1006,24 +1045,24 @@ def cmd_azure_close(args):
     _save_sources(sources)
     del state[args.name]
     _save_azure_state(state)
-    log("the local cache is kept; delete it with `rm -r` on the path from `azvhd info` if no longer needed")
+    log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
 
 
 # -- argument parsing ------------------------------------------------------------------------
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="azvhd",
+        prog=prog,
         description="Cloud Disk Explorer: browse and extract files from Azure disk VHDs over a SAS URL, without downloading the disk.",
     )
     from . import __version__
 
-    parser.add_argument("--version", action="version", version=f"azvhd {__version__}")
+    parser.add_argument("--version", action="version", version=f"Cloud Disk Explorer {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def disk_command(name, func, help, volume=True):
         p = sub.add_parser(name, help=help)
-        p.add_argument("disk", help="saved name, '-' for $AZVHD_URL, a SAS URL, or a local image path")
+        p.add_argument("disk", help="saved name, '-' for $CDEXP_URL, a SAS URL, or a local image path")
         if volume:
             p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
         p.set_defaults(func=func)
@@ -1084,7 +1123,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_unlock)
 
     p = sub.add_parser("collect", help="collect a built-in artifact set (Windows/Linux triage, Azure agent)")
-    p.add_argument("disk", nargs="?", help="saved name, '-' for $AZVHD_URL, a SAS URL, or a local image path")
+    p.add_argument("disk", nargs="?", help="saved name, '-' for $CDEXP_URL, a SAS URL, or a local image path")
     p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
     p.add_argument("-o", "--output", help="output directory")
     p.add_argument("-t", "--target", action="append", help="target name (repeatable; default by filesystem)")
@@ -1115,7 +1154,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_azure_disks)
     p = azure_sub.add_parser("open", help="grant read-only SAS on a snapshot and save it under a name")
     p.add_argument("target", help="snapshot or disk name, or full resource ID")
-    p.add_argument("--name", required=True, help="short name to use with other azvhd commands")
+    p.add_argument("--name", required=True, help="short name to use with other cdexp commands")
     p.add_argument("--snapshot", action="store_true", help="target is a disk: snapshot it first (writes to Azure)")
     p.add_argument("--duration", default="4h", help="SAS lifetime, e.g. 30m, 4h, 1d (default 4h)")
     p.add_argument("--subscription")
@@ -1124,7 +1163,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("--duration", default="4h")
     p.set_defaults(func=cmd_azure_renew)
-    p = azure_sub.add_parser("close", help="revoke the SAS (and optionally delete a snapshot azvhd created)")
+    p = azure_sub.add_parser("close", help="revoke the SAS (and optionally delete a snapshot cdexp created)")
     p.add_argument("name")
     p.add_argument("--delete-snapshot", action="store_true")
     p.set_defaults(func=cmd_azure_close)
@@ -1132,10 +1171,11 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv=None):
+def main(argv=None, prog: str = "cdexp"):
     # Caches, indexes, audit logs, keys and extracted evidence are private to this user.
     os.umask(0o077)
-    args = build_parser().parse_args(argv)
+    migrate_legacy_dirs()
+    args = build_parser(prog).parse_args(argv)
     try:
         args.func(args)
     except KeyboardInterrupt:
@@ -1146,13 +1186,18 @@ def main(argv=None):
         raise
     except Exception as exc:
         # Never print a raw traceback by default: exception text can carry SAS URLs or evidence data.
-        if os.environ.get("AZVHD_DEBUG"):
+        if os.environ.get("CDEXP_DEBUG"):
             import traceback
 
             print(scrub("".join(traceback.format_exc())), file=sys.stderr)
-        print(f"azvhd: error: {_printable(scrub(f'{type(exc).__name__}: {exc}'))}", file=sys.stderr)
-        print("(set AZVHD_DEBUG=1 for details)", file=sys.stderr)
+        print(f"{prog}: error: {_printable(scrub(f'{type(exc).__name__}: {exc}'))}", file=sys.stderr)
+        print("(set CDEXP_DEBUG=1 for details)", file=sys.stderr)
         sys.exit(2)
+
+
+def launcher():
+    """`CloudDiskExplorer`: the full-name command. With no arguments it opens the GUI; otherwise it is `cdexp`."""
+    main(sys.argv[1:] or ["gui"], prog="CloudDiskExplorer")
 
 
 if __name__ == "__main__":

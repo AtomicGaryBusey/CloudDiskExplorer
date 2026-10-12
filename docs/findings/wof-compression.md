@@ -14,10 +14,10 @@ Cloud Disk Explorer now reads the reparse data, which names the algorithm:
 
 | Algorithm | Chunk size | Decoder |
 |---|---|---|
-| XPRESS 4K | 4 KiB | `azvhd/xpress.py` |
-| XPRESS 8K | 8 KiB | `azvhd/xpress.py` |
-| XPRESS 16K | 16 KiB | `azvhd/xpress.py` |
-| LZX | 32 KiB | `azvhd/lzx.py` |
+| XPRESS 4K | 4 KiB | `cdexp/xpress.py` |
+| XPRESS 8K | 8 KiB | `cdexp/xpress.py` |
+| XPRESS 16K | 16 KiB | `cdexp/xpress.py` |
+| LZX | 32 KiB | `cdexp/lzx.py` |
 
 `WofCompressedData` starts with a table of chunk offsets (4 bytes each, or 8 bytes for files of
 4 GiB or more) measured from the end of the table. A chunk whose stored size equals its size
@@ -32,7 +32,7 @@ can't be detected.
 prefetches input bytes into a 32-bit buffer, so the loop ends while the last symbols are still
 buffered. In the test file, 2 of 16 WOF chunks came out as 4,095 bytes instead of 4,096 (and 5
 overshot to 4,099, which is harmless once truncated). MS-XCA streams end by output length, so
-Cloud Disk Explorer's decoder (`azvhd/xpress.py`) decodes until the requested size has been produced. It also
+Cloud Disk Explorer's decoder (`cdexp/xpress.py`) decodes until the requested size has been produced. It also
 uses a 15-bit lookup table instead of a bit-by-bit tree walk.
 
 Reported upstream as [fox-it/dissect.util#144](https://github.com/fox-it/dissect.util/issues/144).

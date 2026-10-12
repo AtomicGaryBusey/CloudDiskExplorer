@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from azvhd import cli, index
-from azvhd.blob import RemoteDisk, RemoteError, scrub
+from cdexp import cli, index
+from cdexp.blob import RemoteDisk, RemoteError, scrub
 
 
 @pytest.fixture
@@ -224,7 +224,7 @@ def test_head_without_size_is_a_clean_error(tmp_path):
     ("con.d", "_con.d"), ("console.txt", "console.txt"), ("normal.txt", "normal.txt"),
 ])
 def test_windows_safe_export_names(tmp_path, name, expected):
-    from azvhd.files import safe_destination
+    from cdexp.files import safe_destination
 
     path = safe_destination(tmp_path, {"path": f"/names/{name}", "ref": 1, "deleted": 0}, set(), windows=True)
     assert path.name == expected
@@ -251,9 +251,9 @@ def test_undecodable_names_are_indexed(tmp_path):
 def test_manifest_keeps_an_older_header(tmp_path):
     import csv
 
-    from azvhd import files
+    from cdexp import files
 
-    path = tmp_path / "azvhd-manifest.csv"
+    path = tmp_path / "cdexp-manifest.csv"
     path.write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n")  # written before `notes` existed
     handle, write_row = files.open_manifest(path)
     with handle:
@@ -271,7 +271,7 @@ def test_manifest_keeps_an_older_header(tmp_path):
 def test_efs_files_are_flagged(monkeypatch):
     import io
 
-    from azvhd import files
+    from cdexp import files
 
     monkeypatch.setattr(files, "stream", lambda *a, **k: iter([b"ciphertext"]))
     entry = {"attributes": 0x4020, "reparse_tag": None, "size": 10}
@@ -284,7 +284,7 @@ def test_efs_tail_keeps_the_whole_last_block():
     import io
     from types import SimpleNamespace
 
-    from azvhd import files
+    from cdexp import files
 
     cluster = 4096
     disk = bytearray(8 * cluster)

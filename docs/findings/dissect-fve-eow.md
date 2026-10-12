@@ -1,7 +1,7 @@
 # Finding: dissect.fve misreads BitLocker Encrypt-On-Write volumes
 
 **Status:** reported upstream as [fox-it/dissect.fve#30](https://github.com/fox-it/dissect.fve/issues/30).
-Cloud Disk Explorer works around it in `azvhd/fvefix.py`.
+Cloud Disk Explorer works around it in `cdexp/fvefix.py`.
 **Affects:** dissect.fve 4.6 and `main` at the time of writing. The affected volumes are BitLocker
 volumes that use **Encrypt-On-Write (EOW)**, also called used-space-only encryption. Azure Disk
 Encryption uses EOW for Windows VMs.
@@ -54,7 +54,7 @@ inside one chunk are correct, which hides the bug.
 
 ## Workaround in Cloud Disk Explorer
 
-`azvhd/fvefix.py` replaces `_iter_run_state` for EOW volumes when a BitLocker volume is unlocked:
+`cdexp/fvefix.py` replaces `_iter_run_state` for EOW volumes when a BitLocker volume is unlocked:
 
 - The first run's length is reduced by the offset into its chunk.
 - `chunk_count` includes that offset.

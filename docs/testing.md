@@ -207,14 +207,14 @@ Uses only `http.client`, so it tests the server as any client would see it.
 | `test_browse_download_export[False]`, `[True]` (local file, remote) | The whole flow: `not_indexed`, index job, `ls`, `entry`, `find`, header download, tickets (single use, bound to one volume and path, expiry, token required to issue), export with manifest and hashes, repeated exports never overwrite, export validation |
 | `test_export_uses_shared_safe_destination` | The GUI export uses `files.safe_destination`; hostile names stay inside the output folder; a planted symlink is refused |
 | `test_shared_paths_resolve_by_ref` | With a live and a deleted entry on one path, `resolve_entry` picks by `ref` and defaults to the live one |
-| `test_cp_manifest_header_matches_gui` | `azvhd cp` and the GUI export write the same manifest columns |
+| `test_cp_manifest_header_matches_gui` | `cdexp cp` and the GUI export write the same manifest columns |
 | `test_volume_labels_with_slashes_route` | An encoded `lvm:vg/lv` label routes as one segment |
 | `test_unlock_luks_volume` | A locked LUKS volume is listed with `locked: true` and gets 423 on `ls`, `index` and `download`; unlock needs the token and JSON; a wrong passphrase gives 422 `bad_key` and saves nothing; malformed bodies and wrong methods give 400; an unknown volume gives 404; the right passphrase unlocks, saves the key and reports `ext`; the volume then indexes and lists; no key or guess appears in any response or on the console |
 | `test_unlock_with_key_file_and_size_limit` | A key file over 64 KiB is refused; a key file unlocks and is saved as bytes |
 | `test_unlock_rate_limit` | After 5 failed attempts, even the right key gets 429 `rate_limited` with `retry_after`, and nothing is saved; after the window, the key works |
 | `test_unlock_from_key_vault` | With a stubbed `az`: no snapshot gives 400 `no_snapshot` without calling Azure; `keyvault` must be `true`; with a snapshot, the secret is read and the volume unlocks; an Azure error gives 502 `keyvault_failed` |
-| `test_cli_unlock_seen_after_refresh` | A key saved by `azvhd unlock` shows up after `GET /api/disks/{disk}?refresh=1` |
-| `test_refresh_reopens_replaced_source` | A disk whose source was replaced with `azvhd add` keeps its old source until a refresh, which reopens it |
+| `test_cli_unlock_seen_after_refresh` | A key saved by `cdexp unlock` shows up after `GET /api/disks/{disk}?refresh=1` |
+| `test_refresh_reopens_replaced_source` | A disk whose source was replaced with `cdexp add` keeps its old source until a refresh, which reopens it |
 | `test_head_does_not_consume_ticket` | A `HEAD` with a ticket does not use it up; the following `GET` downloads the file; a second `GET` gets 401 |
 | `test_bad_content_length` | A non-integer or negative `Content-Length` gives 400 `bad_request` |
 | `test_layout_failure_is_read_failed_everywhere` | When the layout cannot be read, both the disk and volume endpoints give 502 `read_failed` |
@@ -236,7 +236,7 @@ Tests for bugs found in a documentation review.
 | Test | Checks |
 |---|---|
 | `test_forbidden_sas_fails_fast_without_leaking_token` | A 403 on the first `HEAD` raises `RemoteError` without the token, after one request (4xx is not retried), and the attempt is logged in `unopened-requests.jsonl` without the token |
-| `test_cli_prints_scrubbed_one_line_error` | A network error in `azvhd info` exits 2 with no traceback and no token on stderr |
+| `test_cli_prints_scrubbed_one_line_error` | A network error in `cdexp info` exits 2 with no traceback and no token on stderr |
 | `test_scrub` | `blob.scrub` removes a SAS query string from a `requests` error message |
 | `test_key_bytes_round_trip` | Key values that are bytes (including a binary passphrase) are read back as bytes |
 | `test_key_file_never_stores_a_sas_url` | A key saved for a raw SAS URL does not contain the token |
@@ -270,7 +270,7 @@ For that, Cloud Disk Explorer is checked against test VMs seeded with known cont
 has no partition yet, mounts it at `/data` by UUID through `/etc/fstab` (as Azure Disk Encryption
 requires), and writes `/data/evidence-data/` with `data-known.txt`, `random-20M.bin` and a
 `SHA256SUMS`. After enabling encryption, both the OS and data volumes can be unlocked with
-`azvhd unlock ... --keyvault` and checked. The OS volume uses a detached LUKS header on the boot
+`cdexp unlock ... --keyvault` and checked. The OS volume uses a detached LUKS header on the boot
 partition (`/luks/osluksheader`), which Cloud Disk Explorer finds by itself; the data volume has its header in
 place.
 
@@ -288,7 +288,7 @@ place.
 | `deleted.txt`, written, synced and removed | Deleted file handling (ext deleted entries are not indexed) |
 | `SHA256SUMS` | `sha256sum` of every regular file, relative paths |
 | A `curl ... | bash` line appended to `/root/.bash_history`, and `/etc/cron.d/azvhd-test` | Content for `collect -t linux` to find |
-| `lsblk.txt`, `df.txt` | The VM's view of its disks, for comparison with `azvhd info` |
+| `lsblk.txt`, `df.txt` | The VM's view of its disks, for comparison with `cdexp info` |
 
 `seed-windows.ps1` creates `C:\EvidenceTest\` with:
 
@@ -322,41 +322,41 @@ Use a dedicated test subscription or resource group. Never use production VMs.
 3. Snapshot the OS disk and open it with Cloud Disk Explorer:
 
    ```sh
-   azvhd azure open VM-OS-DISK --snapshot --name test-linux
-   azvhd info test-linux
+   cdexp azure open VM-OS-DISK --snapshot --name test-linux
+   cdexp info test-linux
    ```
 
-   For Azure Disk Encryption, also run `azvhd unlock test-linux -v LABEL --keyvault`.
+   For Azure Disk Encryption, also run `cdexp unlock test-linux -v LABEL --keyvault`.
 4. Extract the seeded directory and check it:
 
    ```sh
-   azvhd cp test-linux /evidence-test -r -o ./out-linux
+   cdexp cp test-linux /evidence-test -r -o ./out-linux
    (cd ./out-linux/evidence-test && sha256sum -c SHA256SUMS)     # macOS: shasum -a 256 -c
    ```
 
    `cp` replaces control characters in file names with `_`, so the file whose name contains escape
    sequences is written under a different name and `sha256sum -c` reports it as missing. Compare
-   its hash in `azvhd-manifest.csv` instead.
+   its hash in `cdexp-manifest.csv` instead.
 
    On Windows evidence, `SHA256SUMS.txt` uses `\` in paths and CRLF line endings, and may start
    with a UTF-8 byte order mark (Windows PowerShell 5 writes one). Convert it before checking:
 
    ```sh
-   azvhd cp test-win /EvidenceTest -r -o ./out-win
+   cdexp cp test-win /EvidenceTest -r -o ./out-win
    cd ./out-win/EvidenceTest
    perl -pe 's/^\xEF\xBB\xBF// if $. == 1; s/\r$//; s#\\#/#g' SHA256SUMS.txt | sha256sum -c
    ```
 
 5. Check the other features by hand:
-   - `azvhd cat test-win '/EvidenceTest/invoice.pdf:Zone.Identifier'` shows the `HostUrl` line.
-   - `azvhd ls test-win /EvidenceTest -l` shows `deleted.txt` with the `x` flag and `invoice.pdf`
+   - `cdexp cat test-win '/EvidenceTest/invoice.pdf:Zone.Identifier'` shows the `HostUrl` line.
+   - `cdexp ls test-win /EvidenceTest -l` shows `deleted.txt` with the `x` flag and `invoice.pdf`
      with one stream.
-   - `azvhd ls test-linux /evidence-test` shows the escaped name, and your terminal colors don't
+   - `cdexp ls test-linux /evidence-test` shows the escaped name, and your terminal colors don't
      change.
-   - `azvhd stat` on `known.txt` and `hardlink-to-known.txt` shows the same `ref`.
-   - `azvhd collect ... --dry-run` lists `.bash_history`, the cron file, or the scheduled task.
+   - `cdexp stat` on `known.txt` and `hardlink-to-known.txt` shows the same `ref`.
+   - `cdexp collect ... --dry-run` lists `.bash_history`, the cron file, or the scheduled task.
    - The manifest's SHA-256 values match `SHA256SUMS`.
-6. Clean up: `azvhd azure close NAME --delete-snapshot`, and delete the test VMs.
+6. Clean up: `cdexp azure close NAME --delete-snapshot`, and delete the test VMs.
 
 Record results, timings and any differences in the [research log](research-log.md).
 

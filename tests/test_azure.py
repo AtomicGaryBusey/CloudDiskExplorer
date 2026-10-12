@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from azvhd import azure, cli
+from cdexp import azure, cli
 
 SUB = "00000000-0000-0000-0000-000000000000"
 DISK = f"/subscriptions/{SUB}/resourceGroups/rg/providers/Microsoft.Compute/disks/web01-os"
@@ -70,7 +70,7 @@ def test_close_refuses_to_delete_foreign_snapshot_without_changes(fake):
 def test_open_disk_with_snapshot_then_close_deletes_it(fake, tmp_path):
     cli.main(["azure", "open", "web01-os", "--name", "w", "--snapshot"])
     state = json.loads((tmp_path / "config" / "azure.json").read_text())
-    assert state["w"]["created_by_azvhd"] is True
+    assert state["w"]["created_by_cdexp"] is True
     cli.main(["azure", "close", "w", "--delete-snapshot"])
     assert fake.writes()[-2:] == [("snapshot", "revoke-access"), ("snapshot", "delete")]
     assert "w" not in json.loads((tmp_path / "config" / "sources.json").read_text())

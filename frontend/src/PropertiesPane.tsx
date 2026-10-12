@@ -126,7 +126,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
         <Prop
           name="Valid data length"
           value={`${formatCount(entry.valid_data_length)} bytes`}
-          warn="Bytes past the valid data length read as zeros, as on Windows. The clusters there may hold older data (azvhd cat --raw)."
+          warn="Bytes past the valid data length read as zeros, as on Windows. The clusters there may hold older data (cdexp cat --raw)."
         />
       )}
       <Prop name="Disk" value={disk} />

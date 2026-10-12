@@ -1,4 +1,4 @@
-"""Built-in artifact collections for `azvhd collect` (in the spirit of KAPE targets).
+"""Built-in artifact collections for `cdexp collect` (in the spirit of KAPE targets).
 
 Patterns are absolute paths matched against the index. Matching is case-insensitive on NTFS and
 FAT, and case-sensitive elsewhere. `*` matches within one path component, `**` matches any number

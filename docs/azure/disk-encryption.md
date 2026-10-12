@@ -26,16 +26,16 @@ Secrets User role.
 ## Unlocking
 
 ```sh
-azvhd info web01                                  # [3] 126.4G bitlocker (locked) ...
-azvhd unlock web01 -v 3 --keyvault                # snapshot known from `azvhd azure open`
-azvhd unlock web01 -v 3 --keyvault --snapshot case42-web01
-azvhd unlock web01 -v 3 --bek 8BC86FB9-....BEK    # or a key file you already have
-azvhd unlock web01 -v 3 --recovery-password 123456-...
-azvhd unlock db01  -v 1 --passphrase '...'        # LUKS
+cdexp info web01                                  # [3] 126.4G bitlocker (locked) ...
+cdexp unlock web01 -v 3 --keyvault                # snapshot known from `cdexp azure open`
+cdexp unlock web01 -v 3 --keyvault --snapshot case42-web01
+cdexp unlock web01 -v 3 --bek 8BC86FB9-....BEK    # or a key file you already have
+cdexp unlock web01 -v 3 --recovery-password 123456-...
+cdexp unlock db01  -v 1 --passphrase '...'        # LUKS
 ```
 
 `unlock` checks that the key opens the volume, reports the filesystem inside, and saves the key
-under `~/.config/azvhd/keys/` with mode 0600. Later commands, and the GUI, unlock the volume
+under `~/.config/clouddiskexplorer/keys/` with mode 0600. Later commands, and the GUI, unlock the volume
 automatically. In the GUI, **Unlock…** on a locked volume does the same, with Key Vault, a BEK or
 key file, or a recovery password or passphrase. Treat that directory as sensitive: anyone who can read it can decrypt the volume.
 
@@ -59,11 +59,11 @@ small **ext2 boot partition** (256 MiB on Ubuntu 22.04) and keeps a **detached L
 normal in-place LUKS header.
 
 ```sh
-azvhd info db01
+cdexp info db01
 #   [0]  29.6G luks, header 1:/luks/osluksheader (locked)   <- root, header found automatically
 #   [1] 256.0M ext                                          <- ADE's boot partition
-azvhd unlock db01 -v 0 --keyvault                    # passphrase from Key Vault, header from [1]
-azvhd unlock db01 -v 0 --passphrase '...' --header 1:/luks/osluksheader
+cdexp unlock db01 -v 0 --keyvault                    # passphrase from Key Vault, header from [1]
+cdexp unlock db01 -v 0 --passphrase '...' --header 1:/luks/osluksheader
 ```
 
 The Key Vault secret for Linux holds the passphrase (base64). Its tags are

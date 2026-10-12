@@ -3,7 +3,7 @@
 Azure VMs carry evidence that on-premises machines don't: traces of the control plane acting on
 the guest. An attacker with Azure permissions (`Microsoft.Compute/virtualMachines/runCommand/action`,
 or extension write) can run code on a VM without network access to it. The guest records this.
-`azvhd collect` gathers these files with the `azure-windows` and `azure-linux` targets.
+`cdexp collect` gathers these files with the `azure-windows` and `azure-linux` targets.
 
 ## Windows
 
@@ -44,7 +44,7 @@ guest files persist until something overwrites them.
 ## Collection
 
 ```sh
-azvhd collect web01 -o ./case42                       # defaults: windows + azure-windows on NTFS
-azvhd collect db01 -o ./case42 -t azure-linux --dry-run
-azvhd collect --list --verbose                        # every pattern
+cdexp collect web01 -o ./case42                       # defaults: windows + azure-windows on NTFS
+cdexp collect db01 -o ./case42 -t azure-linux --dry-run
+cdexp collect --list --verbose                        # every pattern
 ```

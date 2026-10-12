@@ -2,7 +2,7 @@
 
 Measured on 2026-10-12 against real Azure managed-disk snapshots, read through read-only SAS URLs.
 Every number is a **cold cache** (a fresh, empty cache directory per measurement). Raw results:
-[`bench/results/`](../bench/results/). Script: [`bench/azvhd_bench.py`](../bench/azvhd_bench.py).
+[`bench/results/`](../bench/results/). Script: [`bench/cdexp_bench.py`](../bench/cdexp_bench.py).
 
 ## Environments
 
@@ -53,7 +53,7 @@ night, so treat those figures as approximate.
 | Task | From home | From Azure |
 |---|---|---|
 | SYSTEM + SOFTWARE hives + Security.evtx (92.6 MB, fragmented) | 26.7 s | **1.6 s** (57.5 MiB/s) |
-| `azvhd collect` Windows triage, 695 files, 650 MB, cold cache, index included | 53 s (with a warm cache) | **16.4 s** total (5.4 s index + 8.1 s copy) |
+| `cdexp collect` Windows triage, 695 files, 650 MB, cold cache, index included | 53 s (with a warm cache) | **16.4 s** total (5.4 s index + 8.1 s copy) |
 
 Peak memory for the full `collect` run was 767 MB resident.
 
@@ -71,10 +71,10 @@ Peak memory for the full `collect` run was 767 MB resident.
 ## Reproducing
 
 ```sh
-python bench/azvhd_bench.py --out results.json \
+python bench/cdexp_bench.py --out results.json \
   --latency DISK --throughput DISK \
   --index DISK:LABEL --index DISK:lvm:VG/LV \
   --extract "DISK:LABEL:/path/one,/path/two"
 ```
 
-Save the disks with `azvhd add` (or `azvhd azure open`) and unlock encrypted volumes first.
+Save the disks with `cdexp add` (or `cdexp azure open`) and unlock encrypted volumes first.

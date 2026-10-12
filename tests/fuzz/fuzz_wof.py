@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from azvhd import wof
+from cdexp import wof
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "wof"
 CASES = {"xpress": 64893, "lzx": 55893}

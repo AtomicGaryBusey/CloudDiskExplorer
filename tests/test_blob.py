@@ -1,7 +1,7 @@
 import json
 import os
 
-from azvhd.blob import RemoteDisk, redact
+from cdexp.blob import RemoteDisk, redact
 
 
 def test_redact_drops_sas():
@@ -68,7 +68,7 @@ def test_scattered_reads_fetch_only_needed_pages(tmp_path, range_server):
 
 
 def test_legacy_chunk_cache_is_adopted(tmp_path, range_server):
-    from azvhd.blob import PageStore
+    from cdexp.blob import PageStore
 
     image = tmp_path / "img"
     image.write_bytes(os.urandom(4 * 1024 * 1024))

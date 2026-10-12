@@ -1,7 +1,7 @@
 import random
 from types import SimpleNamespace
 
-from azvhd import fvefix
+from cdexp import fvefix
 
 ENC, PLAIN = 3, 0  # BitlockerStream.RUN_ENCRYPTED / RUN_PLAIN
 

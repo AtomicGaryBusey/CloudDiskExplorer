@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from dissect.volume import vss
 
-from azvhd import vssfix
+from cdexp import vssfix
 
 
 def test_store_without_previous_bitmap():

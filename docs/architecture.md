@@ -57,7 +57,7 @@ flowchart TD
     FS --> FILES["files.py<br/>stream, extract, safe_destination"]
     FILES --> CLI
     FILES --> GUI
-    CLI --> OUT[("output dir + azvhd-manifest.csv")]
+    CLI --> OUT[("output dir + cdexp-manifest.csv")]
     GUI --> OUT
 ```
 
@@ -65,28 +65,28 @@ flowchart TD
 
 | Module | Responsibility | Key classes and functions |
 |---|---|---|
-| `azvhd/cli.py` | Command-line parsing, saved sources, keys, Azure state, output formatting, `cp`/`collect` export | `main`, `build_parser`, `Session`, `resolve_source`, `load_keys`, `save_key`, `keyvault_key`, `KeyVaultError`, `_export`, `cmd_*`, `_printable`, `_unescape`, `CACHE`, `CONFIG` |
-| `azvhd/blob.py` | Read-only random access over HTTP range requests, page cache, Get Page Ranges, audit log | `RemoteDisk`, `PageStore`, `LocalDisk`, `Stats`, `RemoteError`, `redact`, `scrub` |
-| `azvhd/disk.py` | VHD footer, partitions, LVM logical volumes, encryption detection (including detached LUKS headers) and unlock, filesystem detection, volume selection | `open_source`, `read_footer`, `volumes`, `get_volume`, `detect_filesystem`, `detect_encryption`, `encryption_of`, `find_detached_header`, `read_detached_header`, `resolve_key`, `unlock`, `Volume`, `SubFile`, `UnlockError`, `ADE_LUKS_HEADER` |
-| `azvhd/fvefix.py` | Runtime patch for two `dissect.fve` bugs with BitLocker Encrypt-On-Write volumes | `patch`, `_iter_run_state`, `bitmap_runs` |
-| `azvhd/index.py` | SQLite index schema, builders and prefetch planners per filesystem, queries | `Index`, `build_index`, `open_index`, `_build_ntfs`, `_build_ext`, `_ext_prefetch`, `_build_xfs`, `_xfs_prefetch`, `_build_walk`, `_walk`, `SCHEMA`, `SCHEMA_VERSION` |
-| `azvhd/mftfast.py` | Minimal NTFS MFT record parser for the index | `parse_mft`, `parse_record`, `apply_fixups`, `Record`, `FileName` |
-| `azvhd/files.py` | Open an index entry's data, stream it with windowed prefetch, hash it, choose safe output paths | `open_entry`, `node_runs`, `stream`, `extract`, `prefetch_entries`, `safe_destination` |
-| `azvhd/targets.py` | Built-in `collect` artifact sets and pattern matching | `TARGETS`, `DEFAULTS`, `compile_pattern`, `select` |
-| `azvhd/azure.py` | Azure operations through the `az` CLI | `az`, `list_resources`, `find`, `create_snapshot`, `grant_read`, `revoke`, `delete_snapshot`, `readability_warning`, `write_secret` |
-| `azvhd/gui/__init__.py` | Registers the `gui` subcommand (imports the server lazily) | `register` |
-| `azvhd/gui/server.py` | HTTP server: routing, authentication, tickets, unlock requests, static files, browser launch | `App`, `Handler`, `make_server`, `run`, `launch_browser`, `write_launch_file` |
-| `azvhd/gui/state.py` | Open disks, volumes and indexes shared across request threads; unlock verification and rate limiting; error scrubbing | `Library`, `DiskState`, `VolumeState`, `DiskView`, `SharedIndex`, `ApiError`, `scrub`, `entry_json`, `resolve_entry`, `UNLOCK_FAILURES`, `UNLOCK_WINDOW` |
-| `azvhd/gui/jobs.py` | Background jobs for index builds and exports | `JobManager`, `Job`, `Cancelled` |
-| `azvhd/gui/export.py` | GUI export with the same manifest as `cp` | `collect_targets`, `export`, `MANIFEST_COLUMNS` |
-| `azvhd/gui/static/` | The built frontend (committed) | |
+| `cdexp/cli.py` | Command-line parsing, saved sources, keys, Azure state, output formatting, `cp`/`collect` export | `main`, `build_parser`, `Session`, `resolve_source`, `load_keys`, `save_key`, `keyvault_key`, `KeyVaultError`, `_export`, `cmd_*`, `_printable`, `_unescape`, `CACHE`, `CONFIG` |
+| `cdexp/blob.py` | Read-only random access over HTTP range requests, page cache, Get Page Ranges, audit log | `RemoteDisk`, `PageStore`, `LocalDisk`, `Stats`, `RemoteError`, `redact`, `scrub` |
+| `cdexp/disk.py` | VHD footer, partitions, LVM logical volumes, encryption detection (including detached LUKS headers) and unlock, filesystem detection, volume selection | `open_source`, `read_footer`, `volumes`, `get_volume`, `detect_filesystem`, `detect_encryption`, `encryption_of`, `find_detached_header`, `read_detached_header`, `resolve_key`, `unlock`, `Volume`, `SubFile`, `UnlockError`, `ADE_LUKS_HEADER` |
+| `cdexp/fvefix.py` | Runtime patch for two `dissect.fve` bugs with BitLocker Encrypt-On-Write volumes | `patch`, `_iter_run_state`, `bitmap_runs` |
+| `cdexp/index.py` | SQLite index schema, builders and prefetch planners per filesystem, queries | `Index`, `build_index`, `open_index`, `_build_ntfs`, `_build_ext`, `_ext_prefetch`, `_build_xfs`, `_xfs_prefetch`, `_build_walk`, `_walk`, `SCHEMA`, `SCHEMA_VERSION` |
+| `cdexp/mftfast.py` | Minimal NTFS MFT record parser for the index | `parse_mft`, `parse_record`, `apply_fixups`, `Record`, `FileName` |
+| `cdexp/files.py` | Open an index entry's data, stream it with windowed prefetch, hash it, choose safe output paths | `open_entry`, `node_runs`, `stream`, `extract`, `prefetch_entries`, `safe_destination` |
+| `cdexp/targets.py` | Built-in `collect` artifact sets and pattern matching | `TARGETS`, `DEFAULTS`, `compile_pattern`, `select` |
+| `cdexp/azure.py` | Azure operations through the `az` CLI | `az`, `list_resources`, `find`, `create_snapshot`, `grant_read`, `revoke`, `delete_snapshot`, `readability_warning`, `write_secret` |
+| `cdexp/gui/__init__.py` | Registers the `gui` subcommand (imports the server lazily) | `register` |
+| `cdexp/gui/server.py` | HTTP server: routing, authentication, tickets, unlock requests, static files, browser launch | `App`, `Handler`, `make_server`, `run`, `launch_browser`, `write_launch_file` |
+| `cdexp/gui/state.py` | Open disks, volumes and indexes shared across request threads; unlock verification and rate limiting; error scrubbing | `Library`, `DiskState`, `VolumeState`, `DiskView`, `SharedIndex`, `ApiError`, `scrub`, `entry_json`, `resolve_entry`, `UNLOCK_FAILURES`, `UNLOCK_WINDOW` |
+| `cdexp/gui/jobs.py` | Background jobs for index builds and exports | `JobManager`, `Job`, `Cancelled` |
+| `cdexp/gui/export.py` | GUI export with the same manifest as `cp` | `collect_targets`, `export`, `MANIFEST_COLUMNS` |
+| `cdexp/gui/static/` | The built frontend (committed) | |
 | `frontend/` | Frontend source: React, TypeScript, Vite, Fluent UI | see `frontend/README.md` |
 
 ## Data flow
 
 ### 1. Source resolution
 
-`cli.resolve_source(name)` turns the `DISK` argument into a URL or a path: `-` reads `AZVHD_URL`; a
+`cli.resolve_source(name)` turns the `DISK` argument into a URL or a path: `-` reads `CDEXP_URL`; a
 saved name is looked up in `sources.json` (a value starting with `@` names a file that holds the URL
 and is read on each call); otherwise an `http(s)://` string or an existing path is used as is.
 
@@ -227,7 +227,7 @@ are made, never the resulting index (`tests/test_filesystems.py` checks this for
 | `_build_ntfs` | NTFS | If contiguous, prefetch every `$MFT` data run with `disk.prefetch_ranges`. Read the `$MFT` stream through dissect and parse it with `mftfast.parse_mft`. Resolve each record's path from its first non-DOS `$FILE_NAME`, checking that the parent record exists, is a directory and has the expected sequence number; otherwise the entry goes under `/$Orphan`. Insert one row per non-DOS name (so hard links get one row each). Records not in use are marked deleted. |
 | `_build_ext` | ext2/3/4 | If contiguous, `_ext_prefetch` fetches the used part of every inode table (from the group descriptors, skipping uninitialized groups; ext2 and ext3 descriptors have no unused-inode count, so their whole table), then the blocks of every directory inode. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
 | `_build_xfs` | XFS | If contiguous, `_xfs_prefetch` fetches, in batches across all allocation groups: every AGI header, then each level of every inode B+tree, then the inode chunks that hold allocated inodes, then the blocks of every extent-format directory. It parses the AGI and B+tree blocks itself with `struct`. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
-| `_build_exfat` | exFAT | Walk the directories with `azvhd/exfat.py`, including deleted entry sets; `ref` is the byte offset of each entry's File directory entry. Directories are tracked by first cluster against loops. |
+| `_build_exfat` | exFAT | Walk the directories with `cdexp/exfat.py`, including deleted entry sets; `ref` is the byte offset of each entry's File directory entry. Directories are tracked by first cluster against loops. |
 | `_build_walk` | FAT | Walk the tree with dissect, depth first, with no prefetch. |
 
 `mftfast.parse_record` reads only `$STANDARD_INFORMATION` (four timestamps), `$FILE_NAME` (name,
@@ -282,13 +282,13 @@ destination with mode `"xb"`, so an existing file is never overwritten.
 `cli.main` sets the umask to 077, parses arguments with `argparse` and calls a `cmd_*` function. It
 lets `SystemExit` (one-line expected errors, exit 1), `KeyboardInterrupt` (exit 130) and
 `BrokenPipeError` (exit 0) through, and turns any other exception into one line,
-`azvhd: error: TYPE: MESSAGE`, scrubbed with `blob.scrub` and escaped with `_printable`, with exit
-status 2. With `AZVHD_DEBUG` set, it also prints the scrubbed traceback. File-level commands build a
+`cdexp: error: TYPE: MESSAGE`, scrubbed with `blob.scrub` and escaped with `_printable`, with exit
+status 2. With `CDEXP_DEBUG` set, it also prints the scrubbed traceback. File-level commands build a
 `Session`:
 
 ```mermaid
 sequenceDiagram
-    participant U as azvhd ls web01 /Users
+    participant U as cdexp ls web01 /Users
     participant S as Session
     participant D as disk.py
     participant B as RemoteDisk
@@ -330,13 +330,13 @@ too.
 
 ### 9. The GUI
 
-`azvhd gui` runs `gui.server.run`: a `ThreadingHTTPServer` on `127.0.0.1` serving `/api` and the
+`cdexp gui` runs `gui.server.run`: a `ThreadingHTTPServer` on `127.0.0.1` serving `/api` and the
 built frontend. The browser is opened on a private launch file. See
 [user-guide/gui.md](user-guide/gui.md) and the [API reference](reference/gui-api.md).
 
 ```mermaid
 flowchart LR
-    B["Browser<br/>(frontend/src)"] -- "X-Azvhd-Token" --> H["Handler (server.py)<br/>Host check, token, routing"]
+    B["Browser<br/>(frontend/src)"] -- "X-Cdexp-Token" --> H["Handler (server.py)<br/>Host check, token, routing"]
     H --> A["App<br/>tickets, disks, index, export"]
     A --> L["Library"]
     L --> DS["DiskState<br/>one RemoteDisk/LocalDisk per name"]
@@ -354,10 +354,10 @@ flowchart LR
 - `DiskState` holds the disk object and caches its layout (the volume list) after the first call.
   It finds the filesystem inside an encrypted volume from `volumes.json` (or, for local images, an
   in-memory record) when a key is saved; if nothing is recorded yet, it unlocks with the saved key
-  once to find out. `unlock_volume` verifies a key as `azvhd unlock` does (unlock, detect the
+  once to find out. `unlock_volume` verifies a key as `cdexp unlock` does (unlock, detect the
   filesystem, `cli.save_key`), records the filesystem, invalidates the layout and the volume's
   parsed state, and rate-limits failed attempts per volume. Key Vault keys come from
-  `cli.keyvault_key`, shared with `azvhd unlock --keyvault`.
+  `cli.keyvault_key`, shared with `cdexp unlock --keyvault`.
 - `DiskState.layout` uses `disk.encryption_of`, so detached-header LUKS volumes are found as in the
   CLI. Each volume entry has `locked`. `App.volume` refuses a locked volume without a saved key with
   HTTP 423 for every volume endpoint except unlock.
@@ -378,7 +378,7 @@ flowchart LR
 
 `azure.py` shells out to the `az` CLI (`subprocess.run`, JSON output) and uses the user's existing
 login. It lists disks and snapshots with `az resource list` and `az disk|snapshot show --ids`,
-creates incremental snapshots tagged `created-by=azvhd`, grants and revokes read-only access, and
+creates incremental snapshots tagged `created-by=CloudDiskExplorer`, grants and revokes read-only access, and
 deletes snapshots. `write_secret` writes files with mode 0600 in a 0700 directory, through a
 temporary file and an atomic rename. Only the `azure` subcommands and Key Vault unlocks (`unlock --keyvault`, and the GUI's Key Vault
 option, both through `cli.keyvault_key`) call it.
@@ -386,12 +386,12 @@ See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
 
 ## On-disk layout
 
-### Configuration directory (`AZVHD_CONFIG`, default `~/.config/azvhd`)
+### Configuration directory (`CDEXP_CONFIG`, default `~/.config/clouddiskexplorer`)
 
 ```
-~/.config/azvhd/                 0700 (when created by azvhd)
+~/.config/clouddiskexplorer/                 0700 (when created by Cloud Disk Explorer)
 ├── sources.json                 0600  {name: URL | "@/path" | "/image/path"}
-├── azure.json                   0600  {name: {snapshot, created_by_azvhd, expires}}
+├── azure.json                   0600  {name: {snapshot, created_by_cdexp, expires}}
 ├── sas/                         0700
 │   └── NAME                     0600  one SAS URL
 ├── keys/                        0700
@@ -400,10 +400,10 @@ See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
     └── launch-<16 hex>.html     0600  transient (deleted after 15 s)
 ```
 
-### Cache directory (`AZVHD_CACHE`, default `~/.cache/azvhd`)
+### Cache directory (`CDEXP_CACHE`, default `~/.cache/clouddiskexplorer`)
 
 ```
-~/.cache/azvhd/
+~/.cache/clouddiskexplorer/
 ├── unopened-requests.jsonl      request attempts for disks whose first HEAD failed
 ├── <24 hex>/                    one per remote disk (identity: redacted URL, size, ETag, Last-Modified)
 │   ├── source.json
@@ -428,7 +428,7 @@ request these modes explicitly.)
 | `pages-65536.bitmap` | One bit per page, least significant bit first within each byte: page `n` is bit `n & 7` of byte `n >> 3`. A bit is set only after the page's data is written. Flushed (through a temporary file and rename) every 64 runs and on close. |
 | `chunks.bitmap` | Legacy v0.1 bitmap (1 MiB chunks). Converted to `pages-65536.bitmap` when found together with a `chunk` size in `source.json`. |
 | `pageranges.json` | `[[start, end], ...]`: written byte ranges, `end` exclusive, sorted. |
-| `volumes.json` | `{label: kind}` where `kind` is a filesystem type, `"bitlocker:<fs>"`, `"luks:<fs>"`, `"<type>:locked"`, or `null`. Written by `get_volume`, `azvhd unlock` and the GUI. `<fs>` is `None` when no filesystem was recognized inside an unlocked volume. |
+| `volumes.json` | `{label: kind}` where `kind` is a filesystem type, `"bitlocker:<fs>"`, `"luks:<fs>"`, `"<type>:locked"`, or `null`. Written by `get_volume`, `cdexp unlock` and the GUI. `<fs>` is `None` when no filesystem was recognized inside an unlocked volume. |
 | `unopened-requests.jsonl` (cache root) | Audit lines (as in `audit.jsonl`, plus `url` without query string) for disks whose first `HEAD` failed, so no cache directory exists. |
 | `audit.jsonl` | One JSON object per HTTP attempt: `t`, `method`, `status`, `seconds`, and `range` or `x-ms-range`. No URL. Line-buffered, append-only. |
 | `index-<label>.sqlite` | See below. |
@@ -522,5 +522,5 @@ cancellation between files.
 | `pytest` (dev) | Tests |
 
 The frontend uses React, Fluent UI React v9 and Fluent UI System Icons, built with Vite and
-TypeScript. See `frontend/package.json`. The built files are committed under `azvhd/gui/static/`, so
+TypeScript. See `frontend/package.json`. The built files are committed under `cdexp/gui/static/`, so
 installing Cloud Disk Explorer does not need Node.js.

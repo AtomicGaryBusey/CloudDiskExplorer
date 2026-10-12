@@ -167,7 +167,7 @@ class DiskView(io.RawIOBase):
                 piece = os.pread(disk.fileno(), n, self._pos)
             else:
                 # Composite disks (Storage Spaces) keep one position; serialize their reads.
-                lock = disk.__dict__.setdefault("_azvhd_read_lock", threading.Lock())
+                lock = disk.__dict__.setdefault("_cdexp_read_lock", threading.Lock())
                 with lock:
                     disk.seek(self._pos)
                     piece = disk.read(n)
@@ -272,7 +272,7 @@ class VolumeState:
                         key = saved
                         if key is None:
                             raise ApiError(423, f"volume {self.label} is {vol.encryption}-encrypted; unlock it with "
-                                                f"Unlock… in the GUI or `azvhd unlock {self.disk_state.name} "
+                                                f"Unlock… in the GUI or `cdexp unlock {self.disk_state.name} "
                                                 f"-v {self.label} ...`", "locked")
                         try:
                             unlock(vol, resolve_key(all_vols, key))
@@ -384,7 +384,7 @@ class DiskState:
                            "rate_limited", retry_after=wait)
 
     def unlock_volume(self, label: str, get_key) -> dict:
-        """Verify a key as `azvhd unlock` does (unlock, detect the filesystem inside, save the key).
+        """Verify a key as `cdexp unlock` does (unlock, detect the filesystem inside, save the key).
 
         `get_key(encryption)` returns the key dict for disk.unlock, or raises ApiError. Error
         messages never include key material or the underlying exception text.
@@ -453,7 +453,7 @@ class DiskState:
                     if encryption:
                         inner = (known.get(vol.label) or "").partition(":")[2]
                         if vol.label in keys and inner in ("", "locked"):
-                            # A key saved by `azvhd unlock` whose filesystem nobody has recorded yet.
+                            # A key saved by `cdexp unlock` whose filesystem nobody has recorded yet.
                             inner = self._probe(vol, encryption, resolve_key(all_vols, keys[vol.label]))
                         if vol.label in keys and inner and inner != "locked":
                             fs_type = None if inner == "None" else inner
@@ -461,7 +461,7 @@ class DiskState:
                         else:
                             locked = True
                             description = (f"{_ENCRYPTION_NAMES.get(encryption, encryption)}-encrypted, locked: unlock it here or run "
-                                           f"`azvhd unlock {self.name} -v {vol.label} ...` · {description}")
+                                           f"`cdexp unlock {self.name} -v {vol.label} ...` · {description}")
                     vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
                                  "description": description, "offset": vol.offset,
                                  "encryption": encryption, "key_saved": bool(encryption and vol.label in keys),

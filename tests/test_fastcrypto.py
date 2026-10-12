@@ -7,7 +7,7 @@ import pytest
 
 from dissect.fve.crypto import _pycryptodome, create_cipher
 
-from azvhd import fastcrypto
+from cdexp import fastcrypto
 
 
 @pytest.mark.parametrize("key_bytes", [32, 64])

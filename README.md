@@ -4,7 +4,7 @@ Browse and extract files from Azure VM disks **without downloading the disk** an
 attaching it to a VM. Give it a read-only SAS URL for a disk snapshot and it reads the partition
 table and filesystem over HTTPS, fetching only the parts it needs.
 
-> Status: early development (v0.1). Command line, plus a local graphical browser (`azvhd gui`).
+> Status: early development (v0.1). Command line, plus a local graphical browser (`cdexp gui`).
 > Azure is the only cloud supported today. Only the bottom layer (range reads and the list of
 > written blocks) is cloud-specific, so other clouds can be added later.
 
@@ -59,16 +59,16 @@ Other details:
 With the Azure CLI signed in (`az login`), Cloud Disk Explorer can do it for you:
 
 ```sh
-azvhd azure disks                                  # disks and snapshots, with encryption warnings
-azvhd azure open web01-os --snapshot --name web01  # snapshot the disk, grant a 4h read-only SAS
-azvhd azure renew web01                            # extend access
-azvhd azure close web01 --delete-snapshot          # revoke, and delete the snapshot azvhd made
+cdexp azure disks                                  # disks and snapshots, with encryption warnings
+cdexp azure open web01-os --snapshot --name web01  # snapshot the disk, grant a 4h read-only SAS
+cdexp azure renew web01                            # extend access
+cdexp azure close web01 --delete-snapshot          # revoke, and delete the snapshot cdexp made
 ```
 
 Cloud Disk Explorer never reads a disk directly. A snapshot leaves the source disk untouched, and an active
 export SAS on a disk prevents its VM from starting. `--snapshot` is required before Cloud Disk Explorer
 creates anything in your subscription, and `close --delete-snapshot` only deletes snapshots that
-Cloud Disk Explorer created. SAS URLs are stored in `~/.config/azvhd/sas/` with mode 0600.
+Cloud Disk Explorer created. SAS URLs are stored in `~/.config/clouddiskexplorer/sas/` with mode 0600.
 
 To do it by hand:
 
@@ -80,20 +80,24 @@ az snapshot grant-access -g RG -n evidence-snap --access-level Read \
 
 ## Usage
 
+The install adds two commands: `CloudDiskExplorer` (with no arguments it opens the GUI) and `cdexp`,
+a short alias used in the examples below. Anything saved by older versions (named `azvhd`) is moved
+over automatically on first run.
+
 ```sh
 uv pip install -e .                       # or: pip install -e .
-azvhd add web01 @disk.sas                 # save the URL under a short name (file mode 0600)
-azvhd info web01                          # VHD footer, partitions, filesystems, written ranges
-azvhd ls web01 /Windows/System32/config -l
-azvhd find web01 '*.evtx'
-azvhd tree web01 /Users -d 2
-azvhd cat web01 /Windows/System32/drivers/etc/hosts
-azvhd stat web01 /Users/alice/Downloads/invoice.pdf  # all timestamps, MFT reference, streams
-azvhd cp web01 /Windows/System32/config -r -o ./case42   # files + azvhd-manifest.csv
-azvhd collect web01 -o ./case42          # triage artifact set, chosen by filesystem (see --list)
-azvhd timeline web01 -o web01.body        # then: mactime -b web01.body
-azvhd diff web01 web01 -a 3@vss1 -b 3     # what changed since the shadow copy (also: two snapshots)
-azvhd pageranges web01
+cdexp add web01 @disk.sas                 # save the URL under a short name (file mode 0600)
+cdexp info web01                          # VHD footer, partitions, filesystems, written ranges
+cdexp ls web01 /Windows/System32/config -l
+cdexp find web01 '*.evtx'
+cdexp tree web01 /Users -d 2
+cdexp cat web01 /Windows/System32/drivers/etc/hosts
+cdexp stat web01 /Users/alice/Downloads/invoice.pdf  # all timestamps, MFT reference, streams
+cdexp cp web01 /Windows/System32/config -r -o ./case42   # files + cdexp-manifest.csv
+cdexp collect web01 -o ./case42          # triage artifact set, chosen by filesystem (see --list)
+cdexp timeline web01 -o web01.body        # then: mactime -b web01.body
+cdexp diff web01 web01 -a 3@vss1 -b 3     # what changed since the shadow copy (also: two snapshots)
+cdexp pageranges web01
 ```
 
 `-v LABEL` selects a volume (labels come from `info`). The default is the largest volume with a
@@ -102,12 +106,12 @@ directory no longer exists are listed under `/$Orphan`.
 
 Several entries can share a path (a deleted file and its live replacement, or orphans with the
 same name). Commands then use the live entry and print a note listing the others. Any entry can
-be addressed by its MFT segment or inode number as `@N` (for example, `azvhd stat web01 @115912`).
+be addressed by its MFT segment or inode number as `@N` (for example, `cdexp stat web01 @115912`).
 NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat PATH:STREAM`.
 
 ### Graphical browser
 
-`azvhd gui` opens a local web app in the style of Azure Storage Explorer:
+`cdexp gui` opens a local web app in the style of Azure Storage Explorer:
 - an Explorer tree of disks, volumes and folders;
 - a sortable file grid with tabs;
 - a Properties pane with every timestamp and the MFT reference;
@@ -119,8 +123,8 @@ private launch file and never through the command line. It sends no CORS headers
 ### Encrypted volumes (BitLocker, LUKS, Azure Disk Encryption)
 
 ```sh
-azvhd unlock web01 -v 3 --keyvault       # ADE: fetch the key for the snapshot from Key Vault
-azvhd unlock web01 -v 3 --bek KEY.BEK     # or a BEK file, --recovery-password, --passphrase, --keyfile
+cdexp unlock web01 -v 3 --keyvault       # ADE: fetch the key for the snapshot from Key Vault
+cdexp unlock web01 -v 3 --bek KEY.BEK     # or a BEK file, --recovery-password, --passphrase, --keyfile
 ```
 
 The key is verified, then saved with mode 0600. Only ciphertext crosses the network, and
@@ -129,7 +133,7 @@ decryption happens locally. On Linux ADE disks the OS volume's LUKS header is de
 volumes too (**Unlock…**). BitLocker volumes keep the fast `$MFT` prefetch, because BitLocker
 maps sectors one to one. Cloud Disk Explorer includes fixes for two bugs in dissect.fve's handling of
 Encrypt-On-Write volumes (used by ADE), which otherwise silently return corrupt data for part of
-the volume (see `azvhd/fvefix.py`).
+the volume (see `cdexp/fvefix.py`).
 
 ### Windows special cases
 
@@ -140,13 +144,13 @@ the volume (see `azvhd/fvefix.py`).
   `dir:$I30:$INDEX_ALLOCATION`.
 - **Volume Shadow Copies** appear as volumes `1@vss1`, ... with previous versions and deleted files.
 - **Windows Storage Spaces** (simple/striped) are reassembled from their member disks:
-  `azvhd add db 'spaces:DATA1+DATA2#SpaceName'`.
+  `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`.
 
 See [docs/forensics/ntfs-edge-cases.md](docs/forensics/ntfs-edge-cases.md) for every case tested.
 
 ### Triage collections
 
-`azvhd collect` copies a built-in artifact set with the same hashing and manifest as `cp`. Use
+`cdexp collect` copies a built-in artifact set with the same hashing and manifest as `cp`. Use
 `--list --verbose` to see the patterns, and `--dry-run` to see what would be copied.
 
 | Target | Contents |

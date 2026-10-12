@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Name
+- The project is now **Cloud Disk Explorer**. The commands are `CloudDiskExplorer` (with no arguments it opens the GUI) and the short alias `cdexp`; the Python package is `cdexp` (distribution `CloudDiskExplorer`). It was called `azvhd` before.
+- Saved settings and caches move from `~/.config/azvhd` and `~/.cache/azvhd` to `~/.config/clouddiskexplorer` and `~/.cache/clouddiskexplorer` on first run, and saved names that point at SAS files are updated. `AZVHD_CONFIG` and `AZVHD_CACHE` are still read. Snapshots recorded by `azvhd azure open` can still be deleted with `close --delete-snapshot`.
+- Export manifests are now named `cdexp-manifest.csv`, and new snapshots are named `cdexp-<disk>-<time>` and tagged `created-by=CloudDiskExplorer`.
+
 ### Reading remote disks
 - Read-only random access to Azure page blobs and managed-disk snapshots over a SAS URL (HTTP range requests).
 - 64 KiB page cache on disk, with adjacent pages coalesced into requests of up to 4 MiB.
@@ -25,8 +30,8 @@ measured and validated.
 - exFAT browsing with Cloud Disk Explorer's own reader: deleted entry sets, FAT chains with loop checks, valid data length, `@N` by entry offset.
 - Preallocated space reads as zeros, as on Windows and Linux: NTFS data past the valid data length, and XFS unwritten extents (a dissect.xfs bug). Previously a deleted file's data could be returned as file contents. `cat --raw` reads past the NTFS valid data length on purpose.
 - EFS files: exported as whole 512-byte ciphertext blocks (verified against Windows' raw EFS export) plus the `$EFS` attribute.
-- `azvhd diff`: files added, removed and changed between two volumes (a shadow copy and the live volume, or two snapshots).
-- `azvhd --version`; the manifest has a `notes` column (older manifests keep their columns).
+- `cdexp diff`: files added, removed and changed between two volumes (a shadow copy and the live volume, or two snapshots).
+- `cdexp --version`; the manifest has a `notes` column (older manifests keep their columns).
 - Windows Storage Spaces (simple layout) reassembled from member disks (`spaces:` sources).
 - ADE data disks without ADE metadata: the vault is found through the VM; `--vault` tries all keys.
 - Workarounds for dissect.ntfs (attributes dropped at the end of full MFT records) and dissect.volume (unreadable oldest shadow copy) bugs.
@@ -44,7 +49,7 @@ measured and validated.
 - Evidence-derived strings are printed with control characters escaped.
 
 ### Fixed
-- HTTP and connection errors are reported as one line (`azvhd: error: ...`, exit status 2) with SAS tokens removed, instead of a traceback that could include the token. `AZVHD_DEBUG=1` prints a scrubbed traceback.
+- HTTP and connection errors are reported as one line (`cdexp: error: ...`, exit status 2) with SAS tokens removed, instead of a traceback that could include the token. `CDEXP_DEBUG=1` prints a scrubbed traceback.
 - HTTP 4xx errors (except 429) fail at once instead of being retried; a 403 says the SAS may have expired or been revoked.
 - A failed first `HEAD` is now recorded, in `unopened-requests.jsonl` in the cache root.
 - Saved keys: byte values round-trip (stored as `{"base64": ...}`), and the key file never stores a raw SAS URL.
@@ -58,7 +63,7 @@ measured and validated.
 - All files Cloud Disk Explorer creates (caches, indexes, audit logs, keys, extracted files) are private to the user (umask 077).
 
 ### GUI
-- `azvhd gui`: a local web app in the style of Azure Storage Explorer (Fluent UI). Token-protected, localhost only.
-- Unlock BitLocker and LUKS volumes in the GUI (Key Vault, BEK or key file, recovery password or passphrase), with the same verification and key storage as `azvhd unlock`, and a per-volume limit on failed attempts (`POST .../unlock`). Locked volumes show a lock icon and **Unlock…**.
+- `cdexp gui`: a local web app in the style of Azure Storage Explorer (Fluent UI). Token-protected, localhost only.
+- Unlock BitLocker and LUKS volumes in the GUI (Key Vault, BEK or key file, recovery password or passphrase), with the same verification and key storage as `cdexp unlock`, and a per-volume limit on failed attempts (`POST .../unlock`). Locked volumes show a lock icon and **Unlock…**.
 - API fixes: a `HEAD` with a download ticket no longer uses it up; a bad `Content-Length` gives 400; volume endpoints report an unreadable layout as 502 `read_failed`; locked volumes give 423.
 - **Refresh** re-reads the disk's source URL and volume list, so a renewed SAS or a CLI unlock is picked up without restarting.

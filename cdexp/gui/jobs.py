@@ -68,7 +68,7 @@ class JobManager:
             finally:
                 job.finished = time.time()
 
-        threading.Thread(target=run, name=f"azvhd-job-{job.id}", daemon=True).start()
+        threading.Thread(target=run, name=f"cdexp-job-{job.id}", daemon=True).start()
         return job
 
     def get(self, job_id: str) -> Job:

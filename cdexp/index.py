@@ -455,7 +455,7 @@ def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
 # -- exFAT ------------------------------------------------------------------------------------
 
 def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
-    """Walk an exFAT volume with azvhd's own reader, including deleted entry sets.
+    """Walk an exFAT volume with cdexp's own reader, including deleted entry sets.
 
     `ref` is the byte offset of each entry's File directory entry in the volume, so `@N` and the
     content reader find the exact entry again, deleted or not. Deleted directories are listed but

@@ -1,6 +1,6 @@
 # Design: the remote block layer
 
-`azvhd/blob.py` turns a SAS URL into a seekable, read-only file object. Everything above it (the
+`cdexp/blob.py` turns a SAS URL into a seekable, read-only file object. Everything above it (the
 partition parsers, LVM, BitLocker, the filesystems) sees an ordinary file. This document explains
 how the layer works and why.
 
@@ -53,7 +53,7 @@ use large parallel requests.
 
 ### Persistent cache
 
-Each disk gets a directory under `~/.cache/azvhd/<identity>/`. The identity is a SHA-256 of the
+Each disk gets a directory under `~/.cache/clouddiskexplorer/<identity>/`. The identity is a SHA-256 of the
 redacted URL (no SAS token), the size, the ETag and Last-Modified. It contains:
 
 | File | Contents |

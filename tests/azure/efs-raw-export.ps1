@@ -1,6 +1,6 @@
 # Ground truth for EFS ciphertext length: export T:\efs\secret.txt with the EFS backup API
 # (OpenEncryptedFileRaw/ReadEncryptedFileRaw, no key needed) and report where byte sequences read
-# from the snapshot by azvhd appear in the export. $Probes: @(@(fileOffset, "hex"), ...).
+# from the snapshot by cdexp appear in the export. $Probes: @(@(fileOffset, "hex"), ...).
 param($Probes = @())
 $ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @"

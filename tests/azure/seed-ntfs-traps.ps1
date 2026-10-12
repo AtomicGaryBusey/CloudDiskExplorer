@@ -1,10 +1,10 @@
-# Plant NTFS edge cases and traps for azvhd tests (runs as SYSTEM via `az vm run-command invoke`).
+# Plant NTFS edge cases and traps for cdexp tests (runs as SYSTEM via `az vm run-command invoke`).
 #
 # LUN 0  -> T: plain NTFS with traps (links, hard links, streams, hostile names, compression, ...)
 # LUN 1+2 -> Storage Spaces pool, simple (striped) virtual disk, 2 columns -> S: NTFS
 #
 # Everything Windows reports about each trap (link targets, link counts, which operations Windows
-# refused) is written to T:\_manifest.json, the ground truth the azvhd tests compare against.
+# refused) is written to T:\_manifest.json, the ground truth the cdexp tests compare against.
 $ErrorActionPreference = "Continue"
 $manifest = [ordered]@{ created = (Get-Date).ToUniversalTime().ToString("o"); results = [ordered]@{}; hashes = [ordered]@{} }
 function Note($key, $value) { $manifest.results[$key] = $value }

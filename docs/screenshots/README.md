@@ -4,7 +4,7 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 
 | File | Shows |
 |---|---|
-| `01-disks.png` | Explorer tree with six saved disks |
+| `01-disks.png` | Explorer tree with ten saved disks |
 | `02-locked-bitlocker-volume.png` | An Azure Disk Encryption (BitLocker) volume without a saved key: lock icon, Unlock action |
 | `03-unlock-dialog.png` | Unlock dialog: Key Vault, BEK file or recovery password |
 | `04-linux-ade-disk-overview.png` | Linux ADE disk: LUKS root volume with its detached header on the boot partition |

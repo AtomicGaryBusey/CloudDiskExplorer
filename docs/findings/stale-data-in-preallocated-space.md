@@ -1,8 +1,8 @@
 # Finding: preallocated space was read as file contents (NTFS ValidDataLength, XFS unwritten extents)
 
-**Status:** fixed in azvhd. NTFS: `files.ValidLengthStream` (Cloud Disk Explorer's own reader); the evidence was
+**Status:** fixed in Cloud Disk Explorer. NTFS: `files.ValidLengthStream` (Cloud Disk Explorer's own reader); the evidence was
 added to the existing upstream issue
-[fox-it/dissect.ntfs#59](https://github.com/fox-it/dissect.ntfs/issues/59). XFS: `azvhd/xfsfix.py`;
+[fox-it/dissect.ntfs#59](https://github.com/fox-it/dissect.ntfs/issues/59). XFS: `cdexp/xfsfix.py`;
 reported upstream as [fox-it/dissect.xfs#55](https://github.com/fox-it/dissect.xfs/issues/55).
 ext4 was already correct.
 
@@ -35,7 +35,7 @@ include the registry transaction logs (`SOFTWARE.LOG1`, `SOFTWARE.LOG2`, `SYSTEM
 Internet Explorer/Edge `WebCacheV01.dat`, font caches and ESE checkpoint files.
 `FontCache-FontFace.dat` (16 MiB, VDL 2.9 MiB) had **13.7 MB of non-zero stale data** past its VDL.
 
-The default Windows triage collection (`azvhd collect`, 695 files) on the same disk contains **55
+The default Windows triage collection (`cdexp collect`, 695 files) on the same disk contains **55
 such files**, among them the `SOFTWARE`, `SAM` and `DEFAULT` hives. In **16** of them the region past
 the VDL held non-zero stale data, **5.0 MB in total**: event logs (up to 836 KB in one `.evtx`),
 `Amcache.hve`, `SRUDB.dat` and its `.jrs` logs. Before the fix, all 16 were exported with hashes
@@ -67,4 +67,4 @@ matches Linux. ext4 matched before and after.
   zeros, as on Windows (the clusters there may hold older data)`.
 - `stat` shows the valid data length when it is below the size.
 - The stale data still has forensic value, so it stays reachable on purpose: on NTFS,
-  `azvhd cat --raw` reads past the VDL as stored on disk.
+  `cdexp cat --raw` reads past the VDL as stored on disk.

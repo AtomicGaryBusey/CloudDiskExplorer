@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from azvhd import files, index
-from azvhd.blob import RemoteDisk
-from azvhd.disk import UnlockError, get_volume, volumes, detect_encryption, unlock
+from cdexp import files, index
+from cdexp.blob import RemoteDisk
+from cdexp.disk import UnlockError, get_volume, volumes, detect_encryption, unlock
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PASSPHRASE = "azvhd-test-passphrase"

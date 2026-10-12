@@ -1,12 +1,12 @@
-"""Reproducible azvhd benchmark: latency, throughput, cold index and extraction per disk.
+"""Reproducible cdexp benchmark: latency, throughput, cold index and extraction per disk.
 
-Usage (sources are saved azvhd names; keys for encrypted volumes must already be saved):
-    python bench/azvhd_bench.py --out results.json \\
+Usage (sources are saved cdexp names; keys for encrypted volumes must already be saved):
+    python bench/cdexp_bench.py --out results.json \\
         --index win2019:3 --index ubuntu2004:0 --index rhel9:lvm:rootvg/usrlv \\
         --throughput win2019 --extract win2019:3:/Windows/System32/config/SOFTWARE
 
 Every measurement uses a fresh, empty cache directory, so results are cold-start numbers. The
-results file records the environment (host, CPU count, Python, azvhd commit) next to each number.
+results file records the environment (host, CPU count, Python, cdexp commit) next to each number.
 """
 
 from __future__ import annotations
@@ -26,15 +26,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from azvhd import cli, files, index  # noqa: E402
-from azvhd.blob import RemoteDisk  # noqa: E402
-from azvhd.disk import get_volume  # noqa: E402
+from cdexp import cli, files, index  # noqa: E402
+from cdexp.blob import RemoteDisk  # noqa: E402
+from cdexp.disk import get_volume  # noqa: E402
 
 MiB = 1 << 20
 
 
 def fresh_cache() -> Path:
-    return Path(tempfile.mkdtemp(prefix="azvhd-bench-"))
+    return Path(tempfile.mkdtemp(prefix="cdexp-bench-"))
 
 
 def environment() -> dict:
@@ -44,7 +44,7 @@ def environment() -> dict:
     except OSError:
         commit = None
     return {"host": platform.node(), "platform": platform.platform(), "python": platform.python_version(),
-            "cpus": os.cpu_count(), "commit": commit or os.environ.get("AZVHD_COMMIT"), "time": time.time()}
+            "cpus": os.cpu_count(), "commit": commit or os.environ.get("CDEXP_COMMIT"), "time": time.time()}
 
 
 def latency(name: str, samples: int = 20) -> dict:

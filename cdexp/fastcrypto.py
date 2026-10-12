@@ -30,7 +30,7 @@ def patch() -> bool:
     original = ORIGINAL = _pycryptodome.XtsMode._crypt_sector
 
     def _crypt_sector(self, mode: int, buffer, iv: bytes) -> None:
-        native = getattr(self, "_azvhd_native", None)
+        native = getattr(self, "_cdexp_native", None)
         if native is None:
             try:
                 algorithm = algorithms.AES(bytes(self.key[: 2 * self.block_size]))
@@ -38,7 +38,7 @@ def patch() -> bool:
                 native = algorithm
             except Exception:
                 native = False
-            self._azvhd_native = native
+            self._cdexp_native = native
         if native is False:
             return original(self, mode, buffer, iv)
         context = Cipher(native, modes.XTS(bytes(iv[:16]))).encryptor() if mode == ENCRYPT else \

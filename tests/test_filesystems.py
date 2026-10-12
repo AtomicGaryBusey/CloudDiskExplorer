@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from azvhd import files, index
-from azvhd.blob import RemoteDisk
-from azvhd.disk import get_volume
+from cdexp import files, index
+from cdexp.blob import RemoteDisk
+from cdexp.disk import get_volume
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text())
@@ -96,7 +96,7 @@ def test_xfs_planner_prefetches_inode_chunks(multi_fs_image, range_server, tmp_p
 def test_diff_volumes(multi_fs_image, tmp_path, monkeypatch, capsys):
     import json
 
-    from azvhd import cli
+    from cdexp import cli
 
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")

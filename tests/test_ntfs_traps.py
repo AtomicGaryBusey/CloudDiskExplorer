@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from azvhd import cli, mftfast
+from cdexp import cli, mftfast
 
 FIX = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIX / "ntfs-traps.json").read_text())
@@ -66,7 +66,7 @@ def test_malformed_reparse_does_not_raise():
 def test_every_file_hash_matches(env, image, capsys):
     import argparse
 
-    from azvhd import files
+    from cdexp import files
 
     session = cli.Session(argparse.Namespace(disk=str(image), volume="auto", rebuild=False))
     for path, digest in MANIFEST["files"].items():

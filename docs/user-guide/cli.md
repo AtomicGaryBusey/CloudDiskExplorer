@@ -1,6 +1,6 @@
 # Cloud Disk Explorer command-line reference
 
-This page covers every `azvhd` subcommand and flag, the output formats, exit status, environment
+This page covers every `cdexp` subcommand and flag, the output formats, exit status, environment
 variables, and where Cloud Disk Explorer keeps its files. It ends with an end-to-end investigation walkthrough.
 
 For the graphical browser, see [gui.md](gui.md). For how Cloud Disk Explorer works internally, see
@@ -28,8 +28,18 @@ Cloud Disk Explorer needs Python 3.10 or later.
 
 ```sh
 uv pip install -e .        # or: pip install -e .
-azvhd --help
+cdexp --help
 ```
+
+The install adds two commands that do the same thing:
+
+- `CloudDiskExplorer`, the full name. With no arguments it opens the GUI (as `cdexp gui` does), which
+  suits a desktop or Start menu shortcut.
+- `cdexp`, a short alias for typing. This guide uses it in all examples.
+
+Versions before the rename were called `azvhd` and kept their files in `~/.config/azvhd` and
+`~/.cache/azvhd`. On first run, Cloud Disk Explorer moves those folders to the new names below and
+updates saved names that point at SAS files. It never overwrites an existing folder.
 
 The `azure` subcommands and `unlock --keyvault` also need the
 [Azure CLI](https://aka.ms/azure-cli) (`az`), signed in with `az login`. No other command uses the
@@ -69,8 +79,8 @@ Commands that need the index build it on first use and reuse it afterwards. See
 
 Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this order:
 
-1. `-`: read the URL from the `AZVHD_URL` environment variable. If the variable is unset or empty,
-   the command fails with `AZVHD_URL is not set`.
+1. `-`: read the URL from the `CDEXP_URL` environment variable. If the variable is unset or empty,
+   the command fails with `CDEXP_URL is not set`.
 2. A name saved with [`add`](#add) or [`azure open`](#azure-open). If the saved value is
    `@/path/to/file`, Cloud Disk Explorer reads the URL from that file each time, so a renewed SAS is used
    automatically.
@@ -88,12 +98,12 @@ the saved entry is used.
 
 > [!CAUTION]
 > Passing a SAS URL directly on the command line puts the SAS token in your shell history and in
-> the process list, where other local users can see it. Prefer `azvhd add NAME @FILE`,
-> `azvhd add NAME -` (reads stdin), `azvhd azure open`, or `AZVHD_URL` with `-`.
+> the process list, where other local users can see it. Prefer `cdexp add NAME @FILE`,
+> `cdexp add NAME -` (reads stdin), `cdexp azure open`, or `CDEXP_URL` with `-`.
 
 ### Volume labels
 
-`azvhd info` lists the volumes on a disk. Commands that work on files take `-v LABEL` to choose
+`cdexp info` lists the volumes on a disk. Commands that work on files take `-v LABEL` to choose
 one.
 
 | Label | Meaning |
@@ -148,10 +158,10 @@ A Windows Storage Spaces pool spreads a virtual disk over several physical disks
 are data disks of one VM, so take a snapshot of every member disk, save each one, and combine them:
 
 ```sh
-azvhd add data1 @data1.sas
-azvhd add data2 @data2.sas
-azvhd add pool 'spaces:data1+data2#SqlData'
-azvhd info pool
+cdexp add data1 @data1.sas
+cdexp add data2 @data2.sas
+cdexp add pool 'spaces:data1+data2#SqlData'
+cdexp info pool
 ```
 
 `NAME` is the friendly name of the storage space. If it is wrong or missing, the error lists the
@@ -211,11 +221,11 @@ How the index is built depends on the filesystem:
 
 | Filesystem | Metadata prefetch | Parser | Deleted entries |
 |---|---|---|---|
-| NTFS | The whole `$MFT`, in one batch of parallel requests (when the volume is contiguous on disk) | Cloud Disk Explorer's own MFT record parser (`azvhd/mftfast.py`) | Yes: MFT records not in use, flagged deleted |
+| NTFS | The whole `$MFT`, in one batch of parallel requests (when the volume is contiguous on disk) | Cloud Disk Explorer's own MFT record parser (`cdexp/mftfast.py`) | Yes: MFT records not in use, flagged deleted |
 | ext2/3/4 | Used inode tables, then directory blocks (when contiguous). ext2 and ext3 group descriptors have no unused-inode count, so their whole inode tables are fetched. If the planner fails, the build logs `ext prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.extfs` | No |
 | XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs `xfs prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.xfs` | No |
 | FAT | None | Directory walk with dissect | No |
-| exFAT | None | Cloud Disk Explorer's own reader (`azvhd/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters (which may have been reused); fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are listed but not entered. |
+| exFAT | None | Cloud Disk Explorer's own reader (`cdexp/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters (which may have been reused); fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are listed but not entered. |
 
 "Contiguous" means the volume has an absolute offset on the disk: a partition, a linear LVM
 volume in one segment, a BitLocker volume, or a LUKS volume on one of these (its offset is shifted
@@ -236,9 +246,9 @@ NTFS details:
   number) are placed under `/$Orphan`.
 
 The index is stored per disk and volume. For remote disks it is in the disk's cache directory; for
-local images it is in `$AZVHD_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
+local images it is in `$CDEXP_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
 An index is reused only if it was completed and has the current schema version, so an interrupted
-build is redone. To force a rebuild, run [`azvhd index`](#index).
+build is redone. To force a rebuild, run [`cdexp index`](#index).
 
 For performance measurements, see the [research log](../research-log.md). The design of the
 prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), and the MFT parser in
@@ -287,7 +297,7 @@ accepts `-h`/`--help`.
 Save a URL, URL file, or image path under a short name.
 
 ```
-azvhd add NAME URL
+cdexp add NAME URL
 ```
 
 | `URL` value | Stored as |
@@ -297,24 +307,24 @@ azvhd add NAME URL
 | `@FILE` | `@` plus the absolute path of `FILE`. The file is read now to check it is readable, and again by each command, so a renewed SAS written to the same file is used automatically. |
 | anything else | The absolute path, treated as a local image |
 
-Names are saved in `$AZVHD_CONFIG/sources.json` with mode 0600. An existing name is replaced. On
+Names are saved in `$CDEXP_CONFIG/sources.json` with mode 0600. An existing name is replaced. On
 success, stderr shows `saved NAME -> DESCRIPTION`, where the description is the URL without its
 query string, `URL in FILE`, or the image path.
 
 ```sh
-azvhd add web01 @./web01.sas
-az snapshot grant-access ... --query accessSAS -o tsv | azvhd add web01 -
-azvhd add lab ./images/lab.vhd
+cdexp add web01 @./web01.sas
+az snapshot grant-access ... --query accessSAS -o tsv | cdexp add web01 -
+cdexp add lab ./images/lab.vhd
 ```
 
-`add` does not check that the URL works. Run `azvhd info NAME` to check it.
+`add` does not check that the URL works. Run `cdexp info NAME` to check it.
 
 ### sources
 
 List saved names, one per line: `NAME<TAB>DESCRIPTION`. URLs are shown without their query string.
 
 ```
-azvhd sources
+cdexp sources
 ```
 
 ### info
@@ -322,7 +332,7 @@ azvhd sources
 Show the disk layout.
 
 ```
-azvhd info DISK
+cdexp info DISK
 ```
 
 Example output (stdout):
@@ -332,7 +342,7 @@ source:   https://md-xxxx.blob.storage.azure.net/xxxx/abcd
 size:     136367309312 (127.00 GiB)
 vhd:      fixed VHD, 127.00 GiB
 written:  14.20 GiB (11.2%) in 5021 page ranges
-cache:    /home/me/.cache/azvhd/3f9c2b7e1d0a4c5b6e7f8a9b
+cache:    /home/me/.cache/clouddiskexplorer/3f9c2b7e1d0a4c5b6e7f8a9b
 volumes:
   [0]   500.0M ntfs   type=7 @1048576
   [1]   126.5G bitlocker (locked) type=7 @525336576
@@ -363,7 +373,7 @@ List the byte ranges of the disk that were ever written, as reported by Azure's 
 API.
 
 ```
-azvhd pageranges DISK
+cdexp pageranges DISK
 ```
 
 Output: one tab-separated line per range, `START<TAB>END<TAB>LENGTH`, in bytes, with `END`
@@ -379,7 +389,7 @@ list to serve never-written regions as zeros without downloading them.
 Build the index for a volume, replacing any existing index, and print its metadata as JSON.
 
 ```
-azvhd index [-v LABEL] DISK
+cdexp index [-v LABEL] DISK
 ```
 
 | Option | Meaning |
@@ -401,7 +411,7 @@ You only need `index` to force a rebuild. Other commands build the index on dema
 List a directory, or show one entry if `PATH` is a file.
 
 ```
-azvhd ls [-v LABEL] [-l] [--no-deleted] DISK [PATH]
+cdexp ls [-v LABEL] [-l] [--no-deleted] DISK [PATH]
 ```
 
 | Option | Meaning |
@@ -434,7 +444,7 @@ l       11B  2024-03-01T10:02:11Z  -                     link-to-known -> known.
 Print a directory tree.
 
 ```
-azvhd tree [-v LABEL] [-d DEPTH] [--no-deleted] DISK [PATH]
+cdexp tree [-v LABEL] [-d DEPTH] [--no-deleted] DISK [PATH]
 ```
 
 | Option | Meaning |
@@ -450,7 +460,7 @@ Directories have a trailing `/`. Deleted entries end with ` (deleted)`.
 Find entries whose **name** (not path) matches a pattern.
 
 ```
-azvhd find [-v LABEL] [--no-deleted] DISK PATTERN
+cdexp find [-v LABEL] [--no-deleted] DISK PATTERN
 ```
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
@@ -461,8 +471,8 @@ Output, sorted by path: `FLAGS SIZE PATH`, with the same flags as `ls -l`. Delet
 `  @N` so you can address them directly.
 
 ```sh
-azvhd find web01 '*.evtx'
-azvhd find web01 'ConsoleHost_history.txt'
+cdexp find web01 '*.evtx'
+cdexp find web01 'ConsoleHost_history.txt'
 ```
 
 ### stat
@@ -470,7 +480,7 @@ azvhd find web01 'ConsoleHost_history.txt'
 Show every indexed field of one entry.
 
 ```
-azvhd stat [-v LABEL] DISK PATH
+cdexp stat [-v LABEL] DISK PATH
 ```
 
 Output is one `key  value` pair per line: `path`, `kind`, `size`, `ref`, `deleted`, `link` (symbolic
@@ -500,8 +510,8 @@ stream :Zone.Identifier  26
 Write a file's contents, or an NTFS alternate data stream, to stdout.
 
 ```
-azvhd cat [-v LABEL] [--raw] DISK PATH
-azvhd cat [-v LABEL] [--raw] DISK PATH:STREAM
+cdexp cat [-v LABEL] [--raw] DISK PATH
+cdexp cat [-v LABEL] [--raw] DISK PATH:STREAM
 ```
 
 Like Windows, `cat` returns zeros past an NTFS stream's valid data length (`stat` shows it when it
@@ -513,9 +523,9 @@ The bytes are written unchanged. Redirect them to a file or pipe them to another
 are refused. The network statistics line goes to stderr.
 
 ```sh
-azvhd cat web01 /Windows/System32/drivers/etc/hosts
-azvhd cat web01 '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
-azvhd cat web01 @115912 > invoice.pdf
+cdexp cat web01 /Windows/System32/drivers/etc/hosts
+cdexp cat web01 '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
+cdexp cat web01 @115912 > invoice.pdf
 ```
 
 For evidence you intend to keep, use `cp`, which also records hashes.
@@ -525,7 +535,7 @@ For evidence you intend to keep, use `cp`, which also records hashes.
 Extract files to a local directory, hash them, and append a row per file to a CSV manifest.
 
 ```
-azvhd cp [-v LABEL] -o OUTPUT [-r] [--deleted] DISK PATH [PATH ...]
+cdexp cp [-v LABEL] -o OUTPUT [-r] [--deleted] DISK PATH [PATH ...]
 ```
 
 | Option | Meaning |
@@ -570,7 +580,7 @@ Progress on stderr shows `[n/total] PATH (SIZE) sha256=...` per file.
 
 #### The manifest
 
-`OUTPUT/azvhd-manifest.csv` is created with a header row if it does not exist. Later runs into the
+`OUTPUT/cdexp-manifest.csv` is created with a header row if it does not exist. Later runs into the
 same directory append to it. `cp`, `collect` and the GUI's Export all write the same columns:
 
 | Column | Content |
@@ -600,7 +610,7 @@ To check extracted files later:
 python3 -c 'import csv,hashlib,sys
 for r in csv.DictReader(open(sys.argv[1])):
     h = hashlib.sha256(open(r["output"],"rb").read()).hexdigest()
-    print("OK " if h == r["sha256"] else "BAD", r["output"])' case42/azvhd-manifest.csv
+    print("OK " if h == r["sha256"] else "BAD", r["output"])' case42/cdexp-manifest.csv
 ```
 
 ### collect
@@ -608,8 +618,8 @@ for r in csv.DictReader(open(sys.argv[1])):
 Extract a built-in artifact set, with the same hashing, safe paths and manifest as `cp`.
 
 ```
-azvhd collect --list [--verbose]
-azvhd collect [-v LABEL] -o OUTPUT [-t TARGET ...] [--dry-run] [--deleted] DISK
+cdexp collect --list [--verbose]
+cdexp collect [-v LABEL] -o OUTPUT [-t TARGET ...] [--dry-run] [--deleted] DISK
 ```
 
 | Option | Meaning |
@@ -629,7 +639,7 @@ azvhd collect [-v LABEL] -o OUTPUT [-t TARGET ...] [--dry-run] [--deleted] DISK
 | `linux` | `/var/log`, accounts (`passwd`, `shadow`, `group`, `gshadow`), sudoers, host configuration, cron, systemd units, `rc.local`, `init.d`, SSH configuration and keys, shell profiles and histories, `/tmp`, `/var/tmp`, `/dev/shm` |
 | `azure-linux` | waagent goal state and `ovf-env.xml`, extension config, status and downloaded scripts, `/var/log/azure`, `waagent.log`, cloud-init data, logs and configuration, `/etc/waagent.conf` |
 
-Run `azvhd collect --list --verbose` for the exact patterns. Some of these files contain secrets
+Run `cdexp collect --list --verbose` for the exact patterns. Some of these files contain secrets
 (`shadow`, SSH private keys, `ovf-env.xml`, extension settings). Handle the output accordingly.
 
 Default targets by filesystem:
@@ -660,7 +670,7 @@ Write a [Sleuth Kit bodyfile](https://wiki.sleuthkit.org/index.php?title=Body_fi
 entry, for `mactime`, Timesketch, or similar tools.
 
 ```
-azvhd timeline [-v LABEL] [-o OUTPUT] [--no-deleted] DISK
+cdexp timeline [-v LABEL] [-o OUTPUT] [--no-deleted] DISK
 ```
 
 | Option | Meaning |
@@ -684,7 +694,7 @@ For NTFS entries that have `$FILE_NAME` times, a second line follows with ` ($FI
 the name, `MTIME` and `CRTIME` from `$FILE_NAME`, and `ATIME` and `CTIME` set to `0`.
 
 ```sh
-azvhd timeline web01 -o web01.body
+cdexp timeline web01 -o web01.body
 mactime -b web01.body -d -z UTC > web01-timeline.csv
 ```
 
@@ -694,7 +704,7 @@ Compare the indexes of two volumes and list the files that were added, removed o
 uses: a shadow copy against the live volume, or snapshots of the same disk taken on different days.
 
 ```
-azvhd diff [-a LABEL] [-b LABEL] [--only added|removed|modified] [--json] DISK_A DISK_B
+cdexp diff [-a LABEL] [-b LABEL] [--only added|removed|modified] [--json] DISK_A DISK_B
 ```
 
 | Option | Meaning |
@@ -712,7 +722,7 @@ appear or disappear. Contents are not compared, so a file rewritten with the sam
 forged timestamp does not show up: hash both versions with `cp` if that matters.
 
 ```sh
-$ azvhd diff web01 web01 -a 1@vss1 -b 1
+$ cdexp diff web01 web01 -a 1@vss1 -b 1
 M /vss-before.txt   (size 30 -> 16; modified 2026-10-12T10:39:05Z -> 2026-10-12T10:39:05Z)
 - /vss-deleted.txt
 0 added, 1 removed, 5 modified
@@ -727,7 +737,7 @@ Verify a key for a BitLocker or LUKS volume and save it, so other commands (and 
 the volume.
 
 ```
-azvhd unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase PASSPHRASE
+cdexp unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase PASSPHRASE
                        | --keyfile FILE | --keyvault [--snapshot SNAPSHOT] | --vault VAULT)
                        [--header LABEL:PATH] DISK
 ```
@@ -756,7 +766,7 @@ What happens:
 2. It unlocks the volume with the key. With a detached header, the header is read from the other
    volume and the volume's data is decrypted with it. A wrong key fails with an error and nothing
    is saved.
-3. It detects the filesystem inside and saves the key to `$AZVHD_CONFIG/keys/<hash>.json` with mode
+3. It detects the filesystem inside and saves the key to `$CDEXP_CONFIG/keys/<hash>.json` with mode
    0600 (see [Files, keys and caches](#files-keys-and-caches)). For a remote disk it also records
    the filesystem inside in the disk's `volumes.json`, for example `"luks:ext"` or
    `"bitlocker:ntfs"`. stderr shows `unlocked luks volume LABEL: ext inside` (or
@@ -794,7 +804,7 @@ saved name, or the URL without its query string; it never holds a SAS token.
 > dialog, or clear your history afterwards.
 
 Cloud Disk Explorer includes fixes for two bugs in `dissect.fve`'s handling of BitLocker Encrypt-On-Write
-volumes, which Azure Disk Encryption uses. See `azvhd/fvefix.py` and
+volumes, which Azure Disk Encryption uses. See `cdexp/fvefix.py` and
 [findings/dissect-fve-eow.md](../findings/dissect-fve-eow.md).
 
 ### azure disks
@@ -802,7 +812,7 @@ volumes, which Azure Disk Encryption uses. See `azvhd/fvefix.py` and
 List managed disks and snapshots, using your `az login`.
 
 ```
-azvhd azure disks [--subscription SUBSCRIPTION] [--all-subscriptions]
+cdexp azure disks [--subscription SUBSCRIPTION] [--all-subscriptions]
 ```
 
 | Option | Meaning |
@@ -815,7 +825,7 @@ By default only the default subscription is listed. Output:
 ```
 # subscription NAME (SUBSCRIPTION-ID)
 disk     web01-os                                                rg-prod          westeurope     Windows    127G Attached    vm=web01
-snapshot azvhd-web01-os-20240305101500                           rg-prod          westeurope     Windows    127G Unattached  from=web01-os
+snapshot cdexp-web01-os-20240305101500                           rg-prod          westeurope     Windows    127G Unattached  from=web01-os
          ! Azure Disk Encryption (BitLocker/dm-crypt inside the guest): files need the key from Key Vault
 ```
 
@@ -831,7 +841,7 @@ This command only reads from Azure.
 Grant read-only access to a snapshot and save the SAS URL under a name.
 
 ```
-azvhd azure open --name NAME [--snapshot] [--duration DURATION] [--subscription SUBSCRIPTION] TARGET
+cdexp azure open --name NAME [--snapshot] [--duration DURATION] [--subscription SUBSCRIPTION] TARGET
 ```
 
 | Option | Meaning |
@@ -844,15 +854,15 @@ azvhd azure open --name NAME [--snapshot] [--duration DURATION] [--subscription 
 
 Cloud Disk Explorer never grants access to a disk itself. If `TARGET` is a disk and `--snapshot` is missing, the
 command stops without changing anything. With `--snapshot`, Cloud Disk Explorer creates an incremental snapshot
-in the disk's resource group, named `azvhd-<disk name>-<UTC timestamp>` and tagged
-`created-by=azvhd`, `azvhd-source=<disk name>` and `azvhd-created=<timestamp>`.
+in the disk's resource group, named `cdexp-<disk name>-<UTC timestamp>` and tagged
+`created-by=CloudDiskExplorer`, `cdexp-source=<disk name>` and `cdexp-created=<timestamp>`.
 
 Then Cloud Disk Explorer runs `az snapshot grant-access --access-level Read` and:
 
-- writes the SAS URL to `$AZVHD_CONFIG/sas/NAME` (mode 0600),
-- saves `NAME` in `sources.json` as `@$AZVHD_CONFIG/sas/NAME`,
+- writes the SAS URL to `$CDEXP_CONFIG/sas/NAME` (mode 0600),
+- saves `NAME` in `sources.json` as `@$CDEXP_CONFIG/sas/NAME`,
 - records the snapshot ID, whether Cloud Disk Explorer created it, and the expiry time in
-  `$AZVHD_CONFIG/azure.json` (mode 0600).
+  `$CDEXP_CONFIG/azure.json` (mode 0600).
 
 Writes to Azure: the snapshot (only with `--snapshot`) and the access grant. See
 [azure/access-and-snapshots.md](../azure/access-and-snapshots.md) for the Azure side.
@@ -862,7 +872,7 @@ Writes to Azure: the snapshot (only with `--snapshot`) and the access grant. See
 Grant a new read-only SAS for a name opened with `azure open`, and replace the saved URL.
 
 ```
-azvhd azure renew [--duration DURATION] NAME
+cdexp azure renew [--duration DURATION] NAME
 ```
 
 `--duration` works as in `azure open` (default `4h`). Commands that read the name pick up the new
@@ -873,7 +883,7 @@ URL automatically. Writes to Azure: a new access grant.
 Revoke access, and optionally delete the snapshot.
 
 ```
-azvhd azure close [--delete-snapshot] NAME
+cdexp azure close [--delete-snapshot] NAME
 ```
 
 | Option | Meaning |
@@ -884,7 +894,7 @@ Cloud Disk Explorer runs `az snapshot revoke-access`, then (with `--delete-snaps
 removes `sas/NAME`, the `sources.json` entry and the `azure.json` record. If you ask to delete a
 snapshot that Cloud Disk Explorer did not create, the command refuses before changing anything.
 
-The local cache and index are kept. Delete the directory shown by `azvhd info` when you no longer
+The local cache and index are kept. Delete the directory shown by `cdexp info` when you no longer
 need them.
 
 ### gui
@@ -892,7 +902,7 @@ need them.
 Start the graphical browser: a local web server on 127.0.0.1 plus a browser page.
 
 ```
-azvhd gui [--port PORT] [--no-browser]
+cdexp gui [--port PORT] [--no-browser]
 ```
 
 | Option | Meaning |
@@ -904,14 +914,14 @@ Stop it with Ctrl+C. See [gui.md](gui.md).
 
 ## Version
 
-`azvhd --version` prints the version, for example `azvhd 0.1.0.dev0`. Record it in your case notes
+`cdexp --version` prints the version, for example `Cloud Disk Explorer 0.1.0.dev0`. Record it in your case notes
 with the manifest.
 
 ## Exit status
 
 | Status | When |
 |---|---|
-| `0` | Success. Also when the output pipe is closed early (for example `azvhd cat ... | head`). |
+| `0` | Success. Also when the output pipe is closed early (for example `cdexp cat ... | head`). |
 | `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...` error from the Azure CLI. Also `cp` and `collect` when at least one file could not be copied. |
 | `2` | Invalid command-line arguments (argparse usage error). Also any other error, including network and HTTP errors from the storage service. See below. |
 | `130` | Interrupted with Ctrl+C. |
@@ -919,13 +929,13 @@ with the manifest.
 An unexpected error is printed as one line, followed by a hint:
 
 ```
-azvhd: error: RemoteError: HTTP 403 Forbidden from https://md-xxxx.blob.storage.azure.net/xxxx/abcd (the SAS may have expired or been revoked)
-(set AZVHD_DEBUG=1 for details)
+cdexp: error: RemoteError: HTTP 403 Forbidden from https://md-xxxx.blob.storage.azure.net/xxxx/abcd (the SAS may have expired or been revoked)
+(set CDEXP_DEBUG=1 for details)
 ```
 
 The message has every URL query string (SAS token) removed, including the bare `/path?...&sig=...`
 form that `requests` puts in its messages, and non-printable characters escaped. Cloud Disk Explorer never prints
-a raw Python traceback by default. With `AZVHD_DEBUG` set to any non-empty value, it also prints the
+a raw Python traceback by default. With `CDEXP_DEBUG` set to any non-empty value, it also prints the
 traceback, with query strings removed in the same way.
 
 Requests to the storage service are tried up to 5 times, with backoff, on network errors and on
@@ -936,29 +946,30 @@ error adds `(the SAS may have expired or been revoked)` and a 404 adds `(blob no
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AZVHD_CONFIG` | `~/.config/azvhd` | Configuration directory: saved names, SAS files, keys, Azure state, GUI launch files |
-| `AZVHD_CACHE` | `~/.cache/azvhd` | Cache directory: downloaded pages, audit logs, indexes |
-| `AZVHD_URL` | | The URL used when `DISK` is `-` |
-| `AZVHD_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
+| `CDEXP_CONFIG` | `~/.config/clouddiskexplorer` | Configuration directory: saved names, SAS files, keys, Azure state, GUI launch files |
+| `CDEXP_CACHE` | `~/.cache/clouddiskexplorer` | Cache directory: downloaded pages, audit logs, indexes |
+| `CDEXP_URL` | | The URL used when `DISK` is `-` |
+| `CDEXP_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
 
-`XDG_CONFIG_HOME` and `XDG_CACHE_HOME` are not consulted. `AZVHD_GUI_URL` is used only by the
+The older names `AZVHD_CONFIG` and `AZVHD_CACHE` are still read when the new ones are unset.
+`XDG_CONFIG_HOME` and `XDG_CACHE_HOME` are not consulted. `CDEXP_GUI_URL` is used only by the
 frontend development server; see `frontend/README.md`.
 
 ## Files, keys and caches
 
-Every `azvhd` command (including `gui`) sets the process umask to 077 before it does anything else.
+Every `cdexp` command (including `gui`) sets the process umask to 077 before it does anything else.
 So every file and directory Cloud Disk Explorer creates (configuration, caches, indexes, audit logs, saved keys,
 and the files and directories that `cp`, `collect` and GUI exports write) is readable only by you:
 mode 0600 for files and 0700 for directories. Directories that already existed keep their mode.
 
-### Configuration (`$AZVHD_CONFIG`)
+### Configuration (`$CDEXP_CONFIG`)
 
 | Path | Mode | Written by | Content |
 |---|---|---|---|
-| `$AZVHD_CONFIG/` | 0700 when Cloud Disk Explorer creates it | | |
+| `$CDEXP_CONFIG/` | 0700 when Cloud Disk Explorer creates it | | |
 | `sources.json` | 0600 | `add`, `azure open`, `azure close`, GUI | `{NAME: VALUE}` where `VALUE` is a URL, `@/path/to/url-file`, or a local image path |
 | `sas/NAME` | 0600 (directory 0700) | `azure open`, `azure renew` | One SAS URL |
-| `azure.json` | 0600 | `azure open`, `azure renew`, `azure close` | `{NAME: {"snapshot": ID, "created_by_azvhd": bool, "expires": UNIX_TIME}}` |
+| `azure.json` | 0600 | `azure open`, `azure renew`, `azure close` | `{NAME: {"snapshot": ID, "created_by_cdexp": bool, "expires": UNIX_TIME}}` |
 | `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock`, the GUI's **Unlock…** | `{"disk": DESCRIPTION, "volumes": {LABEL: KEY}}`. See below. The file name is the first 16 hex digits of the SHA-256 of the `DISK` argument. |
 | `gui/launch-<16 hex>.html` | 0600 (directory 0700) | `gui` | A page that redirects the browser to the session URL. Deleted after 15 seconds and when the server stops. |
 
@@ -981,7 +992,7 @@ versions, which stored `bek` and `keyfile` as plain base64 strings, are still re
 any other credential store. Anyone who can read it can read the disks while the SAS URLs are valid,
 and can decrypt the volumes whose keys are saved.
 
-### Cache (`$AZVHD_CACHE`)
+### Cache (`$CDEXP_CACHE`)
 
 Each remote disk gets a directory named by the first 24 hex digits of a SHA-256 over the URL
 without its query string, the size, the ETag and the Last-Modified time. A renewed SAS for the same
@@ -1027,7 +1038,7 @@ A cache from Cloud Disk Explorer v0.1 (1 MiB chunks, `chunks.bitmap`) is adopted
 The log never contains the URL or SAS token. The cache directory is named after the blob's
 identity, which the first `HEAD` request provides, so requests made before it exists are written
 once it is created. If that first `HEAD` fails (for example HTTP 403 with an expired SAS), there is
-no cache directory: the attempts are appended to `$AZVHD_CACHE/unopened-requests.jsonl` instead,
+no cache directory: the attempts are appended to `$CDEXP_CACHE/unopened-requests.jsonl` instead,
 with an extra `url` key holding the URL without its query string.
 
 ## Known issues
@@ -1050,7 +1061,7 @@ placeholders.
 
 ```sh
 az login
-azvhd azure disks
+cdexp azure disks
 ```
 
 Check the `!` lines. If the disk uses Azure Disk Encryption you will need the key (step 4). A
@@ -1059,7 +1070,7 @@ Confidential VM disk cannot be read.
 **2. Snapshot it and get read-only access.** This is the step that writes to Azure.
 
 ```sh
-azvhd azure open web01-os --snapshot --name web01 --duration 8h
+cdexp azure open web01-os --snapshot --name web01 --duration 8h
 ```
 
 The source disk is not modified, and the VM keeps running. Record the snapshot name from the output
@@ -1068,7 +1079,7 @@ in your case notes.
 **3. Look at the layout.**
 
 ```sh
-azvhd info web01
+cdexp info web01
 ```
 
 Note the volume labels, the cache directory, and the written size.
@@ -1076,7 +1087,7 @@ Note the volume labels, the cache directory, and the written size.
 **4. Unlock, if encrypted.**
 
 ```sh
-azvhd unlock web01 -v 1 --keyvault
+cdexp unlock web01 -v 1 --keyvault
 ```
 
 On a Linux VM with Azure Disk Encryption, unlock the large root volume the same way; Cloud Disk Explorer finds
@@ -1085,7 +1096,7 @@ its detached LUKS header on the boot partition by itself.
 **5. Build the index.**
 
 ```sh
-azvhd index web01 -v 1 > web01-index.json
+cdexp index web01 -v 1 > web01-index.json
 ```
 
 This downloads the filesystem metadata once. Later commands are local except for file contents.
@@ -1093,11 +1104,11 @@ This downloads the filesystem metadata once. Later commands are local except for
 **6. Explore.**
 
 ```sh
-azvhd ls web01 -v 1 /Users -l
-azvhd find web01 -v 1 '*.ps1'
-azvhd tree web01 -v 1 /ProgramData/Microsoft/Windows/Start\ Menu -d 3
-azvhd stat web01 -v 1 /Users/alice/Downloads/invoice.pdf
-azvhd cat web01 -v 1 '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
+cdexp ls web01 -v 1 /Users -l
+cdexp find web01 -v 1 '*.ps1'
+cdexp tree web01 -v 1 /ProgramData/Microsoft/Windows/Start\ Menu -d 3
+cdexp stat web01 -v 1 /Users/alice/Downloads/invoice.pdf
+cdexp cat web01 -v 1 '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
 ```
 
 Look for `x` flags (deleted) and `/$Orphan`. Compare `created` with `$FILE_NAME created` in `stat`.
@@ -1105,36 +1116,36 @@ Look for `x` flags (deleted) and `/$Orphan`. Compare `created` with `$FILE_NAME 
 **7. Collect triage artifacts.**
 
 ```sh
-azvhd collect web01 -v 1 -o ./case42 --dry-run | less
-azvhd collect web01 -v 1 -o ./case42
+cdexp collect web01 -v 1 -o ./case42 --dry-run | less
+cdexp collect web01 -v 1 -o ./case42
 ```
 
 **8. Extract anything else of interest.** Address deleted or same-path entries by number.
 
 ```sh
-azvhd cp web01 -v 1 -o ./case42 /Users/alice/Downloads/invoice.pdf '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
-azvhd cp web01 -v 1 -o ./case42 --deleted @115912
+cdexp cp web01 -v 1 -o ./case42 /Users/alice/Downloads/invoice.pdf '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
+cdexp cp web01 -v 1 -o ./case42 --deleted @115912
 ```
 
 **9. Build a timeline.**
 
 ```sh
-azvhd timeline web01 -v 1 -o ./case42/web01.body
+cdexp timeline web01 -v 1 -o ./case42/web01.body
 mactime -b ./case42/web01.body -d -z UTC > ./case42/web01-timeline.csv
 ```
 
 **10. Preserve the record.** Keep with your case notes:
 
-- `./case42/azvhd-manifest.csv` (hashes and provenance of every extracted file),
+- `./case42/cdexp-manifest.csv` (hashes and provenance of every extracted file),
 - `web01-index.json`,
 - the disk's `audit.jsonl`, `source.json` and `pageranges.json` from the cache directory shown by
-  `azvhd info`.
+  `cdexp info`.
 
 **11. Clean up.**
 
 ```sh
-azvhd azure close web01 --delete-snapshot     # or without --delete-snapshot, to keep it
-rm -r ~/.cache/azvhd/<cache directory>         # when you no longer need the local copy
+cdexp azure close web01 --delete-snapshot     # or without --delete-snapshot, to keep it
+rm -r ~/.cache/clouddiskexplorer/<cache directory>         # when you no longer need the local copy
 ```
 
 For evidence-handling guidance, see [forensics/evidence-handling.md](../forensics/evidence-handling.md).

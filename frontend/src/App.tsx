@@ -98,8 +98,8 @@ function NoToken() {
           <b style={{ fontSize: "var(--fontSizeBase400)" }}>This page needs its session link</b>
           <span>
             For safety, Cloud Disk Explorer only answers pages opened from the link it creates at startup. Run{" "}
-            <span className="mono">azvhd gui</span> again, or use the link printed by{" "}
-            <span className="mono">azvhd gui --no-browser</span>.
+            <span className="mono">cdexp gui</span> again, or use the link printed by{" "}
+            <span className="mono">cdexp gui --no-browser</span>.
           </span>
         </div>
       </div>

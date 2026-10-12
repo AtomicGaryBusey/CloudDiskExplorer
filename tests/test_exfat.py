@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from azvhd import exfat, files
-from azvhd.blob import LocalDisk
-from azvhd.disk import get_volume
-from azvhd.index import build_index
+from cdexp import exfat, files
+from cdexp.blob import LocalDisk
+from cdexp.disk import get_volume
+from cdexp.index import build_index
 
 FIX = Path(__file__).parent / "fixtures"
 EXPECTED = json.loads((FIX / "exfat.json").read_text())

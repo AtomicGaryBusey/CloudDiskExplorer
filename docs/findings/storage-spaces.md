@@ -3,7 +3,7 @@
 Microsoft does not document the Storage Spaces on-disk format, and dissect has no support for it.
 This is what we observed on Windows Server 2022: a pool of two 8 GiB Azure data disks, with one
 simple (striped) space of 2 columns and a 64 KiB interleave. Cloud Disk Explorer implements it in
-`azvhd/spaces.py`.
+`cdexp/spaces.py`.
 
 ## Verification
 

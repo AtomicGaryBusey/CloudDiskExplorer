@@ -1,5 +1,5 @@
 # Seed known artifacts on a Windows test VM (runs as SYSTEM via `az vm run-command invoke`).
-# azvhd integration tests compare extracted files against C:\EvidenceTest\SHA256SUMS.txt.
+# cdexp integration tests compare extracted files against C:\EvidenceTest\SHA256SUMS.txt.
 $ErrorActionPreference = "Stop"
 $T = "C:\EvidenceTest"
 New-Item -ItemType Directory -Force -Path "$T\sub\deeper" | Out-Null

@@ -1,22 +1,22 @@
 # Evidence handling with Cloud Disk Explorer
 
 This page is for investigators who need to explain and defend how they acquired and examined
-evidence with azvhd.
+evidence with Cloud Disk Explorer.
 
 ## What touches the evidence
 
 | Action | Effect on the source |
 |---|---|
 | Browsing, indexing, extracting, collecting | HTTP `HEAD` and `GET` only, through a read-only SAS. Nothing can be written |
-| `azvhd azure open --snapshot` | Creates a new snapshot. The source disk isn't modified |
-| `azvhd azure open`, `renew` | Grants read access on a snapshot (its state becomes `ActiveSAS`) |
-| `azvhd azure close` | Revokes access. With `--delete-snapshot`, deletes a snapshot that Cloud Disk Explorer created, and nothing else |
+| `cdexp azure open --snapshot` | Creates a new snapshot. The source disk isn't modified |
+| `cdexp azure open`, `renew` | Grants read access on a snapshot (its state becomes `ActiveSAS`) |
+| `cdexp azure close` | Revokes access. With `--delete-snapshot`, deletes a snapshot that Cloud Disk Explorer created, and nothing else |
 
 Record the snapshot's resource ID and creation time in your notes. They identify the evidence.
 
 ## Audit trail
 
-Each disk's cache directory (`azvhd info` shows the path) contains `audit.jsonl`, with one line per
+Each disk's cache directory (`cdexp info` shows the path) contains `audit.jsonl`, with one line per
 HTTP request:
 
 ```json
@@ -29,7 +29,7 @@ HTTP request:
 
 ## Hashes and the manifest
 
-`cp` and `collect` append one row per file to `azvhd-manifest.csv` in the output directory:
+`cp` and `collect` append one row per file to `cdexp-manifest.csv` in the output directory:
 
 | Column | Meaning |
 |---|---|
@@ -82,13 +82,13 @@ that it does:
 
 ## Timeline
 
-`azvhd timeline DISK -o disk.body` writes a Sleuth Kit **bodyfile** (`mactime -b disk.body`).
+`cdexp timeline DISK -o disk.body` writes a Sleuth Kit **bodyfile** (`mactime -b disk.body`).
 Deleted entries are marked `(deleted)`. Times are whole seconds, as the format requires; the index
 keeps nanoseconds.
 
 ## Reproducibility
 
-- The index (`index-*.sqlite`) can be rebuilt from the cache at any time with `azvhd index`.
+- The index (`index-*.sqlite`) can be rebuilt from the cache at any time with `cdexp index`.
 - The page cache holds the exact bytes that were read, laid out at their disk offsets
   (`chunks.bin` with a presence bitmap). Hashes of extracted files can be recomputed from it
   without contacting Azure.

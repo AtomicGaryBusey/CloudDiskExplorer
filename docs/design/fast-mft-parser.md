@@ -1,4 +1,4 @@
-# Design: the fast MFT parser (`azvhd/mftfast.py`)
+# Design: the fast MFT parser (`cdexp/mftfast.py`)
 
 ## Why
 

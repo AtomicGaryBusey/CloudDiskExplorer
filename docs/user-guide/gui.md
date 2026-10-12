@@ -1,6 +1,6 @@
 # Cloud Disk Explorer GUI
 
-`azvhd gui` starts a local web app for browsing disks. It looks like a desktop storage explorer: a
+`cdexp gui` starts a local web app for browsing disks. It looks like a desktop storage explorer: a
 tree of disks, volumes and folders on the left, a tabbed file grid in the middle, a Properties pane
 on the right and an Activities pane at the bottom.
 
@@ -24,15 +24,15 @@ unlock or index in one is available in the other. See [cli.md](cli.md) for the c
 ## Starting the GUI
 
 ```sh
-azvhd gui                     # opens your default browser
-azvhd gui --no-browser        # prints the link instead
-azvhd gui --port 8799         # fixed port (default: a random free port)
+cdexp gui                     # opens your default browser
+cdexp gui --no-browser        # prints the link instead
+cdexp gui --port 8799         # fixed port (default: a random free port)
 ```
 
 The server listens on `127.0.0.1` only. With the default options, Cloud Disk Explorer prints
 
 ```
-azvhd gui running at http://127.0.0.1:PORT/ (opening your browser; use --no-browser to print a link instead)
+cdexp gui running at http://127.0.0.1:PORT/ (opening your browser; use --no-browser to print a link instead)
 ```
 
 and opens your browser through a private launch file (see [Security model](#security-model)). With
@@ -46,7 +46,7 @@ The frontend is prebuilt and ships inside the Python package, so you do not need
 page says `the frontend is not built`, see `frontend/README.md`.
 
 If you open `http://127.0.0.1:PORT/` without the token (for example from a bookmark), the page
-shows "This page needs its session link". Use the link from the current `azvhd gui` run. Each run
+shows "This page needs its session link". Use the link from the current `cdexp gui` run. Each run
 has a new token. The page keeps the token in the browser tab's session storage and removes it from
 the address bar, so reloading the tab keeps working, but a new tab or window needs the link again.
 
@@ -88,7 +88,7 @@ or dark setting.
   volumes (**Unlock…** instead, for a locked volume); **Open in new tab** for folders.
   Middle-click a folder to open it in a new tab.
 - **Refresh** on a disk re-reads the disk's source URL and volume list. If the source URL changed
-  (for example after `azvhd azure renew`), the disk is reopened, unless an index build or export
+  (for example after `cdexp azure renew`), the disk is reopened, unless an index build or export
   on that disk is running.
 - The buttons at the top of the Explorer add a disk and refresh everything: the list of saved
   disks, and every disk already opened (as **Refresh** does).
@@ -147,7 +147,7 @@ ever shows it back without its query string. A file given with `@` must contain 
 or `https://` URL; its contents are never shown, even in error messages.
 
 Adding a disk under an existing name replaces it, which is how you give a disk a new SAS URL after
-the old one expires. To create the snapshot and the SAS URL, use `azvhd azure open` on the command
+the old one expires. To create the snapshot and the SAS URL, use `cdexp azure open` on the command
 line (see [cli.md](cli.md#azure-open)). Disks opened that way appear in the GUI automatically.
 
 ## Building an index
@@ -212,13 +212,13 @@ Downloads are not hashed or logged in a manifest. For evidence, use Export.
 <!-- screenshot: the Export dialog -->
 
 Export copies files to a folder on your computer, with the same hashing, safe file names and
-`azvhd-manifest.csv` as `azvhd cp` (see [cli.md](cli.md#the-manifest)). The manifest's `command`
+`cdexp-manifest.csv` as `cdexp cp` (see [cli.md](cli.md#the-manifest)). The manifest's `command`
 column is `gui`.
 
 1. Select files and folders in the grid, or select nothing to export the current folder.
 2. Click **Export**.
 3. Check the **Output folder**. It must be an absolute path. The default is
-   `HOME/azvhd-export/DISK-TIMESTAMP`. The folder is created if needed.
+   `HOME/cdexp-export/DISK-TIMESTAMP`. The folder is created if needed.
 4. Choose whether to **Include deleted files**. The box is checked by default if your selection
    contains a deleted entry.
 5. Click **Export**.
@@ -236,7 +236,7 @@ When the export finishes, Activities shows `Exported X of Y file(s) to FOLDER`, 
 failures with the first error. A file that fails is skipped and the rest continue.
 
 Export copies files only. To extract an alternate data stream with a manifest row, use
-`azvhd cp DISK 'PATH:STREAM'`.
+`cdexp cp DISK 'PATH:STREAM'`.
 
 ## Encrypted volumes
 
@@ -257,9 +257,9 @@ Then choose a **Key source**:
 | A file | **BEK file (.BEK)** | **Key file** |
 | Typed | **Recovery password** (48 digits in 8 groups of 6) | **Passphrase** |
 
-- **Azure Key Vault** uses your `az login`, like `azvhd unlock --keyvault` (see
+- **Azure Key Vault** uses your `az login`, like `cdexp unlock --keyvault` (see
   [cli.md](cli.md#unlock)). Leave **Snapshot** empty to use the snapshot recorded by
-  `azvhd azure open` for this disk name, or enter the snapshot's name or resource ID. The request
+  `cdexp azure open` for this disk name, or enter the snapshot's name or resource ID. The request
   runs while you wait and can take a few seconds.
   A data disk added to a VM after Azure Disk Encryption was enabled is encrypted with its own key,
   but its snapshot has no encryption settings. Cloud Disk Explorer then finds the vault through the VM the disk
@@ -269,7 +269,7 @@ Then choose a **Key source**:
   server.
 - Passwords and passphrases are typed into a password field.
 
-Cloud Disk Explorer verifies the key exactly as `azvhd unlock` does: it unlocks the volume and looks for a
+Cloud Disk Explorer verifies the key exactly as `cdexp unlock` does: it unlocks the volume and looks for a
 filesystem inside. It saves the key (mode 0600, in the same key file the CLI uses) only if the key
 works, then shows `Unlocked DISK / LABEL: ext inside. Key saved.` and refreshes the disk. A wrong
 key is reported ("the key did not unlock this LUKS volume") and nothing is saved. Keys are never
@@ -278,7 +278,7 @@ shown again, and are never included in any response, error message or log.
 After 5 failed attempts on one volume within a minute, further attempts are refused ("too many
 failed unlock attempts ...; try again in N s") until a minute has passed since the first of them.
 
-A key saved with the CLI (`azvhd unlock`) works in the GUI after you choose **Refresh** on the disk.
+A key saved with the CLI (`cdexp unlock`) works in the GUI after you choose **Refresh** on the disk.
 You do not need to restart the GUI. **Refresh** re-reads the disk's source URL and volume list.
 
 Linux VMs with Azure Disk Encryption keep the LUKS header of the OS disk's root volume in a file,
@@ -288,16 +288,16 @@ any other LUKS volume.
 
 | Volume state | Shown as | What you can do |
 |---|---|---|
-| Locked: no saved key, or a saved key that failed when the GUI tried it | Lock icon, and "BitLocker, locked" or "LUKS, locked" instead of a filesystem. The description starts with ``Bitlocker-encrypted, locked: unlock it here or run `azvhd unlock DISK -v LABEL ...` `` (`Luks-encrypted` for LUKS). | **Unlock…** only. There is no Open or Build index. |
+| Locked: no saved key, or a saved key that failed when the GUI tried it | Lock icon, and "BitLocker, locked" or "LUKS, locked" instead of a filesystem. The description starts with ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` `` (`Luks-encrypted` for LUKS). | **Unlock…** only. There is no Open or Build index. |
 | Key saved and working | The filesystem inside, for example NTFS. The description starts with `Bitlocker (unlocked with saved key)` (or `Luks (...)`). | Open and index it as usual. |
 
 The GUI learns the filesystem inside an encrypted volume from `volumes.json` in the disk's cache
-directory (written by `azvhd unlock`, by **Unlock…** and by CLI commands that open the volume). If
+directory (written by `cdexp unlock`, by **Unlock…** and by CLI commands that open the volume). If
 nothing is recorded yet, it unlocks the volume once with the saved key to find out; if that fails,
 the volume is shown as locked. If a saved key stops working after its filesystem was recorded, the
 volume is still listed as unlocked, and opening it fails with
 `the saved key no longer unlocks volume LABEL; unlock it again`. Save a working key with
-`azvhd unlock`, then **Refresh** the disk.
+`cdexp unlock`, then **Refresh** the disk.
 
 The GUI decrypts locally with the saved key. Only ciphertext is downloaded. See
 [cli.md](cli.md#unlock) and [azure/disk-encryption.md](../azure/disk-encryption.md).
@@ -305,8 +305,8 @@ The GUI decrypts locally with the saved key. Only ciphertext is downloaded. See
 ## Removing a disk
 
 Choose **Remove from list** from the disk's `...` menu. This removes the name from `sources.json`.
-It does not delete the cache, the index, saved keys, or a SAS file created by `azvhd azure open`,
-and it does not revoke access in Azure. Use `azvhd azure close` for that.
+It does not delete the cache, the index, saved keys, or a SAS file created by `cdexp azure open`,
+and it does not revoke access in Azure. Use `cdexp azure close` for that.
 
 ## Security model
 
@@ -317,9 +317,9 @@ your browser, and other processes from using it:
 |---|---|
 | Localhost only | The server binds to `127.0.0.1`, so other machines cannot connect. |
 | Host header check | Requests are refused (HTTP 421) unless the `Host` header is exactly `127.0.0.1:PORT` or `localhost:PORT`. This defeats DNS rebinding, where a hostile website points its own domain name at 127.0.0.1. |
-| Session token | A random token is created each run. Every API request must send it in the `X-Azvhd-Token` header. The token is never accepted in a URL query string. |
-| Unlock keys | Unlock keys are verified and saved like `azvhd unlock`, never echoed, and failed attempts are limited to 5 per volume per minute. |
-| Launch file | Cloud Disk Explorer does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page that redirects to the session link into `$AZVHD_CONFIG/gui/` (directory mode 0700, file mode 0600), opens the browser on that file, and deletes the file after 15 seconds and when the server stops. |
+| Session token | A random token is created each run. Every API request must send it in the `X-Cdexp-Token` header. The token is never accepted in a URL query string. |
+| Unlock keys | Unlock keys are verified and saved like `cdexp unlock`, never echoed, and failed attempts are limited to 5 per volume per minute. |
+| Launch file | Cloud Disk Explorer does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page that redirects to the session link into `$CDEXP_CONFIG/gui/` (directory mode 0700, file mode 0600), opens the browser on that file, and deletes the file after 15 seconds and when the server stops. |
 | URL fragment | The token is in the `#token=` fragment, which browsers do not send to servers or in `Referer` headers. The page moves it into session storage and removes it from the address bar. |
 | Download tickets | A plain download link cannot send a header. So the page first asks the API (with the token) for a ticket, and puts only the ticket in the link. A ticket is random, works once, expires after 60 seconds, and is bound to one disk, volume, entry and stream. |
 | No CORS | The server sends no `Access-Control-*` headers and refuses `OPTIONS` requests. JSON request bodies must have `Content-Type: application/json`, which other websites cannot send without a preflight. So other origins can neither call the API nor read its responses. |
@@ -341,13 +341,13 @@ See [SECURITY.md](../../SECURITY.md) for the full threat model.
 
 | Symptom | Cause and fix |
 |---|---|
-| "This page needs its session link" | The tab has no token. Use the link from the current `azvhd gui` run, or restart it. |
-| "Cannot reach the Cloud Disk Explorer server. Is it still running?" | The server stopped. Restart `azvhd gui` and open the new link. |
-| A disk shows "Can't open: ..." | The SAS URL expired or is wrong, or the image path no longer exists. Renew it (`azvhd azure renew NAME`) or add the disk again under the same name with a new URL, then **Refresh** (or click the error). |
-| Reads fail on a disk that opened earlier in this session | The SAS URL probably expired. Renew it (`azvhd azure renew NAME`) or add the disk again under the same name, then choose **Refresh** on the disk. **Refresh** re-reads the source URL and reopens the disk, unless an index build or export on that disk is running. |
-| An unlocked volume still shows as locked | Choose **Refresh** on the disk (for example after `azvhd unlock` on the command line). If it is still locked, the saved key no longer unlocks the volume: unlock it again. |
+| "This page needs its session link" | The tab has no token. Use the link from the current `cdexp gui` run, or restart it. |
+| "Cannot reach the Cloud Disk Explorer server. Is it still running?" | The server stopped. Restart `cdexp gui` and open the new link. |
+| A disk shows "Can't open: ..." | The SAS URL expired or is wrong, or the image path no longer exists. Renew it (`cdexp azure renew NAME`) or add the disk again under the same name with a new URL, then **Refresh** (or click the error). |
+| Reads fail on a disk that opened earlier in this session | The SAS URL probably expired. Renew it (`cdexp azure renew NAME`) or add the disk again under the same name, then choose **Refresh** on the disk. **Refresh** re-reads the source URL and reopens the disk, unless an index build or export on that disk is running. |
+| An unlocked volume still shows as locked | Choose **Refresh** on the disk (for example after `cdexp unlock` on the command line). If it is still locked, the saved key no longer unlocks the volume: unlock it again. |
 | "too many failed unlock attempts for volume ...; try again in N s" | 5 attempts with a wrong key failed within a minute. Wait the number of seconds shown, then check the key and try again. |
 | A volume shows "unknown" and cannot be opened | No supported filesystem was recognized. |
 | "volume ... is not indexed yet" | Build the index. |
-| `missing or wrong X-Azvhd-Token` when using the API directly | Send the token in the `X-Azvhd-Token` header. See [../reference/gui-api.md](../reference/gui-api.md). |
+| `missing or wrong X-Cdexp-Token` when using the API directly | Send the token in the `X-Cdexp-Token` header. See [../reference/gui-api.md](../reference/gui-api.md). |
 | `bad Host header` | Use `127.0.0.1:PORT` or `localhost:PORT`, not another host name. |

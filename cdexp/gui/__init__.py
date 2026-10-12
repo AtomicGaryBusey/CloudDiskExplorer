@@ -1,4 +1,4 @@
-"""`azvhd gui`: a local web app for browsing disks, in the style of a storage explorer.
+"""`cdexp gui`: a local web app for browsing disks, in the style of a storage explorer.
 
 Only argument parsing lives here so that importing this package (which the CLI does on every run)
 stays cheap; the server is imported when the command runs.

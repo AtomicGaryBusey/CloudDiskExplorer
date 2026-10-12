@@ -9,7 +9,7 @@ overview, then use the pages below.
 | Page | Description |
 |---|---|
 | [user-guide/cli.md](user-guide/cli.md) | Complete command-line reference: every subcommand and flag, path syntax, volume labels, output formats, files and permissions, and an end-to-end investigation walkthrough |
-| [user-guide/gui.md](user-guide/gui.md) | How to launch and use the graphical browser (`azvhd gui`), and its security model |
+| [user-guide/gui.md](user-guide/gui.md) | How to launch and use the graphical browser (`cdexp gui`), and its security model |
 | [reference/gui-api.md](reference/gui-api.md) | The GUI server's HTTP API: endpoints, parameters, JSON shapes, status and error codes, authentication |
 
 ## Azure

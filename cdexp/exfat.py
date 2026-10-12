@@ -2,7 +2,7 @@
 
 dissect.fat's ExFAT class parses the whole directory tree, recursively, when the volume is opened.
 It skips deleted entries, does not protect against directory loops, and ignores the valid data
-length. azvhd needs a lazy, hostile-input-safe reader that the index walker drives, so this module
+length. cdexp needs a lazy, hostile-input-safe reader that the index walker drives, so this module
 reads the on-disk format directly (Microsoft's exFAT specification). Everything is little-endian.
 
 Entries are identified by the byte offset of their File directory entry in the volume. The index

@@ -32,7 +32,7 @@ jobs:
       - run: npm run build
         working-directory: frontend
       - name: Committed GUI build is up to date
-        run: git diff --exit-code -- azvhd/gui/static
+        run: git diff --exit-code -- cdexp/gui/static
 
   wheel:
     runs-on: ubuntu-latest
@@ -40,5 +40,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - run: uv build
-      - run: uv venv /tmp/w && uv pip install --python /tmp/w dist/*.whl && /tmp/w/bin/azvhd --version && /tmp/w/bin/azvhd --help
-      - run: unzip -l dist/*.whl | grep -q "azvhd/gui/static/index.html"
+      - run: uv venv /tmp/w && uv pip install --python /tmp/w dist/*.whl && /tmp/w/bin/cdexp --version && /tmp/w/bin/cdexp --help && /tmp/w/bin/CloudDiskExplorer --version
+      - run: unzip -l dist/*.whl | grep -q "cdexp/gui/static/index.html"

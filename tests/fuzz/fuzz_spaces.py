@@ -21,8 +21,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 CHILD = r'''
 import json, sys
-from azvhd import spaces
-from azvhd.disk import SubFile
+from cdexp import spaces
+from cdexp.disk import SubFile
 paths = sys.argv[1:]
 try:
     members = []

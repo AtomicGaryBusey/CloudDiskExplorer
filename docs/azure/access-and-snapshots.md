@@ -29,17 +29,17 @@ Use **incremental** snapshots. They are fast and cheap: you pay for the changed 
 
 ```sh
 az login
-azvhd azure disks                                   # disks and snapshots in the default subscription
-azvhd azure open web01-os --snapshot --name web01   # create a snapshot, grant a read-only SAS (4 h)
-azvhd azure renew web01 --duration 8h               # extend
-azvhd azure close web01 --delete-snapshot           # revoke; delete the snapshot that azvhd made
+cdexp azure disks                                   # disks and snapshots in the default subscription
+cdexp azure open web01-os --snapshot --name web01   # create a snapshot, grant a read-only SAS (4 h)
+cdexp azure renew web01 --duration 8h               # extend
+cdexp azure close web01 --delete-snapshot           # revoke; delete the snapshot that cdexp made
 ```
 
 - `--snapshot` is required before Cloud Disk Explorer creates anything. Cloud Disk Explorer tags the snapshots that it creates
-  (`created-by=azvhd`, `azvhd-source`, `azvhd-created`).
+  (`created-by=CloudDiskExplorer`, `cdexp-source`, `cdexp-created`).
 - `close --delete-snapshot` deletes only a snapshot that Cloud Disk Explorer created. It checks this before it
   changes anything.
-- SAS URLs are stored in `~/.config/azvhd/sas/<name>` with mode 0600. `sources.json` holds only a
+- SAS URLs are stored in `~/.config/clouddiskexplorer/sas/<name>` with mode 0600. `sources.json` holds only a
   reference to that file.
 
 ## By hand
@@ -48,7 +48,7 @@ azvhd azure close web01 --delete-snapshot           # revoke; delete the snapsho
 az snapshot create -g RG -n case42-web01 --source DISK_ID --incremental true
 az snapshot grant-access -g RG -n case42-web01 --access-level Read \
     --duration-in-seconds 14400 --query accessSAS -o tsv > web01.sas
-azvhd add web01 @web01.sas
+cdexp add web01 @web01.sas
 ```
 
 The output key is **`accessSAS`**, with uppercase "SAS". JMESPath is case-sensitive, so
@@ -77,4 +77,4 @@ hundreds of milliseconds to about one. Every planner and cache works the same wa
 | Azure Disk Encryption (BitLocker or dm-crypt inside the guest) | Yes, with the key from Key Vault. See [disk-encryption.md](disk-encryption.md) |
 | Confidential VM OS disk encryption | No: the keys are bound to the VM's hardware |
 
-`azvhd azure disks` flags disks and snapshots with ADE or Confidential VM security types.
+`cdexp azure disks` flags disks and snapshots with ADE or Confidential VM security types.

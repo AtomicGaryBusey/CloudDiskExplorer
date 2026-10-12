@@ -148,7 +148,7 @@ export function ExportDialog({
   useEffect(() => {
     if (request) {
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      setOutput(`${home}/azvhd-export/${request.disk.replace(/[^\w.-]+/g, "_")}-${stamp}`);
+      setOutput(`${home}/cdexp-export/${request.disk.replace(/[^\w.-]+/g, "_")}-${stamp}`);
       setDeleted(request.entries.some((e) => e.deleted));
       setError(null);
     }
@@ -189,8 +189,8 @@ export function ExportDialog({
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <span>
                 Export <b className="mono">{what}</b> from {request.disk} / volume {request.volume}. Each file gets MD5,
-                SHA-1 and SHA-256 hashes in <span className="mono">azvhd-manifest.csv</span> (the same format as{" "}
-                <span className="mono">azvhd cp</span>). Existing files are never overwritten.
+                SHA-1 and SHA-256 hashes in <span className="mono">cdexp-manifest.csv</span> (the same format as{" "}
+                <span className="mono">cdexp cp</span>). Existing files are never overwritten.
               </span>
               <Field label="Output folder on this computer" required hint="An absolute path; created if needed.">
                 <Input value={output} onChange={(_, d) => setOutput(d.value)} className="mono" />
@@ -235,7 +235,7 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
-/** Verify and save a key for a BitLocker or LUKS volume, like `azvhd unlock`. */
+/** Verify and save a key for a BitLocker or LUKS volume, like `cdexp unlock`. */
 export function UnlockDialog({
   request,
   onClose,
@@ -327,7 +327,7 @@ export function UnlockDialog({
               <span>
                 Volume <b className="mono">{request.volume.label}</b> on {request.disk} (
                 {formatBytes(request.volume.size)}) is {what}-encrypted. Cloud Disk Explorer checks that the key opens it, then saves
-                the key with 0600 permissions, as <span className="mono">azvhd unlock</span> does. Decryption happens on
+                the key with 0600 permissions, as <span className="mono">cdexp unlock</span> does. Decryption happens on
                 this computer; only ciphertext is downloaded.
               </span>
               <Field label="Key source">
@@ -340,7 +340,7 @@ export function UnlockDialog({
               {method === "keyvault" && (
                 <Field
                   label="Snapshot"
-                  hint="Leave empty to use the snapshot recorded by azvhd azure open, or enter its name or resource ID. Uses your az login; this can take a few seconds."
+                  hint="Leave empty to use the snapshot recorded by cdexp azure open, or enter its name or resource ID. Uses your az login; this can take a few seconds."
                 >
                   <Input
                     value={snapshot}

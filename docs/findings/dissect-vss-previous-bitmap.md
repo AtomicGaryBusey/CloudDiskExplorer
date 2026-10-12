@@ -1,6 +1,6 @@
 # Finding: dissect.volume can't read a shadow copy that has no previous bitmap
 
-**Status:** worked around in `azvhd/vssfix.py`. Reported upstream as [fox-it/dissect.volume#67](https://github.com/fox-it/dissect.volume/issues/67).
+**Status:** worked around in `cdexp/vssfix.py`. Reported upstream as [fox-it/dissect.volume#67](https://github.com/fox-it/dissect.volume/issues/67).
 **Affects:** dissect.volume as installed here (`vss.py`).
 **Impact:** most of the oldest (or only) Volume Shadow Copy on a volume can't be read.
 

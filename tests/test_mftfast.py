@@ -1,7 +1,7 @@
 import io
 import struct
 
-from azvhd import mftfast
+from cdexp import mftfast
 
 FT_2020 = 132223104000000000  # 2020-01-01T00:00:00Z as FILETIME
 NS_2020 = 1577836800 * 10**9

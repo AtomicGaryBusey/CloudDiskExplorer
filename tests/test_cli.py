@@ -3,7 +3,7 @@ import hashlib
 
 import pytest
 
-from azvhd import cli
+from cdexp import cli
 
 
 @pytest.fixture
@@ -37,10 +37,10 @@ def test_fat_end_to_end(env, capsys, fat_image, range_server, remote):
     run(capsys, "cp", "t", f"/{big}", "-o", str(out_dir))
     extracted = (out_dir / big).read_bytes()
     assert len(extracted) == 3 * 1024 * 1024 + 123
-    with open(out_dir / "azvhd-manifest.csv") as f:
+    with open(out_dir / "cdexp-manifest.csv") as f:
         row = list(csv.DictReader(f))[0]
     assert row["sha256"] == hashlib.sha256(extracted).hexdigest()
-    assert "SECRET" not in (out_dir / "azvhd-manifest.csv").read_text()
+    assert "SECRET" not in (out_dir / "cdexp-manifest.csv").read_text()
 
     tree = run(capsys, "tree", "t").out
     assert "System32" in tree
@@ -56,7 +56,7 @@ def _entry(path, ref=7, deleted=0):
 
 
 def test_safe_destination_blocks_traversal_and_collisions(tmp_path):
-    from azvhd.files import safe_destination
+    from cdexp.files import safe_destination
 
     taken = set()
     root = tmp_path.resolve()
@@ -75,7 +75,7 @@ def test_safe_destination_blocks_traversal_and_collisions(tmp_path):
 
 
 def test_safe_destination_does_not_overwrite_existing_files(tmp_path):
-    from azvhd.files import safe_destination
+    from cdexp.files import safe_destination
 
     (tmp_path / "x.log").write_text("earlier export")
     path = safe_destination(tmp_path, _entry("/x.log", ref=5), set())
@@ -83,7 +83,7 @@ def test_safe_destination_does_not_overwrite_existing_files(tmp_path):
 
 
 def test_target_patterns():
-    from azvhd.targets import compile_pattern
+    from cdexp.targets import compile_pattern
 
     rx, stream = compile_pattern("/Users/*/NTUSER.DAT*", True)
     assert rx.fullmatch("/Users/alice/ntuser.dat.LOG1") and not rx.fullmatch("/Users/a/b/NTUSER.DAT")

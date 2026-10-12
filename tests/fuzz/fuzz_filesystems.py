@@ -28,9 +28,9 @@ TARGETS = {"ext": ("0", 1 << 20, 8 << 20), "xfs": ("1", 33 << 20, 8 << 20), "ntf
 CHILD = r'''
 import sys, json
 from pathlib import Path
-from azvhd.blob import LocalDisk
-from azvhd.disk import get_volume
-from azvhd import files, index
+from cdexp.blob import LocalDisk
+from cdexp.disk import get_volume
+from cdexp import files, index
 disk = LocalDisk(sys.argv[1])
 try:
     vol = get_volume(disk, sys.argv[2])

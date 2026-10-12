@@ -1,9 +1,9 @@
 # GUI HTTP API reference
 
-`azvhd gui` serves a JSON API under `/api` and the built frontend at every other path. The server is
-`azvhd/gui/server.py` (a stdlib `ThreadingHTTPServer`); server-side state is in
-`azvhd/gui/state.py`, background jobs in `azvhd/gui/jobs.py`, and exports in
-`azvhd/gui/export.py`. This page documents the API as implemented there. The frontend's typed
+`cdexp gui` serves a JSON API under `/api` and the built frontend at every other path. The server is
+`cdexp/gui/server.py` (a stdlib `ThreadingHTTPServer`); server-side state is in
+`cdexp/gui/state.py`, background jobs in `cdexp/gui/jobs.py`, and exports in
+`cdexp/gui/export.py`. This page documents the API as implemented there. The frontend's typed
 client is `frontend/src/api.ts`.
 
 The API is meant for the bundled frontend and for local scripts and tests. It has no versioning
@@ -26,7 +26,7 @@ guarantee yet.
 |---|---|
 | Address | `http://127.0.0.1:PORT`. The server binds to `127.0.0.1` only. `PORT` is `--port`, or a random free port. |
 | Protocol | HTTP/1.0 (`BaseHTTPRequestHandler` default): one request per connection. |
-| Token | Printed by `azvhd gui --no-browser` in the URL fragment: `http://127.0.0.1:PORT/#token=TOKEN`. 32 random bytes, URL-safe base64. New each run. |
+| Token | Printed by `cdexp gui --no-browser` in the URL fragment: `http://127.0.0.1:PORT/#token=TOKEN`. 32 random bytes, URL-safe base64. New each run. |
 
 ## Request processing
 
@@ -51,7 +51,7 @@ Every request goes through these steps, in order:
 Every `/api` request must send the session token in a header:
 
 ```
-X-Azvhd-Token: TOKEN
+X-Cdexp-Token: TOKEN
 ```
 
 The token is compared in constant time. It is **never** accepted in a query string or a cookie.
@@ -90,7 +90,7 @@ Every response, including static files and errors, has:
 | `X-Frame-Options` | `DENY` |
 | `Cross-Origin-Opener-Policy` | `same-origin` |
 | `Cross-Origin-Resource-Policy` | `same-origin` |
-| `Server` | `azvhd-gui` (no Python version) |
+| `Server` | `cdexp-gui` (no Python version) |
 
 JSON responses also have `Content-Type: application/json`, `Content-Length`, and
 `Cache-Control: no-store`. No response ever has `Access-Control-*` headers.
@@ -182,7 +182,7 @@ A background index build or export.
   "cancellable": true,
   "disk": "web01",
   "volume": "1",
-  "output": "/home/me/azvhd-export/web01-2024-03-05-10-20-01"
+  "output": "/home/me/cdexp-export/web01-2024-03-05-10-20-01"
 }
 ```
 
@@ -270,7 +270,7 @@ Response `200`:
 ```json
 [
   {"name": "lab", "description": "/cases/lab.vhd"},
-  {"name": "web01", "description": "URL in /home/me/.config/azvhd/sas/web01"},
+  {"name": "web01", "description": "URL in /home/me/.config/clouddiskexplorer/sas/web01"},
   {"name": "web02", "description": "https://md-xxxx.blob.storage.azure.net/xxxx/abcd"}
 ]
 ```
@@ -279,7 +279,7 @@ Response `200`:
 
 ### POST /api/disks
 
-Save a disk under a name, like `azvhd add`. An existing name is replaced, and if it was open, it is
+Save a disk under a name, like `cdexp add`. An existing name is replaced, and if it was open, it is
 closed so the next request reopens it with the new value.
 
 Request body:
@@ -311,14 +311,14 @@ a refresh, a successful unlock, or the disk is reopened; `indexed` is recomputed
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `refresh` | `0` | `1` (any value other than empty or `0`): resolve the disk's source again (re-reading an `@FILE`) and, if it changed, close and reopen the disk, unless an index or export job on this disk is running. Then re-read the volume list. Use it after `azvhd azure renew`, `azvhd add`, or `azvhd unlock` on the command line. |
+| `refresh` | `0` | `1` (any value other than empty or `0`): resolve the disk's source again (re-reading an `@FILE`) and, if it changed, close and reopen the disk, unless an index or export job on this disk is running. Then re-read the volume list. Use it after `cdexp azure renew`, `cdexp add`, or `cdexp unlock` on the command line. |
 
 Response `200`:
 
 ```json
 {
   "name": "web01",
-  "description": "URL in /home/me/.config/azvhd/sas/web01",
+  "description": "URL in /home/me/.config/clouddiskexplorer/sas/web01",
   "size": 136367309312,
   "vhd": {"type": "fixed", "size": 136367308800},
   "written_bytes": 15247757312,
@@ -338,12 +338,12 @@ Response `200`:
 | `size` | Blob or file size in bytes |
 | `vhd` | VHD footer `{type, size}` (`type` is `fixed`, `dynamic`, `differencing` or `unknown`), or `null` for a raw image |
 | `written_bytes`, `page_ranges` | Total bytes and number of written page ranges (Azure page blobs only), else `null` |
-| `volumes[].label` | Volume label, as in `azvhd info`. Shadow copies of readable NTFS volumes appear as extra volumes `LABEL@vssN` (with `offset` `null`); encode `@` in URLs as is or as `%40`. |
+| `volumes[].label` | Volume label, as in `cdexp info`. Shadow copies of readable NTFS volumes appear as extra volumes `LABEL@vssN` (with `offset` `null`); encode `@` in URLs as is or as `%40`. |
 | `volumes[].size` | Bytes |
 | `volumes[].fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, or `null`. For an encrypted volume, the filesystem inside if a saved key unlocks the volume (taken from `volumes.json`, or found by unlocking once with the saved key if nothing is recorded), else `null`. |
-| `volumes[].description` | Partition type and name, `LVM logical volume`, or `whole disk`. Encrypted volumes have a prefix: `Bitlocker (unlocked with saved key) · ` or ``Bitlocker-encrypted, locked: unlock it here or run `azvhd unlock DISK -v LABEL ...` · `` (`Luks` for LUKS). |
+| `volumes[].description` | Partition type and name, `LVM logical volume`, or `whole disk`. Encrypted volumes have a prefix: `Bitlocker (unlocked with saved key) · ` or ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` · `` (`Luks` for LUKS). |
 | `volumes[].offset` | Absolute byte offset on the disk, or `null` (LVM) |
-| `volumes[].encryption` | `bitlocker`, `luks` or `null`. `luks` includes a volume whose LUKS header is detached (Linux Azure Disk Encryption), found as `azvhd unlock` finds it. |
+| `volumes[].encryption` | `bitlocker`, `luks` or `null`. `luks` includes a volume whose LUKS header is detached (Linux Azure Disk Encryption), found as `cdexp unlock` finds it. |
 | `volumes[].key_saved` | `true` if a key is saved for this volume |
 | `volumes[].locked` | `true` for an encrypted volume that cannot be opened: no key is saved, or no filesystem is recorded and the saved key failed when tried. Unlock it with [`POST .../unlock`](#post-apidisksdiskvolumeslabelunlock). |
 | `volumes[].indexed` | `true` if a complete index exists |
@@ -361,7 +361,7 @@ Errors: `404 no_disk`.
 
 ### POST /api/disks/{disk}/volumes/{label}/unlock
 
-Verify a key for an encrypted volume and save it, like `azvhd unlock` (see
+Verify a key for an encrypted volume and save it, like `cdexp unlock` (see
 [cli.md](../user-guide/cli.md#unlock)). This is the only volume endpoint that works on a locked
 volume. The call is synchronous: it returns when the key has been checked (a Key Vault request can
 take a few seconds).
@@ -374,12 +374,12 @@ Request body: exactly one of these key fields.
 | `bek_base64` | BitLocker | A BEK file, base64-encoded. Decoded size 1 byte to 64 KiB. |
 | `passphrase` | LUKS | A non-empty string of at most 1024 characters |
 | `keyfile_base64` | LUKS | A LUKS key file, base64-encoded. Decoded size 1 byte to 64 KiB. |
-| `keyvault` | both | `true`: fetch the Azure Disk Encryption secret from Key Vault with the server user's `az login`, like `azvhd unlock --keyvault` |
-| `snapshot` | with `keyvault` only | Optional snapshot name or resource ID. Default: the snapshot recorded by `azvhd azure open` for this disk name. |
-| `vault` | with `keyvault` only | Optional Key Vault name (3–24 letters, digits and hyphens). Every Azure Disk Encryption secret in the vault is tried, like `azvhd unlock --vault`. |
+| `keyvault` | both | `true`: fetch the Azure Disk Encryption secret from Key Vault with the server user's `az login`, like `cdexp unlock --keyvault` |
+| `snapshot` | with `keyvault` only | Optional snapshot name or resource ID. Default: the snapshot recorded by `cdexp azure open` for this disk name. |
+| `vault` | with `keyvault` only | Optional Key Vault name (3–24 letters, digits and hyphens). Every Azure Disk Encryption secret in the vault is tried, like `cdexp unlock --vault`. |
 
 ```json
-{"keyvault": true, "snapshot": "azvhd-web01-os-20240305101500"}
+{"keyvault": true, "snapshot": "cdexp-web01-os-20240305101500"}
 ```
 
 The server then:
@@ -387,7 +387,7 @@ The server then:
 1. checks the request shape (exactly one key field, no other fields, `snapshot` and `vault` only
    with `keyvault`),
 2. refuses the attempt if the volume has had 5 failed attempts in the last 60 seconds,
-3. detects the encryption (BitLocker, LUKS, or LUKS with a detached header, as `azvhd unlock`
+3. detects the encryption (BitLocker, LUKS, or LUKS with a detached header, as `cdexp unlock`
    does), and checks that the key field suits it,
 4. unlocks the volume with the key and looks for a filesystem inside. With `keyvault`, if the
    snapshot has no Azure Disk Encryption settings (a data disk added after encryption was
@@ -411,7 +411,7 @@ recognized.
 |---|---|---|
 | 400 | `bad_request` | Not exactly one key field, an unknown field, `snapshot` or `vault` without `keyvault`, a malformed `vault`, `keyvault` not `true`, an empty or too long string, invalid base64, or a decoded file that is empty or over 64 KiB |
 | 400 | `wrong_method` | The key field does not suit the volume (for example `passphrase` for a BitLocker volume) |
-| 400 | `no_snapshot` | `keyvault` without `snapshot`, and no snapshot was recorded by `azvhd azure open` for this disk |
+| 400 | `no_snapshot` | `keyvault` without `snapshot`, and no snapshot was recorded by `cdexp azure open` for this disk |
 | 404 | `no_disk`, `no_volume` | Unknown disk or volume |
 | 409 | `not_encrypted` | The volume is not BitLocker or LUKS encrypted |
 | 422 | `bad_key` | The key did not unlock the volume (with a vault: none of its keys did). Nothing is saved. Counts toward the rate limit. |
@@ -491,7 +491,7 @@ Search the whole volume by name.
 | `deleted` | `1` | `0` to leave out deleted entries |
 
 Response `200`: an array of up to 5000 [Entry](#entry) objects, sorted by path. The response header
-`X-Azvhd-Truncated` is `1` if more entries matched, else `0`.
+`X-Cdexp-Truncated` is `1` if more entries matched, else `0`.
 
 The frontend wraps plain text as `*TEXT*` before calling this endpoint; the API does not.
 
@@ -537,7 +537,7 @@ Two ways to call it:
 | Form | Authentication | Parameters |
 |---|---|---|
 | Ticket | none (the ticket) | `ticket`. Any `path`, `ref` or `stream` parameters are ignored. |
-| Header | `X-Azvhd-Token` | `path`, optional `ref`, optional `stream`, as for `download-ticket` |
+| Header | `X-Cdexp-Token` | `path`, optional `ref`, optional `stream`, as for `download-ticket` |
 
 Response `200`:
 
@@ -566,8 +566,8 @@ index builds on the same volume wait. Browsing (which uses only the index) conti
 
 ### POST /api/disks/{disk}/volumes/{label}/export
 
-Start exporting files to a local folder, with hashes and `azvhd-manifest.csv` (the same format as
-`azvhd cp`, with `command` set to `gui`). See
+Start exporting files to a local folder, with hashes and `cdexp-manifest.csv` (the same format as
+`cdexp cp`, with `command` set to `gui`). See
 [the manifest](../user-guide/cli.md#the-manifest).
 
 Request body:
@@ -606,7 +606,7 @@ The job then:
 1. prefetches the contents of all files in parallel batches (a failure here is recorded in `errors`
    and the export continues),
 2. copies the files one by one, holding the volume's parser lock per file, never overwriting
-   (output names come from the same `safe_destination` helper as `azvhd cp`),
+   (output names come from the same `safe_destination` helper as `cdexp cp`),
 3. appends one manifest row per file copied, flushing after each row.
 
 It checks for cancellation before each file. Per-file failures are collected in `errors` and the
@@ -638,7 +638,7 @@ Errors: `404 no_job`.
 
 ## Static files
 
-`GET` and `HEAD` on any path outside `/api` serve the built frontend from `azvhd/gui/static/`
+`GET` and `HEAD` on any path outside `/api` serve the built frontend from `cdexp/gui/static/`
 without a token (the Host check still applies).
 
 | Request | Response |
@@ -646,7 +646,7 @@ without a token (the Host check still applies).
 | `/` | `index.html` |
 | A file under `static/` | That file. Paths that resolve outside `static/` are not served. |
 | Anything else | `index.html` (single-page app) |
-| `index.html` missing | `503`, `text/plain`: `azvhd gui: the frontend is not built (see frontend/README.md)` |
+| `index.html` missing | `503`, `text/plain`: `cdexp gui: the frontend is not built (see frontend/README.md)` |
 
 Static responses have `Content-Security-Policy:
 default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
@@ -661,7 +661,7 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 |---|---|---|
 | `bad_host` | 421 | `Host` header is not `127.0.0.1:PORT` or `localhost:PORT` |
 | `method` | 405 | `OPTIONS`, `PUT`, `PATCH`, or a non-`GET`/`HEAD` request for a static path |
-| `bad_token` | 401 | Missing or wrong `X-Azvhd-Token` |
+| `bad_token` | 401 | Missing or wrong `X-Cdexp-Token` |
 | `no_route` | 404 | No such API endpoint |
 | `too_large` | 413 | Body over 1 MiB |
 | `bad_content_type` | 415 | Body is not `application/json` |
@@ -682,7 +682,7 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 | `bad_ticket` | 401 | Download ticket invalid, expired, used, or for another volume |
 | `locked` | 423 | Encrypted volume without a saved key (any volume endpoint except `unlock`), or whose saved key no longer unlocks it (`download`) |
 | `wrong_method` | 400 | The unlock key field does not suit the volume's encryption |
-| `no_snapshot` | 400 | Key Vault unlock without a snapshot, and none recorded by `azvhd azure open` |
+| `no_snapshot` | 400 | Key Vault unlock without a snapshot, and none recorded by `cdexp azure open` |
 | `not_encrypted` | 409 | Unlock on a volume that is not BitLocker or LUKS |
 | `bad_key` | 422 | The key did not unlock the volume; nothing saved |
 | `no_vault` | 422 | Key Vault unlock: no ADE settings on the snapshot and no vault found through the VM |
@@ -699,16 +699,16 @@ appear only in the job's `message`, not as HTTP responses.
 ## Example session
 
 ```sh
-azvhd gui --no-browser --port 8799
-# azvhd gui running at http://127.0.0.1:8799/#token=TOKEN
+cdexp gui --no-browser --port 8799
+# cdexp gui running at http://127.0.0.1:8799/#token=TOKEN
 
 T=TOKEN
 B=http://127.0.0.1:8799/api
-H=(-H "X-Azvhd-Token: $T")
+H=(-H "X-Cdexp-Token: $T")
 
 curl -s "${H[@]}" $B/disks
 curl -s "${H[@]}" $B/disks/web01
-curl -s "${H[@]}" "$B/disks/web01?refresh=1"                  # after `azvhd azure renew web01`
+curl -s "${H[@]}" "$B/disks/web01?refresh=1"                  # after `cdexp azure renew web01`
 curl -s "${H[@]}" -H 'Content-Type: application/json' -X POST $B/disks/web01/volumes/1/unlock -d '{"keyvault": true}'
 curl -s "${H[@]}" -H 'Content-Type: application/json' -d '{}' -X POST $B/disks/web01/volumes/1/index
 curl -s "${H[@]}" $B/jobs
