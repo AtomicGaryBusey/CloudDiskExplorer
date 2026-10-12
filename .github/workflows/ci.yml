@@ -1,0 +1,44 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv --python ${{ matrix.python }} .venv
+      - run: uv pip install --python .venv -e ".[dev]"
+      - name: Tests (no Azure access needed; FAT-image tests need macOS hdiutil and are skipped elsewhere)
+        run: uv run --python .venv -- python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - name: Committed GUI build is up to date
+        run: git diff --exit-code -- azvhd/gui/static
+
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv build
+      - run: uv venv /tmp/w && uv pip install --python /tmp/w dist/*.whl && /tmp/w/bin/azvhd --version && /tmp/w/bin/azvhd --help
+      - run: unzip -l dist/*.whl | grep -q "azvhd/gui/static/index.html"

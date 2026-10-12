@@ -1,5 +1,6 @@
 """Regression tests for bugs found during documentation review (see docs/research-log.md)."""
 
+import os
 import http.server
 import json
 import threading
@@ -145,6 +146,7 @@ def test_cp_recursive_skips_deleted_without_flag(env, multi_image):
     assert not any(out.rglob("deleted*.txt"))
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 def test_extracted_files_and_cache_are_private(env, multi_image):
     out = env / "out"
     cli.main(["cp", str(multi_image), "-v", "0", "/known.txt", "-o", str(out)])

@@ -1,3 +1,4 @@
+import os
 import json
 
 import pytest
@@ -47,6 +48,7 @@ def test_disk_requires_explicit_snapshot_flag(fake):
     assert fake.writes() == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 def test_open_snapshot_saves_secret_privately(fake, tmp_path):
     cli.main(["azure", "open", "evidence", "--name", "ev", "--duration", "30m"])
     sas = tmp_path / "config" / "sas" / "ev"

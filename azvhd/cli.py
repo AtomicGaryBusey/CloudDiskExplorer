@@ -950,6 +950,9 @@ def build_parser() -> argparse.ArgumentParser:
         prog="azvhd",
         description="Browse and extract files from Azure disk VHDs over a SAS URL, without downloading the disk.",
     )
+    from . import __version__
+
+    parser.add_argument("--version", action="version", version=f"azvhd {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     def disk_command(name, func, help, volume=True):
