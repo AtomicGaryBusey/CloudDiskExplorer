@@ -1,0 +1,364 @@
+"""Analyses in the GUI: the CLI's own code (cdexp/ops.py) run as background jobs, with their rows kept
+on disk so the GUI can page through them and save them in the CLI's formats, byte for byte.
+
+Each job opens its own copy of the volume and its own index connection (a GuiSession), so browsing
+continues while it runs; the shared disk and its page cache are reused.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import secrets
+import threading
+import time
+from pathlib import Path
+
+from .. import cli, ops
+from ..disk import UnlockError, get_volume
+from ..index import open_index
+from .jobs import Job
+from .state import ApiError, DiskView, VolumeState, scrub
+
+PAGE_MAX = 5000
+TICKET_SECONDS = 60
+EXTENSIONS = {"csv": "csv", "json": "json", "bodyfile": "body", "txt": "txt"}
+
+# kind -> (NTFS only, option defaults as the CLI's argparse would give them)
+KINDS = {
+    "check-volume": (True, {"extract_bad": None, "json": False}),
+    "check-times": (True, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
+    "journal": (True, {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
+                       "summary": False, "format": "csv", "output": None}),
+    "index-slack": (True, {"path": "/", "all": False, "format": "csv", "output": None}),
+    "timeline": (False, {"no_deleted": False, "output": None}),
+    "collect": (False, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
+    "diff": (False, {"only": None, "json": False}),
+}
+TIMES_CHECKS = {"mftmirr", "i30", "usn", "logfile", "history"}
+DIFF_CHANGES = {"added", "removed", "modified"}
+
+
+class GuiSession(cli.Session):
+    """A cli.Session over the GUI's shared disk: the same code paths, its own volume and index."""
+
+    def __init__(self, state: VolumeState):
+        self.source = state.disk_state.source
+        self.disk = DiskView(state.disk_state.disk)
+        self.keys = cli.load_keys(state.disk_state.name)
+        try:
+            self.volume = get_volume(self.disk, state.label, keys=self.keys)
+        except (UnlockError, KeyError) as exc:
+            raise ApiError(423, f"volume {state.label} could not be opened: {scrub(str(exc))}", "locked") from None
+        if self.volume.encryption and not self.volume.unlocked:
+            raise ApiError(423, f"volume {state.label} is {self.volume.encryption}-encrypted; unlock it first", "locked")
+        self.rebuild = False
+        self._state = state
+        self._index = None
+        self.notes: list[str] = []  # what the CLI logs about the entry used (several share a path, ...)
+
+    def note(self, message: str) -> None:
+        self.notes.append(message)
+
+    @property
+    def index(self):
+        if self._index is None:
+            if not self._state.is_indexed():
+                raise ApiError(409, f"volume {self._state.label} is not indexed yet", "not_indexed")
+            self._index = open_index(self._state.index_path)
+        return self._index
+
+
+def results_dir() -> Path:
+    path = cli.CONFIG / "gui" / "results"
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.chmod(0o700)
+    return path
+
+
+class StoredResult:
+    """An analysis's rows as JSON lines in a private file, with an offset per row for paging."""
+
+    def __init__(self, job: Job, result: ops.Result):
+        self.result = result
+        self.path = results_dir() / f"{os.getpid()}-{job.id}-{secrets.token_hex(4)}.jsonl"
+        self.offsets: list[int] = []
+        self.lock = threading.Lock()
+
+    def fill(self, job: Job) -> None:
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            position = 0
+            for n, row in enumerate(self.result.rows, 1):
+                if n % 1000 == 0:
+                    job.check_cancelled()
+                    job.update(f"{n} rows", None)
+                line = json.dumps(row, default=str) + "\n"
+                self.offsets.append(position)
+                out.write(line)
+                position += len(line.encode("utf-8"))
+
+    def rows(self, offset: int = 0, limit: int | None = None):
+        stop = len(self.offsets) if limit is None else min(len(self.offsets), offset + limit)
+        if offset >= stop:
+            return
+        with open(self.path, encoding="utf-8") as fh:
+            fh.seek(self.offsets[offset])
+            for _ in range(offset, stop):
+                yield json.loads(fh.readline())
+
+    def delete(self) -> None:
+        self.path.unlink(missing_ok=True)
+
+
+class Analyses:
+    """Analysis jobs, their stored results, and single-use tickets to download them."""
+
+    def __init__(self, app):
+        self.app = app
+        self.results: dict[str, StoredResult] = {}
+        self.tickets: dict[str, tuple[float, str, str]] = {}
+        self.lock = threading.Lock()
+
+    # -- options ----------------------------------------------------------------------------------
+
+    @staticmethod
+    def _options(kind: str, body: dict) -> argparse.Namespace:
+        def text(key):
+            value = body.get(key)
+            if value is None or value == "":
+                return None
+            if not isinstance(value, str) or len(value) > 4096:
+                raise ApiError(400, f"{key} must be text", "bad_request")
+            return value
+
+        def strings(key, allowed=None):
+            value = body.get(key)
+            if value in (None, []):
+                return None
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise ApiError(400, f"{key} must be a list of strings", "bad_request")
+            if allowed is not None and set(value) - allowed:
+                raise ApiError(400, f"{key}: unknown value(s) {', '.join(sorted(set(value) - allowed))}", "bad_request")
+            return value
+
+        def folder(key):
+            value = text(key)
+            if value is None:
+                return None
+            path = Path(value).expanduser()
+            if not path.is_absolute():
+                raise ApiError(400, f"{key} must be an absolute folder", "bad_output")
+            if path.exists() and not path.is_dir():
+                raise ApiError(400, f"{path} is not a folder", "bad_output")
+            return str(path)
+
+        opts = dict(KINDS[kind][1])
+        if kind == "check-volume":
+            opts["extract_bad"] = folder("extract_bad")
+        elif kind == "check-times":
+            opts.update(path=text("path") or "/", only=strings("only", TIMES_CHECKS), history=bool(body.get("history")),
+                        also=strings("also") or [])
+        elif kind == "journal":
+            ref = body.get("ref")
+            if ref not in (None, "") and (not isinstance(ref, int) or isinstance(ref, bool) or ref < 0):
+                raise ApiError(400, "ref must be a segment number", "bad_request")
+            opts.update(reason=strings("reason"), since=text("since"), until=text("until"), name=text("name"),
+                        ref=None if ref in (None, "") else ref, rules=text("rules"), summary=bool(body.get("summary")))
+        elif kind == "index-slack":
+            opts.update(path=text("path") or "/", all=bool(body.get("all")))
+        elif kind == "timeline":
+            opts["no_deleted"] = not body.get("deleted", True)
+        elif kind == "collect":
+            opts.update(target=strings("targets"), deleted=bool(body.get("deleted")),
+                        no_streams=not body.get("streams", True), dry_run=bool(body.get("dry_run")),
+                        output=folder("output"))
+            if not opts["dry_run"] and not opts["output"]:
+                raise ApiError(400, "an output folder is required (or a dry run)", "bad_output")
+        elif kind == "diff":
+            opts["only"] = strings("only", DIFF_CHANGES)
+        return argparse.Namespace(**opts)
+
+    # -- jobs ---------------------------------------------------------------------------------------
+
+    def start(self, name: str, label: str | None, kind: str, body: dict) -> dict:
+        app = self.app
+        if label is None:
+            if kind != "pageranges":
+                raise ApiError(404, "no such analysis", "no_route")
+            app.disk_info(name)  # 404 for unknown disks
+            disk_state = app.library.disk(name)
+            return self._run(f"Page ranges of {name}", "pageranges", name, None,
+                             lambda job, log: ops.run_pageranges(DiskView(disk_state.disk)))
+        if kind not in KINDS:
+            raise ApiError(404, f"no analysis {kind!r}", "no_route")
+        state = app.volume(name, label)
+        ntfs_only, _ = KINDS[kind]
+        layout = next((v for v in app.disk_info(name)["volumes"] if v["label"] == label), {})
+        if ntfs_only and layout.get("fs_type") != "ntfs":
+            raise ApiError(400, f"{kind} works on NTFS volumes only", "bad_request")
+        if not state.is_indexed() or self.app.index_running(state):
+            raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
+                           job=state.index_job)
+        opts = self._options(kind, body)
+        title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
+                 "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
+                 "diff": "Compare"}[kind] + f" {name} / {label}"
+
+        if kind == "diff":
+            other_disk, other_label = body.get("other_disk"), body.get("other_volume")
+            if not isinstance(other_disk, str) or not isinstance(other_label, str):
+                raise ApiError(400, "other_disk and other_volume are required", "bad_request")
+            other = app.volume(other_disk, other_label)
+            if not other.is_indexed() or app.index_running(other):
+                raise ApiError(409, f"volume {other_label} of {other_disk} is not indexed yet", "not_indexed")
+            title = f"Compare {name} / {label} with {other_disk} / {other_label}"
+
+            def work(job, log):
+                a, b = GuiSession(state), GuiSession(other)
+                job.sessions = [a, b]
+                return ops.run_diff(a, b, opts)
+            return self._run(title, kind, name, label, work)
+        if kind == "collect" and not opts.dry_run:
+            return self._collect(state, name, label, opts)
+
+        def work(job, log):
+            session = GuiSession(state)
+            job.sessions = [session]
+            if kind == "check-volume":
+                return ops.run_check_volume(session, opts, log)
+            if kind == "check-times":
+                return ops.run_check_times(session, opts, log)
+            if kind == "journal":
+                return ops.run_journal(session, opts, log)
+            if kind == "index-slack":
+                return ops.run_index_slack(session, opts, log)
+            if kind == "timeline":
+                return ops.run_timeline(session, opts)
+            return ops.run_collect_dry(session, opts)
+        return self._run(title, kind, name, label, work)
+
+    def _run(self, title: str, kind: str, name: str, label: str | None, build) -> dict:
+        def work(job: Job) -> str:
+            def log(message: str) -> None:
+                job.check_cancelled()
+                job.update(message.strip(), None)
+
+            try:
+                result = build(job, log)
+                stored = StoredResult(job, result)
+                with self.lock:
+                    self.results[job.id] = stored
+                stored.fill(job)
+            except SystemExit as exc:  # the CLI's own message for bad input or an unreadable artifact
+                raise ApiError(400, str(exc.code), "analysis_failed") from None
+            finally:
+                for session in getattr(job, "sessions", []):
+                    session.close()
+            result.notes[:0] = [n for session in getattr(job, "sessions", []) for n in session.notes]
+            job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
+            notes = "; ".join(result.notes)
+            return f"{len(stored.offsets)} row(s)" + (f". {notes}" if notes else "")
+
+        job = self.app.jobs.start("analysis", title, work, disk=name, volume=label, analysis=kind)
+        return {"job": job.to_json()}
+
+    def _collect(self, state: VolumeState, name: str, label: str, opts) -> dict:
+        from .export import export
+
+        output = Path(opts.output)
+
+        def work(job: Job) -> str:
+            session = GuiSession(state)
+            try:
+                names, selected, _total = ops.select_collect(session, opts)
+            except SystemExit as exc:
+                raise ApiError(400, str(exc.code), "analysis_failed") from None
+            finally:
+                session.close()
+            targets = [{**dict(entry), "_explicit": True, **({"_stream": stream} if stream else {})}
+                       for entry, stream in selected]
+            job.title = f"Collect {', '.join(names)} from {name} / {label}"
+            return export(job, state, targets, output, deleted=True, command=f"gui collect {','.join(names)}")
+
+        job = self.app.jobs.start("export", f"Collect from {name} / {label}", work, disk=name, volume=label,
+                                  output=str(output), analysis="collect")
+        return {"job": job.to_json()}
+
+    # -- results ------------------------------------------------------------------------------------
+
+    def stored(self, job_id: str) -> StoredResult:
+        job = self.app.jobs.get(job_id)
+        with self.lock:
+            stored = self.results.get(job_id)
+        if stored is None or job.status != "done":
+            raise ApiError(409, "the analysis has no results (still running, failed, or not an analysis)", "not_ready")
+        return stored
+
+    def page(self, job_id: str, query: dict) -> dict:
+        stored = self.stored(job_id)
+        try:
+            offset = max(0, int(query.get("offset", 0)))
+            limit = min(PAGE_MAX, max(1, int(query.get("limit", 500))))
+        except ValueError:
+            raise ApiError(400, "offset and limit must be integers", "bad_request") from None
+        result = stored.result
+        job = self.app.jobs.get(job_id)
+        summary = {k: v for k, v in result.summary.items() if k not in ("report",)}
+        if "report" in result.summary and "txt" in result.renderers:  # journal --summary: the CLI's text
+            summary["text"] = "".join(result.render("txt", []))
+        summary["notes"] = result.notes
+        return {"analysis": job.meta.get("analysis"), "total": len(stored.offsets), "offset": offset,
+                "columns": [{"key": key, "label": label} for key, label in result.columns],
+                "rows": [ops.public(row) for row in stored.rows(offset, limit)],
+                "summary": json.loads(json.dumps(summary, default=str)), "formats": result.formats}
+
+    def issue_ticket(self, job_id: str, body: dict) -> dict:
+        stored = self.stored(job_id)
+        fmt = body.get("format")
+        if fmt not in stored.result.formats:
+            raise ApiError(400, f"format must be one of {', '.join(stored.result.formats)}", "bad_format")
+        ticket = secrets.token_urlsafe(24)
+        now = time.monotonic()
+        with self.lock:
+            self.tickets = {k: v for k, v in self.tickets.items() if v[0] > now}
+            self.tickets[ticket] = (now + TICKET_SECONDS, job_id, fmt)
+        return {"ticket": ticket, "expires_in": TICKET_SECONDS}
+
+    def redeem(self, job_id: str, ticket: str, consume: bool = True) -> tuple[StoredResult, str, str]:
+        with self.lock:
+            grant = self.tickets.pop(ticket, None) if consume else self.tickets.get(ticket)
+        if grant is None or grant[0] < time.monotonic() or grant[1] != job_id:
+            raise ApiError(401, "download ticket is missing, expired, already used, or for another result", "bad_ticket")
+        stored = self.stored(job_id)
+        job = self.app.jobs.get(job_id)
+        parts = [job.meta.get("analysis") or "result", job.meta.get("disk") or "", job.meta.get("volume") or ""]
+        filename = "-".join(p for p in parts if p) + "." + EXTENSIONS[grant[2]]
+        return stored, grant[2], filename
+
+    def forget(self, job_ids) -> None:
+        with self.lock:
+            for job_id in job_ids:
+                stored = self.results.pop(job_id, None)
+                if stored is not None:
+                    stored.delete()
+
+    def close(self) -> None:
+        self.forget(list(self.results))
+
+
+def clean_stale_results() -> None:
+    """Remove result files left by servers that did not exit cleanly."""
+    directory = cli.CONFIG / "gui" / "results"
+    if directory.is_dir():
+        for path in directory.glob("*.jsonl"):
+            pid = path.name.split("-", 1)[0]
+            if pid.isdigit() and int(pid) != os.getpid():
+                try:
+                    os.kill(int(pid), 0)
+                except ProcessLookupError:  # that server is gone
+                    path.unlink(missing_ok=True)
+                except OSError:  # it exists (perhaps another user's): leave its file alone
+                    pass
+

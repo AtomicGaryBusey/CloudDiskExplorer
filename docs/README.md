@@ -45,6 +45,7 @@ overview, then use the pages below.
 | [findings/ntfs-timestamps-on-real-systems.md](findings/ntfs-timestamps-on-real-systems.md) | Finding: how often timestamp forgery signals (whole seconds, $SI before $FN, cloned times, differing $FN copies) occur on clean Windows Server volumes, measured against Galhuber and Luh (ARES 2021) |
 | [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple spaces), reverse-engineered |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
+| [backlog.md](backlog.md) | Work considered and not done yet: upstream reports to consider, feature candidates from the coverage reviews |
 | [research-log.md](research-log.md) | What was tried, measured and learned while building Cloud Disk Explorer, including all performance figures |
 
 ## Contributing

@@ -7,6 +7,7 @@ import {
   MenuList,
   MenuPopover,
   MenuTrigger,
+  MenuDivider,
   Spinner,
   Tooltip,
   Tree,
@@ -18,6 +19,8 @@ import {
   Add20Regular,
   ArrowClockwise16Regular,
   ArrowClockwise20Regular,
+  Beaker16Regular,
+  DataUsage16Regular,
   Database20Regular,
   DatabaseSearch20Regular,
   Delete16Regular,
@@ -32,7 +35,8 @@ import {
   ServerMultiple20Regular,
   Warning16Regular,
 } from "@fluentui/react-icons";
-import { api, isLocked, type DiskInfo, type DiskSummary, type Entry, type VolumeInfo } from "./api";
+import { api, isLocked, type AnalysisKind, type DiskInfo, type DiskSummary, type Entry, type VolumeInfo } from "./api";
+import { AnalyzeMenuItems } from "./AnalysisDialogs";
 import { displayName, formatBytes, fsLabel } from "./format";
 
 export type DiskState = DiskInfo | { error: string } | "loading";
@@ -50,6 +54,8 @@ interface Props {
   onUnlock: (disk: string, volume: VolumeInfo) => void;
   onAddDisk: () => void;
   onRemoveDisk: (name: string) => void;
+  /** Start an analysis: volume null for disk-level ones (page ranges). */
+  onAnalyze: (disk: string, volume: VolumeInfo | null, kind: AnalysisKind) => void;
   width: number;
 }
 
@@ -213,6 +219,20 @@ export function ExplorerTree(props: Props) {
                   {v.indexed ? "Rebuild index" : "Build index"}
                 </MenuItem>
               )}
+              {!locked && (
+                <Menu>
+                  <MenuTrigger disableButtonEnhancement>
+                    <MenuItem icon={<Beaker16Regular />} disabled={!v.indexed || !openable}>
+                      Analyze
+                    </MenuItem>
+                  </MenuTrigger>
+                  <MenuPopover>
+                    <MenuList>
+                      <AnalyzeMenuItems fsType={v.fs_type} onPick={(kind) => props.onAnalyze(disk, v, kind)} />
+                    </MenuList>
+                  </MenuPopover>
+                </Menu>
+              )}
             </ItemMenu>
           }
         >
@@ -254,6 +274,10 @@ export function ExplorerTree(props: Props) {
               <MenuItem icon={<ArrowClockwise16Regular />} onClick={() => props.onLoadDisk(d.name, true)}>
                 Refresh
               </MenuItem>
+              <MenuItem icon={<DataUsage16Regular />} onClick={() => props.onAnalyze(d.name, null, "pageranges")}>
+                Page ranges…
+              </MenuItem>
+              <MenuDivider />
               <MenuItem icon={<Delete16Regular />} onClick={() => props.onRemoveDisk(d.name)}>
                 Remove from list
               </MenuItem>

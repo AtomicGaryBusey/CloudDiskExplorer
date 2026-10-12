@@ -4,6 +4,7 @@ import {
   ChevronDown20Regular,
   ChevronUp20Regular,
   Copy16Regular,
+  Open16Regular,
   DismissCircle20Regular,
   ErrorCircle20Filled,
   Stop16Regular,
@@ -16,6 +17,7 @@ interface Props {
   height: number;
   onToggle: () => void;
   onChanged: () => void;
+  onOpenResults: (job: Job) => void;
   notify: (message: string, intent?: "success" | "error" | "info") => void;
 }
 
@@ -37,7 +39,7 @@ function elapsed(job: Job): string {
   return seconds < 60 ? `${seconds.toFixed(0)} s` : `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`;
 }
 
-export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, notify }: Props) {
+export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpenResults, notify }: Props) {
   const running = jobs.filter((j) => j.status === "running").length;
   const ordered = [...jobs].sort((a, b) => b.started - a.started);
   return (
@@ -71,7 +73,7 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, notify
       {open && (
         <div className="list" role="list">
           {ordered.length === 0 && (
-            <div className="grid-empty">No activities. Index builds and exports appear here.</div>
+            <div className="grid-empty">No activities. Index builds, exports and analyses appear here.</div>
           )}
           {ordered.map((job) => (
             <div className="activity" role="listitem" key={job.id}>
@@ -93,6 +95,11 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, notify
                       }}
                     />
                   </Tooltip>
+                )}
+                {job.kind === "analysis" && job.status === "done" && (
+                  <Button size="small" appearance="subtle" icon={<Open16Regular />} onClick={() => onOpenResults(job)}>
+                    Open results
+                  </Button>
                 )}
                 {job.output && (
                   <Tooltip content="Copy output folder path" relationship="label">

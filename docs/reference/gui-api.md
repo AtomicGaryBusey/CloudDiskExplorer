@@ -189,13 +189,15 @@ A background index build or export.
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | string | Sequential ID, unique for the server's lifetime |
-| `kind` | string | `index` or `export` |
+| `kind` | string | `index`, `export` (also `collect` with an output folder), `analysis` or `azure` |
 | `title` | string | Human-readable description |
 | `progress` | number or null | 0.0 to 1.0, or `null` when unknown. `1.0` when done. |
 | `status` | string | `running`, `done`, `error` or `cancelled` |
 | `message` | string | Latest progress line; on completion, a summary; on error, the error. Scrubbed of SAS tokens. |
 | `started`, `finished` | number, number or null | Unix times (seconds, fractional) |
-| `cancellable` | boolean | `true` for exports. Index builds cannot be cancelled. |
+| `cancellable` | boolean | `true` for exports and analyses. Index builds and `azure` jobs cannot be cancelled. |
+| `analysis` | string | Analyses (and `collect` exports): the kind, as in the URL |
+| `result` | object | Finished analyses: `{"rows": N, "formats": [...]}` |
 | `disk`, `volume` | string | The disk name and volume label |
 | `output` | string | Exports only: the output folder |
 | `errors` | array of strings | Exports only, once the export has finished (not after cancellation or an unexpected error): up to 100 per-file error messages |
@@ -221,6 +223,18 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `POST` | [`/api/disks/{disk}/volumes/{label}/download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket) | 201 | Get a single-use download ticket |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/download`](#get-apidisksdiskvolumeslabeldownload) | 200 | Download a file or stream |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/export`](#post-apidisksdiskvolumeslabelexport) | 202 | Start an export |
+| `POST` | [`/api/disks/{disk}/volumes/{label}/analysis/{kind}`](#analyses) | 202 | Start an analysis: `check-volume`, `check-times`, `journal`, `index-slack`, `timeline`, `collect`, `diff` |
+| `POST` | [`/api/disks/{disk}/analysis/pageranges`](#analyses) | 202 | List the disk's written ranges |
+| `GET` | [`/api/collect-targets`](#get-apicollect-targets) | 200 | The built-in `collect` targets |
+| `GET` | [`/api/jobs/{id}/result`](#get-apijobsidresult) | 200 | A page of an analysis's results |
+| `POST` | [`/api/jobs/{id}/result-ticket`](#post-apijobsidresult-ticket) | 201 | A single-use ticket to save the results in a CLI format |
+| `GET` | [`/api/jobs/{id}/result/download`](#post-apijobsidresult-ticket) | 200 | The results file (ticket) |
+| `GET` | [`/api/azure/subscriptions`](#azure) | 200 | Azure subscriptions (`az account list`) |
+| `GET` | [`/api/azure/resources`](#azure) | 200 | Managed disks and snapshots in a subscription |
+| `GET` | [`/api/azure/opened`](#azure) | 200 | Names opened with `azure open` |
+| `POST` | [`/api/azure/open`](#azure) | 202 | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it |
+| `POST` | [`/api/azure/opened/{name}/renew`](#azure) | 200 | Grant a new SAS |
+| `POST` | [`/api/azure/opened/{name}/close`](#azure) | 200 | Revoke the SAS; optionally delete a snapshot Cloud Disk Explorer created |
 | `GET` | [`/api/jobs`](#get-apijobs) | 200 | List jobs |
 | `DELETE` | [`/api/jobs`](#delete-apijobs) | 200 | Clear finished jobs |
 | `POST` | [`/api/jobs/{id}/cancel`](#post-apijobsidcancel) | 200 | Request cancellation |
@@ -636,6 +650,104 @@ is copied, and `message` starts with `Cancelled. `. Index builds ignore the requ
 
 Errors: `404 no_job`.
 
+## Parity with the command line
+
+Every command of the CLI has a GUI equivalent; the analyses run the same code as the CLI, with the
+same options, and save their results in the same formats, byte for byte.
+
+| CLI | GUI | API |
+|---|---|---|
+| `add`, `sources`, `remove` | Add disk…, the Explorer tree, Remove | `POST /api/disks`, `GET /api/disks`, `DELETE /api/disks/{disk}` |
+| `info`, `pageranges` | Disk overview, Page ranges… | `GET /api/disks/{disk}`, analysis `pageranges` |
+| `index` | Build index / Rebuild index | `POST .../index` |
+| `ls`, `tree`, `stat` | Folder view, tree, Properties | `ls`, `entry` |
+| `find [--with FILTER]` | Search, with the filter list | `find?pattern=&with=` |
+| `cat [--raw\|--slack\|--record-slack]` | Download, and Download file slack / record slack / raw past valid data length | `download-ticket` with `variant` |
+| `cp [-r] [--deleted] [--no-streams]` | Export… | `POST .../export` (`streams`) |
+| `collect [-t] [--deleted] [--no-streams] [--dry-run]` | Collect… | analysis `collect` |
+| `unlock` (all key types, `--header`) | Unlock… | `POST .../unlock` (`header`) |
+| `diff` | Compare with… | analysis `diff` |
+| `timeline` | Timeline… | analysis `timeline` |
+| `check-volume`, `check-times`, `journal`, `index-slack` | Analyze menu | analyses of the same names |
+| `azure disks`, `open`, `renew`, `close` | Azure view | `/api/azure/...` |
+| `gui`, `--version` | — (the GUI itself; the title bar shows the version) | `GET /api/info` |
+
+### Analyses
+
+`POST /api/disks/{disk}/volumes/{label}/analysis/{kind}` with a JSON body of options (all optional
+unless marked), or `POST /api/disks/{disk}/analysis/pageranges` with `{}`. Response `202`:
+`{"job": Job}`. The job's `kind` is `analysis` (or `export` for `collect` with an `output`), its
+`analysis` field names the kind, and when it is `done`, `result` gives `{"rows": N, "formats": [...]}`.
+
+| Kind | Body (CLI option) | Rows | Formats |
+|---|---|---|---|
+| `check-volume` | `extract_bad`: absolute folder (`--extract-bad`) | findings | `txt`, `json` |
+| `check-times` | `path` (`PATH`), `only`: list (`--only`), `history`: bool, `also`: list of `SOURCE[:VOLUME]` | findings | `txt`, `json` |
+| `journal` | `reason`: list, `since`, `until`: ISO 8601, `name`: glob, `ref`: int, `rules`: `"default"` or a file path, `summary`: bool | records (none with `summary`) | `csv`, `json`, `bodyfile`; with `summary`: `txt`, `json` |
+| `index-slack` | `path`, `all`: bool | entries | `csv`, `json`, `bodyfile` |
+| `timeline` | `deleted`: bool (default true; `--no-deleted`) | bodyfile lines | `bodyfile` |
+| `collect` | `targets`: list (`-t`), `deleted`, `streams` (default true), `dry_run`, `output`: absolute folder (required unless `dry_run`) | files (dry run) | `txt` |
+| `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list | changes | `txt`, `json` |
+| `pageranges` | — | ranges | `txt` |
+
+Invalid options: `400 bad_request` with the CLI's own message. A failure while running (for example
+a volume without a change journal) ends the job with `status` `error` and the CLI's message.
+
+### GET /api/jobs/{id}/result
+
+Query: `offset` (default 0), `limit` (default 500, at most 5000). Response `200`:
+
+```json
+{"analysis": "journal", "total": 234209, "offset": 0,
+ "columns": [{"key": "usn", "label": "USN"}, ...],
+ "rows": [{"usn": 2976640, "time": "...", ...}],
+ "summary": {"coverage": {...}, "notes": ["..."], "text": "..."},
+ "formats": ["csv", "json", "bodyfile"]}
+```
+
+`summary` holds what the CLI prints besides the rows: coverage per check, copy windows, counts, and
+for `journal --summary` the summary itself. Errors: `404 no_job`, `409 not_ready` (still running,
+or failed).
+
+### POST /api/jobs/{id}/result-ticket
+
+Body `{"format": "csv"}`. Response `201` `{"ticket": "..."}`, valid for 60 s, once. Then
+`GET /api/jobs/{id}/result/download?ticket=...` returns the file as an attachment
+(`{analysis}-{disk}-{volume}.{ext}`), identical to the CLI's output with the same options.
+Errors: `400 bad_format`, `401 bad_ticket`.
+
+### GET /api/collect-targets
+
+Response `200`: `[{"name": "windows", "description": "...", "patterns": [...], "default_for": ["ntfs"]}]`.
+
+### Azure
+
+These run `az`, as the CLI does, with the signed-in account.
+
+- `GET /api/azure/subscriptions`: `[{"id", "name", "isDefault"}]`.
+- `GET /api/azure/resources?subscription=ID`: `[{"kind": "disk"|"snapshot", "id", "name", "resourceGroup",
+  "location", "osType", "sizeGb", "state", "vm", "source", "warning"}]`.
+- `GET /api/azure/opened`: `{"NAME": {"snapshot", "created_by_cdexp", "expires"}}`.
+- `POST /api/azure/open` `{"target", "name", "snapshot": bool, "duration": "4h", "subscription"}`: a job
+  (kind `azure`). `snapshot` must be `true` when the target is a disk (that writes to the subscription:
+  an incremental snapshot).
+- `POST /api/azure/opened/{name}/renew` `{"duration"}`: `{"expires"}`.
+- `POST /api/azure/opened/{name}/close` `{"delete_snapshot": bool}`: `{"closed": name}`. Deleting a
+  snapshot Cloud Disk Explorer did not create is refused (`409 not_ours`).
+
+Errors: `502 azure` with the `az` message, `400 bad_request`.
+
+### Other additions
+
+- `GET .../find` takes `with`: a comma-separated list of `find --with` filters (`ea`, `object-id`,
+  `odd-short-name`, `short-name`, `truncated-times`, `txf`, `unusual-ea`); `pattern` defaults to `*`
+  when `with` is given.
+- `POST .../download-ticket` takes `variant`: `slack` (`cat --slack`), `record-slack`
+  (`cat --record-slack`) or `raw` (`cat --raw`).
+- `POST .../export` takes `streams` (default `true`; `false` is `cp --no-streams`).
+- `POST .../unlock` takes `header`: `LABEL:PATH` of a detached LUKS header on another volume
+  (`unlock --header`), with `passphrase`, `keyfile_base64` or `keyvault`.
+
 ## Static files
 
 `GET` and `HEAD` on any path outside `/api` serve the built frontend from `cdexp/gui/static/`
@@ -691,6 +803,11 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 | `bad_paths` | 400 | Invalid export `paths` |
 | `bad_output` | 400 | Invalid export `output` |
 | `no_job` | 404 | Unknown job ID |
+| `analysis_failed` | — | In an analysis job's `message`: the CLI's own error (bad option values, no change journal, ...) |
+| `not_ready` | 409 | Results asked for a job that is running, failed, or is not an analysis |
+| `bad_format` | 400 | A result format the analysis does not offer |
+| `azure` | 502 | An `az` call failed (its message, scrubbed) |
+| `not_ours` | 409 | Close with `delete_snapshot` for a snapshot Cloud Disk Explorer did not create |
 | `internal` | 500 | Unexpected server error |
 
 Job-level errors (`no_filesystem`, and `locked` when a saved key fails during a build or export)

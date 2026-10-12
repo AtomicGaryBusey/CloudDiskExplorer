@@ -1,0 +1,604 @@
+"""The analyses behind both the CLI and the GUI, so the two give the same results in the same formats.
+
+Each `run_*` takes a session (cli.Session, or the GUI's session over its shared disk), the options as
+an argparse-style namespace, and a log function, and returns a Result: lazy rows (dicts; keys starting
+with "_" are internal), a summary filled in as the rows are consumed, and one renderer per output
+format. `cdexp journal --format csv` prints `result.render("csv")`; the GUI keeps the rows and saves
+the same renderer's output, byte for byte. Errors are raised as SystemExit with the CLI's message.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterable, Iterator
+
+from . import cli
+
+Renderer = Callable[[Iterable[dict], dict], Iterator[str]]
+
+
+@dataclass
+class Result:
+    analysis: str
+    columns: list[tuple[str, str]]          # (row key, label) shown in the GUI
+    rows: Iterable[dict]                    # consumed once
+    renderers: dict[str, Renderer]          # format -> text chunks
+    summary: dict = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)   # what the CLI logs to stderr afterwards
+
+    @property
+    def formats(self) -> list[str]:
+        return list(self.renderers)
+
+    def render(self, fmt: str, rows: Iterable[dict] | None = None) -> Iterator[str]:
+        return self.renderers[fmt](self.rows if rows is None else rows, self.summary)
+
+
+def public(row: dict) -> dict:
+    return {k: v for k, v in row.items() if not k.startswith("_")}
+
+
+def _csv_line(values: list) -> str:
+    buffer = io.StringIO()
+    csv.writer(buffer).writerow(values)
+    return buffer.getvalue()
+
+
+def _jsonl(rows, _summary):
+    for row in rows:
+        yield json.dumps(public(row)) + "\n"
+
+
+def _require_ntfs(session, command: str) -> None:
+    if session.volume.fs_type != "ntfs":
+        raise SystemExit(f"{command} works on NTFS volumes only")
+
+
+def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool = True):
+    where = "deleted = 0 AND ref IS NOT NULL" + (" AND kind = 'dir'" if kind_dir else "")
+    if root == "/":
+        return db.execute(f"SELECT {columns} FROM entries WHERE {where}").fetchall()
+    like = root.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+    return db.execute(f"SELECT {columns} FROM entries WHERE {where} AND (path = ? OR path LIKE ? ESCAPE '\\')",
+                      (root, like)).fetchall()
+
+
+# -- journal ----------------------------------------------------------------------------------------
+
+JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
+                   "security_id", "version"]
+
+
+def run_journal(session, opts, log) -> Result:
+    from . import journal
+
+    _require_ntfs(session, "journal")
+    try:
+        rules = journal.load_rules(opts.rules) if opts.rules else []
+        wanted = journal.Filter(journal.reason_mask(opts.reason or []), cli._when(opts.since), cli._when(opts.until),
+                                opts.name, opts.ref)
+    except (ValueError, OSError) as exc:
+        raise SystemExit(str(exc))
+    try:
+        session.volume.fs.mft.get("$Extend/$UsnJrnl")
+    except Exception:
+        raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
+                         "system volumes, not always for data volumes) or it was deleted (fsutil usn "
+                         "deletejournal); `journal` on an older snapshot or shadow copy may still find one")
+    live = dict(session.index.db.execute(
+        "SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL"))
+    paths = journal.Paths(session.volume.fs, live)
+    versions: Counter = Counter()
+    tally = journal.Summary()
+    result = Result("journal", [], [], {})
+
+    def rows():
+        listed = 0
+        try:
+            for record in journal.read(session.volume, session.disk, log, Counter()):
+                paths.learn_ahead(record)
+            for record in journal.read(session.volume, session.disk, lambda *_: None, versions):
+                paths.learn(record)
+                if not wanted.match(record):
+                    continue
+                record.path = paths.path(record)
+                record.rules = [rule.id for rule in rules if rule.match(record)]
+                if rules and not record.rules:
+                    continue
+                tally.add(record)
+                if opts.summary:
+                    continue
+                listed += 1
+                yield {"usn": record.usn, "time": cli._time_full(record.time),
+                       "reasons": journal.flag_names(record.reason, journal.REASONS),
+                       "file": f"{record.ref[0]}-{record.ref[1]}", "parent": f"{record.parent[0]}-{record.parent[1]}",
+                       "name": record.name, "path": record.path,
+                       "attributes": journal.flag_names(record.attributes, journal.ATTRIBUTES),
+                       "source": journal.flag_names(record.source, journal.SOURCES),
+                       "security_id": record.security_id, "version": record.version,
+                       **({"rules": record.rules} if rules else {}),
+                       "_seconds": 0 if record.time is None else record.time // 1_000_000_000,
+                       "_segment": record.ref[0], "_directory": bool(record.attributes & journal.DIRECTORY)}
+        except Exception as exc:
+            if isinstance(exc, (SystemExit, KeyboardInterrupt)):
+                raise
+            raise SystemExit(f"the change journal is not readable: {type(exc).__name__}: {exc}")
+        result.summary["report"] = tally.as_dict(cli._time_full)
+        if versions[4]:
+            result.notes.append(f"{versions[4]} range-tracking records (version 4) not listed")
+        if not opts.summary:
+            result.notes.append(f"{listed} of {sum(versions[v] for v in (2, 3))} records listed"
+                                + (f" ({len(rules)} rules)" if rules else ""))
+
+    def as_csv(rows, _summary):
+        yield _csv_line(JOURNAL_COLUMNS + (["rules"] if rules else []))
+        for row in rows:
+            yield _csv_line([row["usn"], row["time"], "|".join(row["reasons"]), row["file"], row["parent"],
+                             row["name"], row["path"], "|".join(row["attributes"]), "|".join(row["source"]),
+                             row["security_id"], row["version"]] + (["|".join(row["rules"])] if rules else []))
+
+    def as_bodyfile(rows, _summary):
+        for row in rows:
+            name = f"{cli._printable(row['path'])} ($UsnJrnl: {'|'.join(row['reasons'])})"
+            mode = "d/drwxr-xr-x" if row["_directory"] else "r/rrwxr-xr-x"
+            yield "|".join(["0", name.replace("|", "\\|"), str(row["_segment"]), mode, "0", "0", "0",
+                            *[str(row["_seconds"])] * 4]) + "\n"
+
+    def summary_text(rows, summary):
+        for _ in rows:
+            pass
+        for key, value in summary["report"].items():
+            if isinstance(value, dict):
+                yield f"{key}:\n"
+                for k, v in value.items():
+                    yield f"  {v:>9}  {cli._printable(k)}\n"
+            elif isinstance(value, list):
+                yield f"{key}:\n"
+                for item in value:
+                    yield f"  {item['deletions']:>9}  {item['minute']}  {cli._printable(item['directory'])}\n"
+            else:
+                yield f"{key}: {value}\n"
+
+    def summary_json(rows, summary):
+        for _ in rows:
+            pass
+        yield json.dumps(summary["report"], indent=2) + "\n"
+
+    result.rows = rows()
+    if opts.summary:
+        result.renderers = {"txt": summary_text, "json": summary_json}
+    else:
+        result.columns = [(c, c.replace("_", " ")) for c in JOURNAL_COLUMNS] + ([("rules", "rules")] if rules else [])
+        result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+    return result
+
+
+# -- index-slack ------------------------------------------------------------------------------------
+
+SLACK_COLUMNS = ["path", "status", "now", "file", "created", "modified", "changed", "accessed", "size", "allocated",
+                 "namespace", "directory_ref", "vcn", "offset", "free_block", "copies"]
+NAMESPACES = {0: "POSIX", 1: "WIN32", 2: "DOS", 3: "WIN32_AND_DOS"}
+
+
+def run_index_slack(session, opts, log) -> Result:
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    from . import indexslack
+
+    _require_ntfs(session, "index-slack")
+    volume, fs, db = session.volume, session.volume.fs, session.index.db
+    root = session.entry(opts.path)["path"]
+    directories = dict(_directories_under(db, root))
+    result = Result("index-slack", [(c, c.replace("_", " ")) for c in SLACK_COLUMNS], [], {})
+
+    def rows():
+        if volume.is_contiguous:
+            ranges = []
+            for segment in directories:
+                try:
+                    runs = fs.mft.get(segment).dataruns("$I30", ATTRIBUTE_TYPE_CODE.INDEX_ALLOCATION)
+                except Exception:
+                    continue
+                ranges += [(volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
+                           for lcn, count in runs if lcn is not None]
+            if ranges:
+                log(f"prefetching the $I30 indexes of {len(directories)} directories "
+                    f"({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
+                session.disk.prefetch_ranges(ranges)
+        segments = fs.mft.get(0).size() // fs._record_size
+
+        def current_path(segment):
+            row = db.execute("SELECT path FROM entries WHERE ref = ? AND deleted = 0 LIMIT 1", (segment,)).fetchone()
+            return row[0] if row else None
+
+        records: dict = {}
+        counts: dict[str, int] = {}
+        unreadable = 0
+        for number, (segment, directory) in enumerate(sorted(directories.items(), key=lambda item: item[1])):
+            if number and number % 5000 == 0:
+                log(f"{number} of {len(directories)} directories")
+            try:
+                hits = indexslack.scan_directory(fs, segment, segments)
+                live = indexslack.live_entries(fs, segment) if hits else set()
+            except Exception:
+                unreadable += 1
+                continue
+            for hit in hits:
+                indexslack.classify(fs, hit, live, current_path, records)
+                counts[hit.status] = counts.get(hit.status, 0) + 1
+                if hit.status in indexslack.HIDDEN and not opts.all:
+                    continue
+                b, m, c, a = (cli._time_full(t) for t in hit.times)
+                yield {"path": f"{'' if directory == '/' else directory}/{hit.name}", "status": hit.status,
+                       "now": hit.now or None, "file": f"{hit.ref[0]}-{hit.ref[1]}" if hit.ref else None,
+                       "created": b, "modified": m, "changed": c, "accessed": a, "size": hit.size,
+                       "allocated": hit.allocated, "namespace": NAMESPACES[hit.namespace], "directory_ref": segment,
+                       "vcn": hit.vcn, "offset": hit.offset, "free_block": hit.free_block, "copies": hit.copies,
+                       "_seconds": [t // 1_000_000_000 for t in (hit.times[3], hit.times[1], hit.times[2], hit.times[0])],
+                       "_segment": hit.ref[0] if hit.ref else 0}
+        shown = ", ".join(f"{count} {status}" for status, count in sorted(counts.items()))
+        result.summary["counts"] = counts
+        result.notes.append(f"{len(directories)} directories scanned ({unreadable} unreadable): "
+                            f"{shown or 'no entries in slack'}"
+                            + ("" if opts.all else "; stale copies of live entries not listed (--all)"))
+
+    def as_csv(rows, _summary):
+        yield _csv_line(SLACK_COLUMNS)
+        for r in rows:
+            yield _csv_line([r["path"], r["status"], r["now"] or "", r["file"] or "", r["created"], r["modified"],
+                             r["changed"], r["accessed"], r["size"], r["allocated"], r["namespace"],
+                             r["directory_ref"], r["vcn"], r["offset"], int(r["free_block"]), r["copies"]])
+
+    def as_bodyfile(rows, _summary):
+        for r in rows:
+            yield "|".join(["0", f"{cli._printable(r['path'])} ($I30 slack: {r['status']})".replace("|", "\\|"),
+                            str(r["_segment"]), "r/rrwxr-xr-x", "0", "0", str(r["size"]),
+                            *map(str, r["_seconds"])]) + "\n"
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+    return result
+
+
+# -- check-volume -----------------------------------------------------------------------------------
+
+FINDING_COLUMNS = [("check", "check"), ("severity", "severity"), ("path", "path"), ("ref", "ref"),
+                   ("detail", "detail")]
+
+
+def run_check_volume(session, opts, log) -> Result:
+    from . import extendcheck, mftmirror, volcheck
+
+    _require_ntfs(session, "check-volume")
+    volume = session.volume
+    paths = dict(session.index.db.execute(
+        "SELECT ref, path FROM entries WHERE deleted = 0 AND ref IS NOT NULL ORDER BY path DESC"))
+    mirror = mftmirror.compare(volume.fh)
+    boot = volcheck.check_boot(volume, session.disk)
+    bad = volcheck.bad_clusters(volume)
+    findings = []
+    if mftmirror.describe(mirror):
+        findings.append({"check": "mftmirr", "severity": "inconsistent", "detail": mftmirror.describe(mirror)})
+    if getattr(volume.fs, "cdexp_mirrored", None):
+        findings.append({"check": "mftmirr", "severity": "inconsistent",
+                         "detail": f"$MFT records {volume.fs.cdexp_mirrored} are broken; the volume was opened "
+                                   f"through $MFTMirr's copies"})
+    if boot["status"] == "differs":
+        findings.append({"check": "boot", "severity": "inconsistent",
+                         "detail": f"the backup boot sector ({boot['where']}, byte {boot['offset']}) differs from "
+                                   f"the boot sector in: {', '.join(boot['regions'])}. One of them was changed "
+                                   f"after formatting (bootkits and wipers change the boot sector)"})
+    elif boot["status"] == "not found":
+        findings.append({"check": "boot", "severity": "note",
+                         "detail": "no backup boot sector found in the volume's last sector or just after the "
+                                   "partition"})
+    if bad:
+        clusters = sum(count for _, count in bad)
+        findings.append({"check": "badclus", "severity": "inconsistent",
+                         "detail": f"$BadClus marks {clusters} cluster(s) bad in {len(bad)} run(s) (LCN "
+                                   + ", ".join(f"{lcn}+{count}" for lcn, count in bad[:10])
+                                   + "). A virtual disk has no bad sectors: data may be hidden there. Export "
+                                     "them with --extract-bad"})
+    extend_coverage, extend_findings = extendcheck.check(volume, paths, log)
+    findings += [{"check": f.check, "severity": "inconsistent", "path": f.path, "ref": f.ref, "detail": f.detail}
+                 for f in extend_findings]
+    extracted = (volcheck.extract_bad(volume, session.disk, bad, Path(opts.extract_bad))
+                 if opts.extract_bad and bad else [])
+    coverage = {"mftmirr": f"{mirror.get('records', 0)} records compared",
+                "boot": boot["status"] + (f" ({boot['where']})" if "where" in boot else ""),
+                "badclus": f"{sum(c for _, c in bad)} bad cluster(s)", **extend_coverage}
+    summary = {"volume": volume.label, "coverage": coverage, "extracted": extracted}
+
+    def as_text(rows, summary):
+        rows = list(rows)
+        for name, value in summary["coverage"].items():
+            yield f"{name}: {value}\n"
+        yield f"{len(rows)} finding(s)" + (":" if rows else "") + "\n"
+        for f in rows:
+            where = f"{cli._printable(f['path'])}  @{f['ref']}: " if "path" in f else ""
+            yield f"[{f['check']}] {f['severity']}: {where}{cli._printable(f['detail'])}\n"
+        for item in summary["extracted"]:
+            yield f"extracted LCN {item['lcn']}+{item['clusters']} to {item['file']}  sha256={item['sha256']}\n"
+
+    def as_json(rows, summary):
+        yield json.dumps({"volume": summary["volume"], "coverage": summary["coverage"], "findings": list(rows),
+                          "extracted": summary["extracted"]}, indent=2) + "\n"
+
+    return Result("check-volume", FINDING_COLUMNS, findings, {"txt": as_text, "json": as_json}, summary)
+
+
+# -- check-times ------------------------------------------------------------------------------------
+
+def run_check_times(session, opts, log) -> Result:
+    import time
+
+    from . import timecheck
+
+    _require_ntfs(session, "check-times")
+    root = session.entry(opts.path)["path"]
+    db = session.index.db
+    rows = _directories_under(db, root, "ref, path, kind", kind_dir=False)
+    paths: dict[int, str] = {}
+    for ref, path, _ in rows:
+        paths.setdefault(ref, path)
+    directories = sorted({ref for ref, _, kind in rows if kind == "dir"})
+    wanted = None if root == "/" else set(paths)
+    checks = opts.only or ["mftmirr", "i30", "usn", "logfile"] + (["history"] if opts.history else [])
+    started = time.perf_counter()
+    opened = []  # disks opened for --also, closed when the check is done (the GUI server is long-lived)
+    try:
+        return _check_times(session, opts, log, root, db, paths, directories, wanted, checks, started, opened)
+    finally:
+        for disk in opened:
+            disk.close()
+
+
+def _check_times(session, opts, log, root, db, paths, directories, wanted, checks, started, opened) -> Result:
+    import time
+
+    from . import timecheck
+    from .blob import redact
+
+    reports = {}
+    stitched = log_records = log_from = None
+    history_lines: list[str] = []
+    copies = None
+    if opts.history or opts.also:
+        from . import history
+
+        others = []
+        for spec in opts.also or []:
+            name, _, label = spec.rpartition(":") if ":" in spec and not spec.startswith(("http:", "https:")) \
+                else (spec, "", "")
+            name = name or spec
+            other = cli.open_any(cli.resolve_source(name))
+            opened.append(other)
+            # The name labels the copy in the report: never a SAS token.
+            shown = redact(name) if name.startswith(("http:", "https:")) else name
+            others.append((shown, other, label or session.volume.label, cli.load_keys(name)))
+        try:
+            copies = history.gather(session.disk, session.volume.label, session.keys, others, log)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        log(f"history: {len(copies) - 1} older cop{'y' if len(copies) == 2 else 'ies'} of volume {session.volume.label}")
+        journals = history.read_journals(copies, log)
+        stitched = history.stitch_journals(journals)
+        log_records, log_from, log_lines = history.stitch_logs(copies, log)
+        history_lines = stitched.windows + log_lines
+    if "mftmirr" in checks:
+        from .mftmirror import NAMES, compare, describe
+
+        mirror = compare(session.volume.fh)
+        report = timecheck.Report(coverage={"records compared": mirror.get("records", 0)})
+        if describe(mirror):
+            for item in mirror["differ"]:
+                report.findings.append(timecheck.Finding(
+                    "mftmirr", item["record"], f"/{NAMES[item['record']]}", describe({"differ": [item]})))
+        if getattr(session.volume.fs, "cdexp_mirrored", None):
+            report.coverage["opened through the mirror"] = session.volume.fs.cdexp_mirrored
+        reports["mftmirr"] = report
+    if "i30" in checks:
+        log("check 1/3: $I30 index entries")
+        reports["i30"] = timecheck.check_i30(session.volume, session.disk, db, directories, paths, log)
+    if "usn" in checks:
+        log("check 2/3: $UsnJrnl change journal")
+        if stitched is not None:
+            window = (f"stitched from {len(copies)} copies, continuous since {timecheck._fmt(stitched.continuous_since)}"
+                      if stitched.continuous_since else "empty")
+            reports["usn"] = timecheck.check_usn(session.volume, session.disk, wanted, paths, log,
+                                                 records=stitched.records, window=window)
+        else:
+            reports["usn"] = timecheck.check_usn(session.volume, session.disk, wanted, paths, log)
+    if "logfile" in checks:
+        log("check 3/3: $LogFile")
+        # Time changes made through the API are in the change journal; the $LogFile check needs them.
+        journal = reports.get("usn") or timecheck.check_usn(
+            session.volume, session.disk, wanted, paths, log, records=stitched.records if stitched else None)
+        reports["logfile"] = timecheck.check_logfile(
+            session.volume, session.disk, wanted, paths, log, api_changed=journal.api_changed,
+            tunneled=journal.tunneled, records=log_records, continuous_from=log_from,
+            journal_from=stitched.continuous_since if stitched else None)
+    if "history" in checks and copies is not None:
+        log("check 4/4: older copies of the MFT")
+        journal = reports.get("usn") or timecheck.check_usn(
+            session.volume, session.disk, wanted, paths, log, records=stitched.records)
+        reports["history"] = history.check_history(copies, wanted, paths, journal.api_changed,
+                                                   stitched.continuous_since, log)
+        for gap in stitched.gaps:
+            reports["history"].findings.append(timecheck.Finding(
+                "history", 0, "/$Extend/$UsnJrnl",
+                f"the stitched change journals have a gap between USN {gap[0]} and {gap[1]}: records were "
+                f"lost between the copies, so older ones are reported but not relied on", "note"))
+        for before, after in stitched.id_changes:
+            reports["history"].findings.append(timecheck.Finding(
+                "history", 0, "/$Extend/$UsnJrnl",
+                f"the change journal has a different ID in {after} than in {before}: it was deleted and "
+                f"recreated in between (fsutil usn deletejournal is an anti-forensic step; some backup and "
+                f"indexing software also does it)", "note"))
+    # A file with an 8.3 name has two index entries: report each finding once.
+    findings = list({(f.check, f.ref, f.detail.split(" in its directory")[0]): f
+                     for report in reports.values() for f in report.findings}.values())
+    summary = {"volume": session.volume.label, "path": root, "copies": history_lines,
+               "coverage": {name: report.coverage for name, report in reports.items()}}
+
+    def as_text(rows, summary):
+        rows = list(rows)
+        for line in summary["copies"]:
+            yield f"copy {line}\n"
+        for name, coverage in summary["coverage"].items():
+            yield f"{name}: " + "; ".join(f"{k} {v}" for k, v in coverage.items()) + "\n"
+        yield f"{len(rows)} finding(s)" + (":" if rows else "") + "\n"
+        for f in sorted(rows, key=lambda f: (f["path"], f["check"])):
+            yield (f"[{f['check']}] {f['severity']}: {cli._shown(f['path'], path=True)}  @{f['ref']}\n"
+                   f"    {cli._printable(f['detail'])}\n")
+
+    def as_json(rows, summary):
+        yield json.dumps({"volume": summary["volume"], "path": summary["path"], "copies": summary["copies"],
+                          "coverage": summary["coverage"], "findings": list(rows)}, indent=2) + "\n"
+
+    result = Result("check-times", FINDING_COLUMNS, [vars(f) for f in findings],
+                    {"txt": as_text, "json": as_json}, summary)
+    result.notes.append(f"{time.perf_counter() - started:.1f} s; {session.disk.stats}")
+    return result
+
+
+# -- diff, timeline, pageranges, collect ------------------------------------------------------------
+
+def run_diff(a, b, opts) -> Result:
+    case_insensitive = a.case_insensitive and b.case_insensitive
+
+    def entries(session):
+        rows = {}
+        for row in session.index.db.execute("SELECT * FROM entries WHERE deleted = 0"):
+            key = row["path"].lower() if case_insensitive else row["path"]
+            rows[key] = row
+        return rows
+
+    old, new = entries(a), entries(b)
+    changes = []
+    for key in sorted(set(old) | set(new)):
+        before, after = old.get(key), new.get(key)
+        if before is None:
+            changes.append(("added", after, None))
+        elif after is None:
+            changes.append(("removed", before, None))
+        elif before["kind"] != "dir" or after["kind"] != "dir":
+            what = []
+            if before["kind"] != after["kind"]:
+                what.append(f"kind {before['kind']} -> {after['kind']}")
+            if before["size"] != after["size"]:
+                what.append(f"size {before['size']} -> {after['size']}")
+            if before["mtime"] != after["mtime"]:
+                what.append(f"modified {cli._time(before['mtime'])} -> {cli._time(after['mtime'])}")
+            if before["ref"] != after["ref"] and a.volume.fs_type == b.volume.fs_type:
+                what.append(f"record {before['ref']} -> {after['ref']}")
+            if (before["streams"] or "{}") != (after["streams"] or "{}"):
+                what.append("streams changed")
+            if what:
+                changes.append(("modified", after, "; ".join(what)))
+    if opts.only:
+        changes = [change for change in changes if change[0] in opts.only]
+    rows = [{"change": c, "path": r["path"], "kind": r["kind"], "size": r["size"], "detail": d} for c, r, d in changes]
+    counts = {c: sum(1 for x in rows if x["change"] == c) for c in ("added", "removed", "modified")}
+    marks = {"added": "+", "removed": "-", "modified": "M"}
+
+    def as_text(rows, _summary):
+        for row in rows:
+            yield f"{marks[row['change']]} {cli._printable(row['path'])}" + (f"   ({row['detail']})" if row["detail"] else "") + "\n"
+
+    def as_json(rows, _summary):
+        yield json.dumps(list(rows), indent=1) + "\n"
+
+    result = Result("diff", [("change", "change"), ("path", "path"), ("kind", "kind"), ("size", "size"),
+                             ("detail", "detail")], rows, {"txt": as_text, "json": as_json}, {"counts": counts})
+    result.notes.append(f"{counts['added']} added, {counts['removed']} removed, {counts['modified']} modified")
+    return result
+
+
+TIMELINE_MODES = {"dir": "d/drwxr-xr-x", "file": "r/rrwxr-xr-x", "symlink": "l/lrwxrwxrwx"}
+
+
+def run_timeline(session, opts) -> Result:
+    def seconds(ns):
+        return 0 if ns is None else int(ns) // 1_000_000_000
+
+    def rows():
+        for row in session.index.timeline(include_deleted=not opts.no_deleted):
+            name = cli._printable(row["path"]) + (" (deleted)" if row["deleted"] else "")
+            mode = TIMELINE_MODES.get(row["kind"], "-/----------")
+            yield {"name": name, "inode": row["ref"] or 0, "mode": mode, "size": row["size"] or 0,
+                   "atime": seconds(row["atime"]), "mtime": seconds(row["mtime"]), "ctime": seconds(row["ctime"]),
+                   "crtime": seconds(row["btime"])}
+            if row["fn_btime"] is not None:  # NTFS $FILE_NAME times, useful for spotting timestomping
+                yield {"name": name + " ($FILE_NAME)", "inode": row["ref"] or 0, "mode": mode, "size": row["size"] or 0,
+                       "atime": seconds(row["fn_atime"]), "mtime": seconds(row["fn_mtime"]),
+                       "ctime": seconds(row["fn_ctime"]), "crtime": seconds(row["fn_btime"])}
+
+    def as_bodyfile(rows, _summary):
+        for r in rows:
+            yield "|".join(["0", r["name"].replace("|", "\\|"), str(r["inode"]), r["mode"], "0", "0", str(r["size"]),
+                            str(r["atime"]), str(r["mtime"]), str(r["ctime"]), str(r["crtime"])]) + "\n"
+
+    return Result("timeline", [("name", "name"), ("inode", "inode"), ("mode", "mode"), ("size", "size"),
+                               ("atime", "accessed (s)"), ("mtime", "modified (s)"), ("ctime", "changed (s)"),
+                               ("crtime", "created (s)")], rows(), {"bodyfile": as_bodyfile})
+
+
+def run_pageranges(disk) -> Result:
+    if disk.allocated is None:
+        raise SystemExit("this source does not support Get Page Ranges")
+    rows = [{"start": start, "end": end, "length": end - start} for start, end in disk.allocated]
+    used = sum(r["length"] for r in rows)
+
+    def as_text(rows, _summary):
+        for r in rows:
+            yield f"{r['start']}\t{r['end']}\t{r['length']}\n"
+
+    result = Result("pageranges", [("start", "start"), ("end", "end"), ("length", "length")], rows,
+                    {"txt": as_text}, {"written": used, "size": disk.size})
+    result.notes.append(f"{len(rows)} ranges, {used / 2**30:.2f} GiB written of {disk.size / 2**30:.2f} GiB")
+    return result
+
+
+def select_collect(session, opts) -> tuple[list[str], list, int]:
+    """The (entry, stream) pairs `collect` copies, the target names, and their total size."""
+    from . import targets
+
+    names = opts.target or targets.DEFAULTS.get(session.volume.fs_type)
+    if not names:
+        raise SystemExit(f"no default targets for {session.volume.fs_type}; pass -t (see --list)")
+    case_insensitive = session.volume.fs_type in ("ntfs", "fat", "exfat")
+    try:
+        selected = list(targets.select(session.index, names, case_insensitive, include_deleted=opts.deleted))
+        if not opts.no_streams:  # e.g. Zone.Identifier on downloads, or data hidden in a stream
+            expanded, seen = [], set()
+            for entry, stream in selected:
+                for item in [(entry, stream)] if stream else cli._with_streams([entry]):
+                    if (item[0]["id"], item[1]) not in seen:
+                        seen.add((item[0]["id"], item[1]))
+                        expanded.append(item)
+            selected = expanded
+    except KeyError as exc:
+        raise SystemExit(str(exc).strip("'\""))
+    total = sum((json.loads(e["streams"] or "{}").get(st, 0) if st else (e["size"] or 0)) for e, st in selected)
+    return names, selected, total
+
+
+def run_collect_dry(session, opts) -> Result:
+    names, selected, total = select_collect(session, opts)
+    rows = [{"path": entry["path"] + (f":{stream}" if stream else ""),
+             "size": (json.loads(entry["streams"] or "{}").get(stream, 0) if stream else entry["size"]),
+             "deleted": bool(entry["deleted"])} for entry, stream in selected]
+
+    def as_text(rows, _summary):
+        for r in rows:
+            yield cli._printable(r["path"]) + "\n"
+
+    return Result("collect", [("path", "path"), ("size", "size"), ("deleted", "deleted")], rows, {"txt": as_text},
+                  {"targets": names, "files": len(rows), "bytes": total},
+                  [f"targets {', '.join(names)}: {len(rows)} files, {cli._size(total)}"])

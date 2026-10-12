@@ -198,6 +198,9 @@ For performance figures, see the [research log](../research-log.md).
   stream result shows as `NAME:STREAM` (for example `Tracing:test.dll`), and opening, downloading
   or exporting it acts on that stream. At most 5000 results are shown; a banner says when there were
   more. **Clear search** returns to the folder.
+- **Search filter** (the list left of the box) is `cdexp find --with`: only entries with extended
+  attributes (`ea`, `unusual-ea`), an object ID, an 8.3 short name (`short-name`, `odd-short-name`),
+  `truncated-times` or a TxF marker. With a filter, an empty box searches every entry.
 - **Copy path** copies the selected paths (one per line), or the current folder's path.
 - **Refresh** reloads the folder or the search.
 
@@ -222,6 +225,14 @@ Select one file and click **Download**, double-click it, or press Enter. Your br
 the file's name. To download an alternate data stream, use the download button next to the stream
 in the Properties pane; it is saved as `NAME_STREAM`.
 
+On NTFS, the Properties pane also offers the other things `cdexp cat` can write:
+
+| Button | CLI | Saved as |
+|---|---|---|
+| **Download file slack** (files) | `cat --slack` | `NAME.slack` |
+| **Download MFT record slack** (files and folders) | `cat --record-slack` | `NAME.record-slack` |
+| **Download raw (past valid data length)** (when the valid data length is below the size) | `cat --raw` | `NAME.raw` |
+
 Downloads are not hashed or logged in a manifest. For evidence, use Export.
 
 ## Exporting files
@@ -238,7 +249,9 @@ column is `gui`.
    `HOME/cdexp-export/DISK-TIMESTAMP`. The folder is created if needed.
 4. Choose whether to **Include deleted files**. The box is checked by default if your selection
    contains a deleted entry.
-5. Click **Export**.
+5. **Include alternate data streams** is on by default, as in `cdexp cp`; clear it for
+   `cp --no-streams`.
+6. Click **Export**.
 
 Folders are exported recursively. The export runs in the background; follow it in Activities, where
 you can **Cancel** it and copy the output folder path. Cancelling stops before the next file; files
@@ -252,8 +265,8 @@ nothing is written outside the output folder.
 When the export finishes, Activities shows `Exported X of Y file(s) to FOLDER`, and the number of
 failures with the first error. A file that fails is skipped and the rest continue.
 
-Export copies files only. To extract an alternate data stream with a manifest row, use
-`cdexp cp DISK 'PATH:STREAM'`.
+A stream found by a search (`NAME:STREAM`) is exported on its own as `NAME[STREAM]`, as
+`cdexp cp DISK 'PATH:STREAM'` does.
 
 ## Encrypted volumes
 
@@ -305,6 +318,10 @@ any other LUKS volume.
 
 | Volume state | Shown as | What you can do |
 |---|---|---|
+For any other detached header, enter it in the Unlock dialog's **Detached header** field (LUKS
+only) as `LABEL:PATH`: the volume label and the path of the header file on that volume, as
+`cdexp unlock --header` takes it.
+
 | Locked: no saved key, or a saved key that failed when the GUI tried it | Lock icon, and "BitLocker, locked" or "LUKS, locked" instead of a filesystem. The description starts with ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` `` (`Luks-encrypted` for LUKS). | **Unlock…** only. There is no Open or Build index. |
 | Key saved and working | The filesystem inside, for example NTFS. The description starts with `Bitlocker (unlocked with saved key)` (or `Luks (...)`). | Open and index it as usual. |
 
@@ -319,11 +336,60 @@ volume is still listed as unlocked, and opening it fails with
 The GUI decrypts locally with the saved key. Only ciphertext is downloaded. See
 [cli.md](cli.md#unlock) and [azure/disk-encryption.md](../azure/disk-encryption.md).
 
+## Analyzing a volume
+
+![The check-volume results](../screenshots/22-check-volume-results.png)
+
+The **Analyze** menu (in the folder view's command bar, and in a volume's `...` menu in the tree)
+runs the command line's analyses on the volume. Each opens a dialog with the command's options,
+labelled with their CLI flags, and runs in the background (Activities shows its progress; it can be
+cancelled). The volume must be indexed.
+
+| Menu item | CLI | Saved as |
+|---|---|---|
+| Check volume… (NTFS) | `check-volume` | text, JSON |
+| Check timestamps… (NTFS) | `check-times`, with `--only`, `--history` and `--also` | text, JSON |
+| Change journal… (NTFS) | `journal`, with every filter, `--rules` and `--summary` | CSV, JSON, bodyfile (text and JSON with `--summary`) |
+| Index slack… (NTFS) | `index-slack`, with `PATH` and `--all` | CSV, JSON, bodyfile |
+| Timeline… | `timeline` | bodyfile |
+| Collect… | `collect`: targets, `--deleted`, `--no-streams`, and either `--dry-run` or a folder to copy into (an export, with the manifest) | text (dry run) |
+| Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only` | text, JSON |
+| Page ranges… (the disk's `...` menu, and the disk overview) | `pageranges` | text |
+
+When an analysis finishes, its results open in a tab: the coverage and counts the CLI prints, notes,
+and the rows in pages of 500. **Save as** writes the results in each of the command's formats, and
+the file is the same, byte for byte, as the command line's output with the same options (the GUI
+runs the same code; `tests/test_gui_parity.py` checks every format). **Open results** in Activities
+reopens the tab. Results stay until the Activities list is cleared or the GUI stops; they are kept
+in a private folder (`~/.config/clouddiskexplorer/gui/results`, mode 0700) meanwhile, since they
+hold names and paths from the evidence.
+
+## Azure view
+
+The cloud button in the activity bar shows the Azure view, which does what `cdexp azure` does with
+your `az login`:
+
+- **Disks and snapshots** of the chosen subscription (`azure disks`), with their resource group,
+  location, size, state, VM or source disk, and a warning when Azure Disk Encryption means a key is
+  needed.
+- **Open…** (`azure open`): a name and a SAS lifetime. A disk can only be opened by ticking
+  **Create an incremental snapshot first**, which writes to your subscription; the disk itself is
+  never read.
+- **Opened**: the names opened this way, with their expiry, **Renew…** (`azure renew`) and
+  **Close…** (`azure close`: revokes the SAS and removes the name). **Also delete the snapshot** is
+  offered only for snapshots Cloud Disk Explorer created.
+
 ## Removing a disk
 
-Choose **Remove from list** from the disk's `...` menu. This removes the name from `sources.json`.
-It does not delete the cache, the index, saved keys, or a SAS file created by `cdexp azure open`,
-and it does not revoke access in Azure. Use `cdexp azure close` for that.
+Choose **Remove from list** from the disk's `...` menu (`cdexp remove NAME` on the command line).
+This removes the name from `sources.json`. It does not delete the cache, the index, saved keys, or
+a SAS file created by `cdexp azure open`, and it does not revoke access in Azure. Use Close… in the
+Azure view, or `cdexp azure close`, for that.
+
+## Parity with the command line
+
+Every CLI command has a GUI equivalent; the table is in the
+[API reference](../reference/gui-api.md#parity-with-the-command-line).
 
 ## Security model
 

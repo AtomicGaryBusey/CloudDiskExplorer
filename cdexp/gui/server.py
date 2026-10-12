@@ -41,6 +41,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from .. import __version__, cli, files
 from ..index import build_index
 from .export import collect_targets, export
+from .analysis import Analyses, clean_stale_results
 from .jobs import JobManager
 from .state import MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, entry_json, iso_time, resolve_entry, scrub
 
@@ -88,21 +89,24 @@ class App:
         self.token = token or secrets.token_urlsafe(32)
         self.library = Library()
         self.jobs = JobManager()
+        self.analyses = Analyses(self)
+        clean_stale_results()
         self.port = 0
         self.lock = threading.Lock()
-        # ticket -> (expiry, disk, volume, path, ref, stream)
+        # ticket -> (expiry, disk, volume, path, ref, stream, variant)
         self._tickets: dict[str, tuple] = {}
 
     # -- download tickets --------------------------------------------------------------------
 
-    def downloadable(self, name, label, path, ref=None, stream=""):
-        """Resolve a file (and optional NTFS alternate data stream) for download."""
+    def downloadable(self, name, label, path, ref=None, stream="", variant=""):
+        """Resolve a file (and optional NTFS alternate data stream) for download; directories only for
+        their MFT record slack (`cat DIR --record-slack`)."""
         state = self.volume(name, label)
         with state.index_lock:
             entry = resolve_entry(state.require_index(), str(path), ref)
         if entry is None:
             raise ApiError(404, f"not found: {path}", "not_found")
-        if entry["kind"] == "dir":
+        if entry["kind"] == "dir" and variant != "record-slack":
             raise ApiError(400, f"{entry['path']} is a directory; use export", "is_directory")
         stream = str(stream or "")
         if stream and stream not in entry_json(entry)["streams"]:
@@ -110,16 +114,21 @@ class App:
         return state, entry, stream
 
     def issue_ticket(self, name, label, body) -> dict:
-        _, entry, stream = self.downloadable(name, label, body.get("path", ""), body.get("ref"), body.get("stream"))
+        variant = body.get("variant") or ""
+        if variant not in ("", "raw", "slack", "record-slack"):
+            raise ApiError(400, "variant must be raw, slack or record-slack (cat --raw, --slack, --record-slack)",
+                           "bad_request")
+        _, entry, stream = self.downloadable(name, label, body.get("path", ""), body.get("ref"), body.get("stream"),
+                                             variant)
         ticket = secrets.token_urlsafe(24)
         now = time.monotonic()
         with self.lock:
             self._tickets = {k: v for k, v in self._tickets.items() if v[0] > now}
-            self._tickets[ticket] = (now + TICKET_SECONDS, name, label, entry["path"], entry["ref"], stream)
+            self._tickets[ticket] = (now + TICKET_SECONDS, name, label, entry["path"], entry["ref"], stream, variant)
         return {"ticket": ticket, "expires_in": TICKET_SECONDS}
 
     def redeem_ticket(self, ticket: str, name, label, consume: bool = True) -> tuple:
-        """Consume a ticket; return the (path, ref, stream) it grants if issued for this disk and volume.
+        """Consume a ticket; return the (path, ref, stream, variant) it grants if issued for this disk and volume.
 
         With consume=False (HEAD requests) the ticket is checked but stays valid.
         """
@@ -205,7 +214,11 @@ class App:
         methods = [m for m in ("recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault")
                    if m in body]
         extra = set(body) - {"recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault",
-                             "snapshot", "vault"}
+                             "snapshot", "vault", "header"}
+        header = body.get("header")
+        if header is not None and (not isinstance(header, str) or not re.fullmatch(r"[^:\s]+:/\S.*", header)
+                                   or "recovery_password" in body or "bek_base64" in body):
+            raise ApiError(400, "header must be LABEL:/PATH of a detached LUKS header (with a LUKS key)", "bad_request")
         if len(methods) != 1 or extra or (("snapshot" in body or "vault" in body) and methods != ["keyvault"]):
             raise ApiError(400, "give exactly one of recovery_password, bek_base64, passphrase, keyfile_base64 "
                                 "or keyvault (snapshot and vault only with keyvault)", "bad_request")
@@ -267,7 +280,7 @@ class App:
                 raise ApiError(502, "Key Vault returned a key Cloud Disk Explorer could not read", "keyvault_failed") from None
 
         try:
-            return self.library.disk(name).unlock_volume(label, get_key)
+            return self.library.disk(name).unlock_volume(label, get_key, header=header)
         except ApiError:
             raise
         except Exception as exc:
@@ -280,6 +293,10 @@ class App:
     def start_index(self, name, label, body):
         state = self.volume(name, label)
         rebuild = bool(body.get("rebuild"))
+        if rebuild and any(j["status"] == "running" and j["kind"] == "analysis" and j.get("disk") == name
+                           and j.get("volume") == label for j in self.jobs.list()):
+            raise ApiError(409, "an analysis of this volume is running; rebuild the index when it has finished",
+                           "busy")
         with self.lock:
             if state.index_job is not None:
                 job = self.jobs.get(state.index_job)
@@ -362,19 +379,58 @@ class App:
 
     def find(self, name, label, query):
         state = self.volume(name, label)
-        pattern = query.get("pattern", "").strip()
+        filters = [f for f in query.get("with", "").split(",") if f]
+        if set(filters) - set(cli.WITH_FILTERS):
+            raise ApiError(400, f"with must be among {', '.join(cli.WITH_FILTERS)}", "bad_request")
+        pattern = query.get("pattern", "").strip() or ("*" if filters else "")
         if not pattern:
             raise ApiError(400, "pattern is required", "bad_pattern")
         include_deleted = query.get("deleted", "1") != "0"
         with state.index_lock:
             index = state.require_index()
-            found = [(row["path"], "", entry_json(row)) for row in index.find(pattern, include_deleted)]
+            rows = [row for row in index.find(pattern, include_deleted)
+                    if all(cli.WITH_FILTERS[f](row) for f in filters)]
+            found = [(row["path"], "", entry_json(row)) for row in rows]
             # Alternate data stream names match too (*.dll finds C:\Windows\Tracing:x.dll); such a
-            # result is the owning entry plus "stream".
-            found += [(row["path"], stream, {**entry_json(row), "stream": stream})
-                      for row, stream in index.find_streams(pattern, include_deleted)]
+            # result is the owning entry plus "stream". `find --with` lists entries, not streams.
+            if not filters:
+                found += [(row["path"], stream, {**entry_json(row), "stream": stream})
+                          for row, stream in index.find_streams(pattern, include_deleted)]
         found.sort(key=lambda item: (item[0], item[1]))
         return [entry for _, _, entry in found[:FIND_LIMIT]], len(found) > FIND_LIMIT
+
+    def index_running(self, state: VolumeState) -> bool:
+        if state.index_job is None:
+            return False
+        try:
+            return self.jobs.get(state.index_job).status == "running"
+        except ApiError:
+            return False
+
+    def azure_open(self, body):
+        """`cdexp azure open` as a job: snapshotting a disk takes a while."""
+        target, name = body.get("target"), body.get("name")
+        if not isinstance(target, str) or not target.strip():
+            raise ApiError(400, "target (a disk or snapshot name, or a resource ID) is required", "bad_request")
+        if not isinstance(name, str) or not NAME_RE.match(name):
+            raise ApiError(400, "a name is required (no slashes or control characters)", "bad_name")
+        duration = _duration(body.get("duration", "4h"))
+        if name in cli._load_sources():
+            raise ApiError(409, f"{name!r} is already a saved name; choose another, or renew or remove it first",
+                           "name_taken")
+        subscription = body.get("subscription")
+        if subscription is not None and not isinstance(subscription, str):
+            raise ApiError(400, "subscription must be text", "bad_request")
+        snapshot = body.get("snapshot") is True
+
+        def work(job):
+            _azure_call(lambda: cli.azure_open(target.strip(), name, snapshot, duration, subscription,
+                                               lambda message: job.update(str(message), None)))
+            self.library.forget(name)
+            return f"Opened {name}; it is in the disk list"
+
+        job = self.jobs.start("azure", f"Open {target.strip().rsplit('/', 1)[-1]} as {name}", work, disk=name)
+        return {"job": job.to_json()}
 
     def start_export(self, name, label, body):
         state = self.volume(name, label)
@@ -393,12 +449,40 @@ class App:
             raise ApiError(400, "the output folder must be an absolute path", "bad_output")
         if output_path.exists() and not output_path.is_dir():
             raise ApiError(400, f"{output_path} is not a folder", "bad_output")
-        targets = collect_targets(state, paths, bool(body.get("recursive", True)))
+        targets = collect_targets(state, paths, bool(body.get("recursive", True)), bool(body.get("streams", True)))
         deleted = bool(body.get("deleted", False))
         title = f"Export {len(paths)} item(s) from {name} / {label}"
         job = self.jobs.start("export", title, lambda job: export(job, state, targets, output_path, deleted),
                               disk=name, volume=label, output=str(output_path))
         return {"job": job.to_json()}
+
+
+def _azure_module():
+    from .. import azure
+
+    return azure
+
+
+def _azure_call(func):
+    """Run an `az`-backed call; its errors become 502 azure (bad input from the CLI's checks, 400)."""
+    from ..azure import AzureError
+
+    try:
+        return func()
+    except AzureError as exc:
+        raise ApiError(502, scrub(f"azure: {exc}"), "azure") from None
+    except SystemExit as exc:
+        raise ApiError(400, scrub(str(exc.code)), "bad_request") from None
+
+
+def _duration(value) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"\d+(\.\d+)?[smhd]|\d+", value.strip()):
+        raise ApiError(400, "duration must be like 30m, 4h or 1d", "bad_request")
+    try:
+        cli._parse_duration(value.strip())
+    except SystemExit as exc:
+        raise ApiError(400, str(exc.code), "bad_request") from None
+    return value.strip()
 
 
 def index_summary(state: VolumeState) -> str:
@@ -545,10 +629,57 @@ class Handler(BaseHTTPRequestHandler):
                 return self._download(name, label, query)
             case ("POST", "disks", name, "volumes", label, "export"):
                 return self._json(202, app.start_export(name, label, self._body()))
+            case ("POST", "disks", name, "volumes", label, "analysis", kind):
+                return self._json(202, app.analyses.start(name, label, kind, self._body()))
+            case ("POST", "disks", name, "analysis", kind):
+                return self._json(202, app.analyses.start(name, None, kind, self._body()))
+            case ("GET", "collect-targets"):
+                from .. import targets
+
+                return self._json(200, [{"name": name, "description": target["description"],
+                                         "patterns": target["patterns"],
+                                         "default_for": sorted(fs for fs, names in targets.DEFAULTS.items()
+                                                               if name in names)}
+                                        for name, target in targets.TARGETS.items()])
+            case ("GET", "jobs", job_id, "result"):
+                return self._json(200, app.analyses.page(job_id, query))
+            case ("POST", "jobs", job_id, "result-ticket"):
+                return self._json(201, app.analyses.issue_ticket(job_id, self._body()))
+            case ("GET", "jobs", job_id, "result", "download"):
+                return self._result_download(job_id, query)
+            case ("GET", "azure", "subscriptions"):
+                return self._json(200, _azure_call(lambda: [{"id": s["id"], "name": s["name"],
+                                                             "isDefault": bool(s.get("isDefault"))}
+                                                            for s in _azure_module().subscriptions()]))
+            case ("GET", "azure", "resources"):
+                subscription = query.get("subscription", "")
+                if not re.fullmatch(r"[0-9a-fA-F-]{36}", subscription):
+                    raise ApiError(400, "subscription must be a subscription ID", "bad_request")
+                return self._json(200, _azure_call(lambda: cli.azure_resources(subscription)))
+            case ("GET", "azure", "opened"):
+                return self._json(200, cli._azure_state())
+            case ("POST", "azure", "open"):
+                return self._json(202, app.azure_open(self._body()))
+            case ("POST", "azure", "opened", name, "renew"):
+                body = self._body()
+                return self._json(200, _azure_call(lambda: {"expires": cli.azure_renew(
+                    name, _duration(body.get("duration", "4h")), lambda *_: None)["expires"]}))
+            case ("POST", "azure", "opened", name, "close"):
+                body = self._body()
+                entry = cli._azure_state().get(name)
+                if entry is None:
+                    raise ApiError(404, f"{name!r} was not opened with azure open", "not_found")
+                if body.get("delete_snapshot") and not cli._created_by_us(entry):
+                    raise ApiError(409, "refusing to delete a snapshot Cloud Disk Explorer did not create", "not_ours")
+                _azure_call(lambda: cli.azure_close(name, bool(body.get("delete_snapshot")), lambda *_: None))
+                app.library.forget(name)
+                return self._json(200, {"closed": name})
             case ("GET", "jobs"):
                 return self._json(200, app.jobs.list())
             case ("DELETE", "jobs"):
+                before = {job["id"] for job in app.jobs.list()}
                 app.jobs.clear_finished()
+                app.analyses.forget(before - {job["id"] for job in app.jobs.list()})
                 return self._json(200, app.jobs.list())
             case ("POST", "jobs", job_id, "cancel"):
                 job = app.jobs.get(job_id)
@@ -560,17 +691,19 @@ class Handler(BaseHTTPRequestHandler):
         from .. import files
 
         if "ticket" in query:  # the ticket alone decides what is downloaded
-            path, ref, stream = self.app.redeem_ticket(query["ticket"], name, label, consume=self.command != "HEAD")
+            path, ref, stream, variant = self.app.redeem_ticket(query["ticket"], name, label,
+                                                                consume=self.command != "HEAD")
         else:  # header-authenticated (scripts, tests)
             path, ref, stream = query.get("path", ""), query.get("ref"), query.get("stream", "")
-        state, entry, stream = self.app.downloadable(name, label, path, ref, stream)
-        filename = (entry["name"] or "download") + (f"_{stream}" if stream else "")
+            variant = query.get("variant", "")
+        state, entry, stream = self.app.downloadable(name, label, path, ref, stream, variant)
+        filename = (entry["name"] or "download") + (f"_{stream}" if stream else "") + (f".{variant}" if variant else "")
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
         disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
         size = entry_json(entry)["streams"][stream] if stream else None
         with state.fs_lock:
             volume = state.open_volume()
-            chunks = files.stream(volume, state.disk_state.disk, entry, size=size, ads=stream)
+            chunks = self._variant_chunks(volume, state, entry, size, stream, variant)
             try:
                 first = next(chunks, b"")
             except Exception as exc:
@@ -584,6 +717,34 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(first)
             for data in chunks:
                 self.wfile.write(data)
+
+    def _variant_chunks(self, volume, state, entry, size, stream, variant):
+        """The bytes `cdexp cat` writes: the file, or with --slack, --record-slack or --raw."""
+        if variant == "record-slack":
+            if volume.fs_type != "ntfs" or entry["ref"] is None:
+                raise ApiError(400, "record slack exists only for NTFS MFT records", "bad_request")
+            from ..ntfsmeta import record_slack
+
+            return iter([record_slack(volume.fs, entry["ref"])])
+        if variant == "slack":
+            try:
+                return iter([files.slack(volume, entry, stream)])
+            except ValueError as exc:
+                raise ApiError(400, f"{entry['path']}: {exc}", "bad_request") from None
+        return files.stream(volume, state.disk_state.disk, entry, size=size, ads=stream, raw=variant == "raw")
+
+    def _result_download(self, job_id, query):
+        if "ticket" not in query:
+            raise ApiError(401, "a result download needs a ticket", "bad_ticket")
+        stored, fmt, filename = self.app.analyses.redeem(job_id, query["ticket"], consume=self.command != "HEAD")
+        fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
+        disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+        content_type = {"csv": "text/csv", "json": "application/json"}.get(fmt, "text/plain") + "; charset=utf-8"
+        self._headers(200, content_type, {"Content-Disposition": disposition, "Cache-Control": "no-store"})
+        if self.command == "HEAD":
+            return
+        for chunk in stored.result.render(fmt, stored.rows()):
+            self.wfile.write(chunk.encode("utf-8"))
 
     def _static(self, raw):
         path = unquote(raw).lstrip("/") or "index.html"
@@ -670,6 +831,7 @@ def run(args) -> None:
         pass
     finally:
         server.server_close()
+        app.analyses.close()
         app.library.close()
         for path in getattr(app, "launch_files", []):
             path.unlink(missing_ok=True)

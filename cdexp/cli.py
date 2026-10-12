@@ -224,7 +224,7 @@ class Session:
             raise SystemExit(f"not found: {_printable(path)}")
         if len(rows) > 1:
             others = ", ".join(f"@{r['ref']}{' (deleted)' if r['deleted'] else ''}" for r in rows[1:])
-            log(f"note: {len(rows)} entries share this path; using @{rows[0]['ref']}"
+            getattr(self, "note", log)(f"note: {len(rows)} entries share this path; using @{rows[0]['ref']}"
                 f"{' (deleted)' if rows[0]['deleted'] else ''}. Others: {others}")
         return rows[0]
 
@@ -397,6 +397,16 @@ def _describe(value: str) -> str:
     if value.startswith("@"):
         return f"URL in {value[1:]}"
     return redact(value) if value.startswith(("http://", "https://")) else value
+
+
+def cmd_remove(args):
+    """Forget a saved name (as Remove in the GUI): the saved URL goes; cached data and keys stay."""
+    sources = _load_sources()
+    if args.name not in sources:
+        raise SystemExit(f"unknown name {args.name!r}; see `cdexp sources`")
+    del sources[args.name]
+    _save_sources(sources)
+    log(f"removed {args.name}; its cache and any saved keys are kept (`cdexp info` shows the cache path before removal)")
 
 
 def cmd_sources(args):
@@ -994,32 +1004,17 @@ def cmd_collect(args):
                 for pattern in target["patterns"]:
                     print(f"    {pattern}")
         return
-    if not args.disk or not args.output:
-        raise SystemExit("usage: cdexp collect DISK -o OUTPUT [-t TARGET ...]")
+    if not args.disk or not (args.output or args.dry_run):
+        raise SystemExit("usage: cdexp collect DISK -o OUTPUT [-t TARGET ...] (or --dry-run)")
+    from . import ops
+
     session = Session(args)
-    names = args.target or targets.DEFAULTS.get(session.volume.fs_type)
-    if not names:
-        raise SystemExit(f"no default targets for {session.volume.fs_type}; pass -t (see --list)")
-    case_insensitive = session.volume.fs_type in ("ntfs", "fat", "exfat")
-    try:
-        selected = list(targets.select(session.index, names, case_insensitive, include_deleted=args.deleted))
-        if not args.no_streams:  # e.g. Zone.Identifier on downloads, or data hidden in a stream
-            expanded, seen = [], set()
-            for entry, stream in selected:
-                for item in [(entry, stream)] if stream else _with_streams([entry]):
-                    if (item[0]["id"], item[1]) not in seen:
-                        seen.add((item[0]["id"], item[1]))
-                        expanded.append(item)
-            selected = expanded
-    except KeyError as exc:
-        raise SystemExit(str(exc).strip("'\""))
-    total = sum((json.loads(e["streams"] or "{}").get(st, 0) if st else (e["size"] or 0)) for e, st in selected)
-    log(f"targets {', '.join(names)}: {len(selected)} files, {_size(total)}")
     if args.dry_run:
-        for entry, stream in selected:
-            print(_printable(entry["path"] + (f":{stream}" if stream else "")))
+        _emit(ops.run_collect_dry(session, args), "txt")
         session.close()
         return
+    names, selected, total = ops.select_collect(session, args)
+    log(f"targets {', '.join(names)}: {len(selected)} files, {_size(total)}")
     failed = _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
     session.close()
     if failed:
@@ -1030,50 +1025,11 @@ def cmd_diff(args):
     """Compare two volumes' indexes: files added, removed and modified (live entries only)."""
     import argparse as _argparse
 
+    from . import ops
+
     a = Session(_argparse.Namespace(disk=args.disk_a, volume=args.volume_a, rebuild=False))
     b = Session(_argparse.Namespace(disk=args.disk_b, volume=args.volume_b, rebuild=False))
-    case_insensitive = a.case_insensitive and b.case_insensitive
-
-    def entries(session):
-        rows = {}
-        for row in session.index.db.execute("SELECT * FROM entries WHERE deleted = 0"):
-            key = row["path"].lower() if case_insensitive else row["path"]
-            rows[key] = row
-        return rows
-
-    old, new = entries(a), entries(b)
-    changes = []
-    for key in sorted(set(old) | set(new)):
-        before, after = old.get(key), new.get(key)
-        if before is None:
-            changes.append(("added", after, None))
-        elif after is None:
-            changes.append(("removed", before, None))
-        elif before["kind"] != "dir" or after["kind"] != "dir":
-            what = []
-            if before["kind"] != after["kind"]:
-                what.append(f"kind {before['kind']} -> {after['kind']}")
-            if before["size"] != after["size"]:
-                what.append(f"size {before['size']} -> {after['size']}")
-            if before["mtime"] != after["mtime"]:
-                what.append(f"modified {_time(before['mtime'])} -> {_time(after['mtime'])}")
-            if before["ref"] != after["ref"] and a.volume.fs_type == b.volume.fs_type:
-                what.append(f"record {before['ref']} -> {after['ref']}")
-            if (before["streams"] or "{}") != (after["streams"] or "{}"):
-                what.append("streams changed")
-            if what:
-                changes.append(("modified", after, "; ".join(what)))
-    if args.only:
-        changes = [change for change in changes if change[0] in args.only]
-    if args.json:
-        print(json.dumps([{"change": c, "path": r["path"], "kind": r["kind"], "size": r["size"], "detail": d}
-                          for c, r, d in changes], indent=1))
-    else:
-        marks = {"added": "+", "removed": "-", "modified": "M"}
-        for change, row, detail in changes:
-            print(f"{marks[change]} {_printable(row['path'])}" + (f"   ({detail})" if detail else ""))
-    counts = {c: sum(1 for x in changes if x[0] == c) for c in ("added", "removed", "modified")}
-    log(f"{counts['added']} added, {counts['removed']} removed, {counts['modified']} modified")
+    _emit(ops.run_diff(a, b, args), "json" if args.json else "txt")
     a.close()
     b.close()
 
@@ -1092,397 +1048,72 @@ def _when(text: str | None) -> int | None:
     return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
 
 
+def _emit(result, fmt: str, output: str | None = None) -> None:
+    """Write an ops.Result in one of its formats to stdout or a file, then log its notes."""
+    out = open(output, "w", newline="") if output else sys.stdout
+    try:
+        for chunk in result.render(fmt):
+            out.write(chunk)
+    finally:
+        if output:
+            out.close()
+    for note in result.notes:
+        log(note)
+
+
 def cmd_journal(args):
     """List the NTFS change journal ($UsnJrnl:$J) with reasons and reconstructed paths (see cdexp/journal.py)."""
-    import csv
-    from collections import Counter
-
-    from . import journal
+    from . import ops
 
     session = Session(args)
-    if session.volume.fs_type != "ntfs":
-        raise SystemExit("journal works on NTFS volumes only")
-    try:
-        rules = journal.load_rules(args.rules) if args.rules else []
-        wanted = journal.Filter(journal.reason_mask(args.reason or []), _when(args.since), _when(args.until),
-                                args.name, args.ref)
-    except (ValueError, OSError) as exc:
-        raise SystemExit(str(exc))
-    try:
-        session.volume.fs.mft.get("$Extend/$UsnJrnl")
-    except Exception:
-        raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
-                         "system volumes, not always for data volumes) or it was deleted (fsutil usn "
-                         "deletejournal); `journal` on an older snapshot or shadow copy may still find one")
-    live = dict(session.index.db.execute(
-        "SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL"))
-    paths = journal.Paths(session.volume.fs, live)
-    versions: Counter = Counter()
-    summary = journal.Summary()
-    out = open(args.output, "w", newline="") if args.output else sys.stdout
-    writer = csv.writer(out) if args.format == "csv" else None
-    if writer and not args.summary:
-        writer.writerow(["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
-                         "security_id", "version"] + (["rules"] if rules else []))
-    listed = 0
-    try:
-        for record in journal.read(session.volume, session.disk, log, Counter()):
-            paths.learn_ahead(record)
-        for record in journal.read(session.volume, session.disk, lambda *_: None, versions):
-            paths.learn(record)
-            if not wanted.match(record):
-                continue
-            record.path = paths.path(record)
-            record.rules = [rule.id for rule in rules if rule.match(record)]
-            if rules and not record.rules:
-                continue
-            summary.add(record)
-            if args.summary:
-                continue
-            listed += 1
-            reasons = "|".join(journal.flag_names(record.reason, journal.REASONS))
-            if args.format == "bodyfile":
-                out.write(journal.bodyfile_line(record, _printable) + "\n")
-            elif args.format == "json":
-                out.write(json.dumps({
-                    "usn": record.usn, "time": _time_full(record.time), "reasons": reasons.split("|"),
-                    "file": f"{record.ref[0]}-{record.ref[1]}", "parent": f"{record.parent[0]}-{record.parent[1]}",
-                    "name": record.name, "path": record.path,
-                    "attributes": journal.flag_names(record.attributes, journal.ATTRIBUTES),
-                    "source": journal.flag_names(record.source, journal.SOURCES),
-                    "security_id": record.security_id, "version": record.version,
-                    **({"rules": record.rules} if rules else {})}) + "\n")
-            else:
-                writer.writerow([record.usn, _time_full(record.time), reasons, f"{record.ref[0]}-{record.ref[1]}",
-                                 f"{record.parent[0]}-{record.parent[1]}", record.name, record.path,
-                                 "|".join(journal.flag_names(record.attributes, journal.ATTRIBUTES)),
-                                 "|".join(journal.flag_names(record.source, journal.SOURCES)), record.security_id,
-                                 record.version] + (["|".join(record.rules)] if rules else []))
-    except Exception as exc:
-        if isinstance(exc, (SystemExit, KeyboardInterrupt)):
-            raise
-        raise SystemExit(f"the change journal is not readable: {type(exc).__name__}: {exc}")
-    finally:
-        if args.output:
-            out.close()
-    if args.summary:
-        report = summary.as_dict(_time_full)
-        if args.format == "json":
-            print(json.dumps(report, indent=2))
-        else:
-            for key, value in report.items():
-                if isinstance(value, dict):
-                    print(f"{key}:")
-                    for k, v in value.items():
-                        print(f"  {v:>9}  {_printable(k)}")
-                elif isinstance(value, list):
-                    print(f"{key}:")
-                    for item in value:
-                        print(f"  {item['deletions']:>9}  {item['minute']}  {_printable(item['directory'])}")
-                else:
-                    print(f"{key}: {value}")
-    if versions[4]:
-        log(f"{versions[4]} range-tracking records (version 4) not listed")
-    if not args.summary:
-        log(f"{listed} of {sum(versions[v] for v in (2, 3))} records listed"
-            + (f" ({len([r for r in rules])} rules)" if rules else ""))
+    result = ops.run_journal(session, args, log)
+    fmt = ("json" if args.format == "json" else "txt") if args.summary else args.format
+    _emit(result, fmt, args.output)
     session.close()
 
 
 def cmd_index_slack(args):
     """Recover entries from the slack of directory indexes ($I30), see cdexp/indexslack.py."""
-    import csv
-
-    from . import indexslack
-    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+    from . import ops
 
     session = Session(args)
-    if session.volume.fs_type != "ntfs":
-        raise SystemExit("index-slack works on NTFS volumes only")
-    volume, fs, db = session.volume, session.volume.fs, session.index.db
-    root = session.entry(args.path)["path"]
-    if root == "/":
-        rows = db.execute("SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL")
-    else:
-        like = root.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
-        rows = db.execute("SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL "
-                          "AND (path = ? OR path LIKE ? ESCAPE '\\')", (root, like))
-    directories = dict(rows.fetchall())
-    if volume.is_contiguous:
-        ranges = []
-        for segment in directories:
-            try:
-                runs = fs.mft.get(segment).dataruns("$I30", ATTRIBUTE_TYPE_CODE.INDEX_ALLOCATION)
-            except Exception:
-                continue
-            ranges += [(volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
-                       for lcn, count in runs if lcn is not None]
-        if ranges:
-            log(f"prefetching the $I30 indexes of {len(directories)} directories "
-                f"({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
-            session.disk.prefetch_ranges(ranges)
-    segments = fs.mft.get(0).size() // fs._record_size
-
-    def current_path(segment):
-        row = db.execute("SELECT path FROM entries WHERE ref = ? AND deleted = 0 LIMIT 1", (segment,)).fetchone()
-        return row[0] if row else None
-
-    out = open(args.output, "w", newline="") if args.output else sys.stdout
-    writer = csv.writer(out) if args.format == "csv" else None
-    if writer:
-        writer.writerow(["path", "status", "now", "file", "created", "modified", "changed", "accessed", "size",
-                         "allocated", "namespace", "directory_ref", "vcn", "offset", "free_block", "copies"])
-    records: dict = {}
-    counts: dict[str, int] = {}
-    unreadable = 0
-    namespaces = {0: "POSIX", 1: "WIN32", 2: "DOS", 3: "WIN32_AND_DOS"}
-    for number, (segment, directory) in enumerate(sorted(directories.items(), key=lambda item: item[1])):
-        if number and number % 5000 == 0:
-            log(f"{number} of {len(directories)} directories")
-        try:
-            hits = indexslack.scan_directory(fs, segment, segments)
-            live = indexslack.live_entries(fs, segment) if hits else set()
-        except Exception:
-            unreadable += 1
-            continue
-        for hit in hits:
-            indexslack.classify(fs, hit, live, current_path, records)
-            counts[hit.status] = counts.get(hit.status, 0) + 1
-            if hit.status in indexslack.HIDDEN and not args.all:
-                continue
-            path = f"{'' if directory == '/' else directory}/{hit.name}"
-            ref = f"{hit.ref[0]}-{hit.ref[1]}" if hit.ref else ""
-            b, m, c, a = (_time_full(t) for t in hit.times)
-            if args.format == "bodyfile":
-                seconds = [str(t // 1_000_000_000) for t in (hit.times[3], hit.times[1], hit.times[2], hit.times[0])]
-                out.write("|".join(["0", f"{_printable(path)} ($I30 slack: {hit.status})".replace("|", "\\|"),
-                                    str(hit.ref[0] if hit.ref else 0), "r/rrwxr-xr-x", "0", "0", str(hit.size),
-                                    *seconds]) + "\n")
-            elif args.format == "json":
-                out.write(json.dumps({
-                    "path": path, "status": hit.status, "now": hit.now or None, "file": ref or None,
-                    "created": b, "modified": m, "changed": c, "accessed": a, "size": hit.size,
-                    "allocated": hit.allocated, "namespace": namespaces[hit.namespace], "directory_ref": segment,
-                    "vcn": hit.vcn, "offset": hit.offset, "free_block": hit.free_block, "copies": hit.copies}) + "\n")
-            else:
-                writer.writerow([path, hit.status, hit.now, ref, b, m, c, a, hit.size, hit.allocated,
-                                 namespaces[hit.namespace], segment, hit.vcn, hit.offset, int(hit.free_block),
-                                 hit.copies])
-    if args.output:
-        out.close()
-    shown = ", ".join(f"{count} {status}" for status, count in sorted(counts.items()))
-    log(f"{len(directories)} directories scanned ({unreadable} unreadable): {shown or 'no entries in slack'}"
-        + ("" if args.all else "; stale copies of live entries not listed (--all)"))
+    _emit(ops.run_index_slack(session, args, log), args.format, args.output)
     session.close()
 
 
 def cmd_check_volume(args):
-    """Structural NTFS checks: $MFTMirr, the backup boot sector and $BadClus (see cdexp/volcheck.py)."""
-    from . import extendcheck, mftmirror, volcheck
+    """Structural NTFS checks: $MFTMirr, the boot sector backup, $BadClus, $Extend indexes (see cdexp/ops.py)."""
+    from . import ops
 
     session = Session(args)
-    if session.volume.fs_type != "ntfs":
-        raise SystemExit("check-volume works on NTFS volumes only")
-    volume = session.volume
-    paths = dict(session.index.db.execute(
-        "SELECT ref, path FROM entries WHERE deleted = 0 AND ref IS NOT NULL ORDER BY path DESC"))
-    mirror = mftmirror.compare(volume.fh)
-    boot = volcheck.check_boot(volume, session.disk)
-    bad = volcheck.bad_clusters(volume)
-    findings = []
-    if mftmirror.describe(mirror):
-        findings.append({"check": "mftmirr", "severity": "inconsistent", "detail": mftmirror.describe(mirror)})
-    if getattr(volume.fs, "cdexp_mirrored", None):
-        findings.append({"check": "mftmirr", "severity": "inconsistent",
-                         "detail": f"$MFT records {volume.fs.cdexp_mirrored} are broken; the volume was opened "
-                                   f"through $MFTMirr's copies"})
-    if boot["status"] == "differs":
-        findings.append({"check": "boot", "severity": "inconsistent",
-                         "detail": f"the backup boot sector ({boot['where']}, byte {boot['offset']}) differs from "
-                                   f"the boot sector in: {', '.join(boot['regions'])}. One of them was changed "
-                                   f"after formatting (bootkits and wipers change the boot sector)"})
-    elif boot["status"] == "not found":
-        findings.append({"check": "boot", "severity": "note",
-                         "detail": "no backup boot sector found in the volume's last sector or just after the "
-                                   "partition"})
-    if bad:
-        clusters = sum(count for _, count in bad)
-        findings.append({"check": "badclus", "severity": "inconsistent",
-                         "detail": f"$BadClus marks {clusters} cluster(s) bad in {len(bad)} run(s) (LCN "
-                                   + ", ".join(f"{lcn}+{count}" for lcn, count in bad[:10])
-                                   + "). A virtual disk has no bad sectors: data may be hidden there. Export "
-                                     "them with --extract-bad"})
-    extend_coverage, extend_findings = extendcheck.check(volume, paths, log)
-    findings += [{"check": f.check, "severity": "inconsistent", "path": f.path, "ref": f.ref, "detail": f.detail}
-                 for f in extend_findings]
-    extracted = volcheck.extract_bad(volume, session.disk, bad, Path(args.extract_bad)) if args.extract_bad and bad else []
-    coverage = {"mftmirr": f"{mirror.get('records', 0)} records compared",
-                "boot": boot["status"] + (f" ({boot['where']})" if "where" in boot else ""),
-                "badclus": f"{sum(c for _, c in bad)} bad cluster(s)", **extend_coverage}
-    if args.json:
-        print(json.dumps({"volume": volume.label, "coverage": coverage, "findings": findings,
-                          "extracted": extracted}, indent=2))
-    else:
-        for name, value in coverage.items():
-            print(f"{name}: {value}")
-        print(f"{len(findings)} finding(s)" + (":" if findings else ""))
-        for f in findings:
-            where = f"{_printable(f['path'])}  @{f['ref']}: " if "path" in f else ""
-            print(f"[{f['check']}] {f['severity']}: {where}{_printable(f['detail'])}")
-        for item in extracted:
-            print(f"extracted LCN {item['lcn']}+{item['clusters']} to {item['file']}  sha256={item['sha256']}")
+    _emit(ops.run_check_volume(session, args, log), "json" if args.json else "txt")
     session.close()
 
 
 def cmd_check_times(args):
     """Cross-check NTFS timestamps against $I30, $UsnJrnl and $LogFile (see cdexp/timecheck.py)."""
-    from . import timecheck
+    from . import ops
 
     session = Session(args)
-    if session.volume.fs_type != "ntfs":
-        raise SystemExit("check-times works on NTFS volumes only")
-    root = session.entry(args.path)["path"]
-    db = session.index.db
-    if root == "/":
-        rows = db.execute("SELECT ref, path, kind FROM entries WHERE deleted = 0 AND ref IS NOT NULL").fetchall()
-    else:
-        like = root.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
-        rows = db.execute("SELECT ref, path, kind FROM entries WHERE deleted = 0 AND ref IS NOT NULL AND "
-                          "(path = ? OR path LIKE ? ESCAPE '\\')", (root, like)).fetchall()
-    paths: dict[int, str] = {}
-    for ref, path, _ in rows:
-        paths.setdefault(ref, path)
-    directories = sorted({ref for ref, _, kind in rows if kind == "dir"})
-    wanted = None if root == "/" else set(paths)
-    checks = args.only or ["mftmirr", "i30", "usn", "logfile"] + (["history"] if args.history else [])
-    started = time.perf_counter()
-    reports = {}
-    stitched = log_records = log_from = None
-    history_lines: list[str] = []
-    copies = None
-    if args.history or args.also:
-        from . import history
-
-        others = []
-        for spec in args.also:
-            name, _, label = spec.rpartition(":") if ":" in spec and not spec.startswith(("http:", "https:")) \
-                else (spec, "", "")
-            name = name or spec
-            other = open_any(resolve_source(name))
-            others.append((name, other, label or session.volume.label, load_keys(name)))
-        try:
-            copies = history.gather(session.disk, session.volume.label, session.keys, others, log)
-        except ValueError as exc:
-            raise SystemExit(str(exc))
-        log(f"history: {len(copies) - 1} older cop{'y' if len(copies) == 2 else 'ies'} of volume {session.volume.label}")
-        journals = history.read_journals(copies, log)
-        stitched = history.stitch_journals(journals)
-        log_records, log_from, log_lines = history.stitch_logs(copies, log)
-        history_lines = stitched.windows + log_lines
-    if "mftmirr" in checks:
-        from .mftmirror import NAMES, compare, describe
-
-        mirror = compare(session.volume.fh)
-        report = timecheck.Report(coverage={"records compared": mirror.get("records", 0)})
-        if describe(mirror):
-            for item in mirror["differ"]:
-                report.findings.append(timecheck.Finding(
-                    "mftmirr", item["record"], f"/{NAMES[item['record']]}", describe({"differ": [item]})))
-        if getattr(session.volume.fs, "cdexp_mirrored", None):
-            report.coverage["opened through the mirror"] = session.volume.fs.cdexp_mirrored
-        reports["mftmirr"] = report
-    if "i30" in checks:
-        log("check 1/3: $I30 index entries")
-        reports["i30"] = timecheck.check_i30(session.volume, session.disk, db, directories, paths, log)
-    if "usn" in checks:
-        log("check 2/3: $UsnJrnl change journal")
-        if stitched is not None:
-            window = (f"stitched from {len(copies)} copies, continuous since {timecheck._fmt(stitched.continuous_since)}"
-                      if stitched.continuous_since else "empty")
-            reports["usn"] = timecheck.check_usn(session.volume, session.disk, wanted, paths, log,
-                                                 records=stitched.records, window=window)
-        else:
-            reports["usn"] = timecheck.check_usn(session.volume, session.disk, wanted, paths, log)
-    if "logfile" in checks:
-        log("check 3/3: $LogFile")
-        # Time changes made through the API are in the change journal; the $LogFile check needs them.
-        journal = reports.get("usn") or timecheck.check_usn(
-            session.volume, session.disk, wanted, paths, log, records=stitched.records if stitched else None)
-        reports["logfile"] = timecheck.check_logfile(
-            session.volume, session.disk, wanted, paths, log, api_changed=journal.api_changed,
-            tunneled=journal.tunneled, records=log_records, continuous_from=log_from,
-            journal_from=stitched.continuous_since if stitched else None)
-    if "history" in checks and copies is not None:
-        log("check 4/4: older copies of the MFT")
-        journal = reports.get("usn") or timecheck.check_usn(
-            session.volume, session.disk, wanted, paths, log, records=stitched.records)
-        reports["history"] = history.check_history(copies, wanted, paths, journal.api_changed,
-                                                   stitched.continuous_since, log)
-        for gap in stitched.gaps:
-            reports["history"].findings.append(timecheck.Finding(
-                "history", 0, "/$Extend/$UsnJrnl",
-                f"the stitched change journals have a gap between USN {gap[0]} and {gap[1]}: records were "
-                f"lost between the copies, so older ones are reported but not relied on", "note"))
-        for before, after in stitched.id_changes:
-            reports["history"].findings.append(timecheck.Finding(
-                "history", 0, "/$Extend/$UsnJrnl",
-                f"the change journal has a different ID in {after} than in {before}: it was deleted and "
-                f"recreated in between (fsutil usn deletejournal is an anti-forensic step; some backup and "
-                f"indexing software also does it)", "note"))
-    # A file with an 8.3 name has two index entries: report each finding once.
-    findings = list({(f.check, f.ref, f.detail.split(" in its directory")[0]): f
-                     for report in reports.values() for f in report.findings}.values())
-    if args.json:
-        print(json.dumps({"volume": session.volume.label, "path": root, "copies": history_lines,
-                          "coverage": {name: report.coverage for name, report in reports.items()},
-                          "findings": [vars(f) for f in findings]}, indent=2))
-    else:
-        for line in history_lines:
-            print(f"copy {line}")
-        for name, report in reports.items():
-            print(f"{name}: " + "; ".join(f"{k} {v}" for k, v in report.coverage.items()))
-        print(f"{len(findings)} finding(s)" + (":" if findings else ""))
-        for f in sorted(findings, key=lambda f: (f.path, f.check)):
-            print(f"[{f.check}] {f.severity}: {_shown(f.path, path=True)}  @{f.ref}\n    {_printable(f.detail)}")
-    log(f"{time.perf_counter() - started:.1f} s; {session.disk.stats}")
+    _emit(ops.run_check_times(session, args, log), "json" if args.json else "txt")
     session.close()
 
 
 def cmd_timeline(args):
     """Write a Sleuth Kit bodyfile (mactime-compatible) of every indexed entry."""
+    from . import ops
+
     session = Session(args)
-    out = open(args.output, "w") if args.output else sys.stdout
-
-    def seconds(ns):
-        return 0 if ns is None else int(ns) // 1_000_000_000
-
-    for row in session.index.timeline(include_deleted=not args.no_deleted):
-        name = _printable(row["path"]) + (" (deleted)" if row["deleted"] else "")
-        mode = {"dir": "d/drwxr-xr-x", "file": "r/rrwxr-xr-x", "symlink": "l/lrwxrwxrwx"}.get(row["kind"], "-/----------")
-        fields = ["0", name.replace("|", "\\|"), str(row["ref"] or 0), mode, "0", "0", str(row["size"] or 0),
-                  str(seconds(row["atime"])), str(seconds(row["mtime"])), str(seconds(row["ctime"])),
-                  str(seconds(row["btime"]))]
-        out.write("|".join(fields) + "\n")
-        if row["fn_btime"] is not None:  # NTFS $FILE_NAME times, useful for spotting timestomping
-            out.write("|".join(["0", name.replace("|", "\\|") + " ($FILE_NAME)", str(row["ref"] or 0), mode, "0", "0",
-                                str(row["size"] or 0), str(seconds(row["fn_atime"])), str(seconds(row["fn_mtime"])),
-                                str(seconds(row["fn_ctime"])), str(seconds(row["fn_btime"]))]) + "\n")
-    if args.output:
-        out.close()
+    _emit(ops.run_timeline(session, args), "bodyfile", args.output)
     session.close()
 
 
 def cmd_pageranges(args):
-    session = Session(args, need_volume=False)
-    disk = session.disk
-    if disk.allocated is None:
-        raise SystemExit("this source does not support Get Page Ranges")
-    for start, end in disk.allocated:
-        print(f"{start}\t{end}\t{end - start}")
-    used = sum(end - start for start, end in disk.allocated)
-    log(f"{len(disk.allocated)} ranges, {used / 2**30:.2f} GiB written of {disk.size / 2**30:.2f} GiB")
-    session.close()
+    from . import ops
 
+    session = Session(args, need_volume=False)
+    _emit(ops.run_pageranges(session.disk), "txt")
+    session.close()
 
 
 # -- azure -----------------------------------------------------------------------------------
@@ -1504,9 +1135,13 @@ def _save_azure_state(state: dict) -> None:
 
 def _parse_duration(text: str) -> int:
     units = {"s": 1, "m": 60, "h": 3600, "d": 86400}
-    if text[-1:].lower() in units:
-        return int(float(text[:-1]) * units[text[-1].lower()])
-    return int(text)
+    try:
+        seconds = (int(float(text[:-1]) * units[text[-1].lower()]) if text[-1:].lower() in units else int(text))
+    except ValueError:
+        raise SystemExit(f"not a duration: {text!r} (for example 30m, 4h or 1d)") from None
+    if seconds <= 0:
+        raise SystemExit("the duration must be more than 0")
+    return seconds
 
 
 def _azure(func):
@@ -1520,6 +1155,36 @@ def _azure(func):
     return wrapper
 
 
+_AZURE_LOCK = __import__("threading").RLock()
+
+
+def _azure_locked(func):
+    """Serialize changes to sources.json and azure.json (the GUI runs them on several threads)."""
+    import functools
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with _AZURE_LOCK:
+            return func(*args, **kwargs)
+    return wrapper
+
+
+def azure_resources(subscription_id: str) -> list[dict]:
+    """Managed disks and snapshots in a subscription, as `azure disks` lists them (also for the GUI)."""
+    from . import azure
+
+    found = []
+    for kind in ("disk", "snapshot"):
+        for r in azure.list_resources(kind, subscription_id):
+            found.append({"kind": kind, "id": r.get("id"), "name": r["name"], "resourceGroup": r["resourceGroup"],
+                          "location": r["location"], "osType": r.get("osType"), "sizeGb": r.get("sizeGb"),
+                          "state": r.get("state"),
+                          "vm": r["managedBy"].rsplit("/", 1)[-1] if r.get("managedBy") else None,
+                          "source": r["source"].rsplit("/", 1)[-1] if kind == "snapshot" and r.get("source") else None,
+                          "warning": azure.readability_warning(r)})
+    return found
+
+
 @_azure
 def cmd_azure_disks(args):
     from . import azure
@@ -1529,30 +1194,35 @@ def cmd_azure_disks(args):
         subs = [s for s in subs if s.get("isDefault")] or subs[:1]
     for sub in subs:
         print(f"# subscription {sub['name']} ({sub['id']})")
-        for kind in ("disk", "snapshot"):
-            for r in azure.list_resources(kind, sub["id"]):
-                state = r.get("state") or "-"
-                extra = f"vm={r['managedBy'].rsplit('/', 1)[-1]}" if r.get("managedBy") else ""
-                if kind == "snapshot" and r.get("source"):
-                    extra = f"from={r['source'].rsplit('/', 1)[-1]}"
-                print(f"{kind:8} {r['name']:<55} {r['resourceGroup']:<16} {r['location']:<14} "
-                      f"{(r.get('osType') or '-'):<8} {r.get('sizeGb') or '?':>5}G {state:<11} {extra}")
-                warning = azure.readability_warning(r)
-                if warning:
-                    print(f"         ! {warning}")
+        for r in azure_resources(sub["id"]):
+            extra = f"vm={r['vm']}" if r["vm"] else ""
+            if r["kind"] == "snapshot" and r["source"]:
+                extra = f"from={r['source']}"
+            print(f"{r['kind']:8} {r['name']:<55} {r['resourceGroup']:<16} {r['location']:<14} "
+                  f"{(r['osType'] or '-'):<8} {r['sizeGb'] or '?':>5}G {r['state'] or '-':<11} {extra}")
+            if r["warning"]:
+                print(f"         ! {r['warning']}")
 
 
 @_azure
 def cmd_azure_open(args):
+    azure_open(args.target, args.name, args.snapshot, args.duration, args.subscription, log)
+
+
+@_azure_locked
+def azure_open(target_name: str, name: str, snapshot: bool, duration: str, subscription: str | None, log) -> dict:
+    """Grant a read-only SAS on a snapshot (snapshotting a disk first if asked) and save it under `name`."""
     from . import azure
 
-    target = azure.find(args.target, args.subscription)
+    if name in _load_sources():
+        raise SystemExit(f"{name!r} is already a saved name; choose another, or `azure renew` / `remove` it first")
+    target = azure.find(target_name, subscription)
     warning = azure.readability_warning(target) if "ade" in target else None
     if warning:
         log(f"warning: {warning}")
     created = False
     if target["kind"] == "disk":
-        if not args.snapshot:
+        if not snapshot:
             raise SystemExit(
                 f"{target['name']} is a disk. Cloud Disk Explorer reads snapshots so the disk itself is never touched.\n"
                 f"Re-run with --snapshot to create an incremental snapshot of it (this writes to your subscription)."
@@ -1564,61 +1234,73 @@ def cmd_azure_open(args):
     else:
         snapshot_id = target["id"]
 
-    seconds = _parse_duration(args.duration)
-    log(f"granting read-only access for {args.duration}")
+    seconds = _parse_duration(duration)
+    log(f"granting read-only access for {duration}")
     url = azure.grant_read(snapshot_id, seconds)
-    sas_file = CONFIG / "sas" / args.name
+    sas_file = CONFIG / "sas" / name
     azure.write_secret(sas_file, url)
 
     sources = _load_sources()
-    sources[args.name] = f"@{sas_file}"
+    sources[name] = f"@{sas_file}"
     _save_sources(sources)
     state = _azure_state()
-    previous = state.get(args.name, {})
-    state[args.name] = {
+    previous = state.get(name, {})
+    state[name] = {
         "snapshot": snapshot_id,
         "created_by_cdexp": created or (_created_by_us(previous) and previous.get("snapshot") == snapshot_id),
         "expires": int(time.time()) + seconds,
     }
     _save_azure_state(state)
-    log(f"saved as {args.name!r}; try: cdexp info {args.name}")
+    log(f"saved as {name!r}; try: cdexp info {name}")
+    return state[name]
 
 
 @_azure
 def cmd_azure_renew(args):
+    azure_renew(args.name, args.duration, log)
+
+
+@_azure_locked
+def azure_renew(name: str, duration: str, log) -> dict:
     from . import azure
 
     state = _azure_state()
-    if args.name not in state:
-        raise SystemExit(f"{args.name!r} was not opened with `cdexp azure open`")
-    seconds = _parse_duration(args.duration)
-    url = azure.grant_read(state[args.name]["snapshot"], seconds)
-    azure.write_secret(CONFIG / "sas" / args.name, url)
-    state[args.name]["expires"] = int(time.time()) + seconds
+    if name not in state:
+        raise SystemExit(f"{name!r} was not opened with `cdexp azure open`")
+    seconds = _parse_duration(duration)
+    url = azure.grant_read(state[name]["snapshot"], seconds)
+    azure.write_secret(CONFIG / "sas" / name, url)
+    state[name]["expires"] = int(time.time()) + seconds
     _save_azure_state(state)
-    log(f"renewed {args.name} for {args.duration}")
+    log(f"renewed {name} for {duration}")
+    return state[name]
 
 
 @_azure
 def cmd_azure_close(args):
+    azure_close(args.name, args.delete_snapshot, log)
+
+
+@_azure_locked
+def azure_close(name: str, delete_snapshot: bool, log) -> None:
     from . import azure
 
     state = _azure_state()
-    entry = state.get(args.name)
+    entry = state.get(name)
     if entry is None:
-        raise SystemExit(f"{args.name!r} was not opened with `cdexp azure open`")
-    if args.delete_snapshot and not _created_by_us(entry):
+        raise SystemExit(f"{name!r} was not opened with `cdexp azure open`")
+    if delete_snapshot and not _created_by_us(entry):
         raise SystemExit("refusing to delete a snapshot Cloud Disk Explorer did not create (nothing was changed)")
     azure.revoke(entry["snapshot"])
     log(f"revoked access to {entry['snapshot'].rsplit('/', 1)[-1]}")
-    if args.delete_snapshot:
+    if delete_snapshot:
         azure.delete_snapshot(entry["snapshot"])
         log("deleted snapshot")
-    (CONFIG / "sas" / args.name).unlink(missing_ok=True)
+    (CONFIG / "sas" / name).unlink(missing_ok=True)
     sources = _load_sources()
-    sources.pop(args.name, None)
+    sources.pop(name, None)
     _save_sources(sources)
-    del state[args.name]
+    del state[name]
     _save_azure_state(state)
     log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
 
@@ -1642,6 +1324,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
             p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
         p.set_defaults(func=func)
         return p
+
+    p = sub.add_parser("remove", help="forget a saved name (cached data and saved keys are kept)")
+    p.add_argument("name")
+    p.set_defaults(func=cmd_remove)
 
     p = sub.add_parser("add", help="save a SAS URL under a short name (stored with 0600 permissions)")
     p.add_argument("name")

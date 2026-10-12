@@ -23,7 +23,7 @@ import {
   type DiskSummary,
   type Entry,
   type Job,
-  type UnlockBody,
+  type UnlockRequestBody,
   type UnlockResult,
   type VolumeInfo,
 } from "./api";
@@ -142,11 +142,13 @@ export function ExportDialog({
 }) {
   const [output, setOutput] = useState("");
   const [deleted, setDeleted] = useState(false);
+  const [streams, setStreams] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (request) {
+      setStreams(true);
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
       setOutput(`${home}/cdexp-export/${request.disk.replace(/[^\w.-]+/g, "_")}-${stamp}`);
       setDeleted(request.entries.some((e) => e.deleted));
@@ -166,7 +168,7 @@ export function ExportDialog({
     setBusy(true);
     setError(null);
     try {
-      const { job } = await api.exportFiles(request.disk, request.volume, items, output.trim(), deleted);
+      const { job } = await api.exportFiles(request.disk, request.volume, items, output.trim(), deleted, streams);
       onStarted(job);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -199,6 +201,11 @@ export function ExportDialog({
                 checked={deleted}
                 onChange={(_, d) => setDeleted(!!d.checked)}
                 label="Include deleted files (best effort: their clusters may have been reused)"
+              />
+              <Checkbox
+                checked={streams}
+                onChange={(_, data) => setStreams(!!data.checked)}
+                label="Include alternate data streams, as NAME[STREAM] (clear for cp --no-streams)"
               />
               {error && (
                 <MessageBar intent="error">
@@ -250,6 +257,7 @@ export function UnlockDialog({
   const [file, setFile] = useState<File | null>(null);
   const [snapshot, setSnapshot] = useState("");
   const [vault, setVault] = useState("");
+  const [header, setHeader] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -261,6 +269,7 @@ export function UnlockDialog({
       setFile(null);
       setSnapshot("");
       setVault("");
+      setHeader("");
       setError(null);
       setBusy(false);
     }
@@ -285,7 +294,7 @@ export function UnlockDialog({
     setBusy(true);
     setError(null);
     try {
-      let body: UnlockBody;
+      let body: UnlockRequestBody;
       if (method === "keyvault") {
         body = {
           keyvault: true,
@@ -298,6 +307,7 @@ export function UnlockDialog({
       } else {
         body = bitlocker ? { recovery_password: secret.trim() } : { passphrase: secret };
       }
+      if (!bitlocker && header.trim()) body = { ...body, header: header.trim() };
       const result = await api.unlock(request.disk, request.volume.label, body);
       setSecret("");
       setFile(null);
@@ -401,6 +411,21 @@ export function UnlockDialog({
                     autoComplete="off"
                     spellCheck={false}
                     autoFocus
+                    disabled={busy}
+                  />
+                </Field>
+              )}
+              {!bitlocker && (
+                <Field
+                  label="Detached header (optional, --header)"
+                  hint="LABEL:PATH of a LUKS header kept in a file on another volume of this disk, e.g. 1:/luks/osluksheader. Usually found automatically."
+                >
+                  <Input
+                    value={header}
+                    onChange={(_, d) => setHeader(d.value)}
+                    className="mono"
+                    spellCheck={false}
+                    autoComplete="off"
                     disabled={busy}
                   />
                 </Field>

@@ -14,6 +14,8 @@ import {
 } from "@fluentui/react-components";
 import {
   Add24Regular,
+  Beaker16Regular,
+  Cloud24Regular,
   Dismiss16Regular,
   DocumentBulletList24Regular,
   Folder16Regular,
@@ -22,7 +24,10 @@ import {
   HardDriveRegular,
   LockClosedRegular,
 } from "@fluentui/react-icons";
-import { api, token, type DiskSummary, type Entry, type Job, type ServerInfo } from "./api";
+import { api, token, type AnalysisKind, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
+import { ANALYSIS_TITLES, AnalysisDialog, type AnalysisRequest } from "./AnalysisDialogs";
+import { AzurePanel } from "./AzurePanel";
+import { ResultsView, type ResultsTabState } from "./ResultsView";
 import { ActivitiesPane } from "./ActivitiesPane";
 import { AddDiskDialog, ExportDialog, UnlockDialog, type ExportRequest, type UnlockRequest } from "./Dialogs";
 import { DiskOverview } from "./DiskOverview";
@@ -33,7 +38,7 @@ import { PropertiesPane, type PropertiesTarget } from "./PropertiesPane";
 import { useJobs } from "./useJobs";
 
 type DiskTabState = { id: string; kind: "disk"; disk: string };
-type TabState = FolderTabState | DiskTabState;
+type TabState = FolderTabState | DiskTabState | ResultsTabState;
 
 function useDarkMode() {
   const query = "(prefers-color-scheme: dark)";
@@ -131,6 +136,8 @@ function Explorer() {
   const [addOpen, setAddOpen] = useState(false);
   const [exportRequest, setExportRequest] = useState<ExportRequest | null>(null);
   const [unlockRequest, setUnlockRequest] = useState<UnlockRequest | null>(null);
+  const [analysisRequest, setAnalysisRequest] = useState<AnalysisRequest | null>(null);
+  const [sidebar, setSidebar] = useState<"explorer" | "azure">("explorer");
   const [explorerWidth, setExplorerWidth] = useState(300);
   const [propsOpen, setPropsOpen] = useState(true);
   const [propsWidth, setPropsWidth] = useState(320);
@@ -163,18 +170,40 @@ function Explorer() {
     api.info().then(setInfo, () => undefined);
   }, [loadDisks]);
 
+  const openResults = useCallback((job: Job) => {
+    setTabs((ts) => {
+      const existing = ts.find((t) => t.kind === "results" && t.jobId === job.id);
+      if (existing) {
+        setActiveId(existing.id);
+        return ts;
+      }
+      const where = job.disk ? `${job.disk}${job.volume ? ` / ${job.volume}` : ""}` : "";
+      const tab: ResultsTabState = {
+        id: `t${nextId.current++}`,
+        kind: "results",
+        jobId: job.id,
+        disk: job.disk ?? "",
+        title: `${job.analysis ? ANALYSIS_TITLES[job.analysis] : job.title}${where ? `: ${where}` : ""}`,
+      };
+      setActiveId(tab.id);
+      return [...ts, tab];
+    });
+  }, []);
+
   const onJobFinished = useCallback(
     (job: Job) => {
       if (job.kind === "index") {
         if (job.disk) loadDisk(job.disk, false);
         setReloadKey((k) => k + 1);
       }
+      if (job.kind === "analysis" && job.status === "done") openResults(job);
+      if (job.kind === "azure") loadDisks();
       notify(
         job.status === "done" ? `${job.title}: done` : `${job.title}: ${job.status}. ${job.message}`,
         job.status === "done" ? "success" : job.status === "error" ? "error" : "info",
       );
     },
-    [loadDisk, notify],
+    [loadDisk, loadDisks, notify, openResults],
   );
   const { jobs, refresh: refreshJobs, track } = useJobs(onJobFinished);
 
@@ -261,6 +290,23 @@ function Explorer() {
     }
   };
 
+  const requestAnalysis = (disk: string, volume: VolumeInfo | string | null, kind: AnalysisKind) => {
+    let fsType: string | null = null;
+    let label: string | null = null;
+    if (volume !== null) {
+      label = typeof volume === "string" ? volume : volume.label;
+      const state = diskInfo[disk];
+      const info =
+        typeof volume === "string"
+          ? state && state !== "loading" && !("error" in state)
+            ? state.volumes.find((v) => v.label === volume)
+            : undefined
+          : volume;
+      fsType = info?.fs_type ?? null;
+    }
+    setAnalysisRequest({ disk, volume: label, kind, fsType });
+  };
+
   const removeDisk = async (name: string) => {
     if (!window.confirm(`Remove "${name}" from the list? The saved URL is deleted; cached data stays.`)) return;
     try {
@@ -301,6 +347,7 @@ function Explorer() {
     const state = diskInfo[activeTab.disk];
     const disk = state && state !== "loading" && !("error" in state) ? state : undefined;
     if (activeTab.kind === "disk") return disk ? { kind: "disk", info: disk } : null;
+    if (activeTab.kind === "results") return null;
     const entry = selection[activeTab.id];
     if (!entry) return null;
     return {
@@ -315,11 +362,13 @@ function Explorer() {
   const activeLocation = activeTab
     ? activeTab.kind === "disk"
       ? { disk: activeTab.disk }
-      : { disk: activeTab.disk, volume: activeTab.volume, path: activeTab.path }
+      : activeTab.kind === "results"
+        ? null
+        : { disk: activeTab.disk, volume: activeTab.volume, path: activeTab.path }
     : null;
 
   const tabTitle = (t: TabState) =>
-    t.kind === "disk" ? t.disk : t.path === "/" ? `${t.disk} : ${t.volume}` : baseName(t.path);
+    t.kind === "disk" ? t.disk : t.kind === "results" ? t.title : t.path === "/" ? `${t.disk} : ${t.volume}` : baseName(t.path);
 
   return (
     <div className="app">
@@ -332,7 +381,22 @@ function Explorer() {
       <div className="body">
         <div className="activitybar" role="toolbar" aria-orientation="vertical" aria-label="Views">
           <Tooltip content="Explorer" relationship="label" positioning="after">
-            <Button appearance="subtle" className="active" icon={<FolderOpen24Regular />} aria-pressed />
+            <Button
+              appearance="subtle"
+              className={sidebar === "explorer" ? "active" : undefined}
+              icon={<FolderOpen24Regular />}
+              aria-pressed={sidebar === "explorer"}
+              onClick={() => setSidebar("explorer")}
+            />
+          </Tooltip>
+          <Tooltip content="Azure" relationship="label" positioning="after">
+            <Button
+              appearance="subtle"
+              className={sidebar === "azure" ? "active" : undefined}
+              icon={<Cloud24Regular />}
+              aria-pressed={sidebar === "azure"}
+              onClick={() => setSidebar("azure")}
+            />
           </Tooltip>
           <Tooltip content="Add disk" relationship="label" positioning="after">
             <Button appearance="subtle" icon={<Add24Regular />} onClick={() => setAddOpen(true)} />
@@ -346,6 +410,18 @@ function Explorer() {
             />
           </Tooltip>
         </div>
+        {sidebar === "azure" ? (
+          <AzurePanel
+            width={explorerWidth}
+            jobs={jobs}
+            onStarted={(job) => {
+              setActivitiesOpen(true);
+              track(job);
+            }}
+            onChanged={loadDisks}
+            notify={notify}
+          />
+        ) : (
         <ExplorerTree
           width={explorerWidth}
           disks={disks}
@@ -363,7 +439,9 @@ function Explorer() {
           onUnlock={(disk, volume) => setUnlockRequest({ disk, volume })}
           onAddDisk={() => setAddOpen(true)}
           onRemoveDisk={removeDisk}
+          onAnalyze={(disk, volume, kind) => requestAnalysis(disk, volume, kind)}
         />
+        )}
         <Splitter direction="v" onDrag={(d) => setExplorerWidth((w) => clamp(w + d, 180, 640))} />
         <div className="center">
           <div className="workspace">
@@ -376,11 +454,11 @@ function Explorer() {
                         className="tab-button"
                         role="tab"
                         aria-selected={t.id === activeId}
-                        title={t.kind === "folder" ? `${t.disk} / ${t.volume}: ${t.path}` : t.disk}
+                        title={t.kind === "folder" ? `${t.disk} / ${t.volume}: ${t.path}` : t.kind === "results" ? t.title : t.disk}
                         onClick={() => setActiveId(t.id)}
                         onAuxClick={(e) => e.button === 1 && closeTab(t.id)}
                       >
-                        {t.kind === "disk" ? <HardDrive16Regular /> : <Folder16Regular />}
+                        {t.kind === "disk" ? <HardDrive16Regular /> : t.kind === "results" ? <Beaker16Regular /> : <Folder16Regular />}
                         <span className="tab-label">{tabTitle(t)}</span>
                       </button>
                       <Button
@@ -411,7 +489,10 @@ function Explorer() {
                       onBuildIndex={(label) => buildIndex(t.disk, label)}
                       onUnlock={(volume) => setUnlockRequest({ disk: t.disk, volume })}
                       onRetry={() => loadDisk(t.disk, true)}
+                      onPageRanges={() => requestAnalysis(t.disk, null, "pageranges")}
                     />
+                  ) : t.kind === "results" ? (
+                    <ResultsView tab={t} job={jobs.find((j) => j.id === t.jobId)} notify={notify} />
                   ) : (
                     <FolderView
                       tab={t}
@@ -432,6 +513,7 @@ function Explorer() {
                       onSelect={(entry) => setSelection((s) => ({ ...s, [t.id]: entry }))}
                       onExport={(entries) => requestExport(t, entries)}
                       onBuildIndex={() => buildIndex(t.disk, t.volume)}
+                      onAnalyze={(kind) => requestAnalysis(t.disk, t.volume, kind)}
                       notify={notify}
                     />
                   )}
@@ -470,6 +552,7 @@ function Explorer() {
             height={activitiesHeight}
             onToggle={() => setActivitiesOpen((o) => !o)}
             onChanged={refreshJobs}
+            onOpenResults={openResults}
             notify={notify}
           />
         </div>
@@ -506,6 +589,20 @@ function Explorer() {
           );
           loadDisk(request.disk, true);
           setReloadKey((k) => k + 1);
+        }}
+      />
+      <AnalysisDialog
+        request={analysisRequest}
+        home={info?.home ?? "~"}
+        disks={(disks ?? []).map((d) => d.name)}
+        diskInfo={diskInfo}
+        onLoadDisk={(name) => loadDisk(name)}
+        onClose={() => setAnalysisRequest(null)}
+        onStarted={(job) => {
+          setAnalysisRequest(null);
+          setActivitiesOpen(true);
+          track(job);
+          notify(`${job.title} started; see Activities`, "info");
         }}
       />
       <Toaster toasterId={toasterId} position="bottom-end" />

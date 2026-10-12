@@ -51,6 +51,7 @@ Azure CLI.
 |---|---|---|
 | [`add`](#add) | Save a SAS URL, URL file or image path under a short name | no |
 | [`sources`](#sources) | List saved names | no |
+| [`remove`](#remove) | Forget a saved name (cache and keys stay) | no |
 | [`info`](#info) | Show the VHD footer, size, written ranges, cache path and volumes | no |
 | [`pageranges`](#pageranges) | List the byte ranges of the disk that were ever written | no |
 | [`index`](#index) | Build (or rebuild) the file index for a volume | builds it |
@@ -330,6 +331,17 @@ List saved names, one per line: `NAME<TAB>DESCRIPTION`. URLs are shown without t
 ```
 cdexp sources
 ```
+
+### remove
+
+Forget a saved name, as **Remove from list** in the GUI does.
+
+```
+cdexp remove NAME
+```
+
+The saved URL (or path) goes. The cache, the index, saved keys and a SAS file written by
+`azure open` stay, and nothing changes in Azure; use `azure close` to revoke a SAS.
 
 ### info
 
@@ -705,7 +717,7 @@ Extract a built-in artifact set, with the same hashing, safe paths and manifest 
 
 ```
 cdexp collect --list [--verbose]
-cdexp collect [-v LABEL] -o OUTPUT [-t TARGET ...] [--dry-run] [--deleted] [--no-streams] DISK
+cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--no-streams] DISK
 ```
 
 | Option | Meaning |
@@ -714,7 +726,7 @@ cdexp collect [-v LABEL] -o OUTPUT [-t TARGET ...] [--dry-run] [--deleted] [--no
 | `--verbose` | With `--list`, also print each target's patterns |
 | `-o`, `--output OUTPUT` | Output directory (required unless `--list`) |
 | `-t`, `--target TARGET` | A target to collect. Repeat for several. Default: chosen by filesystem. |
-| `--dry-run` | Print the matching paths on stdout and copy nothing |
+| `--dry-run` | Print the matching paths on stdout and copy nothing (no `-o` needed) |
 | `--deleted` | Include deleted files |
 | `--no-streams` | NTFS: skip the alternate data streams of collected files (collected by default, as by `cp`) |
 | `-v`, `--volume LABEL` | Volume (default `auto`) |

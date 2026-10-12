@@ -26,3 +26,10 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `19-object-id-properties.png` | Properties of a file with an object ID: birth volume and object IDs, with the time and MAC address encoded in them |
 | `20-timestomped-file-pattern.png` | A file timestomped the way `SetFileTime` tools leave it: whole-second created, modified and accessed times in 2010, a current "changed" time, and the pattern that shows it |
 | `21-sequence-and-record-slack.png` | Properties of a folder: its MFT record's sequence number, and the record's slack still naming `file-036.txt` and `file-054.txt` from before the folder's index grew out of the record |
+| `22-check-volume-results.png` | Analyze → Check volume…: the results tab with every check's coverage (mirror, boot sector backup, bad clusters, reparse point and object ID indexes) and Save as text or JSON |
+| `23-index-slack-results.png` | Analyze → Index slack…: deleted, renamed and moved entries recovered from `$I30` slack, with what each file's record holds now |
+| `24-journal-results.png` | Analyze → Change journal…: the change journal paged in a results tab, saved as CSV, JSON or bodyfile exactly as `cdexp journal` writes them |
+| `25-journal-options.png` | The Change journal dialog: every `cdexp journal` option (`--reason`, `--since`, `--until`, `--name`, `--ref`, `--rules`, `--summary`) |
+| `26-check-times-history.png` | Analyze → Check timestamps… with older copies: the journals of two shadow copies stitched to the live one |
+| `27-search-with-filter.png` | Search with a `find --with` filter: files that have an object ID |
+| `28-collect-dialog.png` | Analyze → Collect…: the built-in triage targets, with dry run or copy to a folder |

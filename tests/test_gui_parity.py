@@ -1,0 +1,309 @@
+"""GUI and CLI parity: every analysis run through the GUI's API saves the same bytes as the CLI prints with
+the same options, and the GUI exposes the CLI's other options (find --with, cat variants, cp --no-streams,
+collect, unlock --header, remove).
+
+Uses tests/fixtures/ntfs-slack.img.gz (index slack, a junction, an object ID) and history.vhd.gz (a
+Windows-made volume with a change journal and shadow copies).
+"""
+
+import gzip
+import io
+import json
+import shutil
+import threading
+import time
+from contextlib import redirect_stdout
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+
+from cdexp import cli
+from cdexp.gui.server import make_server
+
+from test_gui import Client
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(scope="module")
+def images(tmp_path_factory):
+    work = tmp_path_factory.mktemp("parity")
+    out = {}
+    for name in ("ntfs-slack.img", "history.vhd"):
+        with gzip.open(FIX / f"{name}.gz") as src, open(work / name, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        out[name.split(".")[0]] = work / name
+    return out
+
+
+@pytest.fixture
+def gui(env, images):
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    client = Client(app.port, app.token)
+    client.app = app
+    for name, path in images.items():
+        client.json("POST", "/api/disks", {"name": name, "url": str(path)}, expect=201)
+        layout = client.json("GET", f"/api/disks/{name}")
+        label = layout["volumes"][0]["label"]
+        job = client.json("POST", f"/api/disks/{name}/volumes/{quote(label, safe='')}/index", {}, expect=202)["job"]
+        if job:
+            client.wait_job(job["id"])
+    yield client
+    httpd.shutdown()
+    httpd.server_close()
+    app.analyses.close()
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+def _label(gui, disk):
+    return gui.json("GET", f"/api/disks/{disk}")["volumes"][0]["label"]
+
+
+def _run(gui, disk, kind, body, label=True):
+    base = f"/api/disks/{disk}" + (f"/volumes/{quote(_label(gui, disk), safe='')}" if label else "")
+    job = gui.json("POST", f"{base}/analysis/{kind}", body, expect=202)["job"]
+    return gui.wait_job(job["id"], timeout=120)
+
+
+def _saved(gui, job, fmt) -> bytes:
+    ticket = gui.json("POST", f"/api/jobs/{job['id']}/result-ticket", {"format": fmt}, expect=201)["ticket"]
+    response, raw = gui.request("GET", f"/api/jobs/{job['id']}/result/download?ticket={ticket}", token=False)
+    assert response.status == 200, raw
+    assert "attachment" in response.getheader("Content-Disposition")
+    return raw
+
+
+def _cli(args) -> bytes:
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        cli.main(args)
+    return buffer.getvalue().encode()
+
+
+CASES = [
+    ("ntfs-slack", "check-volume", {}, ["check-volume"], {"txt": [], "json": ["--json"]}),
+    ("ntfs-slack", "index-slack", {"path": "/big"}, ["index-slack", "/big"],
+     {"csv": [], "json": ["--format", "json"], "bodyfile": ["--format", "bodyfile"]}),
+    ("ntfs-slack", "index-slack", {"all": True}, ["index-slack", "--all"], {"csv": []}),
+    ("ntfs-slack", "timeline", {"deleted": False}, ["timeline", "--no-deleted"], {"bodyfile": []}),
+    ("ntfs-slack", "collect", {"dry_run": True, "targets": ["windows"]}, ["collect", "--dry-run", "-t", "windows"],
+     {"txt": []}),
+    ("history", "journal", {}, ["journal"], {"csv": [], "json": ["--format", "json"], "bodyfile": ["--format", "bodyfile"]}),
+    ("history", "journal", {"reason": ["FILE_DELETE"], "name": "g1*.txt", "since": "2026-10-12T21:20:05Z"},
+     ["journal", "--reason", "FILE_DELETE", "--name", "g1*.txt", "--since", "2026-10-12T21:20:05Z"], {"csv": []}),
+    ("history", "journal", {"summary": True}, ["journal", "--summary"],
+     {"txt": [], "json": ["--format", "json"]}),
+    ("history", "journal", {"rules": "default"}, ["journal", "--rules", "default"], {"csv": []}),
+    ("history", "check-times", {}, ["check-times"], {"txt": [], "json": ["--json"]}),
+    ("history", "check-times", {"history": True, "only": ["usn", "history"]},
+     ["check-times", "--history", "--only", "usn", "--only", "history"], {"json": ["--json"]}),
+]
+
+
+@pytest.mark.parametrize("disk,kind,body,args,formats", CASES, ids=[f"{c[1]}-{i}" for i, c in enumerate(CASES)])
+def test_analysis_saves_what_the_cli_prints(gui, images, disk, kind, body, args, formats):
+    job = _run(gui, disk, kind, body)
+    assert job["status"] == "done", job["message"]
+    assert job["kind"] == "analysis" and job["analysis"] == kind and job["result"]["formats"] == list(formats) \
+        or set(formats) <= set(job["result"]["formats"])
+    for fmt, extra in formats.items():
+        assert _saved(gui, job, fmt) == _cli([args[0], str(images[disk]), *args[1:], *extra]), (kind, fmt)
+
+
+def test_result_pages_and_summary(gui):
+    job = _run(gui, "history", "journal", {"reason": ["FILE_DELETE"]})
+    total = job["result"]["rows"]
+    page = gui.json("GET", f"/api/jobs/{job['id']}/result?offset=10&limit=5")
+    assert page["total"] == total > 15 and len(page["rows"]) == 5 and page["offset"] == 10
+    assert [c["key"] for c in page["columns"]][:3] == ["usn", "time", "reasons"]
+    assert all(not key.startswith("_") for row in page["rows"] for key in row)
+    assert page["summary"]["notes"][-1].endswith(f"{total} of 16197 records listed") or "records listed" in \
+        page["summary"]["notes"][-1]
+    summary = _run(gui, "history", "journal", {"summary": True})
+    page = gui.json("GET", f"/api/jobs/{summary['id']}/result")
+    assert page["total"] == 0 and "deletions by directory:" in page["summary"]["text"]
+    check = _run(gui, "ntfs-slack", "check-volume", {})
+    page = gui.json("GET", f"/api/jobs/{check['id']}/result")
+    assert page["summary"]["coverage"]["reparse"] == "1 index entries, 1 files with reparse points"
+
+
+def test_bad_options_and_errors_use_the_cli_messages(gui):
+    label = quote(_label(gui, "history"), safe="")
+    response, raw = gui.request("POST", f"/api/disks/history/volumes/{label}/analysis/check-times", {"only": ["nope"]})
+    assert response.status == 400 and b"nope" in raw
+    job = _run(gui, "history", "journal", {"reason": ["NOT_A_REASON"]})
+    assert job["status"] == "error" and 'unknown reason "NOT_A_REASON"' in job["message"]
+    response, _ = gui.request("POST", f"/api/jobs/{job['id']}/result-ticket", {"format": "csv"})
+    assert response.status == 409
+    job = _run(gui, "ntfs-slack", "journal", {})
+    assert job["status"] == "error" and "this volume has no change journal" in job["message"]
+    done = _run(gui, "ntfs-slack", "timeline", {})
+    response, raw = gui.request("POST", f"/api/jobs/{done['id']}/result-ticket", {"format": "csv"})
+    assert response.status == 400 and b"bad_format" in raw
+    response, _ = gui.request("GET", f"/api/jobs/{done['id']}/result/download?ticket=forged", token=False)
+    assert response.status == 401
+
+
+def test_diff_and_pageranges(gui, images):
+    job = _run(gui, "ntfs-slack", "diff", {"other_disk": "history", "other_volume": _label(gui, "history"),
+                                           "only": ["added"]})
+    assert job["status"] == "done", job["message"]
+    expected = _cli(["diff", str(images["ntfs-slack"]), str(images["history"]), "--only", "added",
+                     "-b", _label(gui, "history")])
+    assert _saved(gui, job, "txt") == expected
+    job = _run(gui, "ntfs-slack", "pageranges", {}, label=False)
+    assert job["status"] == "error" and "does not support Get Page Ranges" in job["message"]
+    gui.app.library.disk("ntfs-slack").disk.allocated = [(0, 4096), (65536, 131072)]
+    job = _run(gui, "ntfs-slack", "pageranges", {}, label=False)
+    assert _saved(gui, job, "txt") == b"0\t4096\t4096\n65536\t131072\t65536\n"
+
+
+def test_collect_exports_like_the_cli(gui, images, tmp_path):
+    out = tmp_path / "collected"
+    job = _run(gui, "ntfs-slack", "collect", {"targets": ["windows"], "output": str(out)})
+    assert job["kind"] == "export" and job["status"] == "done", job["message"]
+    cli_out = tmp_path / "cli"
+    cli.main(["collect", str(images["ntfs-slack"]), "-t", "windows", "-o", str(cli_out)])
+    rows = lambda d: sorted(line.split(",")[2:7] for line in (d / "cdexp-manifest.csv").read_text().splitlines()[1:])  # noqa: E731
+    assert rows(out) == rows(cli_out)
+
+
+def test_find_with_filters_and_download_variants(gui, images):
+    label = quote(_label(gui, "ntfs-slack"), safe="")
+    found = gui.json("GET", f"/api/disks/ntfs-slack/volumes/{label}/find?with=object-id")
+    assert [e["path"] for e in found] == ["/other/new.txt"]
+    response, _ = gui.request("GET", f"/api/disks/ntfs-slack/volumes/{label}/find?with=bogus")
+    assert response.status == 400
+    for variant, args in (("record-slack", ["--record-slack"]), ("", [])):
+        ticket = gui.json("POST", f"/api/disks/ntfs-slack/volumes/{label}/download-ticket",
+                          {"path": "/big" if variant else "/other/new.txt", "variant": variant}, expect=201)["ticket"]
+        response, raw = gui.request("GET", f"/api/disks/ntfs-slack/volumes/{label}/download?ticket={ticket}",
+                                    token=False)
+        assert response.status == 200
+        buffer = io.BytesIO()
+        with redirect_stdout(io.TextIOWrapper(buffer)) as wrapper:
+            cli.main(["cat", str(images["ntfs-slack"]), "/big" if variant else "/other/new.txt", *args])
+            wrapper.flush()
+        assert raw == buffer.getvalue()
+        if variant:
+            assert "file-036.txt".encode("utf-16-le") in raw
+            assert f".{variant}" in response.getheader("Content-Disposition")
+    response, _ = gui.request("POST", f"/api/disks/ntfs-slack/volumes/{label}/download-ticket",
+                              {"path": "/other/new.txt", "variant": "evil"})
+    assert response.status == 400
+
+
+def test_cli_remove_matches_gui_remove(env, images, capsys):
+    cli.main(["add", "gone", str(images["ntfs-slack"])])
+    cli.main(["remove", "gone"])
+    assert "gone" not in cli._load_sources()
+    with pytest.raises(SystemExit, match="unknown name"):
+        cli.main(["remove", "gone"])
+
+
+def test_azure_open_needs_explicit_snapshot_for_a_disk(gui, monkeypatch):
+    from cdexp import azure
+
+    calls = []
+    monkeypatch.setattr(azure, "find", lambda target, sub: {"kind": "disk", "id": "/x/disks/d1", "name": "d1"})
+    monkeypatch.setattr(azure, "create_snapshot", lambda disk_id: calls.append(("snapshot", disk_id)) or "/x/snapshots/s1")
+    monkeypatch.setattr(azure, "grant_read", lambda sid, seconds: calls.append(("grant", sid)) or "https://h/b?sig=S")
+    job = gui.json("POST", "/api/azure/open", {"target": "d1", "name": "case1"}, expect=202)["job"]
+    job = gui.wait_job(job["id"])
+    assert job["status"] == "error" and "Re-run with --snapshot" in job["message"] and not calls
+    job = gui.wait_job(gui.json("POST", "/api/azure/open", {"target": "d1", "name": "case1", "snapshot": True},
+                                expect=202)["job"]["id"])
+    assert job["status"] == "done" and calls == [("snapshot", "/x/disks/d1"), ("grant", "/x/snapshots/s1")]
+    opened = gui.json("GET", "/api/azure/opened")
+    assert opened["case1"]["created_by_cdexp"] is True
+    assert all(b"sig=S" not in body for body in gui.bodies)
+    monkeypatch.setattr(azure, "revoke", lambda sid: calls.append(("revoke", sid)))
+    monkeypatch.setattr(azure, "delete_snapshot", lambda sid: calls.append(("delete", sid)))
+    gui.json("POST", "/api/azure/opened/case1/close", {"delete_snapshot": True})
+    assert calls[-2:] == [("revoke", "/x/snapshots/s1"), ("delete", "/x/snapshots/s1")]
+    assert "case1" not in cli._load_sources()
+
+
+def test_unlock_with_a_detached_header(env, tmp_path):
+    """`unlock --header LABEL:PATH` in the GUI (tests/fixtures/make-luks-detached.sh: volume 1 has no LUKS
+    header; its header is /luks/header.img on volume 0)."""
+    image = tmp_path / "detached.img"
+    with gzip.open(FIX / "luks-detached.img.gz") as src, open(image, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    gui = Client(app.port, app.token)
+    try:
+        gui.json("POST", "/api/disks", {"name": "ade", "url": str(image)}, expect=201)
+        base = "/api/disks/ade/volumes/1"
+        response, raw = gui.request("POST", f"{base}/unlock", {"passphrase": "azvhd-test-passphrase"})
+        assert response.status == 409 and b"not_encrypted" in raw  # without the header it is just random data
+        response, _ = gui.request("POST", f"{base}/unlock", {"passphrase": "azvhd-test-passphrase", "header": "nope"})
+        assert response.status == 400
+        result = gui.json("POST", f"{base}/unlock", {"passphrase": "azvhd-test-passphrase",
+                                                    "header": "0:/luks/header.img"})
+        assert result == {"unlocked": True, "encryption": "luks", "fs_type": "ext"}
+        assert b"azvhd-test-passphrase" not in b"".join(gui.bodies)
+        volume = next(v for v in gui.json("GET", "/api/disks/ade?refresh=1")["volumes"] if v["label"] == "1")
+        assert volume["fs_type"] == "ext" and not volume.get("locked")
+        job = gui.json("POST", f"{base}/index", {}, expect=202)["job"]
+        assert gui.wait_job(job["id"])["status"] == "done"
+        assert "luks-known.txt" in [e["name"] for e in gui.json("GET", f"{base}/ls?path=/")]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_cli_unlock_with_a_detached_header(env, tmp_path, capsysbinary):
+    image = tmp_path / "detached.img"
+    with gzip.open(FIX / "luks-detached.img.gz") as src, open(image, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    with pytest.raises(SystemExit):  # no LUKS header of its own
+        cli.main(["unlock", str(image), "-v", "1", "--passphrase", "azvhd-test-passphrase"])
+    cli.main(["unlock", str(image), "-v", "1", "--header", "0:/luks/header.img", "--passphrase", "azvhd-test-passphrase"])
+    capsysbinary.readouterr()
+    cli.main(["cat", str(image), "-v", "1", "/luks-known.txt"])
+    assert capsysbinary.readouterr().out == b"detached header known content\n"
+
+
+def test_review_fixes(gui, images, tmp_path, monkeypatch):
+    # A disk name outside Latin-1 still downloads results (the header gets an ASCII fallback name).
+    gui.json("POST", "/api/disks", {"name": "证据", "url": str(images["ntfs-slack"])}, expect=201)
+    job = _run(gui, quote("证据"), "timeline", {})
+    assert job["status"] == "done", job["message"]
+    assert _saved(gui, job, "bodyfile").startswith(b"0|")
+    # Durations: no zero, no fraction without a unit.
+    for bad in ("0s", "1.5", "soon"):
+        response, _ = gui.request("POST", "/api/azure/open", {"target": "d", "name": "x", "duration": bad})
+        assert response.status == 400, bad
+    # azure open never replaces a saved name.
+    response, raw = gui.request("POST", "/api/azure/open", {"target": "d", "name": "history"})
+    assert response.status == 409 and b"name_taken" in raw
+    with pytest.raises(SystemExit, match="already a saved name"):
+        cli.azure_open("d", "history", False, "4h", None, lambda *_: None)
+
+
+def test_bad_detached_header_is_not_reported_as_a_wrong_key(env, tmp_path):
+    image = tmp_path / "detached.img"
+    with gzip.open(FIX / "luks-detached.img.gz") as src, open(image, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    gui = Client(app.port, app.token)
+    try:
+        gui.json("POST", "/api/disks", {"name": "ade", "url": str(image)}, expect=201)
+        for header in ("0:/luks/missing.img", "1:/luks/header.img", "9:/x"):
+            response, raw = gui.request("POST", "/api/disks/ade/volumes/1/unlock",
+                                        {"passphrase": "azvhd-test-passphrase", "header": header})
+            assert response.status == 400 and b"bad_header" in raw, (header, raw)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

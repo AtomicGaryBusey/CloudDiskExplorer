@@ -1,5 +1,5 @@
 import { Button, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
-import { DatabaseSearch20Regular, LockClosed16Regular, LockOpen16Regular, Open16Regular } from "@fluentui/react-icons";
+import { DataUsage16Regular, DatabaseSearch20Regular, LockClosed16Regular, LockOpen16Regular, Open16Regular } from "@fluentui/react-icons";
 import { isLocked, type Job, type VolumeInfo } from "./api";
 import type { DiskState } from "./ExplorerTree";
 import { formatBytes, formatCount, fsLabel } from "./format";
@@ -12,9 +12,10 @@ interface Props {
   onBuildIndex: (label: string) => void;
   onUnlock: (volume: VolumeInfo) => void;
   onRetry: () => void;
+  onPageRanges: () => void;
 }
 
-export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, onUnlock, onRetry }: Props) {
+export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, onUnlock, onRetry, onPageRanges }: Props) {
   if (state === undefined || state === "loading")
     return (
       <div className="empty-state">
@@ -53,7 +54,10 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
             <dt>Written</dt>
             <dd>
               {formatBytes(state.written_bytes)} ({((100 * state.written_bytes) / state.size).toFixed(1)}%) in{" "}
-              {formatCount(state.page_ranges ?? 0)} page ranges; unwritten regions are never downloaded
+              {formatCount(state.page_ranges ?? 0)} page ranges; unwritten regions are never downloaded{" "}
+              <Button size="small" icon={<DataUsage16Regular />} onClick={onPageRanges}>
+                Page ranges…
+              </Button>
             </dd>
           </>
         )}

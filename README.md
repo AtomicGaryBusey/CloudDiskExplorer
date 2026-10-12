@@ -115,7 +115,12 @@ NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat
 - an Explorer tree of disks, volumes and folders;
 - a sortable file grid with tabs;
 - a Properties pane with every timestamp and the MFT reference;
-- an Activities pane for index builds and exports.
+- an Activities pane for index builds, exports and analyses;
+- an Analyze menu with every analysis of the command line (check-volume, check-times, journal,
+  index-slack, timeline, collect, diff), whose results can be saved byte for byte as the CLI prints
+  them, and an Azure view for `azure disks`, `open`, `renew` and `close`.
+
+Everything the command line does, the GUI does too ([parity table](docs/reference/gui-api.md#parity-with-the-command-line)).
 
 It listens on 127.0.0.1 only and requires a per-session token, which reaches the browser through a
 private launch file and never through the command line. It sends no CORS headers.

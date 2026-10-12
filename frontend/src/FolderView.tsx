@@ -5,9 +5,15 @@ import {
   BreadcrumbDivider,
   BreadcrumbItem,
   Button,
+  Dropdown,
+  Menu,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
   MessageBar,
   MessageBarActions,
   MessageBarBody,
+  Option,
   ProgressBar,
   SearchBox,
   Spinner,
@@ -24,6 +30,7 @@ import {
   ArrowLeft20Regular,
   ArrowRight20Regular,
   ArrowUp20Regular,
+  Beaker20Regular,
   Copy20Regular,
   DatabaseSearchRegular,
   Delete20Regular,
@@ -32,7 +39,8 @@ import {
   PanelRight20Regular,
   WarningRegular,
 } from "@fluentui/react-icons";
-import { api, ApiError, entryKey, startDownload, type Entry, type Job, type VolumeInfo } from "./api";
+import { api, ApiError, entryKey, FIND_FILTERS, startDownload, type AnalysisKind, type Entry, type FindFilter, type Job, type VolumeInfo } from "./api";
+import { AnalyzeMenuItems } from "./AnalysisDialogs";
 import { FileGrid, sortEntries, type SortState } from "./FileGrid";
 import { displayName, fsLabel, formatBytes, formatCount, parentPath, printable } from "./format";
 
@@ -60,11 +68,14 @@ interface Props {
   onSelect: (entry: Entry | null) => void;
   onExport: (entries: Entry[]) => void;
   onBuildIndex: () => void;
+  onAnalyze: (kind: AnalysisKind) => void;
   notify: (message: string, intent?: "success" | "error" | "info") => void;
 }
 
 interface SearchResults {
   pattern: string;
+  /** The pattern and the find --with filter, as shown. */
+  label: string;
   entries: Entry[];
   truncated: boolean;
 }
@@ -80,6 +91,7 @@ export function FolderView(props: Props) {
   const [filter, setFilter] = useState("");
   const [search, setSearch] = useState<SearchResults | null>(null);
   const [searching, setSearching] = useState(false);
+  const [findWith, setFindWith] = useState<FindFilter | "">("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sort, setSort] = useState<SortState>({ column: "name", direction: "asc" });
   const loadSeq = useRef(0);
@@ -161,17 +173,18 @@ export function FolderView(props: Props) {
     }
   };
 
-  const runSearch = async (raw: string) => {
+  const runSearch = async (raw: string, filter: FindFilter | "" = findWith) => {
     const text = raw.trim();
-    if (!text) {
+    if (!text && !filter) {
       setSearch(null);
       return;
     }
-    const pattern = /[*?]/.test(text) ? text : `*${text}*`;
+    // With a --with filter, an empty pattern searches every name, as `cdexp find '*' --with ...`.
+    const pattern = !text ? "*" : /[*?]/.test(text) ? text : `*${text}*`;
     setSearching(true);
     try {
-      const result = await api.find(tab.disk, tab.volume, pattern, true);
-      setSearch({ pattern, ...result });
+      const result = await api.find(tab.disk, tab.volume, pattern, true, filter ? [filter] : []);
+      setSearch({ pattern, label: filter ? `${pattern} with ${filter}` : pattern, ...result });
       setSelected(new Set());
       onSelect(null);
     } catch (e) {
@@ -244,6 +257,18 @@ export function FolderView(props: Props) {
           <ToolbarButton aria-label="Copy path" title="Copy path" icon={<Copy20Regular />} onClick={copyPath}>
             <span className="cmd-label">Copy path</span>
           </ToolbarButton>
+          <Menu>
+            <MenuTrigger disableButtonEnhancement>
+              <ToolbarButton aria-label="Analyze" title="Analyze this volume" icon={<Beaker20Regular />} disabled={notIndexed}>
+                <span className="cmd-label">Analyze</span>
+              </ToolbarButton>
+            </MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                <AnalyzeMenuItems fsType={volumeInfo?.fs_type} onPick={props.onAnalyze} />
+              </MenuList>
+            </MenuPopover>
+          </Menu>
           <ToolbarDivider />
           <ToolbarToggleButton name="view" value="deleted" aria-label="Show deleted" title="Show deleted entries" icon={<Delete20Regular />}>
             <span className="cmd-label">Show deleted</span>
@@ -252,6 +277,29 @@ export function FolderView(props: Props) {
             <span className="cmd-label">Properties</span>
           </ToolbarToggleButton>
         </Toolbar>
+        <Dropdown
+          size="small"
+          style={{ minWidth: 150 }}
+          aria-label="Search filter (find --with)"
+          title="Search filter (find --with)"
+          placeholder="No filter"
+          selectedOptions={[findWith]}
+          value={findWith ? `with ${findWith}` : "No filter"}
+          onOptionSelect={(_, d) => {
+            const value = (d.optionValue ?? "") as FindFilter | "";
+            setFindWith(value);
+            if (value || search) runSearch(filter, value);
+          }}
+        >
+          <Option value="" text="No filter">
+            No filter
+          </Option>
+          {FIND_FILTERS.map((f) => (
+            <Option key={f} value={f} text={`with ${f}`}>
+              {f}
+            </Option>
+          ))}
+        </Dropdown>
         <SearchBox
           size="small"
           style={{ width: 260 }}
@@ -321,7 +369,7 @@ export function FolderView(props: Props) {
         <div className="search-banner">
           <MessageBar intent={search.truncated ? "warning" : "info"}>
             <MessageBarBody>
-              Search results for <b className="mono">{search.pattern}</b> in the whole volume:{" "}
+              Search results for <b className="mono">{printable(search.label)}</b> in the whole volume:{" "}
               {formatCount(search.entries.length)} item(s)
               {search.truncated && ` (showing the first ${formatCount(props.findLimit)}; refine the pattern)`}
             </MessageBarBody>
@@ -332,6 +380,7 @@ export function FolderView(props: Props) {
                 onClick={() => {
                   setSearch(null);
                   setFilter("");
+                  setFindWith("");
                 }}
               >
                 Clear search

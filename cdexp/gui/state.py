@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from .. import cli
 from ..blob import RemoteDisk
-from ..disk import UnlockError, detect_encryption, detect_filesystem, encryption_of, resolve_key, open_source, read_footer, unlock, volumes
+from ..disk import read_detached_header, UnlockError, detect_encryption, detect_filesystem, encryption_of, resolve_key, open_source, read_footer, unlock, volumes
 from ..index import SCHEMA, Index
 
 
@@ -385,7 +385,7 @@ class DiskState:
             raise ApiError(429, f"too many failed unlock attempts for volume {label}; try again in {wait} s",
                            "rate_limited", retry_after=wait)
 
-    def unlock_volume(self, label: str, get_key) -> dict:
+    def unlock_volume(self, label: str, get_key, header: str | None = None) -> dict:
         """Verify a key as `cdexp unlock` does (unlock, detect the filesystem inside, save the key).
 
         `get_key(encryption)` returns the key dict for disk.unlock, or raises ApiError. Error
@@ -399,6 +399,17 @@ class DiskState:
             if vol is None:
                 raise ApiError(404, f"no volume {label!r}", "no_volume")
             vol.encryption, extra = encryption_of(vol, all_vols)
+            if header:  # a detached LUKS header, as `cdexp unlock --header LABEL:PATH`
+                if vol.encryption == "bitlocker":
+                    raise ApiError(400, "a detached header applies to LUKS; this volume is BitLocker", "wrong_method")
+                vol.encryption, extra = "luks", {**extra, "detached_header": header}
+                try:
+                    found = read_detached_header(all_vols, header)
+                except Exception:
+                    found = None
+                if not found or found[:6] != b"LUKS\xba\xbe":
+                    raise ApiError(400, f"no LUKS header at {header}: give LABEL:/PATH of the header file on "
+                                        f"another volume of this disk", "bad_header")
             if not vol.encryption:
                 raise ApiError(409, f"volume {label} is not BitLocker or LUKS encrypted", "not_encrypted")
             got = get_key(vol.encryption)

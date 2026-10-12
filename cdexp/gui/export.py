@@ -24,7 +24,7 @@ MANIFEST_COLUMNS = files.MANIFEST_COLUMNS
 COMMAND = "gui"
 
 
-def collect_targets(state: VolumeState, items: list, recursive: bool) -> list:
+def collect_targets(state: VolumeState, items: list, recursive: bool, streams: bool = True) -> list:
     """Resolve the requested items to file entries, like `cdexp cp`.
 
     Each item is a path, "@N" (MFT segment / inode N), or {"path": ..., "ref": N} to pick one of
@@ -39,7 +39,7 @@ def collect_targets(state: VolumeState, items: list, recursive: bool) -> list:
             entry = resolve_entry(index, str(path), ref)
             if entry is None:
                 raise ApiError(404, f"not found: {path}", "not_found")
-            if stream:  # one alternate data stream (a search result such as dir:x.dll)
+            if stream:  # one alternate data stream (a search result such as dir:x.dll), always copied
                 if stream not in json.loads(entry["streams"] or "{}"):
                     raise ApiError(404, f"no stream {stream!r} on {path}", "not_found")
                 targets.append({**dict(entry), "_explicit": True, "_stream": stream})
@@ -54,13 +54,15 @@ def collect_targets(state: VolumeState, items: list, recursive: bool) -> list:
             for row in rows:
                 if row["kind"] == "file":
                     targets.append(row)
-                # Alternate data streams (also on directories) are exported as NAME[STREAM], as by `cdexp cp`.
-                targets.extend({**dict(row), "_stream": name}
-                               for name in [*files.exportable_streams(row), *files.exportable_extras(row)])
+                # Alternate data streams (also on directories) are exported as NAME[STREAM], as by `cdexp cp`
+                # (not with streams=False, which is `cp --no-streams`).
+                if streams:
+                    targets.extend({**dict(row), "_stream": name}
+                                   for name in [*files.exportable_streams(row), *files.exportable_extras(row)])
     return targets
 
 
-def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool) -> str:
+def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str = COMMAND) -> str:
     disk_state = state.disk_state
     output.mkdir(parents=True, exist_ok=True)
     manifest_path = output / "cdexp-manifest.csv"
@@ -113,7 +115,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                              result["sha256"], entry["deleted"], _time(entry["btime"]), _time(entry["mtime"]),
                              _time(entry["ctime"]), _time(entry["atime"]),
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination),
-                             entry["ref"], COMMAND, result.get("notes", "")])
+                             entry["ref"], command, result.get("notes", "")])
             if stream:
                 manifest.flush()
                 continue
@@ -129,7 +131,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                            hashes["md5"], hashes["sha1"], hashes["sha256"], entry["deleted"], _time(entry["btime"]),
                            _time(entry["mtime"]), _time(entry["ctime"]), _time(entry["atime"]),
                            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(efs_path),
-                           entry["ref"], COMMAND, "EFS metadata: the file's encrypted key blobs (DDF/DRF)"])
+                           entry["ref"], command, "EFS metadata: the file's encrypted key blobs (DDF/DRF)"])
             manifest.flush()
     job.meta["errors"] = errors[:100]
     summary = f"Exported {copied} of {len(wanted)} file(s) to {output}"

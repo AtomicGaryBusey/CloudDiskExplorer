@@ -2,7 +2,7 @@ import { Button, Tooltip } from "@fluentui/react-components";
 import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular } from "@fluentui/react-icons";
 import type React from "react";
 import { useEffect, useState } from "react";
-import { api, startDownload, type DiskInfo, type Entry, type GuidInfo, type NtfsDetails, type VolumeInfo } from "./api";
+import { api, startDownload, type DownloadVariant, type DiskInfo, type Entry, type GuidInfo, type NtfsDetails, type VolumeInfo } from "./api";
 import { displayName, formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable } from "./format";
 
 export type PropertiesTarget =
@@ -153,6 +153,35 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           value={`${formatCount(entry.valid_data_length)} bytes`}
           warn="Bytes past the valid data length read as zeros, as on Windows. The clusters there may hold older data (cdexp cat --raw)."
         />
+      )}
+      {ntfs && (entry.kind === "file" || entry.kind === "dir") && entry.ref !== null && !entry.stream && (
+        <div className="prop-actions" style={{ display: "flex", flexWrap: "wrap", gap: 4, padding: "6px 0" }}>
+          {(
+            [
+              ...(entry.kind === "file"
+                ? [["slack", "Download file slack", "cdexp cat --slack: from the end of the file to the end of its last cluster"]]
+                : []),
+              ["record-slack", "Download MFT record slack", "cdexp cat --record-slack: the bytes after the end of the MFT record"],
+              ...(entry.valid_data_length !== null && entry.valid_data_length !== undefined && entry.size !== null && entry.valid_data_length < entry.size
+                ? [["raw", "Download raw (past valid data length)", "cdexp cat --raw: the clusters past the valid data length as stored on disk"]]
+                : []),
+            ] as [DownloadVariant, string, string][]
+          ).map(([variant, label, hint]) => (
+            <Tooltip key={variant} content={hint} relationship="description">
+              <Button
+                size="small"
+                icon={<ArrowDownload16Regular />}
+                onClick={() =>
+                  startDownload(disk, volume, entry, "", variant).catch((e) =>
+                    notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error"),
+                  )
+                }
+              >
+                {label}
+              </Button>
+            </Tooltip>
+          ))}
+        </div>
       )}
       <Prop name="Disk" value={disk} />
       <Prop name="Volume" value={volumeInfo ? `${volume} (${fsLabel(volumeInfo.fs_type)})` : volume} />

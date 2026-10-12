@@ -100,6 +100,9 @@ export type UnlockBody =
   | { keyfile_base64: string }
   | { keyvault: true; snapshot?: string; vault?: string };
 
+/** An unlock body plus, for LUKS, a detached header on another volume (`unlock --header LABEL:PATH`). */
+export type UnlockRequestBody = UnlockBody & { header?: string };
+
 export interface UnlockResult {
   unlocked: true;
   encryption: "bitlocker" | "luks";
@@ -114,9 +117,21 @@ export interface DiskInfo extends DiskSummary {
   volumes: VolumeInfo[];
 }
 
+export type AnalysisKind =
+  | "check-volume"
+  | "check-times"
+  | "journal"
+  | "index-slack"
+  | "timeline"
+  | "collect"
+  | "diff"
+  | "pageranges";
+
+export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
+
 export interface Job {
   id: string;
-  kind: "index" | "export";
+  kind: "index" | "export" | "analysis" | "azure";
   title: string;
   progress: number | null;
   status: "running" | "done" | "error" | "cancelled";
@@ -128,7 +143,72 @@ export interface Job {
   volume?: string;
   output?: string;
   errors?: string[];
+  /** Analysis jobs: which analysis. */
+  analysis?: AnalysisKind;
+  /** Analysis jobs, once done: the row count and the formats the results can be saved in. */
+  result?: { rows: number; formats: ResultFormat[] };
 }
+
+export interface ResultColumn {
+  key: string;
+  label: string;
+}
+
+export interface ResultPage {
+  analysis: AnalysisKind;
+  total: number;
+  offset: number;
+  columns: ResultColumn[];
+  rows: Record<string, unknown>[];
+  summary: { coverage?: Record<string, unknown>; notes?: string[]; text?: string; [key: string]: unknown };
+  formats: ResultFormat[];
+}
+
+export interface CollectTarget {
+  name: string;
+  description: string;
+  patterns: string[];
+  default_for: string[];
+}
+
+export interface AzureSubscription {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+}
+
+export interface AzureResource {
+  kind: "disk" | "snapshot";
+  id: string;
+  name: string;
+  resourceGroup: string;
+  location: string;
+  osType: string | null;
+  sizeGb: number | null;
+  state: string | null;
+  vm: string | null;
+  source: string | null;
+  warning: string | null;
+}
+
+export interface AzureOpened {
+  snapshot: string;
+  created_by_cdexp: boolean;
+  expires: number;
+}
+
+export const FIND_FILTERS = [
+  "ea",
+  "object-id",
+  "odd-short-name",
+  "short-name",
+  "truncated-times",
+  "txf",
+  "unusual-ea",
+] as const;
+export type FindFilter = (typeof FIND_FILTERS)[number];
+
+export type DownloadVariant = "" | "slack" | "record-slack" | "raw";
 
 export interface ServerInfo {
   version: string;
@@ -199,7 +279,7 @@ export const api = {
   /** With refresh, the server re-reads the source URL and the volume list (e.g. after a CLI unlock). */
   disk: async (name: string, refresh = false) =>
     (await call<DiskInfo>("GET", `/api/disks/${enc(name)}${refresh ? "?refresh=1" : ""}`)).data,
-  unlock: async (disk: string, volume: string, body: UnlockBody) =>
+  unlock: async (disk: string, volume: string, body: UnlockRequestBody) =>
     (await call<UnlockResult>("POST", `${volBase(disk, volume)}/unlock`, body)).data,
   ls: async (disk: string, volume: string, path: string, deleted = true) =>
     (await call<Entry[]>("GET", `${volBase(disk, volume)}/ls?path=${enc(path)}&deleted=${deleted ? 1 : 0}`)).data,
@@ -210,45 +290,84 @@ export const api = {
         `${volBase(disk, volume)}/entry?path=${enc(path)}${ref !== null && ref !== undefined ? `&ref=${ref}` : ""}`,
       )
     ).data,
-  find: async (disk: string, volume: string, pattern: string, deleted = true) => {
+  find: async (disk: string, volume: string, pattern: string, deleted = true, filters: FindFilter[] = []) => {
     const { data, response } = await call<Entry[]>(
       "GET",
-      `${volBase(disk, volume)}/find?pattern=${enc(pattern)}&deleted=${deleted ? 1 : 0}`,
+      `${volBase(disk, volume)}/find?pattern=${enc(pattern)}&deleted=${deleted ? 1 : 0}` +
+        (filters.length ? `&with=${enc(filters.join(","))}` : ""),
     );
     return { entries: data, truncated: response.headers.get("X-Cdexp-Truncated") === "1" };
   },
   index: async (disk: string, volume: string, rebuild = false) =>
     (await call<{ job: Job | null; indexed?: boolean }>("POST", `${volBase(disk, volume)}/index`, { rebuild })).data,
-  exportFiles: async (disk: string, volume: string, entries: Entry[], output: string, deleted: boolean) =>
+  exportFiles: async (disk: string, volume: string, entries: Entry[], output: string, deleted: boolean, streams = true) =>
     (
       await call<{ job: Job }>("POST", `${volBase(disk, volume)}/export`, {
         paths: entries.map((e) => (e.stream ? { path: e.path, ref: e.ref, stream: e.stream } : { path: e.path, ref: e.ref })),
         output,
         recursive: true,
         deleted,
+        streams,
       })
     ).data,
   jobs: async () => (await call<Job[]>("GET", "/api/jobs")).data,
   clearJobs: async () => (await call<Job[]>("DELETE", "/api/jobs")).data,
   cancelJob: async (id: string) => (await call<Job>("POST", `/api/jobs/${enc(id)}/cancel`)).data,
-  downloadTicket: async (disk: string, volume: string, entry: Entry, stream = "") =>
+  downloadTicket: async (disk: string, volume: string, entry: Entry, stream = "", variant: DownloadVariant = "") =>
     (
       await call<{ ticket: string }>("POST", `${volBase(disk, volume)}/download-ticket`, {
         path: entry.path,
         ref: entry.ref,
         stream,
+        ...(variant ? { variant } : {}),
       })
     ).data.ticket,
+  /** Start an analysis on a volume, or (volume null) a disk-level one such as pageranges. */
+  startAnalysis: async (disk: string, volume: string | null, kind: AnalysisKind, body: Record<string, unknown>) =>
+    (
+      await call<{ job: Job }>(
+        "POST",
+        volume === null ? `/api/disks/${enc(disk)}/analysis/${enc(kind)}` : `${volBase(disk, volume)}/analysis/${enc(kind)}`,
+        body,
+      )
+    ).data.job,
+  result: async (jobId: string, offset = 0, limit = 500) =>
+    (await call<ResultPage>("GET", `/api/jobs/${enc(jobId)}/result?offset=${offset}&limit=${limit}`)).data,
+  resultTicket: async (jobId: string, format: ResultFormat) =>
+    (await call<{ ticket: string }>("POST", `/api/jobs/${enc(jobId)}/result-ticket`, { format })).data.ticket,
+  collectTargets: async () => (await call<CollectTarget[]>("GET", "/api/collect-targets")).data,
+  azureSubscriptions: async () => (await call<AzureSubscription[]>("GET", "/api/azure/subscriptions")).data,
+  azureResources: async (subscription: string) =>
+    (await call<AzureResource[]>("GET", `/api/azure/resources?subscription=${enc(subscription)}`)).data,
+  azureOpened: async () => (await call<Record<string, AzureOpened>>("GET", "/api/azure/opened")).data,
+  azureOpen: async (body: { target: string; name: string; snapshot: boolean; duration: string; subscription?: string }) =>
+    (await call<{ job: Job }>("POST", "/api/azure/open", body)).data.job,
+  azureRenew: async (name: string, duration: string) =>
+    (await call<{ expires: number }>("POST", `/api/azure/opened/${enc(name)}/renew`, { duration })).data,
+  azureClose: async (name: string, deleteSnapshot: boolean) =>
+    (await call<{ closed: string }>("POST", `/api/azure/opened/${enc(name)}/close`, { delete_snapshot: deleteSnapshot }))
+      .data,
 };
 
-/** Plain links cannot send headers, so a download link carries a single-use ticket, never the token. */
-export async function startDownload(disk: string, volume: string, entry: Entry, stream = "") {
-  const ticket = await api.downloadTicket(disk, volume, entry, stream);
+function clickLink(href: string, name: string) {
   const a = document.createElement("a");
-  a.href = `${volBase(disk, volume)}/download?ticket=${enc(ticket)}`;
-  a.download = stream ? `${entry.name}_${stream}` : entry.name;
+  a.href = href;
+  a.download = name;
   a.rel = "noopener noreferrer";
   document.body.appendChild(a);
   a.click();
   a.remove();
+}
+
+/** Save an analysis's results in one of the CLI's formats, through a single-use ticket. */
+export async function saveResult(jobId: string, format: ResultFormat) {
+  const ticket = await api.resultTicket(jobId, format);
+  clickLink(`/api/jobs/${enc(jobId)}/result/download?ticket=${enc(ticket)}`, "");
+}
+
+/** Plain links cannot send headers, so a download link carries a single-use ticket, never the token. */
+export async function startDownload(disk: string, volume: string, entry: Entry, stream = "", variant: DownloadVariant = "") {
+  const ticket = await api.downloadTicket(disk, volume, entry, stream, variant);
+  const suffix = variant === "slack" ? ".slack" : variant === "record-slack" ? ".record-slack" : variant === "raw" ? ".raw" : "";
+  clickLink(`${volBase(disk, volume)}/download?ticket=${enc(ticket)}`, (stream ? `${entry.name}_${stream}` : entry.name) + suffix);
 }
