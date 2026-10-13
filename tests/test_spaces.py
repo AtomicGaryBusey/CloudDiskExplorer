@@ -16,6 +16,8 @@ import pytest
 from cdexp import spaces
 from cdexp.disk import SubFile
 
+from test_gui import env, server  # noqa: F401 (fixtures)
+
 UNIT = spaces.UNIT
 FIX = Path(__file__).parent / "fixtures"
 
@@ -44,7 +46,7 @@ def _metadata(guid: bytes, disk_guids: dict, space_name: str, size: int, slab: i
     entries.append(b"\x03\x0f" + bytes(6) + b"\x01\x05" + _v(2) + bytes(16) + struct.pack(">H", len(space_name))
                    + name + bytes(5) + b"\x02" + _v(size) + b"\x00\x02" + _v(slab) + bytes(8))
     for virtual_units, column, disk_id, physical_units in slabs:
-        fields = [21, 0, 2, 0, 0, 4, 5, virtual_units, column, 0, 0xFFFFFFFF, disk_id, physical_units, 0, 0, 0]
+        fields = [21, 0, 2, 0, 0, slab // UNIT, 5, virtual_units, column, 0, 0xFFFFFFFF, disk_id, physical_units, 0, 0, 0]
         entries.append(b"\x04" + b"".join(_v(f) for f in fields))
     meta = bytearray(1 << 20)
     meta[0:8] = b"SPACEDB "
@@ -125,3 +127,137 @@ def test_unknown_space_name_is_reported(pool):
     paths, _ = pool
     with pytest.raises(spaces.SpacesError, match="no storage space"):
         spaces.assemble(_members(paths.values()), "Nope")
+
+
+# -- Mirror and parity spaces Windows made ---------------------------------------------------------------------
+# tests/fixtures/spaces-mirror.tar.xz, from tests/azure/seed-spaces-mirror.ps1 on Windows Server 2022: a pool of
+# four dynamic VHDX files with a two-way mirror of 1 column (256 KiB interleave), a two-way mirror of 2 columns
+# (64 KiB) and a 3-column parity space, each with NTFS and 42 files; manifest.json holds the files' SHA-256 values
+# and Get-PhysicalExtent's size, column, copy and disk of every extent (its offsets were not recorded in this run).
+
+
+@pytest.fixture(scope="module")
+def mirror_pool(tmp_path_factory):
+    import json
+    import tarfile
+
+    d = tmp_path_factory.mktemp("spaces-mirror")
+    with tarfile.open(FIX / "spaces-mirror.tar.xz") as tar:
+        for member in tar:
+            assert member.isfile() and "/" not in member.name
+            src = tar.extractfile(member)
+            with open(d / member.name, "wb") as dst:
+                zero = bytes(1 << 20)
+                while block := src.read(1 << 20):
+                    if block == zero[:len(block)]:
+                        dst.seek(len(block), 1)
+                    else:
+                        dst.write(block)
+                dst.truncate()
+    return d, json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+
+
+def _spec(d, name, skip=None, copy=None):
+    members = "+".join(str(d / f"m{i}.vhdx") for i in range(1, 5) if i != skip)
+    return f"spaces:{members}#{name}" + (f",copy={copy}" if copy is not None else "")
+
+
+def _files(disk) -> dict:
+    import tempfile
+
+    from cdexp import files, index
+    from cdexp.disk import get_volume, volumes
+
+    label = next(v.label for v in volumes(disk) if v.fs_type == "ntfs")
+    volume = get_volume(disk, label)
+    db = Path(tempfile.mkdtemp()) / "index.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    out = {}
+    for (path,) in idx.db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0"):
+        if not path.startswith(("/$", "/System Volume Information")):
+            out[path] = hashlib.sha256(b"".join(files.stream(volume, disk, idx.lookup(path)))).hexdigest()
+    return out
+
+
+def test_mirror_metadata_matches_windows(mirror_pool):
+    from cdexp import cli
+
+    d, manifest = mirror_pool
+    disk = cli.open_any(_spec(d, "Mirror1"))
+    member = next(iter(disk.members.values()))
+    named = {s.name: s for s in member.spaces.values() if s.name}
+    assert {n: (s.resiliency, s.copies, s.columns, 1 << s.interleave_log2) for n, s in named.items()} == {
+        "Mirror1": (2, 2, 1, 262144), "Mirror2": (2, 2, 2, 65536), "Parity3": (3, 1, 3, 65536)}
+    for name, space in named.items():
+        want = manifest["spaces"][name]
+        assert (space.copies, space.columns, space.interleave_log2) == \
+            (want["copies"], want["columns"], want["interleave"].bit_length() - 1)
+        # The data slabs are what Get-PhysicalExtent lists apart from the space's side object (the 256 MiB
+        # extents of a mirror, the journal of a parity space): same sizes, columns and copies.
+        ours = sorted((s.length * spaces.UNIT, s.column, s.copy) for s in space.data_slabs())
+        side = sorted((s.length * spaces.UNIT, s.column, s.copy) for s in space.slabs if s not in space.data_slabs())
+        theirs = sorted((e["size"], e["column"], e["copy"]) for e in want["extents"])
+        assert sorted(ours + side) == theirs and side
+
+
+@pytest.mark.parametrize("name", ["Mirror1", "Mirror2"])
+def test_mirror_files_read_as_windows_wrote_them(mirror_pool, name):
+    from cdexp import cli
+
+    d, manifest = mirror_pool
+    want = {f["path"]: f["sha256"] for f in manifest["spaces"][name]["files"]}
+    disk = cli.open_any(_spec(d, name))
+    assert disk.copies == 2 and "two-way mirror" in disk.describe()
+    assert _files(disk) == want
+    for skip in (1, 3):   # any one member may be missing: the other copy is read
+        degraded = cli.open_any(_spec(d, name, skip=skip))
+        assert degraded.missing and "1 member disk(s) missing" in degraded.describe()
+        assert _files(degraded) == want
+
+
+def test_mirror_copies_compared_and_chosen(mirror_pool, capsys):
+    from cdexp import cli
+
+    d, _ = mirror_pool
+    disk = cli.open_any(_spec(d, "Mirror2"))
+    # The copies differ only inside NTFS's $LogFile (clusters 171840-171855 of the volume at 16 MiB): one copy has
+    # the volume's last log writes. Observed; why one copy lags is not established.
+    assert disk.compare_copies() == [(720633856, 65536)]
+    reads = []
+    for copy in (0, 1):
+        one = cli.open_any(_spec(d, "Mirror2", copy=copy))
+        assert one.describe().endswith(f"copy {copy} only")
+        one.seek(720633856)
+        reads.append(one.read(65536))
+    assert reads[0] != reads[1]
+    with pytest.raises(SystemExit, match="copy 2 is not present"):
+        cli.open_any(_spec(d, "Mirror2", copy=2))
+    cli.main(["check-disk", _spec(d, "Mirror2")])
+    out = capsys.readouterr().out
+    assert "mirror copies: 1 range(s) differ, 65536 bytes" in out and "! " in out and "mirror copies differ" in out
+
+
+def test_parity_and_lost_slabs_are_refused(mirror_pool):
+    from cdexp import cli
+
+    d, _ = mirror_pool
+    with pytest.raises(SystemExit, match="Parity3 is a parity space: not supported yet"):
+        cli.open_any(_spec(d, "Parity3"))
+    two = f"spaces:{d / 'm1.vhdx'}+{d / 'm4.vhdx'}#Mirror1"   # m2 and m3 hold both copies of a slab
+    with pytest.raises(SystemExit, match="no other copy holds"):
+        cli.open_any(two)
+
+
+def test_gui_reads_a_mirror_and_checks_its_copies(mirror_pool, env, server):  # noqa: F811
+    d, _ = mirror_pool
+    server.json("POST", "/api/disks", {"name": "mirror", "url": _spec(d, "Mirror1")}, expect=201)
+    layout = server.json("GET", "/api/disks/mirror")
+    assert layout["image"].startswith("Storage Spaces two-way mirror space 'Mirror1'")
+    job = server.json("POST", "/api/disks/mirror/analysis/check-disk", {}, expect=202)["job"]
+    job = server.wait_job(job["id"], timeout=120)
+    assert job["status"] == "done", job
+    from test_gui_parity import _saved
+
+    text = _saved(server, job, "txt").decode()
+    assert "mirror copies: 2 range(s) differ, 524288 bytes" in text

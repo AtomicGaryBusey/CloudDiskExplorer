@@ -119,21 +119,49 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 3. A string that starts with `http://` or `https://`: used as the URL. Any server that answers `HEAD`
    with a `Content-Length` and honours `Range` requests works, not only Azure blobs (for example a
    distribution's ISO on its download server).
-4. An existing local path: a raw disk image (including a floppy dump such as `.img`, `.ima` or `.vfd`), a fixed VHD (a raw image with a 512-byte footer), or an
+4. An existing local path: a raw disk image (including a floppy dump such as `.img`, `.ima` or `.vfd`), a VHD
+   (fixed, dynamic or differencing), a VHDX (see [VHD and VHDX](#vhd-and-vhdx)), or an
    optical or Apple image (ISO, UDF, BIN, MDF, IMG, NRG, DMG; see
    [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)).
 5. `spaces:DISK1+DISK2[+...]#NAME`: the Windows Storage Spaces virtual disk `NAME`, reassembled
    from the member disks `DISK1`, `DISK2`, ... Each member is itself a `DISK` argument, usually a
-   saved name. Only simple (striped) spaces are supported. See
-   [Storage Spaces](#storage-spaces).
-6. `optical:DATA[+DESCRIPTOR][#TRACK]`: a raw CD image and its CUE sheet, MDS or CCD descriptor, each
+   saved name (or a VHD or VHDX). Simple and mirror spaces are supported; `#NAME,copy=N` reads one copy of a
+   mirror. See [Storage Spaces](#storage-spaces).
+6. `chain:CHILD+PARENT[+GRANDPARENT...]`: a differencing VHD or VHDX and its parents, child first, each a
+   `DISK` argument. Needed only when the parents are not beside the child. See [VHD and VHDX](#vhd-and-vhdx).
+7. `optical:DATA[+DESCRIPTOR][#TRACK]`: a raw CD image and its CUE sheet, MDS or CCD descriptor, each
    itself a `DISK` argument (saved name, URL or path). See
    [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images).
-7. `ebs://SNAPSHOT?region=REGION&profile=PROFILE`: an Amazon EBS snapshot, read through the EBS
+8. `ebs://SNAPSHOT?region=REGION&profile=PROFILE`: an Amazon EBS snapshot, read through the EBS
    direct APIs. [`aws open`](#aws-open) saves such sources for you.
-8. `gcp://PROJECT/ZONE/VM/DEVICE?snapshot=ID`: a Google Cloud snapshot served by a reader VM. Only
+9. `gcp://PROJECT/ZONE/VM/DEVICE?snapshot=ID`: a Google Cloud snapshot served by a reader VM. Only
    [`gcp open`](#gcp-open) creates these, because it holds the reader's token; `add` accepts them but
    cannot make one work by itself.
+
+#### VHD and VHDX
+
+A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so) is opened as the disk
+inside it, through its block allocation table: only the blocks a read touches are fetched, and blocks never
+written read as zeros. Fixed, dynamic and differencing VHDX with 512-byte or 4 KiB sectors are read; `info` and
+the GUI show which (`image: VHDX, differencing, 1.00 GiB, 2 MiB blocks, 512-byte sectors, 2 parents`).
+
+A differencing disk (a Hyper-V checkpoint's `.avhdx`, a child VHD) holds only what changed; the rest comes from
+its parent. The parent is looked for where the child's relative locator points: beside a local file, or beside
+the child's blob in the same container, with the same SAS query. If it is somewhere else, name the chain:
+
+```sh
+cdexp add vm 'chain:checkpoint.avhdx+vm.vhdx'                  # paths, URLs or saved names, child first
+cdexp add vm 'chain:child-blob+parent-blob'
+```
+
+A parent whose identity does not match the child's record of it (the VHDX DataWriteGuid, the VHD unique ID)
+is refused: the parent was changed after the child was made, or it is another disk.
+
+A VHDX that was not closed cleanly (copied while a VM or Windows had it attached, or from a host that
+crashed) can hold metadata updates in its log that were never applied. The VHDX specification requires
+replaying them before reading; Cloud Disk Explorer replays them in memory and never writes to the image
+(`info` says `N log entries replayed in memory`). Data Windows had not written yet is not in the copy: such a
+copy is crash-consistent at best.
 
 A DMG (Apple disk image) is recognized by the `koly` trailer at its end, whatever its source, and the
 disk inside it is opened instead. An encrypted DMG stops the command with
@@ -226,8 +254,21 @@ cdexp info pool
 spaces in the pool. Cloud Disk Explorer reads the pool metadata from the members, then checks the interleave
 against the filesystem it finds in the space (see
 [findings/storage-spaces.md](../findings/storage-spaces.md)). If no interleave checks out, or more
-than one does, the command stops: Cloud Disk Explorer never guesses. Mirror and parity spaces are not supported
-yet.
+than one does, the command stops: Cloud Disk Explorer never guesses.
+
+Simple and mirror spaces are read (two-way mirrors tested; a three-way mirror uses the same records but
+has not been tried). A mirror reads with a member disk missing, as long
+as every slab still has a copy (`info` says how many members are missing). The copies of a mirror can
+disagree: `check-disk` compares them and marks each range where they differ, and `#NAME,copy=N` reads one
+copy only, to see both versions:
+
+```sh
+cdexp check-disk pool                                          # "mirror copies: 1 range(s) differ"
+cdexp add pool-c1 'spaces:data1+data2+data3+data4#SqlData,copy=1'
+```
+
+Parity spaces are recognized and refused (`a parity space: not supported yet`). Members can be VHD or VHDX
+files as well as disks.
 
 ### Optical disc and Apple disk images
 
@@ -1198,6 +1239,7 @@ a local image the unpartitioned space is scanned for non-zero sectors. Each regi
 | Stale VHD footer, stale GPT header, its partition entries | Left at an earlier end of a disk that was resized (all three Azure Windows OS disks tested) |
 | A 16-byte identifier at 64 KiB | On every Azure disk tested, Windows and Linux; undocumented |
 | VhdePref data (`Pref` and `ferP` headers) | Written by the Azure platform: at 128 KiB on Linux images, after the stale footer on resized Windows OS disks; undocumented |
+| Mirror copies differ | A Storage Spaces mirror whose copies disagree in that range (`#NAME,copy=N` reads each) |
 | GRUB boot loader | GRUB's core.img before the first partition (BIOS Linux disks) |
 | Written, all zeros | Written but empty |
 | **unexplained** | Anything else with data: a finding, marked `!`, with its first bytes |
@@ -1905,7 +1947,7 @@ with an extra `url` key holding the URL without its query string.
 
 These are current behaviors to be aware of:
 
-- **Storage Spaces:** only simple (striped) spaces. Mirror and parity spaces are reported, not read.
+- **Storage Spaces:** simple and mirror spaces. Parity spaces are reported, not read.
 - **EFS** files are exported as ciphertext; Cloud Disk Explorer does not decrypt them.
 - **Data Deduplication** and cloud placeholder files are reported as unreadable (their data is
   elsewhere).

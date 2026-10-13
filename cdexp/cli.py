@@ -157,8 +157,8 @@ def open_any(source: str):
         from . import spaces
 
         try:
-            return spaces.open_space(source, resolve_source, open_source, cache_dir=CACHE)
-        except spaces.SpacesError as exc:
+            return spaces.open_space(source, resolve_source, _open_unwrapped, cache_dir=CACHE)
+        except (spaces.SpacesError, ContainerError) as exc:
             raise SystemExit(f"storage spaces: {exc}")
     if source.startswith("chain:"):  # a differencing chain given explicitly: chain:CHILD+PARENT[+...]
         return _open_chain([resolve_source(part) for part in source[6:].split("+")])
@@ -192,9 +192,13 @@ def image_format(disk) -> str | None:
 
 
 def _local_identity(source: str) -> str:
-    """Path, size and modification time of a local image; for a chain:, every member (a differencing disk's
-    contents depend on its parents too)."""
-    parts = source[len("chain:"):].split("+") if source.startswith("chain:") else [source]
+    """Path, size and modification time of a local image; for chain:, spaces: and optical: sources, of every
+    member (a differencing disk's contents depend on its parents too), plus what follows "#"."""
+    parts, selector = [source], ""
+    for prefix in ("chain:", "spaces:", "optical:"):
+        if source.startswith(prefix):
+            body, _, selector = source[len(prefix):].partition("#")
+            parts = body.split("+")
     out = []
     for part in parts:
         try:
@@ -206,7 +210,7 @@ def _local_identity(source: str) -> str:
             out.append(f"{os.path.abspath(part)}|{stat.st_size}|{stat.st_mtime_ns}")
         else:
             out.append(redact(part) if part.startswith(("http://", "https://")) else part)
-    return "+".join(out)
+    return "+".join(out) + (f"#{selector}" if selector else "")
 
 
 class ContainerError(Exception):
@@ -227,6 +231,17 @@ def _open_container(disk, source: str, opener=None, parent=None):
     except vhd.VhdError as exc:
         raise ContainerError(f"VHD: {exc}") from None
     return None
+
+
+def _open_unwrapped(source: str, cache_dir=None):
+    """A source opened as its disk: the disk inside a VHDX or dynamic VHD (Storage Spaces members can be)."""
+    disk = open_source(source, cache_dir=cache_dir)
+    try:
+        inner = _open_container(disk, source, opener=_open_parent)
+    except ContainerError:
+        disk.close()
+        raise
+    return inner if inner is not None else disk
 
 
 def _open_parent(source: str):

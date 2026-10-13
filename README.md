@@ -281,8 +281,9 @@ the volume (see `cdexp/fvefix.py`).
   ID Windows reports; checked file by file against what Windows itself saw. Deleted files are recovered from
   node slack and old copy-on-write pages (`index-slack --old-pages`), and `journal` and `mlog` read the change
   journal and the metadata log as timelines ([plan](docs/design/refs-plan.md)).
-- **Windows Storage Spaces** (simple/striped) are reassembled from their member disks:
-  `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`.
+- **Windows Storage Spaces** (simple and mirror) are reassembled from their member disks, VHDs or VHDXs:
+  `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`. A mirror reads with a member missing, and `check-disk`
+  reports where its copies differ. Parity spaces are recognized, not read yet.
 
 See [docs/forensics/ntfs-edge-cases.md](docs/forensics/ntfs-edge-cases.md) for every case tested.
 

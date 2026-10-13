@@ -133,7 +133,10 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
 
 `cli.open_any(source)` is what the CLI and GUI call. It adds three kinds of source on top:
 
-- `spaces:A+B[#Space]`: a Storage Spaces virtual disk assembled from member disks (`spaces.py`).
+- `spaces:A+B[#Space[,copy=N]]`: a Storage Spaces virtual disk assembled from member disks (`spaces.py`);
+  members are opened through `_open_unwrapped`, so they can be VHD or VHDX files. Mirror slabs keep every
+  copy; reads use the lowest-numbered one present (or copy N), and `VirtualDisk.compare_copies` feeds
+  `check-disk`.
 - `optical:DATA[+CUE|MDS|CCD][#TRACK]`: a raw CD image and its descriptor (`rawcd.open_optical`), returned
   as a `CookedDisk` of 2048-byte data sectors (a later-session track as a `SessionView` of the disc's
   address space).

@@ -857,6 +857,15 @@ def run_check_disk(disk, opts, log) -> Result:
     rows = [{"offset": r.start, "length": r.end - r.start, "nonzero": r.nonzero, "what": r.kind,
              "first_bytes": r.head[:16].hex(), "finding": r.kind == "unexplained" and r.nonzero > 0}
             for r in report["regions"]]
+    mirror = None
+    if getattr(disk, "copies", 1) > 1 and hasattr(disk, "compare_copies"):
+        # A Storage Spaces mirror: every slab's copies, compared interleave by interleave.
+        log(f"comparing the {disk.copies} copies of every slab of the mirror")
+        mirror = disk.compare_copies()
+        for offset, length in mirror:
+            rows.append({"offset": offset, "length": length, "nonzero": None, "first_bytes": "",
+                         "what": "mirror copies differ (Storage Spaces; reads use the lowest-numbered copy)",
+                         "finding": True})
     chosen = [r for r in report["regions"] if r.nonzero and (opts.extract_all or r.kind == "unexplained")]
     extracted = diskcheck.extract(disk, chosen, Path(opts.extract)) if opts.extract and chosen else []
     summary = {"size": report["size"], "gpt": report["gpt"], "partitions": len(report["partitions"]),
@@ -866,17 +875,22 @@ def run_check_disk(disk, opts, log) -> Result:
                "unexplained": f"{len(report['unexplained'])} region(s), "
                               f"{sum(r.end - r.start for r in report['unexplained'])} bytes",
                "extracted": extracted}
+    if mirror is not None:
+        summary["mirror copies"] = (f"{len(mirror)} range(s) differ, {sum(n for _, n in mirror)} bytes" if mirror
+                                    else f"all {disk.copies} copies agree")
 
     def as_text(rows, summary):
         rows = list(rows)
         for key in ("partitions", "gpt", "written ranges from", "unpartitioned bytes", "written outside partitions",
-                    "unexplained"):
-            yield f"{key}: {summary[key]}\n"
+                    "unexplained", "mirror copies"):
+            if key in summary:
+                yield f"{key}: {summary[key]}\n"
         for r in rows:
             if r["what"] == "written, all zeros":
                 continue
             mark = "!" if r["finding"] else " "
-            yield f"{mark} {r['offset']:>16} +{r['length']:<10} {r['nonzero']:>8} non-zero  {r['what']}" + \
+            nonzero = " " * 17 if r["nonzero"] is None else f"{r['nonzero']:>8} non-zero"
+            yield f"{mark} {r['offset']:>16} +{r['length']:<10} {nonzero}  {r['what']}" + \
                   (f"  [{r['first_bytes']}]" if r["finding"] else "") + "\n"
         for item in summary["extracted"]:
             yield f"extracted {item['offset']}+{item['length']} to {item['file']}  sha256={item['sha256']}\n"
@@ -890,4 +904,7 @@ def run_check_disk(disk, opts, log) -> Result:
     if report["unexplained"]:
         result.notes.append(f"{len(report['unexplained'])} unexplained region(s) with data outside the partitions "
                             f"(marked !); export them with --extract")
+    if mirror:
+        result.notes.append(f"the copies of this mirror differ in {len(mirror)} range(s) (marked !): one copy has "
+                            "writes the other lacks; read each copy with spaces:...#NAME,copy=N")
     return result

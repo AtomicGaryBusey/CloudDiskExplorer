@@ -52,17 +52,40 @@ def _varints(data: bytes, start: int, limit: int = 32) -> list[int]:
 
 
 @dataclass
+class Slab:
+    virtual: int        # virtual offset, 256 MiB units
+    column: int
+    disk: int           # pool disk id
+    physical: int       # physical offset in the member's data area, 256 MiB units
+    copy: int = 0
+    length: int = 0     # 256 MiB units (0: unknown, use the space's slab size)
+    owner: int = 0      # the object (type 3 record) the slab belongs to
+
+
+@dataclass
 class Space:
     id: int
     name: str
     size: int | None = None
     slab_size: int | None = None
     interleave_log2: int | None = None
-    slabs: list = field(default_factory=list)   # (virtual units, column, disk id, physical units)
+    object_id: int | None = None                 # the named record's object id: the data slabs carry it
+    resiliency: int | None = None                # 1 simple?, 2 mirror, 3 parity (from the named record)
+    slabs: list = field(default_factory=list)    # Slab
+
+    def data_slabs(self) -> list:
+        """The slabs of the space's data. A resilient space has more objects (a mirror's 256 MiB side area,
+        a parity space's journal) whose slabs also start at virtual offset 0; they are not the data."""
+        mine = [s for s in self.slabs if s.owner == self.object_id]
+        return mine or self.slabs
 
     @property
     def columns(self) -> int:
-        return len({column for _, column, _, _ in self.slabs}) or 1
+        return len({s.column for s in self.data_slabs()}) or 1
+
+    @property
+    def copies(self) -> int:
+        return len({s.copy for s in self.data_slabs()}) or 1
 
 
 @dataclass
@@ -105,12 +128,18 @@ def parse_member(fh) -> Member:
             if disk_id:
                 disks[disk_id[0]] = data[12:28]
         elif kind == 3 and len(data) >= 30:
+            object_id = _varints(data, 8, 1)
             space_id = _varints(data, 10, 1)
             if not space_id:
                 continue
             length = struct.unpack(">H", data[28:30])[0]
             name = data[30 : 30 + 2 * length].decode("utf-16-be", "replace").rstrip("\x00")
-            space = Space(space_id[0], name)
+            if not name:
+                spaces.setdefault(space_id[0], Space(space_id[0], ""))   # another object of the space
+                continue
+            space = spaces.setdefault(space_id[0], Space(space_id[0], ""))
+            space.name = name
+            space.object_id = object_id[0] if object_id else None
             # After the name: the space size and the slab size, each a length-prefixed integer that
             # is a whole number of 256 MiB units (other fields in between vary by version).
             sizes = []
@@ -126,16 +155,27 @@ def parse_member(fh) -> Member:
                 i += 1
             if len(sizes) == 2:
                 space.size, space.slab_size = sizes
-            spaces[space.id] = space
+                # Observed on Server 2022 (mirror, parity): 00 01 01 00 00, the resiliency (2 mirror, 3 parity),
+                # four length-prefixed integers (redundancy, copies, ?, columns), then log2(interleave).
+                if data[i : i + 5] == b"\x00\x01\x01\x00\x00" and i + 5 < len(data):
+                    space.resiliency = data[i + 5]
+                    end, tail = i + 6, []
+                    while len(tail) < 4 and end < len(data) and data[end] <= 8:
+                        tail.append(int.from_bytes(data[end + 1 : end + 1 + data[end]], "big"))
+                        end += 1 + data[end]
+                    if len(tail) == 4 and end < len(data) and 9 <= data[end] <= 28:
+                        space.interleave_log2 = data[end]
         elif kind == 4:
             v = _varints(data, 1, 16)
             if len(v) >= 13:
-                spaces.setdefault(v[2], Space(v[2], "")).slabs.append((v[7], v[8], v[11], v[12]))
+                spaces.setdefault(v[2], Space(v[2], "")).slabs.append(
+                    Slab(virtual=v[7], column=v[8], disk=v[11], physical=v[12], copy=v[9], length=v[5], owner=v[6]))
     return Member(fh, meta[0x30:0x40], disks, spaces)
 
 
 class VirtualDisk(io.RawIOBase):
-    """A simple (striped) storage space as a read-only file object."""
+    """A simple or mirror storage space as a read-only file object. Each slab of a mirror has a copy on another
+    disk; reads use the lowest-numbered copy whose member disk was given (`prefer_copy` picks one)."""
 
     def __init__(self, members: list[Member], space_id: int, interleave: int):
         self.members = {m.disk_guid: m for m in members}
@@ -143,20 +183,72 @@ class VirtualDisk(io.RawIOBase):
         space = reference.spaces.get(space_id)
         if space is None or not space.slabs:
             raise SpacesError(f"space {space_id} has no slab allocations")
+        if space.resiliency == 3:
+            raise SpacesError(f"{space.name or space_id} is a parity space: not supported yet (simple and mirror "
+                              "spaces are)")
+        slabs = space.data_slabs()
         self.space, self.interleave = space, interleave
-        self.columns = space.columns
-        self.slab_size = space.slab_size or UNIT
+        self.columns, self.copies = space.columns, space.copies
+        lengths = {sl.length for sl in slabs if sl.length}
+        if len(lengths) > 1:
+            raise SpacesError(f"slabs of different sizes ({sorted(lengths)} x 256 MiB) in one space: not supported")
+        self.slab_size = lengths.pop() * UNIT if lengths else (space.slab_size or UNIT)
         self.size = space.size or 0
         self.row_size = self.columns * self.slab_size
-        self.map = {}  # (row, column) -> (member, physical byte offset)
-        for virtual_units, column, disk_id, physical_units in space.slabs:
-            guid = reference.disks.get(disk_id)
+        self.map = {}       # (row, column) -> [(copy, member, physical byte offset of the slab)], by copy
+        self.missing = {}   # pool disk id -> GUID of members not given
+        needed = set()
+        for sl in slabs:
+            row = sl.virtual * UNIT // self.row_size
+            needed.add((row, sl.column))
+            guid = reference.disks.get(sl.disk)
             member = self.members.get(guid)
             if member is None:
-                raise SpacesError(f"member disk {guid.hex() if guid else disk_id} of the pool is missing")
-            row = virtual_units * UNIT // self.row_size
-            self.map[(row, column)] = (member, (physical_units + DATA_START_UNITS) * UNIT)
+                self.missing[sl.disk] = guid
+                continue
+            self.map.setdefault((row, sl.column), []).append((sl.copy, member, (sl.physical + DATA_START_UNITS) * UNIT))
+        for copies in self.map.values():
+            copies.sort(key=lambda c: c[0])
+        lost = sorted(needed - set(self.map))
+        if lost:
+            names = ", ".join(g.hex() if g else str(d) for d, g in self.missing.items())
+            raise SpacesError(f"member disk(s) {names} of the pool are missing, and no other copy holds "
+                              f"{len(lost)} slab(s) of the space")
+        self.prefer_copy = None
         self._pos = 0
+
+    def describe(self) -> str:
+        kind = {1: "simple", 2: "two-way mirror", 3: "three-way mirror"}.get(self.copies, f"{self.copies}-copy mirror")
+        text = (f"Storage Spaces {kind} space {self.space.name!r}, {self.columns} column"
+                f"{'s' if self.columns > 1 else ''}, {self.interleave >> 10} KiB interleave")
+        if self.prefer_copy is not None:
+            text += f"; copy {self.prefer_copy} only"
+        if self.missing:
+            text += f"; {len(self.missing)} member disk(s) missing, read from the other copies"
+        return text
+
+    def compare_copies(self, chunk: int = 1 << 20, progress=None) -> list[tuple[int, int]]:
+        """Virtual (offset, length) ranges, in interleave units, where the copies of a mirror differ."""
+        out = []
+        for (row, column), copies in sorted(self.map.items()):
+            if len(copies) < 2:
+                continue
+            for start in range(0, self.slab_size, chunk):
+                blocks = []
+                for _copy, member, base in copies:
+                    member.fh.seek(base + start)
+                    blocks.append(member.fh.read(chunk))
+                if all(b == blocks[0] for b in blocks[1:]):
+                    continue
+                for at in range(0, chunk, self.interleave):
+                    piece = [b[at:at + self.interleave] for b in blocks]
+                    if any(p != piece[0] for p in piece[1:]):
+                        in_column = start + at
+                        unit = (in_column // self.interleave) * self.columns + column
+                        out.append((row * self.row_size + unit * self.interleave, self.interleave))
+            if progress:
+                progress(row, column)
+        return out
 
     @property
     def stats(self):
@@ -197,11 +289,12 @@ class VirtualDisk(io.RawIOBase):
         unit, unit_offset = divmod(within, self.interleave)
         column = unit % self.columns
         column_offset = (unit // self.columns) * self.interleave + unit_offset
-        target = self.map.get((row, column))
+        copies = self.map.get((row, column))
         run = self.interleave - unit_offset
-        if target is None:
+        if not copies:
             return None, 0, run  # unallocated: reads as zeros
-        member, base = target
+        chosen = next((c for c in copies if c[0] == self.prefer_copy), copies[0])
+        _copy, member, base = chosen
         return member, base + column_offset, run
 
     def readable(self):
@@ -325,7 +418,17 @@ def assemble(members: list[Member], space_name: str | None = None) -> VirtualDis
         raise SpacesError("the pool has several spaces; choose one by name: "
                           + ", ".join(s.name for s in candidates.values()))
     space = next(iter(candidates.values()))
+    if space.columns == 1:   # one column: every interleave maps alike; take the recorded one, verify the volume
+        interleave = 1 << (space.interleave_log2 or 16)
+        vdisk = VirtualDisk(members, space.id, interleave)
+        if not _looks_valid(vdisk):
+            raise SpacesError("could not verify the layout of this space (no recognizable volume inside)")
+        vdisk.interleave_verified = True
+        return vdisk
+    VirtualDisk(members, space.id, 1 << 16)   # refuses parity and missing slabs before the search
     valid = [1 << log2 for log2 in range(12, 25) if _looks_valid(VirtualDisk(members, space.id, 1 << log2))]
+    if len(valid) > 1 and space.interleave_log2 and (1 << space.interleave_log2) in valid:
+        valid = [1 << space.interleave_log2]   # several pass; the recorded one is among them
     if len(valid) == 1:
         vdisk = VirtualDisk(members, space.id, valid[0])
         vdisk.interleave_verified = True
@@ -337,13 +440,17 @@ def assemble(members: list[Member], space_name: str | None = None) -> VirtualDis
 
 
 def open_space(spec: str, resolve, open_disk, cache_dir=None) -> VirtualDisk:
-    """Open "spaces:NAME1+NAME2[#SpaceName]": member disks by saved name, URL or path."""
+    """Open "spaces:NAME1+NAME2[#SpaceName[,copy=N]]": member disks by saved name, URL or path; copy=N reads a
+    mirror's copy N only."""
     from pathlib import Path
 
     from .disk import volumes
 
     body = spec[len("spaces:"):]
     body, _, space_name = body.partition("#")
+    space_name, _, copy = space_name.partition(",copy=")
+    if copy and not copy.isdigit():
+        raise SpacesError(f"copy={copy!r}: a copy number (0, 1, ...)")
     members = []
     first_disk = None
     for name in [n for n in body.split("+") if n]:
@@ -358,11 +465,18 @@ def open_space(spec: str, resolve, open_disk, cache_dir=None) -> VirtualDisk:
     if not members:
         raise SpacesError("no member disks given")
     vdisk = assemble(members, space_name or None)
+    if copy:
+        wanted = int(copy)
+        if any(all(c[0] != wanted for c in copies) for copies in vdisk.map.values()):
+            raise SpacesError(f"copy {wanted} is not present for every slab (copies: {vdisk.copies}; a member "
+                              "holding it may be missing)")
+        vdisk.prefer_copy = wanted
     vdisk.owns_members = True
     vdisk._stats_source = first_disk
     vdisk.cache_path = None
     if getattr(first_disk, "cache_path", None) is not None:
         guids = "-".join(sorted(m.disk_guid.hex()[:8] for m in members))
-        vdisk.cache_path = Path(first_disk.cache_path) / f"space-{vdisk.space.id}-{guids}"
+        suffix = f"-copy{vdisk.prefer_copy}" if vdisk.prefer_copy is not None else ""
+        vdisk.cache_path = Path(first_disk.cache_path) / f"space-{vdisk.space.id}-{guids}{suffix}"
         vdisk.cache_path.mkdir(parents=True, exist_ok=True)
     return vdisk

@@ -1,4 +1,4 @@
-# Finding: Windows Storage Spaces on-disk format (simple spaces)
+# Finding: Windows Storage Spaces on-disk format (simple and mirror spaces)
 
 Microsoft does not document the Storage Spaces on-disk format, and dissect has no support for it.
 This is what we observed on Windows Server 2022: a pool of two 8 GiB Azure data disks, with one
@@ -42,7 +42,7 @@ then that many bytes).
 | 1 | Pool | Name (UTF-16BE) |
 | 2 | Physical disk | ID (length-prefixed, offset 8); disk GUID (offset 12–28, matching the member's `SPACEDB` header) |
 | 3 | Storage space | ID (offset 10); GUID (12–28); name (u16 length + UTF-16BE, offset 28); then the space size (15,032,385,536) and the slab size (1 GiB) as length-prefixed integers; a value of 0x10 that matches log2(interleave) |
-| 4 | Slab allocation | Fields 2 (space ID), 7 (virtual offset, in 256 MiB units), 8 (column), 11 (disk ID), 12 (physical offset, in 256 MiB units) |
+| 4 | Slab allocation | Fields 2 (space ID), 5 (slab length, 256 MiB units), 6 (owning object ID), 7 (virtual offset, in 256 MiB units), 8 (column), 9 (copy), 11 (disk ID), 12 (physical offset, in 256 MiB units) |
 
 The pool also contains a small internal space (ID 1, no name, 1 column).
 
@@ -75,10 +75,56 @@ location. In the synthetic test pool, five interleaves passed the structural che
 self-consistency check, which reads across many stripe units, singled out the right one.
 (Reserved MFT records 16–23 store segment number 0, so only in-use records count.)
 
+## Mirror and parity spaces (2026-10-13)
+
+Observed on Windows Server 2022: a pool of four 6 GiB dynamic VHDX files attached inside Windows
+(`tests/azure/seed-spaces-mirror.ps1`; Storage Spaces pools attached virtual disks like any other), with a
+two-way mirror of 1 column (256 KiB interleave), a two-way mirror of 2 columns (64 KiB) and a single-parity space
+of 3 columns (64 KiB), 2 GiB each, NTFS inside. Windows' `Get-PhysicalExtent` gave the ground truth for every
+extent (size, column, copy, disk), and the files' SHA-256 values were recorded with the pool online. Fixture:
+`tests/fixtures/spaces-mirror.tar.xz`; tests in `tests/test_spaces.py`.
+
+**Two objects per space.** Each space has two type 3 records with the same space ID (offset 10) but different
+object IDs (the length-prefixed integer at offset 8). The named one is the space's data. The unnamed one owns
+a separate area whose slabs also start at virtual offset 0: 256 MiB per copy for a mirror (probably its
+dirty-region tracking; not confirmed), 1792 MiB for the parity space, itself mirrored (probably the parity
+journal; not confirmed). Type 4 field 6 names the owner, so the data slabs are those whose field 6 is the
+named record's object ID. Before this, both sets were mixed together.
+
+**Type 4 fields** (length-prefixed integers after the type byte, numbered from 0):
+
+| Field | Meaning | Evidence |
+|---|---|---|
+| 2 | Space ID | |
+| 5 | Slab length, 256 MiB units | 4 for the 1 GiB data slabs, 1 for the 256 MiB side slabs, 7 for the 1792 MiB journal: the sizes `Get-PhysicalExtent` lists |
+| 6 | Owning object ID | The named or unnamed type 3 record |
+| 7 | Virtual offset, 256 MiB units | |
+| 8 | Column | 0..columns-1 |
+| 9 | Copy | 0 and 1 in a two-way mirror (0..3 in the pool's internal space); `Get-PhysicalExtent`'s CopyNumber |
+| 11, 12 | Disk ID, physical offset (256 MiB units) | |
+
+**The named type 3 record**, after the space size and slab size: `00 01 01 00 00`, then the resiliency (2
+mirror, 3 parity), four length-prefixed integers (redundancy?, copies, ?, columns), then log2 of the interleave:
+0x12 for the 256 KiB mirror, 0x10 for the 64 KiB ones, 0x18 for the pool's internal space. Only the
+resiliency and the interleave are used; columns and copies are taken from the slabs.
+
+**Reading a mirror.** Every copy of a slab holds the whole slab, laid out like a simple space's. Reads use
+the lowest-numbered copy whose member disk was given, so the space reads with any one of the four members
+missing; every file matched with all four members and with each one left out.
+
+**The copies are not identical.** Compared interleave by interleave, the copies of both mirrors differ in one
+or two units, all inside NTFS's `$LogFile` (clusters 171,776-171,903 of the 1-column mirror's volume): one copy
+holds log writes the other does not. Why (writes in flight when the pool went offline, or something the
+dirty-region tracking would resynchronize) was not established. `check-disk` reports such ranges, and
+`#NAME,copy=N` reads one copy.
+
+**Parity** is recognized from the resiliency byte and refused. Its data slabs (3 columns, one copy) and its
+mirrored journal are decoded, but the parity rotation is not, and nothing is guessed.
+
 ## Not supported yet
 
-- **Mirror, parity and dual parity spaces.** Their slab tables carry copies; the extra fields in
-  type-4 entries are probably the copy index.
+- **Parity and dual parity spaces** (recognized and refused, see above).
+- **Three-way mirrors:** the records are the same, but no three-way mirror was tried.
 - **Pools whose members carry different metadata versions,** and thinly provisioned spaces with
   unallocated slabs (these read as zeros).
-- **Missing members:** reported, never guessed.
+- **Tiered spaces** (`StorageTierUniqueId` in `Get-PhysicalExtent`): not tried.
