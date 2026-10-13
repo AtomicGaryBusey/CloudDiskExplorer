@@ -10,6 +10,9 @@ measured and validated.
 - Saved settings and caches move from `~/.config/azvhd` and `~/.cache/azvhd` to `~/.config/clouddiskexplorer` and `~/.cache/clouddiskexplorer` on first run, and saved names that point at SAS files are updated. `AZVHD_CONFIG` and `AZVHD_CACHE` are still read. Snapshots recorded by `azvhd azure open` can still be deleted with `close --delete-snapshot`.
 - Export manifests are now named `cdexp-manifest.csv`, and new snapshots are named `cdexp-<disk>-<time>` and tagged `created-by=CloudDiskExplorer`.
 
+### Floppy images
+- Raw floppy dumps (`.img`, `.ima`, `.vfd`, `.flp`) of FAT12 floppies are tested: 1.44 MB and 720 KB images open as a whole-disk FAT volume, with long names (`tests/test_floppy.py`, fixtures from `make-floppy.sh`).
+
 ### Explorer tree
 - Plain web URLs (for example a distribution's ISO on its download server) are grouped under **Web URLs** in the GUI and `sources --tree`, no longer under **Unplaced SAS URLs**, which now holds only Azure SAS URLs that name no snapshot. `locate` says a web URL has nothing to locate instead of asking Azure.
 

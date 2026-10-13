@@ -29,8 +29,8 @@ Useful variants:
 ```
 
 pytest is configured in `pyproject.toml` (`testpaths = ["tests"]`). On macOS, with the `[dev]` extra
-installed (it includes boto3, lzfse, libfshfs and dissect.apfs), the suite collects 369 tests and
-reports `367 passed, 2 skipped` (2026-10-13).
+installed (it includes boto3, lzfse, libfshfs and dissect.apfs), the suite collects 372 tests and
+reports `370 passed, 2 skipped` (2026-10-13).
 
 ### Platform notes
 
@@ -132,6 +132,7 @@ records the operating system's own view (sizes and SHA-256 values) as ground tru
 | `prealloc-xfs.img.gz`, `prealloc-ext4.img.gz`, `prealloc.json` | `make-prealloc.sh` | `fallocate` over blocks of deleted files: an all-unwritten file, a partly written one, and one with a hole, an unwritten extent, then data | `test_prealloc.py` |
 | `exfat.img.gz`, `exfat.json` | `make-exfat.sh` | 310 files: long and Unicode names, a 300-entry directory over several clusters, interleaved fragmented files, a file extended without writing, a recoverable deleted file | `test_exfat.py` |
 | `emoji.img.gz`, `emoji.json` | `make-emoji.sh` (Docker) | ext4, XFS, NTFS, exFAT and FAT32 with emoji names (single, a ZWJ family, a skin tone, VS16, a flag, an emoji folder, a 60-emoji name), each file holding its own name; a lone UTF-16 surrogate patched into an NTFS name; non-UTF-8 bytes in an ext4/XFS name | `test_emoji.py` |
+| `floppy-1440.img.gz`, `floppy-720.img.gz` | `make-floppy.sh` (macOS) | Raw sector dumps of a 1.44 MB and a 720 KB FAT12 floppy (no partition table, label FLOPPY): long names, a non-ASCII name, a 216 KB file over many clusters | `test_floppy.py` (CLI layers and the GUI API) |
 | `optical-mac.iso.gz` | `make-optical.sh mac` (macOS, `hdiutil makehybrid`) | UDF + Joliet + ISO 9660; emoji stored as UTF-16 surrogate pairs | `test_optical.py` |
 | `optical-xorriso.iso.gz`, `optical-udf.img.gz`, `optical-vat.img.gz` | `make-optical.sh linux` (Docker) | Rock Ridge + Joliet + ISO 9660 (xorriso); a UDF-only image written by the Linux driver (small files embedded in their file entries, a deleted file); an empty DVD-R file system from mkudffs (a virtual partition with a VAT) | `test_optical.py` |
 | `optical-session2.iso.gz` | `xorriso -as mkisofs -R -J -C 0,11700` (Docker) | A file system mastered for a second session starting at sector 11700 | `test_rawcd.py` (CD-Extra) |

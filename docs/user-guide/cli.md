@@ -119,7 +119,7 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 3. A string that starts with `http://` or `https://`: used as the URL. Any server that answers `HEAD`
    with a `Content-Length` and honours `Range` requests works, not only Azure blobs (for example a
    distribution's ISO on its download server).
-4. An existing local path: a raw disk image, a fixed VHD (a raw image with a 512-byte footer), or an
+4. An existing local path: a raw disk image (including a floppy dump such as `.img`, `.ima` or `.vfd`), a fixed VHD (a raw image with a 512-byte footer), or an
    optical or Apple image (ISO, UDF, BIN, MDF, IMG, NRG, DMG; see
    [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)).
 5. `spaces:DISK1+DISK2[+...]#NAME`: the Windows Storage Spaces virtual disk `NAME`, reassembled
