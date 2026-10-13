@@ -137,7 +137,7 @@ def resolve_source(name: str) -> str:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return Path(value[1:]).read_text(encoding="utf-8").strip() if value.startswith("@") else value
-    if name.startswith(("http://", "https://")) or Path(name).exists() or name.startswith("spaces:"):
+    if name.startswith(("http://", "https://", "ebs://")) or Path(name).exists() or name.startswith("spaces:"):
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
 
@@ -385,7 +385,7 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
-    elif not url.startswith(("http://", "https://", "spaces:")):
+    elif not url.startswith(("http://", "https://", "spaces:", "ebs://")):
         url = str(Path(url).expanduser().resolve())
     sources = _load_sources()
     sources[args.name] = url
@@ -431,7 +431,17 @@ def source_tree(sources: dict) -> list[str]:
     tree: dict = {}
     for name, value in sources.items():
         p = placement.of(name, value)
-        if p["cloud"] == "azure":
+        if p["cloud"] == "aws":
+            account = f"account {p.get('account') or 'unknown'}"
+            label = (f"{p['resource_name']} ({p['resource_id']})" if p.get("resource_name") else p["resource_id"]) \
+                + f"  [{name}]"
+            region = p.get("region") or "unknown region"
+            if p.get("instance"):
+                instance = p["instance"] + (f" ({p['instance_name']})" if p.get("instance_name") else "")
+                path = ["AWS", account, region, "Instances", instance, label]
+            else:
+                path = ["AWS", account, region, "Volumes and snapshots", label]
+        elif p["cloud"] == "azure":
             tenant = (p.get("tenant_name") or p.get("tenant_id") or "unknown tenant") + short(p.get("tenant_id"))
             sub = (p.get("subscription_name") or p.get("subscription_id") or "unknown subscription") \
                 + short(p.get("subscription_id"))
@@ -1551,6 +1561,133 @@ def azure_close(name: str, delete_snapshot: bool, log) -> None:
     log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
 
 
+# -- aws -------------------------------------------------------------------------------------
+
+def _aws_state_file() -> Path:
+    return CONFIG / "aws.json"
+
+
+def _aws_state() -> dict:
+    path = _aws_state_file()
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _save_aws_state(state: dict) -> None:
+    from .azure import write_secret
+
+    write_secret(_aws_state_file(), json.dumps(state, indent=2))
+
+
+def _aws(func):
+    def wrapper(args):
+        from .aws import AwsError
+        from .blob import RemoteError
+
+        try:
+            func(args)
+        except (AwsError, RemoteError) as exc:
+            raise SystemExit(f"aws: {exc}")
+    return wrapper
+
+
+@_aws
+def cmd_aws_accounts(args):
+    from . import aws
+
+    me = aws.identity(args.profile, args.region)
+    print(f"account {me['account']}  region {me['region'] or '-'}  profile {me['profile'] or '(default chain)'}")
+    print(f"signed in as {me['arn']}")
+
+
+@_aws
+def cmd_aws_disks(args):
+    from . import aws
+
+    region = aws.session_region(args.region, args.profile)
+    print(f"# region {region}")
+    for r in aws.resources(region, args.profile):
+        where = f"instance={r['instance']}" + (f" ({r['instance_name']})" if r["instance_name"] else "") \
+            if r["instance"] else ""
+        if r["kind"] == "snapshot" and r["volume"]:
+            where = f"from={r['volume']} " + where
+        print(f"{r['kind']:8} {r['id']:<24} {(r['name'] or '-'):<28} {r['sizeGb']:>5}G {r['state']:<10} "
+              f"{'encrypted ' if r['encrypted'] else ''}{where}".rstrip())
+
+
+@_aws
+def cmd_aws_open(args):
+    aws_open(args.target, args.name, args.snapshot, args.region, args.profile, log)
+
+
+@_azure_locked
+def aws_open(target_name: str, name: str, snapshot: bool, region: str | None, profile: str | None, log) -> dict:
+    """Save an EBS snapshot under `name` (snapshotting a volume first if asked); read with the EBS direct APIs."""
+    from . import aws, ebs, placement
+
+    if name in _load_sources():
+        raise SystemExit(f"{name!r} is already a saved name; choose another, or `remove` it first")
+    region = aws.session_region(region, profile)
+    if not region:
+        raise SystemExit("no AWS region: pass --region, or set one for the profile")
+    target = aws.find(target_name, region, profile)
+    created = False
+    if target["kind"] == "volume":
+        if not snapshot:
+            raise SystemExit(
+                f"{target['id']} is a volume. Cloud Disk Explorer reads snapshots so the volume itself is never "
+                f"touched.\nRe-run with --snapshot to create a snapshot of it (this writes to your AWS account).")
+        log(f"creating a snapshot of {target['id']}")
+        snapshot_id = aws.create_snapshot(target["id"], region, profile, log)
+        created = True
+    else:
+        if target["state"] != "completed":
+            raise SystemExit(f"{target['id']} is {target['state']}; the EBS direct APIs read completed snapshots only")
+        snapshot_id = target["id"]
+    aws.wait_readable(snapshot_id, region, profile, log)
+    sources = _load_sources()
+    sources[name] = ebs.make_source(snapshot_id, region, profile)
+    _save_sources(sources)
+    state = _aws_state()
+    state[name] = {"snapshot": snapshot_id, "region": region, "profile": profile, "created_by_cdexp": created}
+    _save_aws_state(state)
+    try:
+        account = aws.identity(profile, region)["account"]
+    except aws.AwsError:
+        account = None
+    placement.record(name, placement.from_aws(account, region, snapshot_id, target["name"] if not created else None,
+                                              target.get("instance"), target.get("instance_name"),
+                                              target["id"] if created else target.get("volume")))
+    log(f"saved as {name!r}; try: cdexp info {name}")
+    return state[name]
+
+
+@_aws
+def cmd_aws_close(args):
+    aws_close(args.name, args.delete_snapshot, log)
+
+
+@_azure_locked
+def aws_close(name: str, delete_snapshot: bool, log) -> None:
+    from . import aws, placement
+
+    state = _aws_state()
+    entry = state.get(name)
+    if entry is None:
+        raise SystemExit(f"{name!r} was not opened with `cdexp aws open`")
+    if delete_snapshot:
+        if not entry.get("created_by_cdexp"):
+            raise SystemExit("refusing to delete a snapshot Cloud Disk Explorer did not create (nothing was changed)")
+        aws.delete_snapshot(entry["snapshot"], entry["region"], entry.get("profile"))
+        log(f"deleted snapshot {entry['snapshot']}")
+    sources = _load_sources()
+    sources.pop(name, None)
+    _save_sources(sources)
+    del state[name]
+    _save_aws_state(state)
+    placement.forget(name)
+    log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
+
+
 # -- argument parsing ------------------------------------------------------------------------
 
 def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
@@ -1780,6 +1917,30 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("--delete-snapshot", action="store_true")
     p.set_defaults(func=cmd_azure_close)
+    aws = sub.add_parser("aws", help="list EBS volumes/snapshots and open them (uses your AWS CLI sign-in)")
+    aws_sub = aws.add_subparsers(dest="aws_command", required=True)
+
+    def aws_options(p):
+        p.add_argument("--profile", default=os.environ.get("AWS_PROFILE"),
+                       help="AWS CLI profile (default: $AWS_PROFILE, else the default chain)")
+        p.add_argument("--region", help="AWS region (default: the profile's)")
+
+    p = aws_sub.add_parser("accounts", help="show the account and identity you are signed in as")
+    aws_options(p)
+    p.set_defaults(func=cmd_aws_accounts)
+    p = aws_sub.add_parser("disks", help="list EBS volumes and your snapshots in a region")
+    aws_options(p)
+    p.set_defaults(func=cmd_aws_disks)
+    p = aws_sub.add_parser("open", help="save an EBS snapshot under a name (read with the EBS direct APIs)")
+    p.add_argument("target", help="snapshot or volume ID, or its Name tag")
+    p.add_argument("--name", required=True, help="short name to use with other cdexp commands")
+    p.add_argument("--snapshot", action="store_true", help="target is a volume: snapshot it first (writes to AWS)")
+    aws_options(p)
+    p.set_defaults(func=cmd_aws_open)
+    p = aws_sub.add_parser("close", help="forget a snapshot opened with `aws open` (optionally delete one cdexp created)")
+    p.add_argument("name")
+    p.add_argument("--delete-snapshot", action="store_true")
+    p.set_defaults(func=cmd_aws_close)
     from . import gui; gui.register(sub)  # noqa: E702
     return parser
 

@@ -72,6 +72,10 @@ class SubFile(io.RawIOBase):
 
 
 def open_source(source: str, cache_dir: Path | None = None, **kwargs):
+    if source.startswith("ebs://"):
+        from .ebs import EbsSnapshotDisk
+
+        return EbsSnapshotDisk(source, cache_dir=cache_dir)
     if source.startswith(("https://", "http://")):
         return RemoteDisk(source, cache_dir=cache_dir, **kwargs)
     return LocalDisk(source)

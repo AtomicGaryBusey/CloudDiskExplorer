@@ -1,0 +1,194 @@
+"""Amazon EBS snapshots as seekable, read-only disks, through the EBS direct APIs.
+
+`ListSnapshotBlocks` names every block of a snapshot that holds data (512 KiB blocks, each with a short-lived
+token), the counterpart of Azure's Get Page Ranges; `GetSnapshotBlock` reads one block by index and token and
+returns its SHA-256, which is checked. Blocks a snapshot does not list read as zeros and are never fetched.
+Everything else (the page cache on disk, parallel prefetch, the audit log, statistics) is RemoteDisk's: one
+page is one EBS block.
+
+A source is `ebs://SNAPSHOT-ID?region=REGION&profile=PROFILE`. Credentials come from boto3's usual chain (the
+named profile, `aws login`, SSO, the environment); Cloud Disk Explorer never stores them, and block tokens stay
+in memory.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import threading
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from .blob import DEFAULT_WORKERS, PageStore, RemoteDisk, RemoteError, Stats
+
+SCHEME = "ebs://"
+GiB = 1 << 30
+
+
+def parse(source: str) -> tuple[str, str | None, str | None]:
+    """(snapshot ID, region, profile) of an ebs:// source."""
+    parts = urlsplit(source)
+    snapshot = parts.netloc or parts.path.strip("/")
+    if not snapshot.startswith("snap-"):
+        raise RemoteError(f"not an EBS snapshot source: {source}")
+    query = parse_qs(parts.query)
+    return snapshot, (query.get("region") or [None])[0], (query.get("profile") or [None])[0]
+
+
+def make_source(snapshot: str, region: str | None, profile: str | None) -> str:
+    query = "&".join(f"{k}={v}" for k, v in (("region", region), ("profile", profile)) if v)
+    return f"{SCHEME}{snapshot}" + (f"?{query}" if query else "")
+
+
+def client(service: str, region: str | None, profile: str | None):
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError:
+        raise RemoteError('AWS support needs boto3: pip install "CloudDiskExplorer[aws]"') from None
+    session = boto3.Session(profile_name=profile, region_name=region)
+    return session.client(service, config=Config(retries={"max_attempts": 6, "mode": "adaptive"},
+                                                  max_pool_connections=DEFAULT_WORKERS * 2))
+
+
+class EbsSnapshotDisk(RemoteDisk):
+    """An EBS snapshot read block by block (see the module docstring)."""
+
+    def __init__(self, source: str, cache_dir: Path | None = None, workers: int = DEFAULT_WORKERS,
+                 memory_pages: int = 512, ebs_client=None):
+        # RemoteDisk.__init__ is not called: there is no URL to HEAD. Set up the same attributes.
+        import io
+
+        io.RawIOBase.__init__(self)
+        self.url = source
+        self.snapshot, self.region, self.profile = parse(source)
+        self.client = ebs_client or client("ebs", self.region, self.profile)
+        self.workers = workers
+        self.stats = Stats()
+        self._local = threading.local()
+        self._pos = 0
+        from collections import OrderedDict
+
+        self._memory = OrderedDict()
+        self._memory_max = memory_pages
+        self._memory_lock = threading.Lock()
+        self._inflight: dict[int, threading.Event] = {}
+        self._inflight_lock = threading.Lock()
+        self._tokens: dict[int, str] = {}
+        self._tokens_lock = threading.Lock()
+        self._tokens_expire = 0.0
+        self.store = self.audit = self.cache_path = None
+        self._pending_log: list[str] = []
+
+        blocks, block_size, volume_gib = self._list_blocks()
+        self.page = block_size
+        self.readahead_pages = 1
+        self.max_run = 1  # one GetSnapshotBlock per page, so runs fetch in parallel
+        self.size = volume_gib * GiB
+        self.pages = (self.size + self.page - 1) // self.page
+        self.blob_type = "EbsSnapshot"
+        self.etag = self.snapshot
+        self.last_modified = ""
+        self.allocated = self._ranges(blocks)
+        self.identity = f"ebs-{self.snapshot}"
+        if cache_dir is not None:
+            directory = Path(cache_dir) / self.identity
+            directory.mkdir(parents=True, exist_ok=True)
+            meta = directory / "source.json"
+            if not meta.exists():
+                meta.write_text(json.dumps({"snapshot": self.snapshot, "region": self.region, "size": self.size,
+                                            "block_size": self.page, "blocks": len(blocks)}, indent=2),
+                                encoding="utf-8")
+            self.store = PageStore(directory, self.size, self.page)
+            self.audit = open(directory / "audit.jsonl", "a", buffering=1, encoding="utf-8")
+            self.audit.writelines(self._pending_log)
+            self._pending_log.clear()
+            self.cache_path = directory
+
+    # -- the EBS direct APIs --------------------------------------------------------------------
+
+    def _call(self, operation: str, **kwargs):
+        start = time.perf_counter()
+        status = "ok"
+        try:
+            return getattr(self.client, operation)(SnapshotId=self.snapshot, **kwargs)
+        except Exception as exc:
+            status = type(exc).__name__
+            raise RemoteError(f"EBS {operation} on {self.snapshot} failed: {exc}") from None
+        finally:
+            entry = {"t": time.time(), "method": operation, "status": status,
+                     "seconds": round(time.perf_counter() - start, 4)}
+            if "BlockIndex" in kwargs:
+                entry["block"] = kwargs["BlockIndex"]
+            line = json.dumps(entry) + "\n"
+            if self.audit is None:
+                self._pending_log.append(line)
+            else:
+                self.audit.write(line)
+
+    def _list_blocks(self) -> tuple[list[int], int, int]:
+        """Every listed block's index (tokens kept in memory), the block size and the volume size in GiB."""
+        blocks: list[int] = []
+        tokens: dict[int, str] = {}
+        expire = time.time() + 3600
+        block_size = volume_gib = None
+        kwargs: dict = {"MaxResults": 10000}
+        while True:
+            reply = self._call("list_snapshot_blocks", **kwargs)
+            block_size = reply.get("BlockSize", block_size)
+            volume_gib = reply.get("VolumeSize", volume_gib)
+            if reply.get("ExpiryTime"):
+                expire = min(expire, reply["ExpiryTime"].timestamp())
+            for block in reply.get("Blocks", []):
+                blocks.append(block["BlockIndex"])
+                tokens[block["BlockIndex"]] = block["BlockToken"]
+            if not reply.get("NextToken"):
+                break
+            kwargs["NextToken"] = reply["NextToken"]
+        with self._tokens_lock:
+            self._tokens = tokens
+            self._tokens_expire = expire - 300  # refresh five minutes early
+        return sorted(blocks), block_size or 512 * 1024, volume_gib or 1
+
+    def _ranges(self, blocks: list[int]) -> list[tuple[int, int]]:
+        ranges: list[tuple[int, int]] = []
+        for index in blocks:
+            start, end = index * self.page, min((index + 1) * self.page, self.size)
+            if ranges and ranges[-1][1] == start:
+                ranges[-1] = (ranges[-1][0], end)
+            else:
+                ranges.append((start, end))
+        return ranges
+
+    def _token(self, index: int) -> str:
+        with self._tokens_lock:
+            fresh = time.time() < self._tokens_expire
+            token = self._tokens.get(index)
+        if not fresh:
+            self._list_blocks()
+            with self._tokens_lock:
+                token = self._tokens.get(index)
+        if token is None:
+            raise RemoteError(f"block {index} of {self.snapshot} has no token")
+        return token
+
+    def _fetch_run(self, first: int, count: int) -> None:
+        for index in range(first, first + count):
+            reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=self._token(index))
+            data = reply["BlockData"].read()
+            checksum = reply.get("Checksum")
+            if checksum and reply.get("ChecksumAlgorithm", "SHA256") == "SHA256":
+                if base64.b64encode(hashlib.sha256(data).digest()).decode() != checksum:
+                    raise RemoteError(f"block {index} of {self.snapshot} failed its SHA-256 check")
+            length = self._page_length(index)
+            if len(data) < length:
+                data += bytes(length - len(data))
+            data = data[:length]
+            with self.stats.lock:
+                self.stats.requests += 1
+                self.stats.bytes += len(data)
+            if self.store:
+                self.store.put_run(index, data)
+            self._remember(index, data)

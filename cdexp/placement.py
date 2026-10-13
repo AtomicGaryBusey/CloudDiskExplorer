@@ -68,6 +68,13 @@ def from_blob(account: str, container: str, blob: str, subscription_id: str | No
             "blob": blob}
 
 
+def from_aws(account: str | None, region: str | None, snapshot_id: str, name: str | None = None,
+             instance: str | None = None, instance_name: str | None = None, volume: str | None = None) -> dict:
+    """An EBS snapshot: account → region → (an instance's volumes | volumes and snapshots)."""
+    return {"cloud": "aws", "account": account, "region": region, "kind": "snapshot", "resource_id": snapshot_id,
+            "resource_name": name, "instance": instance, "instance_name": instance_name, "volume": volume}
+
+
 def record(name: str, placement: dict) -> dict:
     placements = _load("placements.json")
     placements[name] = placement
@@ -95,6 +102,11 @@ def of(name: str, value: str) -> dict:
         source = cli.resolve_source(name)
     except (SystemExit, OSError):
         source = value
+    if source.startswith("ebs://"):
+        from .ebs import parse
+
+        snapshot, region, _ = parse(source)
+        return from_aws(None, region, snapshot)
     if not source.startswith(("http://", "https://")):
         return {"cloud": "local", "path": source}
     url = urlsplit(source)
