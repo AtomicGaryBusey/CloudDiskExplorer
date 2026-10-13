@@ -56,6 +56,8 @@ reported as hidden data; the old copies left by resizes are named too.
 
 ## Still open
 
+Both are in the project backlog, [TODO.md](../../TODO.md) (Research).
+
 - **The identifier at 64 KiB**: constant per OS family and present in the image; what reads it, and whether
   it names the prefetch format, the image pipeline, or the publisher, is not known.
 - **Who consumes the prefetch list**: no guest component does, so it is the Azure host or storage stack.

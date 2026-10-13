@@ -46,7 +46,7 @@ overview, then use the pages below.
 | [findings/azure-undocumented-disk-structures.md](findings/azure-undocumented-disk-structures.md) | Finding: an identifier at 64 KiB and a boot prefetch list ("VhdePref") that Azure marketplace images carry outside their partitions, undocumented; how they were traced |
 | [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple spaces), reverse-engineered |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
-| [backlog.md](backlog.md) | Work considered and not done yet: upstream reports to consider, feature candidates from the coverage reviews |
+| [TODO.md](../TODO.md) | The backlog: upstream reports to consider, feature candidates from the coverage reviews, open research questions |
 | [research-log.md](research-log.md) | What was tried, measured and learned while building Cloud Disk Explorer, including all performance figures |
 
 ## Contributing

@@ -1,6 +1,6 @@
-# Backlog
+# TODO
 
-Work considered and not done yet. Each item says where it came from. Filing anything upstream needs the
+The project backlog: work considered and not done yet. Each item says where it came from. Filing anything upstream needs the
 maintainer's (the project owner's) decision first.
 
 ## Upstream reports to consider
@@ -12,10 +12,17 @@ maintainer's (the project owner's) decision first.
 
 ## Feature candidates
 
-From the [coverage reviews](forensics/coverage-reviews.md):
+From the [coverage reviews](docs/forensics/coverage-reviews.md):
 
 | Candidate | Source |
 |---|---|
 | A `$LogFile` listing with operation names, per MFT record | Thakur Ashutosh's NTFS guide; ntfstool `logfile.dump` |
 | `$bitlocker$` hashes of password and recovery-password protectors, for authorized offline recovery | ntfstool `bitlocker.info` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys) | ntfstool `efs.*` |
+
+## Research
+
+| Question | What it would take | Source |
+|---|---|---|
+| Does the Azure host really use the "VhdePref" boot prefetch list that marketplace images carry? | Time first boots of VMs created from the same image with the list intact and with it zeroed (a modified copy of the 127 GiB image uploaded as a managed disk), several runs each; or ask Microsoft | [Azure's undocumented disk structures](docs/findings/azure-undocumented-disk-structures.md) |
+| What reads the 16-byte identifier at 64 KiB (one constant per OS family)? | Compare with more images and publishers (other Linux distributions, older Windows images, custom images captured from a VM); look for it in Hyper-V and Azure host documentation; ask Microsoft | Same |
