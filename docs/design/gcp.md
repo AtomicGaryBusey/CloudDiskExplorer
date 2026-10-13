@@ -85,7 +85,13 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
   the same with 1, 8 or 16 parallel requests, with 1, 4 or 8 tunnels, with NumPy in gcloud's Python,
   and with data already in the VM's page cache. So the limit is IAP's forwarding, not the disk or VM.
   Enough for browsing, indexing and extracting files; slow for bulk copies (a 1 GiB $MFT takes about
-  2.5 minutes). A direct connection was not measured (see TODO.md).
+  2.5 minutes).
+- **That is the client's internet link, not IAP.** A direct connection (the reader given an external IP
+  for the test, a firewall rule admitting only the client's address, both removed afterwards) was no
+  faster: 1.6 MiB/s with one stream, 4.5 with 8, 5.1-6.2 with 16. A plain download from Google's own
+  servers ran at 4.7 MiB/s on the same link, and this link was measured at 6-7 MiB/s for Azure too
+  (docs/benchmarks.md). So the tunnel stays the only route: an external IP would add exposure for no
+  gain here. On a faster link, or from a VM in Google Cloud, IAP's own ceiling is still unmeasured.
 
 ## Plan (as proposed)
 

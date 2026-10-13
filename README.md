@@ -115,8 +115,8 @@ cdexp gcp close web-eu-1                                    # delete the reader 
 The reader VM and its disk **cost money while they run**: close them when done. Everything Cloud Disk
 Explorer creates is labelled `created-by=clouddiskexplorer`, and `close` deletes only that (the snapshot
 too with `--delete-snapshot`, when Cloud Disk Explorer took it); the firewall rule that admits IAP to the
-reader's port goes with the last reader. The tunnel was measured at about 7 MiB/s (from Washington State
-to us-central1), slower than Azure or AWS: fine for browsing and file extraction, slow for bulk copies.
+reader's port goes with the last reader. From a home connection the tunnel ran at the link's full speed
+(about 7 MiB/s; a direct connection was no faster).
 Design and measurements: [docs/design/gcp.md](docs/design/gcp.md).
 
 To get an Azure SAS URL by hand:

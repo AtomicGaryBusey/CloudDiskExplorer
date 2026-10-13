@@ -34,9 +34,8 @@ Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
 
 Done on 2026-10-12 through a reader VM ([docs/design/gcp.md](docs/design/gcp.md)). Still open:
 
-- The IAP tunnel carries about 7 MiB/s. A direct connection (an external IP admitted only from the
-  investigator's address, with TLS and the token) is likely much faster; measuring it needs the owner's OK
-  (it exposes the reader to the internet, if only to one address).
+- Measure IAP's own ceiling from a faster link (from home both IAP and a direct connection ran at the
+  home link's 6-7 MiB/s, so no direct mode is planned).
 - Reuse the local cache when the same snapshot is opened again (the cache is keyed by the reader VM today).
 - Export to Cloud Storage (`--via export`) for a stable copy.
 - Test resources in the owner's test project: disk `cdexp-test-multifs` and snapshot
