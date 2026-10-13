@@ -1,0 +1,83 @@
+"""Apple disk images (cdexp/udif.py) and the file systems inside (cdexp/apple.py: HFS+, APFS).
+
+Fixtures from tests/fixtures/make-dmg.sh (macOS hdiutil): HFS+ with zlib, ADC and bzip2 chunks, APFS with
+LZFSE and LZMA chunks, and an AES-encrypted image. On 2026-10-13 the decompressed disks of twelve such images
+(six chunk formats x HFS+/APFS) were byte-identical to hdiutil's own raw conversion (UDTO).
+"""
+
+import hashlib
+import random
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("pyfshfs")
+pytest.importorskip("dissect.apfs")
+pytest.importorskip("lzfse")
+
+from cdexp import cli, files, index, udif  # noqa: E402
+from cdexp.disk import get_volume, volumes  # noqa: E402
+
+from test_gui import env, server, vol_url  # noqa: E402,F401 (fixtures)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+random.seed(5)
+CONTENT = {"/hello.txt": b"hello dmg\n", "/random.bin": random.randbytes(64 * 1024 + 7),
+           "/text.txt": b"compressible text line\n" * 5000, "/sub/nested.txt": b"nested\n",
+           "/sub/rocket \U0001F680.txt": b"emoji\n"}
+IMAGES = {"hfs-zlib": ("hfs", "zlib"), "hfs-adc": ("hfs", "ADC"), "hfs-bzip2": ("hfs", "bzip2"),
+          "apfs-lzfse": ("apfs", "LZFSE"), "apfs-lzma": ("apfs", "LZMA")}
+
+
+@pytest.mark.parametrize("name", list(IMAGES))
+def test_every_file_reads_back(name, env, tmp_path):  # noqa: F811
+    fs_type, chunks = IMAGES[name]
+    disk = cli.open_any(str(FIXTURES / f"dmg-{name}.dmg"))
+    assert isinstance(disk, udif.UdifDisk) and chunks in disk.kinds
+    label = next(v.label for v in volumes(disk) if v.fs_type == fs_type)
+    volume = get_volume(disk, label)
+    db = tmp_path / "index.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    for path, content in CONTENT.items():
+        entry = idx.lookup(path)
+        assert entry is not None, f"{name}: {path!r} missing"
+        assert b"".join(files.stream(volume, disk, entry)) == content, f"{name}: {path!r}"
+
+
+def test_apfs_volumes_are_listed_with_names(env):  # noqa: F811
+    vols = volumes(cli.open_any(str(FIXTURES / "dmg-apfs-lzfse.dmg")))
+    apfs = [v for v in vols if v.fs_type == "apfs"]
+    assert [v.label for v in apfs] == ["0:apfs0"] and "TULFO" in apfs[0].description
+    assert any("APFS container" in v.description for v in vols)
+
+
+def test_encrypted_dmg_is_refused_with_a_reason(env):  # noqa: F811
+    with pytest.raises(SystemExit, match="encrypted DMG"):
+        cli.open_any(str(FIXTURES / "dmg-encrypted.dmg"))
+
+
+def test_adc():
+    # A literal run of 4 ("abcd"), then a 2-byte reference: length 3 + 3, back 4 (overlapping copy).
+    data = bytes([0x83]) + b"abcd" + bytes([(3 << 2) | 0, 3])
+    assert udif.adc_decompress(data, 10) == b"abcdabcdab"
+
+
+def test_prefetch_maps_to_compressed_chunks(env):  # noqa: F811
+    disk = cli.open_any(str(FIXTURES / "dmg-hfs-zlib.dmg"))
+    seen = []
+    disk.fh.prefetch_ranges = lambda ranges, progress=None: seen.extend(ranges) or 0
+    disk.prefetch_ranges([(0, 4096), (disk.size - 512, 512)])
+    assert seen and all(offset < disk.fh.size for offset, _ in seen)
+
+
+def test_gui_reads_a_dmg(env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "mac", "url": str(FIXTURES / "dmg-apfs-lzma.dmg")}, expect=201)
+    layout = server.json("GET", "/api/disks/mac")
+    label = next(v["label"] for v in layout["volumes"] if v["fs_type"] == "apfs")
+    job = server.json("POST", f"/api/disks/mac/volumes/{label}/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    names = {row["name"] for row in server.json("GET", vol_url("mac", label, "ls", path="/sub"))}
+    assert "rocket \U0001F680.txt" in names
+    response, raw = server.request("GET", vol_url("mac", label, "download", path="/random.bin"))
+    assert response.status == 200 and hashlib.sha256(raw).digest() == hashlib.sha256(CONTENT["/random.bin"]).digest()

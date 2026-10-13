@@ -101,6 +101,14 @@ def detect_filesystem(fh, tree: str | None = None):
     """Return (fs_type, fs) for the first parser that accepts the volume, or (None, None).
 
     `tree` selects one directory tree of an optical image (see optical.py)."""
+    if tree is not None and tree.startswith("apfs:"):
+        from .apple import AppleError, ApfsFS
+
+        try:
+            return "apfs", ApfsFS(fh, int(tree[5:]))
+        except (AppleError, ValueError, IndexError) as exc:
+            fh.cdexp_unreadable = str(exc)
+            return None, None
     if tree is not None:
         from .optical import OpticalError, OpticalFS, trees
         from .udf import UdfError, UdfFS
@@ -138,6 +146,15 @@ def detect_filesystem(fh, tree: str | None = None):
             return name, parser(fh)
         except Exception:
             continue
+    from .apple import AppleError, HfsFS, is_hfs
+
+    try:
+        if is_hfs(fh):
+            return "hfs", HfsFS(fh)
+    except AppleError as exc:
+        fh.cdexp_unreadable = str(exc)
+    except OSError:
+        pass
     from .refs import recognize
 
     refs = recognize(fh)  # recognized, not browsable yet: the "fs" is its boot record's facts
@@ -231,6 +248,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         except Exception:
             pass
         vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position
+        result.extend(_apfs_volumes(vol))
 
     if detect:
         for vol in result:
@@ -239,6 +257,30 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             if reason:
                 vol.description += f" (not readable yet: {reason})"
     return result
+
+
+def _apfs_volumes(container: "Volume") -> list:
+    """The volumes inside an APFS container partition, each its own Volume ("LABEL:apfsN")."""
+    from .apple import apfs_volumes, is_apfs_container
+
+    try:
+        if not is_apfs_container(container.fh):
+            return []
+        found = apfs_volumes(container.fh)
+    except Exception:
+        return []
+    finally:
+        container.fh.seek(0)
+    container.description += " (APFS container)"
+    out = []
+    for index, name, why in found:
+        vol = Volume(f"{container.label}:apfs{index}", container.offset, container.size,
+                     f"APFS volume {name!r}" + (f" (not readable yet: {why})" if why else ""),
+                     SubFile(container.fh, 0, container.size) if not isinstance(container.fh, SubFile) else
+                     SubFile(container.fh.parent, container.fh.offset, container.size))
+        vol.tree = f"apfs:{index}"
+        out.append(vol)
+    return out
 
 
 def _layout_cache(disk):

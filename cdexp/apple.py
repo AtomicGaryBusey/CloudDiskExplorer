@@ -1,0 +1,242 @@
+"""Apple file systems: HFS+ (libfshfs) and APFS (dissect.apfs), as found inside DMGs and Mac disks.
+
+HFS+ (and HFS) is read with libfshfs by Joachim Metz (LGPL-3.0, "experimental"); there is no dissect module
+for it. APFS is read with dissect.apfs by Fox-IT (AGPL-3.0). An APFS container usually holds several volumes
+(a Mac's system disk: Macintosh HD, Data, Preboot, Recovery, VM); each is listed as its own volume.
+
+Both are optional (`pip install "CloudDiskExplorer[apple]"`). Not yet: HFS+ resource forks and extended
+attributes in the index, encrypted APFS volumes (listed with a reason), APFS snapshots.
+"""
+
+from __future__ import annotations
+
+import io
+import stat
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from .names import escape_lone_surrogates
+
+
+class AppleError(Exception):
+    pass
+
+
+@dataclass
+class Entry:
+    path: str
+    name: str
+    kind: str
+    size: int
+    ref: int
+    runs: list = field(default_factory=list)
+    btime: int | None = None
+    mtime: int | None = None
+    ctime: int | None = None
+    atime: int | None = None
+    link: str | None = None
+    attributes: int | None = None   # POSIX mode
+    deleted: bool = False
+    embedded: bytes | None = None
+
+
+def _ns(value) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)  # HFS+ catalog dates are UTC; libfshfs returns naive
+        return int(value.timestamp() * 1_000_000_000)
+    if isinstance(value, int):
+        return value
+    return None
+
+
+def _kind(mode: int | None) -> str:
+    if mode is None:
+        return "file"
+    if stat.S_ISDIR(mode):
+        return "dir"
+    if stat.S_ISLNK(mode):
+        return "symlink"
+    return "file" if stat.S_ISREG(mode) or not mode else "other"
+
+
+def _join(path: str, name: str) -> str:
+    return f"/{name}" if path == "/" else f"{path}/{name}"
+
+
+def is_hfs(fh) -> bool:
+    fh.seek(1024)
+    return fh.read(2) in (b"H+", b"HX", b"BD")
+
+
+def is_apfs_container(fh) -> bool:
+    fh.seek(32)
+    return fh.read(4) == b"NXSB"
+
+
+# -- HFS+ ---------------------------------------------------------------------------------------------
+
+class _LibyalFile(io.RawIOBase):
+    def __init__(self, entry, size: int):
+        self.entry, self.size, self.pos = entry, size, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        n = min(len(buffer), max(0, self.size - self.pos))
+        data = self.entry.read_buffer_at_offset(n, self.pos) if n else b""
+        buffer[:len(data)] = data
+        self.pos += len(data)
+        return len(data)
+
+
+class HfsFS:
+    fs_type = "hfs"
+
+    def __init__(self, fh):
+        try:
+            import pyfshfs
+        except ImportError:
+            raise AppleError('HFS+ needs libfshfs (pip install "CloudDiskExplorer[apple]")') from None
+        self.fh = fh
+        self.volume = pyfshfs.volume()
+        fh.seek(0)
+        try:
+            self.volume.open_file_object(fh)
+        except Exception as exc:
+            raise AppleError(f"not a readable HFS+ volume: {exc}") from None
+        self.label = escape_lone_surrogates(self.volume.name or "")
+        self._entries: list[Entry] | None = None
+
+    def describe(self) -> str:
+        return "HFS+" + (f", label {self.label!r}" if self.label else "")
+
+    def entries(self) -> list[Entry]:
+        if self._entries is None:
+            out: list[Entry] = []
+            stack = [("/", self.volume.get_root_directory())]
+            seen = set()
+            while stack:
+                path, directory = stack.pop()
+                for i in range(directory.number_of_sub_file_entries):
+                    fe = directory.get_sub_file_entry(i)
+                    name = escape_lone_surrogates(fe.name or "")
+                    mode = fe.file_mode
+                    kind = _kind(mode)
+                    child = _join(path, name)
+                    entry = Entry(child, name, kind, 0 if kind == "dir" else fe.size or 0, fe.identifier,
+                                  btime=_ns(fe.creation_time), mtime=_ns(fe.modification_time),
+                                  ctime=_ns(fe.entry_modification_time), atime=_ns(fe.access_time), attributes=mode)
+                    if kind == "symlink":
+                        entry.link = fe.symbolic_link_target
+                    elif kind == "file":
+                        entry.runs = [(fe.get_extent(e)[0], fe.get_extent(e)[1]) for e in range(fe.number_of_extents)]
+                    out.append(entry)
+                    if kind == "dir" and fe.identifier not in seen:
+                        seen.add(fe.identifier)
+                        stack.append((child, fe))
+            self._entries = out
+        return self._entries
+
+    def entry(self, ref: int) -> Entry:
+        found = next((e for e in self.entries() if e.ref == ref), None)
+        if found is None:
+            raise AppleError(f"no catalog entry {ref}")
+        return found
+
+    def open(self, entry: Entry):
+        fe = self.volume.get_file_entry_by_identifier(entry.ref)
+        return _LibyalFile(fe, entry.size)
+
+
+# -- APFS ---------------------------------------------------------------------------------------------
+
+def apfs_volumes(fh) -> list[tuple[int, str, str | None]]:
+    """(index, name, why it cannot be read or None) of each volume in an APFS container."""
+    try:
+        from dissect.apfs import APFS
+    except ImportError:
+        return [(0, "", 'APFS needs dissect.apfs (pip install "CloudDiskExplorer[apple]")')]
+    fh.seek(0)
+    container = APFS(fh)
+    out = []
+    for i, volume in enumerate(container.volumes):
+        name = escape_lone_surrogates(volume.name or "")
+        why = "an encrypted APFS volume: not supported yet" if volume.is_encrypted else None
+        out.append((i, name, why))
+    return out
+
+
+class ApfsFS:
+    fs_type = "apfs"
+
+    def __init__(self, fh, index: int):
+        try:
+            from dissect.apfs import APFS
+        except ImportError:
+            raise AppleError('APFS needs dissect.apfs (pip install "CloudDiskExplorer[apple]")') from None
+        fh.seek(0)
+        try:
+            self.container = APFS(fh)
+            self.volume = list(self.container.volumes)[index]
+        except Exception as exc:
+            raise AppleError(f"not a readable APFS volume: {exc}") from None
+        if self.volume.is_encrypted:
+            raise AppleError("an encrypted APFS volume: not supported yet")
+        self.index = index
+        self.label = escape_lone_surrogates(self.volume.name or "")
+        self._entries: list[Entry] | None = None
+
+    def describe(self) -> str:
+        role = getattr(self.volume, "role", None)
+        return f"APFS volume {self.label!r}" + (f" (role {role})" if role else "")
+
+    def entries(self) -> list[Entry]:
+        if self._entries is None:
+            out: list[Entry] = []
+            stack = [("/", self.volume.get("/"))]
+            seen = set()
+            while stack:
+                path, directory = stack.pop()
+                for de in directory.iterdir():
+                    name = escape_lone_surrogates(de.name)
+                    node = self.volume.inode(de.file_id)
+                    mode = getattr(node, "mode", None)
+                    kind = _kind(mode)
+                    child = _join(path, name)
+                    entry = Entry(child, name, kind, 0 if kind == "dir" else (node.size or 0), de.file_id,
+                                  btime=_ns(node.btime), mtime=_ns(node.mtime), ctime=_ns(node.ctime),
+                                  atime=_ns(node.atime), attributes=mode)
+                    if kind == "symlink":
+                        try:
+                            entry.link = node.readlink()
+                        except Exception:
+                            pass
+                    out.append(entry)
+                    if kind == "dir" and de.file_id not in seen:
+                        seen.add(de.file_id)
+                        stack.append((child, node))
+            self._entries = out
+        return self._entries
+
+    def entry(self, ref: int) -> Entry:
+        found = next((e for e in self.entries() if e.ref == ref), None)
+        if found is None:
+            raise AppleError(f"no inode {ref}")
+        return found
+
+    def open(self, entry: Entry):
+        return self.volume.inode(entry.ref).open()

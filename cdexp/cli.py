@@ -159,7 +159,20 @@ def open_any(source: str):
             return spaces.open_space(source, resolve_source, open_source, cache_dir=CACHE)
         except spaces.SpacesError as exc:
             raise SystemExit(f"storage spaces: {exc}")
-    return open_source(source, cache_dir=CACHE)
+    disk = open_source(source, cache_dir=CACHE)
+    from . import udif
+
+    reason = udif.encrypted_reason(disk)
+    if reason:
+        disk.close()
+        raise SystemExit(f"DMG: {reason}")
+    if udif.is_udif(disk):  # an Apple disk image: the disk is inside, in (compressed) chunks
+        try:
+            return udif.UdifDisk(disk)
+        except udif.UdifError as exc:
+            disk.close()
+            raise SystemExit(f"DMG: {exc}")
+    return disk
 
 
 class Session:

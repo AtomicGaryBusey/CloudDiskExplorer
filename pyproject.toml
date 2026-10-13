@@ -19,9 +19,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "boto3[crt]>=1.34"]
+dev = ["pytest>=8", "boto3[crt]>=1.34", "lzfse>=0.4", "libfshfs-python>=20240501", "dissect.apfs>=1.1"]
 # AWS: EBS snapshots through the EBS direct APIs (`pip install "CloudDiskExplorer[aws]"`).
 aws = ["boto3[crt]>=1.34"]
+# Apple disk images and file systems: LZFSE-compressed DMGs, HFS+ (libfshfs), APFS (dissect.apfs).
+apple = ["lzfse>=0.4", "libfshfs-python>=20240501", "dissect.apfs>=1.1"]
 
 [project.scripts]
 CloudDiskExplorer = "cdexp.cli:launcher"

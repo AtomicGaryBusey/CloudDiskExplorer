@@ -56,7 +56,9 @@ Step 1 done (2026-10-13): ISO 9660/Joliet/Rock Ridge and UDF. Still open there: 
 UDF named streams, a VAT image with files (burned by Windows), Rock Ridge relocated deep directories,
 real UDF 2.50 metadata-partition media (Blu-ray), and "Unplaced SAS URLs" naming plain HTTPS URLs.
 Step 2 done (2026-10-13): BIN/CUE and MDF/MDS. Still open there: real Alcohol-written MDS files,
-multi-FILE cue sheets from real rips, CD-Extra (second-session data). Next: DMG, then NRG, CCD, CDI.
+multi-FILE cue sheets from real rips, CD-Extra (second-session data).
+Step 3 done (2026-10-13): DMG with HFS+ and APFS. Still open there: encrypted DMGs and APFS volumes, sparse
+images and bundles, multi-segment DMGs, resource forks/xattrs, real Mac system disks. Next: NRG, CCD, CDI.
 
 ## Requested 2026-10-13: floppy images, archives over range reads, VHDX
 

@@ -119,14 +119,15 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         return fh, runs, fs.cluster_size
     if stream:
         raise ValueError("alternate data streams exist only on NTFS")
-    if volume.fs_type in ("iso9660", "udf"):
+    if volume.fs_type in ("iso9660", "udf", "hfs", "apfs"):
+        from .apple import AppleError
         from .optical import OpticalError, SECTOR
         from .udf import UdfError
 
         try:
             found = fs.entry(entry["ref"])
             fh = fs.open(found)
-        except (OpticalError, UdfError) as exc:
+        except (OpticalError, UdfError, AppleError) as exc:
             raise ContentsUnavailable(str(exc)) from None
         # Prefetch ranges: recorded runs only, in 2 KiB units from the start of the volume.
         runs = [(offset // SECTOR, -(-length // SECTOR)) for offset, length in found.runs

@@ -1,6 +1,6 @@
 # Design: optical disc images and Apple disk images in blob storage
 
-Status: steps 1 (ISO 9660/Joliet/Rock Ridge, UDF) and 2 (BIN/CUE, MDF/MDS) **built** (2026-10-13); the rest researched. The question (from the owner): if ISO, MDF/MDS, CDI or
+Status: steps 1 (ISO 9660/Joliet/Rock Ridge, UDF), 2 (BIN/CUE, MDF/MDS) and 3 (DMG with HFS+/APFS) **built** (2026-10-13); step 4 (NRG, CCD, CDI) researched. The question (from the owner): if ISO, MDF/MDS, CDI or
 other optical images, or Apple DMG images, are put in an Azure Blob Storage container, can Cloud Disk
 Explorer read their contents the way it reads VHDs?
 
@@ -81,6 +81,22 @@ from each, locally and with BIN and CUE as two HTTP URLs.
 Not verified: MDS files written by Alcohol 120% itself (the generator follows libmirage's notes, so this
 tests agreement with libmirage, not with Alcohol), CDRWIN cue sheets with several FILE entries from real
 rips, CD-Extra (data in a second session; refused only by not finding a file system), mode 2 form 2.
+
+## Step 3 as built: DMG
+
+Our own UDIF reader (`cdexp/udif.py`) rather than libmodi, so chunk fetches go through RemoteDisk's cache
+and batched prefetch: the koly trailer, the plist's blkx/mish tables, chunks decompressed on demand
+(zlib/bzip2/LZMA from the standard library, ADC our own, LZFSE through the `lzfse` package) with a small
+cache of decompressed chunks. HFS+ through libfshfs, APFS through dissect.apfs (`cdexp/apple.py`), each
+APFS container volume its own volume.
+
+Verified: twelve images from `hdiutil create` (UDRO, UDCO, UDZO, UDBZ, ULFO, ULMO x HFS+, APFS) decompress
+**byte-identical to `hdiutil convert -format UDTO`**, and every file of the test tree reads back from each;
+the encrypted image is refused; a 201 MiB UDZO image over HTTP: index and one small file for 3.1 MiB.
+
+Not verified or not built: encrypted DMGs and APFS volumes, sparse images (UDSP) and sparse bundles,
+multi-segment images, DMGs with only a resource fork (very old images), HFS+ resource forks and extended
+attributes in the index, APFS snapshots, Macs' real system disks (Data/System volume groups, firmlinks).
 
 ## Licensing
 

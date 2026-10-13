@@ -1,0 +1,267 @@
+"""Apple disk images (DMG, UDIF): random access to the disk inside, decompressing only what is read.
+
+A UDIF image ends with a 512-byte "koly" trailer pointing to an XML property list. Its "blkx" entries
+("mish" tables) map runs of 512-byte disk sectors to chunks of the data fork: stored raw, zero-filled,
+or compressed with ADC, zlib, bzip2, LZFSE or LZMA. A read finds the chunks it overlaps, fetches them
+(through RemoteDisk's cache and batched prefetch when the image is remote), decompresses them, and keeps
+the most recent ones. The disk inside then has its own partition map (GPT or Apple Partition Map) and
+file systems (HFS+, APFS, FAT, ...), opened as usual.
+
+Not yet: encrypted images ("encrcdsa", AEA), multi-segment images (.dmgpart), sparse images and sparse
+bundles; these raise UdifError with a reason.
+"""
+
+from __future__ import annotations
+
+import base64
+import bz2
+import io
+import lzma
+import plistlib
+import struct
+import threading
+import zlib
+from bisect import bisect_right
+from collections import OrderedDict
+from dataclasses import dataclass
+
+SECTOR = 512
+KOLY = 512
+ZERO, RAW, IGNORE = 0x00000000, 0x00000001, 0x00000002
+ADC, ZLIB, BZIP2, LZFSE, LZMA = 0x80000004, 0x80000005, 0x80000006, 0x80000007, 0x80000008
+COMMENT, END = 0x7FFFFFFE, 0xFFFFFFFF
+NAMES = {ZERO: "zero", RAW: "raw", IGNORE: "ignored", ADC: "ADC", ZLIB: "zlib", BZIP2: "bzip2", LZFSE: "LZFSE",
+         LZMA: "LZMA"}
+
+
+class UdifError(Exception):
+    pass
+
+
+@dataclass
+class Chunk:
+    sector: int          # first disk sector
+    sectors: int
+    kind: int
+    offset: int          # in the image file
+    length: int          # compressed length
+
+
+def is_udif(fh) -> bool:
+    try:
+        fh.seek(0, io.SEEK_END)
+        size = fh.tell()
+        if size < KOLY:
+            return False
+        fh.seek(size - KOLY)
+        return fh.read(4) == b"koly"
+    except OSError:
+        return False
+
+
+def encrypted_reason(fh) -> str | None:
+    fh.seek(0)
+    head = fh.read(8)
+    if head[:8] == b"encrcdsa":
+        return "an encrypted DMG (encrcdsa, AES): not supported yet"
+    if head[:4] == b"AEA1":
+        return "an Apple Encrypted Archive (AEA): not supported yet"
+    return None
+
+
+def adc_decompress(data: bytes, size: int) -> bytes:
+    """Apple Data Compression: literal runs and 2- or 3-byte back-references (LZ77)."""
+    out = bytearray()
+    i = 0
+    while i < len(data) and len(out) < size:
+        b = data[i]
+        if b & 0x80:                       # literal run
+            n = (b & 0x7F) + 1
+            out += data[i + 1:i + 1 + n]
+            i += 1 + n
+            continue
+        if b & 0x40:                       # 3 bytes: length 4-67, offset 1-65536
+            n = (b & 0x3F) + 4
+            back = (data[i + 1] << 8 | data[i + 2]) + 1
+            i += 3
+        else:                              # 2 bytes: length 3-18, offset 1-1024
+            n = ((b >> 2) & 0x0F) + 3
+            back = ((b & 0x03) << 8 | data[i + 1]) + 1
+            i += 2
+        if back > len(out):
+            raise UdifError("ADC back-reference before the start of the chunk")
+        for _ in range(n):               # byte by byte: the reference may overlap what it writes
+            out.append(out[-back])
+    return bytes(out[:size])
+
+
+def _decompress(kind: int, data: bytes, size: int) -> bytes:
+    if kind == ZLIB:
+        return zlib.decompress(data)
+    if kind == BZIP2:
+        return bz2.decompress(data)
+    if kind == LZMA:
+        return lzma.decompress(data)
+    if kind == ADC:
+        return adc_decompress(data, size)
+    if kind == LZFSE:
+        try:
+            import lzfse
+        except ImportError:
+            raise UdifError('LZFSE-compressed DMGs need the lzfse package (pip install "CloudDiskExplorer[apple]")') from None
+        return lzfse.decompress(data)
+    raise UdifError(f"unknown chunk type 0x{kind:08x}")
+
+
+class UdifDisk(io.RawIOBase):
+    """The disk inside a UDIF image, as a seekable file object."""
+
+    def __init__(self, fh, cache_chunks: int = 64):
+        self.fh = fh
+        reason = encrypted_reason(fh)
+        if reason:
+            raise UdifError(reason)
+        fh.seek(0, io.SEEK_END)
+        end = fh.tell()
+        fh.seek(end - KOLY)
+        koly = fh.read(KOLY)
+        if koly[:4] != b"koly":
+            raise UdifError("no UDIF trailer (koly)")
+        data_fork, = struct.unpack_from(">Q", koly, 0x18)
+        segment, segments = struct.unpack_from(">II", koly, 0x38)
+        if segments > 1:
+            raise UdifError(f"segment {segment} of a {segments}-part image: multi-segment DMGs are not supported yet")
+        xml_offset, xml_length = struct.unpack_from(">QQ", koly, 0xD8)
+        self.sector_count, = struct.unpack_from(">Q", koly, 0x1EC)
+        if not xml_length:
+            raise UdifError("no XML property list (a DMG with only a resource fork is not supported yet)")
+        fh.seek(xml_offset)
+        try:
+            plist = plistlib.loads(fh.read(xml_length))
+        except Exception as exc:
+            raise UdifError(f"unreadable property list: {exc}") from None
+        chunks: list[Chunk] = []
+        self.partitions = []
+        for entry in plist.get("resource-fork", {}).get("blkx", []):
+            mish = entry.get("Data", b"")
+            if isinstance(mish, str):
+                mish = base64.b64decode(mish)
+            if mish[:4] != b"mish":
+                continue
+            first, _count, data_offset = struct.unpack_from(">QQQ", mish, 8)
+            count, = struct.unpack_from(">I", mish, 0xC8)
+            self.partitions.append(entry.get("Name") or entry.get("CFName") or "")
+            for n in range(count):
+                kind, _comment, sector, sectors, offset, length = struct.unpack_from(">IIQQQQ", mish, 0xCC + 40 * n)
+                if kind in (COMMENT, END) or not sectors:
+                    continue
+                chunks.append(Chunk(first + sector, sectors, kind, data_fork + data_offset + offset, length))
+        if not chunks:
+            raise UdifError("no blkx chunk table")
+        chunks.sort(key=lambda c: c.sector)
+        self.chunks = chunks
+        self._starts = [c.sector for c in chunks]
+        self.size = max(self.sector_count, chunks[-1].sector + chunks[-1].sectors) * SECTOR
+        self.kinds = sorted({NAMES.get(c.kind, hex(c.kind)) for c in chunks})
+        self._cache: OrderedDict[int, bytes] = OrderedDict()
+        self._cache_max = cache_chunks
+        self._lock = threading.Lock()
+        self.pos = 0
+        # what RemoteDisk-style callers look for
+        self.cache_path = getattr(fh, "cache_path", None)
+        self.allocated = None
+
+    @property
+    def stats(self):
+        return getattr(self.fh, "stats", None)
+
+    def describe(self) -> str:
+        return f"Apple disk image (UDIF; {', '.join(self.kinds)} chunks)"
+
+    # -- reading ------------------------------------------------------------------------------------
+
+    def _chunk_at(self, sector: int) -> int | None:
+        i = bisect_right(self._starts, sector) - 1
+        if i >= 0 and sector < self.chunks[i].sector + self.chunks[i].sectors:
+            return i
+        return None
+
+    def _chunk_data(self, i: int) -> bytes:
+        with self._lock:
+            data = self._cache.get(i)
+            if data is not None:
+                self._cache.move_to_end(i)
+                return data
+        c = self.chunks[i]
+        size = c.sectors * SECTOR
+        if c.kind in (ZERO, IGNORE):
+            data = bytes(size)
+        else:
+            self.fh.seek(c.offset)
+            raw = self.fh.read(c.length)
+            if len(raw) < c.length:
+                raise UdifError(f"short read of a chunk at {c.offset}")
+            data = raw if c.kind == RAW else _decompress(c.kind, raw, size)
+            if len(data) < size:
+                data += bytes(size - len(data))
+            data = data[:size]
+        with self._lock:
+            self._cache[i] = data
+            while len(self._cache) > self._cache_max:
+                self._cache.popitem(last=False)
+        return data
+
+    def prefetch_ranges(self, ranges, progress=None) -> int:
+        """Fetch the compressed chunks behind disk ranges in one batch (the underlying disk's prefetch)."""
+        wanted = set()
+        for offset, length in ranges:
+            sector, last = offset // SECTOR, (offset + max(length, 1) - 1) // SECTOR
+            i = self._chunk_at(sector)
+            while i is not None and i < len(self.chunks) and self.chunks[i].sector <= last:
+                wanted.add(i)
+                i += 1
+        raw = [(self.chunks[i].offset, self.chunks[i].length) for i in sorted(wanted)
+               if self.chunks[i].kind not in (ZERO, IGNORE)]
+        return self.fh.prefetch_ranges(raw, progress) if raw and hasattr(self.fh, "prefetch_ranges") else 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), max(0, self.size - self.pos))
+        done = 0
+        while done < want:
+            position = self.pos + done
+            sector = position // SECTOR
+            i = self._chunk_at(sector)
+            if i is None:  # a gap in the tables: zeros up to the next chunk
+                nxt = bisect_right(self._starts, sector)
+                end = self.chunks[nxt].sector * SECTOR if nxt < len(self.chunks) else self.size
+                n = min(want - done, end - position)
+                buffer[done:done + n] = bytes(n)
+                done += n
+                continue
+            c = self.chunks[i]
+            data = self._chunk_data(i)
+            inside = position - c.sector * SECTOR
+            n = min(want - done, len(data) - inside)
+            buffer[done:done + n] = data[inside:inside + n]
+            done += n
+        self.pos += done
+        return done
+
+    def close(self):
+        try:
+            self.fh.close()
+        finally:
+            super().close()
