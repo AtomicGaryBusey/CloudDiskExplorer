@@ -18,7 +18,7 @@ from cdexp.blob import RemoteDisk
 from cdexp.disk import get_volume
 
 FIXTURES = Path(__file__).parent / "fixtures"
-MANIFEST = json.loads((FIXTURES / "manifest.json").read_text())
+MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
 VOLUMES = {"ext": "0", "xfs": "1", "ntfs": "2"}
 
 

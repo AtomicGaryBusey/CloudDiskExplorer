@@ -68,11 +68,11 @@ def fat_image(tmp_path_factory):
     dmg = work / "t.dmg"
     subprocess.run(["hdiutil", "create", "-quiet", "-size", "40m", "-fs", "MS-DOS FAT32", "-volname", "TEST",
                     "-layout", "MBRSPUD", "-type", "UDIF", str(dmg)], check=True)
-    out = subprocess.run(["hdiutil", "attach", "-nobrowse", str(dmg)], check=True, capture_output=True, text=True)
+    out = subprocess.run(["hdiutil", "attach", "-nobrowse", str(dmg)], check=True, capture_output=True, text=True, encoding="utf-8")
     mount = [line.split("\t")[-1].strip() for line in out.stdout.splitlines() if "/Volumes/" in line][0]
     try:
         (Path(mount) / "Windows" / "System32").mkdir(parents=True)
-        (Path(mount) / "Windows" / "System32" / "hello.txt").write_text("hello from fat\n")
+        (Path(mount) / "Windows" / "System32" / "hello.txt").write_text("hello from fat\n", encoding="utf-8")
         (Path(mount) / "big.bin").write_bytes(os.urandom(3 * 1024 * 1024 + 123))
     finally:
         subprocess.run(["hdiutil", "detach", "-quiet", mount], check=True)

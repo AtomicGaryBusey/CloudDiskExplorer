@@ -96,7 +96,7 @@ def test_the_cli_sees_reads_and_exports_it(env, image, tmp_path, capsysbinary):
     out = tmp_path / "export"
     cli.main(["cp", str(image), "/other", "-r", "-o", str(out)])
     assert (out / "other[$DATA]").read_bytes() == HIDDEN
-    rows = list(csv.DictReader(open(out / "cdexp-manifest.csv")))
+    rows = list(csv.DictReader(open(out / "cdexp-manifest.csv", encoding="utf-8")))
     row = next(r for r in rows if r["path"].endswith("::$DATA"))
     assert row["path"] == "/other::$DATA" and "hidden data" in row["notes"]
 

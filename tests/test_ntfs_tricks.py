@@ -23,7 +23,7 @@ import pytest
 from cdexp import cli, files
 
 FIX = Path(__file__).parent / "fixtures"
-TRUTH = json.loads((FIX / "ntfs-tricks.json").read_text())
+TRUTH = json.loads((FIX / "ntfs-tricks.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
@@ -76,7 +76,7 @@ def test_find_matches_stream_names(env, image, capsys):
 
 
 def _manifest(out: Path) -> dict:
-    with open(out / "cdexp-manifest.csv", newline="") as f:
+    with open(out / "cdexp-manifest.csv", newline="", encoding="utf-8") as f:
         return {row["path"]: row for row in csv.DictReader(f)}
 
 

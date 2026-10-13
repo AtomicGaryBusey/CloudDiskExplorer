@@ -30,7 +30,7 @@ def _file(name: str) -> Path:
 
 def _load(name: str) -> dict:
     try:
-        return json.loads(_file(name).read_text())
+        return json.loads(_file(name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 

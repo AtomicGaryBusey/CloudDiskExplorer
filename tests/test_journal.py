@@ -108,11 +108,11 @@ def test_rules_in_ntfstool_format_match_ignoring_case(env, image, tmp_path, caps
         {"id": "churn-delete", "description": "", "severity": "low",
          "rule": {"filename": "G10\\d\\d\\.TXT", "reason": ["+FILE_DELETE", "+CLOSE"]}},
         {"id": "renamed-not-created", "description": "", "severity": "low",
-         "rule": {"path": "/churn2/g1\\d\\d\\d\\.txt", "reason": ["+RENAME_NEW_NAME", "-FILE_CREATE", "+CLOSE"]}}]))
+         "rule": {"path": "/churn2/g1\\d\\d\\d\\.txt", "reason": ["+RENAME_NEW_NAME", "-FILE_CREATE", "+CLOSE"]}}]), encoding="utf-8")
     rows = _csv(capsys, str(image), "--rules", str(rules))
     assert Counter(r["rules"] for r in rows) == {"churn-delete": 200, "renamed-not-created": 201}  # g1000-g1200
     with pytest.raises(SystemExit, match='invalid reason "\\+NOPE"'):
-        rules.write_text(json.dumps([{"id": "x", "rule": {"reason": ["+NOPE"]}}]))
+        rules.write_text(json.dumps([{"id": "x", "rule": {"reason": ["+NOPE"]}}]), encoding="utf-8")
         cli.main(["journal", str(image), "--rules", str(rules)])
 
 

@@ -22,7 +22,7 @@ import pytest
 from cdexp import cli, mftfast, ntfsmeta
 
 FIX = Path(__file__).parent / "fixtures"
-TRUTH = json.loads((FIX / "ntfs-meta.json").read_text())
+TRUTH = json.loads((FIX / "ntfs-meta.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
@@ -62,7 +62,7 @@ def test_extended_attributes_are_exported(env, image):
         eas, problem = ntfsmeta.parse_eas((out / f"{path.lstrip('/')}[$EA]").read_bytes())
         assert problem is None
         assert {ea["name"]: ea["value"].hex() for ea in eas} == want
-    with open(out / "cdexp-manifest.csv", newline="") as f:
+    with open(out / "cdexp-manifest.csv", newline="", encoding="utf-8") as f:
         rows = {row["path"]: row for row in csv.DictReader(f)}
     assert "PAYLOAD.BIN" in rows["/ea.txt::$EA"]["notes"]
     out2 = env / "out2"
@@ -211,7 +211,7 @@ def test_timestamps_full_precision_and_pattern(env, image, capsys):
 def test_timeline_has_all_file_name_times(env, image, tmp_path):
     body = tmp_path / "body.txt"
     cli.main(["timeline", str(image), "-o", str(body)])
-    line = next(l for l in body.read_text().splitlines() if "/stomped.txt ($FILE_NAME)" in l)
+    line = next(l for l in body.read_text(encoding="utf-8").splitlines() if "/stomped.txt ($FILE_NAME)" in l)
     fields = line.split("|")  # MD5|name|inode|mode|UID|GID|size|atime|mtime|ctime|crtime
     assert fields[7] == fields[8] == fields[10] == "1262347200" and int(fields[9]) > 1262347200
 

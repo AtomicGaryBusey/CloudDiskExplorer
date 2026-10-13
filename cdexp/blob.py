@@ -99,7 +99,7 @@ class PageStore:
         meta = directory / "source.json"
         if not legacy.exists() or not meta.exists():
             return
-        chunk = json.loads(meta.read_text()).get("chunk")
+        chunk = json.loads(meta.read_text(encoding="utf-8")).get("chunk")
         if not chunk or chunk % self.page:
             return
         ratio = chunk // self.page
@@ -180,7 +180,7 @@ class RemoteDisk(io.RawIOBase):
             # the failed attempts in a shared log so they are not lost from the audit trail.
             if cache_dir is not None:
                 Path(cache_dir).mkdir(parents=True, exist_ok=True)
-                with open(Path(cache_dir) / "unopened-requests.jsonl", "a") as log:
+                with open(Path(cache_dir) / "unopened-requests.jsonl", "a", encoding="utf-8") as log:
                     log.writelines(json.dumps({**json.loads(line), "url": redact(url)}) + "\n"
                                    for line in self._pending_log)
             raise
@@ -203,9 +203,9 @@ class RemoteDisk(io.RawIOBase):
                 meta.write_text(json.dumps({
                     "url": redact(url), "size": self.size, "etag": self.etag,
                     "last_modified": self.last_modified, "blob_type": self.blob_type,
-                }, indent=2))
+                }, indent=2), encoding="utf-8")
             self.store = PageStore(directory, self.size, page)
-            self.audit = open(directory / "audit.jsonl", "a", buffering=1)
+            self.audit = open(directory / "audit.jsonl", "a", buffering=1, encoding="utf-8")
             self.audit.writelines(self._pending_log)
             self._pending_log.clear()
             self.cache_path = directory
@@ -275,7 +275,7 @@ class RemoteDisk(io.RawIOBase):
         """Fetch the allocated-page map, in parallel 1 GiB windows. Cached alongside the pages."""
         cached = self.cache_path / "pageranges.json" if self.cache_path else None
         if cached and cached.exists():
-            return [tuple(r) for r in json.loads(cached.read_text())]
+            return [tuple(r) for r in json.loads(cached.read_text(encoding="utf-8"))]
         sep = "&" if "?" in self.url else "?"
         url = f"{self.url}{sep}comp=pagelist"
         window = 1 << 30
@@ -292,7 +292,7 @@ class RemoteDisk(io.RawIOBase):
         except (requests.RequestException, OSError):
             return None  # Not fatal: just read everything.
         if cached:
-            cached.write_text(json.dumps(ranges))
+            cached.write_text(json.dumps(ranges), encoding="utf-8")
         return ranges
 
     # -- pages -------------------------------------------------------------------------------

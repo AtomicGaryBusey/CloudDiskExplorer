@@ -172,7 +172,7 @@ def test_collect_exports_like_the_cli(gui, images, tmp_path):
     assert job["kind"] == "export" and job["status"] == "done", job["message"]
     cli_out = tmp_path / "cli"
     cli.main(["collect", str(images["ntfs-slack"]), "-t", "windows", "-o", str(cli_out)])
-    rows = lambda d: sorted(line.split(",")[2:7] for line in (d / "cdexp-manifest.csv").read_text().splitlines()[1:])  # noqa: E731
+    rows = lambda d: sorted(line.split(",")[2:7] for line in (d / "cdexp-manifest.csv").read_text(encoding="utf-8").splitlines()[1:])  # noqa: E731
     assert rows(out) == rows(cli_out)
 
 
@@ -189,7 +189,7 @@ def test_find_with_filters_and_download_variants(gui, images):
                                     token=False)
         assert response.status == 200
         buffer = io.BytesIO()
-        with redirect_stdout(io.TextIOWrapper(buffer)) as wrapper:
+        with redirect_stdout(io.TextIOWrapper(buffer, encoding="utf-8")) as wrapper:
             cli.main(["cat", str(images["ntfs-slack"]), "/big" if variant else "/other/new.txt", *args])
             wrapper.flush()
         assert raw == buffer.getvalue()

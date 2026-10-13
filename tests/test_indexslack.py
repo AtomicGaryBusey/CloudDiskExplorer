@@ -18,7 +18,7 @@ import pytest
 from cdexp import cli, indexslack
 
 FIX = Path(__file__).parent / "fixtures"
-DONE = json.loads((FIX / "ntfs-slack.json").read_text())
+DONE = json.loads((FIX / "ntfs-slack.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")

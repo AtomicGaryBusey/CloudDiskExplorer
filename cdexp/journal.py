@@ -204,9 +204,9 @@ def _flags(values: list[str], table: dict[int, str], what: str) -> tuple[int, in
 def load_rules(source: str) -> list[Rule]:
     """Rules from a file, or the built-in set for "default"."""
     if source == "default":
-        text = resources.files("cdexp").joinpath("rules/journal-default.json").read_text()
+        text = resources.files("cdexp").joinpath("rules/journal-default.json").read_text(encoding="utf-8")
     else:
-        with open(source) as fh:
+        with open(source, encoding="utf-8") as fh:
             text = fh.read()
     rules = []
     for item in json.loads(text):

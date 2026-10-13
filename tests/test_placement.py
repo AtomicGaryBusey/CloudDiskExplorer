@@ -57,7 +57,7 @@ def test_placement_from_the_url_and_from_azure(env, tmp_path):
     assert (placed["kind"], placed["resource_name"], placed["source_disk"], placed["vm"]) == \
         ("snapshot", "web01-snap", "web01-os", "web01")
     cli.main(["remove", "managed"])
-    assert "managed" not in json.loads((cli.CONFIG / "placements.json").read_text())
+    assert "managed" not in json.loads((cli.CONFIG / "placements.json").read_text(encoding="utf-8"))
 
 
 def test_sources_tree_groups_case_insensitively(env, capsys):
@@ -175,16 +175,16 @@ def test_az_errors_never_carry_the_key(env, monkeypatch):
 
 def test_cli_open_renew_close_with_the_secondary_key(fake_az, tmp_path, monkeypatch):
     key_file = tmp_path / "key2.txt"
-    key_file.write_text(KEY1)
+    key_file.write_text(KEY1, encoding="utf-8")
     with pytest.raises(azure.AzureError, match="never the primary"):
         cli.azure_open("evidence01/vhds/w.vhd", "w", False, "1d", SUB, lambda *_: None, key_file=str(key_file))
-    key_file.write_text(KEY2 + "\n")
+    key_file.write_text(KEY2 + "\n", encoding="utf-8")
     cli.azure_open("evidence01/vhds/w.vhd", "w", False, "1d", SUB, lambda *_: None, key_file=str(key_file))
     sas = [c for c in fake_az if c["args"][:3] == ("storage", "blob", "generate-sas")][-1]
     assert sas["env"]["AZURE_STORAGE_KEY"] == KEY2 and "--as-user" not in sas["args"] and "r" in sas["args"]
     assert cli._azure_state()["w"]["signed_with"] == "secondary key"
-    assert KEY2 not in (cli.CONFIG / "azure.json").read_text()
-    assert not any(KEY2 in p.read_text(errors="ignore") for p in cli.CONFIG.rglob("*") if p.is_file())
+    assert KEY2 not in (cli.CONFIG / "azure.json").read_text(encoding="utf-8")
+    assert not any(KEY2 in p.read_text(errors="ignore", encoding="utf-8") for p in cli.CONFIG.rglob("*") if p.is_file())
     cli.azure_renew("w", "2h", lambda *_: None)  # fetches key2 again (nothing held by the CLI)
     notes = []
     cli.azure_close("w", False, notes.append)
@@ -211,7 +211,7 @@ def test_gui_holds_only_a_verified_secondary_key(fake_az):
         gui.json("POST", "/api/azure/storage-key", {"subscription": SUB, "account": "evidence01", "fetch": True})
         assert gui.json("GET", "/api/azure/storage-keys") == ["evidence01"]
         assert all(KEY1.encode() not in body and KEY2.encode() not in body for body in gui.bodies)
-        assert not any(KEY2 in p.read_text(errors="ignore") for p in cli.CONFIG.rglob("*") if p.is_file())
+        assert not any(KEY2 in p.read_text(errors="ignore", encoding="utf-8") for p in cli.CONFIG.rglob("*") if p.is_file())
     finally:
         httpd.shutdown()
         httpd.server_close()

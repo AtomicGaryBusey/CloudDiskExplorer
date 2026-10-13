@@ -1,8 +1,9 @@
 name: ci
 
+# Runs only when started by hand (Actions tab > ci > Run workflow, or `gh workflow run ci`): the project
+# owner chose not to run CI on every push.
 on:
-  push:
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   test:

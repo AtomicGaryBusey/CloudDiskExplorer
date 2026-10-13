@@ -21,18 +21,18 @@ def home(tmp_path, monkeypatch):
 def test_legacy_folders_move_and_sas_references_follow(home):
     legacy = home / ".config" / "azvhd"
     (legacy / "sas").mkdir(parents=True)
-    (legacy / "sas" / "web01").write_text("https://example.blob.core.windows.net/c/d?sig=SECRET\n")
+    (legacy / "sas" / "web01").write_text("https://example.blob.core.windows.net/c/d?sig=SECRET\n", encoding="utf-8")
     (legacy / "sources.json").write_text(json.dumps({
         "web01": f"@{legacy / 'sas' / 'web01'}",
         "local": "/evidence/disk.vhd",
-    }))
+    }), encoding="utf-8")
     (home / ".cache" / "azvhd" / "abc").mkdir(parents=True)
 
     cli.migrate_legacy_dirs()
 
     assert not legacy.exists() and not (home / ".cache" / "azvhd").exists()
     assert (home / ".cache" / cli.APP_DIR / "abc").is_dir()
-    sources = json.loads((cli.CONFIG / "sources.json").read_text())
+    sources = json.loads((cli.CONFIG / "sources.json").read_text(encoding="utf-8"))
     assert sources["web01"] == f"@{cli.CONFIG / 'sas' / 'web01'}"
     assert sources["local"] == "/evidence/disk.vhd"
     assert cli.resolve_source("web01").endswith("sig=SECRET")
@@ -41,10 +41,10 @@ def test_legacy_folders_move_and_sas_references_follow(home):
 def test_existing_new_folder_is_never_overwritten(home):
     (home / ".config" / "azvhd").mkdir(parents=True)
     cli.CONFIG.mkdir(parents=True)
-    (cli.CONFIG / "marker").write_text("new")
+    (cli.CONFIG / "marker").write_text("new", encoding="utf-8")
     cli.migrate_legacy_dirs()
     assert (home / ".config" / "azvhd").is_dir()
-    assert (cli.CONFIG / "marker").read_text() == "new"
+    assert (cli.CONFIG / "marker").read_text(encoding="utf-8") == "new"
 
 
 def test_folder_named_by_environment_is_left_alone(home, monkeypatch):
@@ -68,9 +68,9 @@ def test_snapshot_recorded_before_the_rename_can_still_be_deleted(home, monkeypa
     monkeypatch.setattr(azure, "az", fake)
     cli.main(["azure", "open", "web01-os", "--name", "w", "--snapshot"])
     state_path = cli.CONFIG / "azure.json"
-    state = json.loads(state_path.read_text())
+    state = json.loads(state_path.read_text(encoding="utf-8"))
     state["w"]["created_by_azvhd"] = state["w"].pop("created_by_cdexp")  # as an older version wrote it
-    state_path.write_text(json.dumps(state))
+    state_path.write_text(json.dumps(state), encoding="utf-8")
     cli.main(["azure", "close", "w", "--delete-snapshot"])
     assert fake.writes()[-1] == ("snapshot", "delete")
 

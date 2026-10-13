@@ -538,12 +538,12 @@ def open_manifest(path):
 
     columns = MANIFEST_COLUMNS
     if path.exists() and path.stat().st_size:
-        with open(path, newline="") as existing:
+        with open(path, newline="", encoding="utf-8") as existing:
             header = next(csv.reader(existing), None)
         if header and header == MANIFEST_COLUMNS[:len(header)]:
             columns = header
     new = not path.exists() or not path.stat().st_size
-    handle = open(path, "a", newline="")
+    handle = open(path, "a", newline="", encoding="utf-8")
     writer = csv.writer(handle)
     if new:
         writer.writerow(columns)

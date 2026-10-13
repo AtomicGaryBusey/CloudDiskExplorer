@@ -128,7 +128,7 @@ def test_browser_launch_keeps_token_out_of_argv(env, monkeypatch):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
     assert path.parent == cli.CONFIG / "gui"
-    assert f"http://127.0.0.1:1234/#token={app.token}" in path.read_text()
+    assert f"http://127.0.0.1:1234/#token={app.token}" in path.read_text(encoding="utf-8")
     # ... and it is deleted shortly afterwards.
     path = gui_server.launch_browser(app, opener=lambda url: None, delete_after=0.05)
     deadline = time.time() + 5
@@ -160,7 +160,7 @@ def test_unauthenticated_responses_never_contain_token(server):
 
 def test_url_files_are_never_echoed(server, env, capsys):
     secret_file = env / "notes.txt"
-    secret_file.write_text("TOPSECRET-CONTENTS line one\nline two\n")
+    secret_file.write_text("TOPSECRET-CONTENTS line one\nline two\n", encoding="utf-8")
     response, raw = server.request("POST", "/api/disks", {"name": "x", "url": f"@{secret_file}"})
     assert response.status == 400 and b"TOPSECRET" not in raw
     # Saved through the CLI (which doesn't validate), opening it must not leak the contents either.
@@ -187,7 +187,7 @@ def test_add_disk_validation(server, env):
     server.json("POST", "/api/disks", {"name": "a", "url": "/no/such/image"}, expect=400)
     server.json("POST", "/api/disks", {"name": "a", "url": "@/no/such/file"}, expect=400)
     sas_file = env / "disk.sas"
-    sas_file.write_text("https://acct.blob.core.windows.net/c/d.vhd?sv=1&sig=SECRET\n")
+    sas_file.write_text("https://acct.blob.core.windows.net/c/d.vhd?sv=1&sig=SECRET\n", encoding="utf-8")
     added = server.json("POST", "/api/disks", {"name": "viafile", "url": f"@{sas_file}"}, expect=201)
     assert added == {"name": "viafile", "description": f"URL in {sas_file.resolve()}"}
     added = server.json("POST", "/api/disks", {"name": "direct", "url": "https://acct.blob.core.windows.net/c/d.vhd?sv=1&sig=SECRET"}, expect=201)
@@ -283,22 +283,22 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
                       expect=202)["job"]
     done = server.wait_job(job["id"])
     assert done["status"] == "done", done
-    with open(out / "cdexp-manifest.csv") as f:
+    with open(out / "cdexp-manifest.csv", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         assert reader.fieldnames == MANIFEST_COLUMNS
         rows = {row["path"]: row for row in reader}
     assert rows[big["path"]]["sha256"] == big_sha
     assert (out / big["path"].lstrip("/")).read_bytes() == raw
-    assert (out / hello["path"].lstrip("/")).read_text() == "hello from fat\n"
+    assert (out / hello["path"].lstrip("/")).read_text(encoding="utf-8") == "hello from fat\n"
     assert rows[hello["path"]]["volume"] == label
-    assert "SECRET" not in (out / "cdexp-manifest.csv").read_text()
+    assert "SECRET" not in (out / "cdexp-manifest.csv").read_text(encoding="utf-8")
 
     # Same path twice in one export, then the whole thing again into the same folder: nothing is
     # overwritten, and every manifest row's output file has that row's hash.
     for paths in ([big["path"], big["path"]], [big["path"]]):
         job = server.json("POST", vol_url("t", label, "export"), {"paths": paths, "output": str(out)}, expect=202)
         assert server.wait_job(job["job"]["id"])["status"] == "done"
-    with open(out / "cdexp-manifest.csv") as f:
+    with open(out / "cdexp-manifest.csv", encoding="utf-8") as f:
         manifest = list(csv.DictReader(f))
     outputs = [row["output"] for row in manifest]
     assert len(outputs) == len(set(outputs)) == len(rows) + 3
@@ -334,7 +334,7 @@ def test_export_uses_shared_safe_destination(tmp_path):
     assert len({live, gone, link, again}) == 4
 
     # Existing files are never reused.
-    (root / "x").write_text("already here")
+    (root / "x").write_text("already here", encoding="utf-8")
     assert helper(out, entry("/x", ref=None), taken) != root / "x"
 
     # Hostile names stay inside the output folder.
@@ -373,7 +373,7 @@ def test_cp_manifest_header_matches_gui(env, capsys, fat_image):
     cli.main(["add", "t", str(fat_image)])
     big = next(n for n in (cli.main(["ls", "t", "/"]) or capsys.readouterr().out.split()) if n.lower() == "big.bin")
     cli.main(["cp", "t", f"/{big}", "-o", str(env / "cp")])
-    with open(env / "cp" / "cdexp-manifest.csv") as f:
+    with open(env / "cp" / "cdexp-manifest.csv", encoding="utf-8") as f:
         assert next(csv.reader(f)) == MANIFEST_COLUMNS
 
 

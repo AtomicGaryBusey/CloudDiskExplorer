@@ -21,7 +21,7 @@ from cdexp.disk import get_volume
 from cdexp.index import build_index
 
 FIX = Path(__file__).parent / "fixtures"
-EXPECTED = json.loads((FIX / "prealloc.json").read_text())
+EXPECTED = json.loads((FIX / "prealloc.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("fs_type", ["xfs", "ext4"])

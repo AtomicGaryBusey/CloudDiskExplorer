@@ -32,11 +32,11 @@ def test_cache_persists_and_audit_has_no_secret(tmp_path, range_server):
     again.seek(0)
     assert again.read(2 * 1024 * 1024) == image.read_bytes()
     assert again.stats.requests == 1  # just the HEAD
-    audit = (again.cache_path / "audit.jsonl").read_text()
+    audit = (again.cache_path / "audit.jsonl").read_text(encoding="utf-8")
     again.close()
     assert first == 1 + 4  # HEAD + four 512 KiB runs
     assert "SECRET" not in audit
-    assert "SECRET" not in (again.cache_path / "source.json").read_text()
+    assert "SECRET" not in (again.cache_path / "source.json").read_text(encoding="utf-8")
     assert all("method" in json.loads(line) for line in audit.splitlines())
 
 
@@ -74,7 +74,7 @@ def test_legacy_chunk_cache_is_adopted(tmp_path, range_server):
     image.write_bytes(os.urandom(4 * 1024 * 1024))
     directory = tmp_path / "legacy"
     directory.mkdir()
-    (directory / "source.json").write_text(json.dumps({"chunk": 1024 * 1024}))
+    (directory / "source.json").write_text(json.dumps({"chunk": 1024 * 1024}), encoding="utf-8")
     (directory / "chunks.bitmap").write_bytes(bytes([0b0101]))  # chunks 0 and 2 present
     store = PageStore(directory, 4 * 1024 * 1024, 64 * 1024)
     assert all(store.has(p) for p in range(0, 16)) and not store.has(16) and store.has(32) and not store.has(48)

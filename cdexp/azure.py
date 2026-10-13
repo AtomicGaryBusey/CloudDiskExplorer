@@ -40,7 +40,7 @@ def az(*args: str, subscription: str | None = None, secret_env: dict | None = No
                if k not in ("AZURE_STORAGE_CONNECTION_STRING", "AZURE_STORAGE_SAS_TOKEN", "AZURE_STORAGE_AUTH_MODE",
                             "AZURE_STORAGE_ACCOUNT", "AZURE_STORAGE_KEY")}
         env.update(secret_env)
-    result = subprocess.run(command, capture_output=True, text=True, env=env)
+    result = subprocess.run(command, capture_output=True, text=True, env=env, encoding="utf-8")
     if result.returncode != 0:
         message = result.stderr.strip().splitlines()
         text = message[-1] if message else f"az {' '.join(args)} failed"
@@ -152,7 +152,7 @@ def write_secret(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = path.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(value + "\n")
     os.replace(tmp, path)
 

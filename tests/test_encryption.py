@@ -54,7 +54,7 @@ def test_unlock_index_and_extract(luks_image, range_server, tmp_path):
     assert disk.prefetch_ranges([(vol.offset, 4096)]) == 0  # already cached by the read above
     index.build_index(vol, disk, tmp_path / "index.sqlite", log=lambda *_: None)
     idx = index.open_index(tmp_path / "index.sqlite")
-    expected = dict(line.split()[::-1] for line in (FIXTURES / "luks2.sha256").read_text().splitlines())
+    expected = dict(line.split()[::-1] for line in (FIXTURES / "luks2.sha256").read_text(encoding="utf-8").splitlines())
     for name, digest in expected.items():
         entry = idx.lookup("/" + name)
         out = io.BytesIO()

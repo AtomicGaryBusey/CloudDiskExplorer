@@ -345,7 +345,7 @@ class DiskState:
     def _known(self) -> dict:
         cache = self._cache_file()
         try:
-            known = json.loads(cache.read_text()) if cache and cache.exists() else {}
+            known = json.loads(cache.read_text(encoding="utf-8")) if cache and cache.exists() else {}
         except (OSError, ValueError):
             known = {}
         return {**known, **self._inner}
@@ -358,10 +358,10 @@ class DiskState:
         if cache is None:
             return
         try:
-            known = json.loads(cache.read_text()) if cache.exists() else {}
+            known = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
             if known.get(label) != kind:
                 known[label] = kind
-                cache.write_text(json.dumps(known))
+                cache.write_text(json.dumps(known), encoding="utf-8")
         except (OSError, ValueError):
             pass
 

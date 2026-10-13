@@ -19,7 +19,7 @@ import pytest
 from cdexp import cli, timecheck
 
 FIX = Path(__file__).parent / "fixtures"
-WINDOWS = json.loads((FIX / "timecheck.json").read_text())
+WINDOWS = json.loads((FIX / "timecheck.json").read_text(encoding="utf-8"))
 PARTITION = 65536
 FORGED = 129_490_000_000_000_000  # in May 2011, as a FILETIME (100 ns since 1601)
 

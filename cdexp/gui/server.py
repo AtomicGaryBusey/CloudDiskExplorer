@@ -159,7 +159,7 @@ class App:
         if url.startswith("@"):
             # Only a file holding one http(s) URL is accepted; its contents are never echoed back.
             try:
-                held = Path(url[1:]).expanduser().read_text(errors="replace").strip()
+                held = Path(url[1:]).expanduser().read_text(errors="replace", encoding="utf-8").strip()
             except OSError:
                 raise ApiError(400, f"cannot read {url[1:]}", "bad_url") from None
             if not held.startswith(("http://", "https://")) or any(c.isspace() for c in held):
@@ -899,7 +899,7 @@ def write_launch_file(app: App) -> Path:
             f"<title>Cloud Disk Explorer</title><script>location.replace({target});</script>"
             "<p>Opening Cloud Disk Explorer&hellip;</p>")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(page)
     return path
 

@@ -39,7 +39,7 @@ def test_forbidden_sas_fails_fast_without_leaking_token(tmp_path):
     server.shutdown()
     assert "TOPSECRET" not in str(info.value) and "403" in str(info.value)
     assert len(calls) == 1  # 4xx is not retried
-    audit = (tmp_path / "cache" / "unopened-requests.jsonl").read_text()
+    audit = (tmp_path / "cache" / "unopened-requests.jsonl").read_text(encoding="utf-8")
     assert "403" in audit and "TOPSECRET" not in audit
 
 
@@ -67,7 +67,7 @@ def test_key_bytes_round_trip(env):
 def test_key_file_never_stores_a_sas_url(env):
     url = "https://md-x.blob.storage.azure.net/a/abcd?sv=1&sig=TOPSECRET"
     path = cli.save_key(url, "1", {"passphrase": "x"})
-    assert "TOPSECRET" not in path.read_text()
+    assert "TOPSECRET" not in path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("name", ["evil\x1b[31mred", "invoice‮fdp.exe", "a\U0001f600b\x7f", "plain"])
@@ -180,7 +180,7 @@ def test_unlock_records_inner_filesystem(env, luks_image, range_server):
     cli.main(["add", "lk", url])
     cli.main(["unlock", "lk", "-v", "0", "--passphrase", "azvhd-test-passphrase"])
     layout = next((env / "cache").rglob("volumes.json"))
-    assert json.loads(layout.read_text())["0"] == "luks:ext"
+    assert json.loads(layout.read_text(encoding="utf-8"))["0"] == "luks:ext"
 
 
 def test_fat_directory_loop_terminates(tmp_path):
@@ -254,18 +254,18 @@ def test_manifest_keeps_an_older_header(tmp_path):
     from cdexp import files
 
     path = tmp_path / "cdexp-manifest.csv"
-    path.write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n")  # written before `notes` existed
+    path.write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n", encoding="utf-8")  # written before `notes` existed
     handle, write_row = files.open_manifest(path)
     with handle:
         write_row([str(i) for i in range(len(files.MANIFEST_COLUMNS))])
-    rows = list(csv.reader(path.open()))
+    rows = list(csv.reader(path.open(encoding="utf-8")))
     assert [len(r) for r in rows] == [16, 16]
 
     fresh = tmp_path / "new.csv"
     handle, write_row = files.open_manifest(fresh)
     with handle:
         write_row(["x"] * 17)
-    assert [len(r) for r in csv.reader(fresh.open())] == [17, 17]
+    assert [len(r) for r in csv.reader(fresh.open(encoding="utf-8"))] == [17, 17]
 
 
 def test_efs_files_are_flagged(monkeypatch):

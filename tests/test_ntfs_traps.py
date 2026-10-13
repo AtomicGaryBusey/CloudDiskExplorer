@@ -18,7 +18,7 @@ import pytest
 from cdexp import cli, mftfast
 
 FIX = Path(__file__).parent / "fixtures"
-MANIFEST = json.loads((FIX / "ntfs-traps.json").read_text())
+MANIFEST = json.loads((FIX / "ntfs-traps.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")

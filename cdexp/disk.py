@@ -361,7 +361,7 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         raise KeyError(f"volume {base_label} has no shadow copy {number}")
     vols = volumes(disk, detect=False)
     cache = _layout_cache(disk)
-    known = json.loads(cache.read_text()) if cache and cache.exists() else {}
+    known = json.loads(cache.read_text(encoding="utf-8")) if cache and cache.exists() else {}
 
     def probe(vol) -> str | None:
         if not vol.unlocked:
@@ -383,7 +383,7 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
                 if vol.label not in known:
                     known[vol.label] = probe(vol)
             if cache:
-                cache.write_text(json.dumps(known))
+                cache.write_text(json.dumps(known), encoding="utf-8")
         def usable(v):
             kind = known.get(v.label)
             return kind and (not kind.endswith(":locked") or v.label in keys)
@@ -399,6 +399,6 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
             kind = probe(vol)
             if cache and known.get(label) != kind:
                 known[label] = kind
-                cache.write_text(json.dumps(known))
+                cache.write_text(json.dumps(known), encoding="utf-8")
             return vol
     raise KeyError(f"no volume {label!r}; available: {', '.join(v.label for v in vols)}")

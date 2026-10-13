@@ -52,9 +52,9 @@ def test_disk_requires_explicit_snapshot_flag(fake):
 def test_open_snapshot_saves_secret_privately(fake, tmp_path):
     cli.main(["azure", "open", "evidence", "--name", "ev", "--duration", "30m"])
     sas = tmp_path / "config" / "sas" / "ev"
-    assert sas.read_text().strip().endswith("sig=SECRET")
+    assert sas.read_text(encoding="utf-8").strip().endswith("sig=SECRET")
     assert oct(sas.stat().st_mode & 0o777) == "0o600"
-    assert "SECRET" not in (tmp_path / "config" / "sources.json").read_text()
+    assert "SECRET" not in (tmp_path / "config" / "sources.json").read_text(encoding="utf-8")
     assert cli.resolve_source("ev").endswith("sig=SECRET")
     assert fake.writes() == [("snapshot", "grant-access")]
 
@@ -69,11 +69,11 @@ def test_close_refuses_to_delete_foreign_snapshot_without_changes(fake):
 
 def test_open_disk_with_snapshot_then_close_deletes_it(fake, tmp_path):
     cli.main(["azure", "open", "web01-os", "--name", "w", "--snapshot"])
-    state = json.loads((tmp_path / "config" / "azure.json").read_text())
+    state = json.loads((tmp_path / "config" / "azure.json").read_text(encoding="utf-8"))
     assert state["w"]["created_by_cdexp"] is True
     cli.main(["azure", "close", "w", "--delete-snapshot"])
     assert fake.writes()[-2:] == [("snapshot", "revoke-access"), ("snapshot", "delete")]
-    assert "w" not in json.loads((tmp_path / "config" / "sources.json").read_text())
+    assert "w" not in json.loads((tmp_path / "config" / "sources.json").read_text(encoding="utf-8"))
 
 
 def test_parse_duration():

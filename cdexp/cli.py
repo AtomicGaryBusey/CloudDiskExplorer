@@ -48,7 +48,7 @@ def _sources_file() -> Path:
 
 def _load_sources() -> dict:
     path = _sources_file()
-    return json.loads(path.read_text()) if path.exists() else {}
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
 def _save_sources(sources: dict) -> None:
@@ -56,7 +56,7 @@ def _save_sources(sources: dict) -> None:
     path = _sources_file()
     tmp = path.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(sources, f, indent=2)
     os.replace(tmp, path)
 
@@ -97,7 +97,7 @@ def load_keys(disk: str) -> dict:
     path = _keys_file(disk)
     if not path.exists():
         return {}
-    saved = json.loads(path.read_text())
+    saved = json.loads(path.read_text(encoding="utf-8"))
     keys = {}
     for label, spec in saved.get("volumes", {}).items():
         key = {}
@@ -117,7 +117,7 @@ def save_key(disk: str, label: str, key: dict) -> Path:
     from .azure import write_secret
 
     path = _keys_file(disk)
-    saved = json.loads(path.read_text()) if path.exists() else {"volumes": {}}
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"volumes": {}}
     saved["disk"] = _describe(disk)  # never a raw SAS URL
     saved["volumes"][label] = {name: {"base64": base64.b64encode(value).decode()} if isinstance(value, bytes) else value
                                for name, value in key.items()}
@@ -136,7 +136,7 @@ def resolve_source(name: str) -> str:
     if name in sources:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
-        return Path(value[1:]).read_text().strip() if value.startswith("@") else value
+        return Path(value[1:]).read_text(encoding="utf-8").strip() if value.startswith("@") else value
     if name.startswith(("http://", "https://")) or Path(name).exists() or name.startswith("spaces:"):
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
@@ -383,7 +383,7 @@ def cmd_add(args):
         url = sys.stdin.readline().strip()
     elif url.startswith("@"):
         path = Path(url[1:]).expanduser().resolve()
-        path.read_text()  # fail now if unreadable
+        path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
     elif not url.startswith(("http://", "https://", "spaces:")):
         url = str(Path(url).expanduser().resolve())
@@ -991,9 +991,9 @@ def cmd_unlock(args):
     path = save_key(args.disk, args.volume, key)
     layout = disk.cache_path / "volumes.json" if disk.cache_path else None
     if layout is not None:
-        known = json.loads(layout.read_text()) if layout.exists() else {}
+        known = json.loads(layout.read_text(encoding="utf-8")) if layout.exists() else {}
         known[args.volume] = f"{vol.encryption}:{fs_type}"
-        layout.write_text(json.dumps(known))
+        layout.write_text(json.dumps(known), encoding="utf-8")
     log(f"unlocked {vol.encryption} volume {args.volume}: {fs_type or 'no recognized filesystem'} inside")
     log(f"key saved to {path} (mode 0600)")
     disk.close()
@@ -1132,8 +1132,13 @@ def _when(text: str | None) -> int | None:
     """An ISO 8601 time (UTC unless it says otherwise) as ns since 1970."""
     if text is None:
         return None
+    import re
+
+    # Python 3.10's fromisoformat takes neither "Z" nor more than 6 fractional digits (NTFS gives 7).
+    normal = re.sub(r"[zZ]$", "+00:00", text.strip())
+    normal = re.sub(r"(\.\d{6})\d+", r"\1", normal)
     try:
-        moment = datetime.fromisoformat(text)
+        moment = datetime.fromisoformat(normal)
     except ValueError:
         raise SystemExit(f"not an ISO 8601 time: {text!r} (for example 2026-10-12T21:19:43Z)")
     if moment.tzinfo is None:
@@ -1144,7 +1149,7 @@ def _when(text: str | None) -> int | None:
 
 def _emit(result, fmt: str, output: str | None = None) -> None:
     """Write an ops.Result in one of its formats to stdout or a file, then log its notes."""
-    out = open(output, "w", newline="") if output else sys.stdout
+    out = open(output, "w", newline="", encoding="utf-8") if output else sys.stdout
     try:
         for chunk in result.render(fmt):
             out.write(chunk)
@@ -1227,7 +1232,7 @@ def _azure_state_file() -> Path:
 
 def _azure_state() -> dict:
     path = _azure_state_file()
-    return json.loads(path.read_text()) if path.exists() else {}
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
 def _save_azure_state(state: dict) -> None:
@@ -1423,7 +1428,7 @@ def storage_key(subscription: str, account: str, fetch: bool = False, key_file: 
         return azure.secondary_key(subscription, account)
     if key_file is None:
         return None
-    key = (sys.stdin.readline() if key_file == "-" else Path(key_file).expanduser().read_text()).strip()
+    key = (sys.stdin.readline() if key_file == "-" else Path(key_file).expanduser().read_text(encoding="utf-8")).strip()
     if not key:
         raise SystemExit("the key file is empty")
     azure.verify_secondary_key(subscription, account, key)
@@ -1780,7 +1785,15 @@ def main(argv=None, prog: str = "cdexp"):
     # Caches, indexes, audit logs, keys and extracted evidence are private to this user.
     os.umask(0o077)
     migrate_legacy_dirs()
-    args = build_parser(prog).parse_args(argv)
+    parser = build_parser(prog)
+    args, extras = parser.parse_known_args(argv)
+    if extras:
+        # Before Python 3.13, argparse fills an optional positional PATH as soon as it sees the DISK, so a
+        # PATH written after options (`cdexp ls web01 -v 1 /Windows`) is left over. Take it as the PATH.
+        if len(extras) == 1 and not extras[0].startswith("-") and getattr(args, "path", object()) in (None, "/"):
+            args.path = extras[0]
+        else:
+            parser.error(f"unrecognized arguments: {' '.join(extras)}")
     try:
         args.func(args)
     except KeyboardInterrupt:
