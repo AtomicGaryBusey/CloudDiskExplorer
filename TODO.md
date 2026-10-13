@@ -53,6 +53,16 @@ all read test images, emoji names included; a 201 MiB DMG gave up one small file
 Plan: ISO/UDF first, then BIN/CUE and MDF/MDS (own parsers), DMG (own UDIF reader or libmodi), then NRG,
 CCD, CDI.
 
+## Requested 2026-10-13: floppy images, archives over range reads, VHDX
+
+Not researched yet; the notes say what to find out. Nothing below has been tested.
+
+| Item | To explore |
+|---|---|
+| **Floppy disk images** | Raw sector dumps (`.img`, `.ima`, `.vfd`, `.flp`, `.dsk`, often FAT12 with no partition table): check whether they already open as a whole-disk FAT volume (dissect.fat and FAT12 untested here). Then the container formats: ImageDisk (`.imd`), Teledisk (`.td0`, sometimes compressed), DMF; and non-PC formats if wanted (Amiga `.adf`, Atari `.st`, Commodore `.d64`). Flux-level captures (KryoFlux, SuperCard Pro `.scp`, HxC `.hfe`) need decoding to sectors first: probably out of scope |
+| **Inside archives without downloading them** (zip, rar, cab, 7z) | How well each format suits range reads: zip has its central directory at the end and compresses each file on its own, so single files should be cheap. 7z and RAR keep their index at the end too, but *solid* archives compress many files as one stream, so reading one file can mean decompressing everything before it in its block. CAB compresses by "folder" (MSZIP, LZX, Quantum): one folder at a time. RAR decompression is proprietary (unrar licence), so check what can legally be used. Candidates to check: Python's zipfile (works on any seekable file), py7zr, rarfile, our own LZX code (from WOF) for CAB; dissect.target has zip and tar filesystems. Also: nested containers (a VHD inside a zip in a blob) |
+| **VHDX** (in Azure or AWS blobs, and local files) | dissect.hypervisor has a VHDX reader (`disk/vhdx.py`). VHDX has a block allocation table, so like dynamic VHD it should map well to range reads; check our current VHD support (fixed and raw are tested; dynamic and differencing VHD to confirm) and add VHDX, including differencing chains (a child needs its parent: another blob). Azure managed disks are VHD only, but VHDX files appear as blobs, Hyper-V exports and Dev Drives (overlaps ReFS plan phase 5) |
+
 ## Research
 
 | Question | What it would take | Source |
