@@ -150,6 +150,12 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
         />
       )}
       {entry.reparse && <Prop name="Reparse point" value={entry.reparse} mono />}
+      {entry.refs && entry.refs.shared_clusters > 0 && (
+        <Prop
+          name="Shared clusters"
+          value={`${formatCount(entry.refs.shared_clusters)} of ${formatCount(entry.refs.clusters)}: other files point at the same clusters (block clone or deduplication)`}
+        />
+      )}
       {entry.valid_data_length !== null && entry.valid_data_length !== undefined && (
         <Prop
           name="Valid data length"

@@ -384,3 +384,32 @@ def test_change_journal_records_every_action(volume, tmp_path, capsys, monkeypat
         else:                                       # a rename or a move: old and new names, with full paths
             assert any("RENAME_OLD_NAME" in r["reasons"] and r["path"] == a["path"] for r in mine), a
             assert any("RENAME_NEW_NAME" in r["reasons"] and r["path"] == a["to"] for r in mine), a
+
+
+def test_block_cloned_clusters_are_marked_shared(volume, tmp_path, monkeypatch):
+    import threading
+
+    from cdexp.gui.server import make_server
+
+    from test_gui import Client, vol_url
+
+    name, path, _ = volume
+    fs = refs_fs.RefsFS(cli.open_any(str(path)), PARTITION)
+    clone_bytes = 1 << 20                           # seed-refs.ps1 clones 1 MiB of clone-src.bin into clone.bin
+    for f in ("/data/clone.bin", "/data/clone-src.bin"):
+        assert fs.sharing(fs.lookup(f)) == (clone_bytes // fs.cluster, 2 * clone_bytes // fs.cluster), f
+    assert fs.sharing(fs.lookup("/data/pattern-1m.bin"))[0] == 0
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    gui = Client(app.port, app.token)
+    try:
+        gui.json("POST", "/api/disks", {"name": "r", "url": str(path)}, expect=201)
+        job = gui.json("POST", "/api/disks/r/volumes/1/index", {}, expect=202)["job"]
+        assert gui.wait_job(job["id"])["status"] == "done"
+        details = gui.json("GET", vol_url("r", "1", "entry", path="/data/clone.bin"))
+        assert details["refs"] == {"shared_clusters": clone_bytes // fs.cluster, "clusters": 2 * clone_bytes // fs.cluster}
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

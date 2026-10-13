@@ -122,7 +122,11 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
 - **Phase 4, older checkpoint: not built.** The two checkpoints are consecutive on every test volume (clocks 65
   and 66 on Server 2025, and so on), so the older one shows the volume a moment earlier, not a useful second
   view. The history worth having is in old copy-on-write pages, which `index-slack --old-pages` reads.
-- Still open in phase 4: an MLog timeline, shared (cloned) clusters.
+- **Phase 4, shared clusters**: the block reference-count table (root 6) holds, per row, a range of clusters
+  (key: first cluster, count) and a u16 of extra references per cluster at value+0x1C (worked out on the four
+  test volumes: the non-zero entries are exactly the clusters `clone.bin` shares with `clone-src.bin`). `stat`
+  and the GUI's properties show how many of a file's clusters other files also point at.
+- Still open in phase 4: an MLog timeline (the 29 redo opcodes; Lee et al. 2021 decode them).
 
 ## Risks
 

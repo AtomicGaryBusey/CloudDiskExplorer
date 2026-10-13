@@ -398,6 +398,18 @@ class RefsFS:
             out.append(Extent(vcn, vlcn, length, flags, digests))
         return out
 
+    def sharing(self, entry: Entry) -> tuple[int, int]:
+        """(clusters of the file's data that other files also point at, clusters of its data)."""
+        shared = self.store.shared()
+        total = hits = 0
+        for stream in self.streams(entry):
+            for e in stream.extents:
+                if e.sparse or e.unwritten:
+                    continue
+                total += e.length
+                hits += sum(1 for i in range(e.length) if e.vlcn + i in shared)
+        return hits, total
+
     def cluster_ok(self, data: bytes, digest: bytes) -> bool | None:
         """Check one cluster of an integrity stream against its stored checksum. Measured on Windows Server
         2019, 2022 and 2025: with 4 KiB clusters, a CRC-32C of the cluster (4 bytes); with 64 KiB clusters, four

@@ -713,6 +713,16 @@ def cmd_stat(args):
     attributes = row["attributes"] if "attributes" in row.keys() else None
     if attributes:
         fields.append(("attributes", f"{attributes:#x} ({', '.join(_attribute_names(attributes)) or 'none'})"))
+    if session.volume.fs_type == "refs" and row["kind"] == "file" and not row["deleted"]:
+        from .refs.fs import RefsFS
+
+        if isinstance(session.volume.fs, RefsFS):
+            found = session.volume.fs.lookup(row["path"])
+            if found is not None:
+                shared, total = session.volume.fs.sharing(found)
+                if shared:
+                    fields.append(("shared clusters", f"{shared} of {total} (other files point at the same clusters: "
+                                                      f"block clone or deduplication)"))
     if session.volume.fs_type == "ntfs" and row["ref"] is not None and row["kind"] == "file":
         try:
             valid = files.valid_data_length(session.volume.fs.mft.get(row["ref"]))

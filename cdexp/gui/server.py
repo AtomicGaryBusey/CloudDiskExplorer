@@ -395,6 +395,11 @@ class App:
                     if "fn_dos" in details:  # ns integers exceed JavaScript's exact range: send text
                         details["fn_dos"] = [iso_time(t) for t in details["fn_dos"]]
                     result["ntfs"] = details
+                elif volume.fs_type == "refs" and row["kind"] == "file" and not row["deleted"]:
+                    found = volume.fs.lookup(row["path"]) if hasattr(volume.fs, "lookup") else None
+                    if found is not None:
+                        shared, total = volume.fs.sharing(found)
+                        result["refs"] = {"shared_clusters": shared, "clusters": total}
         except Exception:
             pass
         return result

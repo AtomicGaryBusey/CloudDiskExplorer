@@ -745,6 +745,9 @@ stream :Zone.Identifier  26
 `PATH` cannot be a stream; `stat` the file to see its streams. Read raw attributes with `cat`, for
 example `cat DISK 'PATH::$EA'` for the extended attributes as stored.
 
+On ReFS, `stat` also shows the file ID as Windows reports it (`file id 0x702:0x2`) and, for a file whose
+clusters other files also point at (a block clone, deduplication), `shared clusters N of M`.
+
 ### cat
 
 Write a file's contents, or an NTFS alternate data stream, to stdout.

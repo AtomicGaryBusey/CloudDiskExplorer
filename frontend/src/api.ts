@@ -31,6 +31,7 @@ export interface Entry {
   stream?: string;
   /** Only from the single-entry endpoint on NTFS: metadata Explorer never shows (see `cdexp stat`). */
   ntfs?: NtfsDetails;
+  refs?: { shared_clusters: number; clusters: number };
   /** Only from the single-entry endpoint: NTFS valid data length, when below the size. */
   valid_data_length?: number | null;
 }

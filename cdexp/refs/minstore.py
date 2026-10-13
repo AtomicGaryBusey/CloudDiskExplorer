@@ -360,6 +360,25 @@ class Minstore:
                 raise RefsError("object table unreadable: " + "; ".join(errors))
         return self._objects
 
+    def shared(self) -> dict[int, int]:
+        """Clusters that more than one file points at (block clone, deduplication): virtual cluster -> extra
+        references. From the block reference-count table (root 6): each row covers a range of clusters (key: first
+        cluster, count) and holds a u16 per cluster at value+0x1C (worked out on the four test volumes: the non-zero
+        entries are exactly the clusters a block-cloned file shares with its source)."""
+        if getattr(self, "_shared", None) is None:
+            shared = {}
+            for key, value in self.walk(self.checkpoint.roots[6]):
+                if len(key) < 16:
+                    continue
+                start, count = struct.unpack_from("<QQ", key, 0)
+                if count > 1 << 20 or 0x1C + 2 * count > len(value):
+                    continue
+                for i, extra in enumerate(struct.unpack_from(f"<{count}H", value, 0x1C)):
+                    if extra:
+                        shared[start + i] = extra
+            self._shared = shared
+        return self._shared
+
     def summary(self) -> dict:
         c = self.checkpoint
         return {
