@@ -74,6 +74,23 @@ Not researched yet; the notes say what to find out. Nothing below has been teste
 | **Inside archives without downloading them** (zip, rar, cab, 7z) | How well each format suits range reads: zip has its central directory at the end and compresses each file on its own, so single files should be cheap. 7z and RAR keep their index at the end too, but *solid* archives compress many files as one stream, so reading one file can mean decompressing everything before it in its block. CAB compresses by "folder" (MSZIP, LZX, Quantum): one folder at a time. RAR decompression is proprietary (unrar licence), so check what can legally be used. Candidates to check: Python's zipfile (works on any seekable file), py7zr, rarfile, our own LZX code (from WOF) for CAB; dissect.target has zip and tar filesystems. Also: nested containers (a VHD inside a zip in a blob) |
 | **VHDX** (in Azure or AWS blobs, and local files) | dissect.hypervisor has a VHDX reader (`disk/vhdx.py`). VHDX has a block allocation table, so like dynamic VHD it should map well to range reads; check our current VHD support (fixed and raw are tested; dynamic and differencing VHD to confirm) and add VHDX, including differencing chains (a child needs its parent: another blob). Azure managed disks are VHD only, but VHDX files appear as blobs, Hyper-V exports and Dev Drives (overlaps ReFS plan phase 5) |
 
+## Batched prefetch planners for optical and Apple file systems
+
+Requested by the owner (2026-10-13). NTFS, ext and XFS fetch their core metadata in a few large parallel
+batches before indexing ([design/metadata-prefetch.md](docs/design/metadata-prefetch.md)); the file systems
+added on 2026-10-13 are walked directory by directory through the 1 MiB read-ahead cache. Planners would
+mostly help large remote images (DVD and Blu-ray ISOs, DMGs of full Mac disks). Not measured yet: first
+measure how many requests an index of a large remote image takes, then plan.
+
+| File system | What a planner could batch |
+|---|---|
+| ISO 9660 / Joliet / Rock Ridge | The path table lists every directory's extent: fetch all directory extents in one batch before pycdlib parses them (pycdlib reads them one by one at open) |
+| UDF | Directory file entries level by level (as the XFS planner does), then their directory data; on UDF 2.50+ the metadata file's extents in one batch |
+| HFS+ | The catalog file's extents (from the volume header) in one batch before the walk; libfshfs then reads them from the cache |
+| APFS | The object map and file-system tree nodes level by level; the B-tree node addresses are known only level by level, so batches per level |
+| DMG (container) | Map each planned range to the compressed chunks behind it in one batch (UdifDisk.prefetch_ranges already does this; the planners above would feed it) |
+| Raw CD (container) | Same: planned ranges map to raw sectors (CookedDisk.prefetch_ranges already maps them) |
+
 ## Research
 
 | Question | What it would take | Source |
