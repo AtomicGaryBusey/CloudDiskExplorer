@@ -112,6 +112,13 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   comparisons against refsprogs and forefst output, and `collect`/
   `timeline`/`diff` checks on ReFS beyond what the index gives them.
 
+- **Phase 4, deleted entries** (2026-10-13): node slack of directory pages (in the index) and old copy-on-write
+  copies of directory tables (`index-slack --old-pages`, with `--extract`), from `cdexp/refs/history.py`.
+  Every file deleted on the 2019, 2022 and 2025 4 KiB test volumes is recovered byte for byte (5 of 5 each,
+  the contents of a deleted directory included); 2 of 5 on the 64 KiB volume. Renames and moves are classified
+  with the file's current path. Still open in phase 4: the older checkpoint as a second view, the USN journal,
+  an MLog timeline, shared (cloned) clusters.
+
 ## Risks
 
 - The format is undocumented; versions differ, and 3.12+ changed the layout again (refsprogs covers it).

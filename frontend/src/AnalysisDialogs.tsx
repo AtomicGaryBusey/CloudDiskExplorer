@@ -61,14 +61,14 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "check-volume": ["ntfs", "refs"],
   "check-times": ["ntfs"],
   journal: ["ntfs"],
-  "index-slack": ["ntfs"],
+  "index-slack": ["ntfs", "refs"],
 };
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string }[] = [
   { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums" },
   { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: $SI times against $I30, $UsnJrnl and $LogFile" },
   { kind: "journal", label: "Change journal…", icon: <History16Regular />, hint: "cdexp journal: the $UsnJrnl with reasons and paths" },
-  { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted and renamed entries in $I30 slack" },
+  { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted, renamed and moved entries (NTFS $I30 slack; ReFS node slack and old directory pages)" },
   { kind: "timeline", label: "Timeline…", icon: <CalendarLtr16Regular />, hint: "cdexp timeline: a bodyfile for mactime" },
   { kind: "collect", label: "Collect…", icon: <Toolbox16Regular />, hint: "cdexp collect: a built-in triage artifact set" },
   { kind: "diff", label: "Compare with…", icon: <SplitVertical16Regular />, hint: "cdexp diff: files added, removed and modified" },
@@ -176,6 +176,8 @@ export function AnalysisDialog({
   const [summary, setSummary] = useState(false);
   // index-slack
   const [all, setAll] = useState(false);
+  const [oldPages, setOldPages] = useState(false);
+  const [extractDeleted, setExtractDeleted] = useState(false);
   // timeline / collect
   const [deleted, setDeleted] = useState(true);
   const [streams, setStreams] = useState(true);
@@ -275,7 +277,12 @@ export function AnalysisDialog({
         return b;
       }
       case "index-slack":
-        return { path: path.trim() || "/", ...(all ? { all: true } : {}) };
+        return {
+          path: path.trim() || "/",
+          ...(all ? { all: true } : {}),
+          ...(request?.fsType === "refs" && oldPages ? { old_pages: true } : {}),
+          ...(request?.fsType === "refs" && extractDeleted ? { extract: folder.trim() } : {}),
+        };
       case "timeline":
         return { deleted };
       case "collect": {
@@ -471,6 +478,25 @@ export function AnalysisDialog({
                   onChange={(_, d) => setAll(!!d.checked)}
                   label="Also list stale copies of entries the directory still has (--all)"
                 />
+              )}
+              {kind === "index-slack" && request?.fsType === "refs" && (
+                <>
+                  <Checkbox
+                    checked={oldPages}
+                    onChange={(_, d) => setOldPages(!!d.checked)}
+                    label="Also read old copies of directory tables anywhere on the volume: recovers deleted files' data and deleted folders' contents; reads the whole volume (--old-pages)"
+                  />
+                  <Checkbox
+                    checked={extractDeleted}
+                    onChange={(_, d) => setExtractDeleted(!!d.checked)}
+                    label="Write the recovered deleted files to a folder, with a manifest (--extract)"
+                  />
+                  {extractDeleted && (
+                    <Field label="Folder on this computer" hint="An absolute path; created if needed.">
+                      <Input className="mono" value={folder} onChange={(_, d) => setFolder(d.value)} />
+                    </Field>
+                  )}
+                </>
               )}
 
               {kind === "timeline" && (

@@ -297,6 +297,18 @@ class Minstore:
         clock, = struct.unpack_from("<Q", page, 0x10)
         return Node(level, rows, table_id, clock)
 
+    def leaf_pages(self, ref: PageRef, physical: bool = False, depth: int = 0):
+        """Every leaf page (bytes) of the tree rooted at ref."""
+        if depth > 16:
+            raise RefsError("B+ tree deeper than 16 levels (a loop?)")
+        page = self.read_page(ref, physical)
+        node = self.parse_node(page)
+        if node.level == 0:
+            yield page
+            return
+        for _key, value in node.rows:
+            yield from self.leaf_pages(PageRef.parse(value), physical, depth + 1)
+
     def walk(self, ref: PageRef, physical: bool = False, depth: int = 0):
         """Every leaf row (key, value) of the tree rooted at ref, in key order."""
         if depth > 16:
@@ -394,6 +406,29 @@ def parse_rows(buf: bytes, base: int) -> tuple[int, list[tuple[bytes, bytes]]]:
         rows.append((bytes(buf[row + key_offset:row + key_offset + key_length]),
                      bytes(buf[row + value_offset:row + value_offset + value_length])))
     return level, rows
+
+
+def all_rows(buf: bytes, base: int):
+    """Every row a node still holds, live or not: (live, key, value). Rows are stored one after another from the
+    header's first-row offset (+0x00) to its data-area end (+0x04); the key index names only the live ones, so the
+    others are deleted or superseded rows that ReFS has not overwritten yet (node slack)."""
+    header = base + struct.unpack_from("<I", buf, base)[0]
+    if header + 0x24 > len(buf):
+        return
+    first, used = struct.unpack_from("<II", buf, header)
+    start, count = struct.unpack_from("<II", buf, header + 0x10)
+    end, = struct.unpack_from("<I", buf, header + 0x20)
+    live = set()
+    if end >= start and (end - start) // 4 == count and header + end <= len(buf):
+        live = {header + struct.unpack_from("<H", buf, header + start + 4 * i)[0] for i in range(count)}
+    pos, stop = header + first, min(header + used, len(buf))
+    while pos + 16 <= stop:
+        size, key_offset, key_length, _r, value_offset, value_length = struct.unpack_from("<IHHHHH", buf, pos)
+        if size < 16 or pos + size > len(buf) or key_offset + key_length > size or value_offset + value_length > size:
+            break
+        yield (pos in live, bytes(buf[pos + key_offset:pos + key_offset + key_length]),
+               bytes(buf[pos + value_offset:pos + value_offset + value_length]))
+        pos += size
 
 
 def _digest(kind: int, data: bytes, length: int) -> bytes:

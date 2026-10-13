@@ -34,7 +34,8 @@ KINDS = {
     "check-times": (NTFS, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (NTFS, {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                        "summary": False, "format": "csv", "output": None}),
-    "index-slack": (NTFS, {"path": "/", "all": False, "format": "csv", "output": None}),
+    "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
+                                       "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "diff": (None, {"only": None, "json": False}),
@@ -176,7 +177,8 @@ class Analyses:
             opts.update(reason=strings("reason"), since=text("since"), until=text("until"), name=text("name"),
                         ref=None if ref in (None, "") else ref, rules=text("rules"), summary=bool(body.get("summary")))
         elif kind == "index-slack":
-            opts.update(path=text("path") or "/", all=bool(body.get("all")))
+            opts.update(path=text("path") or "/", all=bool(body.get("all")), old_pages=bool(body.get("old_pages")),
+                        extract=folder("extract"))
         elif kind == "timeline":
             opts["no_deleted"] = not body.get("deleted", True)
         elif kind == "collect":

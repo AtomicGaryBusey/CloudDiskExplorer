@@ -185,11 +185,87 @@ SLACK_COLUMNS = ["path", "status", "now", "file", "created", "modified", "change
 NAMESPACES = {0: "POSIX", 1: "WIN32", 2: "DOS", 3: "WIN32_AND_DOS"}
 
 
+REFS_SLACK_COLUMNS = ["path", "status", "now", "file", "created", "modified", "changed", "accessed", "size",
+                      "source", "page_cluster", "page_clock", "copies", "recovered", "sha256"]
+
+
+def _refs_index_slack(session, opts, log) -> Result:
+    """index-slack on ReFS: deleted, renamed and moved entries from node slack, and with --old-pages from old copies
+    of directory tables anywhere on the volume (cdexp/refs/history.py). --extract writes recovered deleted files."""
+    import hashlib
+
+    from .refs import RefsVolume
+    from .refs.history import scan
+
+    if isinstance(session.volume.fs, RefsVolume):
+        raise SystemExit(f"index-slack: {session.volume.fs.describe()}")
+    fs = session.volume.fs
+    root = session.entry(opts.path)["path"]
+    history = scan(fs, old_pages=bool(getattr(opts, "old_pages", False)), log=log)
+    under = (lambda p: True) if root == "/" else (lambda p: p == root or p.startswith(root + "/"))
+    result = Result("index-slack", [(c, c.replace("_", " ")) for c in REFS_SLACK_COLUMNS], [], {})
+    extract = Path(opts.extract) if getattr(opts, "extract", None) else None
+    written = []
+
+    def rows():
+        counts: dict[str, int] = {}
+        for hit in history.hits:
+            if not under(hit.path):
+                continue
+            counts[hit.status] = counts.get(hit.status, 0) + 1
+            if hit.status == "stale copy" and not opts.all:
+                continue
+            e = hit.entry
+            digest = hashlib.sha256(hit.content).hexdigest() if hit.content is not None else None
+            if extract is not None and hit.content is not None and hit.status == "deleted":
+                target = extract / hit.path.lstrip("/")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(hit.content)
+                written.append((hit.path, str(target), len(hit.content), digest))
+            ns = [(t - 116444736000000000) * 100 if t else None for t in (e.created, e.modified, e.changed, e.accessed)]
+            b, m, c, a = (cli._time_full(t) for t in ns)
+            yield {"path": hit.path, "status": hit.status, "now": hit.now, "file": f"{e.file_id[0]:#x}:{e.file_id[1]:#x}",
+                   "created": b, "modified": m, "changed": c, "accessed": a, "size": 0 if e.is_dir else e.size,
+                   "source": hit.source, "page_cluster": hit.page_cluster, "page_clock": hit.page_clock,
+                   "copies": hit.copies, "recovered": None if e.is_dir or hit.status != "deleted" else hit.content is not None,
+                   "sha256": digest,
+                   "_seconds": [(t or 0) // 1_000_000_000 for t in (ns[3], ns[1], ns[2], ns[0])], "_ref": fs.pack_id(e.file_id)}
+        shown = ", ".join(f"{n} {s}" for s, n in sorted(counts.items()))
+        result.summary["counts"] = counts
+        result.notes.append(f"{history.directories} directories, {history.pages_scanned} pages scanned "
+                            f"({'node slack and old copies of directory tables' if getattr(opts, 'old_pages', False) else 'node slack only; --old-pages also reads old copies of directory tables (reads the whole volume)'}): "
+                            f"{shown or 'nothing found'}" + ("" if opts.all else "; stale copies of live entries not listed (--all)"))
+        if extract is not None:
+            manifest = extract / "cdexp-recovered.csv"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            with open(manifest, "w", encoding="utf-8", newline="") as f:
+                f.write("path,file,size,sha256\n")
+                for path, file, size, digest in written:
+                    f.write(f"{_csv_line([path, file, size, digest]).rstrip()}\n")
+            result.notes.append(f"{len(written)} recovered file(s) written to {extract} (manifest: {manifest})")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(REFS_SLACK_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in REFS_SLACK_COLUMNS])
+
+    def as_bodyfile(rows, _summary):
+        for r in rows:
+            yield "|".join(["0", f"{cli._printable(r['path'])} (ReFS {r['source']}: {r['status']})".replace("|", "\\|"),
+                            str(r["_ref"]), "r/rrwxr-xr-x", "0", "0", str(r["size"]), *map(str, r["_seconds"])]) + "\n"
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+    return result
+
+
 def run_index_slack(session, opts, log) -> Result:
     from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
 
     from . import indexslack
 
+    if session.volume.fs_type == "refs":
+        return _refs_index_slack(session, opts, log)
     _require_ntfs(session, "index-slack")
     volume, fs, db = session.volume, session.volume.fs, session.index.db
     root = session.entry(opts.path)["path"]

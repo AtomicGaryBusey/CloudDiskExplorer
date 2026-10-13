@@ -290,3 +290,72 @@ def test_gui_check_volume_matches_the_cli(volume, tmp_path, monkeypatch):
         httpd.shutdown()
         httpd.server_close()
         app.analyses.close()
+
+
+def _actions(manifest, *ops):
+    return {a["id"]: a for a in manifest["actions"] if a["op"] in ops}
+
+
+def test_deleted_renamed_and_moved_entries_are_recovered(volume, tmp_path):
+    from cdexp.refs.history import scan, sha256
+
+    name, path, manifest = volume
+    fs = refs_fs.RefsFS(cli.open_any(str(path)), PARTITION)
+    hits = {h.path: h for h in scan(fs, old_pages=True).hits if h.status != "stale copy"}
+    deletes = _actions(manifest, "delete")
+    for fid, w in deletes.items():                  # every deleted file, byte for byte (on these four volumes)
+        hit = hits[w["path"]]
+        assert hit.status == "deleted" and f"{hit.entry.file_id[0]:016x}{hit.entry.file_id[1]:016x}" == fid
+        assert sha256(hit.content) == w["sha256"], w["path"]
+    for w in _actions(manifest, "rename", "move").values():
+        hit = hits[w["path"]]
+        assert (hit.status, hit.now) == ({"rename": "renamed", "move": "moved"}[w["op"]], w["to"])
+    assert hits["/gone/deleted-dir"].entry.is_dir and hits["/gone/deleted-dir"].status == "deleted"
+    # Node slack alone (no old pages) is what the index uses: the deleted names, without most of their data.
+    slack = {h.path for h in scan(fs).hits if h.status == "deleted"}
+    assert {"/gone/deleted-100k.bin", "/gone/deleted-small.txt"} <= slack
+
+
+def test_index_lists_deleted_entries_and_index_slack_extracts_them(volume, tmp_path, capsys, monkeypatch):
+    name, path, manifest = volume
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    disk = cli.open_any(str(path))
+    vol = get_volume(disk, "1")
+    db = index.build_index(vol, disk, tmp_path / "i.db", log=lambda *_: None)
+    gone = {row["name"]: row for row in db.children("/gone")}
+    assert {"deleted-100k.bin", "deleted-small.txt"} <= set(gone) and all(r["deleted"] for r in gone.values())
+    out = tmp_path / "recovered"
+    cli.main(["index-slack", "-v", "1", "--old-pages", "--extract", str(out), "--format", "json", str(path)])
+    capsys.readouterr()
+    for w in _actions(manifest, "delete").values():
+        assert hashlib.sha256((out / w["path"].lstrip("/")).read_bytes()).hexdigest() == w["sha256"], w["path"]
+    assert (out / "cdexp-recovered.csv").read_text().count("\n") == 1 + len(_actions(manifest, "delete"))
+
+
+def test_gui_index_slack_matches_the_cli(volume, tmp_path, monkeypatch):
+    import threading
+
+    from cdexp.gui.server import make_server
+
+    from test_gui import Client
+    from test_gui_parity import _cli, _saved
+
+    name, path, _ = volume
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    gui = Client(app.port, app.token)
+    try:
+        gui.json("POST", "/api/disks", {"name": "r", "url": str(path)}, expect=201)
+        job = gui.json("POST", "/api/disks/r/volumes/1/index", {}, expect=202)["job"]
+        assert gui.wait_job(job["id"])["status"] == "done"
+        job = gui.json("POST", "/api/disks/r/volumes/1/analysis/index-slack", {"old_pages": True}, expect=202)["job"]
+        job = gui.wait_job(job["id"], timeout=120)
+        assert job["status"] == "done", job["message"]
+        assert _saved(gui, job, "csv") == _cli(["index-slack", "-v", "1", str(path), "--old-pages"])
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.analyses.close()

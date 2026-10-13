@@ -1071,8 +1071,11 @@ cdexp journal web01 --format bodyfile -o journal.body && mactime -b journal.body
 Recover entries for deleted, renamed and moved files from the slack of directory indexes.
 
 ```
-cdexp index-slack [-v LABEL] [--all] [--format csv|json|bodyfile] [-o FILE] DISK [PATH]
+cdexp index-slack [-v LABEL] [--all] [--old-pages] [--extract DIR] [--format csv|json|bodyfile] [-o FILE]
+                  DISK [PATH]
 ```
+
+On ReFS, see [On ReFS](#index-slack-on-refs) below.
 
 A directory's `$I30` index is a B-tree of 4 KiB INDX blocks of entries, each holding a copy of the
 file's `$FILE_NAME` attribute: name, parent, four times, sizes and flags. When an entry is removed,
@@ -1107,6 +1110,36 @@ same `$I30` blocks as `check-times`: about 110 s from outside Azure.
 cdexp index-slack web01 /Users -o slack.csv
 cdexp index-slack web01 --format bodyfile >> timeline.body
 ```
+
+#### index-slack on ReFS
+
+A ReFS directory is a B+ tree of pages. Two places keep entries that are gone from it
+(`cdexp/refs/history.py`):
+
+- **Node slack** (always read): a directory page keeps rows that are no longer in its key index. Windows
+  truncates a file before deleting it, so the copy left there usually has the name, times and size but not
+  where the data was; small files whose data is inline in the record come back whole.
+- **Old pages** (`--old-pages`; **reads every cluster of the volume**): ReFS writes a changed page to a new
+  place and leaves the old one until the space is reused. Old copies of directory tables still hold files as
+  they were before the deletion, with their extents, and the contents of deleted directories. On the four test
+  volumes (Windows Server 2019, 2022, 2025) this recovered every deleted file byte for byte except two on the
+  64 KiB-cluster volume, whose old page had been reused.
+
+| Column | Meaning |
+|---|---|
+| `status` | `deleted` (the file ID has no live name), `renamed`, `moved` (with its current path in `now`), or `stale copy` (with `--all`) |
+| `file` | the file ID as Windows reports it (`0xDIRECTORY:0xFILE`) |
+| `source` | `node slack` or `old page` |
+| `page_cluster`, `page_clock` | where the copy was found (physical cluster in the volume) and the clock it was written at; of several copies, the newest that still has the file's data is shown |
+| `copies` | how many copies of this name and file ID were found |
+| `recovered`, `sha256` | for deleted files: whether the data could be read back, and its SHA-256 |
+
+`--extract DIR` writes the recovered deleted files under `DIR` (at their old paths) with
+`cdexp-recovered.csv`. A recovered file's clusters may have been reused since it was deleted, so check its
+hash against another record of the file before relying on it.
+
+The index (`ls`, the GUI) lists the deleted entries found in node slack, struck through; `cat` reads one when
+its record still holds the data, and otherwise says that `index-slack --old-pages` may find an older copy.
 
 ### check-disk
 

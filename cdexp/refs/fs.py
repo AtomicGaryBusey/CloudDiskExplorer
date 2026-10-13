@@ -37,7 +37,7 @@ import struct
 from dataclasses import dataclass, field
 
 from ..names import escape_lone_surrogates
-from .minstore import Minstore, PageRef, RefsError, crc32c, crc64_nvme, parse_rows
+from .minstore import Minstore, PageRef, RefsError, all_rows, crc32c, crc64_nvme, parse_rows
 
 ROOT = 0x600
 NAME, RECORD, LINKED = 0x30, 0x40, 0x10
@@ -87,6 +87,7 @@ class Entry:
     size: int
     record: bytes | None        # the file's record (None for a directory)
     split: bool                 # the name row is an index entry (moved or hard-linked file)
+    deleted: bool = False       # recovered from node slack: the name row is no longer in its directory
 
 
 def win32_attributes(stored: int) -> int:
@@ -145,37 +146,81 @@ class RefsFS:
             self._dirs[oid] = list(self.store.walk(obj.root))
         return self._dirs[oid]
 
-    def _record(self, home: int, ordinal: int) -> bytes:
+    def _record(self, home: int, ordinal: int, include_slack: bool = False) -> bytes:
+        def match(key):
+            return len(key) >= 24 and struct.unpack_from("<H", key)[0] == RECORD and \
+                struct.unpack_from("<QQ", key, 8) == (ordinal, home)
         for key, value in self._rows(home):
-            if len(key) >= 24 and struct.unpack_from("<H", key)[0] == RECORD and \
-                    struct.unpack_from("<QQ", key, 8) == (ordinal, home):
+            if match(key):
                 return value
+        if include_slack and home in self.store.objects():
+            for page in self.store.leaf_pages(self.store.objects()[home].root):
+                for _live, key, value in all_rows(page, 0x50):
+                    if match(key):
+                        return value
         raise RefsError(f"no record for file {ordinal:#x} in directory {home:#x}")
+
+    def _entry(self, oid: int, key: bytes, value: bytes, deleted: bool = False) -> Entry | None:
+        """An Entry from a name (0x30) row of directory oid."""
+        if len(key) < 4 or struct.unpack_from("<H", key)[0] != NAME:
+            return None
+        flags, = struct.unpack_from("<H", key, 2)
+        name = escape_lone_surrogates(key[4:].decode("utf-16-le", "surrogatepass"))
+        if flags == 1:                                   # the record is the value
+            if len(value) < 0x98:
+                return None
+            c, m, ch, a = struct.unpack_from("<4Q", value, 0x28)
+            attributes, = struct.unpack_from("<I", value, 0x48)
+            size, = struct.unpack_from("<Q", value, 0x58)
+            ordinal, first_ordinal, first_dir = struct.unpack_from("<3Q", value, 0x80)
+            file_id = (first_dir, first_ordinal) if first_dir else (oid, ordinal)
+            return Entry(name, False, file_id, c, m, ch, a, win32_attributes(attributes), size, value, False, deleted)
+        if len(value) < 0x44:                            # an index entry
+            return None
+        ordinal, home = struct.unpack_from("<QQ", value, 0)
+        c, m, ch, a, _allocated, size = struct.unpack_from("<6Q", value, 0x10)
+        attributes, = struct.unpack_from("<I", value, 0x40)
+        if attributes & DIRECTORY_FLAG:
+            return Entry(name, True, (home, 0), c, m, ch, a, win32_attributes(attributes), 0, None, True, deleted)
+        try:
+            record = self._record(home, ordinal, deleted)
+        except RefsError:
+            if not deleted:
+                raise
+            record = None                                # a deleted name whose record is gone too
+        return Entry(name, False, (home, ordinal), c, m, ch, a, win32_attributes(attributes), size, record, True,
+                     deleted)
 
     def list(self, oid: int = ROOT) -> list[Entry]:
         out = []
         for key, value in self._rows(oid):
-            if len(key) < 4 or struct.unpack_from("<H", key)[0] != NAME:
-                continue
-            flags, = struct.unpack_from("<H", key, 2)
-            name = escape_lone_surrogates(key[4:].decode("utf-16-le", "surrogatepass"))
-            if flags == 1:                                   # the record is the value
-                c, m, ch, a = struct.unpack_from("<4Q", value, 0x28)
-                attributes, = struct.unpack_from("<I", value, 0x48)
-                size, = struct.unpack_from("<Q", value, 0x58)
-                ordinal, first_ordinal, first_dir = struct.unpack_from("<3Q", value, 0x80)
-                file_id = (first_dir, first_ordinal) if first_dir else (oid, ordinal)
-                out.append(Entry(name, False, file_id, c, m, ch, a, win32_attributes(attributes), size, value,
-                                 False))
-            else:                                            # an index entry
-                ordinal, home = struct.unpack_from("<QQ", value, 0)
-                c, m, ch, a, _allocated, size = struct.unpack_from("<6Q", value, 0x10)
-                attributes, = struct.unpack_from("<I", value, 0x40)
-                if attributes & DIRECTORY_FLAG:
-                    out.append(Entry(name, True, (home, 0), c, m, ch, a, win32_attributes(attributes), 0, None, True))
-                else:
-                    out.append(Entry(name, False, (home, ordinal), c, m, ch, a, win32_attributes(attributes), size,
-                                     self._record(home, ordinal), True))
+            entry = self._entry(oid, key, value)
+            if entry is not None:
+                out.append(entry)
+        return out
+
+    def deleted(self, oid: int, live_ids: set | None = None) -> list[Entry]:
+        """Name rows still in the directory's pages but no longer in its key index (node slack): deleted, renamed
+        or moved entries. A row whose file ID still has a live name is an older copy (a rename, or a move: pass
+        live_ids, every live file ID on the volume, to recognize moves to other directories), not a deletion, and
+        is left out; so are duplicates of the same name and ID."""
+        obj = self.store.objects().get(oid)
+        if obj is None:
+            return []
+        live_ids = (live_ids or set()) | {e.file_id for e in self.list(oid)}
+        out, seen = [], set()
+        for page in self.store.leaf_pages(obj.root):
+            for live, key, value in all_rows(page, 0x50):
+                if live:
+                    continue
+                try:
+                    entry = self._entry(oid, key, value, deleted=True)
+                except (RefsError, struct.error):
+                    continue
+                if entry is None or entry.file_id in live_ids or (entry.name, entry.file_id) in seen:
+                    continue
+                seen.add((entry.name, entry.file_id))
+                out.append(entry)
         return out
 
     def lookup(self, path: str) -> Entry | None:
@@ -265,7 +310,7 @@ class RefsFS:
         out.extend(self._named_streams(chunks, data_rows))
         live = data_rows.get((0, LIVE_STREAM))
         if live is not None and not any(s.name == "" for s in out):
-            out.insert(0, self._extent_stream("", live, entry.size))
+            out.insert(0, self._extent_stream("", live, entry.size, entry.deleted))
         return out
 
     def _legacy_streams(self, entry: Entry, attrs) -> list[Stream]:
@@ -273,7 +318,7 @@ class RefsFS:
         for key, value in attrs:
             kind, = struct.unpack_from("<H", key, 8)
             if kind == 0x80 and len(key) <= 14:
-                out.insert(0, self._extent_stream("", value, entry.size))
+                out.insert(0, self._extent_stream("", value, entry.size, entry.deleted))
             elif kind == 0xB0:
                 name = escape_lone_surrogates(key[12:].decode("utf-16-le", "surrogatepass"))
                 chunks.setdefault(name, []).append((struct.unpack_from("<I", key, 4)[0], value))
@@ -311,12 +356,16 @@ class RefsFS:
         start = content_offset + summary
         return Stream(name, size, size, inline=bytes(value[start:start + size]))
 
-    def _extent_stream(self, name: str, value: bytes, size: int) -> Stream:
+    def _extent_stream(self, name: str, value: bytes, size: int, deleted: bool = False) -> Stream:
         # Stream size and valid data length: at +0x38/+0x40 from ReFS 3.7 on, 4 bytes later on 3.4. Take the
-        # layout whose size field agrees with the size the directory entry records.
+        # layout whose size field agrees with the size the directory entry records. A deleted file's record may be
+        # a copy from mid-deletion whose stream size no longer agrees: then the stream's own size is used.
         at = 0x38 if struct.unpack_from("<Q", value, 0x38)[0] == size else 0x3C
         if struct.unpack_from("<Q", value, at)[0] != size:
-            raise RefsError(f"stream {name or '(data)'!r}: its record does not state the size {size}")
+            if not deleted:
+                raise RefsError(f"stream {name or '(data)'!r}: its record does not state the size {size}")
+            at = 0x3C if self.store.boot.minor <= 4 else 0x38
+            size, = struct.unpack_from("<Q", value, at)
         valid, = struct.unpack_from("<Q", value, at + 8)
         if valid > size:
             valid = size

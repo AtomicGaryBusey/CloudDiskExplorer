@@ -714,7 +714,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/pageranges` with `{}`. Respo
 | `check-volume` | `extract_bad`, `extract_slack`, `extract_unowned`: absolute folders; `ram_slack`: bool (NTFS); `integrity`: bool (ReFS) | findings | `txt`, `json` |
 | `check-times` | `path` (`PATH`), `only`: list (`--only`), `history`: bool, `also`: list of `SOURCE[:VOLUME]` | findings | `txt`, `json` |
 | `journal` | `reason`: list, `since`, `until`: ISO 8601, `name`: glob, `ref`: int, `rules`: `"default"` or a file path, `summary`: bool | records (none with `summary`) | `csv`, `json`, `bodyfile`; with `summary`: `txt`, `json` |
-| `index-slack` | `path`, `all`: bool | entries | `csv`, `json`, `bodyfile` |
+| `index-slack` | `path`, `all`: bool; ReFS: `old_pages`: bool, `extract`: absolute folder | entries | `csv`, `json`, `bodyfile` |
 | `timeline` | `deleted`: bool (default true; `--no-deleted`) | bodyfile lines | `bodyfile` |
 | `collect` | `targets`: list (`-t`), `deleted`, `streams` (default true), `dry_run`, `output`: absolute folder (required unless `dry_run`) | files (dry run) | `txt` |
 | `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list | changes | `txt`, `json` |

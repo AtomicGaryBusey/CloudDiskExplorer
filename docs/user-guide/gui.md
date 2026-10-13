@@ -480,7 +480,7 @@ cancelled). The volume must be indexed.
 | Check volume… (NTFS, ReFS; on ReFS with an option to check every integrity stream) | `check-volume` | text, JSON |
 | Check timestamps… (NTFS) | `check-times`, with `--only`, `--history` and `--also` | text, JSON |
 | Change journal… (NTFS) | `journal`, with every filter, `--rules` and `--summary` | CSV, JSON, bodyfile (text and JSON with `--summary`) |
-| Index slack… (NTFS) | `index-slack`, with `PATH` and `--all` | CSV, JSON, bodyfile |
+| Index slack… (NTFS, ReFS; on ReFS also old copies of directory tables and extraction of recovered files) | `index-slack`, with `PATH`, `--all`, and on ReFS `--old-pages` and `--extract` | CSV, JSON, bodyfile |
 | Timeline… | `timeline` | bodyfile |
 | Collect… | `collect`: targets, `--deleted`, `--no-streams`, and either `--dry-run` or a folder to copy into (an export, with the manifest) | text (dry run) |
 | Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only` | text, JSON |

@@ -320,7 +320,7 @@ def _open_refs(fs, entry, stream: str):
     from .refs.minstore import RefsError
 
     try:
-        found = fs.lookup(entry["path"])
+        found = _refs_deleted(fs, entry) if entry["deleted"] else fs.lookup(entry["path"])
         if found is None:
             raise ContentsUnavailable(f"ReFS entry {entry['path']} not found")
         if found.is_dir:
@@ -333,9 +333,24 @@ def _open_refs(fs, entry, stream: str):
     if stream not in streams:
         if stream:
             raise ValueError(f"no stream named {stream!r}")
+        if found.deleted and found.size:
+            raise ContentsUnavailable("the copy of this deleted file left in its directory no longer says where its "
+                                      "data is (Windows truncates before deleting); `index-slack --old-pages` looks "
+                                      "for older copies that do")
         return io.BytesIO(b""), [], fs.cluster
     s = streams[stream]
     return RefsStream(fs, s), fs.physical_runs(s) if s.inline is None else [], fs.cluster
+
+
+def _refs_deleted(fs, entry):
+    """A deleted ReFS entry from its directory's node slack, by name and packed file ID."""
+    parent = entry["parent_path"] or "/"
+    holder = fs.lookup(parent) if parent != "/" else None
+    oid = holder.file_id[0] if holder is not None else 0x600
+    for e in fs.deleted(oid):
+        if e.name == entry["name"] and fs.pack_id(e.file_id) == entry["ref"]:
+            return e
+    return None
 
 
 def _exfat_by_path(fs, entry):

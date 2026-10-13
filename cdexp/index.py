@@ -683,13 +683,28 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                 index._insert(rows)
                 rows.clear()
                 log(f"  indexed {count} entries")
+    # Deleted entries still in the directories' node slack (cheap: the same pages). Old copies of directory tables
+    # elsewhere on the volume are not read here: `index-slack --old-pages` does that.
+    from .refs.history import scan
+
+    deleted = 0
+    for hit in scan(fs).hits:
+        if hit.status != "deleted":
+            continue
+        e = hit.entry
+        parent = hit.path.rsplit("/", 1)[0] or "/"
+        rows.append((hit.path, parent, e.name, "dir" if e.is_dir else "file", 0 if e.is_dir else e.size,
+                     RefsFS.pack_id(e.file_id), 1, ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed),
+                     None, None, None, None, e.attributes))
+        deleted += 1
     index._insert(rows)
     stats = fs.store.stats
-    log(f"indexed {count} entries ({errors} unreadable directories); {stats.pages} metadata pages, "
+    log(f"indexed {count} entries and {deleted} deleted ones from node slack ({errors} unreadable directories); "
+        f"{stats.pages} metadata pages, "
         f"{len(stats.checksums_bad)} failed their checksum")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return {"names": count, "unreadable_dirs": errors, "directory_loops": loops, "refs_version": fs.version,
+    return {"names": count, "deleted": deleted, "unreadable_dirs": errors, "directory_loops": loops, "refs_version": fs.version,
             "checksums_bad": len(stats.checksums_bad)}
 
 

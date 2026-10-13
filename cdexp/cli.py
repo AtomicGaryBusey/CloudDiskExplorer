@@ -2128,6 +2128,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                      "NTFS: recover deleted, renamed and moved entries from the slack of directory indexes ($I30)")
     p.add_argument("path", nargs="?", default="/", help="directory to scan, with all below it (default: /)")
     p.add_argument("--all", action="store_true", help="also list stale copies of entries the directory still has")
+    p.add_argument("--old-pages", action="store_true",
+                   help="ReFS: also read old copies of directory tables anywhere on the volume (recovers deleted files' "
+                        "data and deleted directories' contents; reads the whole volume)")
+    p.add_argument("--extract", metavar="DIR", help="ReFS: write the recovered deleted files to DIR, with a manifest")
     p.add_argument("--format", choices=["csv", "json", "bodyfile"], default="csv",
                    help="csv (default), json (one entry per line) or bodyfile ($FILE_NAME times, for mactime)")
     p.add_argument("-o", "--output", help="write to this file instead of stdout")
