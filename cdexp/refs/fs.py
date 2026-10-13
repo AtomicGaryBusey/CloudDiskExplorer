@@ -362,7 +362,9 @@ class RefsFS:
         # a copy from mid-deletion whose stream size no longer agrees: then the stream's own size is used.
         at = 0x38 if struct.unpack_from("<Q", value, 0x38)[0] == size else 0x3C
         if struct.unpack_from("<Q", value, at)[0] != size:
-            if not deleted:
+            # A size of 0 in the directory entry with data in the stream: system files such as the change
+            # journal (/$Extend's "Change Journal" in object 0x520) keep their size only in the stream.
+            if not deleted and size != 0:
                 raise RefsError(f"stream {name or '(data)'!r}: its record does not state the size {size}")
             at = 0x3C if self.store.boot.minor <= 4 else 0x38
             size, = struct.unpack_from("<Q", value, at)

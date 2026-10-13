@@ -32,7 +32,7 @@ KINDS = {
                                         "ram_slack": False, "integrity": False, "json": False}),
     "check-disk": (None, {"extract": None, "extract_all": False, "json": False}),
     "check-times": (NTFS, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
-    "journal": (NTFS, {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
+    "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                        "summary": False, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),

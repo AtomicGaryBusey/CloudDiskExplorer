@@ -999,8 +999,12 @@ The `--extract-*` and `--ram-slack` options apply to NTFS only.
 
 ### journal
 
-List the NTFS change journal (`$Extend/$UsnJrnl:$J`): every recorded change, with its reasons and a
-path reconstructed from the journal itself.
+List the change journal: every recorded change, with its reasons and a path reconstructed from the journal
+itself. NTFS keeps it in `$Extend/$UsnJrnl:$J`; ReFS in the data of `Change Journal` in its metadata directory
+(object 0x520), as version 3 records whose 128-bit IDs are the file IDs Windows reports, shown as
+`0xDIRECTORY:0xFILE` (`--ref 0x706` selects a directory's records and its files'). On the four ReFS test
+volumes every deletion, rename and move Windows made is in the journal with its full path, including files
+in a deleted directory.
 
 ```
 cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,NAME] ...]

@@ -60,7 +60,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
 const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "check-volume": ["ntfs", "refs"],
   "check-times": ["ntfs"],
-  journal: ["ntfs"],
+  journal: ["ntfs", "refs"],
   "index-slack": ["ntfs", "refs"],
 };
 

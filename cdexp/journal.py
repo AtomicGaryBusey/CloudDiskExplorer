@@ -7,8 +7,9 @@ if it was renamed or deleted later), or else from the index when the live direct
 sequence number. A parent known to neither is shown as `<parent SEGMENT-SEQ>`.
 
 Record versions: Windows NTFS writes version 2 (all 551,956 records on three test volumes).
-Version 3 (128-bit file IDs; ReFS, and NTFS when asked for) is read too, its IDs' low 64 bits being the
-NTFS reference. Version 4 records (range tracking, which lists changed byte ranges and has no name or
+Version 3 (128-bit file IDs; ReFS, and NTFS when asked for) is read too: on NTFS its IDs' low 64 bits are the
+NTFS reference; on ReFS the ID is (directory object ID in the high 64 bits, ordinal in the low 64), the ID
+Windows reports, and the journal is the data of "Change Journal" in the metadata directory (object 0x520). Version 4 records (range tracking, which lists changed byte ranges and has no name or
 time) are counted, not listed.
 
 Rules (`--rules`) use the format of ntfstool's `usn.analyze` (https://github.com/thewhiteninja/ntfstool,
@@ -77,8 +78,9 @@ def flag_names(value: int, table: dict[int, str]) -> list[str]:
     return names + ([f"0x{rest:x}"] if rest else [])
 
 
-def parse(buf: bytes, counts: Counter):
-    """Yield the version 2 and 3 records in one run of $J data; count every version seen in `counts`."""
+def parse(buf: bytes, counts: Counter, id128: bool = False):
+    """Yield the version 2 and 3 records in one run of $J data; count every version seen in `counts`. With id128
+    (ReFS), a version 3 record's IDs are kept whole as (high 64 bits, low 64 bits)."""
     off = 0
     while off + 8 <= len(buf):
         length, major = struct.unpack_from("<IH", buf, off)
@@ -92,11 +94,16 @@ def parse(buf: bytes, counts: Counter):
         if major in (2, 3):
             layout = _V2 if major == 2 else _V3
             (_, _, _, fref, pref, usn, ts, reason, source, sec, attrs, nlen, noff) = layout.unpack_from(buf, off)
-            if major == 3:  # FILE_ID_128: on NTFS the low 64 bits are the file reference
-                fref, pref = struct.unpack_from("<Q", fref)[0], struct.unpack_from("<Q", pref)[0]
             name = buf[off + noff:off + noff + nlen].decode("utf-16-le", "replace") if noff + nlen <= length else ""
-            yield Record(usn, filetime_ns(ts), reason, split_ref(fref), split_ref(pref), name, attrs, source, sec,
-                         major)
+            if major == 3 and id128:  # ReFS: (directory object ID, ordinal)
+                ref = struct.unpack_from("<QQ", fref)[::-1]
+                parent = struct.unpack_from("<QQ", pref)[::-1]
+                yield Record(usn, filetime_ns(ts), reason, ref, parent, name, attrs, source, sec, major)
+            else:
+                if major == 3:  # FILE_ID_128: on NTFS the low 64 bits are the file reference
+                    fref, pref = struct.unpack_from("<Q", fref)[0], struct.unpack_from("<Q", pref)[0]
+                yield Record(usn, filetime_ns(ts), reason, split_ref(fref), split_ref(pref), name, attrs, source,
+                             sec, major)
         off += (length + 7) & ~7
 
 
@@ -118,6 +125,71 @@ def read(volume, disk, log, counts: Counter):
             fh.seek(position)
             yield from parse(fh.read(size), counts)
         position += size
+
+
+def refs_journal(fs):
+    """The ReFS change journal's data stream, or None if the volume has none."""
+    for e in fs.list(0x520):
+        if e.name == "Change Journal" and not e.is_dir:
+            streams = {s.name: s for s in fs.streams(e)}
+            return streams.get("")
+    return None
+
+
+def read_refs(volume, disk, log, counts: Counter):
+    """Yield every version 2 and 3 record of a ReFS volume's journal, oldest first (sparse ranges skipped)."""
+    fs = volume.fs
+    stream = refs_journal(fs)
+    if stream is None:
+        return
+    runs = fs.physical_runs(stream)
+    if volume.is_contiguous:
+        ranges = [(volume.offset + lcn * fs.cluster, count * fs.cluster) for lcn, count in runs if lcn is not None]
+        log(f"prefetching the USN journal ({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
+        disk.prefetch_ranges(ranges)
+    position = 0
+    for lcn, count in runs:
+        size = count * fs.cluster
+        if lcn is not None:
+            yield from parse(fs.read(stream, position, size), counts, id128=True)
+        position += size
+
+
+class RefsPaths:
+    """Paths for ReFS journal records: a directory's ID is (its object ID, 0); object IDs are never reused, so a
+    directory the index still has is the same directory. Names the journal itself gives win (as for NTFS)."""
+
+    ROOT = (0x600, 0)
+
+    def __init__(self, live: dict[int, str]):
+        self.live = live                           # packed ref (object ID << 32) -> path, from the index
+        self.names: dict = {}
+        self.ahead: dict = {}
+
+    _names = staticmethod(lambda record: bool(record.attributes & DIRECTORY) and not record.reason & 0x1000)
+
+    def learn_ahead(self, record) -> None:
+        if self._names(record) and record.ref not in self.ahead:
+            self.ahead[record.ref] = (record.parent, record.name)
+
+    def learn(self, record) -> None:
+        if self._names(record):
+            self.names[record.ref] = (record.parent, record.name)
+
+    def directory(self, ref, depth: int = 0) -> str:
+        if ref == self.ROOT:
+            return ""
+        known = self.names.get(ref) or self.ahead.get(ref)
+        if known and depth < 64:
+            parent, name = known
+            return f"{self.directory(parent, depth + 1)}/{name}"
+        live = self.live.get(ref[0] << 32 | ref[1])
+        if live is not None:
+            return "" if live == "/" else live
+        return f"<parent {ref[0]:#x}:{ref[1]:#x}>"
+
+    def path(self, record) -> str:
+        return f"{self.directory(record.parent)}/{record.name}"
 
 
 class Paths:

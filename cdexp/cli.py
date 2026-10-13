@@ -2148,7 +2148,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--since", metavar="TIME", help="only records at or after this ISO 8601 time (UTC by default)")
     p.add_argument("--until", metavar="TIME", help="only records at or before this time")
     p.add_argument("--name", metavar="GLOB", help="only records whose name matches (wildcards * and ?; any case)")
-    p.add_argument("--ref", type=int, metavar="SEGMENT", help="only records of this MFT segment or its children")
+    p.add_argument("--ref", type=lambda s: int(s, 0), metavar="SEGMENT",
+                   help="only records of this MFT segment or its children (NTFS); on ReFS, of this directory object "
+                        "ID (for example 0x706), its files and its children; decimal or 0x hex")
     p.add_argument("--rules", metavar="FILE|default",
                    help="only records that match a rule; ntfstool usn.analyze format, or 'default' for the "
                         "built-in set (credential theft, log deletion, web shells, staging)")

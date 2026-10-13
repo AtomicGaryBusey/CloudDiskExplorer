@@ -284,7 +284,11 @@ def test_gui_check_volume_matches_the_cli(volume, tmp_path, monkeypatch):
         job = gui.wait_job(job["id"], timeout=120)
         assert job["status"] == "done", job["message"]
         assert _saved(gui, job, "json") == _cli(["check-volume", "-v", "1", str(path), "--integrity", "--json"])
-        response, raw = gui.request("POST", "/api/disks/r/volumes/1/analysis/journal", {})
+        job = gui.json("POST", "/api/disks/r/volumes/1/analysis/journal", {}, expect=202)["job"]
+        job = gui.wait_job(job["id"], timeout=120)
+        assert job["status"] == "done", job["message"]
+        assert _saved(gui, job, "csv") == _cli(["journal", "-v", "1", str(path)])
+        response, raw = gui.request("POST", "/api/disks/r/volumes/1/analysis/check-times", {})
         assert response.status == 400 and b"NTFS volumes only" in raw
     finally:
         httpd.shutdown()
@@ -359,3 +363,24 @@ def test_gui_index_slack_matches_the_cli(volume, tmp_path, monkeypatch):
         httpd.shutdown()
         httpd.server_close()
         app.analyses.close()
+
+
+def test_change_journal_records_every_action(volume, tmp_path, capsys, monkeypatch):
+    import json as _json
+
+    name, path, manifest = volume
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    cli.main(["journal", "-v", "1", "--format", "json", str(path)])
+    records = [_json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert len(records) > 5000
+    for a in manifest["actions"]:
+        if a["op"] not in ("delete", "rename", "move"):
+            continue
+        fid = f"0x{int(a['id'][:16], 16):x}:0x{int(a['id'][16:], 16):x}"
+        mine = [r for r in records if r["file"] == fid]
+        if a["op"] == "delete":
+            assert any("FILE_DELETE" in r["reasons"] and r["path"] == a["path"] for r in mine), a
+        else:                                       # a rename or a move: old and new names, with full paths
+            assert any("RENAME_OLD_NAME" in r["reasons"] and r["path"] == a["path"] for r in mine), a
+            assert any("RENAME_NEW_NAME" in r["reasons"] and r["path"] == a["to"] for r in mine), a

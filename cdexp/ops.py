@@ -77,7 +77,9 @@ JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "
 def run_journal(session, opts, log) -> Result:
     from . import journal
 
-    _require_ntfs(session, "journal")
+    refs = session.volume.fs_type == "refs"
+    if not refs:
+        _require_ntfs(session, "journal")
     try:
         rules = journal.load_rules(opts.rules) if opts.rules else []
         wanted = journal.Filter(journal.reason_mask(opts.reason or []), cli._when(opts.since), cli._when(opts.until),
@@ -85,14 +87,20 @@ def run_journal(session, opts, log) -> Result:
     except (ValueError, OSError) as exc:
         raise SystemExit(str(exc))
     try:
-        session.volume.fs.mft.get("$Extend/$UsnJrnl")
+        if refs:
+            if journal.refs_journal(session.volume.fs) is None:
+                raise LookupError
+        else:
+            session.volume.fs.mft.get("$Extend/$UsnJrnl")
     except Exception:
         raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
                          "system volumes, not always for data volumes) or it was deleted (fsutil usn "
                          "deletejournal); `journal` on an older snapshot or shadow copy may still find one")
     live = dict(session.index.db.execute(
         "SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL"))
-    paths = journal.Paths(session.volume.fs, live)
+    paths = journal.RefsPaths(live) if refs else journal.Paths(session.volume.fs, live)
+    reader = journal.read_refs if refs else journal.read
+    show = (lambda ref: f"{ref[0]:#x}:{ref[1]:#x}") if refs else (lambda ref: f"{ref[0]}-{ref[1]}")
     versions: Counter = Counter()
     tally = journal.Summary()
     result = Result("journal", [], [], {})
@@ -100,9 +108,9 @@ def run_journal(session, opts, log) -> Result:
     def rows():
         listed = 0
         try:
-            for record in journal.read(session.volume, session.disk, log, Counter()):
+            for record in reader(session.volume, session.disk, log, Counter()):
                 paths.learn_ahead(record)
-            for record in journal.read(session.volume, session.disk, lambda *_: None, versions):
+            for record in reader(session.volume, session.disk, lambda *_: None, versions):
                 paths.learn(record)
                 if not wanted.match(record):
                     continue
@@ -116,14 +124,15 @@ def run_journal(session, opts, log) -> Result:
                 listed += 1
                 yield {"usn": record.usn, "time": cli._time_full(record.time),
                        "reasons": journal.flag_names(record.reason, journal.REASONS),
-                       "file": f"{record.ref[0]}-{record.ref[1]}", "parent": f"{record.parent[0]}-{record.parent[1]}",
+                       "file": show(record.ref), "parent": show(record.parent),
                        "name": record.name, "path": record.path,
                        "attributes": journal.flag_names(record.attributes, journal.ATTRIBUTES),
                        "source": journal.flag_names(record.source, journal.SOURCES),
                        "security_id": record.security_id, "version": record.version,
                        **({"rules": record.rules} if rules else {}),
                        "_seconds": 0 if record.time is None else record.time // 1_000_000_000,
-                       "_segment": record.ref[0], "_directory": bool(record.attributes & journal.DIRECTORY)}
+                       "_segment": (record.ref[0] << 32 | record.ref[1]) if refs else record.ref[0],
+                       "_directory": bool(record.attributes & journal.DIRECTORY)}
         except Exception as exc:
             if isinstance(exc, (SystemExit, KeyboardInterrupt)):
                 raise

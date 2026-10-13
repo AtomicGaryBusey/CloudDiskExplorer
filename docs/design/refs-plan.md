@@ -116,8 +116,13 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   copies of directory tables (`index-slack --old-pages`, with `--extract`), from `cdexp/refs/history.py`.
   Every file deleted on the 2019, 2022 and 2025 4 KiB test volumes is recovered byte for byte (5 of 5 each,
   the contents of a deleted directory included); 2 of 5 on the 64 KiB volume. Renames and moves are classified
-  with the file's current path. Still open in phase 4: the older checkpoint as a second view, the USN journal,
-  an MLog timeline, shared (cloned) clusters.
+  with the file's current path.
+- **Phase 4, change journal**: `journal` reads ReFS's (`Change Journal` in object 0x520; version 3 records with
+  the 128-bit file IDs). Every deletion, rename and move in the four manifests is in it with its full path.
+- **Phase 4, older checkpoint: not built.** The two checkpoints are consecutive on every test volume (clocks 65
+  and 66 on Server 2025, and so on), so the older one shows the volume a moment earlier, not a useful second
+  view. The history worth having is in old copy-on-write pages, which `index-slack --old-pages` reads.
+- Still open in phase 4: an MLog timeline, shared (cloned) clusters.
 
 ## Risks
 
