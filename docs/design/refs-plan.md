@@ -132,6 +132,26 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   directory's removed, unreturned name is its delete, since 3.7+ does not log the table's destruction). On all
   four volumes every manifest action and every journal create is found.
 - **Phase 4 is complete.** Next: phase 5 (VHDX, Storage Spaces mirrors, LZ4/ZSTD, EFS), then ReFS 1.x.
+- **Phase 5, containers** (2026-10-13): VHDX and dynamic/differencing VHD (our own readers, `cdexp/vhdx.py`,
+  `cdexp/vhd.py`) and Storage Spaces mirror spaces are done; see the changelog and
+  [findings/storage-spaces.md](../findings/storage-spaces.md).
+- **Phase 5, compression: not reproduced yet.** On a Windows Server 2025 Datacenter VM (ReFS 3.14, B2s, 2 GiB
+  VHD-backed volumes, 4 KiB clusters, `tests/azure/seed-refs-compress.ps1`), nothing got compressed:
+  `refsutil compression X: /c /f LZ4|ZSTD /cs N` only records the parameters ("Volume compression is
+  currently stopped", 0% compressed); `Enable-ReFSDedup -Type Compress` plus `Start-ReFSDedupJob` runs one
+  minute and scans nothing (`-FullRun` and `-MinimumLastModifiedTimeHours` are refused for `Compress`: "Block
+  dedup parameters are invalid for volume compression"); with `-Type DedupAndCompress` the job scans and
+  deduplicates files written after dedup was enabled, but reports 0 compressible and 0 compressed clusters,
+  with explicit `-CompressionFormat LZ4 -CompressionChunkSize 65536` too, and a file written afterwards keeps
+  its full cluster count. Why "compressible" stays 0 is not known (candidates not tested: 64 KiB clusters,
+  larger or Storage Spaces-backed volumes, the Azure Edition image, data that has aged). Without a volume
+  holding compressed extents there is nothing to decode yet.
+- **Phase 5, EFS: applies.** `cipher /e` works on ReFS 3.14 (Server 2025): the file gets the Encrypted
+  attribute. Microsoft's NTFS/ReFS feature table lists EFS as NTFS-only, so this was checked rather than
+  assumed. Reading EFS files on ReFS (ciphertext export, as on NTFS) needs a volume with encrypted files:
+  the seed now keeps them (`efs\` on refs-lz4).
+- **Dev Drive**: `Format-Volume -DevDrive` works on Server 2025 inside a VHDX (ReFS 3.14, "a trusted
+  developer volume" in the ReFS mount event); the seed keeps it as `devdrive.vhdx`.
 
 ## Risks
 
