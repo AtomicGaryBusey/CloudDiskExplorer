@@ -182,6 +182,10 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     index = Index(path)
     index._reset()
     builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat}
+    if volume.fs_type == "refs":
+        from .refs import RefsUnsupported
+
+        raise RefsUnsupported(f"volume {volume.label}: {volume.fs.describe()}")
     builder = builders.get(volume.fs_type, _build_walk)
     start = time.perf_counter()
     info = builder(volume, disk, index, log)

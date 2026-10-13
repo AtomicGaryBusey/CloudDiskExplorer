@@ -539,6 +539,9 @@ def cmd_info(args):
             kind = f"{encryption} ({'key saved' if vol.label in keys else 'locked'})"
         if getattr(vol.fs, "cdexp_mirrored", None):
             where += f"  ($MFT records {vol.fs.cdexp_mirrored} broken: opened through $MFTMirr)"
+        if vol.fs_type == "refs":
+            kind = f"refs {vol.fs.version}"
+            where += f"  ({vol.fs.describe()})"
         print(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
     # Volume Shadow Copies on volumes cdexp can read (encrypted ones need a saved key).
     for vol in all_vols:

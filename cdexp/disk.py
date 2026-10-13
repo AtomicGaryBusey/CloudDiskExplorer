@@ -116,6 +116,11 @@ def detect_filesystem(fh):
             return name, parser(fh)
         except Exception:
             continue
+    from .refs import recognize
+
+    refs = recognize(fh)  # recognized, not browsable yet: the "fs" is its boot record's facts
+    if refs is not None:
+        return "refs", refs
     return None, None
 
 

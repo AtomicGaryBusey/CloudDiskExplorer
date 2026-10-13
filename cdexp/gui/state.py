@@ -463,6 +463,8 @@ class DiskState:
                 for vol in all_vols:
                     encryption = encryption_of(vol, all_vols, keys.get(vol.label))[0] if not vol.fs_type else None
                     fs_type, description, locked = vol.fs_type, vol.description, False
+                    if fs_type == "refs":  # recognized, not browsable yet
+                        description = f"{vol.fs.describe()} · {description}"
                     if encryption:
                         inner = (known.get(vol.label) or "").partition(":")[2]
                         if vol.label in keys and inner in ("", "locked"):

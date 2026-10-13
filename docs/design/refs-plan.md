@@ -1,6 +1,6 @@
 # Design: ReFS support (game plan)
 
-Status: **proposed** (2026-10-13). Research notes behind it: the three papers, the web references and the
+Status: **approved, in progress** (2026-10-13). Research notes behind it: the three papers, the web references and the
 open-source parsers listed under [Sources](#sources).
 
 ## Why, and how much
@@ -83,13 +83,20 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
 - A test VM that mounts a volume upgrades it: fixtures must be made and detached on the matching version.
 - Compression and EFS need work outside the reader (codecs, keys).
 
-## Decisions for the owner
+## Decisions (2026-10-13, by the owner)
 
-1. Scope: ReFS 3.4 and later only (proposed), or also 1.x?
-2. Port small forefst algorithms with their GPL-3.0 notices (proposed), or keep the reader clean-room?
-3. Test VMs: create Windows Server 2019 and 2025 VMs for a few hours to make 3.4 and 3.14 volumes (the 2022
-   VM already exists)?
-4. Later: offer the reader to Fox-IT as dissect.refs?
+1. **Scope**: ReFS 3.4 and later first; **1.x in a later phase** (Phase 6).
+2. **forefst**: port a few small algorithms, keeping their GPL-3.0-or-later notices. They live in one clearly
+   marked module (`cdexp/refs/forefst_port.py`) with a provenance note per function, so the rest of the reader
+   stays our own work.
+3. **Test VMs**: approved (Windows Server 2019 and 2025 for a few hours; 2022 exists).
+4. **Fox-IT**: possible later. Their CLA (section 4) requires each contribution to be the contributor's
+   original creation and (section 8) third-party code to be submitted separately and marked; they also take a
+   sublicensable licence (section 2), which cannot be granted for Bonnet's GPL code. Before an offer, the ported
+   functions would be rewritten independently or contributed with Bonnet's agreement, and the question of
+   AI-assisted code settled with Fox-IT.
+
+Phase 6: **ReFS 1.x** (Server 2012 and 2012 R2), using libfsrefs' format document and refsprogs as references.
 
 ## Sources
 
