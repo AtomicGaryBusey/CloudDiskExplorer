@@ -1,0 +1,94 @@
+# Design: Google Cloud persistent disk snapshots
+
+Status: **researched, proposed** (2026-10-12). Not built yet.
+
+## The question
+
+Azure lets Cloud Disk Explorer read a snapshot over HTTPS (a read-only SAS URL with range reads and Get
+Page Ranges); AWS through the EBS direct APIs (`ListSnapshotBlocks`, `GetSnapshotBlock`). Does Google
+Cloud have a way to read the bytes of a persistent disk snapshot without restoring it?
+
+## Finding: no direct read API
+
+- The Compute Engine API (discovery documents v1, beta and alpha, revision 20261007, checked
+  2026-10-12) has no method that reads snapshot or disk data or lists blocks. `snapshots`:
+  `aggregatedList`, `delete`, `get`, `getEffectiveRecycleBinRule`, `getIamPolicy`, `insert`, `list`,
+  `setIamPolicy`, `setLabels`, `testIamPermissions`, `updateKmsKey`. `instantSnapshots` and `disks` are
+  likewise metadata and management only (`disks.convert` in alpha changes a disk's type).
+- The Backup and DR API (revision 20261002) has `dataSources.initiateBackup`, `fetchAccessToken` and
+  `finalizeBackup`: these let a third-party backup appliance *write* backups into a backup vault. There
+  is no read path to a Compute Engine disk.
+- Google staff on the developer forum (2023) said direct snapshot reads are not available and suggested
+  creating a disk from the snapshot and attaching it.
+- Commercial backup tools confirm it by how they work: Veeam Backup for Google Cloud snapshots the
+  disks, re-creates disks from the snapshots, attaches them to a short-lived worker instance in the same
+  region, and reads them there.
+
+So on Google Cloud, the bytes of a snapshot can only be read by a VM with a disk made from it, or after
+an export to Cloud Storage.
+
+## Two ways Cloud Disk Explorer can still do it
+
+### A. A reader VM that serves the disk (recommended)
+
+`cdexp gcp open SNAPSHOT --name N` would:
+
+1. create a disk from the snapshot (or use a disk's existing snapshot; snapshotting a live disk needs
+   `--snapshot`, as on Azure and AWS);
+2. start a small VM in the same zone with that disk attached **read-only** (the disk cannot be written,
+   and the snapshot is never touched), no public IP, and a startup script (from Cloud Disk Explorer,
+   passed as metadata) that serves the block device by HTTP range reads: `HEAD` for the size, `GET` with
+   `Range`, a random bearer token, nothing else; the VM parses nothing, so hostile evidence never runs
+   through a parser there;
+3. reach it through an IAP TCP tunnel (`gcloud compute start-iap-tunnel`), so nothing listens on the
+   internet; and read it with the existing `RemoteDisk`: page cache, prefetch and audit log unchanged.
+
+`cdexp gcp close N` deletes the VM and the disk made from the snapshot (both labelled
+`created-by=clouddiskexplorer`), and the snapshot too with `--delete-snapshot` when Cloud Disk Explorer
+made it.
+
+| For | Against |
+|---|---|
+| No copy of the disk: open in about a minute whatever its size | A VM and a disk exist while it is open (a small VM: about $0.01-0.03/hour; the disk: per GB) |
+| Random access at disk speed; only what is read crosses the network | It writes to the project (disk, VM, firewall rule for IAP), each behind explicit confirmation |
+| Same audit trail and cache as Azure and AWS | IAP tunnel throughput is not documented; to be measured (fallback: an external IP restricted to the investigator's address, TLS and the token) |
+| Works for Windows images with Google licences (nothing leaves Google Cloud) | No list of written blocks: never-written regions are read as zeros from the disk instead of skipped (still small; `SEEK_DATA` is not available on a block device) |
+
+### B. Export to Cloud Storage, then read the object
+
+Make an image from the snapshot, `gcloud compute images export --export-format vhdx` (or `vpc`,
+`qcow2`; Cloud Build runs Daisy with a temporary VM), then read the object in the bucket through a V4
+signed URL with range reads. A VHDX, dynamic VHD or qcow2 container only holds written data and can be
+read with `dissect.hypervisor` (not yet a dependency).
+
+| For | Against |
+|---|---|
+| No VM of ours; reading is then plain HTTPS like Azure | A full copy: minutes to hours per disk, Cloud Build and storage costs; 24-hour Cloud Build limit |
+| The copy in the bucket is a stable evidence item | Google does not permit exporting Windows Server images with Google-provided licences for use outside Google Cloud |
+| | Temporary resources may be left behind if the build fails |
+
+B can come later as `--via export` for cases where a copy in Cloud Storage is wanted.
+
+## Plan
+
+| # | Step | Size |
+|---|---|---|
+| 1 | The serving script (Python standard library only, read-only `open()` of the device, range and `HEAD`, token check, request log), tested locally against a loop image | ½ day |
+| 2 | `cdexp/gcp.py` (Compute Engine through `gcloud` or `google-cloud-compute`, chosen then), `gcp projects/disks/open/close`, labels, state in `gcp.json`, the tunnel kept by Cloud Disk Explorer while a disk is in use | 1-2 days |
+| 3 | Live test: a small test disk with the multi-filesystem fixture, every file against the manifest; IAP throughput measured against an external-IP variant | ½ day |
+| 4 | GUI: a GCP view and a GCP branch in the Explorer tree (project → zone → instance → disk); parity tests | 1 day |
+| 5 | Optional: export route (B) | 1 day |
+
+Needs from the owner: a signed-in `gcloud` (the saved token on this machine has expired: `gcloud auth
+login`), a project for test resources, and approval to create a disk, a VM and an IAP firewall rule there.
+
+## Sources
+
+- Compute Engine API discovery documents:
+  `https://compute.googleapis.com/$discovery/rest?version=v1` (and `beta`, `alpha`), revision 20261007.
+- Backup and DR API discovery document, revision 20261002.
+- [Google Developer forums: direct APIs to read block-level information from a snapshot](https://discuss.google.dev/t/gcp-compute-disk-direct-apis-to-read-or-write-block-level-information-from-its-snapshot/130328).
+- [Veeam Backup for Google Cloud: how backup works](https://helpcenter.veeam.com/docs/vbgc/guide/how_backup_works.html?ver=40).
+- [Export a custom image to Cloud Storage](https://docs.cloud.google.com/compute/docs/images/export-image).
+- [Share disks between instances (read-only mode)](https://docs.cloud.google.com/compute/docs/disks/sharing-disks-between-vms).
+- [gcloud compute start-iap-tunnel](https://docs.cloud.google.com/sdk/gcloud/reference/compute/start-iap-tunnel).

@@ -30,6 +30,13 @@ Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
 - Snapshots shared from another account (KMS key sharing).
 - **Reminder, 2026-10-19:** ask the owner whether to keep the AWS test snapshot `cdexp-multifs` (1 GiB, us-east-2, made by `tests/aws/make-snapshot.py`) or delete it.
 
+## Google Cloud support
+
+Wanted by the owner if possible (2026-10-12). Possible, but not like Azure or AWS: Google Cloud has no API
+that reads snapshot data, so a reader VM serves a disk made from the snapshot (read-only, through an IAP
+tunnel), or the disk is exported to Cloud Storage. Plan and evidence: [docs/design/gcp.md](docs/design/gcp.md).
+Needs a signed-in `gcloud`, a test project and approval to create a disk and VM there.
+
 ## Research
 
 | Question | What it would take | Source |
