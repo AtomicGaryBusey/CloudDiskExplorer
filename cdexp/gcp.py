@@ -45,7 +45,11 @@ def gcloud(*args: str, project: str | None = None, json_out: bool = True):
     if result.returncode != 0:
         lines = [line for line in result.stderr.strip().splitlines()
                  if line.strip() and "environment' tag" not in line and not line.startswith(("Please", "  $"))]
-        text = next((line for line in lines if "ERROR" in line), lines[-1] if lines else f"gcloud {args[0]} failed")
+        first = next((i for i, line in enumerate(lines) if "ERROR" in line), None)
+        if first is None:
+            text = lines[-1] if lines else f"gcloud {args[0]} failed"
+        else:  # gcloud puts the reason on the lines after "Could not fetch resource:"
+            text = " ".join(line.strip(" -") for line in lines[first:first + 4])
         if "auth tokens" in text or "gcloud auth login" in result.stderr:
             text = "gcloud is not signed in (or its token expired): run `gcloud auth login`"
         raise GcpError(text.replace("ERROR: ", ""))
@@ -90,7 +94,7 @@ def resources(project: str) -> list[dict]:
         source = _short(s.get("sourceDisk"))
         disk = by_disk.get(source or "")
         labels = s.get("labels", {})
-        found.append({"kind": "snapshot", "name": s["name"], "zone": disk["zone"] if disk else None,
+        found.append({"kind": "snapshot", "name": s["name"], "id": s.get("id"), "zone": disk["zone"] if disk else None,
                       "region": None, "sizeGb": int(s.get("diskSizeGb", 0)), "state": s.get("status"),
                       "instance": disk["instance"] if disk else None, "source": source,
                       "sourceZone": _short(s.get("sourceDisk", "").split("/disks/")[0]) if s.get("sourceDisk") else None,
@@ -140,7 +144,7 @@ def _ensure_firewall(project: str, log) -> None:
 
 
 STARTUP = """#!/bin/bash
-# Cloud Disk Explorer reader: serve /dev/disk/by-id/google-evidence (attached read-only) on port {port}.
+# Cloud Disk Explorer reader: serve the disks attached read-only as evidence, evidence-2, ... on port {port}.
 set -eu
 M=http://metadata.google.internal/computeMetadata/v1/instance/attributes
 install -d -m 0755 /opt/cdexp
@@ -152,43 +156,82 @@ systemctl stop cdexp-reader 2>/dev/null || true
 # A throwaway user that can only read block devices, in a read-only file system view, no new privileges.
 systemd-run --unit cdexp-reader -p DynamicUser=yes -p SupplementaryGroups=disk -p LoadCredential=token:/run/cdexp/token \\
   -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes \\
-  /bin/sh -c 'exec python3 /opt/cdexp/reader.py /dev/disk/by-id/google-evidence {port} "$CREDENTIALS_DIRECTORY/token"'
+  /bin/sh -c 'exec python3 /opt/cdexp/reader.py /dev/disk/by-id {port} "$CREDENTIALS_DIRECTORY/token"'
 """
 
+DEFAULT_HOURS = 8
 
-def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda *_: None) -> dict:
-    """Make a disk from the snapshot and a reader VM with it attached read-only. Returns their names."""
+
+def _label_reader_disk(disk: str, zone: str, project: str) -> None:
+    gcloud("compute", "disks", "add-labels", disk, "--zone", zone, "--labels", f"{LABEL},cdexp-role=reader",
+           project=project, json_out=False)
+
+
+def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda *_: None, hours: float = DEFAULT_HOURS,
+                 spot: bool = False) -> dict:
+    """Create a reader VM and, in the same call, a disk from the snapshot attached to it read-only.
+
+    Google deletes the VM after `hours` (--max-run-duration with the DELETE action), even if Cloud Disk
+    Explorer is not running. The disk stays: Google allows auto-delete only on disks attached read-write,
+    and read-only attachment is the stronger guarantee, so a disk left by a deleted reader is found and
+    deleted by `leftover_disks` / `gcp cleanup`. A Spot VM costs 60-91% less and may be reclaimed (and so
+    deleted) at any time.
+    """
     base = f"cdexp-{_safe(snapshot)[:28]}-{time.strftime('%H%M%S', time.gmtime())}"
     disk, vm = f"{base}-disk", f"{base}-vm"
     _ensure_firewall(project, log)
-    log(f"creating disk {disk} from snapshot {snapshot} in {zone}")
-    gcloud("compute", "disks", "create", disk, "--zone", zone, "--source-snapshot", snapshot, "--type",
-           "pd-balanced", "--labels", f"{LABEL},cdexp-role=reader", project=project)
     reader = (Path(__file__).parent / "gcp_reader.py").read_text(encoding="utf-8")
     meta = Path(_scratch()) / f"{vm}.meta"
     meta.mkdir(parents=True, exist_ok=True)
+    minutes = max(10, int(hours * 60))
     try:
         (meta / "startup").write_text(STARTUP.format(port=PORT), encoding="utf-8")
         (meta / "reader").write_text(reader, encoding="utf-8")
         token_file = meta / "token"
         token_file.write_text(token, encoding="ascii")
         token_file.chmod(0o600)
-        log(f"creating reader VM {vm} ({MACHINE}, no external IP, no service account; the disk read-only)")
-        try:
-            gcloud("compute", "instances", "create", vm, "--zone", zone, "--machine-type", MACHINE,
-                   "--image-project", IMAGE[0], "--image-family", IMAGE[1], "--no-address",
-                   "--no-service-account", "--no-scopes", "--shielded-secure-boot", "--shielded-vtpm",
-                   "--tags", NETWORK_TAG, "--labels", f"{LABEL},cdexp-role=reader",
-                   "--disk", f"name={disk},device-name=evidence,mode=ro,auto-delete=no",
-                   "--metadata-from-file",
-                   f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={token_file}",
-                   project=project)
-        except GcpError:
-            _delete_quietly("disks", disk, zone, project)
-            raise
+        log(f"creating reader VM {vm} ({'Spot ' if spot else ''}{MACHINE}, no external IP, no service account) with "
+            f"disk {disk} from snapshot {snapshot}, read-only; Google deletes the VM after {minutes // 60}h{minutes % 60:02d}m")
+        gcloud("compute", "instances", "create", vm, "--zone", zone, "--machine-type", MACHINE,
+               "--image-project", IMAGE[0], "--image-family", IMAGE[1], "--no-address",
+               "--no-service-account", "--no-scopes", "--shielded-secure-boot", "--shielded-vtpm",
+               "--tags", NETWORK_TAG, "--labels", f"{LABEL},cdexp-role=reader",
+               "--create-disk", f"name={disk},source-snapshot={snapshot},type=pd-balanced,device-name=evidence,"
+                                f"mode=ro,auto-delete=no",
+               "--max-run-duration", f"{minutes}m", "--instance-termination-action", "DELETE",
+               *(["--provisioning-model", "SPOT"] if spot else []),
+               "--metadata-from-file",
+               f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={token_file}",
+               project=project)
     finally:
         shutil.rmtree(meta, ignore_errors=True)
-    return {"vm": vm, "disk": disk, "zone": zone}
+    try:
+        _label_reader_disk(disk, zone, project)
+    except GcpError:
+        pass  # only for listings; the disk goes with the VM regardless
+    return {"vm": vm, "disk": disk, "zone": zone, "device": "evidence", "expires": int(time.time()) + minutes * 60,
+            "spot": spot}
+
+
+def reader_running(vm: str, zone: str, project: str) -> bool:
+    found = gcloud("compute", "instances", "list", "--filter", f"name={vm} AND zone:{zone}", project=project) or []
+    return bool(found) and found[0].get("status") == "RUNNING" and \
+        (found[0].get("labels") or {}).get(LABEL_KEY) == LABEL_VALUE
+
+
+def attach_to_reader(vm: str, snapshot: str, zone: str, project: str, device: str, log=lambda *_: None) -> str:
+    """Add a disk made from `snapshot` to a running reader VM, read-only, as `device`."""
+    disk = f"cdexp-{_safe(snapshot)[:28]}-{time.strftime('%H%M%S', time.gmtime())}-disk"
+    log(f"creating disk {disk} from snapshot {snapshot} and attaching it read-only to the running reader {vm}")
+    gcloud("compute", "disks", "create", disk, "--zone", zone, "--source-snapshot", snapshot, "--type", "pd-balanced",
+           "--labels", f"{LABEL},cdexp-role=reader", project=project)
+    try:
+        gcloud("compute", "instances", "attach-disk", vm, "--zone", zone, "--disk", disk, "--mode", "ro",
+               "--device-name", device, project=project, json_out=False)
+    except GcpError:
+        _delete_quietly("disks", disk, zone, project)
+        raise
+    return disk
 
 
 def _scratch() -> str:
@@ -204,16 +247,58 @@ def _delete_quietly(kind: str, name: str, zone: str | None, project: str) -> Non
         pass
 
 
+def _ours(kind: str, name: str, project: str) -> dict | None:
+    found = gcloud("compute", kind, "list", "--filter", f"name={name}", project=project) or []
+    if not found:
+        return None
+    if (found[0].get("labels") or {}).get(LABEL_KEY) != LABEL_VALUE:
+        raise GcpError(f"refusing to delete {name}: it is not labelled {LABEL}")
+    return found[0]
+
+
+def release_disk(vm: str, disk: str, zone: str, project: str, log=lambda *_: None) -> None:
+    """Detach one disk from a reader that keeps serving others, and delete it."""
+    if _ours("disks", disk, project) is None:
+        return
+    if _ours("instances", vm, project) is not None:
+        log(f"detaching disk {disk} from {vm}")
+        try:
+            gcloud("compute", "instances", "detach-disk", vm, "--zone", zone, "--disk", disk, project=project,
+                   json_out=False)
+        except GcpError as exc:
+            if "not attached" not in str(exc).lower() and "not found" not in str(exc).lower():
+                raise
+    log(f"deleting disk {disk}")
+    gcloud("compute", "disks", "delete", disk, "--zone", zone, project=project, json_out=False)
+
+
+def leftover_disks(project: str) -> list[dict]:
+    """Reader disks that no VM uses: left when Google deleted their reader at its time limit (or reclaimed a
+    Spot reader)."""
+    found = gcloud("compute", "disks", "list", "--filter", "labels.cdexp-role=reader AND -users:*",
+                   project=project) or []
+    return [{"name": d["name"], "zone": _short(d.get("zone")), "sizeGb": int(d.get("sizeGb", 0)),
+             "created": d.get("creationTimestamp")}
+            for d in found if (d.get("labels") or {}).get(LABEL_KEY) == LABEL_VALUE and not d.get("users")]
+
+
+def delete_leftovers(project: str, log=lambda *_: None) -> list[str]:
+    deleted = []
+    for d in leftover_disks(project):
+        log(f"deleting leftover reader disk {d['name']} ({d['sizeGb']} GB, {d['zone']})")
+        gcloud("compute", "disks", "delete", d["name"], "--zone", d["zone"], project=project, json_out=False)
+        deleted.append(d["name"])
+    return deleted
+
+
 def stop_reader(vm: str, disk: str, zone: str, project: str, log=lambda *_: None) -> None:
+    """Delete a reader VM and its disk (the VM is already gone if Google deleted it at the time limit)."""
     for kind, name in (("instances", vm), ("disks", disk)):
-        found = gcloud("compute", kind, "list", "--filter", f"name={name}", project=project) or []
-        if not found:
+        if _ours(kind, name, project) is None:
             continue
-        if (found[0].get("labels") or {}).get(LABEL_KEY) != LABEL_VALUE:
-            raise GcpError(f"refusing to delete {name}: it is not labelled {LABEL}")
         log(f"deleting {kind[:-1]} {name}")
         gcloud("compute", kind, "delete", name, "--zone", zone, project=project, json_out=False)
-    readers = gcloud("compute", "instances", "list", "--filter", f"labels.cdexp-role=reader", project=project) or []
+    readers = gcloud("compute", "instances", "list", "--filter", "labels.cdexp-role=reader", project=project) or []
     if not readers:
         if gcloud("compute", "firewall-rules", "list", "--filter", f"name={FIREWALL}", project=project):
             log(f"deleting firewall rule {FIREWALL} (no reader VMs left)")
@@ -286,7 +371,8 @@ class Tunnel:
                 self.process.kill()
 
 
-def wait_until_serving(tunnel: Tunnel, token: str, timeout: float = 240, log=lambda *_: None) -> int:
+def wait_until_serving(tunnel: Tunnel, token: str, timeout: float = 240, log=lambda *_: None,
+                       device: str = "evidence") -> int:
     """Wait for the reader to answer through the tunnel; returns the disk size."""
     import requests
 
@@ -294,7 +380,8 @@ def wait_until_serving(tunnel: Tunnel, token: str, timeout: float = 240, log=lam
     told = False
     while time.monotonic() < deadline:
         try:
-            response = requests.head(f"http://127.0.0.1:{tunnel.port}/disk", params={"token": token}, timeout=10)
+            response = requests.head(f"http://127.0.0.1:{tunnel.port}/disk/{device}", params={"token": token},
+                                     timeout=10)
             if response.status_code == 200:
                 return int(response.headers["Content-Length"])
         except requests.RequestException:
@@ -312,15 +399,29 @@ def wait_until_serving(tunnel: Tunnel, token: str, timeout: float = 240, log=lam
 SCHEME = "gcp://"
 
 
-def make_source(project: str, zone: str, vm: str) -> str:
-    return f"{SCHEME}{project}/{zone}/{vm}"
+def make_source(project: str, zone: str, vm: str, device: str = "evidence", snapshot_id: str | None = None) -> str:
+    return f"{SCHEME}{project}/{zone}/{vm}/{device}" + (f"?snapshot={snapshot_id}" if snapshot_id else "")
 
 
 def parse(source: str) -> tuple[str, str, str]:
-    parts = source[len(SCHEME):].split("/") if source.startswith(SCHEME) else []
-    if len(parts) != 3 or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", p) for p in parts):
+    project, zone, vm, _, _ = parse_full(source)
+    return project, zone, vm
+
+
+def parse_full(source: str) -> tuple[str, str, str, str, str | None]:
+    """(project, zone, VM, device, snapshot ID) of a gcp:// source."""
+    if not source.startswith(SCHEME):
         raise GcpError(f"not a Cloud Disk Explorer GCP reader source: {source}")
-    return parts[0], parts[1], parts[2]
+    path, _, query = source[len(SCHEME):].partition("?")
+    parts = path.split("/")
+    if len(parts) == 3:
+        parts.append("evidence")
+    snapshot_id = query[len("snapshot="):] if query.startswith("snapshot=") else None
+    if (len(parts) != 4 or not all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", p) for p in parts)
+            or not re.fullmatch(r"evidence(-[0-9]{1,3})?", parts[3]) or (query and not snapshot_id)
+            or (snapshot_id and not snapshot_id.isdigit())):
+        raise GcpError(f"not a Cloud Disk Explorer GCP reader source: {source}")
+    return parts[0], parts[1], parts[2], parts[3], snapshot_id
 
 
 def token_file(vm: str) -> Path:
@@ -334,7 +435,7 @@ def open_reader(source: str, cache_dir: Path | None = None):
     the tunnel."""
     from .blob import RemoteDisk, RemoteError
 
-    project, zone, vm = parse(source)
+    project, zone, vm, device, snapshot_id = parse_full(source)
     try:
         token = token_file(vm).read_text(encoding="ascii").strip()
     except OSError:
@@ -352,8 +453,15 @@ def open_reader(source: str, cache_dir: Path | None = None):
                 tunnel.close()
 
     try:
-        return ReaderDisk(f"http://127.0.0.1:{tunnel.port}/disk?token={token}", cache_dir=cache_dir,
-                          cache_key=source, workers=8)
+        # The cache follows the snapshot (immutable), so opening it again through a new reader reuses it.
+        key = f"gcp-snapshot:{project}/{snapshot_id}" if snapshot_id else source
+        return ReaderDisk(f"http://127.0.0.1:{tunnel.port}/disk/{device}?token={token}", cache_dir=cache_dir,
+                          cache_key=key, workers=8)
     except Exception:
         tunnel.close()
         raise
+
+
+def snapshot_id(snapshot: str, project: str) -> str | None:
+    found = gcloud("compute", "snapshots", "describe", snapshot, project=project)
+    return str(found["id"]) if found and found.get("id") else None

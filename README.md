@@ -109,10 +109,18 @@ cdexp gcp projects
 cdexp gcp disks --project contoso-ir-prod                   # disks and snapshots, by VM
 cdexp gcp open web-eu-1-boot-case42 --name web-eu-1 --project contoso-ir-prod   # about a minute
 cdexp gcp open web-eu-1-boot --snapshot --name web-eu-1     # snapshot a disk first
+cdexp gcp open web-eu-2-boot-case42 --name web-eu-2         # shares the running reader (about 30 s)
+cdexp gcp open db-1-boot-case42 --name db-1 --spot --hours 2   # a cheaper Spot reader, deleted after 2 hours
 cdexp gcp close web-eu-1                                    # delete the reader VM and its disk
+cdexp gcp cleanup --yes                                     # disks left after a reader hit its time limit
 ```
 
-The reader VM and its disk **cost money while they run**: close them when done. Everything Cloud Disk
+The reader VM and its disk **cost money while they run**: close them when done. As a backstop, Google
+deletes each reader VM after `--hours` (default 8), even with Cloud Disk Explorer closed; the disk made
+from the snapshot stays (Google auto-deletes only disks attached read-write, and the reader's disk is
+read-only), and `gcp open`, `gcp cleanup` and the GUI point it out. A reader already running in the zone
+takes further snapshots as more read-only disks. `--spot` costs 60-91% less; Google may reclaim it at any
+time (open it again: the local cache is kept per snapshot). Everything Cloud Disk
 Explorer creates is labelled `created-by=clouddiskexplorer`, and `close` deletes only that (the snapshot
 too with `--delete-snapshot`, when Cloud Disk Explorer took it); the firewall rule that admits IAP to the
 reader's port goes with the last reader. From a home connection the tunnel ran at the link's full speed

@@ -1757,12 +1757,32 @@ def cmd_gcp_disks(args):
 
 @_gcp
 def cmd_gcp_open(args):
-    gcp_open(args.target, args.name, args.snapshot, args.project, args.zone, log)
+    gcp_open(args.target, args.name, args.snapshot, args.project, args.zone, log, hours=args.hours, spot=args.spot,
+             new_reader=args.new_reader)
+
+
+def _reusable_reader(project: str, zone: str, spot: bool) -> dict | None:
+    """A reader this machine started that is still running in the zone (the newest), to attach another disk to."""
+    from . import gcp
+
+    candidates = sorted((e for e in _gcp_state().values()
+                         if e["project"] == project and e["zone"] == zone and bool(e.get("spot")) == spot
+                         and e.get("expires", 0) > time.time() + 600),
+                        key=lambda e: e.get("started", 0), reverse=True)
+    for entry in candidates:
+        if gcp.reader_running(entry["vm"], zone, project):
+            return entry
+    return None
 
 
 @_azure_locked
-def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, zone: str | None, log) -> dict:
-    """Start a reader VM for a snapshot (snapshotting a disk first if asked) and save it under `name`."""
+def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, zone: str | None, log,
+             hours: float | None = None, spot: bool = False, new_reader: bool = False) -> dict:
+    """Serve a snapshot through a reader VM (snapshotting a disk first if asked) and save it under `name`.
+
+    A reader this machine started in the same zone is reused (another disk attached to it) unless
+    `new_reader`; otherwise a new reader VM is created, which Google deletes after `hours`.
+    """
     import secrets as _secrets
 
     from . import gcp, placement
@@ -1770,6 +1790,9 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
 
     if name in _load_sources():
         raise SystemExit(f"{name!r} is already a saved name; choose another, or `remove` it first")
+    hours = gcp.DEFAULT_HOURS if hours is None else hours
+    if not 0.17 <= hours <= 168:
+        raise SystemExit("--hours must be between 0.17 (10 minutes) and 168 (7 days)")
     project = _gcp_project(project)
     target = gcp.find(target_name, project)
     created = False
@@ -1784,34 +1807,105 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
         created = True
         zone = zone or target["zone"]
         source_disk, instance = target["name"], target["instance"]
+        snap_id = gcp.snapshot_id(snapshot_name, project)
     else:
         if target["state"] != "READY":
             raise SystemExit(f"snapshot {target['name']} is {target['state']}, not READY")
         snapshot_name = target["name"]
         zone = zone or target.get("sourceZone") or target["zone"]
         source_disk, instance = target["source"], target["instance"]
+        snap_id = target.get("id")
     if not zone:
         raise SystemExit("cannot tell which zone to read the snapshot in; pass --zone (for example us-central1-a)")
-    token = _secrets.token_urlsafe(32)
-    reader = gcp.start_reader(snapshot_name, zone, project, token, log)
-    write_secret(gcp.token_file(reader["vm"]), token)
-    source = gcp.make_source(project, zone, reader["vm"])
+
+    reuse = None if new_reader else _reusable_reader(project, zone, spot)
+    if reuse is not None:
+        vm, token = reuse["vm"], gcp.token_file(reuse["vm"]).read_text(encoding="ascii").strip()
+        used = {e.get("device", "evidence") for e in _gcp_state().values() if e["vm"] == vm}
+        device = next(f"evidence-{n}" for n in range(2, 1000) if f"evidence-{n}" not in used)
+        disk = gcp.attach_to_reader(vm, snapshot_name, zone, project, device, log)
+        expires, spot = reuse["expires"], bool(reuse.get("spot"))
+    else:
+        token = _secrets.token_urlsafe(32)
+        _warn_leftovers(project, log)
+        reader = gcp.start_reader(snapshot_name, zone, project, token, log, hours=hours, spot=spot)
+        vm, disk, device, expires = reader["vm"], reader["disk"], reader["device"], reader["expires"]
+        write_secret(gcp.token_file(vm), token)
+    source = gcp.make_source(project, zone, vm, device, snap_id)
     sources = _load_sources()
     sources[name] = source
     _save_sources(sources)
     state = _gcp_state()
-    state[name] = {"project": project, "zone": zone, "snapshot": snapshot_name, "vm": reader["vm"],
-                   "disk": reader["disk"], "created_by_cdexp": created, "started": int(time.time())}
+    state[name] = {"project": project, "zone": zone, "snapshot": snapshot_name, "vm": vm, "disk": disk,
+                   "device": device, "created_by_cdexp": created, "started": int(time.time()),
+                   "expires": expires, "spot": spot}
     _save_gcp_state(state)
     placement.record(name, placement.from_gcp(project, zone, snapshot_name, instance, source_disk))
-    tunnel = gcp.Tunnel(reader["vm"], zone, project, log=log)
+    tunnel = gcp.Tunnel(vm, zone, project, log=log)
     try:
-        size = gcp.wait_until_serving(tunnel, token, log=log)
+        size = gcp.wait_until_serving(tunnel, token, log=log, device=device)
     finally:
         tunnel.close()
-    log(f"the reader VM serves {size} bytes; saved as {name!r}; try: cdexp info {name}")
-    log(f"it costs while it runs: `cdexp gcp close {name}` deletes the reader VM and its disk")
+    log(f"the reader serves {size} bytes; saved as {name!r}; try: cdexp info {name}")
+    log(f"it costs while it runs: `cdexp gcp close {name}` when done. Google deletes the reader VM at "
+        f"{time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(expires))}; its disk then stays until "
+        f"`cdexp gcp close {name}` or `cdexp gcp cleanup`")
     return state[name]
+
+
+def _warn_leftovers(project: str, log) -> None:
+    from . import gcp
+
+    try:
+        left = gcp.leftover_disks(project)
+    except gcp.GcpError:
+        return
+    if left:
+        log(f"note: {len(left)} reader disk(s) in {project} are no longer attached to a reader "
+            f"({sum(d['sizeGb'] for d in left)} GB, still billed): `cdexp gcp cleanup --project {project}`")
+
+
+@_gcp
+def cmd_gcp_cleanup(args):
+    from . import gcp
+
+    project = _gcp_project(args.project)
+    left = gcp.leftover_disks(project)
+    if not left:
+        print("no leftover reader disks")
+        return
+    for d in left:
+        print(f"{d['name']:<52} {d['zone']:<16} {d['sizeGb']:>5}G  created {d['created']}")
+    if not args.yes:
+        print("re-run with --yes to delete these disks (they are copies made from snapshots; the snapshots stay)")
+        return
+    gcp_cleanup(project, log)
+
+
+@_azure_locked
+def gcp_cleanup(project: str, log) -> list[str]:
+    """Delete reader disks whose reader is gone, and forget the names that read them (`gcp cleanup --yes`)."""
+    from . import gcp
+
+    gone = set(gcp.delete_leftovers(project, log))
+    state = _gcp_state()
+    for name in [n for n, e in state.items() if e["project"] == project and e["disk"] in gone]:
+        log(f"{name}: its reader and disk are gone; forgetting it")
+        _forget_gcp(name, state)
+    _save_gcp_state(state)
+    return sorted(gone)
+
+
+def _forget_gcp(name: str, state: dict) -> None:
+    from . import gcp, placement
+
+    entry = state.pop(name)
+    if not any(e["vm"] == entry["vm"] for e in state.values()):
+        gcp.token_file(entry["vm"]).unlink(missing_ok=True)
+    sources = _load_sources()
+    sources.pop(name, None)
+    _save_sources(sources)
+    placement.forget(name)
 
 
 @_gcp
@@ -1829,8 +1923,13 @@ def gcp_close(name: str, delete_snapshot: bool, log) -> None:
         raise SystemExit(f"{name!r} was not opened with `cdexp gcp open`")
     if delete_snapshot and not entry.get("created_by_cdexp"):
         raise SystemExit("refusing to delete a snapshot Cloud Disk Explorer did not create (nothing was changed)")
-    gcp.stop_reader(entry["vm"], entry["disk"], entry["zone"], entry["project"], log)
-    gcp.token_file(entry["vm"]).unlink(missing_ok=True)
+    sharing = [n for n, e in state.items() if n != name and e["vm"] == entry["vm"]]
+    if sharing:
+        gcp.release_disk(entry["vm"], entry["disk"], entry["zone"], entry["project"], log)
+        log(f"the reader {entry['vm']} keeps serving {', '.join(sharing)}")
+    else:
+        gcp.stop_reader(entry["vm"], entry["disk"], entry["zone"], entry["project"], log)
+        gcp.token_file(entry["vm"]).unlink(missing_ok=True)
     if delete_snapshot:
         gcp.delete_snapshot(entry["snapshot"], entry["project"])
         log(f"deleted snapshot {entry['snapshot']}")
@@ -2111,7 +2210,18 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--snapshot", action="store_true", help="target is a disk: snapshot it first")
     p.add_argument("--project", help="project ID (default: gcloud's)")
     p.add_argument("--zone", help="zone for the reader VM (default: the source disk's)")
+    p.add_argument("--hours", type=float, default=None,
+                   help="Google deletes a new reader VM and its disks after this many hours (default 8; 0.17-168)")
+    p.add_argument("--spot", action="store_true",
+                   help="use a Spot VM: 60-91%% cheaper, but Google may reclaim (delete) it at any time")
+    p.add_argument("--new-reader", action="store_true",
+                   help="start a new reader VM even if one this machine started is running in the zone")
     p.set_defaults(func=cmd_gcp_open)
+    p = gcp_sub.add_parser("cleanup", help="list (and with --yes delete) reader disks left after Google deleted "
+                                           "their reader at its time limit")
+    p.add_argument("--project", help="project ID (default: gcloud's)")
+    p.add_argument("--yes", action="store_true", help="delete them")
+    p.set_defaults(func=cmd_gcp_cleanup)
     p = gcp_sub.add_parser("close", help="delete the reader VM and its disk (optionally a snapshot cdexp created)")
     p.add_argument("name")
     p.add_argument("--delete-snapshot", action="store_true")

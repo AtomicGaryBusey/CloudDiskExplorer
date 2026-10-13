@@ -513,10 +513,15 @@ class App:
             raise ApiError(409, f"{name!r} is already a saved name; choose another, or remove it first", "name_taken")
         project, zone = _gcp_where(body)
         snapshot = body.get("snapshot") is True
+        hours = body.get("hours")
+        if hours is not None and (isinstance(hours, bool) or not isinstance(hours, (int, float))):
+            raise ApiError(400, "hours must be a number", "bad_request")
+        spot, new_reader = body.get("spot") is True, body.get("new_reader") is True
 
         def work(job):
             _gcp_call(lambda: cli.gcp_open(target.strip(), name, snapshot, project, zone,
-                                           lambda message: job.update(str(message), None)))
+                                           lambda message: job.update(str(message), None), hours=hours, spot=spot,
+                                           new_reader=new_reader))
             self.library.forget(name)
             return f"Opened {name}; it is in the disk list (its reader VM runs until you close it)"
 
@@ -919,6 +924,18 @@ class Handler(BaseHTTPRequestHandler):
                         raise SystemExit("no project: choose one, or `gcloud config set project ID`")
                     return {"project": where, "resources": gcp.resources(where)}
                 return self._json(200, _gcp_call(listing))
+            case ("GET", "gcp", "leftovers"):
+                project, _ = _gcp_where(query)
+                from .. import gcp
+
+                return self._json(200, _gcp_call(lambda: gcp.leftover_disks(cli._gcp_project(project))))
+            case ("POST", "gcp", "cleanup"):
+                project, _ = _gcp_where(self._body())
+                deleted = _gcp_call(lambda: cli.gcp_cleanup(cli._gcp_project(project), lambda *_: None))
+                for name in list(app.library._disks):
+                    if name not in cli._load_sources():
+                        app.library.forget(name)
+                return self._json(200, {"deleted": deleted})
             case ("GET", "gcp", "opened"):
                 return self._json(200, cli._gcp_state())
             case ("POST", "gcp", "open"):

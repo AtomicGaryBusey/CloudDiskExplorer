@@ -20,7 +20,7 @@ import {
   Tooltip,
 } from "@fluentui/react-components";
 import { ArrowClockwise20Regular, Delete16Regular, Open16Regular } from "@fluentui/react-icons";
-import { api, type GcpOpened, type GcpProject, type GcpResource, type Job } from "./api";
+import { api, type GcpLeftover, type GcpOpened, type GcpProject, type GcpResource, type Job } from "./api";
 
 type Dialogs = { kind: "open"; resource: GcpResource } | { kind: "close"; name: string; opened: GcpOpened } | null;
 
@@ -40,6 +40,8 @@ export function GcpPanel({
   const [projects, setProjects] = useState<GcpProject[] | null>(null);
   const [project, setProject] = useState("");
   const [resources, setResources] = useState<GcpResource[] | null>(null);
+  const [leftovers, setLeftovers] = useState<GcpLeftover[]>([]);
+  const [cleaning, setCleaning] = useState(false);
   const [opened, setOpened] = useState<Record<string, GcpOpened> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -59,6 +61,7 @@ export function GcpPanel({
     setResources(null);
     try {
       setResources((await api.gcpResources(id)).resources);
+      setLeftovers(await api.gcpLeftovers(id));
       setError(null);
     } catch (e) {
       setError(errorText(e));
@@ -135,7 +138,10 @@ export function GcpPanel({
               <div className="azure-row" key={name}>
                 <span className="name">{name}</span>
                 <span className="meta">
-                  {o.snapshot} · {o.project} · {o.zone} · reader VM since {new Date(o.started * 1000).toLocaleString()}
+                  {o.snapshot} · {o.project} · {o.zone} · {o.vm}
+                  {o.device && o.device !== "evidence" ? ` (${o.device}, shared)` : ""}
+                  {o.spot ? " · Spot" : ""}
+                  {o.expires ? ` · Google deletes the VM at ${new Date(o.expires * 1000).toLocaleString()}` : ""}
                   {o.created_by_cdexp ? " · snapshot made by Cloud Disk Explorer" : ""}
                 </span>
                 <span className="actions">
@@ -147,6 +153,42 @@ export function GcpPanel({
             ))
           )}
         </div>
+        {leftovers.length > 0 && (
+          <div className="azure-section">
+            <MessageBar intent="warning">
+              <MessageBarBody>
+                {leftovers.length} reader disk(s) ({leftovers.reduce((n, d) => n + d.sizeGb, 0)} GB) are no longer attached to a
+                reader: Google deleted the reader at its time limit, and the disk is still billed. They are copies made from
+                snapshots; the snapshots stay.
+              </MessageBarBody>
+            </MessageBar>
+            {leftovers.map((d) => (
+              <span key={d.name} className="tree-hint mono">
+                {d.name} · {d.zone} · {d.sizeGb} GB
+              </span>
+            ))}
+            <Button
+              size="small"
+              icon={cleaning ? <Spinner size="tiny" /> : <Delete16Regular />}
+              disabled={cleaning}
+              onClick={async () => {
+                setCleaning(true);
+                try {
+                  const { deleted } = await api.gcpCleanup(project);
+                  notify(`Deleted ${deleted.length} leftover reader disk(s)`, "success");
+                  loadOpened();
+                  loadResources(project);
+                } catch (e) {
+                  setError(errorText(e));
+                } finally {
+                  setCleaning(false);
+                }
+              }}
+            >
+              Delete leftover disks (gcp cleanup --yes)
+            </Button>
+          </div>
+        )}
         <div className="azure-section">
           <Field label="Project (--project)">
             <Dropdown
@@ -241,7 +283,12 @@ function OpenDialog({
 }) {
   const [name, setName] = useState(resource.name.slice(0, 60));
   const [zone, setZone] = useState("");
+  const [hours, setHours] = useState("8");
+  const [spot, setSpot] = useState(false);
+  const [newReader, setNewReader] = useState(false);
   const [snapshot, setSnapshot] = useState(false);
+  const hoursValue = Number(hours);
+  const hoursProblem = !(hoursValue >= 0.17 && hoursValue <= 168) ? "Between 0.17 (10 minutes) and 168 (7 days)." : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isDisk = resource.kind === "disk";
@@ -251,7 +298,16 @@ function OpenDialog({
     setError(null);
     try {
       onStarted(
-        await api.gcpOpen({ target: resource.name, name: name.trim(), snapshot, project, zone: zone.trim() || undefined }),
+        await api.gcpOpen({
+          target: resource.name,
+          name: name.trim(),
+          snapshot,
+          project,
+          zone: zone.trim() || undefined,
+          hours: hoursValue,
+          spot,
+          new_reader: newReader,
+        }),
       );
     } catch (e) {
       setError(errorText(e));
@@ -280,7 +336,9 @@ function OpenDialog({
               <MessageBar intent="warning">
                 <MessageBarBody>
                   This writes to project {project}: a disk and an e2-small VM, which cost money until you close it, and a firewall
-                  rule that lets IAP reach the reader. Starting takes a minute or two.
+                  rule that lets IAP reach the reader. Starting takes about a minute; a reader you already run in the zone is
+                  reused (about 30 seconds). Google deletes a new reader VM after the hours below; its disk then stays (billed)
+                  until you close it or delete leftovers.
                 </MessageBarBody>
               </MessageBar>
               <Field label="Name" required hint="The name the disk gets in the Explorer and in cdexp commands.">
@@ -289,6 +347,19 @@ function OpenDialog({
               <Field label="Zone (--zone)" hint={`Empty: ${resource.zone ?? "the source disk's zone"}.`}>
                 <Input className="mono" value={zone} placeholder={resource.zone ?? ""} onChange={(_, d) => setZone(d.value)} />
               </Field>
+              <Field label="Delete the reader VM after (hours) (--hours)" validationMessage={hoursProblem ?? undefined}>
+                <Input className="mono" value={hours} onChange={(_, d) => setHours(d.value)} />
+              </Field>
+              <Checkbox
+                checked={spot}
+                onChange={(_, d) => setSpot(!!d.checked)}
+                label="Spot VM: 60-91% cheaper, but Google may reclaim it at any time (--spot)"
+              />
+              <Checkbox
+                checked={newReader}
+                onChange={(_, d) => setNewReader(!!d.checked)}
+                label="Start a new reader even if one is running in this zone (--new-reader)"
+              />
               {isDisk && (
                 <Checkbox
                   checked={snapshot}
@@ -309,7 +380,7 @@ function OpenDialog({
               <Button
                 appearance="primary"
                 type="submit"
-                disabled={busy || !name.trim() || (isDisk && !snapshot)}
+                disabled={busy || !name.trim() || (isDisk && !snapshot) || !!hoursProblem}
                 icon={busy ? <Spinner size="tiny" /> : undefined}
               >
                 {isDisk ? "Snapshot and open" : "Start reader and open"}

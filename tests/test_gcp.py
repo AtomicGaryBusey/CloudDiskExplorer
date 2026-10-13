@@ -36,6 +36,9 @@ def image(tmp_path_factory):
     return path
 
 
+fake_cloud_extra: dict = {}
+
+
 @pytest.fixture
 def fake_cloud(env, image, monkeypatch):
     """gcloud replaced: a reader 'VM' is a local gcp_reader server over the fixture image."""
@@ -43,7 +46,7 @@ def fake_cloud(env, image, monkeypatch):
     world = {
         "web-1-boot": {"kind": "disk", "name": "web-1-boot", "zone": ZONE, "sizeGb": 10, "state": "READY",
                        "instance": "web-1", "source": None, "created_by_cdexp": False},
-        "nightly": {"kind": "snapshot", "name": "nightly", "zone": None, "sourceZone": ZONE, "sizeGb": 10,
+        "nightly": {"kind": "snapshot", "name": "nightly", "id": "1234", "zone": None, "sourceZone": ZONE, "sizeGb": 10,
                     "state": "READY", "instance": "web-1", "source": "web-1-boot", "created_by_cdexp": False},
     }
 
@@ -57,12 +60,25 @@ def fake_cloud(env, image, monkeypatch):
         world["cdexp-snap"] = {**world["nightly"], "name": "cdexp-snap", "created_by_cdexp": True}
         return "cdexp-snap"
 
-    def start_reader(snapshot, zone, project, token, log):
-        vm = f"cdexp-{snapshot}-vm"
-        server = make_server(str(image), 0, token, host="127.0.0.1")
+    by_id = image.parent / "by-id"
+    by_id.mkdir(exist_ok=True)
+    for name in ("google-evidence", "google-evidence-2"):
+        if not (by_id / name).exists():
+            (by_id / name).symlink_to(image)
+    started, attached, released = [], [], []
+
+    def start_reader(snapshot, zone, project, token, log, hours=8, spot=False):
+        vm = f"cdexp-{snapshot}-{len(started) + 1}-vm"
+        server = make_server(str(by_id), 0, token, host="127.0.0.1")
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers[vm] = server
-        return {"vm": vm, "disk": f"cdexp-{snapshot}-disk", "zone": zone}
+        started.append((vm, hours, spot))
+        return {"vm": vm, "disk": f"cdexp-{snapshot}-disk", "zone": zone, "device": "evidence",
+                "expires": int(__import__("time").time() + hours * 3600), "spot": spot}
+
+    def attach_to_reader(vm, snapshot, zone, project, device, log):
+        attached.append((vm, snapshot, device))
+        return f"cdexp-{snapshot}-disk2"
 
     class FakeTunnel:
         def __init__(self, vm, zone, project, timeout=240, log=None):
@@ -82,6 +98,11 @@ def fake_cloud(env, image, monkeypatch):
     monkeypatch.setattr(gcp, "start_reader", start_reader)
     monkeypatch.setattr(gcp, "Tunnel", FakeTunnel)
     monkeypatch.setattr(gcp, "stop_reader", stop_reader)
+    monkeypatch.setattr(gcp, "attach_to_reader", attach_to_reader)
+    monkeypatch.setattr(gcp, "release_disk", lambda vm, disk, zone, project, log: released.append(disk))
+    monkeypatch.setattr(gcp, "reader_running", lambda vm, zone, project: vm in servers)
+    monkeypatch.setattr(gcp, "snapshot_id", lambda snapshot, project: "4242")
+    fake_cloud_extra.update(started=started, attached=attached, released=released)
     monkeypatch.setattr(gcp, "delete_snapshot", lambda snapshot, project: deleted.append(snapshot))
     yield made, stopped, deleted
     for server in servers.values():
@@ -89,9 +110,11 @@ def fake_cloud(env, image, monkeypatch):
 
 
 def test_source_names():
-    source = gcp.make_source(PROJECT, ZONE, "cdexp-x-vm")
-    assert gcp.parse(source) == (PROJECT, ZONE, "cdexp-x-vm")
-    for bad in ("gcp://a/b", "gcp://A/b/c", "gcp://a/b/c/d", "gcp://a/b/c?x=1", "ebs://snap-1"):
+    source = gcp.make_source(PROJECT, ZONE, "cdexp-x-vm", "evidence-2", "987")
+    assert gcp.parse_full(source) == (PROJECT, ZONE, "cdexp-x-vm", "evidence-2", "987")
+    assert gcp.parse_full(f"gcp://{PROJECT}/{ZONE}/vm-1") == (PROJECT, ZONE, "vm-1", "evidence", None)
+    for bad in ("gcp://a/b", "gcp://A/b/c", "gcp://a/b/c/d", "gcp://a/b/c?x=1", "gcp://a/b/c/evidence?snapshot=x",
+                "ebs://snap-1"):
         with pytest.raises(gcp.GcpError):
             gcp.parse(bad)
 
@@ -104,7 +127,8 @@ def test_open_read_every_file_and_close(fake_cloud, env):
     token_path = gcp.token_file(state["vm"])
     assert token_path.stat().st_mode & 0o777 == 0o600
     source = cli._load_sources()["web"]
-    assert source == f"gcp://{PROJECT}/{ZONE}/{state['vm']}" and token_path.read_text() not in source
+    assert source == f"gcp://{PROJECT}/{ZONE}/{state['vm']}/evidence?snapshot=1234"
+    assert token_path.read_text() not in source
 
     disk = open_source(cli.resolve_source("web"), cache_dir=env / "cache")
     for label, fs_type in (("0", "ext"), ("1", "xfs"), ("2", "ntfs")):
@@ -146,7 +170,7 @@ def test_a_disk_needs_the_snapshot_flag(fake_cloud):
 
 def test_startup_script_serves_read_only():
     script = gcp.STARTUP.format(port=gcp.PORT)
-    assert "DynamicUser=yes" in script and "google-evidence" in script and str(gcp.PORT) in script
+    assert "DynamicUser=yes" in script and "/dev/disk/by-id" in script and str(gcp.PORT) in script
     assert "ProtectSystem=strict" in script and "NoNewPrivileges=yes" in script
 
 
@@ -204,3 +228,47 @@ def test_gui_rejects_bad_input(gui):
     gui.json("GET", "/api/gcp/resources?project=Bad_Project", expect=400)
     gui.json("POST", "/api/gcp/open", {"target": "x; rm", "name": "n"}, expect=400)
     gui.json("POST", "/api/disks", {"name": "g", "url": f"gcp://{PROJECT}/{ZONE}/vm-1"}, expect=400)
+
+
+def test_a_second_snapshot_shares_the_running_reader(fake_cloud):
+    cli.gcp_open("nightly", "one", False, None, None, lambda *_: None, hours=2)
+    cli.gcp_open("nightly", "two", False, None, None, lambda *_: None)
+    extra = fake_cloud_extra
+    vm = cli._gcp_state()["one"]["vm"]
+    assert extra["started"] == [(vm, 2, False)]
+    assert extra["attached"] == [(vm, "nightly", "evidence-2")]
+    two = cli._gcp_state()["two"]
+    assert (two["vm"], two["device"], two["expires"]) == (vm, "evidence-2", cli._gcp_state()["one"]["expires"])
+    assert cli._load_sources()["two"].endswith("/evidence-2?snapshot=1234")
+    # A Spot request, or --new-reader, does not share it.
+    cli.gcp_open("nightly", "three", False, None, None, lambda *_: None, spot=True)
+    assert len(extra["started"]) == 2 and extra["started"][1][2] is True
+    # Closing one of two disks on a reader keeps the VM.
+    cli.gcp_close("two", False, lambda *_: None)
+    assert extra["released"] == [two["disk"]] and fake_cloud[1] == []
+    cli.gcp_close("one", False, lambda *_: None)
+    assert [vm for vm, _ in fake_cloud[1]] == [vm]
+
+
+def test_hours_are_bounded(fake_cloud):
+    with pytest.raises(SystemExit, match="--hours"):
+        cli.gcp_open("nightly", "x", False, None, None, lambda *_: None, hours=500)
+
+
+def test_gui_passes_options_and_cleans_up(gui, fake_cloud, monkeypatch):
+    job = gui.json("POST", "/api/gcp/open", {"target": "nightly", "name": "s", "hours": 2.5, "spot": True}, expect=202)
+    assert gui.wait_job(job["job"]["id"])["status"] == "done"
+    assert fake_cloud_extra["started"][-1][1:] == (2.5, True)
+    gui.json("POST", "/api/gcp/open", {"target": "nightly", "name": "t", "hours": "8"}, expect=400)
+    vm, disk = (gui.json("GET", "/api/gcp/opened")["s"][k] for k in ("vm", "disk"))
+    # Google deleted the reader at its time limit: its disk is left over.
+    left = [{"name": disk, "zone": ZONE, "sizeGb": 1, "created": "2026-10-12T20:00:00Z"}]
+    deleted = []
+    monkeypatch.setattr(gcp, "leftover_disks", lambda project: left)
+    monkeypatch.setattr(gcp, "delete_leftovers", lambda project, log: deleted.extend(d["name"] for d in left) or
+                        [d["name"] for d in left])
+    assert gui.json("GET", f"/api/gcp/leftovers?project={PROJECT}") == left
+    assert gui.json("POST", "/api/gcp/cleanup", {"project": PROJECT}) == {"deleted": [disk]}
+    assert deleted == [disk] and "s" not in gui.json("GET", "/api/gcp/opened")
+    assert all(d["name"] != "s" for d in gui.json("GET", "/api/disks"))
+    assert not gcp.token_file(vm).exists()

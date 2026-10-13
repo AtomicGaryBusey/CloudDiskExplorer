@@ -4,8 +4,10 @@ Google Cloud has no API that reads snapshot data, so `cdexp gcp open` attaches a
 snapshot, read-only, to a small VM that runs this file and nothing else of Cloud Disk Explorer's. It
 serves the raw block device over HTTP, as an Azure page blob is served over a SAS URL:
 
-- `HEAD /disk`: the size (`Content-Length`);
-- `GET /disk` with one `Range: bytes=A-B`: those bytes (206), at most MAX_RANGE per request;
+- `HEAD /disk/NAME`: the size (`Content-Length`) of /dev/disk/by-id/google-NAME, where NAME is a device name
+  Cloud Disk Explorer gave an attached disk (`evidence`, `evidence-2`, ...; nothing else is served);
+- `GET /disk/NAME` with one `Range: bytes=A-B`: those bytes (206), at most MAX_RANGE per request;
+- `/disk` is `/disk/evidence`;
 - every request must carry the token, as `?token=` (Cloud Disk Explorer redacts query strings from its
   logs, as it does SAS tokens); anything else gets 403 or 404.
 
@@ -13,7 +15,8 @@ It parses nothing on the disk, so hostile evidence runs through no parser on the
 read-only, and the disk is attached read-only besides. Each request is logged (without the token) to
 stderr, which the VM's serial console keeps.
 
-Standard library only: it runs on a stock Debian image as `python3 gcp_reader.py DEVICE PORT TOKEN_FILE`.
+Standard library only: it runs on a stock Debian image as `python3 gcp_reader.py DIRECTORY PORT TOKEN_FILE`
+(DIRECTORY holds the devices: /dev/disk/by-id on the VM). Disks attached later are served as they appear.
 """
 
 from __future__ import annotations
@@ -29,13 +32,24 @@ from urllib.parse import parse_qs, urlsplit
 
 MAX_RANGE = 16 << 20
 _RANGE = re.compile(r"^bytes=(\d+)-(\d+)$")
+_DEVICE = re.compile(r"^evidence(-[0-9]{1,3})?$")
+PREFIX = "google-"
 
 
-def make_server(device: str, port: int, token: str, host: str = "0.0.0.0") -> ThreadingHTTPServer:
-    fd = os.open(device, os.O_RDONLY)
-    size = os.lseek(fd, 0, os.SEEK_END)
-    lock = threading.Lock()  # one fd; pread needs no shared position, the lock only guards the log
+def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0") -> ThreadingHTTPServer:
+    devices: dict[str, tuple[int, int]] = {}  # name -> (fd, size), opened read-only on first use
+    lock = threading.Lock()
     expected = token.encode()
+
+    def device(name: str):
+        with lock:
+            if name not in devices:
+                try:
+                    fd = os.open(os.path.join(directory, PREFIX + name), os.O_RDONLY)
+                except OSError:
+                    return None
+                devices[name] = (fd, os.lseek(fd, 0, os.SEEK_END))
+            return devices[name]
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -62,24 +76,29 @@ def make_server(device: str, port: int, token: str, host: str = "0.0.0.0") -> Th
                 self.wfile.write(body)
             self._log(status, len(body))
 
-        def _allowed(self) -> bool:
+        def _allowed(self):
+            """The (fd, size) of the requested device, or None after replying 403 or 404."""
             url = urlsplit(self.path)
-            if url.path != "/disk":
-                self._reply(404)
-                return False
             given = (parse_qs(url.query).get("token") or [""])[0].encode()
             if not hmac.compare_digest(given, expected):
                 self._reply(403)
-                return False
-            return True
+                return None
+            name = "evidence" if url.path == "/disk" else url.path[len("/disk/"):] if url.path.startswith("/disk/") else ""
+            found = device(name) if _DEVICE.match(name) else None
+            if found is None:
+                self._reply(404)
+            return found
 
         def do_HEAD(self):
-            if self._allowed():
-                self._reply(200, headers={"Content-Length": str(size), "Accept-Ranges": "bytes"})
+            found = self._allowed()
+            if found:
+                self._reply(200, headers={"Content-Length": str(found[1]), "Accept-Ranges": "bytes"})
 
         def do_GET(self):
-            if not self._allowed():
+            found = self._allowed()
+            if not found:
                 return
+            fd, size = found
             match = _RANGE.match(self.headers.get("Range", ""))
             if not match:
                 self._reply(400, b"one Range: bytes=A-B header is required\n")
@@ -103,21 +122,20 @@ def make_server(device: str, port: int, token: str, host: str = "0.0.0.0") -> Th
 
     server = ThreadingHTTPServer((host, port), Handler)
     server.daemon_threads = True
-    server.disk_size = size
     return server
 
 
 def main(argv=None):
     argv = argv or sys.argv[1:]
     if len(argv) != 3:
-        raise SystemExit("usage: gcp_reader.py DEVICE PORT TOKEN_FILE")
-    device, port, token_file = argv
+        raise SystemExit("usage: gcp_reader.py DIRECTORY PORT TOKEN_FILE")
+    directory, port, token_file = argv
     with open(token_file, encoding="ascii") as fh:
         token = fh.read().strip()
     if len(token) < 32:
         raise SystemExit("the token is too short")
-    server = make_server(device, int(port), token)
-    print(f"serving {device} ({server.disk_size} bytes) read-only on port {port}", file=sys.stderr, flush=True)
+    server = make_server(directory, int(port), token)
+    print(f"serving {directory}/{PREFIX}evidence* read-only on port {port}", file=sys.stderr, flush=True)
     server.serve_forever()
 
 

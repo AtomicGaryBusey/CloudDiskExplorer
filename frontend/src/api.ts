@@ -303,6 +303,17 @@ export interface GcpOpened {
   disk: string;
   created_by_cdexp: boolean;
   started: number;
+  /** When Google deletes the reader VM (Unix time); its disk then stays until close or cleanup. */
+  expires?: number;
+  device?: string;
+  spot?: boolean;
+}
+
+export interface GcpLeftover {
+  name: string;
+  zone: string;
+  sizeGb: number;
+  created: string;
 }
 
 export interface AwsOpened {
@@ -482,7 +493,19 @@ export const api = {
   gcpResources: async (project: string) =>
     (await call<{ project: string; resources: GcpResource[] }>("GET", `/api/gcp/resources?project=${enc(project)}`)).data,
   gcpOpened: async () => (await call<Record<string, GcpOpened>>("GET", "/api/gcp/opened")).data,
-  gcpOpen: async (body: { target: string; name: string; snapshot: boolean; project?: string; zone?: string }) =>
+  gcpLeftovers: async (project: string) =>
+    (await call<GcpLeftover[]>("GET", `/api/gcp/leftovers?project=${enc(project)}`)).data,
+  gcpCleanup: async (project: string) => (await call<{ deleted: string[] }>("POST", "/api/gcp/cleanup", { project })).data,
+  gcpOpen: async (body: {
+    target: string;
+    name: string;
+    snapshot: boolean;
+    project?: string;
+    zone?: string;
+    hours?: number;
+    spot?: boolean;
+    new_reader?: boolean;
+  }) =>
     (await call<{ job: Job }>("POST", "/api/gcp/open", body)).data.job,
   gcpClose: async (name: string, deleteSnapshot: boolean) =>
     (await call<{ job: Job }>("POST", `/api/gcp/opened/${enc(name)}/close`, { delete_snapshot: deleteSnapshot })).data.job,

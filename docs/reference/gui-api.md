@@ -777,8 +777,12 @@ These run `gcloud`, as the CLI does. `project` defaults to gcloud's.
 - `GET /api/gcp/resources?project=ID`: `{"project", "resources": [{"kind": "disk"|"snapshot", "name", "zone",
   "sizeGb", "state", "instance", "source", "encrypted", "created_by_cdexp"}]}`. Reader disks are left out.
 - `GET /api/gcp/opened`: `{"NAME": {"project", "zone", "snapshot", "vm", "disk", "created_by_cdexp", "started"}}`.
-- `POST /api/gcp/open` `{"target", "name", "snapshot": bool, "project", "zone"}`: a job (kind `gcp`) that
-  creates the reader disk and VM and waits until it serves. `snapshot` must be `true` for a disk.
+- `POST /api/gcp/open` `{"target", "name", "snapshot": bool, "project", "zone", "hours", "spot": bool,
+  "new_reader": bool}`: a job (kind `gcp`) that creates the reader (or attaches the disk to a running one)
+  and waits until it serves. `snapshot` must be `true` for a disk. `opened` entries add `expires`, `device`
+  and `spot`.
+- `GET /api/gcp/leftovers?project=ID`: `[{"name", "zone", "sizeGb", "created"}]`, reader disks no VM uses.
+- `POST /api/gcp/cleanup` `{"project"}`: deletes them (`gcp cleanup --yes`); `{"deleted": [...]}`.
 - `POST /api/gcp/opened/{name}/close` `{"delete_snapshot": bool}`: a job (kind `gcp`). Deleting a
   snapshot Cloud Disk Explorer did not create is refused (`409 not_ours`).
 

@@ -93,6 +93,26 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
   (docs/benchmarks.md). So the tunnel stays the only route: an external IP would add exposure for no
   gain here. On a faster link, or from a VM in Google Cloud, IAP's own ceiling is still unmeasured.
 
+## Faster and cheaper readers (2026-10-12)
+
+| Change | How | Measured |
+|---|---|---|
+| One call | `instances create --create-disk=source-snapshot=...,mode=ro,device-name=evidence` | open: 68 s → **58 s** |
+| Shared reader | a running reader in the zone (this machine's, same Spot setting, at least 10 minutes left) gets the next snapshot as another read-only disk (`attach-disk --mode ro`, device `evidence-2`, ...); the reader serves `/disk/evidence-N`; closing one detaches and deletes only its disk | second open: **29 s**; 9 requests read every NTFS file through `evidence-2` |
+| Time limit | `--max-run-duration` (`--hours`, default 8) with `--instance-termination-action=DELETE`: Google deletes the VM even if Cloud Disk Explorer is not running | see below |
+| Spot | `--provisioning-model=SPOT`, same DELETE action | `provisioningModel: SPOT` |
+| Cache per snapshot | sources carry the snapshot's numeric ID (`gcp://P/Z/VM/DEVICE?snapshot=ID`); the cache is keyed by it, so reopening through a new reader reuses it | both names shared one cache |
+
+**Auto-delete and read-only do not mix**: Google refuses `autoDelete` on a disk attached read-only
+("autoDelete can only be set on disk attached in read-write mode"). The reader's disk stays read-only
+(a hypervisor guarantee, stronger than anything inside the VM), so when Google deletes a reader at its time
+limit the disk made from the snapshot is left, still billed. `gcp.leftover_disks` finds reader-labelled
+disks with no users; `gcp open` warns about them, `gcp cleanup --yes` (and the GUI) deletes them and
+forgets the names that read them.
+
+An *idle* timeout was considered and left out: the reader has no service account, so it cannot delete
+itself, and stopping itself would end the VM charge but keep the disk billed.
+
 ## Plan (as proposed)
 
 | # | Step | Size |

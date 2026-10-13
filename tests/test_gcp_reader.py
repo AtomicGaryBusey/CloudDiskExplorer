@@ -23,11 +23,13 @@ MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
 
 @pytest.fixture(scope="module")
 def served(tmp_path_factory):
-    image = tmp_path_factory.mktemp("gcp") / "disk.img"
+    by_id = tmp_path_factory.mktemp("gcp")  # stands for /dev/disk/by-id
+    image = by_id / "google-evidence"
     with gzip.open(FIXTURES / "multi-fs.img.gz") as src, open(image, "wb") as dst:
         shutil.copyfileobj(src, dst)
+    (by_id / "google-persistent-disk-0").write_bytes(b"the boot disk")  # never served
     token = secrets.token_urlsafe(32)
-    server = make_server(str(image), 0, token, host="127.0.0.1")
+    server = make_server(str(by_id), 0, token, host="127.0.0.1")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield server.server_address[1], token, image
     server.shutdown()
@@ -61,7 +63,22 @@ def test_token_is_required(served):
     assert _request(port, "HEAD", "/disk")[0].status == 403
     assert _request(port, "HEAD", "/disk?token=" + "x" * len(token))[0].status == 403
     assert _request(port, "HEAD", f"/other?token={token}")[0].status == 404
+    assert _request(port, "HEAD", f"/disk/other")[0].status == 403  # no probing without the token
     assert _request(port, "HEAD", f"/disk?token={token}")[0].status == 200
+    assert _request(port, "HEAD", f"/disk/evidence?token={token}")[0].status == 200
+
+
+def test_only_evidence_devices(served):
+    port, token, image = served
+    for name in ("persistent-disk-0", "../google-evidence", "evidence-2", "evidence-x", "evidence/../evidence"):
+        assert _request(port, "HEAD", f"/disk/{name}?token={token}")[0].status == 404, name
+    second = image.parent / "google-evidence-2"
+    second.write_bytes(b"x" * 4096)  # attached while the server runs
+    try:
+        ok, _ = _request(port, "HEAD", f"/disk/evidence-2?token={token}")
+        assert ok.status == 200 and ok.getheader("Content-Length") == "4096"
+    finally:
+        second.unlink()
 
 
 def test_ranges(served):
