@@ -28,6 +28,7 @@ Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
 
 - Several regions and AWS Organizations accounts in one listing.
 - Snapshots shared from another account (KMS key sharing).
+- **Reminder, 2026-10-19:** ask the owner whether to keep the AWS test snapshot `cdexp-multifs` (1 GiB, us-east-2, made by `tests/aws/make-snapshot.py`) or delete it.
 
 ## Research
 
