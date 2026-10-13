@@ -16,6 +16,7 @@ import struct
 import time
 from pathlib import Path
 
+from .names import escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
 
@@ -97,6 +98,8 @@ class Index:
     def lookup_all(self, path: str, case_insensitive: bool = False):
         """All entries at a path (several can share one). NTFS and FAT match names case-insensitively."""
         path = "/" + path.strip("/") if path.strip("/") else "/"
+        if any("\ud800" <= c <= "\udfff" for c in path):
+            return []  # not storable, so never stored: such names are kept as \uXXXX text (names.py)
         rows = self.db.execute("SELECT * FROM entries WHERE path = ? ORDER BY deleted, ref", (path,)).fetchall()
         if not rows and case_insensitive:
             rows = self.db.execute("SELECT * FROM entries WHERE path = ? COLLATE NOCASE ORDER BY deleted, ref",
@@ -274,7 +277,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         for fn in record.names:
             if fn.namespace == FILE_NAME_DOS:
                 continue
-            names.append((segment, fn.parent, fn.parent_seq, fn.name, fn.btime, fn.mtime, fn.ctime, fn.atime))
+            names.append((segment, fn.parent, fn.parent_seq, escape_lone_surrogates(fn.name), fn.btime, fn.mtime,
+                          fn.ctime, fn.atime))
 
     # Resolve each segment's primary path through its first (non-DOS) name.
     primary = {}
@@ -599,6 +603,9 @@ def _generic_kind(node):
 def _children(node):
     if hasattr(node, "iterdir"):
         for child in node.iterdir():
+            volume_id = getattr(child, "is_volume_id", None)  # dissect.fat: a method
+            if callable(volume_id) and volume_id():
+                continue  # FAT: the volume label is a directory entry, not a file
             name = getattr(child, "filename", None) or getattr(child, "name", None)
             if name in (None, ".", ".."):
                 continue
@@ -622,8 +629,10 @@ def _walk(root, index: Index, log, kind_of) -> dict:
         for name, child in children:
             # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
             # can't store. Keep them visible as \\xNN (files are opened by inode, not by name).
-            if any("\udc80" <= c <= "\udcff" for c in name):
+            if any("\udc80" <= c <= "\udcff" for c in name) and isinstance(getattr(child, "inum", None), int):
                 name = name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+            # UTF-16 names (FAT long names) may hold a lone surrogate: keep it visible as \uXXXX.
+            name = escape_lone_surrogates(name)
             child_path = _join(path, name)
             try:
                 kind = kind_of(child)

@@ -25,6 +25,9 @@ def patch() -> None:
     global _patched
     if _patched:
         return
+    from .names import patch_wchar
+
+    patch_wchar()  # names with lone UTF-16 surrogates (names.py)
     from dissect.ntfs import attr
     from dissect.ntfs.c_ntfs import c_ntfs
 

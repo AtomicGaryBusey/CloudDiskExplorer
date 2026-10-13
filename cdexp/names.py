@@ -1,0 +1,63 @@
+"""File names that are not valid Unicode, kept visible and storable.
+
+UTF-16 file systems (NTFS, exFAT, FAT long names) accept any 16-bit units, including half of a surrogate
+pair on its own, which is not a Unicode character: SQLite, JSON consumers and most terminals reject it. Such
+a unit is shown as the text `\\uD83D` (backslash, `u`, four hex digits). NTFS, exFAT and FAT forbid `\\` in
+names, so the escaped form cannot be mistaken for another real name. Valid pairs (emoji and other characters
+past U+FFFF) are joined into one character as usual. Byte-named file systems (ext, XFS) have their own
+escape for bytes that are not UTF-8 (`\\xNN`, in index.py).
+"""
+
+from __future__ import annotations
+
+import re
+
+_LONE = re.compile("[\ud800-\udfff]")
+
+
+def decode_utf16(raw: bytes) -> str:
+    """UTF-16LE to text: surrogate pairs joined, lone surrogates escaped as \\uXXXX."""
+    return escape_lone_surrogates(raw.decode("utf-16-le", "surrogatepass"))
+
+
+def escape_lone_surrogates(name: str) -> str:
+    return _LONE.sub(lambda m: f"\\u{ord(m.group()):04X}", name) if _LONE.search(name) else name
+
+
+_wchar_patched = False
+
+
+def patch_wchar() -> None:
+    """dissect.cstruct decodes UTF-16 (WCHAR) strictly, so one NTFS name holding a lone surrogate made the
+    whole MFT record unreadable: its $FILE_NAME, and with it every attribute, so the file's data too. Decode
+    with surrogatepass instead; names are escaped where they are stored or shown (escape_lone_surrogates)."""
+    global _wchar_patched
+    if _wchar_patched:
+        return
+    from dissect.cstruct.types.base import EOF
+    from dissect.cstruct.types.wchar import Wchar
+
+    def _read_array(cls, stream, count, context=None):
+        if count == 0:
+            return type.__call__(cls, "")
+        if count != EOF:
+            count *= 2
+        data = stream.read(-1 if count == EOF else count)
+        if count != EOF and len(data) != count:
+            raise EOFError(f"Read {len(data)} bytes, but expected {count}")
+        return type.__call__(cls, data.decode(cls.__encoding_map__[cls.cs.endian], "surrogatepass"))
+
+    def _read_0(cls, stream, context=None):
+        buf = []
+        while True:
+            point = stream.read(2)
+            if len(point) != 2:
+                raise EOFError(f"Read {len(point)} bytes, but expected 2")
+            if point == b"\x00\x00":
+                break
+            buf.append(point)
+        return type.__call__(cls, b"".join(buf).decode(cls.__encoding_map__[cls.cs.endian], "surrogatepass"))
+
+    Wchar._read_array = classmethod(_read_array)
+    Wchar._read_0 = classmethod(_read_0)
+    _wchar_patched = True

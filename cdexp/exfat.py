@@ -16,6 +16,8 @@ import struct
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from .names import decode_utf16
+
 ENTRY = 32
 FILE, FILE_DELETED = 0x85, 0x05
 STREAM, NAME = 0x40, 0x41  # in-use bit (0x80) cleared
@@ -203,7 +205,8 @@ class ExFAT:
         names = [s for s in secondaries[1:] if s[0] & 0x7F == NAME]
         if not names or (not deleted and any(s[0] != 0xC1 for s in names)):
             return None
-        name = b"".join(s[2:32] for s in names).decode("utf-16-le", "replace")[:name_length]
+        # The length counts UTF-16 units, so cut before decoding: an emoji is two units but one character.
+        name = decode_utf16(b"".join(s[2:32] for s in names)[:2 * name_length])
         attributes, = struct.unpack_from("<H", primary, 4)
         created, modified, accessed = struct.unpack_from("<III", primary, 8)
         flags = stream[1]

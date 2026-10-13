@@ -73,12 +73,24 @@ export function displayName(name: string): string {
   return ambiguousName(name) ? `'${shown}'` : shown;
 }
 
+/** Emoji, emoji modifiers and VS16: what a zero-width joiner may join (the same ranges as cdexp/cli.py). */
+const EMOJI: [number, number][] = [[0x2300, 0x23ff], [0x2600, 0x27bf], [0x2b00, 0x2bff], [0x1f000, 0x1faff], [0xfe0f, 0xfe0f]];
+const isEmoji = (ch: string | undefined) => {
+  const cp = ch?.codePointAt(0);
+  return cp !== undefined && EMOJI.some(([lo, hi]) => cp >= lo && cp <= hi);
+};
+
+/** A zero-width joiner between two emoji is part of an emoji sequence (a family, a profession) and is kept;
+ * anywhere else it is escaped like any invisible character. */
 export function printable(name: string): string {
   let out = "";
-  for (const ch of name) {
+  const chars = [...name];
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
     const cp = ch.codePointAt(0)!;
-    const invisible = cp < 0x20 || (cp >= 0x7f && cp < 0xa0) || (cp >= 0x200b && cp <= 0x200f) ||
-      (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp === 0xfeff;
+    const joiner = cp === 0x200d && isEmoji(chars[i - 1]) && isEmoji(chars[i + 1]);
+    const invisible = !joiner && (cp < 0x20 || (cp >= 0x7f && cp < 0xa0) || (cp >= 0x200b && cp <= 0x200f) ||
+      (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp === 0xfeff);
     if (!invisible) { out += ch; continue; }
     out += cp <= 0xff ? `\\x${cp.toString(16).padStart(2, "0")}` : `\\u${cp.toString(16).padStart(4, "0")}`;
   }

@@ -228,6 +228,14 @@ class Session:
                 f"{' (deleted)' if rows[0]['deleted'] else ''}. Others: {others}")
         return rows[0]
 
+    def _exists(self, path: str) -> bool:
+        """A path as typed, or with \\xNN / \\uNNNN escapes turned into characters (names are shown escaped).
+
+        The typed text is tried first: names that are not valid Unicode are stored as escape text
+        (lone UTF-16 surrogates as \\uD83D, bytes that are not UTF-8 as \\xff; see names.py)."""
+        return bool(self.index.lookup_all(path, case_insensitive=self.case_insensitive)
+                    or self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive))
+
     def entry_and_stream(self, path: str):
         """Resolve PATH, or on NTFS the Windows stream syntax NAME:STREAM[:$TYPE].
 
@@ -236,7 +244,7 @@ class Session:
         index). The full path is tried first, so a POSIX-namespace file whose name contains ":"
         still resolves as a file.
         """
-        if re.fullmatch(r"@\d+", path) or self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive):
+        if re.fullmatch(r"@\d+", path) or self._exists(path):
             return self.entry(path), "", None
         if self.volume.fs_type == "ntfs":
             prefix, _, last = path.rpartition("/")
@@ -245,7 +253,7 @@ class Session:
                 if ch != ":":
                     continue
                 base = prefix + last[:i]
-                if not (re.fullmatch(r"@\d+", base) or self.index.lookup_all(_unescape(base), case_insensitive=self.case_insensitive)):
+                if not (re.fullmatch(r"@\d+", base) or self._exists(base)):
                     continue
                 row = self.entry(base)
                 rest = _unescape(last[i + 1 :])
@@ -320,11 +328,24 @@ NTFS_ATTRIBUTE_TYPES = {
 }
 
 
+_EMOJI = ((0x2300, 0x23FF), (0x2600, 0x27BF), (0x2B00, 0x2BFF), (0x1F000, 0x1FAFF), (0xFE0F, 0xFE0F))
+
+
+def _emoji(c: str) -> bool:
+    """Emoji, emoji modifiers and VS16: the characters a zero-width joiner may join (the GUI uses the same
+    ranges, frontend/src/format.ts)."""
+    return any(lo <= ord(c) <= hi for lo, hi in _EMOJI)
+
+
 def _printable(name: str) -> str:
-    """Escape non-printable characters (\\xNN, \\uNNNN, \\UNNNNNNNN) so names can be typed back exactly."""
+    """Escape non-printable characters (\\xNN, \\uNNNN, \\UNNNNNNNN) so names can be typed back exactly.
+
+    A zero-width joiner between two emoji is part of an emoji sequence (a family, a profession, a flag)
+    and is kept; anywhere else it is escaped like any invisible character."""
     out = []
-    for c in name:
-        if c.isprintable():
+    for i, c in enumerate(name):
+        if c.isprintable() or (c == "\u200d" and 0 < i < len(name) - 1 and _emoji(name[i - 1])
+                               and _emoji(name[i + 1])):
             out.append(c)
         else:
             n = ord(c)

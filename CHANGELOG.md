@@ -32,6 +32,9 @@ measured and validated.
 - Measured: a reader serves about a minute after `gcp open`; the IAP tunnel carries about 7 MiB/s (the home link's speed; a direct connection was no faster).
 - Readers are made in one call (58 s), share a running reader for further snapshots (29 s), are deleted by Google after `--hours` (default 8), can be Spot VMs (`--spot`), and keep one local cache per snapshot. `gcp cleanup` deletes reader disks left when Google deleted their reader (read-only disks cannot auto-delete).
 
+### Names
+- Emoji and other characters past U+FFFF tested on all five file systems (ext4, XFS, NTFS, exFAT, FAT32) through the index, `cat`, `find`, export, the timeline and the GUI (`tests/test_emoji.py`, fixture `emoji.img.gz` from `make-emoji.sh`). Fixed on the way: exFAT names with emoji were padded with NULs (the name length counts UTF-16 units; it was applied after decoding); one NTFS name with a lone UTF-16 surrogate stopped the whole index build and made its file unreadable (now shown and stored as `\uD83D`; dissect.cstruct's strict UTF-16 decoding patched); the FAT volume label was listed as a file; names stored as escape text (`\uD83D`, `\xff`) could not be opened by typing them; a zero-width joiner inside an emoji sequence was escaped, which split a family emoji into its people (it is now kept between two emoji, in the CLI and the GUI alike).
+
 ### About
 - An **About** box in the GUI and `cdexp about`, with one text (`cdexp/about.py`), also in the README: Cloud Disk Explorer is independent of and not affiliated with, endorsed, sponsored or supported by Microsoft, Amazon or Google; it uses their public APIs, SDKs and tools only as any customer may. Trademark notices for all three, and independence from Fox-IT and other credited projects. `tests/test_about.py` keeps the three in step.
 

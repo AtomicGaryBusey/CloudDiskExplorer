@@ -180,6 +180,9 @@ names in the grid, the tree, the breadcrumbs and the Properties pane.
 | `<>:"\|?*` and backslash in names (ntfs-3g) | Listed exactly; exports on Windows replace them with `_` |
 | U+202E (right-to-left override), ESC and other control characters | Shown escaped (`\u202e`, `\x1b`) in the CLI and the GUI |
 | 255-character names; a 1,176-character path; 300-level-deep directories | Work |
+| Emoji (characters past U+FFFF, two UTF-16 units each): single, ZWJ sequences (family, rainbow flag), skin tones, VS16, flags, an emoji folder, a 60-emoji name | Read, found, exported and downloaded with the exact name on ext4, XFS, NTFS, exFAT and FAT32 (`tests/test_emoji.py`). A zero-width joiner *between two emoji* is shown as is; anywhere else it is escaped (`\u200d`), like any invisible character |
+| A lone UTF-16 surrogate (half an emoji; NTFS, exFAT and FAT allow any 16-bit unit) | Shown and stored as the text `\uD83D`, which no real name can contain (`\` is not allowed in these file systems); the file reads normally, and `cat '/lone-\uD83DSURRX.txt'` finds it. Before 2026-10-13 one such name stopped the whole NTFS index build, and the file could not be read (dissect.cstruct decoded the name strictly) |
+| ext4/XFS names that are not UTF-8 | Shown and stored as `\xff` text; exported with `_xff` |
 
 ## Case sensitivity
 
