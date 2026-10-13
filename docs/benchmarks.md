@@ -68,6 +68,21 @@ Peak memory for the full `collect` run was 767 MB resident.
   round trips. After that, parsing and decryption dominate, which is why the native AES-XTS fix
   (64 s → 5.4 s locally for LUKS) mattered most in the cloud.
 
+## Other clouds and image formats (spot measurements, 2026-10-13)
+
+Not benchmark runs like the tables above: single measurements recorded in the design documents, from the
+same home connection (about 6-7 MiB/s).
+
+| What | Result | Source |
+|---|---|---|
+| AWS: `info` of a 1 GiB EBS snapshot made from the multi-filesystem fixture (us-east-2) | 5 requests, 2.5 MiB | [design/aws.md](design/aws.md) |
+| Google Cloud: reader VM ready after `gcp open` | 58-68 s for a new reader, 29 s when one is running | [design/gcp.md](design/gcp.md) |
+| Google Cloud: reads through the IAP tunnel | 6-7 MiB/s, the same with 1-16 parallel requests, 1-8 tunnels, and a direct connection: the home link is the limit | [design/gcp.md](design/gcp.md) |
+| Google Cloud: index of a Windows Server 2022 C: (410,080 MFT records) through a reader | 91 s, cold | [design/gcp.md](design/gcp.md) |
+| Ubuntu 24.04.5 server ISO (3.8 GB) over HTTP: `info` | 3 s | [design/optical-and-apple-images.md](design/optical-and-apple-images.md) |
+| Windows Server 2025 ISO (5.6 GiB) over HTTP: UDF index and structural checks | 6.8 MiB fetched | same |
+| A 201 MiB compressed DMG over HTTP: index and one small file | 6 requests, 3.1 MiB | same |
+
 ## Reproducing
 
 ```sh

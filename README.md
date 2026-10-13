@@ -50,7 +50,9 @@ contents are fetched. The cache is persistent, so reopening a disk costs nothing
 
 Other details:
 
-- Never-written regions of the disk (usually over 90%) are skipped using Azure's Get Page Ranges API.
+- Never-written regions of the disk (usually over 90%) are skipped using Azure's Get Page Ranges API; on
+  AWS the EBS direct APIs list the written blocks the same way. Google Cloud has no such list, so a
+  reader VM serves every block of its disk (see [Google Cloud snapshots](#google-cloud-snapshots)).
 - Every request is recorded in an audit log next to the cache. The tool only ever sends `HEAD` and `GET`.
 - Extracted files get MD5, SHA-1 and SHA-256 hashes in a CSV manifest.
 - `timeline` writes a Sleuth Kit bodyfile, including NTFS `$FILE_NAME` timestamps (useful for spotting timestomping).

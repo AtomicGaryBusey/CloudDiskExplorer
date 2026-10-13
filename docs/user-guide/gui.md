@@ -17,7 +17,14 @@ unlock or index in one is available in the other. See [cli.md](cli.md) for the c
 - [Downloading a file](#downloading-a-file)
 - [Exporting files](#exporting-files)
 - [Encrypted volumes](#encrypted-volumes)
+- [Optical and Apple disk images](#optical-and-apple-disk-images)
+- [Analyzing a volume](#analyzing-a-volume)
+- [Azure view](#azure-view)
+- [AWS view](#aws-view)
+- [Google Cloud view](#google-cloud-view)
+- [About Cloud Disk Explorer](#about-cloud-disk-explorer)
 - [Removing a disk](#removing-a-disk)
+- [Parity with the command line](#parity-with-the-command-line)
 - [Security model](#security-model)
 - [Troubleshooting](#troubleshooting)
 
@@ -56,8 +63,8 @@ the address bar, so reloading the tab keeps working, but a new tab or window nee
 
 | Area | What it shows |
 |---|---|
-| Title bar | **Cloud Disk Explorer**, and the version |
-| Activity bar (far left) | Explorer, **Add disk**, and a button to show or hide Activities |
+| Title bar | **Cloud Disk Explorer**, the version, and **About** (see [About Cloud Disk Explorer](#about-cloud-disk-explorer)) |
+| Activity bar (far left) | Explorer, the [Azure](#azure-view), [AWS](#aws-view) and [Google Cloud](#google-cloud-view) views, **Add disk**, and a button to show or hide Activities |
 | Explorer | The tree: **Disks**, then each saved disk, its volumes, and their folders |
 | Tabs | One tab per opened volume (and one per disk overview). Middle-click a tab to close it. |
 | Command bar | Back, Forward, Up, **Refresh**, **Download**, **Export**, **Copy path**, **Show deleted**, **Properties**, and the filter and search box |
@@ -84,11 +91,35 @@ Azure
          ├─ Virtual machines → VM → its disks, and snapshots of them
          ├─ Disks and snapshots      (not attached to a VM)
          └─ Storage accounts → account → blob container → VHD blob
+AWS
+└─ Account 111122223333
+   └─ region (eu-west-1)
+      ├─ Instances → instance (name and ID) → EBS snapshot
+      └─ Volumes and snapshots   (snapshots not tied to a known instance)
+Google Cloud
+└─ project (contoso-ir-prod)
+   └─ zone (europe-west1-b)
+      ├─ VM instances → VM → snapshot read through a reader VM
+      └─ Disks and snapshots
 Local images
 Unplaced SAS URLs
 ```
 
 and below each disk, as before: volumes → the filesystem root → folders.
+
+![AWS in the Explorer tree](../screenshots/31-aws-explorer-tree.png)
+
+- The **AWS** and **Google Cloud** branches list the disks you opened through those clouds (with
+  `cdexp aws open` / `cdexp gcp open`, or the [AWS](#aws-view) and [Google Cloud](#google-cloud-view)
+  views), placed by where they came from: an EBS snapshot under its account, region and the instance
+  whose volume it was; a Google Cloud snapshot under its project, zone and the VM of its source disk. A
+  snapshot shows its name tag and ID (AWS) or its name (Google Cloud), with the saved name dimmed after
+  it. The branches appear only when there is something in them; unlike Azure, they do not list
+  everything the sign-in can see (use the AWS and Google Cloud views for that).
+- Any other HTTP(S) URL, even one that is not an Azure SAS URL (for example a public ISO on a vendor's
+  download server), goes under **Unplaced SAS URLs**.
+
+![Google Cloud in the Explorer tree](../screenshots/34-gcp-explorer-tree.png)
 
 - **Two ways in.** Disks you added (with Add disk, `cdexp add`, or by opening them through Azure)
   are placed in the hierarchy. With **Show all Azure resources** on (the filter button at the top;
@@ -121,9 +152,12 @@ and below each disk, as before: volumes → the filesystem root → folders.
   SAS token), size, format (VHD type or raw image), written size, and a table of volumes with their
   filesystem, size, description and index state, and **Open**, **Build index** or **Unlock…**
   buttons.
-- Expand a disk to see its **volumes**. Each shows its label (`Volume 0`, or `lvm:VG/LV`), the
-  filesystem, the size, and `not indexed` if there is no index yet. Hover for the partition
-  description and offset.
+- Expand a disk to see its **volumes**. Each shows its label (`Volume 0`, `lvm:VG/LV`, or for optical
+  and Apple images labels such as `0:joliet` or `0:apfs0`, see
+  [Optical and Apple disk images](#optical-and-apple-disk-images)), the filesystem, the size, and
+  `not indexed` if there is no index yet. Hover for the partition description and offset. A volume
+  whose filesystem was recognized but cannot be read yet shows `unknown`, and its description ends
+  with the reason, for example `(not readable yet: an encrypted APFS volume: not supported yet)`.
 - Click a volume to open it in a tab. Expand an indexed volume to see its folders. Folders load as
   you expand them. The tree shows live folders only; deleted ones appear in the grid.
 - A locked encrypted volume shows a lock icon. Clicking it opens **Unlock…** (see
@@ -148,7 +182,13 @@ results add a **Path** column. Click a column header to sort; drag a header edge
 
 Names with a leading space, or a trailing dot or space (`'...'`, `'. .'`, `'file. .'`), are shown
 in single quotes, as `cdexp ls` prints them, here and in the tree, the breadcrumbs and the
-Properties pane. Windows strips trailing dots and spaces, so its own tools can't show or open these
+Properties pane. Control and other invisible characters (ESC, U+202E right-to-left override, zero-width
+spaces) are shown as escapes (`\x1b`, `\u202e`), as the CLI shows them, so a crafted name cannot hide
+or disguise characters. Emoji are shown as they are; a zero-width joiner *between two emoji* is part of
+an emoji sequence (a family, a flag) and is kept, so 👨‍👩‍👧‍👦 shows as one family; anywhere else it is
+escaped as `\u200d`. Names that are not valid Unicode are stored as visible escape text: a lone UTF-16
+surrogate on NTFS, exFAT or FAT as `\uD83D`, bytes that are not UTF-8 on ext or XFS as `\xff`
+([screenshot 38](../screenshots/38-emoji-names-ntfs.png)). Windows strips trailing dots and spaces, so its own tools can't show or open these
 entries. When the open folder itself has NTFS alternate data streams (the root directory too), a
 banner above the grid names them, with a download link for each.
 
@@ -197,11 +237,19 @@ On a disk tab, the pane shows the disk's source, size, VHD type, written size an
 1. Click **Add disk** (the `+` in the activity bar or the Explorer header).
 2. Enter a **Display name**: up to 100 characters, without `/`, `\` or control characters.
 3. In **SAS URL**, enter one of:
-   - a read-only SAS URL for a disk snapshot,
+   - a read-only SAS URL for a disk snapshot, or any other HTTP(S) URL that supports range requests
+     (for example an ISO on a download server),
    - `@/path/to/file.sas`, the path of a file that holds the URL (Cloud Disk Explorer re-reads the file, so a
      renewed SAS written to it is picked up),
-   - the path of a local raw or fixed-VHD image.
+   - the path of a local image: raw, fixed VHD, ISO/UDF, a raw CD image (BIN, MDF, NRG, CloneCD IMG)
+     or a DMG,
+   - `ebs://SNAPSHOT?region=REGION&profile=PROFILE`, an EBS snapshot (read with your AWS CLI sign-in),
+   - `optical:DATA+DESCRIPTOR[#TRACK]`, a raw CD image and its CUE sheet, MDS or CCD (each a saved name,
+     URL or path; see [Optical and Apple disk images](#optical-and-apple-disk-images)).
 4. Click **Add**.
+
+A `gcp://` source cannot be added here: it is created by `cdexp gcp open` or the
+[Google Cloud view](#google-cloud-view), which hold the reader VM's token.
 
 The URL field is a password field. Cloud Disk Explorer stores the URL in `sources.json` with mode 0600, and only
 ever shows it back without its query string. A file given with `@` must contain exactly one `http://`
@@ -209,13 +257,15 @@ or `https://` URL; its contents are never shown, even in error messages.
 
 Adding a disk under an existing name replaces it, which is how you give a disk a new SAS URL after
 the old one expires. To create the snapshot and the SAS URL, use `cdexp azure open` on the command
-line (see [cli.md](cli.md#azure-open)). Disks opened that way appear in the GUI automatically.
+line (see [cli.md](cli.md#azure-open)), or the [Azure view](#azure-view). Disks opened that way, and
+through the AWS and Google Cloud views, appear in the GUI automatically.
 
 ## Building an index
 
 Browsing and searching need a local index of the volume, the same one the CLI uses. Building it
 reads the filesystem metadata once: the whole `$MFT` on NTFS, inode tables and directories on ext,
-or inode B+trees, inode chunks and directories on XFS. On FAT and exFAT Cloud Disk Explorer walks the directories.
+or inode B+trees, inode chunks and directories on XFS. On FAT and exFAT Cloud Disk Explorer walks the directories;
+on ISO 9660, UDF, HFS+ and APFS it walks the directory tree through the volume's reader.
 
 To build it, do one of the following:
 
@@ -255,8 +305,10 @@ longer exists) are under `/$Orphan`.
 
 ## Deleted files
 
-On NTFS, the index includes MFT records that are no longer in use. They appear in the grid dimmed
-and struck through, with a **Deleted** marker. Other filesystems do not show deleted entries.
+On NTFS, the index includes MFT records that are no longer in use, and on UDF the file identifiers
+marked deleted (with the data their file entry still describes, if it survives). They appear in the
+grid dimmed and struck through, with a **Deleted** marker. Other filesystems do not show deleted
+entries.
 
 - **Show deleted** in the command bar hides or shows them. The status bar says how many are hidden.
 - A deleted file and the live file that replaced it can have the same path. The GUI keeps track of
@@ -382,6 +434,32 @@ volume is still listed as unlocked, and opening it fails with
 The GUI decrypts locally with the saved key. Only ciphertext is downloaded. See
 [cli.md](cli.md#unlock) and [azure/disk-encryption.md](../azure/disk-encryption.md).
 
+## Optical and Apple disk images
+
+ISO, UDF, raw CD and DMG images open like any other disk, local or remote (a blob, or an HTTP(S) URL
+with range support); only the parts you browse are read.
+
+![The Windows Server ISO's UDF tree, read over HTTPS](../screenshots/39-windows-iso-udf.png)
+
+- **One volume per directory tree.** An ISO can carry up to four trees over the same data: UDF, Rock
+  Ridge, Joliet and ISO 9660. They can disagree (a file missing from one, or named differently in each),
+  so each is its own volume: `0` is the richest (UDF, then Rock Ridge, then Joliet), then `0:rockridge`,
+  `0:joliet`, `0:iso9660` for the others. On a hybrid ISO (most Linux install media), which also has an
+  MBR or GPT, the trees are `iso`, `iso:joliet`, ... next to the partitions. The filesystem column shows
+  `ISO 9660` or `UDF`.
+- **Raw CD images** (BIN, MDF, NRG, CloneCD IMG) with one data track open on their own. For a disc with
+  several tracks, add `optical:DATA+DESCRIPTOR`, with `#TRACK` to pick a data track; an audio track is
+  refused with the reason. A data track in a later session (CD-Extra) is read in the whole disc's address
+  space, so its file system resolves.
+- **DMG** images are decompressed chunk by chunk as they are read. Inside, an **HFS+** volume shows as
+  `HFS+`, and each volume of an **APFS** container as its own volume `LABEL:apfsN` (the container
+  partition is marked `(APFS container)`; the volume's name is in its description). These need the
+  optional `[apple]` install extra. An encrypted DMG cannot be opened (the disk shows
+  "DMG: an encrypted DMG ..."); an encrypted APFS volume is listed, marked not readable yet.
+
+Details, verification and what is not supported yet: [cli.md](cli.md) and
+[design/optical-and-apple-images.md](../design/optical-and-apple-images.md).
+
 ## Analyzing a volume
 
 ![The check-volume results](../screenshots/22-check-volume-results.png)
@@ -426,12 +504,88 @@ your `az login`:
   **Close…** (`azure close`: revokes the SAS and removes the name). **Also delete the snapshot** is
   offered only for snapshots Cloud Disk Explorer created.
 
+## AWS view
+
+![The AWS view](../screenshots/32-aws-view.png)
+
+The cloud-with-a-cube button in the activity bar shows the AWS view, which does what `cdexp aws` does
+with your AWS CLI sign-in (`aws login`, `aws sso login`, or keys in the environment). Cloud Disk Explorer
+stores no credentials.
+
+- **Profile** (`--profile`): an AWS CLI profile from this machine's configuration, or one typed in;
+  empty uses `$AWS_PROFILE` or the default chain. **Region** (`--region`): empty uses the profile's.
+  **List** shows the account (`aws accounts`) and the region's **Volumes and snapshots** (`aws disks`),
+  grouped by the instance they belong to, with size, state, encryption, a snapshot's source volume and
+  start time. When the sign-in is missing or expired, the error says to run
+  `aws login --profile PROFILE` in a terminal, then refresh.
+- **Open…** (`aws open`): a name. A snapshot is saved as an `ebs://` source, read block by block with
+  the EBS direct APIs; snapshots that are not `completed` cannot be opened. A volume can be opened only
+  by ticking **Create a snapshot first**, which writes to your AWS account (a snapshot tagged
+  `CreatedBy=CloudDiskExplorer`; minutes for a large volume); the volume itself is never read. Opening
+  runs as a job in Activities.
+
+![Open… on an EBS volume](../screenshots/33-aws-snapshot-and-open.png)
+
+- **Opened**: the names opened this way, with snapshot, region and profile, and **Close…**
+  (`aws close`: removes the name). **Also delete the snapshot** is offered only for snapshots Cloud Disk
+  Explorer created.
+
+## Google Cloud view
+
+![The Google Cloud view](../screenshots/35-gcp-view.png)
+
+The next button shows the Google Cloud view, which does what `cdexp gcp` does with your `gcloud`
+sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot starts a small
+**reader VM** with a disk made from the snapshot attached read-only, reached through an IAP tunnel (see
+[cli.md](cli.md) and [design/gcp.md](../design/gcp.md)).
+
+- **Project** (`--project`): the projects gcloud can see, with gcloud's default selected. **Disks and
+  snapshots** (`gcp disks`) lists them by VM instance, with zone, size, state, a snapshot's source disk,
+  and whether a customer-managed key encrypts it.
+- **Open…** (`gcp open`): a name, and:
+  - **Zone** (`--zone`): empty uses the source disk's zone;
+  - **Delete the reader VM after (hours)** (`--hours`, 0.17 to 168, default 8): Google deletes the
+    reader VM then, even if Cloud Disk Explorer is not running;
+  - **Spot VM** (`--spot`): 60-91% cheaper, but Google may reclaim it at any time;
+  - **Start a new reader even if one is running in this zone** (`--new-reader`): otherwise a reader
+    this machine started in the zone is reused, and the snapshot is attached to it as another
+    read-only disk (about 30 seconds instead of about a minute);
+  - for a disk, **create a snapshot of it first** (`--snapshot`), which must be ticked.
+
+  The dialog's warning says what it writes to the project (a disk, an e2-small VM and an IAP firewall
+  rule) and that they cost money until closed. Opening runs as a job in Activities.
+
+![Open… on a Google Cloud snapshot](../screenshots/36-gcp-open-reader.png)
+
+- **Opened (reader VMs running)**: each name with its snapshot, project, zone and reader VM, the device
+  when it shares a reader, Spot, and when Google deletes the VM. **Close…** (`gcp close`, a job)
+  deletes the reader VM and its disk (or, on a shared reader, detaches and deletes only this disk), and
+  the IAP firewall rule when no reader is left. **Also delete the snapshot** is offered only for
+  snapshots Cloud Disk Explorer created.
+- **Leftover disks**: when Google has deleted a reader VM at its time limit, the disk made from the
+  snapshot stays (Google refuses auto-delete on a disk attached read-only) and is still billed. The view
+  then shows a warning listing the disks with their zone and size, and **Delete leftover disks**
+  (`gcp cleanup --yes`), which deletes them, forgets the names that read them, and removes the firewall
+  rule when no reader is left. The snapshots stay.
+
+## About Cloud Disk Explorer
+
+![The About box](../screenshots/37-about.png)
+
+**About** in the title bar shows the version, the licence (AGPL-3.0-or-later), and the statement that
+Cloud Disk Explorer is an independent open-source project, not affiliated with, endorsed, sponsored or
+supported by Microsoft, Amazon or Google, with their trademark notices and a link to the bundled
+components' licences (third-party notices). The text comes from the server, so it is the same as
+`cdexp about` prints.
+
 ## Removing a disk
 
 Choose **Remove from list** from the disk's `...` menu (`cdexp remove NAME` on the command line).
 This removes the name from `sources.json`. It does not delete the cache, the index, saved keys, or
-a SAS file created by `cdexp azure open`, and it does not revoke access in Azure. Use Close… in the
-Azure view, or `cdexp azure close`, for that.
+a SAS file created by `cdexp azure open`, and it does not revoke access in Azure, delete a Google Cloud
+reader VM or forget an AWS snapshot's record. Use Close… in the Azure, AWS or Google Cloud view
+(`cdexp azure close`, `aws close`, `gcp close`) for that; a reader VM keeps costing money until it is
+closed or reaches its time limit.
 
 ## Parity with the command line
 
@@ -473,11 +627,12 @@ See [SECURITY.md](../../SECURITY.md) for the full threat model.
 |---|---|
 | "This page needs its session link" | The tab has no token. Use the link from the current `cdexp gui` run, or restart it. |
 | "Cannot reach the Cloud Disk Explorer server. Is it still running?" | The server stopped. Restart `cdexp gui` and open the new link. |
-| A disk shows "Can't open: ..." | The SAS URL expired or is wrong, or the image path no longer exists. Renew it (`cdexp azure renew NAME`) or add the disk again under the same name with a new URL, then **Refresh** (or click the error). |
+| A disk shows "Can't open: ..." | The disk overview's hint depends on the error. An Azure SAS URL expired or is wrong: renew it (`cdexp azure renew NAME`) or add the disk again under the same name with a new URL. An EBS snapshot (`EBS` or `aws:` in the error): the AWS sign-in expired; run `aws login` (or `aws sso login`). A Google Cloud disk (`gcp`, `IAP` or `reader VM` in the error): check that gcloud is signed in and the reader VM is running (Google deletes it at its time limit; open the snapshot again). Or the image path no longer exists. Then **Refresh** (or click the error). |
+| "DMG: an encrypted DMG ..." | Encrypted DMGs are not supported yet. |
 | Reads fail on a disk that opened earlier in this session | The SAS URL probably expired. Renew it (`cdexp azure renew NAME`) or add the disk again under the same name, then choose **Refresh** on the disk. **Refresh** re-reads the source URL and reopens the disk, unless an index build or export on that disk is running. |
 | An unlocked volume still shows as locked | Choose **Refresh** on the disk (for example after `cdexp unlock` on the command line). If it is still locked, the saved key no longer unlocks the volume: unlock it again. |
 | "too many failed unlock attempts for volume ...; try again in N s" | 5 attempts with a wrong key failed within a minute. Wait the number of seconds shown, then check the key and try again. |
-| A volume shows "unknown" and cannot be opened | No supported filesystem was recognized. |
+| A volume shows "unknown" and cannot be opened | No supported filesystem was recognized, or one was recognized that cannot be read yet: hover for the description, which then ends with `(not readable yet: REASON)`. |
 | "volume ... is not indexed yet" | Build the index. |
 | `missing or wrong X-Cdexp-Token` when using the API directly | Send the token in the `X-Cdexp-Token` header. See [../reference/gui-api.md](../reference/gui-api.md). |
 | `bad Host header` | Use `127.0.0.1:PORT` or `localhost:PORT`, not another host name. |

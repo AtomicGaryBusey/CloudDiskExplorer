@@ -11,6 +11,7 @@ For the graphical browser, see [gui.md](gui.md). For how Cloud Disk Explorer wor
 - [Concepts](#concepts)
   - [The DISK argument](#the-disk-argument)
   - [Volume labels](#volume-labels)
+  - [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)
   - [Path syntax](#path-syntax)
   - [The index](#the-index)
   - [Output conventions](#output-conventions)
@@ -41,15 +42,30 @@ Versions before the rename were called `azvhd` and kept their files in `~/.confi
 `~/.cache/azvhd`. On first run, Cloud Disk Explorer moves those folders to the new names below and
 updates saved names that point at SAS files. It never overwrites an existing folder.
 
+Optional extras:
+
+| Extra | Installs | Needed for |
+|---|---|---|
+| `aws` | boto3 with its CRT (`aws login` credentials) | the `aws` subcommands and `ebs://` sources |
+| `apple` | `lzfse`, `libfshfs-python`, `dissect.apfs` | LZFSE-compressed DMGs, HFS+ and APFS volumes |
+
+```sh
+pip install -e ".[aws,apple]"
+```
+
 The `azure` subcommands and `unlock --keyvault` also need the
-[Azure CLI](https://aka.ms/azure-cli) (`az`), signed in with `az login`. No other command uses the
-Azure CLI.
+[Azure CLI](https://aka.ms/azure-cli) (`az`), signed in with `az login`. The `aws` subcommands use the
+AWS CLI's sign-in (a profile from `aws login`, `aws sso login` or `aws configure`; the AWS CLI itself is
+needed only to sign in). The `gcp` subcommands run the [Google Cloud CLI](https://cloud.google.com/sdk)
+(`gcloud`), signed in with `gcloud auth login`, including its IAP tunnel. No other command uses these
+tools.
 
 ## Command summary
 
 | Command | What it does | Needs the index |
 |---|---|---|
-| [`add`](#add) | Save a SAS URL, URL file or image path under a short name | no |
+| [`about`](#about) | Show the version, the licence, and Cloud Disk Explorer's independence from Microsoft, Amazon and Google | no |
+| [`add`](#add) | Save a disk source (URL, URL file, `ebs://`, `optical:`, `spaces:`, or image path) under a short name | no |
 | [`sources`](#sources) | List saved names (`--tree`: grouped by tenant, subscription, resource group, ...) | no |
 | [`locate`](#locate), [`place`](#place) | Record where a saved SAS URL lives in Azure | no |
 | [`remove`](#remove) | Forget a saved name (cache and keys stay) | no |
@@ -75,6 +91,15 @@ Azure CLI.
 | [`azure open`](#azure-open) | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it | no |
 | [`azure renew`](#azure-renew) | Grant a new SAS for a name opened with `azure open` | no |
 | [`azure close`](#azure-close) | Revoke the SAS, and optionally delete a snapshot that Cloud Disk Explorer created | no |
+| [`aws accounts`](#aws-accounts) | Show the AWS account and identity you are signed in as | no |
+| [`aws disks`](#aws-disks) | List EBS volumes and your snapshots in a region | no |
+| [`aws open`](#aws-open) | Save an EBS snapshot under a name (optionally snapshot a volume first) | no |
+| [`aws close`](#aws-close) | Forget it, and optionally delete a snapshot that Cloud Disk Explorer created | no |
+| [`gcp projects`](#gcp-projects) | List the Google Cloud projects you can see | no |
+| [`gcp disks`](#gcp-disks) | List persistent disks and snapshots in a project | no |
+| [`gcp open`](#gcp-open) | Start a reader VM for a snapshot (optionally snapshot a disk first) and save it | no |
+| [`gcp close`](#gcp-close) | Delete the reader VM and its disk, and optionally a snapshot Cloud Disk Explorer took | no |
+| [`gcp cleanup`](#gcp-cleanup) | List or delete reader disks left after Google deleted their reader at its time limit | no |
 | [`gui`](#gui) | Start the local graphical browser | no |
 
 Commands that need the index build it on first use and reuse it afterwards. See
@@ -91,12 +116,28 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 2. A name saved with [`add`](#add) or [`azure open`](#azure-open). If the saved value is
    `@/path/to/file`, Cloud Disk Explorer reads the URL from that file each time, so a renewed SAS is used
    automatically.
-3. A string that starts with `http://` or `https://`: used as the URL.
-4. An existing local path: a raw disk image or a fixed VHD (a raw image with a 512-byte footer).
+3. A string that starts with `http://` or `https://`: used as the URL. Any server that answers `HEAD`
+   with a `Content-Length` and honours `Range` requests works, not only Azure blobs (for example a
+   distribution's ISO on its download server).
+4. An existing local path: a raw disk image, a fixed VHD (a raw image with a 512-byte footer), or an
+   optical or Apple image (ISO, UDF, BIN, MDF, IMG, NRG, DMG; see
+   [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)).
 5. `spaces:DISK1+DISK2[+...]#NAME`: the Windows Storage Spaces virtual disk `NAME`, reassembled
    from the member disks `DISK1`, `DISK2`, ... Each member is itself a `DISK` argument, usually a
    saved name. Only simple (striped) spaces are supported. See
    [Storage Spaces](#storage-spaces).
+6. `optical:DATA[+DESCRIPTOR][#TRACK]`: a raw CD image and its CUE sheet, MDS or CCD descriptor, each
+   itself a `DISK` argument (saved name, URL or path). See
+   [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images).
+7. `ebs://SNAPSHOT?region=REGION&profile=PROFILE`: an Amazon EBS snapshot, read through the EBS
+   direct APIs. [`aws open`](#aws-open) saves such sources for you.
+8. `gcp://PROJECT/ZONE/VM/DEVICE?snapshot=ID`: a Google Cloud snapshot served by a reader VM. Only
+   [`gcp open`](#gcp-open) creates these, because it holds the reader's token; `add` accepts them but
+   cannot make one work by itself.
+
+A DMG (Apple disk image) is recognized by the `koly` trailer at its end, whatever its source, and the
+disk inside it is opened instead. An encrypted DMG stops the command with
+`DMG: an encrypted DMG (encrcdsa, AES): not supported yet`.
 
 Otherwise the command fails with `unknown disk 'NAME'; add it with ...`.
 
@@ -119,6 +160,9 @@ one.
 | `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
+| `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |
+| `iso`, `iso:joliet`, ... | The same, for a hybrid ISO that also has an MBR or GPT (most Linux install media); its partitions are listed too. |
+| `LABEL:apfsN` | Volume `N` inside the APFS container in partition `LABEL` (a Mac disk usually has several: Macintosh HD, Data, Preboot, Recovery, VM). The description gives its name. |
 | `auto` | The default. See below. |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
@@ -127,7 +171,12 @@ is saved for it (see [`unlock`](#unlock)). If the only candidates are locked enc
 detached-header LUKS volume (see below) is not a candidate until [`unlock`](#unlock) has saved a
 key for it.
 
-Recognized filesystems are NTFS, ext2/3/4, XFS, FAT and exFAT, tried in that order. Encrypted
+Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in that order), plus ISO
+9660 (with Joliet and Rock Ridge), UDF and APFS on the volumes described above. A volume that is
+recognized but cannot be read says why in `info`, for example
+`UDF tree of the optical image (not readable yet: *UDF Sparable Partition partitions are not supported yet)`
+or `APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS is
+recognized and reported, not browsed. Encrypted
 volumes are BitLocker (including Azure Disk Encryption on Windows) and LUKS (including Azure Disk
 Encryption on Linux). Cloud Disk Explorer records the detected kind of each volume it probes in `volumes.json` in
 the disk's cache directory (remote disks only), so `auto` does not probe every partition on every
@@ -178,6 +227,55 @@ against the filesystem it finds in the space (see
 than one does, the command stops: Cloud Disk Explorer never guesses. Mirror and parity spaces are not supported
 yet.
 
+### Optical disc and Apple disk images
+
+These images read like disks, locally or remotely (a blob SAS URL or any HTTPS server with range
+requests): only the directories and files you open are fetched.
+
+**ISO and UDF images.** Each directory tree an image carries is its own volume, because the trees can
+disagree (a file left out of one, or named differently in each):
+
+| Tree | Read with | Names |
+|---|---|---|
+| UDF (DVD, Blu-ray, Windows install media) | Cloud Disk Explorer's own reader, UDF 1.02-2.60 | Unicode |
+| Rock Ridge (Unix) | pycdlib | POSIX names, bytes not valid UTF-8 shown as `\xNN` |
+| Joliet (Windows) | pycdlib | UCS-2/UTF-16 |
+| ISO 9660 | pycdlib | upper-case 8.3-style; `;1` versions dropped (`README.;1` shows as `README`), other versions kept (`A;2`) |
+
+```sh
+cdexp info winsrv              # [0] udf ... [0:iso9660] iso9660 ...   (a Windows install ISO)
+cdexp ls ubuntu -v iso:joliet /
+```
+
+UDF covers File and Extended File Entries, small files stored inside their entry, fragmented and sparse
+files, deleted file identifiers (listed as deleted), the metadata partition of UDF 2.50+, and the
+virtual (VAT) partition of burned CD-R, DVD-R and BD-R discs. Not yet: sparable partitions (rewritable
+DVD-RW/CD-RW) and named streams.
+
+**Raw CD images** hold 2352-byte sectors (sometimes 2448 or 2368, with subchannel data), modes 1 and 2
+form 1. A single data track is recognized from its sector sync patterns, so a `.bin`, `.mdf` or `.img`
+opens on its own, as does a Nero `.nrg`, which carries its track table at its end. For a disc with
+several tracks, give the descriptor too:
+
+```sh
+cdexp add game 'optical:game.bin+game.cue'          # CDRWIN cue sheet
+cdexp add disc 'optical:disc.mdf+disc.mds'          # Alcohol 120%
+cdexp add clone 'optical:disc.img+disc.ccd'         # CloneCD
+cdexp add second 'optical:disc.mdf+disc.mds#2'      # track 2 instead of the first data track
+```
+
+Each part is a saved name, URL or path; in Azure, each blob needs its own SAS. A data track in a later
+session (CD-Extra) is read with its addresses counted from the start of the disc, as written: its start
+comes from the MDS or CCD. Choosing an audio track stops with
+`optical: track 2 is an audio track: it holds no file system to browse`. Not yet: CDI (DiscJuggler),
+multi-session NRG and CUE sheets.
+
+**DMG (Apple disk images).** The chunk table at the end of the file is read first, then only the chunks a
+read touches are fetched and decompressed (raw, ADC, zlib, bzip2, LZFSE, LZMA; each chunk is capped at
+its declared size). Inside is an ordinary partition map (GPT or Apple Partition Map) with HFS+ (read
+with libfshfs) or APFS (read with dissect.apfs), which need the `apple` extra. Not yet: encrypted DMGs and
+APFS volumes, sparse images and bundles, multi-segment DMGs.
+
 Volume labels that contain `:` or `/` are fine on the command line. Index file names replace both
 characters with `_` (for example `index-lvm_rootvg_rootlv.sqlite`).
 
@@ -194,6 +292,7 @@ filesystem.
 | `PATH::$DATA`, `PATH:STREAM:$DATA` | `/boot.ini::$DATA` | The Windows forms of the same: the main stream, and a named stream. |
 | `PATH:NAME:$TYPE` | `/Windows:$I30:$INDEX_ALLOCATION` | NTFS only, `cat` only: the raw contents of an attribute of type `$TYPE` (for example `$INDEX_ALLOCATION`, `$REPARSE_POINT`, `$LOGGED_UTILITY_STREAM`). `NAME` may be empty (`PATH::$REPARSE_POINT`). Useful for carving INDX slack. |
 | `\xNN`, `\uNNNN`, `\UNNNNNNNN` | `/Docs/report.doc:\x05SummaryInformation` | A character given as 2, 4 or 8 hex digits, in a path or a stream name. Cloud Disk Explorer prints names that contain non-printable characters in this form (see [Output conventions](#output-conventions)), so you can type them back. Some NTFS stream names start with a control character. |
+| `\uD83D`, `\xff` as stored text | `/lone-\uD83DSURRX.txt`, `/bad-\xff\xfe.txt` | Names that are not valid Unicode are kept as this text in the index (see [Output conventions](#output-conventions)). Type them as shown: the literal text is looked up first. |
 | `/$Orphan/...` | `/$Orphan/notes.txt` | NTFS entries whose parent directory no longer exists, or whose parent MFT record was reused. |
 
 Things to know about paths:
@@ -232,6 +331,10 @@ How the index is built depends on the filesystem:
 | ext2/3/4 | Used inode tables, then directory blocks (when contiguous). ext2 and ext3 group descriptors have no unused-inode count, so their whole inode tables are fetched. If the planner fails, the build logs `ext prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.extfs` | No |
 | XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs `xfs prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.xfs` | No |
 | FAT | None | Directory walk with dissect | No |
+| ISO 9660, Joliet, Rock Ridge | None (directory records are read when the image is opened) | pycdlib (`cdexp/optical.py`) | No |
+| UDF | None | Cloud Disk Explorer's own reader (`cdexp/udf.py`) | Yes: file identifiers marked deleted. If their file entry is gone, only the name is listed. |
+| HFS+ | None | libfshfs (`cdexp/apple.py`) | No |
+| APFS | None | dissect.apfs (`cdexp/apple.py`) | No |
 | exFAT | None | Cloud Disk Explorer's own reader (`cdexp/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters (which may have been reused); fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are listed but not entered. |
 
 "Contiguous" means the volume has an absolute offset on the disk: a partition, a linear LVM
@@ -270,7 +373,13 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
   printable (control characters, and Unicode format and separator characters other than space) is
   shown as an escape: `\xNN` up to U+00FF, `\uNNNN` up to U+FFFF, else `\UNNNNNNNN`. A crafted file
   name cannot send escape sequences to your terminal, and you can type the escaped form back (see
-  [Path syntax](#path-syntax)).
+  [Path syntax](#path-syntax)). One exception: a zero-width joiner (U+200D) between two emoji is part
+  of an emoji sequence (a family, a rainbow flag) and is shown as is; anywhere else it is escaped.
+  Characters such as U+202E (right-to-left override) are always escaped.
+- **Names that are not valid Unicode** are kept as text: half of a UTF-16 surrogate pair (NTFS, exFAT,
+  FAT and UDF allow any 16-bit unit) as `\uD83D`, and bytes that are not UTF-8 (ext, XFS, Rock Ridge)
+  as `\xff`. These file systems cannot hold a `\` in a name, so the text cannot be mistaken for
+  another file's name. Such files read and export normally (exported names replace `\` with `_`).
 - **Sizes** in listings are human-readable (`B`, `K`, `M`, `G`, `T`, in powers of 1024). `stat`
   and the manifest give exact byte counts.
 - **SAS tokens are not printed.** URLs are shown without their query string, for example
@@ -299,9 +408,20 @@ indicate timestomping. `stat` and `timeline` include both sets of times.
 In the synopses, `DISK` is described in [The DISK argument](#the-disk-argument). Every command
 accepts `-h`/`--help`.
 
+### about
+
+Print the version, the licence, and the statement that Cloud Disk Explorer is an independent project,
+not affiliated with, endorsed, sponsored or supported by Microsoft, Amazon or Google, using their public
+APIs, SDKs and tools only as any customer may; plus trademark notices. The GUI's **About** box shows the
+same text.
+
+```
+cdexp about
+```
+
 ### add
 
-Save a URL, URL file, or image path under a short name.
+Save a URL, URL file, disk source or image path under a short name.
 
 ```
 cdexp add NAME URL
@@ -312,6 +432,7 @@ cdexp add NAME URL
 | `https://...` or `http://...` | The URL itself |
 | `-` | The first line read from stdin |
 | `@FILE` | `@` plus the absolute path of `FILE`. The file is read now to check it is readable, and again by each command, so a renewed SAS written to the same file is used automatically. |
+| `ebs://...`, `gcp://...`, `optical:...`, `spaces:...` | The source itself |
 | anything else | The absolute path, treated as a local image |
 
 Names are saved in `$CDEXP_CONFIG/sources.json` with mode 0600. An existing name is replaced. On
@@ -1369,6 +1490,162 @@ snapshot that Cloud Disk Explorer did not create, the command refuses before cha
 The local cache and index are kept. Delete the directory shown by `cdexp info` when you no longer
 need them.
 
+### aws accounts
+
+Show the account and the identity you are signed in as.
+
+```
+cdexp aws accounts [--profile PROFILE] [--region REGION]
+```
+
+```
+account 111122223333  region eu-west-1  profile case42
+signed in as arn:aws:sts::111122223333:assumed-role/Investigator/analyst
+```
+
+All `aws` subcommands take `--profile` (default: `$AWS_PROFILE`, else boto3's default chain) and
+`--region` (default: the profile's). Credentials stay with the AWS CLI: Cloud Disk Explorer never stores
+them. Errors are reported as `aws: ...`, for example a hint to run `aws login --profile PROFILE` when
+there are no credentials.
+
+### aws disks
+
+List the region's EBS volumes and the account's own snapshots, with the instance each volume is attached
+to (and each snapshot's source volume and its instance).
+
+```
+cdexp aws disks [--profile PROFILE] [--region REGION]
+```
+
+```
+# region eu-west-1
+volume   vol-0c3d5e7f9a1b2c4d6    app01-root                      30G in-use     encrypted instance=i-0f1e2d3c4b5a69788 (app01)
+snapshot snap-0a1b2c3d4e5f60718   app01-root-case42               30G completed  encrypted from=vol-0c3d5e7f9a1b2c4d6 instance=i-0f1e2d3c4b5a69788 (app01)
+```
+
+### aws open
+
+Save an EBS snapshot under a name. It is read through the
+[EBS direct APIs](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-accessing-snapshot.html):
+`ListSnapshotBlocks` names the 512 KiB blocks that hold data (blocks never written are not fetched) and
+`GetSnapshotBlock` reads one, with its SHA-256 checked.
+
+```
+cdexp aws open --name NAME [--snapshot] [--profile PROFILE] [--region REGION] TARGET
+```
+
+| Option | Meaning |
+|---|---|
+| `TARGET` | A snapshot or volume ID, or its `Name` tag |
+| `--name NAME` | The short name to use with other commands (required; an existing name is refused) |
+| `--snapshot` | Required when `TARGET` is a volume: snapshot it first |
+
+A volume is never read directly: without `--snapshot` the command stops without changing anything. With
+it, Cloud Disk Explorer creates a snapshot tagged `CreatedBy=CloudDiskExplorer`, waits until it is
+complete, and then until the EBS direct APIs see it (they lag EC2 by a minute or two). A snapshot must be
+`completed` to be opened. The source is saved as `ebs://SNAPSHOT?region=REGION&profile=PROFILE`, its
+details in `$CDEXP_CONFIG/aws.json`, and where it lives (account, region, instance) for the Explorer
+tree. Writes to AWS: the snapshot (only with `--snapshot`).
+
+The caller needs `ebs:ListSnapshotBlocks` and `ebs:GetSnapshotBlock` (plus EC2 describe rights to
+list, `ec2:CreateSnapshot` to snapshot, and KMS decrypt rights for encrypted snapshots).
+
+### aws close
+
+Forget a name opened with `aws open`, and optionally delete the snapshot.
+
+```
+cdexp aws close [--delete-snapshot] NAME
+```
+
+`--delete-snapshot` is allowed only for a snapshot Cloud Disk Explorer created; the snapshot's
+`CreatedBy=CloudDiskExplorer` tag is checked again before deleting. Nothing is revoked: no access was
+granted. The local cache and index are kept.
+
+### gcp projects
+
+List the projects `gcloud` can see: ID, name and number.
+
+```
+cdexp gcp projects
+```
+
+### gcp disks
+
+List a project's persistent disks and snapshots, with the VM each disk is attached to. Reader disks made
+by `gcp open` are left out.
+
+```
+cdexp gcp disks [--project PROJECT]
+```
+
+`--project` defaults to gcloud's (`gcloud config set project ID`).
+
+### gcp open
+
+Google Cloud has no API that reads snapshot data. `gcp open` therefore creates a **reader VM**: an
+e2-small VM (no external IP, no service account) with a disk made from the snapshot attached
+**read-only**, serving the raw disk by range reads behind a random token. Cloud Disk Explorer reaches it
+through an IAP TCP tunnel (`gcloud compute start-iap-tunnel`), on a firewall rule that admits only IAP's
+address range to the reader's port. The VM parses nothing on the disk.
+
+```
+cdexp gcp open --name NAME [--snapshot] [--project PROJECT] [--zone ZONE] [--hours HOURS] [--spot]
+               [--new-reader] TARGET
+```
+
+| Option | Meaning |
+|---|---|
+| `TARGET` | A snapshot or disk name |
+| `--name NAME` | The short name to use with other commands (required) |
+| `--snapshot` | Required when `TARGET` is a disk: snapshot it first (labelled `created-by=clouddiskexplorer`) |
+| `--zone ZONE` | Zone for the reader (default: the source disk's) |
+| `--hours HOURS` | Google deletes a new reader VM after this many hours (default 8; 0.17 to 168) |
+| `--spot` | Use a Spot VM: 60-91% cheaper, but Google may reclaim (delete) it at any time |
+| `--new-reader` | Start a new reader even if one this machine started is running in the zone |
+
+A new reader serves in about a minute. If a reader this machine started is already running in the zone
+(same Spot setting, at least 10 minutes left), the snapshot is attached to it as another read-only disk
+instead (about 30 seconds). The reader's token is kept in `$CDEXP_CONFIG/gcp/VM.token` (mode 0600) and
+reaches the VM through its instance metadata. The local cache follows the snapshot, so opening it again
+through another reader reuses it.
+
+**Costs.** The VM and its disk cost money while they run. `gcp close` deletes them. As a backstop,
+Google deletes the reader VM at its time limit (`--hours`), even if Cloud Disk Explorer is not running;
+the disk made from the snapshot then **stays** (Google auto-deletes only disks attached read-write) and
+is still billed until `gcp close` or [`gcp cleanup --yes`](#gcp-cleanup). `gcp open` warns about such
+leftover disks. Throughput through the tunnel was about 7 MiB/s from a home connection, which was the
+connection's own speed.
+
+Writes to the project: the snapshot (only with `--snapshot`), the reader disk, the VM, and the firewall
+rule `cdexp-allow-iap-to-reader` (deleted with the last reader).
+
+### gcp close
+
+Delete the reader VM and its disk (or, when other names share the reader, detach and delete only this
+name's disk), and optionally the snapshot.
+
+```
+cdexp gcp close [--delete-snapshot] NAME
+```
+
+`--delete-snapshot` is allowed only for a snapshot Cloud Disk Explorer took; its label is checked before
+deleting. Anything not labelled `created-by=clouddiskexplorer` is never deleted. The firewall rule goes
+with the last reader. The local cache and index are kept.
+
+### gcp cleanup
+
+List reader disks that no VM uses: left when Google deleted their reader at its time limit, or reclaimed
+a Spot reader.
+
+```
+cdexp gcp cleanup [--project PROJECT] [--yes]
+```
+
+Without `--yes` it only lists them. With `--yes` it deletes them (they are copies made from snapshots;
+the snapshots stay), forgets the names that read them, and deletes the firewall rule when no reader is
+left.
+
 ### gui
 
 Start the graphical browser: a local web server on 127.0.0.1 plus a browser page.
@@ -1394,7 +1671,8 @@ with the manifest.
 | Status | When |
 |---|---|
 | `0` | Success. Also when the output pipe is closed early (for example `cdexp cat ... | head`). |
-| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...` error from the Azure CLI. Also `cp` and `collect` when at least one file could not be copied. |
+| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...` or
+`optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied. |
 | `2` | Invalid command-line arguments (argparse usage error). Also any other error, including network and HTTP errors from the storage service. See below. |
 | `130` | Interrupted with Ctrl+C. |
 
@@ -1422,6 +1700,7 @@ error adds `(the SAS may have expired or been revoked)` and a 404 adds `(blob no
 | `CDEXP_CACHE` | `~/.cache/clouddiskexplorer` | Cache directory: downloaded pages, audit logs, indexes |
 | `CDEXP_URL` | | The URL used when `DISK` is `-` |
 | `CDEXP_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
+| `AWS_PROFILE` | | The default `--profile` of the `aws` subcommands |
 
 The older names `AZVHD_CONFIG` and `AZVHD_CACHE` are still read when the new ones are unset.
 `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` are not consulted. `CDEXP_GUI_URL` is used only by the
@@ -1442,6 +1721,11 @@ mode 0600 for files and 0700 for directories. Directories that already existed k
 | `sources.json` | 0600 | `add`, `azure open`, `azure close`, GUI | `{NAME: VALUE}` where `VALUE` is a URL, `@/path/to/url-file`, or a local image path |
 | `sas/NAME` | 0600 (directory 0700) | `azure open`, `azure renew` | One SAS URL |
 | `azure.json` | 0600 | `azure open`, `azure renew`, `azure close` | `{NAME: {"snapshot": ID, "created_by_cdexp": bool, "expires": UNIX_TIME}}` |
+| `aws.json` | 0600 | `aws open`, `aws close` | `{NAME: {"snapshot", "region", "profile", "created_by_cdexp"}}` |
+| `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}` |
+| `gcp/VM.token` | 0600 (directory 0700) | `gcp open` | The reader VM's random token. Deleted when its reader is closed. |
+| `placements.json` | 0600 | `azure open`, `aws open`, `gcp open`, `locate`, `place` | Where each saved name lives, for `sources --tree` and the Explorer tree |
+| `azure-accounts.json` | 0600 | `azure` subcommands, `locate`, `place` | Tenant and subscription names, refreshed whenever `az account list` runs |
 | `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock`, the GUI's **Unlock…** | `{"disk": DESCRIPTION, "volumes": {LABEL: KEY}}`. See below. The file name is the first 16 hex digits of the SHA-256 of the `DISK` argument. |
 | `gui/launch-<16 hex>.html` | 0600 (directory 0700) | `gui` | A page that redirects the browser to the session URL. Deleted after 15 seconds and when the server stops. |
 
@@ -1487,6 +1771,16 @@ The cache root also holds `unopened-requests.jsonl` (see [The audit log](#the-au
 The cache holds file names, metadata and parts of the evidence. It is private to you (see above),
 but keep it on storage you control.
 
+Other sources:
+
+| Source | Cache directory |
+|---|---|
+| EBS snapshot | `ebs-SNAPSHOT/`, with pages of 512 KiB (one EBS block each) |
+| Google Cloud reader | named by the project and the snapshot's ID, so a new reader for the same snapshot reuses it |
+| `optical:` track of a remote image | `track-N-OFFSET/` inside the data file's cache directory |
+| `optical:` track of a local image | `optical-<24 hex>/` (holds only indexes) |
+| DMG | the image's own cache directory (its compressed chunks are what is fetched) |
+
 A cache from Cloud Disk Explorer v0.1 (1 MiB chunks, `chunks.bitmap`) is adopted automatically.
 
 ### The audit log
@@ -1507,6 +1801,10 @@ A cache from Cloud Disk Explorer v0.1 (1 MiB chunks, `chunks.bitmap`) is adopted
 | `range` | Inclusive byte range requested, for data reads |
 | `x-ms-range` | The window of a Get Page Ranges request |
 
+For an EBS snapshot, each line is an EBS direct API call instead:
+`{"t": ..., "method": "get_snapshot_block", "status": "ok", "seconds": 0.21, "block": 12}` (or
+`list_snapshot_blocks`; a failed call has the exception name as `status`). Block tokens are never logged.
+
 The log never contains the URL or SAS token. The cache directory is named after the blob's
 identity, which the first `HEAD` request provides, so requests made before it exists are written
 once it is created. If that first `HEAD` fails (for example HTTP 403 with an expired SAS), there is
@@ -1521,6 +1819,13 @@ These are current behaviors to be aware of:
 - **EFS** files are exported as ciphertext; Cloud Disk Explorer does not decrypt them.
 - **Data Deduplication** and cloud placeholder files are reported as unreadable (their data is
   elsewhere).
+- **Optical and Apple images:** CDI, multi-session NRG and CUE, UDF sparable partitions and named
+  streams, encrypted DMGs and APFS volumes, sparse DMGs and multi-segment DMGs are not read yet. Images
+  written by Alcohol 120%, Nero, CloneCD or DiscJuggler themselves have not been tested; their formats
+  were checked against CDEmu's libmirage.
+- **Google Cloud:** a disk left by a reader that reached its time limit is billed until `gcp close` or
+  `gcp cleanup --yes`. Google Cloud does not say which parts of a disk were written, so unwritten
+  regions are read rather than skipped.
 - **XFS B+tree-format directories** (very large directories) are read during the walk rather than
   prefetched. That costs a few round trips per such directory; none occurred on the test disks.
 

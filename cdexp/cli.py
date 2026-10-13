@@ -2000,7 +2000,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     def disk_command(name, func, help, volume=True):
         p = sub.add_parser(name, help=help)
-        p.add_argument("disk", help="saved name, '-' for $CDEXP_URL, a SAS URL, or a local image path")
+        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; or a local image (raw, VHD, ISO, DMG, BIN, MDF, NRG, ...)")
         if volume:
             p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
         p.set_defaults(func=func)
@@ -2014,9 +2014,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("name")
     p.set_defaults(func=cmd_remove)
 
-    p = sub.add_parser("add", help="save a SAS URL under a short name (stored with 0600 permissions)")
+    p = sub.add_parser("add", help="save a disk source (URL, ebs://, optical:, spaces:, or image path) under a short "
+                                   "name (stored with 0600 permissions)")
     p.add_argument("name")
-    p.add_argument("url", help="the URL, '-' to read it from stdin, or @FILE to read it from a file")
+    p.add_argument("url", help="a URL, ebs://SNAPSHOT?region=R&profile=P, optical:DATA+DESCRIPTOR[#TRACK], "
+                                "spaces:A+B#SPACE, or a local image path; '-' reads it from stdin, @FILE from a file")
     p.set_defaults(func=cmd_add)
 
     p = sub.add_parser("sources", help="list saved disks")
@@ -2077,7 +2079,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="NTFS: skip alternate data streams (exported by default as NAME[STREAM])")
 
     p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume")
-    p.add_argument("disk")
+    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; or a local image (raw, VHD, ISO, DMG, BIN, MDF, NRG, ...)")
     p.add_argument("-v", "--volume", required=True, help="volume label from `info`")
     p.add_argument("--bek", help="BitLocker external key file (.BEK)")
     p.add_argument("--recovery-password", help="BitLocker 48-digit recovery password")
@@ -2091,7 +2093,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_unlock)
 
     p = sub.add_parser("collect", help="collect a built-in artifact set (Windows/Linux triage, Azure agent)")
-    p.add_argument("disk", nargs="?", help="saved name, '-' for $CDEXP_URL, a SAS URL, or a local image path")
+    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; or a local image (raw, VHD, ISO, DMG, BIN, MDF, NRG, ...)")
     p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
     p.add_argument("-o", "--output", help="output directory")
     p.add_argument("-t", "--target", action="append", help="target name (repeatable; default by filesystem)")
@@ -2216,8 +2218,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     secondary_key_options(p)
     p.set_defaults(func=cmd_azure_renew)
     p = azure_sub.add_parser("close", help="revoke the SAS (and optionally delete a snapshot cdexp created)")
-    p.add_argument("name")
-    p.add_argument("--delete-snapshot", action="store_true")
+    p.add_argument("name", help="a name saved by `azure open`")
+    p.add_argument("--delete-snapshot", action="store_true",
+                   help="also delete the snapshot (only one Cloud Disk Explorer created)")
     p.set_defaults(func=cmd_azure_close)
     aws = sub.add_parser("aws", help="list EBS volumes/snapshots and open them (uses your AWS CLI sign-in)")
     aws_sub = aws.add_subparsers(dest="aws_command", required=True)
@@ -2240,8 +2243,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     aws_options(p)
     p.set_defaults(func=cmd_aws_open)
     p = aws_sub.add_parser("close", help="forget a snapshot opened with `aws open` (optionally delete one cdexp created)")
-    p.add_argument("name")
-    p.add_argument("--delete-snapshot", action="store_true")
+    p.add_argument("name", help="a name saved by `aws open`")
+    p.add_argument("--delete-snapshot", action="store_true",
+                   help="also delete the snapshot (only one Cloud Disk Explorer created, tagged CreatedBy=CloudDiskExplorer)")
     p.set_defaults(func=cmd_aws_close)
     gcp = sub.add_parser("gcp", help="list Google Cloud disks/snapshots and open them through a reader VM "
                                       "(uses your gcloud sign-in)")
@@ -2255,11 +2259,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                         "project: a disk and a small VM, until `gcp close`)")
     p.add_argument("target", help="snapshot or disk name")
     p.add_argument("--name", required=True, help="short name to use with other cdexp commands")
-    p.add_argument("--snapshot", action="store_true", help="target is a disk: snapshot it first")
+    p.add_argument("--snapshot", action="store_true", help="target is a disk: snapshot it first (writes to the project)")
     p.add_argument("--project", help="project ID (default: gcloud's)")
     p.add_argument("--zone", help="zone for the reader VM (default: the source disk's)")
     p.add_argument("--hours", type=float, default=None,
-                   help="Google deletes a new reader VM and its disks after this many hours (default 8; 0.17-168)")
+                   help="Google deletes a new reader VM after this many hours (default 8; 0.17-168); the disk "
+                        "made from the snapshot then stays until `gcp close` or `gcp cleanup --yes`")
     p.add_argument("--spot", action="store_true",
                    help="use a Spot VM: 60-91%% cheaper, but Google may reclaim (delete) it at any time")
     p.add_argument("--new-reader", action="store_true",
@@ -2271,8 +2276,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--yes", action="store_true", help="delete them")
     p.set_defaults(func=cmd_gcp_cleanup)
     p = gcp_sub.add_parser("close", help="delete the reader VM and its disk (optionally a snapshot cdexp created)")
-    p.add_argument("name")
-    p.add_argument("--delete-snapshot", action="store_true")
+    p.add_argument("name", help="a name saved by `gcp open`")
+    p.add_argument("--delete-snapshot", action="store_true",
+                   help="also delete the snapshot (only one Cloud Disk Explorer took, labelled created-by=clouddiskexplorer)")
     p.set_defaults(func=cmd_gcp_close)
     from . import gui; gui.register(sub)  # noqa: E702
     return parser

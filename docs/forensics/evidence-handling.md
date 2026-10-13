@@ -11,8 +11,18 @@ evidence with Cloud Disk Explorer.
 | `cdexp azure open --snapshot` | Creates a new snapshot. The source disk isn't modified |
 | `cdexp azure open`, `renew` | Grants read access on a snapshot (its state becomes `ActiveSAS`) |
 | `cdexp azure close` | Revokes access. With `--delete-snapshot`, deletes a snapshot that Cloud Disk Explorer created, and nothing else |
+| Reading an EBS snapshot (`ebs://`) | `ListSnapshotBlocks` and `GetSnapshotBlock` only; each block's SHA-256 from AWS is checked |
+| `cdexp aws open VOLUME --snapshot` | Creates a snapshot of the volume, tagged `CreatedBy=CloudDiskExplorer`. The volume isn't modified |
+| `cdexp aws close --delete-snapshot` | Deletes a snapshot Cloud Disk Explorer created (recorded and tagged), and nothing else |
+| `cdexp gcp open` | Makes a **copy**: a new disk from the snapshot, attached read-only to a reader VM. The snapshot and the source disk aren't modified; what is read is that copy |
+| `cdexp gcp open DISK --snapshot` | Also creates a snapshot of the disk, labelled `created-by=clouddiskexplorer` |
+| `cdexp gcp close`, `gcp cleanup` | Delete the reader VM and the disk copy (and, with `--delete-snapshot`, a snapshot Cloud Disk Explorer took), nothing else |
+| Optical and Apple images (ISO, BIN/CUE, MDF/MDS, NRG, CloneCD, DMG) | Read only, like any image; a DMG is decompressed in memory, chunk by chunk |
 
-Record the snapshot's resource ID and creation time in your notes. They identify the evidence.
+Record the snapshot's resource ID (Azure), snapshot ID and region (AWS) or snapshot name, its numeric ID
+and project (Google Cloud), and its creation time in your notes. They identify the evidence. On Google
+Cloud the bytes come from a disk made from the snapshot, not the snapshot itself; Google's disk creation
+is the step to cite.
 
 ## Audit trail
 
@@ -26,6 +36,12 @@ HTTP request:
 - The SAS token never appears in it. URLs are redacted everywhere Cloud Disk Explorer stores them.
 - `source.json` records the redacted URL, size, ETag and Last-Modified time of the blob that was
   read.
+- For an EBS snapshot (cache directory `ebs-SNAPSHOT`), each line names the API operation
+  (`list_snapshot_blocks`, `get_snapshot_block`), its status, duration and block index; block tokens are
+  never written. `source.json` records the snapshot ID, region, size, block size and block count.
+- For a Google Cloud reader, the lines are the HTTP requests through the tunnel (the token in the query
+  string is not written); the reader VM also logs each request to its systemd journal, which disappears
+  with the VM.
 
 ## Hashes and the manifest
 
@@ -76,6 +92,14 @@ that it does:
   differ from the evidence name; the manifest's `path` column keeps the original.
 - **Parser faults.** A malformed MFT record is skipped and counted (`corrupt_records` in the index
   metadata) instead of aborting the index. Planner failures fall back to plain walks.
+- **Odd names.** Names that are not valid Unicode are kept visible, not dropped: lone UTF-16 surrogates
+  as `\uD83D`, non-UTF-8 bytes as `\xff`. Invisible characters are escaped, except a zero-width joiner
+  between two emoji, which is part of an emoji sequence.
+- **Decompression bombs.** DMG chunks are never decompressed beyond their declared size, and
+  compressed streams that claim more are refused.
+- **Optical images with several trees.** An ISO can carry ISO 9660, Joliet, Rock Ridge and UDF trees over
+  the same data, and they can disagree (a file left out of one, or named differently). Each tree is its
+  own volume; check more than one when it matters.
 - **Decryption sanity.** Watch the orphan and corrupt-record counts. An unusual number can mean
   a damaged or tampered volume, or a parsing problem; see the BitLocker finding in
   [../findings/dissect-fve-eow.md](../findings/dissect-fve-eow.md).

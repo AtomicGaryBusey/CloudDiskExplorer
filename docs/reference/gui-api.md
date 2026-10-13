@@ -189,13 +189,13 @@ A background index build or export.
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | string | Sequential ID, unique for the server's lifetime |
-| `kind` | string | `index`, `export` (also `collect` with an output folder), `analysis` or `azure` |
+| `kind` | string | `index`, `export` (also `collect` with an output folder), `analysis`, `azure`, `aws` (`aws open`) or `gcp` (`gcp open`, `gcp close`) |
 | `title` | string | Human-readable description |
 | `progress` | number or null | 0.0 to 1.0, or `null` when unknown. `1.0` when done. |
 | `status` | string | `running`, `done`, `error` or `cancelled` |
 | `message` | string | Latest progress line; on completion, a summary; on error, the error. Scrubbed of SAS tokens. |
 | `started`, `finished` | number, number or null | Unix times (seconds, fractional) |
-| `cancellable` | boolean | `true` for exports and analyses. Index builds and `azure` jobs cannot be cancelled. |
+| `cancellable` | boolean | `true` for exports and analyses. Index builds and `azure`, `aws` and `gcp` jobs cannot be cancelled. |
 | `analysis` | string | Analyses (and `collect` exports): the kind, as in the URL |
 | `result` | object | Finished analyses: `{"rows": N, "formats": [...]}` |
 | `disk`, `volume` | string | The disk name and volume label |
@@ -224,12 +224,17 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/disks/{disk}/volumes/{label}/download`](#get-apidisksdiskvolumeslabeldownload) | 200 | Download a file or stream |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/export`](#post-apidisksdiskvolumeslabelexport) | 202 | Start an export |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/analysis/{kind}`](#analyses) | 202 | Start an analysis: `check-volume`, `check-times`, `journal`, `index-slack`, `timeline`, `collect`, `diff` |
-| `POST` | [`/api/disks/{disk}/analysis/pageranges`](#analyses) | 202 | List the disk's written ranges |
+| `POST` | [`/api/disks/{disk}/analysis/{kind}`](#analyses) | 202 | Disk-level analyses: `pageranges` (written ranges), `check-disk` (space outside the partitions) |
+| `POST` | [`/api/disks/{disk}/locate`](#the-explorer-tree-where-each-disk-lives) | 200 | Find where a blob SAS URL lives in Azure (`locate`) |
+| `POST` | [`/api/disks/{disk}/place`](#the-explorer-tree-where-each-disk-lives) | 200 | Say which Azure disk or snapshot an unplaced SAS URL is (`place`) |
 | `GET` | [`/api/collect-targets`](#get-apicollect-targets) | 200 | The built-in `collect` targets |
 | `GET` | [`/api/jobs/{id}/result`](#get-apijobsidresult) | 200 | A page of an analysis's results |
 | `POST` | [`/api/jobs/{id}/result-ticket`](#post-apijobsidresult-ticket) | 201 | A single-use ticket to save the results in a CLI format |
 | `GET` | [`/api/jobs/{id}/result/download`](#post-apijobsidresult-ticket) | 200 | The results file (ticket) |
 | `GET` | [`/api/azure/subscriptions`](#azure) | 200 | Azure subscriptions (`az account list`) |
+| `GET` | [`/api/azure/tenants`](#the-explorer-tree-where-each-disk-lives) | 200 | Tenants and their subscriptions (`azure tenants`) |
+| `GET` | [`/api/azure/storage-accounts`](#the-explorer-tree-where-each-disk-lives), [`containers`](#the-explorer-tree-where-each-disk-lives), [`blobs`](#the-explorer-tree-where-each-disk-lives) | 200 | Storage accounts, containers and disk-image blobs (`azure blobs`) |
+| `POST`, `GET`, `DELETE` | [`/api/azure/storage-key`, `storage-keys`, `storage-key/{account}`](#the-explorer-tree-where-each-disk-lives) | 200 | Hold, list or forget a storage account's secondary key for the session |
 | `GET` | [`/api/azure/resources`](#azure) | 200 | Managed disks and snapshots in a subscription |
 | `GET` | [`/api/azure/opened`](#azure) | 200 | Names opened with `azure open` |
 | `POST` | [`/api/azure/open`](#azure) | 202 | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it |
@@ -240,6 +245,8 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/gcp/opened`](#google-cloud) | 200 | Names opened with `gcp open` (reader VMs running) |
 | `POST` | [`/api/gcp/open`](#google-cloud) | 202 | Start a reader VM for a snapshot (optionally snapshot a disk first) |
 | `POST` | [`/api/gcp/opened/{name}/close`](#google-cloud) | 202 | Delete the reader VM and its disk; optionally a snapshot Cloud Disk Explorer created |
+| `GET` | [`/api/gcp/leftovers`](#google-cloud) | 200 | Reader disks no VM uses (left at a reader's time limit) |
+| `POST` | [`/api/gcp/cleanup`](#google-cloud) | 200 | Delete them (`gcp cleanup --yes`) |
 | `GET` | [`/api/aws/profiles`](#aws) | 200 | AWS CLI profiles on this machine |
 | `GET` | [`/api/aws/identity`](#aws) | 200 | The account and identity signed in (`aws accounts`) |
 | `GET` | [`/api/aws/resources`](#aws) | 200 | EBS volumes and the account's snapshots in a region (`aws disks`) |
@@ -277,7 +284,11 @@ Server information.
 Response `200`:
 
 ```json
-{"version": "0.1.0.dev0", "find_limit": 5000, "home": "/home/me"}
+{"version": "0.1.0.dev0", "find_limit": 5000, "home": "/home/me",
+ "about": {"name": "Cloud Disk Explorer", "version": "0.1.0.dev0", "license": "AGPL-3.0-or-later",
+           "independence": "Cloud Disk Explorer is an independent open-source project. ...",
+           "also_independent": "It is likewise independent of Fox-IT, ...",
+           "trademarks": "Microsoft, Azure, Windows, BitLocker and Fluent are trademarks of ..."}}
 ```
 
 | Field | Meaning |
@@ -285,6 +296,7 @@ Response `200`:
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
+| `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
 
 ### GET /api/disks
 
@@ -300,7 +312,10 @@ Response `200`:
 ]
 ```
 
-`description` is the URL without its query string, `URL in FILE` for a URL file, or the image path.
+`description` is the URL without its query string, `URL in FILE` for a URL file, or the source as saved
+for other kinds (an image path, `ebs://...`, `gcp://...`, `optical:...`). Each disk also has a
+`placement` (where it lives, for the Explorer tree): see
+[The Explorer tree](#the-explorer-tree-where-each-disk-lives).
 
 ### POST /api/disks
 
@@ -316,14 +331,14 @@ Request body:
 | Field | Rules |
 |---|---|
 | `name` | 1 to 100 characters, with no `/`, `\` or control characters (after trimming whitespace) |
-| `url` | One of: an `http://` or `https://` URL; `@PATH` where `PATH` (with `~` expanded) is a readable file containing a single URL with no whitespace; or the path of an existing local file (an image) |
+| `url` | One of: an `http://` or `https://` URL; `@PATH` where `PATH` (with `~` expanded) is a readable file containing a single URL with no whitespace; the path of an existing local file (an image: raw, VHD, ISO/UDF, raw CD, DMG); `ebs://SNAPSHOT?region=R&profile=P` (checked for a valid snapshot ID); or `optical:DATA[+DESCRIPTOR][#TRACK]` (not empty, no whitespace; the parts are resolved when the disk is opened). `gcp://` sources are refused: `gcp open` makes them, with the reader VM's token |
 
 Response `201`: `{"name": "web01", "description": "https://.../abcd"}`
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `bad_name` | Missing or invalid name |
-| 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, a path that is not an existing file, or the configuration could not be written |
+| 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, an invalid `ebs://` or empty `optical:` source, a `gcp://` source, a path that is not an existing file, or the configuration could not be written |
 
 The contents of an `@` file are never included in a response, including errors. The URL is not
 tested; `GET /api/disks/{disk}` opens it.
@@ -360,14 +375,14 @@ Response `200`:
 
 | Field | Meaning |
 |---|---|
-| `size` | Blob or file size in bytes |
+| `size` | Blob or file size in bytes; for a DMG, the size of the disk inside; for an `optical:` source, the size of its track's data (or of the disc's address space, for a later-session track) |
 | `vhd` | VHD footer `{type, size}` (`type` is `fixed`, `dynamic`, `differencing` or `unknown`), or `null` for a raw image |
-| `written_bytes`, `page_ranges` | Total bytes and number of written page ranges (Azure page blobs only), else `null` |
-| `volumes[].label` | Volume label, as in `cdexp info`. Shadow copies of readable NTFS volumes appear as extra volumes `LABEL@vssN` (with `offset` `null`); encode `@` in URLs as is or as `%40`. |
+| `written_bytes`, `page_ranges` | Total bytes and number of written ranges: Azure page blobs (Get Page Ranges) and EBS snapshots (the blocks `ListSnapshotBlocks` lists), else `null` |
+| `volumes[].label` | Volume label, as in `cdexp info`. Shadow copies of readable NTFS volumes appear as extra volumes `LABEL@vssN` (with `offset` `null`); encode `@` in URLs as is or as `%40`. Optical images have one volume per directory tree (`0`, `0:rockridge`, `0:joliet`, `0:iso9660`; `iso`, `iso:joliet`, ... next to a hybrid ISO's partitions), APFS containers one per APFS volume (`LABEL:apfsN`); encode `:` as `%3A`. |
 | `volumes[].size` | Bytes |
-| `volumes[].fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, or `null`. For an encrypted volume, the filesystem inside if a saved key unlocks the volume (taken from `volumes.json`, or found by unlocking once with the saved key if nothing is recorded), else `null`. |
-| `volumes[].description` | Partition type and name, `LVM logical volume`, or `whole disk`. Encrypted volumes have a prefix: `Bitlocker (unlocked with saved key) · ` or ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` · `` (`Luks` for LUKS). |
-| `volumes[].offset` | Absolute byte offset on the disk, or `null` (LVM) |
+| `volumes[].fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, `iso9660` (the ISO 9660, Joliet and Rock Ridge trees), `udf`, `hfs`, `apfs`, `refs` (recognized, not browsable yet), or `null`. For an encrypted volume, the filesystem inside if a saved key unlocks the volume (taken from `volumes.json`, or found by unlocking once with the saved key if nothing is recorded), else `null`. |
+| `volumes[].description` | Partition type and name, `LVM logical volume`, `whole disk`, `X tree of the optical image`, `X tree of the raw CD image (2352-byte mode1 sectors)`, `APFS volume 'NAME'`, or `... (APFS container)`. A volume recognized but not readable yet ends with `(not readable yet: REASON)`, `fs_type` `null`. For a ReFS volume it starts with its version, cluster size and serial. Encrypted volumes have a prefix: `Bitlocker (unlocked with saved key) · ` or ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` · `` (`Luks` for LUKS). |
+| `volumes[].offset` | Absolute byte offset on the disk, or `null` (LVM, shadow copies, and raw CD tracks, whose data bytes are not contiguous on the disk) |
 | `volumes[].encryption` | `bitlocker`, `luks` or `null`. `luks` includes a volume whose LUKS header is detached (Linux Azure Disk Encryption), found as `cdexp unlock` finds it. |
 | `volumes[].key_saved` | `true` if a key is saved for this volume |
 | `volumes[].locked` | `true` for an encrypted volume that cannot be opened: no key is saved, or no filesystem is recorded and the saved key failed when tried. Unlock it with [`POST .../unlock`](#post-apidisksdiskvolumeslabelunlock). |
@@ -680,7 +695,11 @@ same options, and save their results in the same formats, byte for byte.
 | `diff` | Compare with… | analysis `diff` |
 | `timeline` | Timeline… | analysis `timeline` |
 | `check-volume`, `check-times`, `journal`, `index-slack` | Analyze menu | analyses of the same names |
-| `azure disks`, `open`, `renew`, `close` | Azure view | `/api/azure/...` |
+| `azure tenants`, `blobs`, `disks`, `open`, `renew`, `close`, `locate`, `place` | Azure view and the Explorer tree | `/api/azure/...`, `POST /api/disks/{disk}/locate`, `place` |
+| `aws accounts`, `disks`, `open`, `close` | AWS view | `/api/aws/...` |
+| `gcp projects`, `disks`, `open`, `close`, `cleanup` | Google Cloud view | `/api/gcp/...` |
+| `check-disk` | Check disk… | analysis `check-disk` (disk-level) |
+| `about` | About (title bar) | `GET /api/info` (`about`) |
 | `gui`, `--version` | — (the GUI itself; the title bar shows the version) | `GET /api/info` |
 
 ### Analyses
@@ -752,39 +771,55 @@ Errors: `502 azure` with the `az` message, `400 bad_request`.
 ### AWS
 
 These use boto3 with the AWS CLI's credential chain, as the CLI does. `profile` and `region` are
-optional everywhere (empty: `$AWS_PROFILE` or the default chain, and the profile's region).
+optional everywhere (empty: `$AWS_PROFILE` or the default chain, and the profile's region); when given,
+each must be 1-64 characters of letters, digits, `_`, `.`, `@`, `+` or `-` (`400 bad_request`).
 
-- `GET /api/aws/profiles`: `{"profiles": [...], "default": "$AWS_PROFILE or null"}`.
+- `GET /api/aws/profiles`: `{"profiles": [...], "default": "$AWS_PROFILE or null"}` (the profiles in this
+  machine's AWS configuration; an empty list when boto3 is not installed).
 - `GET /api/aws/identity?profile=&region=`: `{"account", "arn", "profile", "region"}`.
 - `GET /api/aws/resources?profile=&region=`: `{"region", "resources": [{"kind": "volume"|"snapshot", "id",
   "name" (Name tag), "sizeGb", "state", "encrypted", "instance", "instance_name", ...}]}`; volumes add
   `zone`, snapshots `volume`, `started`, `description`, `created_by_cdexp`.
 - `GET /api/aws/opened`: `{"NAME": {"snapshot", "region", "profile", "created_by_cdexp"}}`.
-- `POST /api/aws/open` `{"target", "name", "snapshot": bool, "region", "profile"}`: a job (kind `aws`).
-  `target` is a snapshot or volume ID or Name tag; `snapshot` must be `true` for a volume (that writes to
-  the account: a snapshot tagged `CreatedBy=CloudDiskExplorer`).
-- `POST /api/aws/opened/{name}/close` `{"delete_snapshot": bool}`: `{"closed": name}`. Deleting a
-  snapshot Cloud Disk Explorer did not create is refused (`409 not_ours`).
+- `POST /api/aws/open` `{"target", "name", "snapshot": bool, "region", "profile"}`: `202 {"job": Job}`
+  (kind `aws`). `target` is a snapshot or volume ID or Name tag; `snapshot` must be `true` for a volume
+  (that writes to the account: a snapshot tagged `CreatedBy=CloudDiskExplorer`), else the job fails with
+  the CLI's message. `400 bad_request` without a target, `400 bad_name`, `409 name_taken` when the name
+  is already saved.
+- `POST /api/aws/opened/{name}/close` `{"delete_snapshot": bool}`: `{"closed": name}`. `404 not_found`
+  for a name not opened with `aws open`; deleting a snapshot Cloud Disk Explorer did not create is
+  refused (`409 not_ours`).
 
 Errors: `502 aws` with the AWS message, `400 bad_request`. `POST /api/disks` also accepts
 `ebs://SNAPSHOT?region=R&profile=P` as `url`.
 
 ### Google Cloud
 
-These run `gcloud`, as the CLI does. `project` defaults to gcloud's.
+These run `gcloud`, as the CLI does. `project` defaults to gcloud's; `project` and `zone`, when given,
+must look like `contoso-ir-prod` and `europe-west1-b` (a lower-case letter, then 1-62 lower-case letters,
+digits or `-`; `400 bad_request`).
 
 - `GET /api/gcp/projects`: `{"projects": [{"id", "name", "number"}], "default"}`.
 - `GET /api/gcp/resources?project=ID`: `{"project", "resources": [{"kind": "disk"|"snapshot", "name", "zone",
-  "sizeGb", "state", "instance", "source", "encrypted", "created_by_cdexp"}]}`. Reader disks are left out.
+  "sizeGb", "state", "instance", "source", "encrypted", "created_by_cdexp"}]}`; snapshots also have `id`,
+  `sourceZone` and `created`. Reader disks are left out. `400 bad_request` when no project is given and
+  gcloud has no default.
 - `GET /api/gcp/opened`: `{"NAME": {"project", "zone", "snapshot", "vm", "disk", "created_by_cdexp", "started"}}`.
 - `POST /api/gcp/open` `{"target", "name", "snapshot": bool, "project", "zone", "hours", "spot": bool,
-  "new_reader": bool}`: a job (kind `gcp`) that creates the reader (or attaches the disk to a running one)
-  and waits until it serves. `snapshot` must be `true` for a disk. `opened` entries add `expires`, `device`
-  and `spot`.
-- `GET /api/gcp/leftovers?project=ID`: `[{"name", "zone", "sizeGb", "created"}]`, reader disks no VM uses.
-- `POST /api/gcp/cleanup` `{"project"}`: deletes them (`gcp cleanup --yes`); `{"deleted": [...]}`.
-- `POST /api/gcp/opened/{name}/close` `{"delete_snapshot": bool}`: a job (kind `gcp`). Deleting a
-  snapshot Cloud Disk Explorer did not create is refused (`409 not_ours`).
+  "new_reader": bool}`: `202 {"job": Job}` (kind `gcp`) that creates the reader (or attaches the disk to a
+  running one) and waits until it serves. `target` is a snapshot or disk name (a lower-case letter, then
+  up to 62 lower-case letters, digits or `-`; else `400 bad_request`); `snapshot` must be `true` for a
+  disk; `hours` a number (`400 bad_request` otherwise; 0.17-168, checked by the job, default 8);
+  `400 bad_name`, `409 name_taken` as for AWS. `opened` entries add `expires` (Unix time when Google
+  deletes the reader VM), `device` (`evidence`, `evidence-2`, ...) and `spot`.
+- `GET /api/gcp/leftovers?project=ID`: `[{"name", "zone", "sizeGb", "created"}]`, reader disks (labelled
+  `cdexp-role=reader`) that no VM uses: left when Google deleted their reader at its time limit.
+- `POST /api/gcp/cleanup` `{"project"}`: deletes them, forgets the names that read them, and deletes the
+  IAP firewall rule when no reader is left (`gcp cleanup --yes`); `200 {"deleted": [disk names]}`.
+- `POST /api/gcp/opened/{name}/close` `{"delete_snapshot": bool}`: `202 {"job": Job}` (kind `gcp`): deletes
+  the reader VM and its disk, or only detaches and deletes this disk when the reader serves other names.
+  `404 not_found` for a name not opened with `gcp open`; deleting a snapshot Cloud Disk Explorer did not
+  create is refused (`409 not_ours`).
 
 Errors: `502 gcp` with the gcloud message, `400 bad_request`. `POST /api/disks` refuses `gcp://`
 sources: they are made by `gcp open`, which holds the reader's token.
@@ -807,11 +842,13 @@ sources: they are made by `gcp open`, which holds the reader's token.
 | `azure` | `blob` | tenant, subscription and `resource_group` when known (`null` until located), `storage_account`, `container`, `blob` | … → resource group → Storage accounts → account → container → blob |
 | `gcp` | `snapshot` | `project`, `zone`, `resource_name` (snapshot), `instance` (VM of the source disk), `source_disk` | Google Cloud → project → zone → VM instances → VM (or Disks and snapshots) |
 | `aws` | `snapshot` | `account`, `region`, `resource_id` (snapshot ID), `resource_name` (Name tag), `instance`, `instance_name`, `volume` | AWS → account → region → Instances → instance (or Volumes and snapshots) |
-| `unplaced` | — | `host` | Unplaced SAS URLs (a managed snapshot's SAS URL names no snapshot) |
+| `unplaced` | — | `host` | Unplaced SAS URLs (a managed snapshot's SAS URL names no snapshot; any other HTTP(S) URL) |
 | `local` | — | `path` | Local images |
 
 Placements are saved in `~/.config/clouddiskexplorer/placements.json` when a disk is opened through
-Azure, and worked out from the URL for blob SAS URLs. Any of the tenant and subscription names may be
+Azure, AWS or Google Cloud, and worked out from the source otherwise: from the URL for blob SAS URLs,
+from the snapshot ID and region for an `ebs://` source (`account` `null`), from the project and zone
+for a `gcp://` source. Any of the tenant and subscription names may be
 `null` when `az` is not signed in; the tree then shows the GUIDs.
 
 - `POST /api/disks/{disk}/locate` (no body): find a blob URL's subscription and resource group
@@ -917,6 +954,9 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 | `not_ready` | 409 | Results asked for a job that is running, failed, or is not an analysis |
 | `bad_format` | 400 | A result format the analysis does not offer |
 | `azure` | 502 | An `az` call failed (its message, scrubbed) |
+| `aws` | 502 | An AWS call failed (its message, scrubbed) |
+| `gcp` | 502 | A `gcloud` call failed (its message, scrubbed) |
+| `name_taken` | 409 | `azure open`, `aws open` or `gcp open` with a name that is already saved |
 | `not_ours` | 409 | Close with `delete_snapshot` for a snapshot Cloud Disk Explorer did not create |
 | `internal` | 500 | Unexpected server error |
 

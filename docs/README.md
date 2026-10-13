@@ -1,8 +1,9 @@
 # Cloud Disk Explorer documentation
 
-Cloud Disk Explorer browses and extracts files from Azure VM disks over a read-only SAS URL, using HTTP range
-requests, without downloading the disk. Start with the [project README](../README.md) for an
-overview, then use the pages below.
+Cloud Disk Explorer browses and extracts files from cloud VM disks (Azure managed disks and VHD blobs, Amazon
+EBS snapshots, Google Cloud snapshots) and from optical and Apple disk images, using HTTP range requests,
+without downloading the disk. Start with the [project README](../README.md) for an overview, then use the
+pages below.
 
 ## Using Cloud Disk Explorer
 
@@ -11,6 +12,7 @@ overview, then use the pages below.
 | [user-guide/cli.md](user-guide/cli.md) | Complete command-line reference: every subcommand and flag, path syntax, volume labels, output formats, files and permissions, and an end-to-end investigation walkthrough |
 | [user-guide/gui.md](user-guide/gui.md) | How to launch and use the graphical browser (`cdexp gui`), and its security model |
 | [reference/gui-api.md](reference/gui-api.md) | The GUI server's HTTP API: endpoints, parameters, JSON shapes, status and error codes, authentication |
+| [screenshots/README.md](screenshots/README.md) | What each screenshot in `docs/screenshots/` shows |
 
 ## Azure
 
@@ -18,6 +20,13 @@ overview, then use the pages below.
 |---|---|
 | [azure/access-and-snapshots.md](azure/access-and-snapshots.md) | Where SAS URLs come from, why Cloud Disk Explorer reads snapshots and never live disks, and the limits that matter |
 | [azure/disk-encryption.md](azure/disk-encryption.md) | Reading disks protected by Azure Disk Encryption (BitLocker and dm-crypt keys in Key Vault) |
+
+## AWS and Google Cloud
+
+| Page | Description |
+|---|---|
+| [design/aws.md](design/aws.md) | Reading EBS snapshots through the EBS direct APIs: the read path, commands and state, tests |
+| [design/gcp.md](design/gcp.md) | Google Cloud has no snapshot read API: the reader VM, the IAP tunnel, faster and cheaper readers, measurements, and a real Windows disk test |
 
 ## Forensics
 
@@ -34,7 +43,8 @@ overview, then use the pages below.
 | [architecture.md](architecture.md) | Module map, data flow from SAS URL to index, on-disk layouts and schema, and threading |
 | [design/remote-block-layer.md](design/remote-block-layer.md) | Design of the page cache and HTTP request strategy in `blob.py` |
 | [design/metadata-prefetch.md](design/metadata-prefetch.md) | Design of the batched metadata prefetch planners for NTFS, ext and XFS |
-| [design/refs-plan.md](design/refs-plan.md) | Plan (proposed): ReFS support: where ReFS shows up on Azure, the available parsers and why we write our own, the format, phases, risks |
+| [design/optical-and-apple-images.md](design/optical-and-apple-images.md) | Optical and Apple images in blob storage: ISO 9660/Joliet/Rock Ridge, our own UDF reader, raw CD images (BIN/CUE, MDF/MDS, NRG, CloneCD, CD-Extra), DMG with HFS+ and APFS; what was verified and how; CDI pending |
+| [design/refs-plan.md](design/refs-plan.md) | Plan (approved, Phase 0 done): ReFS support: where ReFS shows up on Azure, the available parsers and why we write our own, the format, phases, risks |
 | [design/fast-mft-parser.md](design/fast-mft-parser.md) | Design of the minimal NTFS MFT record parser used to build the index |
 | [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md) | Finding: dissect.fve misreads BitLocker Encrypt-On-Write volumes, and Cloud Disk Explorer's workaround (reported upstream) |
 | [findings/dissect-ntfs-attribute-header.md](findings/dissect-ntfs-attribute-header.md) | Finding: dissect.ntfs drops attributes near the end of full MFT records (reported upstream) |
@@ -55,7 +65,7 @@ overview, then use the pages below.
 | Page | Description |
 |---|---|
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Development setup, code style, tests, commit messages, and security-sensitive areas |
-| [testing.md](testing.md) | Running the tests, what each test covers, fixtures, and the Azure integration checks |
+| [testing.md](testing.md) | Running the tests, what each test covers, fixtures and their generators, independent checks (libmirage, hdiutil), and the cloud integration checks |
 | [../SECURITY.md](../SECURITY.md) | Threat model and how to report a vulnerability |
 | [../CHANGELOG.md](../CHANGELOG.md) | Changes by version |
 | [../frontend/README.md](../frontend/README.md) | Building and developing the GUI frontend |

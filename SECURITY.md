@@ -11,6 +11,7 @@ how, and where the limits are. It also explains how to report a vulnerability.
 - [Credentials](#credentials)
 - [The local GUI server](#the-local-gui-server)
 - [What Cloud Disk Explorer writes to Azure](#what-cloud-disk-explorer-writes-to-azure)
+- [What Cloud Disk Explorer writes to AWS and Google Cloud](#what-cloud-disk-explorer-writes-to-aws-and-google-cloud)
 - [The audit log](#the-audit-log)
 - [Local data at rest](#local-data-at-rest)
 - [Known limitations](#known-limitations)
@@ -43,8 +44,10 @@ maintained release branches yet.
 | Asset | Why it matters |
 |---|---|
 | Integrity of extracted evidence and its manifest | Findings and court testimony depend on it |
-| The source disk and snapshot in Azure | Cloud Disk Explorer must not change evidence |
+| The source disk and snapshot in Azure, AWS or Google Cloud | Cloud Disk Explorer must not change evidence |
 | SAS URLs | Anyone with one can read the disk until it expires or is revoked |
+| AWS and Google Cloud sign-ins | They act in the investigator's accounts; Cloud Disk Explorer uses them but never stores them |
+| A Google Cloud reader VM's token | With network access to the reader (through IAP), it reads the disk the reader serves |
 | Encryption keys (BEK files, recovery passwords, LUKS passphrases, Key Vault secrets) | They decrypt the volume |
 | The investigator's workstation | Hostile evidence must not compromise it |
 
@@ -54,7 +57,8 @@ maintained release branches yet.
 | HTTP responses from the storage endpoint | Trusted for integrity only as far as TLS and the SAS URL's host are. Cloud Disk Explorer checks status codes and lengths. |
 | The investigator's command line, configuration and local files | Trusted |
 | Requests to the GUI server | Untrusted until authenticated (other local users, other web pages in the browser) |
-| Output of the `az` CLI | Trusted (it is the investigator's own login) |
+| Output of the `az` CLI, of `gcloud`, and of boto3 calls | Trusted (the investigator's own sign-ins) |
+| Bytes of optical and Apple images (ISO 9660, UDF, raw CD sectors and their CUE/MDS/NRG/CCD descriptors, DMG chunk tables and chunks, HFS+, APFS) | **Untrusted**, like any disk image |
 
 ## Hostile disk images
 
@@ -65,7 +69,17 @@ mislead or exploit the analysis tool.
 
 Partitions, LVM, BitLocker, LUKS and filesystems are parsed by Fox-IT's
 [dissect](https://github.com/fox-it/dissect) libraries, and NTFS MFT records for the index by
-Cloud Disk Explorer's own `mftfast.py`.
+Cloud Disk Explorer's own `mftfast.py`. Newer formats add parsers, each a place where crafted input meets
+code:
+
+| Parser | Whose | Notes |
+|---|---|---|
+| UDF (`udf.py`) | Ours | Checks descriptor tag checksums; directory depth limited to 256 and directories tracked against loops; at most 4096 allocation-extent continuations per file; the VAT search reads at most 256 MiB of trailing zeros and 2048 sectors. Sparable partitions and named streams are refused with a reason |
+| ISO 9660, Joliet, Rock Ridge | pycdlib | A strict parser: unusual structures raise errors, which mean "not readable" for that tree |
+| Raw CD sectors and CUE, MDS, NRG, CCD descriptors (`rawcd.py`) | Ours | Only select which sectors and offsets to read; an NRG chunk list over 16 MiB is refused |
+| DMG chunk tables (`udif.py`) | Ours | The XML property list is parsed with Python's `plistlib`, which refuses XML entity declarations. See the decompression caps below |
+| HFS+ | libfshfs (C, LGPL, "experimental") | Runs native code on hostile input, unlike the rest of Cloud Disk Explorer; it is optional (the `[apple]` extra) |
+| APFS | dissect.apfs | Pure Python, like the other dissect parsers |
 
 - Filesystem detection treats any parser exception as "not this filesystem". An LVM parse failure is
   ignored.
@@ -85,7 +99,16 @@ Cloud Disk Explorer's own `mftfast.py`.
 - Prefetch planners only decide what to download. If the ext or XFS planner fails on bad metadata
   (for example an unexpected B+tree block), the build logs it and falls back to the plain walk.
 - File names are stored as text with undecodable bytes escaped (`\xNN`), so a name that isn't
-  valid UTF-8 can't stop an index build.
+  valid UTF-8 can't stop an index build. A lone UTF-16 surrogate (half an emoji, which NTFS, exFAT,
+  FAT, Joliet and UDF accept) is stored and shown as `\uD83D` text (`names.py`); before 2026-10-13 one
+  such NTFS name stopped the whole index build and made its file unreadable (dissect.cstruct decoded it
+  strictly; patched to `surrogatepass`). Those file systems forbid `\`, so the escaped text cannot be
+  confused with another real name there; on ext/XFS a name that really contains `\xff` text and a
+  non-UTF-8 name can share a path, and both rows are kept.
+- **Decompression bombs in DMGs.** A DMG chunk could be a few kilobytes that expand to gigabytes. Since
+  commit `ae3a28c`, zlib, bzip2 and LZMA chunks stop at the chunk's declared size; LZFSE streams are
+  walked block by block (Apple's header layouts) and refused before decompressing if they declare more;
+  a chunk declaring more than 64 MiB is refused. Encrypted DMGs are refused, not parsed.
 - Cloud Disk Explorer's own decoders for WOF compression (`xpress.py`, `lzx.py`) reject over-subscribed Huffman
   codes, matches that reach before the start of the output, and truncated input. Each chunk must
   decompress to exactly its expected size. Any failure, including an unexpected exception inside a
@@ -124,7 +147,10 @@ The manifest maps each original path to the actual output file.
 A file name can contain escape sequences that change terminal colors, rewrite the screen, set the
 window title, or on some terminals do worse. The CLI never prints a name from the evidence raw:
 non-printable characters are shown as `\xNN`, `\uNNNN` or `\UNNNNNNNN` escapes (`cli._printable`). This applies to `ls`, `tree`,
-`find`, `stat`, `info`, `timeline`, `collect --dry-run` and the `cp` progress lines. File contents
+`find`, `stat`, `info`, `timeline`, `collect --dry-run` and the `cp` progress lines. One exception: a
+zero-width joiner *between two emoji* is part of an emoji sequence (a family, a flag) and is shown as is;
+anywhere else it is escaped. Right-to-left overrides and other invisible characters are always escaped.
+The GUI applies the same rule (`printable` in `frontend/src/format.ts`). File contents
 written by `cat` are not escaped: `cat` writes bytes unchanged, so redirect it to a file rather than
 to your terminal when the content is untrusted.
 
@@ -175,6 +201,33 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
 Avoid exposing the URL yourself: don't pass it on the command line (shell history, process list),
 and prefer `@FILE`, stdin (`add NAME -`), `CDEXP_URL`, or `cdexp azure open`. Use short SAS
 durations, and revoke access with `cdexp azure close` when done.
+
+### AWS sign-ins
+
+Cloud Disk Explorer uses boto3 with the AWS CLI's credential chain (`--profile` or `AWS_PROFILE`,
+`aws login`, SSO, environment variables). It never stores AWS credentials: `sources.json` and `aws.json`
+hold only the snapshot ID, region and profile name. The EBS direct APIs return a short-lived token per
+block; these stay in memory and are never written to the audit log (which records the operation, block
+index, status and time), and are renewed before they expire.
+
+### Google Cloud sign-in and the reader VM
+
+`gcp` commands run `gcloud` with its existing sign-in; nothing is stored. Each reader VM gets a random
+token (32 bytes, URL-safe):
+
+- It is stored locally in `CONFIG/gcp/VM.token` (0600) and sent as the `?token=` query of requests
+  through the tunnel; Cloud Disk Explorer removes query strings from everything it logs or shows.
+- It reaches the VM as **instance metadata** (`cdexp-token`). Anyone who can read the VM's metadata in the
+  project can read it; using it also needs network access to the reader, which the firewall limits to
+  Google's IAP range, so it also needs permission to open IAP tunnels in the project.
+- The reader logs requests (time, client, method, range, status, size) to its standard error, kept in the VM's systemd journal, without
+  the token.
+
+The reader VM has no external IP and no service account (so it cannot call Google Cloud APIs), runs the
+block server as a throwaway systemd user that can only read block devices, in a read-only view of the file
+system, and serves only devices named `evidence` or `evidence-N`. The disk made from the snapshot is
+attached **read-only** (a hypervisor guarantee). Between the investigator's machine and Google the IAP
+tunnel is encrypted; between IAP and the VM inside Google's network the reader speaks plain HTTP.
 
 ### Encryption keys
 
@@ -259,6 +312,26 @@ These use your existing `az login` and its permissions. Azure records them in th
 activity log. A snapshot is a point-in-time copy, and the source disk and its VM are not modified.
 See [docs/azure/access-and-snapshots.md](docs/azure/access-and-snapshots.md).
 
+## What Cloud Disk Explorer writes to AWS and Google Cloud
+
+| Operation | Writes | When |
+|---|---|---|
+| Reading an EBS snapshot | **Nothing.** `ListSnapshotBlocks` and `GetSnapshotBlock` only | Always |
+| `cdexp aws accounts`, `aws disks` | Nothing | |
+| `cdexp aws open SNAPSHOT` | Nothing | Explicit command |
+| `cdexp aws open VOLUME --snapshot` | A snapshot of the volume, tagged `CreatedBy=CloudDiskExplorer`. **Without `--snapshot`, nothing is created.** | Explicit command and flag |
+| `cdexp aws close NAME --delete-snapshot` | Deletes the snapshot, **only if Cloud Disk Explorer created it** (recorded in `aws.json`) **and** it carries the tag | Explicit command and flag |
+| `cdexp gcp projects`, `gcp disks` | Nothing | |
+| `cdexp gcp open SNAPSHOT` | A disk made from the snapshot, a reader VM (or, if this machine already runs one in the zone, the disk attached to it), and the firewall rule `cdexp-allow-iap-to-reader` (IAP's range to port 8443 on VMs tagged `cdexp-reader`) if missing; all labelled `created-by=clouddiskexplorer` (the rule by name and description) | Explicit command |
+| `cdexp gcp open DISK --snapshot` | Also a snapshot of the disk, labelled | Explicit command and flag |
+| Google, after `--hours` (default 8) | Deletes the reader VM (`--max-run-duration`, DELETE action), even if Cloud Disk Explorer is not running. The read-only disk stays (Google does not auto-delete read-only disks) and keeps costing until `gcp close` or `gcp cleanup` | Time limit |
+| `cdexp gcp close NAME` | Deletes the reader VM and its disk (or, if other names share the reader, detaches and deletes only this disk), and the firewall rule when no reader is left; `--delete-snapshot` also deletes a snapshot Cloud Disk Explorer took | Explicit command |
+| `cdexp gcp cleanup --yes` | Deletes reader disks no VM uses, and the firewall rule when no reader is left | Explicit command and flag |
+
+Every deletion first checks the label or tag and refuses resources Cloud Disk Explorer did not make. The
+source volumes and disks are never modified. Cloud audit logs (CloudTrail, Cloud Audit Logs) record these
+operations.
+
 ## The audit log
 
 Each remote disk's cache directory has an `audit.jsonl` with one line per HTTP request attempt:
@@ -290,7 +363,11 @@ you put them. Treat all of these as evidence:
 
 These are known weaknesses in the current version:
 
-- **No resource limits** on parsing hostile images (see [Parser faults](#parser-faults)).
+- **No resource limits** on parsing hostile images (see [Parser faults](#parser-faults)), apart from the
+  bounds listed there (DMG chunk decompression, UDF depth and extents, exFAT chains).
+- **Native code on hostile input**: HFS+ is parsed by libfshfs, a C library marked experimental.
+- **The Google Cloud reader's token** is readable from the VM's instance metadata by project members
+  who can read instance metadata, and the IAP-to-VM leg is plain HTTP inside Google's network.
 - **Secrets as arguments**: `unlock --recovery-password` and `--passphrase`, and SAS URLs given
   directly as `DISK` arguments, are visible in the process list.
 - **Unlock rate limit in memory**: the GUI's failed-attempt count starts again when the server

@@ -27,11 +27,19 @@ uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/pytest
 ```
 
-The `dev` extra installs pytest. Some tests build a FAT image with macOS `hdiutil` and are skipped
-on other platforms. See [docs/testing.md](docs/testing.md).
+The `dev` extra installs pytest and the optional libraries the tests use: boto3 (the `[aws]` extra) and
+lzfse, libfshfs-python and dissect.apfs (the `[apple]` extra). pycdlib (ISO 9660) is a regular dependency.
+Some tests build a FAT image with macOS `hdiutil` and are skipped on other platforms. See
+[docs/testing.md](docs/testing.md).
+
+| Extra | Installs | For |
+|---|---|---|
+| `[aws]` | `boto3[crt]` | `cdexp aws` and `ebs://` sources (the CRT part is needed for `aws login` credentials) |
+| `[apple]` | `lzfse`, `libfshfs-python`, `dissect.apfs` | DMGs with LZFSE chunks, HFS+ and APFS |
 
 To work on the `azure` subcommands or `unlock --keyvault`, install the
-[Azure CLI](https://aka.ms/azure-cli). Use a test subscription.
+[Azure CLI](https://aka.ms/azure-cli); for `gcp`, the [Google Cloud CLI](https://cloud.google.com/sdk);
+for `aws`, the AWS CLI (to sign in). Use test accounts, subscriptions and projects.
 
 ### Frontend
 
@@ -62,8 +70,10 @@ See [frontend/README.md](frontend/README.md) for details.
 | `cdexp/gui/` | The GUI server, and `static/` with the built frontend |
 | `frontend/` | GUI frontend source |
 | `tests/` | pytest tests |
-| `tests/fixtures/` | Committed test images (ext4, XFS and NTFS; LUKS2 with ext4 inside) and the scripts that build them |
-| `tests/azure/` | Scripts that seed test VMs with known files |
+| `tests/fixtures/` | Committed test images and the scripts that build them: file systems and names (`make-*.sh`, Docker), optical images (`make-optical.sh`: macOS and Docker parts), DMGs (`make-dmg.sh`, macOS only), raw CD images (`make-rawcd.py`, generated at test time, cross-checked with `rawcd-libmirage.py`). See [docs/testing.md](docs/testing.md#fixtures) |
+| `tests/azure/` | Scripts that seed Azure test VMs with known files |
+| `tests/aws/` | `make-snapshot.py`: an EBS snapshot written from a local image, for the live AWS test |
+| `tests/gcp/` | `seed-windows.ps1`: seeds a Google Cloud Windows VM and publishes Windows' own hashes |
 | `docs/` | Documentation. See [docs/README.md](docs/README.md). |
 | `spike/` | Early experiments. Not part of the package. |
 
@@ -102,9 +112,9 @@ Every change needs tests, and `pytest` must pass. In particular:
 - Changes to the manifest keep `cp`, `collect` and the GUI export in step
   (`test_cp_manifest_header_matches_gui`).
 
-If a change affects how real Azure disks are read (the block layer, volumes, encryption, parsers),
-also run the [Azure integration checks](docs/testing.md#azure-integration-checks) and record the
-results in [docs/research-log.md](docs/research-log.md).
+If a change affects how real cloud disks are read (the block layer, volumes, encryption, parsers),
+also run the [cloud integration checks](docs/testing.md#cloud-integration-checks) and record the
+results in [docs/research-log.md](docs/research-log.md) or the matching design note.
 
 ## Commit messages
 
@@ -156,7 +166,7 @@ A SAS URL grants read access to the disk to anyone who has it.
 - Exception messages from `requests` and `urllib3` include the URL. Don't pass them through
   unscrubbed.
 
-### Read-only toward Azure
+### Read-only toward Azure, AWS and Google Cloud
 
 - `blob.py` sends only `HEAD` and `GET` to the storage service. Keep it that way.
 - Only the `azure` subcommands (`open`, `renew`, `close`) change anything in Azure, and only when
@@ -165,6 +175,11 @@ A SAS URL grants read access to the disk to anyone who has it.
   read a Key Vault secret and change nothing.
 - Cloud Disk Explorer never grants access to a disk directly, only to snapshots.
 - Tests must not call Azure; stub `azure.az`.
+- The same rules hold for AWS and Google Cloud: only `aws open --snapshot` and `gcp open` create anything
+  (snapshots, and for Google Cloud a disk copy, a reader VM and an IAP firewall rule), everything created
+  is tagged `CreatedBy=CloudDiskExplorer` or labelled `created-by=clouddiskexplorer`, and deletion checks
+  the tag or label first. Tests stub `aws`/`ebs` clients and `gcp` functions (see `tests/test_ebs.py`,
+  `tests/test_gcp.py`); none reach a cloud, except the opt-in `CDEXP_AWS_SNAPSHOT` test.
 
 ### The GUI server
 

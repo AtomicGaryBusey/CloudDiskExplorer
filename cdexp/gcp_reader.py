@@ -13,7 +13,8 @@ serves the raw block device over HTTP, as an Azure page blob is served over a SA
 
 It parses nothing on the disk, so hostile evidence runs through no parser on the VM. The device is opened
 read-only, and the disk is attached read-only besides. Each request is logged (without the token) to
-stderr, which the VM's serial console keeps.
+stderr; on the reader VM the server runs under systemd-run, so that is the cdexp-reader unit's journal
+(not checked on a VM; the VM is deleted with its journal when the reader is closed).
 
 Standard library only: it runs on a stock Debian image as `python3 gcp_reader.py DIRECTORY PORT TOKEN_FILE`
 (DIRECTORY holds the devices: /dev/disk/by-id on the VM). Disks attached later are served as they appear.

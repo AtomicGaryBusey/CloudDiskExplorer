@@ -1,12 +1,16 @@
 # Cloud Disk Explorer architecture
 
-This page describes how Cloud Disk Explorer is put together: the modules, how data flows from a SAS URL to a file
-on your disk, what Cloud Disk Explorer stores locally, and how threads share state. It describes the code as it
-is. For why it is built this way, see the design notes:
+This page describes how Cloud Disk Explorer is put together: the modules, how data flows from a source (an Azure
+SAS URL, an EBS snapshot, a Google Cloud reader VM, any HTTPS URL or a local image) to a file on your disk, what
+Cloud Disk Explorer stores locally, and how threads share state. It describes the code as it is. For why it is
+built this way, see the design notes:
 
 - [design/remote-block-layer.md](design/remote-block-layer.md): the page cache and request strategy
 - [design/metadata-prefetch.md](design/metadata-prefetch.md): prefetch planners for filesystem metadata
 - [design/fast-mft-parser.md](design/fast-mft-parser.md): the NTFS MFT record parser
+- [design/aws.md](design/aws.md): EBS snapshots through the EBS direct APIs
+- [design/gcp.md](design/gcp.md): Google Cloud snapshots through a reader VM
+- [design/optical-and-apple-images.md](design/optical-and-apple-images.md): ISO 9660, UDF, raw CD images, DMG
 
 Measurements and experiments are in the [research log](research-log.md).
 
@@ -22,7 +26,7 @@ Measurements and experiments are in the [research log](research-log.md).
   - [7. Reading and extracting files](#7-reading-and-extracting-files)
   - [8. The CLI](#8-the-cli)
   - [9. The GUI](#9-the-gui)
-  - [10. Azure helpers](#10-azure-helpers)
+  - [10. Cloud helpers: Azure, AWS, Google Cloud](#10-cloud-helpers-azure-aws-google-cloud)
 - [On-disk layout](#on-disk-layout)
 - [Threading](#threading)
 - [Dependencies](#dependencies)
@@ -37,19 +41,33 @@ partitions, LVM, BitLocker, LUKS and filesystems. It builds a local SQLite index
 files, so browsing does not touch the network. File contents are fetched when you read or extract
 them.
 
+The same block layer serves the other sources: an EBS snapshot read block by block through the EBS direct
+APIs (`ebs.py`), and a Google Cloud snapshot served by a short-lived reader VM through an IAP tunnel
+(`gcp.py`, `gcp_reader.py`). Above it, container layers turn other image formats into a disk or a volume:
+Apple disk images (`udif.py`), raw CD images (`rawcd.py`), and optical file systems (`optical.py` with
+pycdlib for ISO 9660, Joliet and Rock Ridge; `udf.py`, our own UDF reader). HFS+ and APFS inside DMGs are
+read by `apple.py` through libfshfs and dissect.apfs.
+
 ```mermaid
 flowchart TD
-    SAS["SAS URL / local image"] --> RD["RemoteDisk (blob.py)<br/>HEAD + ranged GET"]
+    SAS["SAS URL / HTTPS URL / local image"] --> RD["RemoteDisk (blob.py)<br/>HEAD + ranged GET"]
     SAS --> LD["LocalDisk (blob.py)"]
+    EBS["ebs://SNAPSHOT"] --> ED["EbsSnapshotDisk (ebs.py)<br/>ListSnapshotBlocks + GetSnapshotBlock"]
+    GCP["gcp://PROJECT/ZONE/VM/DEVICE"] --> TUN["IAP tunnel (gcp.py)"] --> RD
+    ED --> VOL
+    RD --> DMG{"DMG? (udif.py)"}
+    LD --> DMG
+    DMG -- yes --> UD["UdifDisk<br/>chunks decompressed on demand"] --> VOL
+    OPT["optical:DATA+CUE/MDS/CCD"] --> CK["CookedDisk (rawcd.py)<br/>2048-byte data sectors"] --> VOL
     RD <--> PC[("Page cache<br/>chunks.bin + bitmap")]
     RD --> AU[("audit.jsonl")]
     RD --> PR[("pageranges.json")]
     RD --> VOL
-    LD --> VOL["volumes() (disk.py)<br/>partitions, LVM"]
+    LD --> VOL["volumes() (disk.py)<br/>partitions, LVM, APFS volumes,<br/>optical trees, raw CD tracks"]
     VOL --> ENC{"encrypted?"}
     ENC -- "BitLocker / LUKS" --> UNL["unlock() (disk.py)<br/>dissect.fve + fvefix.py"]
     ENC -- no --> FS
-    UNL --> FS["detect_filesystem() (disk.py)<br/>dissect NTFS, ext, XFS, FAT, exFAT"]
+    UNL --> FS["detect_filesystem() (disk.py)<br/>dissect NTFS, ext, XFS, FAT; exFAT, UDF (own);<br/>ISO 9660 (pycdlib); HFS+, APFS"]
     FS --> IDX["build_index() (index.py)<br/>prefetch planners, mftfast.py"]
     IDX --> DB[("index-LABEL.sqlite")]
     DB --> CLI["CLI (cli.py)"]
@@ -74,6 +92,18 @@ flowchart TD
 | `cdexp/files.py` | Open an index entry's data, stream it with windowed prefetch, hash it, choose safe output paths | `open_entry`, `node_runs`, `stream`, `extract`, `prefetch_entries`, `safe_destination` |
 | `cdexp/targets.py` | Built-in `collect` artifact sets and pattern matching | `TARGETS`, `DEFAULTS`, `compile_pattern`, `select` |
 | `cdexp/azure.py` | Azure operations through the `az` CLI | `az`, `list_resources`, `find`, `create_snapshot`, `grant_read`, `revoke`, `delete_snapshot`, `readability_warning`, `write_secret` |
+| `cdexp/ebs.py` | EBS snapshots as a disk: `ListSnapshotBlocks` (written 512 KiB blocks and tokens), `GetSnapshotBlock` (SHA-256 checked), on RemoteDisk's page cache and audit log | `EbsSnapshotDisk`, `parse`, `make_source`, `client` |
+| `cdexp/aws.py` | EC2 and STS through boto3 and the AWS CLI's credential chain; snapshots tagged `CreatedBy=CloudDiskExplorer` | `identity`, `resources`, `find`, `create_snapshot`, `delete_snapshot`, `wait_readable`, `AwsError` |
+| `cdexp/gcp.py` | Google Cloud through `gcloud`: reader VMs (create, share, time limit, Spot), leftovers, the IAP firewall rule and tunnel, `gcp://` sources | `gcloud`, `resources`, `start_reader`, `attach_to_reader`, `stop_reader`, `release_disk`, `leftover_disks`, `Tunnel`, `wait_until_serving`, `open_reader`, `GcpError` |
+| `cdexp/gcp_reader.py` | The block server a reader VM runs (standard library only): `HEAD`/`GET` with one `Range` on `/disk/NAME` (devices named `evidence`, `evidence-N`), token required, nothing parsed | `make_server`, `main` |
+| `cdexp/optical.py` | ISO 9660, Joliet and Rock Ridge trees through pycdlib (data read from each file's extents); recognizing an image's trees from its descriptors | `recognize`, `trees`, `OpticalFS`, `RunStream`, `TREES` |
+| `cdexp/udf.py` | UDF 1.02-2.60, our own reader (ECMA-167 / OSTA UDF): file entries, all allocation descriptor types, metadata and virtual (VAT) partitions, deleted identifiers | `UdfFS`, `UdfError` |
+| `cdexp/rawcd.py` | Raw CD images (2352/2448/2368-byte sectors) as 2048-byte data sectors; CUE, MDS, NRG and CCD descriptors; later-session tracks as the disc's address space | `detect`, `CookedStream`, `SessionView`, `CookedDisk`, `parse_cue`, `parse_mds`, `nrg_tracks`, `parse_ccd`, `open_optical` |
+| `cdexp/udif.py` | Apple disk images (UDIF): the `koly` trailer and `blkx` chunk tables; chunks fetched and decompressed on demand (raw, ADC, zlib, bzip2, LZFSE, LZMA), output capped at each chunk's declared size | `UdifDisk`, `is_udif`, `encrypted_reason`, `adc_decompress`, `UdifError` |
+| `cdexp/apple.py` | HFS+ (libfshfs) and APFS (dissect.apfs, one volume per APFS volume in a container) | `HfsFS`, `ApfsFS`, `apfs_volumes`, `is_hfs`, `is_apfs_container` |
+| `cdexp/names.py` | Names that are not valid Unicode: lone UTF-16 surrogates shown and stored as `\uD83D`; dissect.cstruct's UTF-16 decoding patched to `surrogatepass` | `escape_lone_surrogates`, `decode_utf16`, `patch_wchar` |
+| `cdexp/placement.py` | Where each saved disk lives, for the Explorer tree (Azure, AWS, Google Cloud, local, unplaced) | `of`, `record`, `from_aws`, `from_gcp`, `locate`, `place` |
+| `cdexp/about.py` | The independence and trademark statement shown by `cdexp about` and the GUI's About box | `text`, `as_json` |
 | `cdexp/gui/__init__.py` | Registers the `gui` subcommand (imports the server lazily) | `register` |
 | `cdexp/gui/server.py` | HTTP server: routing, authentication, tickets, unlock requests, static files, browser launch | `App`, `Handler`, `make_server`, `run`, `launch_browser`, `write_launch_file` |
 | `cdexp/gui/state.py` | Open disks, volumes and indexes shared across request threads; unlock verification and rate limiting; error scrubbing | `Library`, `DiskState`, `VolumeState`, `DiskView`, `SharedIndex`, `ApiError`, `scrub`, `entry_json`, `resolve_entry`, `UNLOCK_FAILURES`, `UNLOCK_WINDOW` |
@@ -90,9 +120,20 @@ flowchart TD
 saved name is looked up in `sources.json` (a value starting with `@` names a file that holds the URL
 and is read on each call); otherwise an `http(s)://` string or an existing path is used as is.
 
-`disk.open_source(source, cache_dir)` returns a `RemoteDisk` for URLs and a `LocalDisk` for paths.
-Both expose the same small interface: `read`, `seek`, `tell`, `size`, `cache_path`, `allocated`,
-`stats` and `prefetch_ranges`.
+`disk.open_source(source, cache_dir)` returns a `RemoteDisk` for URLs, an `EbsSnapshotDisk` for
+`ebs://SNAPSHOT?region=R&profile=P`, a reader-VM disk for `gcp://PROJECT/ZONE/VM/DEVICE?snapshot=ID`
+(`gcp.open_reader`: starts an IAP tunnel and reads through `RemoteDisk`; closing the disk closes the
+tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read`, `seek`, `tell`, `size`,
+`cache_path`, `allocated`, `stats` and `prefetch_ranges`.
+
+`cli.open_any(source)` is what the CLI and GUI call. It adds three kinds of source on top:
+
+- `spaces:A+B[#Space]`: a Storage Spaces virtual disk assembled from member disks (`spaces.py`).
+- `optical:DATA[+CUE|MDS|CCD][#TRACK]`: a raw CD image and its descriptor (`rawcd.open_optical`), returned
+  as a `CookedDisk` of 2048-byte data sectors (a later-session track as a `SessionView` of the disc's
+  address space).
+- Any source whose last 512 bytes are a UDIF `koly` trailer is wrapped in `udif.UdifDisk` (an Apple disk
+  image); an encrypted DMG (`encrcdsa`, `AEA1`) is refused with the reason.
 
 ### 2. The remote block layer
 
@@ -162,7 +203,18 @@ the usable size is the footer's current size; otherwise the whole file.
 - Inside each partition, `_lvm_volumes` tries `dissect.volume.lvm.LVM2`. Each logical volume is
   labeled `lvm:VG/LV` and read through dissect's LV stream. A linear LV in one segment on a single
   PV also gets an absolute `offset`, computed from the PV's `pe_start` and the extent number.
-- With `detect=True`, `detect_filesystem` is run on every volume.
+- Inside each partition, an APFS container (`NXSB` at byte 32) gets one more volume per APFS volume,
+  labeled `LABEL:apfsN`, with `tree = "apfs:N"`; an encrypted APFS volume is listed with its reason.
+- An optical image (`optical.trees`: ISO 9660 `CD001`, Joliet escape sequences, Rock Ridge `SP` in the
+  root record, UDF `NSR02/NSR03`) gets one volume per directory tree over the whole image, best first:
+  `0`, `0:rockridge`, `0:joliet`, `0:iso9660` (or `iso`, `iso:...` next to the partitions of a hybrid ISO),
+  each with its `tree`.
+- With no partitions and no optical trees, a raw CD image (BIN, MDF, IMG, NRG) is recognized from its
+  sector sync patterns (or an NRG's chunk list) and its data track gets the same tree volumes, read through
+  a `CookedStream` (`offset` is `None`: not contiguous with the disk).
+- With `detect=True`, `detect_filesystem(fh, vol.tree)` is run on every volume. A volume that is
+  recognized but cannot be read yet (sparable UDF, encrypted APFS, ...) gets the reason appended to its
+  description (`fh.cdexp_unreadable`).
 
 A `Volume` has `label`, `offset` (absolute, or `None`), `size`, `description`, `fh` (its file
 object), `fs_type`, `fs`, `encryption` and `unlocked`. `is_contiguous` is true when `offset` is not
@@ -207,10 +259,18 @@ Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded f
 
 ### 5. Filesystem parsers
 
-`detect_filesystem(fh)` tries, in order, `dissect.ntfs.NTFS`, `dissect.extfs.ExtFS`,
-`dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`, and returns the first that
-accepts the volume as `(fs_type, fs)`: `ntfs`, `ext`, `xfs`, `fat` or `exfat`. Any exception from a
-parser means "not this filesystem".
+`detect_filesystem(fh, tree=None)` tries, in order, `dissect.ntfs.NTFS`, `dissect.extfs.ExtFS`,
+`dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`, then HFS+ (`H+`,
+`HX` or `BD` at byte 1024, through `apple.HfsFS`), and returns the first that accepts the volume as
+`(fs_type, fs)`: `ntfs`, `ext`, `xfs`, `fat`, `exfat` or `hfs`. Any exception from a parser means "not
+this filesystem". A ReFS volume is recognized (`refs.recognize`) but not browsable yet.
+
+With `tree` set, the volume's tree decides: `udf` opens `udf.UdfFS` (pycdlib cannot open images without
+an ISO 9660 tree), `rockridge`, `joliet` and `iso9660` open `optical.OpticalFS`, and `apfs:N` opens
+`apple.ApfsFS` for the N-th volume of the container. The fs types are `udf`, `iso9660` and `apfs`.
+
+`ntfsfix.patch()` also calls `names.patch_wchar()`: dissect.cstruct decodes UTF-16 strictly, so one NTFS
+name holding a lone surrogate made its whole MFT record (and the file's data) unreadable.
 
 dissect is used for everything except building the NTFS index. Reading file contents always goes
 through dissect.
@@ -228,7 +288,13 @@ are made, never the resulting index (`tests/test_filesystems.py` checks this for
 | `_build_ext` | ext2/3/4 | If contiguous, `_ext_prefetch` fetches the used part of every inode table (from the group descriptors, skipping uninitialized groups; ext2 and ext3 descriptors have no unused-inode count, so their whole table), then the blocks of every directory inode. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
 | `_build_xfs` | XFS | If contiguous, `_xfs_prefetch` fetches, in batches across all allocation groups: every AGI header, then each level of every inode B+tree, then the inode chunks that hold allocated inodes, then the blocks of every extent-format directory. It parses the AGI and B+tree blocks itself with `struct`. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
 | `_build_exfat` | exFAT | Walk the directories with `cdexp/exfat.py`, including deleted entry sets; `ref` is the byte offset of each entry's File directory entry. Directories are tracked by first cluster against loops. |
-| `_build_walk` | FAT | Walk the tree with dissect, depth first, with no prefetch. |
+| `_build_walk` | FAT | Walk the tree with dissect, depth first, with no prefetch. The FAT volume label entry is skipped. |
+| `_build_optical` | ISO 9660, UDF, HFS+, APFS | List the reader's `entries()` (optical.py, udf.py, apple.py): `ref` is the position in the walk (optical), the HFS+ catalog ID or the APFS inode number; `attributes` holds the ISO 9660 file flags, the UDF file characteristics or the POSIX mode; deleted UDF identifiers are marked deleted. |
+
+Names are stored so SQLite can hold them: ext/XFS bytes that are not UTF-8 as `\xNN` text, lone UTF-16
+surrogates (NTFS, exFAT, FAT, UDF, Joliet) as `\uXXXX` text (`names.escape_lone_surrogates`). NTFS, exFAT,
+FAT and UDF forbid `\` in names, so the escaped form cannot collide with a real name; on ext/XFS a name
+that really contains `\xff` text and a non-UTF-8 name can share a path (both rows are kept).
 
 `mftfast.parse_record` reads only `$STANDARD_INFORMATION` (four timestamps), `$FILE_NAME` (name,
 parent reference, namespace, two timestamps) and `$DATA` (unnamed: size; named: alternate data
@@ -265,6 +331,7 @@ on the name, with `*` and `?` translated) and `timeline` (all rows). The CLI pas
 | ext, XFS | `fs.get_inode(ref)`; `node.open()`; extents from `files.node_runs(node)` in blocks (`dataruns` is a method in `dissect.extfs` and a property in `dissect.xfs`) |
 | FAT | `fs.get(path)`; no extents |
 | exFAT | `fs.entry_at(ref)` (falling back to a path lookup for entry sets that cross a cluster), then `ExfatStream`, which reads zeros past the valid data length; extents in sectors |
+| ISO 9660, UDF, HFS+, APFS | `fs.entry(ref)`, then `fs.open(entry)`: a `RunStream` over the file's extents (offset `None` = unrecorded or sparse, read as zeros), a UDF file's embedded data, libfshfs's reader, or dissect.apfs's; prefetch extents in 2048-byte units from the recorded runs |
 
 `files.stream` reads in 4 MiB chunks. Before reading each 64 MiB window of a file, it prefetches the
 disk ranges behind that window in parallel (contiguous volumes only). `files.extract` writes the
@@ -334,6 +401,13 @@ too.
 built frontend. The browser is opened on a private launch file. See
 [user-guide/gui.md](user-guide/gui.md) and the [API reference](reference/gui-api.md).
 
+Besides the Explorer, the frontend has an Azure view (`AzurePanel.tsx`), an AWS view (`AwsPanel.tsx`) and a
+Google Cloud view (`GcpPanel.tsx`), each the GUI's form of the matching CLI commands through
+`/api/azure/...`, `/api/aws/...` and `/api/gcp/...`; opening and closing that take minutes (snapshots,
+reader VMs) run as jobs of kind `azure`, `aws` or `gcp`. The Explorer tree groups saved disks by
+`placement` (Azure, AWS, Google Cloud, local, unplaced). The About box shows `about.as_json()` from
+`/api/info`.
+
 ```mermaid
 flowchart LR
     B["Browser<br/>(frontend/src)"] -- "X-Cdexp-Token" --> H["Handler (server.py)<br/>Host check, token, routing"]
@@ -374,7 +448,7 @@ flowchart LR
 - `state.scrub` removes URL query strings and SAS-like parameters from messages. `Handler._json`
   also replaces the query string of every open disk in each response body.
 
-### 10. Azure helpers
+### 10. Cloud helpers: Azure, AWS, Google Cloud
 
 `azure.py` shells out to the `az` CLI (`subprocess.run`, JSON output) and uses the user's existing
 login. It lists disks and snapshots with `az resource list` and `az disk|snapshot show --ids`,
@@ -384,14 +458,39 @@ temporary file and an atomic rename. Only the `azure` subcommands and Key Vault 
 option, both through `cli.keyvault_key`) call it.
 See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
 
+`aws.py` uses boto3 with the AWS CLI's credential chain (`--profile`, `aws login`, SSO, environment);
+nothing is stored. `cli.aws_open` snapshots a volume only with `--snapshot` (tagged
+`CreatedBy=CloudDiskExplorer`), waits until the EBS direct APIs see the snapshot (`aws.wait_readable`:
+they lag EC2 by a minute or so) and saves `ebs://SNAPSHOT?region=R&profile=P`. `aws.json` records which
+snapshots Cloud Disk Explorer made; `aws close --delete-snapshot` checks it and the tag.
+
+`gcp.py` runs `gcloud`. `cli.gcp_open` finds the snapshot (snapshotting a disk only with `--snapshot`),
+then either attaches a disk made from it, read-only, to a reader VM this machine already runs in the
+zone (`attach_to_reader`, device `evidence-N`) or creates one in a single call (`start_reader`: e2-small,
+Debian 12, no external IP, no service account, shielded VM, the disk attached read-only as `evidence`,
+`--max-run-duration` with the DELETE action, optionally Spot). The startup script fetches
+`gcp_reader.py` and the token from instance metadata and runs the server as a systemd `DynamicUser` in
+the `disk` group with `ProtectSystem=strict` and `NoNewPrivileges`. The firewall rule
+`cdexp-allow-iap-to-reader` admits only IAP's range (35.235.240.0/20) to port 8443 on VMs tagged
+`cdexp-reader`. `gcp.Tunnel` runs `gcloud compute start-iap-tunnel` on a free local port, retrying while
+the VM boots. Everything created is labelled `created-by=clouddiskexplorer`; `gcp close` and
+`gcp cleanup` delete only that (the disk is attached read-only, which Google does not allow to
+auto-delete, so a reader deleted at its time limit leaves its disk: `leftover_disks`).
+
 ## On-disk layout
 
 ### Configuration directory (`CDEXP_CONFIG`, default `~/.config/clouddiskexplorer`)
 
 ```
 ~/.config/clouddiskexplorer/                 0700 (when created by Cloud Disk Explorer)
-├── sources.json                 0600  {name: URL | "@/path" | "/image/path"}
+├── sources.json                 0600  {name: URL | "@/path" | "/image/path" | ebs:// | gcp:// | optical: | spaces:}
 ├── azure.json                   0600  {name: {snapshot, created_by_cdexp, expires}}
+├── aws.json                     0600  {name: {snapshot, region, profile, created_by_cdexp}}
+├── gcp.json                     0600  {name: {project, zone, snapshot, vm, disk, device, created_by_cdexp, started, expires, spot}}
+├── gcp/                         0700
+│   └── VM.token                 0600  the reader VM's token
+├── placements.json              0600  where each saved disk lives (Explorer tree)
+├── azure-accounts.json          0600  subscription and tenant names
 ├── sas/                         0700
 │   └── NAME                     0600  one SAS URL
 ├── keys/                        0700
@@ -413,8 +512,15 @@ See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
 │   ├── volumes.json             after the first volume selection
 │   ├── audit.jsonl
 │   └── index-<label>.sqlite     one per indexed volume
+├── ebs-<snapshot ID>/           one per EBS snapshot (pages are 512 KiB EBS blocks); same files as above
+├── <24 hex>/track-N-OFFSET/     an optical: data track of a remote image (index files)
+├── optical-<24 hex>/            an optical: data track of a local image (index files)
 └── local-<24 hex>/              one per local image (identity: absolute path, size, mtime)
     └── index-<label>.sqlite
+
+A Google Cloud reader's cache is keyed by the snapshot's numeric ID (`gcp-snapshot:PROJECT/ID`), not by
+the tunnel's local port, so reopening the snapshot through a new reader reuses it. A DMG's volumes keep
+their indexes in the image's own cache directory (labels such as `0:apfs0` become `index-0_apfs0.sqlite`).
 ```
 
 `cli.main` sets the umask to 077, so everything Cloud Disk Explorer creates is private: files 0600 and
@@ -530,6 +636,10 @@ cancellation between files.
 | `dissect.fve` | BitLocker and LUKS (patched by `fvefix.py`) |
 | `requests` | HTTP |
 | `defusedxml` | Parsing Get Page Ranges XML responses |
+| `pycdlib` | ISO 9660, Joliet and Rock Ridge trees (LGPL-2.1) |
+| `cryptography` | AES-XTS for BitLocker and LUKS (`fastcrypto.py`) |
+| `boto3[crt]` (extra `[aws]`) | EC2, STS and the EBS direct APIs; the CRT extra for `aws login` credentials |
+| `lzfse`, `libfshfs-python`, `dissect.apfs` (extra `[apple]`) | LZFSE-compressed DMG chunks, HFS+, APFS |
 | `pytest` (dev) | Tests |
 
 The frontend uses React, Fluent UI React v9 and Fluent UI System Icons, built with Vite and
