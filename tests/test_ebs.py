@@ -231,3 +231,62 @@ def test_delete_snapshot_checks_the_tag(monkeypatch):
     monkeypatch.setattr(aws, "ec2", lambda *a: pytest.fail("no call may be made"))
     with pytest.raises(aws.AwsError, match="refusing"):
         aws.delete_snapshot("snap-x", "us-east-2", None)
+
+
+# -- the GUI's AWS view (the same functions through the API) ------------------------------------
+
+@pytest.fixture
+def gui(fake_aws):
+    import threading
+
+    from cdexp.gui.server import make_server
+    from test_gui import Client
+
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    client = Client(app.port, app.token)
+    yield client
+    httpd.shutdown()
+    httpd.server_close()
+    app.library.close()
+
+
+def test_gui_open_and_close(gui, fake_aws):
+    made, deleted = fake_aws
+    job = gui.json("POST", "/api/aws/open", {"target": "web-root", "name": "web", "profile": "p"}, expect=202)["job"]
+    assert gui.wait_job(job["id"])["status"] == "error"  # a volume needs snapshot: true
+    assert made == []
+    job = gui.json("POST", "/api/aws/open", {"target": "web-root", "name": "web", "snapshot": True, "profile": "p"},
+                   expect=202)["job"]
+    assert gui.wait_job(job["id"])["status"] == "done" and made == ["vol-1"]
+    disk = next(d for d in gui.json("GET", "/api/disks") if d["name"] == "web")
+    assert disk["placement"]["cloud"] == "aws" and disk["placement"]["instance"] == "i-1"
+    assert gui.json("GET", "/api/aws/opened")["web"]["created_by_cdexp"] is True
+    gui.json("POST", "/api/aws/opened/web/close", {"delete_snapshot": True})
+    assert deleted == ["snap-new"] and gui.json("GET", "/api/aws/opened") == {}
+
+
+def test_gui_refuses_to_delete_a_snapshot_it_did_not_make(gui, fake_aws):
+    job = gui.json("POST", "/api/aws/open", {"target": "snap-9", "name": "old"}, expect=202)["job"]
+    assert gui.wait_job(job["id"])["status"] == "done"
+    gui.json("POST", "/api/aws/opened/old/close", {"delete_snapshot": True}, expect=409)
+    assert fake_aws[1] == [] and "old" in gui.json("GET", "/api/aws/opened")
+    gui.json("POST", "/api/aws/opened/nope/close", {}, expect=404)
+    gui.json("GET", "/api/aws/resources?region=us-east-2;rm", expect=400)
+
+
+def test_gui_lists_with_the_profiles_region(gui, monkeypatch):
+    from cdexp import aws
+
+    monkeypatch.setattr(aws, "resources", lambda region, profile: [{"id": "vol-1", "region": region}])
+    listing = gui.json("GET", "/api/aws/resources?profile=&region=")
+    assert listing["region"] == "us-east-2" and listing["resources"][0]["id"] == "vol-1"
+
+
+def test_gui_adds_and_reads_an_ebs_source(gui, image, monkeypatch):
+    stub = StubEbs(image)
+    monkeypatch.setattr(ebs, "client", lambda *a: stub)
+    gui.json("POST", "/api/disks", {"name": "e", "url": "ebs://vol-1"}, expect=400)
+    gui.json("POST", "/api/disks", {"name": "e", "url": f"ebs://{SNAP}?region=us-east-2"}, expect=201)
+    layout = gui.json("GET", "/api/disks/e")
+    assert [v["fs_type"] for v in layout["volumes"]] == ["ext", "xfs", "ntfs"]

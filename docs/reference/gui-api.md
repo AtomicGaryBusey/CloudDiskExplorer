@@ -235,6 +235,12 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `POST` | [`/api/azure/open`](#azure) | 202 | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it |
 | `POST` | [`/api/azure/opened/{name}/renew`](#azure) | 200 | Grant a new SAS |
 | `POST` | [`/api/azure/opened/{name}/close`](#azure) | 200 | Revoke the SAS; optionally delete a snapshot Cloud Disk Explorer created |
+| `GET` | [`/api/aws/profiles`](#aws) | 200 | AWS CLI profiles on this machine |
+| `GET` | [`/api/aws/identity`](#aws) | 200 | The account and identity signed in (`aws accounts`) |
+| `GET` | [`/api/aws/resources`](#aws) | 200 | EBS volumes and the account's snapshots in a region (`aws disks`) |
+| `GET` | [`/api/aws/opened`](#aws) | 200 | Names opened with `aws open` |
+| `POST` | [`/api/aws/open`](#aws) | 202 | Save an EBS snapshot (optionally snapshot a volume first) |
+| `POST` | [`/api/aws/opened/{name}/close`](#aws) | 200 | Forget it; optionally delete a snapshot Cloud Disk Explorer created |
 | `GET` | [`/api/jobs`](#get-apijobs) | 200 | List jobs |
 | `DELETE` | [`/api/jobs`](#delete-apijobs) | 200 | Clear finished jobs |
 | `POST` | [`/api/jobs/{id}/cancel`](#post-apijobsidcancel) | 200 | Request cancellation |
@@ -738,6 +744,26 @@ These run `az`, as the CLI does, with the signed-in account.
 
 Errors: `502 azure` with the `az` message, `400 bad_request`.
 
+### AWS
+
+These use boto3 with the AWS CLI's credential chain, as the CLI does. `profile` and `region` are
+optional everywhere (empty: `$AWS_PROFILE` or the default chain, and the profile's region).
+
+- `GET /api/aws/profiles`: `{"profiles": [...], "default": "$AWS_PROFILE or null"}`.
+- `GET /api/aws/identity?profile=&region=`: `{"account", "arn", "profile", "region"}`.
+- `GET /api/aws/resources?profile=&region=`: `{"region", "resources": [{"kind": "volume"|"snapshot", "id",
+  "name" (Name tag), "sizeGb", "state", "encrypted", "instance", "instance_name", ...}]}`; volumes add
+  `zone`, snapshots `volume`, `started`, `description`, `created_by_cdexp`.
+- `GET /api/aws/opened`: `{"NAME": {"snapshot", "region", "profile", "created_by_cdexp"}}`.
+- `POST /api/aws/open` `{"target", "name", "snapshot": bool, "region", "profile"}`: a job (kind `aws`).
+  `target` is a snapshot or volume ID or Name tag; `snapshot` must be `true` for a volume (that writes to
+  the account: a snapshot tagged `CreatedBy=CloudDiskExplorer`).
+- `POST /api/aws/opened/{name}/close` `{"delete_snapshot": bool}`: `{"closed": name}`. Deleting a
+  snapshot Cloud Disk Explorer did not create is refused (`409 not_ours`).
+
+Errors: `502 aws` with the AWS message, `400 bad_request`. `POST /api/disks` also accepts
+`ebs://SNAPSHOT?region=R&profile=P` as `url`.
+
 ### The Explorer tree: where each disk lives
 
 `GET /api/disks` gives each disk a `placement`, which the Explorer tree groups by:
@@ -754,6 +780,7 @@ Errors: `502 azure` with the `az` message, `400 bad_request`.
 |---|---|---|---|
 | `azure` | `snapshot`, `disk` | tenant, subscription, `resource_group`, `resource_name`, `resource_id`, `vm` (disk's VM, or the snapshot's source disk's VM when known), `source_disk` | Azure → tenant → subscription → resource group → Virtual machines → VM (or Disks and snapshots) |
 | `azure` | `blob` | tenant, subscription and `resource_group` when known (`null` until located), `storage_account`, `container`, `blob` | … → resource group → Storage accounts → account → container → blob |
+| `aws` | `snapshot` | `account`, `region`, `resource_id` (snapshot ID), `resource_name` (Name tag), `instance`, `instance_name`, `volume` | AWS → account → region → Instances → instance (or Volumes and snapshots) |
 | `unplaced` | — | `host` | Unplaced SAS URLs (a managed snapshot's SAS URL names no snapshot) |
 | `local` | — | `path` | Local images |
 

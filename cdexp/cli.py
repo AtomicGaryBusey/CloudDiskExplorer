@@ -1693,7 +1693,7 @@ def aws_close(name: str, delete_snapshot: bool, log) -> None:
 def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=prog,
-        description="Cloud Disk Explorer: browse and extract files from Azure disk VHDs over a SAS URL, without downloading the disk.",
+        description="Cloud Disk Explorer: browse and extract files from Azure and AWS VM disk snapshots, without downloading the disk.",
     )
     from . import __version__
 

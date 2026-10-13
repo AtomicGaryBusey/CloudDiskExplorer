@@ -72,13 +72,19 @@ export const entryKey = (e: Pick<Entry, "path" | "ref" | "deleted" | "stream">) 
 
 /** Where a saved disk lives, for the Explorer tree (see docs/reference/gui-api.md). */
 export interface Placement {
-  cloud: "azure" | "unplaced" | "local";
+  cloud: "azure" | "aws" | "unplaced" | "local";
+  /** AWS: account ID, region, and the instance and volume a snapshot came from. */
+  account?: string | null;
+  region?: string | null;
+  instance?: string | null;
+  instance_name?: string | null;
+  volume?: string | null;
   tenant_id?: string | null;
   tenant_name?: string | null;
   subscription_id?: string | null;
   subscription_name?: string | null;
   resource_group?: string | null;
-  kind?: "snapshot" | "disk" | "blob";
+  kind?: "snapshot" | "disk" | "blob" | "volume";
   resource_name?: string | null;
   resource_id?: string | null;
   source_disk?: string | null;
@@ -156,7 +162,7 @@ export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 
 export interface Job {
   id: string;
-  kind: "index" | "export" | "analysis" | "azure";
+  kind: "index" | "export" | "analysis" | "azure" | "aws";
   title: string;
   progress: number | null;
   status: "running" | "done" | "error" | "cancelled";
@@ -240,6 +246,37 @@ export interface AzureOpened {
   snapshot: string;
   created_by_cdexp: boolean;
   expires: number;
+}
+
+export interface AwsIdentity {
+  account: string;
+  arn: string;
+  profile: string | null;
+  region: string | null;
+}
+
+/** An EBS volume or one of the account's snapshots (`cdexp aws disks`). */
+export interface AwsResource {
+  kind: "volume" | "snapshot";
+  id: string;
+  name: string | null;
+  sizeGb: number;
+  state: string;
+  encrypted: boolean;
+  instance: string | null;
+  instance_name: string | null;
+  zone?: string;
+  volume?: string | null;
+  started?: string | null;
+  description?: string | null;
+  created_by_cdexp?: boolean;
+}
+
+export interface AwsOpened {
+  snapshot: string;
+  region: string;
+  profile: string | null;
+  created_by_cdexp: boolean;
 }
 
 export const FIND_FILTERS = [
@@ -408,6 +445,22 @@ export const api = {
     (await call<{ placement: Placement }>("POST", `/api/disks/${enc(name)}/locate`)).data,
   placeDisk: async (name: string, resourceId: string) =>
     (await call<{ placement: Placement }>("POST", `/api/disks/${enc(name)}/place`, { resource_id: resourceId })).data,
+  awsProfiles: async () => (await call<{ profiles: string[]; default: string | null }>("GET", "/api/aws/profiles")).data,
+  awsIdentity: async (profile: string, region: string) =>
+    (await call<AwsIdentity>("GET", `/api/aws/identity?profile=${enc(profile)}&region=${enc(region)}`)).data,
+  awsResources: async (profile: string, region: string) =>
+    (
+      await call<{ region: string; resources: AwsResource[] }>(
+        "GET",
+        `/api/aws/resources?profile=${enc(profile)}&region=${enc(region)}`,
+      )
+    ).data,
+  awsOpened: async () => (await call<Record<string, AwsOpened>>("GET", "/api/aws/opened")).data,
+  awsOpen: async (body: { target: string; name: string; snapshot: boolean; region?: string; profile?: string }) =>
+    (await call<{ job: Job }>("POST", "/api/aws/open", body)).data.job,
+  awsClose: async (name: string, deleteSnapshot: boolean) =>
+    (await call<{ closed: string }>("POST", `/api/aws/opened/${enc(name)}/close`, { delete_snapshot: deleteSnapshot }))
+      .data,
   azureOpened: async () => (await call<Record<string, AzureOpened>>("GET", "/api/azure/opened")).data,
   azureOpen: async (body: { target: string; name: string; snapshot: boolean; duration: string; subscription?: string }) =>
     (await call<{ job: Job }>("POST", "/api/azure/open", body)).data.job,

@@ -35,3 +35,6 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `28-collect-dialog.png` | Analyze → Collect…: the built-in triage targets, with dry run or copy to a folder |
 | `29-explorer-tree.png` | The Explorer tree for a demo tenant: tenant → subscription → resource group → Virtual machines → VM → snapshot → volume → folders, and a storage account → container → VHD blobs; dimmed items are not opened yet |
 | `30-snapshot-and-open-dark.png` | Snapshot and open… on a VM's disk (dark theme): the box that allows the write to the subscription must be ticked |
+| `31-aws-explorer-tree.png` | AWS in the Explorer tree (a fictional account, `111122223333` from the AWS documentation): account → region → Instances → instance → EBS snapshot → volumes, read through the EBS direct APIs |
+| `32-aws-view.png` | The AWS view (`cdexp aws accounts`, `disks`, `open`, `close`): a profile and region, the volumes and snapshots grouped by instance, and what is opened |
+| `33-aws-snapshot-and-open.png` | Open… on an EBS volume: as on Azure, the box that allows a snapshot (a write to the AWS account) must be ticked |

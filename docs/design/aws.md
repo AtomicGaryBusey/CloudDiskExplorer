@@ -1,0 +1,50 @@
+# Design: Amazon EBS snapshots
+
+Status: **done** (2026-10-12): read path, `aws` commands, GUI view and Explorer tree.
+
+## Read path
+
+An EBS snapshot is read through the [EBS direct APIs](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-accessing-snapshot.html),
+with no volume or instance:
+
+| Azure (page blob over SAS) | AWS (EBS direct APIs) |
+|---|---|
+| `HEAD`: size | `ListSnapshotBlocks`: `VolumeSize` (GiB) and `BlockSize` (512 KiB) |
+| Get Page Ranges: which ranges were written | `ListSnapshotBlocks`: the index of every block that holds data, each with a token |
+| `GET` with `Range`, up to 4 MiB | `GetSnapshotBlock`: one block by index and token, with its SHA-256 |
+
+`cdexp/ebs.py` (`EbsSnapshotDisk`) is a `RemoteDisk` whose page is one EBS block, so the page cache on
+disk, parallel prefetch, statistics and the audit log are shared. Unlisted blocks read as zeros
+without a request. Each block's SHA-256 is checked. Tokens expire (the listing says when); the list is
+fetched again five minutes before that. Tokens are kept in memory only: the audit log records the
+operation, block index, status and time.
+
+A snapshot that `DescribeSnapshots` reports as `completed` was not yet visible to `ListSnapshotBlocks`
+(`SNAPSHOT_NOT_FOUND`) for about a minute in us-east-2; `aws open` waits for it (`aws.wait_readable`).
+
+## Commands and state
+
+`cdexp/aws.py` wraps EC2 and STS with boto3 and the AWS CLI's credential chain (`--profile`, `aws login`
+(needs boto3's CRT extra), SSO, environment). The source saved by `aws open` is
+`ebs://SNAPSHOT?region=R&profile=P`; `~/.config/clouddiskexplorer/aws.json` records which snapshots
+Cloud Disk Explorer created. No credentials are stored. `aws close --delete-snapshot` checks both that
+record and the snapshot's `CreatedBy=CloudDiskExplorer` tag.
+
+There is no `renew`: nothing is granted, so nothing expires except the sign-in itself.
+
+## Testing
+
+- Offline: `tests/test_ebs.py` serves `multi-fs.img.gz` through a stub EBS client (paged listing,
+  tokens, expiry, a corrupted block) and checks every file on ext4, XFS and NTFS against the manifest,
+  the cache, token renewal, the `aws open`/`close` rules and the GUI endpoints.
+- Live: `tests/aws/make-snapshot.py IMAGE` writes a snapshot from a local image (`StartSnapshot`,
+  `PutSnapshotBlock`, `CompleteSnapshot`); `CDEXP_AWS_SNAPSHOT=ebs://...` runs the same file checks
+  against it. On 2026-10-12 a 1 GiB snapshot of the fixture (29 blocks) passed, and a real volume was
+  snapshotted, opened, closed and deleted with the commands.
+
+## Not done yet
+
+- Listing several regions at once, and AWS Organizations accounts (one profile, one region at a time).
+- Snapshots shared from another account (they list with `--owner-ids`; reading needs the KMS key
+  shared too).
+- Marketplace AMI snapshots, which the EBS direct APIs refuse.

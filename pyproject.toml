@@ -1,7 +1,7 @@
 [project]
 name = "CloudDiskExplorer"
 version = "0.1.0.dev0"
-description = "Cloud Disk Explorer: browse and extract files from Azure disk VHDs over a SAS URL without downloading the disk"
+description = "Cloud Disk Explorer: browse and extract files from Azure and AWS VM disk snapshots without downloading the disk"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 requires-python = ">=3.10"

@@ -155,7 +155,8 @@ class App:
         if not NAME_RE.match(name):
             raise ApiError(400, "a disk name is required (no slashes or control characters)", "bad_name")
         if not url or url == "-":
-            raise ApiError(400, "a SAS URL, @/path/to/file holding the URL, or an image path is required", "bad_url")
+            raise ApiError(400, "a SAS URL, @/path/to/file holding the URL, an ebs:// snapshot or an image path is "
+                                "required", "bad_url")
         if url.startswith("@"):
             # Only a file holding one http(s) URL is accepted; its contents are never echoed back.
             try:
@@ -164,6 +165,14 @@ class App:
                 raise ApiError(400, f"cannot read {url[1:]}", "bad_url") from None
             if not held.startswith(("http://", "https://")) or any(c.isspace() for c in held):
                 raise ApiError(400, f"{url[1:]} does not contain a single http(s) URL", "bad_url")
+        elif url.startswith("ebs://"):
+            from ..blob import RemoteError
+            from ..ebs import parse
+
+            try:
+                parse(url)
+            except RemoteError as exc:
+                raise ApiError(400, str(exc), "bad_url") from None
         elif not url.startswith(("http://", "https://")) and not Path(url).expanduser().is_file():
             raise ApiError(400, "not a URL or an existing image file", "bad_url")
         try:
@@ -470,6 +479,27 @@ class App:
         job = self.jobs.start("azure", f"Open {target.strip().rsplit('/', 1)[-1]} as {name}", work, disk=name)
         return {"job": job.to_json()}
 
+    def aws_open(self, body):
+        """`cdexp aws open` as a job: snapshotting a volume takes minutes."""
+        target, name = body.get("target"), body.get("name")
+        if not isinstance(target, str) or not target.strip():
+            raise ApiError(400, "target (a snapshot or volume ID, or its Name tag) is required", "bad_request")
+        if not isinstance(name, str) or not NAME_RE.match(name):
+            raise ApiError(400, "a name is required (no slashes or control characters)", "bad_name")
+        if name in cli._load_sources():
+            raise ApiError(409, f"{name!r} is already a saved name; choose another, or remove it first", "name_taken")
+        region, profile = _aws_where(body)
+        snapshot = body.get("snapshot") is True
+
+        def work(job):
+            _aws_call(lambda: cli.aws_open(target.strip(), name, snapshot, region, profile,
+                                           lambda message: job.update(str(message), None)))
+            self.library.forget(name)
+            return f"Opened {name}; it is in the disk list"
+
+        job = self.jobs.start("aws", f"Open {target.strip()} as {name}", work, disk=name)
+        return {"job": job.to_json()}
+
     def start_export(self, name, label, body):
         state = self.volume(name, label)
         paths = body.get("paths")
@@ -525,6 +555,42 @@ def _storage_name(query, key: str) -> str:
     if not re.fullmatch(r"[a-z0-9]{3,24}" if key == "account" else r"[a-z0-9$][a-z0-9-]{2,62}", value):
         raise ApiError(400, f"{key} is not a valid storage {key} name", "bad_request")
     return value
+
+
+def _aws_where(params: dict) -> tuple[str | None, str | None]:
+    """(region, profile) from a query or body; None for either means the AWS CLI's defaults."""
+    out = []
+    for key in ("region", "profile"):
+        value = params.get(key)
+        if isinstance(value, list):
+            value = value[0] if value else None
+        value = value or None  # empty: the AWS CLI's default
+        if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[\w.@+-]{1,64}", value)):
+            raise ApiError(400, f"{key} must be a name like us-east-2", "bad_request")
+        out.append(value or None)
+    return out[0], out[1]
+
+
+def _aws_call(func):
+    """Run a boto3-backed call; its errors become 502 aws (bad input from the CLI's checks, 400)."""
+    from ..aws import AwsError
+    from ..blob import RemoteError
+
+    try:
+        return func()
+    except (AwsError, RemoteError) as exc:
+        raise ApiError(502, scrub(f"aws: {exc}"), "aws") from None
+    except SystemExit as exc:
+        raise ApiError(400, scrub(str(exc.code)), "bad_request") from None
+
+
+def _aws_profiles() -> list[str]:
+    try:
+        import boto3
+
+        return sorted(boto3.Session().available_profiles)
+    except Exception:
+        return []
 
 
 def _scrubbed(placement: dict) -> dict:
@@ -772,6 +838,35 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("delete_snapshot") and not cli._created_by_us(entry):
                     raise ApiError(409, "refusing to delete a snapshot Cloud Disk Explorer did not create", "not_ours")
                 _azure_call(lambda: cli.azure_close(name, bool(body.get("delete_snapshot")), lambda *_: None))
+                app.library.forget(name)
+                return self._json(200, {"closed": name})
+            case ("GET", "aws", "profiles"):
+                return self._json(200, {"profiles": _aws_profiles(), "default": os.environ.get("AWS_PROFILE")})
+            case ("GET", "aws", "identity"):
+                region, profile = _aws_where(query)
+                from .. import aws
+
+                return self._json(200, _aws_call(lambda: aws.identity(profile, region)))
+            case ("GET", "aws", "resources"):
+                region, profile = _aws_where(query)
+                from .. import aws
+
+                def listing():
+                    where = aws.session_region(region, profile)
+                    return {"region": where, "resources": aws.resources(where, profile)}
+                return self._json(200, _aws_call(listing))
+            case ("GET", "aws", "opened"):
+                return self._json(200, cli._aws_state())
+            case ("POST", "aws", "open"):
+                return self._json(202, app.aws_open(self._body()))
+            case ("POST", "aws", "opened", name, "close"):
+                body = self._body()
+                entry = cli._aws_state().get(name)
+                if entry is None:
+                    raise ApiError(404, f"{name!r} was not opened with aws open", "not_found")
+                if body.get("delete_snapshot") and not entry.get("created_by_cdexp"):
+                    raise ApiError(409, "refusing to delete a snapshot Cloud Disk Explorer did not create", "not_ours")
+                _aws_call(lambda: cli.aws_close(name, bool(body.get("delete_snapshot")), lambda *_: None))
                 app.library.forget(name)
                 return self._json(200, {"closed": name})
             case ("GET", "jobs"):

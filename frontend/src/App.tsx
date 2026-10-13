@@ -16,6 +16,7 @@ import {
   Add24Regular,
   Beaker16Regular,
   Cloud24Regular,
+  CloudCube24Regular,
   Dismiss16Regular,
   DocumentBulletList24Regular,
   Folder16Regular,
@@ -27,6 +28,7 @@ import {
 import { api, token, type AnalysisKind, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
 import { ANALYSIS_TITLES, AnalysisDialog, type AnalysisRequest } from "./AnalysisDialogs";
 import { AzurePanel } from "./AzurePanel";
+import { AwsPanel } from "./AwsPanel";
 import { ResultsView, type ResultsTabState } from "./ResultsView";
 import { ActivitiesPane } from "./ActivitiesPane";
 import { AddDiskDialog, ExportDialog, UnlockDialog, type ExportRequest, type UnlockRequest } from "./Dialogs";
@@ -137,7 +139,7 @@ function Explorer() {
   const [exportRequest, setExportRequest] = useState<ExportRequest | null>(null);
   const [unlockRequest, setUnlockRequest] = useState<UnlockRequest | null>(null);
   const [analysisRequest, setAnalysisRequest] = useState<AnalysisRequest | null>(null);
-  const [sidebar, setSidebar] = useState<"explorer" | "azure">("explorer");
+  const [sidebar, setSidebar] = useState<"explorer" | "azure" | "aws">("explorer");
   const [explorerWidth, setExplorerWidth] = useState(420);
   const [propsOpen, setPropsOpen] = useState(true);
   const [propsWidth, setPropsWidth] = useState(320);
@@ -197,7 +199,7 @@ function Explorer() {
         setReloadKey((k) => k + 1);
       }
       if (job.kind === "analysis" && job.status === "done") openResults(job);
-      if (job.kind === "azure") loadDisks();
+      if (job.kind === "azure" || job.kind === "aws") loadDisks();
       notify(
         job.status === "done" ? `${job.title}: done` : `${job.title}: ${job.status}. ${job.message}`,
         job.status === "done" ? "success" : job.status === "error" ? "error" : "info",
@@ -398,6 +400,15 @@ function Explorer() {
               onClick={() => setSidebar("azure")}
             />
           </Tooltip>
+          <Tooltip content="AWS" relationship="label" positioning="after">
+            <Button
+              appearance="subtle"
+              className={sidebar === "aws" ? "active" : undefined}
+              icon={<CloudCube24Regular />}
+              aria-pressed={sidebar === "aws"}
+              onClick={() => setSidebar("aws")}
+            />
+          </Tooltip>
           <Tooltip content="Add disk" relationship="label" positioning="after">
             <Button appearance="subtle" icon={<Add24Regular />} onClick={() => setAddOpen(true)} />
           </Tooltip>
@@ -410,7 +421,18 @@ function Explorer() {
             />
           </Tooltip>
         </div>
-        {sidebar === "azure" ? (
+        {sidebar === "aws" ? (
+          <AwsPanel
+            width={explorerWidth}
+            jobs={jobs}
+            onStarted={(job) => {
+              setActivitiesOpen(true);
+              track(job);
+            }}
+            onChanged={loadDisks}
+            notify={notify}
+          />
+        ) : sidebar === "azure" ? (
           <AzurePanel
             width={explorerWidth}
             jobs={jobs}
