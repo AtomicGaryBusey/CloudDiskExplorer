@@ -263,7 +263,11 @@ Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded f
 `dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`, then HFS+ (`H+`,
 `HX` or `BD` at byte 1024, through `apple.HfsFS`), and returns the first that accepts the volume as
 `(fs_type, fs)`: `ntfs`, `ext`, `xfs`, `fat`, `exfat` or `hfs`. Any exception from a parser means "not
-this filesystem". A ReFS volume is recognized (`refs.recognize`) but not browsable yet.
+this filesystem". Last comes ReFS: `refs.open_refs` returns a browsable `refs.fs.RefsFS` (`fs_type`
+`refs`), or, when the boot record says ReFS but the metadata cannot be read, `refs.RefsVolume` with the
+reason (indexing it raises `RefsUnsupported`). `index._build_refs` walks the directory tables into the
+index; `ref` packs the 128-bit file ID as `(directory object ID << 32) | ordinal`. `files.open_entry` reads
+ReFS data and named streams through `files.RefsStream`, with physical runs for prefetch.
 
 With `tree` set, the volume's tree decides: `udf` opens `udf.UdfFS` (pycdlib cannot open images without
 an ISO 9660 tree), `rockridge`, `joliet` and `iso9660` open `optical.OpticalFS`, and `apfs:N` opens

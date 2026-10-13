@@ -187,9 +187,11 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat,
                 "iso9660": _build_optical, "udf": _build_optical, "hfs": _build_optical, "apfs": _build_optical}
     if volume.fs_type == "refs":
-        from .refs import RefsUnsupported
+        from .refs import RefsUnsupported, RefsVolume
 
-        raise RefsUnsupported(f"volume {volume.label}: {volume.fs.describe()}")
+        if isinstance(volume.fs, RefsVolume):
+            raise RefsUnsupported(f"volume {volume.label}: {volume.fs.describe()}")
+        builders["refs"] = _build_refs
     builder = builders.get(volume.fs_type, _build_walk)
     start = time.perf_counter()
     info = builder(volume, disk, index, log)
@@ -576,6 +578,69 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
 
 
 ATTR_DIR_EXFAT = 0x10
+
+
+# -- ReFS --------------------------------------------------------------------------------------
+
+def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
+    """Walk a ReFS volume with cdexp's own reader (cdexp/refs). `ref` packs the 128-bit file ID Windows reports,
+    (directory object ID << 32) | ordinal; a directory's is its object ID << 32. Times are FILETIMEs,
+    stored as ns since the epoch like the other file systems."""
+    import json
+
+    from .refs.fs import ROOT, RefsFS
+    from .refs.minstore import RefsError
+
+    fs: RefsFS = volume.fs
+
+    def ns(filetime):
+        return (filetime - 116444736000000000) * 100 if filetime else None
+
+    rows = [("/", None, "", "dir", 0, RefsFS.pack_id((ROOT, 0)), 0, None, None, None, None, None, None, None, None,
+             0x10)]
+    count = errors = loops = 0
+    stack = [("/", ROOT)]
+    seen = {ROOT}
+    while stack:
+        path, oid = stack.pop()
+        try:
+            children = fs.list(oid)
+        except (RefsError, OSError, ValueError, IndexError, KeyError) as exc:
+            errors += 1
+            log(f"  unreadable directory {path}: {exc}")
+            continue
+        for e in children:
+            child_path = _join(path, e.name)
+            kind = "dir" if e.is_dir else "symlink" if e.attributes & 0x400 else "file"
+            streams = None
+            if not e.is_dir:
+                try:
+                    named = {s.name: s.size for s in fs.streams(e) if s.name}
+                    streams = json.dumps(named) if named else None
+                except (RefsError, ValueError, IndexError) as exc:
+                    log(f"  streams of {child_path} unreadable: {exc}")
+            rows.append((child_path, path, e.name, kind, 0 if e.is_dir else e.size, RefsFS.pack_id(e.file_id), 0,
+                         ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed), None, None, None, streams,
+                         e.attributes))
+            count += 1
+            if e.is_dir:
+                if e.file_id[0] in seen:
+                    loops += 1
+                    continue
+                seen.add(e.file_id[0])
+                stack.append((child_path, e.file_id[0]))
+            if len(rows) >= BATCH:
+                index._insert(rows)
+                rows.clear()
+                log(f"  indexed {count} entries")
+    index._insert(rows)
+    stats = fs.store.stats
+    log(f"indexed {count} entries ({errors} unreadable directories); {stats.pages} metadata pages, "
+        f"{len(stats.checksums_bad)} failed their checksum")
+    if loops:
+        log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
+    return {"names": count, "unreadable_dirs": errors, "directory_loops": loops, "refs_version": fs.version,
+            "checksums_bad": len(stats.checksums_bad)}
 
 
 def _build_optical(volume: Volume, disk, index: Index, log) -> dict:

@@ -11,6 +11,7 @@ measured and validated.
 - Export manifests are now named `cdexp-manifest.csv`, and new snapshots are named `cdexp-<disk>-<time>` and tagged `created-by=CloudDiskExplorer`.
 
 ### ReFS
+- ReFS volumes are browsable: `info`, `ls`, `tree`, `find`, `stat` (with the Windows file ID), `cat`, `cp`, `collect` and the GUI work on ReFS 3.4-3.14 through the index, including named streams (`file:stream`, exported as `file[stream]`). A ReFS volume whose metadata cannot be read says why instead of "not browsable yet".
 - A ReFS 3.x reader (`cdexp/refs/minstore.py`, `cdexp/refs/fs.py`), not yet used by the commands: it reads ReFS 3.4, 3.7 and 3.14 volumes made by Windows Server 2019, 2022 and 2025 exactly as Windows reports them (every entry, ID, time, attribute, file and named stream), and checks every metadata page checksum. Test volumes and manifests from `tests/azure/seed-refs.ps1`.
 
 ### Floppy images

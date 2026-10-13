@@ -31,6 +31,7 @@ fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first
 | XFS | AG inode B+trees level by level, then inode chunks and directory extents | full walk from the cache |
 | FAT | (directory walk) | |
 | exFAT | (directory walk, own reader) | includes deleted entry sets |
+| ReFS 3.4-3.14 | (directory walk, own reader: object table, then each directory's table) | every metadata page's checksum is recomputed and reported |
 | ISO 9660, Joliet, Rock Ridge | (all directory records, read by pycdlib when the image opens) | one volume per tree; the trees can name files differently |
 | UDF | (directory walk, own reader: file entries and identifiers) | includes deleted identifiers; one more volume beside the ISO trees |
 | HFS+ | (catalog walk, through libfshfs) | |
@@ -262,6 +263,10 @@ the volume (see `cdexp/fvefix.py`).
 - **Metadata Explorer never shows:** extended attributes (decoded, searchable with
   `find --with unusual-ea`, exported as `NAME[$EA]`), object and birth IDs, owners, hand-set 8.3
   names, TxF markers, and file slack (`cat --slack`).
+- **ReFS 3.4 to 3.14** (Windows Server 2019, 2022, 2025) is read by Cloud Disk Explorer's own reader: files,
+  folders, named streams (`file:stream`), hard links, sparse and block-cloned files, the four times, and the file
+  ID Windows reports; checked file by file against what Windows itself saw. Deleted files and the older
+  checkpoint are not read yet ([plan](docs/design/refs-plan.md)).
 - **Windows Storage Spaces** (simple/striped) are reassembled from their member disks:
   `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`.
 
@@ -352,6 +357,15 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   project ([docs/findings/storage-spaces.md](docs/findings/storage-spaces.md)).
 
 ### Research, prior art and inspiration
+
+- **ReFS**: **Baptiste Bonnet**'s [forefst](https://github.com/xbqt/forefst) documentation (GPL-3.0-or-later;
+  its structure notes are what `cdexp/refs/` was written from, no code taken); **Paul Prade, Tobias Groß and
+  Andreas Dewald**, [Forensic Analysis of the Resilient File System (ReFS) Version 3.4](https://doi.org/10.1016/j.fsidi.2020.300915)
+  (DFRWS EU 2020); **Rune Nordvik, Henry Georges, Fergus Toolan and Stefan Axelsson**,
+  [Reverse engineering of ReFS](https://doi.org/10.1016/j.diin.2019.07.004) (Digital Investigation, 2019);
+  **Seonho Lee et al.**, [Forensic analysis of ReFS journaling](https://doi.org/10.1016/j.fsidi.2021.301136)
+  (DFRWS APAC 2021); Erik Larsson's [refsprogs](https://github.com/unsound/refsprogs) and Joachim Metz's
+  [libfsrefs](https://github.com/libyal/libfsrefs) as references.
 
 - **[paulmey/inspect-azure-vhd](https://github.com/paulmey/inspect-azure-vhd)** (ext only) and
   **[libguestfs](https://libguestfs.org)** with **[nbdkit](https://gitlab.com/nbdkit/nbdkit)** are the

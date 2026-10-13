@@ -41,6 +41,8 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `35-gcp-view.png` | The Google Cloud view (`cdexp gcp projects`, `disks`, `open`, `close`): disks and snapshots by VM, and the readers that are running |
 | `36-gcp-open-reader.png` | Open… on a snapshot: what the reader VM is, what it writes to the project and that it costs until closed |
 | `38-emoji-names-ntfs.png` | Emoji names on NTFS (`tests/fixtures/emoji.img.gz`): a ZWJ family shown whole, skin tone, flag, VS16 heart, a 60-emoji name, an emoji folder, and a lone UTF-16 surrogate shown as `\uD83D` |
+| `40-refs-disk-overview.png` | A ReFS 3.14 volume (from `tests/fixtures/refs-2025.vhd.xz`, demo name) in the disk overview: version, cluster size, serial, indexed |
+| `41-refs-browsing.png` | Browsing that ReFS volume: Unicode names, an API-backdated file, and a hard-linked file's properties with its Windows file ID and two named streams |
 | `39-windows-iso-udf.png` | The Windows Server 2025 evaluation ISO read over HTTPS from Microsoft's download server: its UDF tree (`sources`), with the ISO 9660 stub tree as a second volume |
 | `37-about.png` | The About box: version, license, and the statement that Cloud Disk Explorer is independent of Microsoft, Amazon and Google (the same text as `cdexp about` and the README) |
 | `33-aws-snapshot-and-open.png` | Open… on an EBS volume: as on Azure, the box that allows a snapshot (a write to the AWS account) must be ticked |

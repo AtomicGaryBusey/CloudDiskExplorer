@@ -99,6 +99,39 @@ class RefsFS:
         self.cluster = self.store.cluster
         self._dirs: dict[int, list] = {}
 
+    @property
+    def version(self) -> str:
+        return f"{self.store.boot.major}.{self.store.boot.minor}"
+
+    def describe(self) -> str:
+        bad = len(self.store.stats.checksums_bad)
+        return (f"ReFS {self.version}, {self.cluster // 1024} KiB clusters, serial {self.store.boot.serial:016x}"
+                + (f"; {bad} metadata page(s) failed their checksum" if bad else ""))
+
+    @staticmethod
+    def pack_id(file_id: tuple[int, int]) -> int:
+        """(directory object ID, ordinal) as one integer for the index's ref column (@N)."""
+        return file_id[0] << 32 | file_id[1]
+
+    def physical_runs(self, stream: "Stream") -> list[tuple[int | None, int]]:
+        """(physical cluster or None for zeros, count) in file order, split at container boundaries."""
+        runs, position = [], 0
+        cpc = self.store.container_clusters
+        for e in stream.extents:
+            if e.vcn > position:
+                runs.append((None, e.vcn - position))
+            if e.sparse or e.unwritten:
+                runs.append((None, e.length))
+            else:
+                done = 0
+                while done < e.length:
+                    vlcn = e.vlcn + done
+                    n = min(e.length - done, cpc - (vlcn & (cpc - 1)))
+                    runs.append((self.store.translate(vlcn), n))
+                    done += n
+            position = e.vcn + e.length
+        return runs
+
     # -- directories --------------------------------------------------------------------------------
 
     def _rows(self, oid: int) -> list[tuple[bytes, bytes]]:

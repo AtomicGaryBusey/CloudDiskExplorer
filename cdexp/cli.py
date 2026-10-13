@@ -225,7 +225,7 @@ class Session:
 
     @property
     def case_insensitive(self) -> bool:
-        return self.volume is not None and self.volume.fs_type in ("ntfs", "fat", "exfat")
+        return self.volume is not None and self.volume.fs_type in ("ntfs", "fat", "exfat", "refs")
 
     def entry(self, path: str):
         """Resolve a path, or @N for MFT segment / inode number N.
@@ -258,7 +258,7 @@ class Session:
                     or self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive))
 
     def entry_and_stream(self, path: str):
-        """Resolve PATH, or on NTFS the Windows stream syntax NAME:STREAM[:$TYPE].
+        """Resolve PATH, or on NTFS and ReFS the Windows stream syntax NAME:STREAM[:$TYPE] (ReFS: $DATA only).
 
         Returns (entry, stream name, attribute type or None). Examples: "f::$DATA" (main stream),
         "f:Zone.Identifier", "f:Zone.Identifier:$DATA", "dir:$I30:$INDEX_ALLOCATION" (raw directory
@@ -267,7 +267,7 @@ class Session:
         """
         if re.fullmatch(r"@\d+", path) or self._exists(path):
             return self.entry(path), "", None
-        if self.volume.fs_type == "ntfs":
+        if self.volume.fs_type in ("ntfs", "refs"):
             prefix, _, last = path.rpartition("/")
             prefix = prefix + "/" if path.startswith("/") or prefix else ""
             for i, ch in enumerate(last):
@@ -283,6 +283,8 @@ class Session:
                 if match and match[2].upper() in NTFS_ATTRIBUTE_TYPES:
                     stream, attr = match[1], match[2].upper()
                 if attr != "$DATA":
+                    if self.volume.fs_type != "ntfs":
+                        raise SystemExit(f"{attr} attributes exist only on NTFS")
                     return row, stream, NTFS_ATTRIBUTE_TYPES[attr]
                 streams = json.loads(row["streams"] or "{}")
                 if stream == "" or stream in streams:
@@ -678,6 +680,9 @@ def cmd_stat(args):
     row = session.entry(args.path)
     fields = [("path", row["path"]), ("kind", row["kind"]), ("size", row["size"]),
               ("ref", row["ref"]), ("deleted", bool(row["deleted"]))]
+    if session.volume.fs_type == "refs" and row["ref"] is not None:
+        fields.insert(4, ("file id", f"0x{row['ref'] >> 32:x}:0x{row['ref'] & 0xFFFFFFFF:x} (directory:file, as Windows "
+                                     f"reports it)"))
     if row["link"]:
         fields.append(("link", row["link"]))
     labels = {"btime": "created", "mtime": "modified", "ctime": "changed (metadata)", "atime": "accessed",
@@ -704,7 +709,7 @@ def cmd_stat(args):
         names = session.index.db.execute("SELECT COUNT(*) FROM entries WHERE ref = ? AND deleted = ?",
                                          (row["ref"], row["deleted"])).fetchone()[0]
         if names > 1:
-            fields.append(("hard links", f"{names} names for this {'MFT record' if session.volume.fs_type == 'ntfs' else 'inode'}"))
+            fields.append(("hard links", f"{names} names for this {'MFT record' if session.volume.fs_type == 'ntfs' else 'file' if session.volume.fs_type == 'refs' else 'inode'}"))
     attributes = row["attributes"] if "attributes" in row.keys() else None
     if attributes:
         fields.append(("attributes", f"{attributes:#x} ({', '.join(_attribute_names(attributes)) or 'none'})"))

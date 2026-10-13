@@ -16,7 +16,8 @@ import lzma
 
 import pytest
 
-from cdexp import cli
+from cdexp import cli, files, index
+from cdexp.disk import get_volume
 from cdexp.refs import fs as refs_fs
 from cdexp.refs.minstore import Minstore, crc32c, crc64_nvme
 
@@ -150,3 +151,55 @@ def test_damaged_metadata_page_is_reported_not_trusted(volume):
     except Exception:
         pass                                          # a damaged row may not parse; that is acceptable
     assert fs.store.stats.checksums_bad, "a page whose checksum does not match must be reported"
+
+
+def test_cli_lists_and_reads_it(volume, tmp_path, capsys, monkeypatch):
+    name, path, manifest = volume
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    want = {e["path"]: e for e in manifest["entries"]}
+    cli.main(["info", str(path)])
+    assert f"refs {VOLUMES[name][0]}" in capsys.readouterr().out
+    cli.main(["ls", "-l", "-v", "1", str(path), "/docs"])
+    listed = capsys.readouterr().out
+    assert "café" in listed and "readme.txt" in listed and "streams:" in listed   # named streams are shown
+    out = tmp_path / "out"
+    cli.main(["cp", "-v", "1", "-o", str(out), "-r", str(path), "/data", "/docs/readme.txt"])
+    for p in ("/data/pattern-17m.bin", "/data/frag-a.bin", "/data/sparse.bin", "/data/clone.bin", "/docs/readme.txt"):
+        assert hashlib.sha256((out / p.lstrip("/")).read_bytes()).hexdigest() == want[p]["sha256"], p
+    for stream, ws in want["/docs/readme.txt"]["streams"].items():       # exported beside the file
+        assert hashlib.sha256((out / f"docs/readme.txt[{stream}]").read_bytes()).hexdigest() == ws["sha256"]
+    disk = cli.open_any(str(path))
+    vol = get_volume(disk, "1")
+    db = index.build_index(vol, disk, tmp_path / "i.db", log=lambda *_: None)
+    entry = db.lookup("/docs/readme.txt")
+    for stream, ws in want["/docs/readme.txt"]["streams"].items():
+        assert hashlib.sha256(b"".join(files.stream(vol, disk, entry, ws["size"], ads=stream))).hexdigest() == ws["sha256"]
+
+
+def test_gui_browses_it(volume, tmp_path, monkeypatch):
+    import threading
+
+    from cdexp.gui.server import make_server
+
+    from test_gui import Client, vol_url
+
+    name, path, manifest = volume
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    want = {e["path"]: e for e in manifest["entries"]}
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    gui = Client(app.port, app.token)
+    try:
+        gui.json("POST", "/api/disks", {"name": "r", "url": str(path)}, expect=201)
+        vol = next(v for v in gui.json("GET", "/api/disks/r")["volumes"] if v["fs_type"] == "refs")
+        job = gui.json("POST", f"/api/disks/r/volumes/{vol['label']}/index", {}, expect=202)["job"]
+        assert gui.wait_job(job["id"])["status"] == "done"
+        names = {row["name"] for row in gui.json("GET", vol_url("r", vol["label"], "ls", path="/many"))}
+        assert len(names) == 2000
+        response, raw = gui.request("GET", vol_url("r", vol["label"], "download", path="/data/pattern-1m.bin"))
+        assert response.status == 200 and hashlib.sha256(raw).hexdigest() == want["/data/pattern-1m.bin"]["sha256"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

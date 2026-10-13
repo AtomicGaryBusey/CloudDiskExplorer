@@ -155,9 +155,9 @@ def detect_filesystem(fh, tree: str | None = None):
         fh.cdexp_unreadable = str(exc)
     except OSError:
         pass
-    from .refs import recognize
+    from .refs import open_refs
 
-    refs = recognize(fh)  # recognized, not browsable yet: the "fs" is its boot record's facts
+    refs = open_refs(fh)  # a RefsFS, or the boot record's facts with why the metadata cannot be read
     if refs is not None:
         return "refs", refs
     return None, None

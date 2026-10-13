@@ -1,4 +1,4 @@
-"""ReFS (Microsoft's Resilient File System): recognition today; a reader is planned (docs/design/refs-plan.md).
+"""ReFS (Microsoft's Resilient File System): recognition, and the reader in minstore.py and fs.py (docs/design/refs-plan.md).
 
 The volume boot record starts with Microsoft's FILE_SYSTEM_RECOGNITION_STRUCTURE: "ReFS" at byte 3, "FSRS"
 at 0x10, then (named by Nordvik et al. 2019 and Prade et al. 2020 from experiments) the sector count at 0x18,
@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 
 class RefsUnsupported(ValueError):
-    """Raised where a ReFS volume would need the reader that is not built yet."""
+    """Raised where a ReFS volume's metadata cannot be read (or it is a version the reader does not know)."""
 
 
 @dataclass
@@ -25,6 +25,7 @@ class RefsVolume:
     cluster_size: int
     sectors: int
     serial: int
+    reason: str = "not browsable yet"
 
     @property
     def version(self) -> str:
@@ -32,7 +33,7 @@ class RefsVolume:
 
     def describe(self) -> str:
         return (f"ReFS {self.version}, {self.cluster_size // 1024} KiB clusters, serial {self.serial:016x}: "
-                f"not browsable yet (planned: docs/design/refs-plan.md); the raw volume can still be exported")
+                f"{self.reason}; the raw volume can still be exported")
 
 
 def recognize(fh) -> RefsVolume | None:
@@ -47,3 +48,24 @@ def recognize(fh) -> RefsVolume | None:
     if bytes_per_sector not in (512, 1024, 2048, 4096) or not sectors_per_cluster:
         return None
     return RefsVolume(major, minor, bytes_per_sector, bytes_per_sector * sectors_per_cluster, sectors, serial)
+
+
+def open_refs(fh):
+    """A browsable RefsFS, or (if its metadata cannot be read) the boot record's facts with the reason; None if
+    the volume is not ReFS."""
+    found = recognize(fh)
+    if found is None:
+        return None
+    if found.major != 3:
+        found.reason = f"ReFS {found.version} is not supported yet (3.x only)"
+        return found
+    from .fs import RefsFS
+    from .minstore import RefsError
+
+    try:
+        fs = RefsFS(fh)
+        fs.list()                      # the root directory must read, or nothing will
+        return fs
+    except (RefsError, OSError, ValueError, IndexError, KeyError) as exc:
+        found.reason = f"metadata unreadable ({exc})"
+        return found

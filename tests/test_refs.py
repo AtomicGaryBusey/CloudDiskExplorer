@@ -1,4 +1,5 @@
-"""ReFS: recognized from its boot record (a reader is planned: docs/design/refs-plan.md)."""
+"""ReFS: recognized from its boot record; a volume whose metadata cannot be read says why (the reader itself:
+test_refs_reader.py)."""
 
 import json
 import struct
@@ -44,10 +45,10 @@ def test_info_names_it_and_browsing_says_why_not(env, tmp_path, capsys):
     image = refs_image(tmp_path / "r.img")
     cli.main(["info", str(image)])
     out = capsys.readouterr().out
-    assert "refs 3.7" in out and "ReFS 3.7, 64 KiB clusters, serial 1234abcd5678ef00: not browsable yet" in out
+    assert "refs 3.7" in out and "ReFS 3.7, 64 KiB clusters, serial 1234abcd5678ef00: metadata unreadable" in out
     with pytest.raises(SystemExit):
         cli.main(["ls", str(image), "/"])
-    assert "not browsable yet" in capsys.readouterr().err
+    assert "metadata unreadable (no readable superblock" in capsys.readouterr().err
 
 
 def test_gui_describes_it(env, tmp_path):
@@ -61,7 +62,7 @@ def test_gui_describes_it(env, tmp_path):
         assert volume["fs_type"] == "refs" and volume["description"].startswith("ReFS 3.7")
         job = gui.json("POST", "/api/disks/r/volumes/0/index", {}, expect=202)["job"]
         done = gui.wait_job(job["id"])
-        assert done["status"] == "error" and "not browsable yet" in done["message"]
+        assert done["status"] == "error" and "metadata unreadable" in done["message"]
     finally:
         httpd.shutdown()
         httpd.server_close()

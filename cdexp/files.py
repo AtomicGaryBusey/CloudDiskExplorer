@@ -117,8 +117,10 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
             # on disk before (often another file's old data), so never present them as contents.
             fh = ValidLengthStream(fh, valid)
         return fh, runs, fs.cluster_size
+    if volume.fs_type == "refs":
+        return _open_refs(fs, entry, stream)
     if stream:
-        raise ValueError("alternate data streams exist only on NTFS")
+        raise ValueError("alternate data streams exist only on NTFS and ReFS")
     if volume.fs_type in ("iso9660", "udf", "hfs", "apfs"):
         from .apple import AppleError
         from .optical import OpticalError, SECTOR
@@ -286,6 +288,54 @@ class ValidLengthStream(io.RawIOBase):
         data = self.read(len(buffer))
         buffer[: len(data)] = data
         return len(data)
+
+
+class RefsStream(io.RawIOBase):
+    """One ReFS stream as a seekable file object."""
+
+    def __init__(self, fs, stream):
+        self.fs, self.stream, self.pos = fs, stream, 0
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.stream.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        data = self.fs.read(self.stream, self.pos, len(buffer))
+        buffer[:len(data)] = data
+        self.pos += len(data)
+        return len(data)
+
+
+def _open_refs(fs, entry, stream: str):
+    from .refs.minstore import RefsError
+
+    try:
+        found = fs.lookup(entry["path"])
+        if found is None:
+            raise ContentsUnavailable(f"ReFS entry {entry['path']} not found")
+        if found.is_dir:
+            if stream:
+                raise ValueError(f"no stream named {stream!r}")
+            return io.BytesIO(b""), [], fs.cluster
+        streams = {s.name: s for s in fs.streams(found)}
+    except RefsError as exc:
+        raise ContentsUnavailable(str(exc)) from None
+    if stream not in streams:
+        if stream:
+            raise ValueError(f"no stream named {stream!r}")
+        return io.BytesIO(b""), [], fs.cluster
+    s = streams[stream]
+    return RefsStream(fs, s), fs.physical_runs(s) if s.inline is None else [], fs.cluster
 
 
 def _exfat_by_path(fs, entry):

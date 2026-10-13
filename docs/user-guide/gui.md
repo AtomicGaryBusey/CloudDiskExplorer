@@ -159,6 +159,11 @@ and below each disk, as before: volumes → the filesystem root → folders.
   `not indexed` if there is no index yet. Hover for the partition description and offset. A volume
   whose filesystem was recognized but cannot be read yet shows `unknown`, and its description ends
   with the reason, for example `(not readable yet: an encrypted APFS volume: not supported yet)`.
+- **ReFS** volumes (3.4 to 3.14) are browsed like NTFS ones. The properties panel shows the file ID as
+  Windows reports it (`0x702:0x2`, directory and file) and the named streams; a ReFS volume whose
+  metadata cannot be read shows `ReFS` with the reason in its description.
+
+![A ReFS volume](../screenshots/41-refs-browsing.png)
 - Click a volume to open it in a tab. Expand an indexed volume to see its folders. Folders load as
   you expand them. The tree shows live folders only; deleted ones appear in the grid.
 - A locked encrypted volume shows a lock icon. Clicking it opens **Unlock…** (see
