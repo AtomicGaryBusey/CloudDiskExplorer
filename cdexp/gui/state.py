@@ -285,7 +285,7 @@ class VolumeState:
                             # Never echo the underlying error: it could quote key material.
                             raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; "
                                                 "unlock it again", "locked") from None
-                    vol.fs_type, vol.fs = detect_filesystem(vol.fh)
+                    vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
                     if vol.encryption:
                         self.disk_state.remember(self.label, vol.encryption, vol.fs_type)
                     self.volume = vol
@@ -437,7 +437,7 @@ class DiskState:
                     self._failures.setdefault(label, []).append(time.monotonic())
                     raise ApiError(422, f"no key in the Key Vault unlocks this {what} volume", "bad_key")
             self._failures.pop(label, None)
-            fs_type, _ = detect_filesystem(vol.fh)
+            fs_type, _ = detect_filesystem(vol.fh, vol.tree)
             from .. import cli
 
             cli.save_key(self.name, label, key)

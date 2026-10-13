@@ -828,7 +828,7 @@ Browsing what the signed-in account can see (each is the CLI's `azure ...` listi
 | `GET /api/azure/resources?subscription=ID` | `azure disks --subscription ID` | as before; disks carry `vm`, snapshots `source` (the source disk's name) |
 | `GET /api/azure/storage-accounts?subscription=ID` | `azure blobs --subscription ID` | `[{"name", "resourceGroup", "id", "kind"}]` |
 | `GET /api/azure/containers?subscription=ID&account=NAME` | `azure blobs ACCOUNT` | `["name", ...]` (needs a Storage Blob Data role) |
-| `GET /api/azure/blobs?subscription=ID&account=NAME&container=NAME` | `azure blobs ACCOUNT/CONTAINER` | `[{"name", "size", "type"}]`: page blobs and disk images (`.vhd`, `.vhdx`, `.img`, `.raw`, `.dd`), at most 5000 |
+| `GET /api/azure/blobs?subscription=ID&account=NAME&container=NAME` | `azure blobs ACCOUNT/CONTAINER` | `[{"name", "size", "type"}]`: page blobs and disk images (`.vhd`, `.vhdx`, `.img`, `.raw`, `.dd`, `.bin`, `.iso`, `.udf`), at most 5000 |
 
 A storage account's **secondary** access key, held in memory for the session where the sign-in has
 no blob data role (`--secondary-key`, `--secondary-key-file`):

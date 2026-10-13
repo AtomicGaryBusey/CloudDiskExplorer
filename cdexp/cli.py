@@ -1028,7 +1028,7 @@ def cmd_unlock(args):
     except UnlockError as exc:
         raise SystemExit(str(exc))
 
-    fs_type, _ = detect_filesystem(vol.fh)
+    fs_type, _ = detect_filesystem(vol.fh, vol.tree)
     path = save_key(args.disk, args.volume, key)
     layout = disk.cache_path / "volumes.json" if disk.cache_path else None
     if layout is not None:

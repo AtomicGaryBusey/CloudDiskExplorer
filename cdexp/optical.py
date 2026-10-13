@@ -1,0 +1,342 @@
+"""Optical disc file systems: ISO 9660 with Joliet and Rock Ridge, and UDF, through pycdlib.
+
+An image can carry up to four directory trees over the same data, written by the mastering tool:
+ISO 9660 (8.3-style upper-case names), Joliet (UCS-2/UTF-16 names, Windows), Rock Ridge (POSIX names and
+modes, Unix) and UDF (Unicode names; DVDs, Blu-ray, Windows install media). They usually agree, but they
+need not: a file can be left out of one tree, or named differently in each. Each tree is offered as its
+own volume, the richest (UDF, then Rock Ridge, then Joliet) by default.
+
+pycdlib (Chris Lalancette, LGPL-2.1) parses the descriptors and directory records; file data is read
+here, from each file's extents, so it goes through Cloud Disk Explorer's page cache and prefetch.
+Files over 4 GiB in ISO 9660 are several records with the same name ("multi-extent"); UDF files can be
+fragmented (several allocation descriptors) or held inside their file entry ("embedded").
+"""
+
+from __future__ import annotations
+
+import io
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from .names import escape_lone_surrogates
+
+TREES = ("udf", "rockridge", "joliet", "iso9660")
+TREE_NAMES = {"udf": "UDF", "rockridge": "Rock Ridge", "joliet": "Joliet", "iso9660": "ISO 9660"}
+SECTOR = 2048
+
+
+class OpticalError(Exception):
+    pass
+
+
+def recognize(fh) -> list[str]:
+    """The volume structures at sector 16 onward: "iso9660" (CD001) and/or "udf" (NSR02/NSR03)."""
+    found = []
+    for sector in range(16, 64):
+        fh.seek(sector * SECTOR)
+        head = fh.read(8)
+        if len(head) < 6:
+            break
+        ident = head[1:6]
+        if ident == b"CD001" and "iso9660" not in found:
+            found.append("iso9660")
+            if head[0] == 255:  # volume descriptor set terminator: the UDF sequence may follow
+                continue
+        elif ident in (b"NSR02", b"NSR03"):
+            found.append("udf")
+            break
+        elif ident not in (b"CD001", b"BEA01", b"TEA01", b"BOOT2", b"CDW02"):
+            if found or sector > 20:
+                break
+    return found
+
+
+def trees(fh) -> list[str]:
+    """The directory trees an image carries, best first, from its descriptors only (no directory parse)."""
+    kinds = recognize(fh)
+    if not kinds:
+        return []
+    found = {"udf"} if "udf" in kinds else set()
+    for sector in range(16, 64):
+        fh.seek(sector * SECTOR)
+        vd = fh.read(SECTOR)
+        if len(vd) < SECTOR or vd[1:6] != b"CD001":
+            break
+        if vd[0] == 1:  # primary: ISO 9660, and Rock Ridge if the root's "." record carries SUSP "SP"
+            found.add("iso9660")
+            root_extent = int.from_bytes(vd[156 + 2:156 + 6], "little")
+            fh.seek(root_extent * SECTOR)
+            first = fh.read(256)
+            if first and first[0] >= 34:
+                system_use = first[34:first[0]]
+                if b"SP\x07\x01\xbe\xef" in system_use:
+                    found.add("rockridge")
+        elif vd[0] == 2 and vd[88:91] in (b"%/@", b"%/C", b"%/E"):  # supplementary with Joliet escapes
+            found.add("joliet")
+        elif vd[0] == 255:
+            break
+    return [t for t in TREES if t in found]
+
+
+@dataclass
+class Entry:
+    path: str
+    name: str
+    kind: str                     # file | dir | symlink
+    size: int
+    runs: list = field(default_factory=list)   # (byte offset in the volume, length)
+    btime: int | None = None      # ns since 1970
+    mtime: int | None = None
+    ctime: int | None = None
+    atime: int | None = None
+    link: str | None = None
+    attributes: int | None = None  # ISO 9660 file flags, or UDF file characteristics
+    ref: int = 0                   # position in the walk (a stable key while the image is unchanged)
+    embedded: bytes | None = None  # UDF data held in the file entry
+
+
+def _ns(dt: datetime | None) -> int | None:
+    return None if dt is None else int(dt.timestamp() * 1_000_000_000)
+
+
+def _dr_time(date) -> int | None:
+    """ISO 9660 directory record date: years since 1900, ..., GMT offset in 15-minute units."""
+    try:
+        if not date.month:
+            return None
+        offset = date.gmtoffset - 256 if date.gmtoffset > 127 else date.gmtoffset
+        return _ns(datetime(1900 + date.years_since_1900, date.month, date.day_of_month, date.hour, date.minute,
+                            date.second, tzinfo=timezone(timedelta(minutes=15 * offset))))
+    except Exception:
+        return None
+
+
+def _udf_time(ts) -> int | None:
+    """UDF timestamp (ECMA-167 1/7.3): local time with a signed offset in minutes (-2047: unspecified)."""
+    try:
+        if not ts.year:
+            return None
+        tz = ts.tz
+        tz = tz - 4096 if tz > 2047 else tz
+        offset = timezone.utc if tz == -2047 else timezone(timedelta(minutes=tz))
+        micro = ts.centiseconds * 10000 + ts.hundreds_microseconds * 100 + ts.microseconds
+        return _ns(datetime(ts.year, ts.month, ts.day, ts.hour, ts.minute, ts.second, min(micro, 999999), tzinfo=offset))
+    except Exception:
+        return None
+
+
+def _iso_name(raw: bytes, encoding: str) -> str:
+    """A directory record identifier without its ";1" version (other versions are kept: "A;2")."""
+    if encoding == "utf-16-be":
+        name = escape_lone_surrogates(raw.decode("utf-16-be", "surrogatepass"))
+    else:
+        name = raw.decode("latin-1")
+    base, sep, version = name.rpartition(";")
+    if sep and version.isdigit():
+        name = base if version == "1" else name
+        if name.endswith(".") and len(name) > 1:  # "README.;1": an empty extension
+            name = name[:-1]
+    return name
+
+
+def _bytes_name(raw: bytes) -> str:
+    """Rock Ridge names are bytes (normally UTF-8); others are kept visible as \\xNN, as for ext."""
+    name = raw.decode("utf-8", "surrogateescape")
+    if any("\udc80" <= c <= "\udcff" for c in name):
+        name = name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+    return name
+
+
+class OpticalFS:
+    """One directory tree of an ISO 9660 / UDF image."""
+
+    def __init__(self, fh, tree: str | None = None):
+        try:
+            import pycdlib
+        except ImportError:
+            raise OpticalError("reading ISO and UDF images needs pycdlib (pip install pycdlib)") from None
+        self.fh = fh
+        self.iso = pycdlib.PyCdlib()
+        fh.seek(0)
+        try:
+            self.iso.open_fp(fh)
+        except Exception as exc:
+            raise OpticalError(f"not a readable ISO 9660/UDF image: {exc}") from None
+        self.block = self.iso.logical_block_size
+        self.trees = [t for t in TREES if self._has(t)]
+        if not self.trees:
+            raise OpticalError("no directory tree found")
+        self.tree = tree if tree in self.trees else self.trees[0]
+        self._entries: list[Entry] | None = None
+        self.rr_names = 0  # Rock Ridge names found (some images carry only the marker)
+        self.label = self._label()
+
+    def _has(self, tree: str) -> bool:
+        iso = self.iso
+        return {"udf": iso.has_udf, "rockridge": iso.has_rock_ridge, "joliet": iso.has_joliet,
+                "iso9660": lambda: iso.pvd is not None}[tree]()
+
+    def _label(self) -> str:
+        try:
+            if self.tree == "joliet":
+                return _iso_name(self.iso.joliet_vd.volume_identifier.rstrip(b"\x00 "), "utf-16-be").strip()
+            return self.iso.pvd.volume_identifier.decode("latin-1").strip("\x00 ")
+        except Exception:
+            return ""
+
+    def describe(self) -> str:
+        others = [TREE_NAMES[t] for t in self.trees if t != self.tree]
+        bare = self.tree == "rockridge" and self._entries is not None and not self.rr_names
+        return (f"{TREE_NAMES[self.tree]} tree" + (" (no Rock Ridge names: the ISO 9660 names)" if bare else "") + (f" (also: {', '.join(others)})" if others else "")
+                + (f", label {self.label!r}" if self.label else ""))
+
+    # -- the walk -------------------------------------------------------------------------------
+
+    def entries(self) -> list[Entry]:
+        if self._entries is None:
+            out: list[Entry] = []
+            if self.tree == "udf":
+                self._walk_udf(self.iso.udf_root, "/", out, set())
+            else:
+                root = (self.iso.joliet_vd if self.tree == "joliet" else self.iso.pvd).root_directory_record()
+                self._walk_iso(root, "/", out, set())
+            for i, entry in enumerate(out):
+                entry.ref = i + 1
+            self._entries = out
+        return self._entries
+
+    def _walk_iso(self, directory, path: str, out: list, seen: set) -> None:
+        if id(directory) in seen:
+            return
+        seen.add(id(directory))
+        encoding = "utf-16-be" if self.tree == "joliet" else "latin-1"
+        records = [r for r in directory.children if r is not None and not (r.is_dot() or r.is_dotdot())]
+        i = 0
+        while i < len(records):
+            record = records[i]
+            # A multi-extent file: records with the same identifier, all but the last flagged.
+            pieces = [record]
+            while pieces[-1].file_flags & 0x80 and i + 1 < len(records) and \
+                    records[i + 1].file_identifier() == record.file_identifier():
+                i += 1
+                pieces.append(records[i])
+            i += 1
+            name = None
+            link = None
+            if self.tree == "rockridge" and record.rock_ridge is not None:
+                try:
+                    name = _bytes_name(record.rock_ridge.name())
+                    self.rr_names += bool(name)
+                    if record.rock_ridge.is_symlink():
+                        link = _bytes_name(record.rock_ridge.symlink_path())
+                except Exception:
+                    name = None
+            if not name:
+                name = _iso_name(record.file_identifier(), encoding)
+            child_path = f"{path}{name}" if path == "/" else f"{path}/{name}"
+            when = _dr_time(record.date)
+            if record.is_dir():
+                out.append(Entry(child_path, name, "dir", 0, mtime=when, attributes=record.file_flags))
+                self._walk_iso(record, child_path, out, seen)
+                continue
+            runs = [(p.extent_location() * self.block, p.get_data_length()) for p in pieces]
+            out.append(Entry(child_path, name, "symlink" if link else "file", sum(n for _, n in runs), runs, mtime=when, link=link,
+                             attributes=record.file_flags))
+
+    def _walk_udf(self, file_entry, path: str, out: list, seen: set) -> None:
+        if file_entry is None or id(file_entry) in seen:
+            return
+        seen.add(id(file_entry))
+        for fid in list(file_entry.fi_descs.values()):
+            if fid.is_parent() or fid.file_entry is None:
+                continue
+            raw = fid.fi
+            if fid.encoding.replace("_", "-") == "utf-16-be":
+                name = escape_lone_surrogates(raw.decode("utf-16-be", "surrogatepass"))
+            else:
+                name = raw.decode("latin-1")
+            fe = fid.file_entry
+            child_path = f"{path}{name}" if path == "/" else f"{path}/{name}"
+            times = dict(mtime=_udf_time(fe.mod_time), atime=_udf_time(fe.access_time), ctime=_udf_time(fe.attr_time))
+            if fid.is_dir():
+                out.append(Entry(child_path, name, "dir", 0, attributes=fid.file_characteristics, **times))
+                self._walk_udf(fe, child_path, out, seen)
+                continue
+            entry = Entry(child_path, name, "file", fe.info_len, attributes=fid.file_characteristics, **times)
+            entry.runs, entry.embedded = self._udf_runs(fe)
+            out.append(entry)
+
+    def _udf_runs(self, fe):
+        kind = fe.icb_tag.flags & 7  # 0 short, 1 long, 2 extended allocation descriptors, 3 embedded
+        if kind == 3:
+            data = getattr(fe, "inline_data", None) or b""
+            return [], bytes(data)
+        start = self.iso.udf_main_descs.partitions[0].part_start_location
+        runs, remaining = [], fe.info_len
+        for ad in fe.alloc_descs:
+            length = ad.extent_length & 0x3FFFFFFF
+            if (ad.extent_length >> 30) == 3:  # the next extent of allocation descriptors: not followed here
+                raise OpticalError("UDF allocation descriptor continuation is not supported yet")
+            take = min(length, remaining)
+            runs.append(((start + ad.log_block_num) * self.block, take))
+            remaining -= take
+            if remaining <= 0:
+                break
+        return runs, None
+
+    def entry(self, ref: int) -> Entry:
+        entries = self.entries()
+        if not 1 <= ref <= len(entries):
+            raise OpticalError(f"no entry {ref}")
+        return entries[ref - 1]
+
+    def open(self, entry: Entry):
+        if entry.embedded is not None:
+            return io.BytesIO(entry.embedded[: entry.size])
+        return RunStream(self.fh, entry.runs, entry.size)
+
+
+class RunStream(io.RawIOBase):
+    """A file made of (offset, length) runs of the volume, read on demand."""
+
+    def __init__(self, fh, runs, size: int):
+        self.fh, self.runs, self.size, self.pos = fh, runs, size, 0
+        self.run_list = runs
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        """Runs with offset None are unrecorded or sparse (UDF): zeros."""
+        want = min(len(buffer), max(0, self.size - self.pos))
+        done = 0
+        position = 0
+        for offset, length in self.runs:
+            if done >= want:
+                break
+            start = self.pos + done
+            if start < position + length:
+                inside = start - position
+                n = min(want - done, length - inside)
+                if offset is None:
+                    chunk = bytes(n)
+                else:
+                    self.fh.seek(offset + inside)
+                    chunk = self.fh.read(n)
+                buffer[done:done + len(chunk)] = chunk
+                done += len(chunk)
+                if len(chunk) < n:
+                    break
+            position += length
+        self.pos += done
+        return done

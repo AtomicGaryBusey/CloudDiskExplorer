@@ -53,7 +53,7 @@ export function OpenTargetDialog({
   onClose: () => void;
   onStarted: (job: Job) => void;
 }) {
-  const base = target.label.replace(/\.(vhdx?|img|raw|dd)$/i, "");
+  const base = target.label.replace(/\.(vhdx?|img|raw|dd|bin|iso|udf)$/i, "");
   const [name, setName] = useState(base.replace(/[^\w.-]+/g, "-").slice(0, 60));
   const [duration, setDuration] = useState("4h");
   const [snapshot, setSnapshot] = useState(false);

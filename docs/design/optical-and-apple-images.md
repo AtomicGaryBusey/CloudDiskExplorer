@@ -1,6 +1,6 @@
 # Design: optical disc images and Apple disk images in blob storage
 
-Status: **researched** (2026-10-13), not built. The question (from the owner): if ISO, MDF/MDS, CDI or
+Status: step 1 (ISO 9660/Joliet/Rock Ridge and UDF) **built** (2026-10-13); the rest researched. The question (from the owner): if ISO, MDF/MDS, CDI or
 other optical images, or Apple DMG images, are put in an Azure Blob Storage container, can Cloud Disk
 Explorer read their contents the way it reads VHDs?
 
@@ -47,6 +47,22 @@ Test tree: 3 small files, a 3 MiB random file, a subfolder with `rocket 🚀.txt
 The partition map inside the DMGs was read with dissect.volume. Not tried yet: Windows-written ISOs
 (oscdimg, IMAPI), multi-session discs, UDF 2.50+ (Blu-ray metadata partitions), encrypted DMGs, sparse
 bundles (many files, so a folder of blobs), and any of the MDF/MDS, NRG, CCD, CDI formats.
+
+## Step 1 as built
+
+- ISO 9660, Joliet and Rock Ridge through pycdlib, which parses the descriptors and directory records;
+  file data is read from each file's extents through our cache (multi-extent files over 4 GiB included).
+- **UDF through our own reader** (`cdexp/udf.py`), because pycdlib needs an ISO 9660 tree ("Valid ISO9660
+  filesystems must have at least one PVD"), so it cannot open UDF-only media (Blu-ray, burned or
+  rewritable discs), and rejects extended allocation descriptors and some entries as unusual.
+- Verified: fixtures from macOS `hdiutil`, xorriso, the Linux UDF driver (embedded files, a deleted file)
+  and mkudffs (virtual partitions for CD-R/DVD-R/BD-R, UDF 1.50 to 2.50, empty file systems);
+  the **Ubuntu 24.04.5 server ISO** over HTTP (Rock Ridge tree; 336 of 336 files under 20 MiB match
+  its `md5sum.txt`; 34 larger not read) and the **Windows Server 2025 evaluation ISO** over HTTP (UDF:
+  1,167 entries, `setup.exe` and `bootmgr.efi` well-formed with their Authenticode blocks, `install.wim`
+  header with 4 images; 6.8 MiB fetched).
+- Not verified: a VAT image with files, a UDF 2.50 metadata partition holding files (hdiutil wrote type 1
+  maps even when asked for 2.50; mkudffs made a VAT instead), sparable partitions (refused with a reason).
 
 ## Licensing
 

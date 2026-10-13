@@ -52,6 +52,9 @@ range reads ([docs/design/optical-and-apple-images.md](docs/design/optical-and-a
 all read test images, emoji names included; a 201 MiB DMG gave up one small file for 4.1 MiB downloaded.
 Plan: ISO/UDF first, then BIN/CUE and MDF/MDS (own parsers), DMG (own UDIF reader or libmodi), then NRG,
 CCD, CDI.
+Step 1 done (2026-10-13): ISO 9660/Joliet/Rock Ridge and UDF. Still open there: sparable partitions,
+UDF named streams, a VAT image with files (burned by Windows), Rock Ridge relocated deep directories,
+real UDF 2.50 metadata-partition media (Blu-ray), and "Unplaced SAS URLs" naming plain HTTPS URLs.
 
 ## Requested 2026-10-13: floppy images, archives over range reads, VHDX
 

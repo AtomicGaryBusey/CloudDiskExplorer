@@ -184,7 +184,8 @@ def open_index(path: Path) -> Index:
 def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     index = Index(path)
     index._reset()
-    builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat}
+    builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat,
+                "iso9660": _build_optical, "udf": _build_optical}
     if volume.fs_type == "refs":
         from .refs import RefsUnsupported
 
@@ -575,6 +576,22 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
 
 
 ATTR_DIR_EXFAT = 0x10
+
+
+def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
+    """One directory tree of an ISO 9660/UDF image (optical.py). `ref` is the entry's position in the walk;
+    `attributes` holds the ISO 9660 file flags or the UDF file characteristics."""
+    fs = volume.fs
+    log(f"reading the {fs.describe()}")
+    entries = fs.entries()
+    rows = [("/", None, "", "dir", 0, None, 0, None, None, None, None, None, None, None, None, None)]
+    for e in entries:
+        parent = e.path.rsplit("/", 1)[0] or "/"
+        rows.append((e.path, parent, e.name, e.kind, e.size, e.ref, int(getattr(e, "deleted", False)), e.btime,
+                     e.mtime, e.ctime, e.atime, None, None, e.link, None, e.attributes))
+    index._insert(rows)
+    log(f"indexed {len(entries)} entries")
+    return {"names": len(entries), "tree": fs.tree, "trees": ",".join(fs.trees)}
 
 
 # -- generic directory walk ------------------------------------------------------------------

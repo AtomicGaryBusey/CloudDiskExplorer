@@ -14,6 +14,7 @@ dependencies = [
     "dissect.volume>=3",
     "dissect.xfs>=3",
     "defusedxml>=0.7",
+    "pycdlib>=1.14",
     "requests>=2.31",
 ]
 

@@ -159,7 +159,7 @@ def write_secret(path: Path, value: str) -> None:
 
 # -- tenants, storage accounts, containers and blobs (the Explorer tree; `azure tenants`, `azure blobs`) --
 
-DISK_IMAGE_SUFFIXES = (".vhd", ".vhdx", ".img", ".raw", ".dd", ".bin")
+DISK_IMAGE_SUFFIXES = (".vhd", ".vhdx", ".img", ".raw", ".dd", ".bin", ".iso", ".udf")
 MAX_BLOBS = 5000
 USER_DELEGATION_MAX = 7 * 86400  # Azure's limit for a user delegation key
 

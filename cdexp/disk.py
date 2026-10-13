@@ -30,6 +30,7 @@ class Volume:
     fs: object = field(default=None, repr=False)
     encryption: str | None = None    # "bitlocker" or "luks" when the volume is encrypted
     unlocked: bool = False
+    tree: str | None = None          # optical images: which directory tree (optical.TREES)
 
     @property
     def is_contiguous(self) -> bool:
@@ -96,8 +97,21 @@ def read_footer(disk) -> VhdFooter | None:
     return VhdFooter(disk_type, int.from_bytes(footer[48:56], "big"))
 
 
-def detect_filesystem(fh):
-    """Return (fs_type, fs) for the first parser that accepts the volume, or (None, None)."""
+def detect_filesystem(fh, tree: str | None = None):
+    """Return (fs_type, fs) for the first parser that accepts the volume, or (None, None).
+
+    `tree` selects one directory tree of an optical image (see optical.py)."""
+    if tree is not None:
+        from .optical import OpticalError, OpticalFS, trees
+        from .udf import UdfError, UdfFS
+
+        try:
+            if tree == "udf":  # our own reader: pycdlib cannot open images without ISO 9660
+                return "udf", UdfFS(fh, also_trees=trees(fh))
+            return "iso9660", OpticalFS(fh, tree)
+        except (OpticalError, UdfError) as exc:
+            fh.cdexp_unreadable = str(exc)  # shown with the volume, so the reason is not lost
+            return None, None
     from . import ntfsfix, xfsfix
 
     ntfsfix.patch()  # dissect.ntfs drops attributes at the end of full MFT records
@@ -173,7 +187,21 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     except Exception:
         partitions = []
 
-    if not partitions:
+    # An optical image (ISO 9660, UDF): one volume per directory tree, over the whole image. A hybrid ISO
+    # (most Linux install media) also has an MBR/GPT whose partitions are listed as well.
+    from .optical import TREE_NAMES, trees as optical_trees
+
+    try:
+        found_trees = optical_trees(SubFile(disk, 0, usable)) if usable >= 64 * 2048 else []
+    except Exception:
+        found_trees = []
+    base = "0" if not partitions else "iso"
+    for n, tree in enumerate(found_trees):
+        label = base if n == 0 else f"{base}:{tree}"
+        vol = Volume(label, 0, usable, f"{TREE_NAMES[tree]} tree of the optical image", SubFile(disk, 0, usable))
+        vol.tree = tree
+        result.append(vol)
+    if not partitions and not found_trees:
         result.append(Volume("0", 0, usable, "whole disk", SubFile(disk, 0, usable)))
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
@@ -189,7 +217,10 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
 
     if detect:
         for vol in result:
-            vol.fs_type, vol.fs = detect_filesystem(vol.fh)
+            vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
+            reason = getattr(vol.fh, "cdexp_unreadable", None)
+            if reason:
+                vol.description += f" (not readable yet: {reason})"
     return result
 
 
@@ -386,7 +417,7 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
                 unlock(vol, resolve_key(vols, keys[vol.label]))
             else:
                 return f"{vol.encryption}:locked"
-        vol.fs_type, vol.fs = detect_filesystem(vol.fh)
+        vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
         kind = vol.fs_type
         return f"{vol.encryption}:{kind}" if vol.encryption else kind
 

@@ -58,7 +58,7 @@ export function baseName(path: string): string {
 
 export function fsLabel(fs: string | null): string {
   if (!fs) return "unknown";
-  return { ntfs: "NTFS", ext: "ext2/3/4", xfs: "XFS", fat: "FAT", exfat: "exFAT", refs: "ReFS" }[fs] ?? fs;
+  return { ntfs: "NTFS", ext: "ext2/3/4", xfs: "XFS", fat: "FAT", exfat: "exFAT", refs: "ReFS", iso9660: "ISO 9660", udf: "UDF" }[fs] ?? fs;
 }
 
 /** Show control and other non-printable characters as visible escapes (\xNN, \uNNNN), like the CLI.
