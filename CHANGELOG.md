@@ -11,6 +11,7 @@ measured and validated.
 - Export manifests are now named `cdexp-manifest.csv`, and new snapshots are named `cdexp-<disk>-<time>` and tagged `created-by=CloudDiskExplorer`.
 
 ### ReFS
+- `cdexp mlog` (and Analyze → Metadata log… in the GUI): ReFS's metadata log as a timeline of creates, hard links, renames, moves and deletes, with LSNs and the logged records' times. On the test volumes it matches every action Windows made and every create in the change journal, and also shows creations from before the journal was on.
 - Shared clusters: `stat` and the GUI's properties show how many of a ReFS file's clusters other files also point at (block clone, deduplication), from the block reference-count table.
 - `journal` reads ReFS's change journal (IDs as `0xDIRECTORY:0xFILE`, `--ref` takes hex), in the CLI and the GUI.
 - Deleted ReFS files and folders: the index lists those still in directory node slack (struck through; `cat` reads them when their record still holds the data), and `index-slack` lists deleted, renamed and moved entries, with `--old-pages` (reads the whole volume) recovering deleted files from old copy-on-write copies of directory tables and `--extract DIR` writing them out with their hashes. On the test volumes every deleted file came back byte for byte. GUI: Analyze → Index slack… on ReFS, with both options.

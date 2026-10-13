@@ -1073,6 +1073,36 @@ cdexp journal web01 --rules default
 cdexp journal web01 --format bodyfile -o journal.body && mactime -b journal.body -d > journal.csv
 ```
 
+### mlog
+
+ReFS only. List ReFS's metadata log (MLog) as a timeline of name operations: creates, renames, moves, hard
+links and deletes (`cdexp/refs/mlog.py`).
+
+```
+cdexp mlog [-v LABEL] [--format csv|json|bodyfile] [-o FILE] DISK
+```
+
+ReFS logs every metadata change as redo operations (insert, delete and update a row; destroy a table;
+re-key a table). `mlog` decodes them and groups each transaction into what happened: a name inserted is a
+create (or a hard link, when the file already had a name); a name removed with the file's own table destroyed
+is a delete (a directory: its name removed and not given back); a name removed and inserted again, or a table
+re-keyed under a new name, is a rename (same directory) or a move. The log is on by default (the change
+journal is not), so it can show what the journal cannot; it is circular, so it holds the most recent
+operations only.
+
+| Column | Meaning |
+|---|---|
+| `lsn` | the log sequence number of the transaction (the order of events) |
+| `action` | `create`, `hard link`, `rename`, `move`, `delete`, or `name removed` (a name gone with no sign of what happened to the file) |
+| `path`, `old_path` | the name, and for a rename, move or hard link the old (or first) name |
+| `file`, `kind` | the file ID (`0xDIRECTORY:0xFILE`) when the record carries it, and file or dir |
+| `created` ... `accessed` | the times in the logged record, when it carries them (creates, moves) |
+| `opcodes` | the redo operations in the transaction |
+
+On the four test volumes (Windows Server 2019, 2022 and 2025), every create the change journal recorded,
+every delete, rename and move Windows made, and the hard link are in the timeline; it also has the creations
+from before the journal was turned on (`System Volume Information`, ReFS's metadata files).
+
 ### index-slack
 
 Recover entries for deleted, renamed and moved files from the slack of directory indexes.

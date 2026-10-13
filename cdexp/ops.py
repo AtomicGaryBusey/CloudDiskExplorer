@@ -194,6 +194,64 @@ SLACK_COLUMNS = ["path", "status", "now", "file", "created", "modified", "change
 NAMESPACES = {0: "POSIX", 1: "WIN32", 2: "DOS", 3: "WIN32_AND_DOS"}
 
 
+MLOG_COLUMNS = ["lsn", "action", "path", "old_path", "file", "kind", "created", "modified", "changed", "accessed",
+                "opcodes"]
+
+
+def run_mlog(session, opts, log) -> Result:
+    """ReFS: the metadata log (MLog) as a timeline of name operations (cdexp/refs/mlog.py)."""
+    from .refs import RefsVolume
+    from .refs.mlog import OPCODES, timeline
+
+    if session.volume.fs_type != "refs":
+        raise SystemExit("mlog works on ReFS volumes only")
+    if isinstance(session.volume.fs, RefsVolume):
+        raise SystemExit(f"mlog: {session.volume.fs.describe()}")
+    paths = {0x600: ""}
+    for ref, path in session.index.db.execute(
+            "SELECT ref, path FROM entries WHERE kind = 'dir' AND deleted = 0 AND ref IS NOT NULL"):
+        if path != "/":
+            paths[ref >> 32] = path
+    log("reading the metadata log")
+    events = timeline(session.volume.fs, paths)
+    result = Result("mlog", [(c, c.replace("_", " ")) for c in MLOG_COLUMNS], [], {})
+
+    def ns(filetime):
+        return (filetime - 116444736000000000) * 100 if filetime else None
+
+    def rows():
+        counts: dict[str, int] = {}
+        for e in events:
+            counts[e.action] = counts.get(e.action, 0) + 1
+            times = [ns(t) for t in (e.times or (None, None, None, None))]
+            yield {"lsn": f"{e.lsn:#x}", "action": e.action, "path": e.path, "old_path": e.old_path,
+                   "file": f"{e.file_id[0]:#x}:{e.file_id[1]:#x}" if e.file_id else None,
+                   "kind": "dir" if e.is_dir else "file", "created": cli._time_full(times[0]),
+                   "modified": cli._time_full(times[1]), "changed": cli._time_full(times[2]),
+                   "accessed": cli._time_full(times[3]),
+                   "opcodes": "|".join(OPCODES.get(c, f"{c:#x}") for c in e.opcodes),
+                   "_seconds": [(t or 0) // 1_000_000_000 for t in (times[3], times[1], times[2], times[0])],
+                   "_ref": (e.file_id[0] << 32 | e.file_id[1]) if e.file_id else 0}
+        result.summary["counts"] = counts
+        result.notes.append(f"{len(events)} name operations in the log: "
+                            + ", ".join(f"{n} {a}" for a, n in sorted(counts.items())))
+
+    def as_csv(rows, _summary):
+        yield _csv_line(MLOG_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in MLOG_COLUMNS])
+
+    def as_bodyfile(rows, _summary):
+        for r in rows:
+            mode = "d/drwxr-xr-x" if r["kind"] == "dir" else "r/rrwxr-xr-x"
+            yield "|".join(["0", f"{cli._printable(r['path'])} (MLog {r['action']} at LSN {r['lsn']})".replace("|", "\\|"),
+                            str(r["_ref"]), mode, "0", "0", "0", *map(str, r["_seconds"])]) + "\n"
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+    return result
+
+
 REFS_SLACK_COLUMNS = ["path", "status", "now", "file", "created", "modified", "changed", "accessed", "size",
                       "source", "page_cluster", "page_clock", "copies", "recovered", "sha256"]
 

@@ -34,6 +34,7 @@ KINDS = {
     "check-times": (NTFS, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                        "summary": False, "format": "csv", "output": None}),
+    "mlog": (("refs",), {"format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
@@ -220,7 +221,7 @@ class Analyses:
         opts = self._options(kind, body)
         title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
-                 "diff": "Compare"}[kind] + f" {name} / {label}"
+                 "diff": "Compare", "mlog": "Metadata log"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -250,6 +251,8 @@ class Analyses:
                 return ops.run_journal(session, opts, log)
             if kind == "index-slack":
                 return ops.run_index_slack(session, opts, log)
+            if kind == "mlog":
+                return ops.run_mlog(session, opts, log)
             if kind == "timeline":
                 return ops.run_timeline(session, opts)
             return ops.run_collect_dry(session, opts)

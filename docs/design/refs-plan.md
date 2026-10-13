@@ -126,7 +126,12 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   (key: first cluster, count) and a u16 of extra references per cluster at value+0x1C (worked out on the four
   test volumes: the non-zero entries are exactly the clusters `clone.bin` shares with `clone-src.bin`). `stat`
   and the GUI's properties show how many of a file's clusters other files also point at.
-- Still open in phase 4: an MLog timeline (the 29 redo opcodes; Lee et al. 2021 decode them).
+- **Phase 4, MLog timeline** (`cdexp mlog`, `cdexp/refs/mlog.py`): redo entries carry a table path (count at
+  +0x08, descriptors at +0x0C) and values (+0x10, +0x14); a transaction is grouped into create, hard link,
+  rename, move or delete by forefst's rules plus two of our own (a reverse-index insert is ReFS 3.4's create; a
+  directory's removed, unreturned name is its delete, since 3.7+ does not log the table's destruction). On all
+  four volumes every manifest action and every journal create is found.
+- **Phase 4 is complete.** Next: phase 5 (VHDX, Storage Spaces mirrors, LZ4/ZSTD, EFS), then ReFS 1.x.
 
 ## Risks
 

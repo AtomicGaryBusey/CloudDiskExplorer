@@ -284,6 +284,10 @@ def test_gui_check_volume_matches_the_cli(volume, tmp_path, monkeypatch):
         job = gui.wait_job(job["id"], timeout=120)
         assert job["status"] == "done", job["message"]
         assert _saved(gui, job, "json") == _cli(["check-volume", "-v", "1", str(path), "--integrity", "--json"])
+        job = gui.json("POST", "/api/disks/r/volumes/1/analysis/mlog", {}, expect=202)["job"]
+        job = gui.wait_job(job["id"], timeout=120)
+        assert job["status"] == "done", job["message"]
+        assert _saved(gui, job, "csv") == _cli(["mlog", "-v", "1", str(path)])
         job = gui.json("POST", "/api/disks/r/volumes/1/analysis/journal", {}, expect=202)["job"]
         job = gui.wait_job(job["id"], timeout=120)
         assert job["status"] == "done", job["message"]
@@ -413,3 +417,29 @@ def test_block_cloned_clusters_are_marked_shared(volume, tmp_path, monkeypatch):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_metadata_log_timeline_matches_windows(volume, tmp_path, capsys, monkeypatch):
+    import json as _json
+
+    name, path, manifest = volume
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    cli.main(["mlog", "-v", "1", "--format", "json", str(path)])
+    events = [_json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
+    seen = {(e["action"], e["path"], e["old_path"]) for e in events}
+    for a in manifest["actions"]:
+        if a["op"] == "delete":
+            assert ("delete", a["path"], None) in seen, a
+        elif a["op"] in ("rename", "move"):
+            assert (a["op"], a["to"], a["path"]) in seen, a
+    assert ("delete", "/gone/deleted-dir", None) in seen
+    if name != "2019":                              # ReFS 3.4 has no hard links
+        assert ("hard link", "/docs/hardlink.txt", "/docs/readme.txt") in seen
+    # Every creation the change journal recorded is in the log too (the log also has the ones from before the
+    # journal was turned on: System Volume Information, ReFS's metadata files).
+    cli.main(["journal", "-v", "1", "--format", "json", str(path)])
+    journal = [_json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
+    created_by_journal = {r["path"] for r in journal if "FILE_CREATE" in r["reasons"]}
+    created_by_log = {e["path"] for e in events if e["action"] == "create"}
+    assert created_by_journal <= created_by_log

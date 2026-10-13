@@ -49,6 +49,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "check-times": "Check timestamps",
   journal: "Change journal",
   "index-slack": "Index slack",
+  mlog: "Metadata log",
   timeline: "Timeline",
   collect: "Collect",
   diff: "Compare volumes",
@@ -62,12 +63,14 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "check-times": ["ntfs"],
   journal: ["ntfs", "refs"],
   "index-slack": ["ntfs", "refs"],
+  mlog: ["refs"],
 };
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string }[] = [
   { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums" },
   { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: $SI times against $I30, $UsnJrnl and $LogFile" },
   { kind: "journal", label: "Change journal…", icon: <History16Regular />, hint: "cdexp journal: the $UsnJrnl with reasons and paths" },
+  { kind: "mlog", label: "Metadata log…", icon: <DocumentSearch16Regular />, hint: "cdexp mlog: ReFS's metadata log as a timeline of creates, renames, moves, hard links and deletes" },
   { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted, renamed and moved entries (NTFS $I30 slack; ReFS node slack and old directory pages)" },
   { kind: "timeline", label: "Timeline…", icon: <CalendarLtr16Regular />, hint: "cdexp timeline: a bodyfile for mactime" },
   { kind: "collect", label: "Collect…", icon: <Toolbox16Regular />, hint: "cdexp collect: a built-in triage artifact set" },
@@ -283,6 +286,8 @@ export function AnalysisDialog({
           ...(request?.fsType === "refs" && oldPages ? { old_pages: true } : {}),
           ...(request?.fsType === "refs" && extractDeleted ? { extract: folder.trim() } : {}),
         };
+      case "mlog":
+        return {};
       case "timeline":
         return { deleted };
       case "collect": {

@@ -1253,6 +1253,15 @@ def cmd_journal(args):
     session.close()
 
 
+def cmd_mlog(args):
+    """ReFS: the metadata log as a timeline of name operations, see cdexp/refs/mlog.py."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_mlog(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_index_slack(args):
     """Recover entries from the slack of directory indexes ($I30), see cdexp/indexslack.py."""
     from . import ops
@@ -2134,6 +2143,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_diff)
 
+    p = disk_command("mlog", cmd_mlog,
+                     "ReFS: the metadata log (MLog) as a timeline of creates, renames, moves, hard links and deletes")
+    p.add_argument("--format", choices=["csv", "json", "bodyfile"], default="csv",
+                   help="csv (default), json (one entry per line) or bodyfile (the records' own times, for mactime)")
+    p.add_argument("-o", "--output", help="write to this file instead of stdout")
     p = disk_command("index-slack", cmd_index_slack,
                      "NTFS: recover deleted, renamed and moved entries from the slack of directory indexes ($I30)")
     p.add_argument("path", nargs="?", default="/", help="directory to scan, with all below it (default: /)")

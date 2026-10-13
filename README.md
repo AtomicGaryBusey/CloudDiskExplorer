@@ -265,8 +265,9 @@ the volume (see `cdexp/fvefix.py`).
   names, TxF markers, and file slack (`cat --slack`).
 - **ReFS 3.4 to 3.14** (Windows Server 2019, 2022, 2025) is read by Cloud Disk Explorer's own reader: files,
   folders, named streams (`file:stream`), hard links, sparse and block-cloned files, the four times, and the file
-  ID Windows reports; checked file by file against what Windows itself saw. Deleted files and the older
-  checkpoint are not read yet ([plan](docs/design/refs-plan.md)).
+  ID Windows reports; checked file by file against what Windows itself saw. Deleted files are recovered from
+  node slack and old copy-on-write pages (`index-slack --old-pages`), and `journal` and `mlog` read the change
+  journal and the metadata log as timelines ([plan](docs/design/refs-plan.md)).
 - **Windows Storage Spaces** (simple/striped) are reassembled from their member disks:
   `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`.
 

@@ -156,6 +156,7 @@ export type AnalysisKind =
   | "check-times"
   | "journal"
   | "index-slack"
+  | "mlog"
   | "timeline"
   | "collect"
   | "diff"
