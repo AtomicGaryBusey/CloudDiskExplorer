@@ -154,6 +154,7 @@ class RemoteDisk(io.RawIOBase):
         workers: int = DEFAULT_WORKERS,
         memory_pages: int = 4096,
         use_page_ranges: bool = True,
+        cache_key: str | None = None,
     ):
         self.url = url
         self.page = page
@@ -192,8 +193,10 @@ class RemoteDisk(io.RawIOBase):
         self.last_modified = head.headers.get("Last-Modified", "")
         self.blob_type = head.headers.get("x-ms-blob-type", "")
 
+        # The cache is named after what is read. `cache_key` names it when the URL does not stay the same
+        # (a GCP reader VM reached through a tunnel on a different local port each time).
         self.identity = hashlib.sha256(
-            f"{redact(url)}|{self.size}|{self.etag}|{self.last_modified}".encode()
+            f"{cache_key or redact(url)}|{self.size}|{self.etag}|{self.last_modified}".encode()
         ).hexdigest()[:24]
         if cache_dir is not None:
             directory = Path(cache_dir) / self.identity

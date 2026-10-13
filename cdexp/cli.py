@@ -137,7 +137,7 @@ def resolve_source(name: str) -> str:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return Path(value[1:]).read_text(encoding="utf-8").strip() if value.startswith("@") else value
-    if name.startswith(("http://", "https://", "ebs://")) or Path(name).exists() or name.startswith("spaces:"):
+    if name.startswith(("http://", "https://", "ebs://", "gcp://")) or Path(name).exists() or name.startswith("spaces:"):
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
 
@@ -385,7 +385,7 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
-    elif not url.startswith(("http://", "https://", "spaces:", "ebs://")):
+    elif not url.startswith(("http://", "https://", "spaces:", "ebs://", "gcp://")):
         url = str(Path(url).expanduser().resolve())
     sources = _load_sources()
     sources[args.name] = url
@@ -431,7 +431,14 @@ def source_tree(sources: dict) -> list[str]:
     tree: dict = {}
     for name, value in sources.items():
         p = placement.of(name, value)
-        if p["cloud"] == "aws":
+        if p["cloud"] == "gcp":
+            label = f"{p['resource_name']}  [{name}]"
+            project, zone = p.get("project") or "unknown project", p.get("zone") or "unknown zone"
+            if p.get("instance"):
+                path = ["Google Cloud", project, zone, "VM instances", p["instance"], label]
+            else:
+                path = ["Google Cloud", project, zone, "Disks and snapshots", label]
+        elif p["cloud"] == "aws":
             account = f"account {p.get('account') or 'unknown'}"
             label = (f"{p['resource_name']} ({p['resource_id']})" if p.get("resource_name") else p["resource_id"]) \
                 + f"  [{name}]"
@@ -1688,6 +1695,154 @@ def aws_close(name: str, delete_snapshot: bool, log) -> None:
     log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
 
 
+# -- gcp -------------------------------------------------------------------------------------
+
+def _gcp_state_file() -> Path:
+    return CONFIG / "gcp.json"
+
+
+def _gcp_state() -> dict:
+    path = _gcp_state_file()
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _save_gcp_state(state: dict) -> None:
+    from .azure import write_secret
+
+    write_secret(_gcp_state_file(), json.dumps(state, indent=2))
+
+
+def _gcp(func):
+    def wrapper(args):
+        from .blob import RemoteError
+        from .gcp import GcpError
+
+        try:
+            func(args)
+        except (GcpError, RemoteError) as exc:
+            raise SystemExit(f"gcp: {exc}")
+    return wrapper
+
+
+def _gcp_project(project: str | None) -> str:
+    from . import gcp
+
+    project = project or gcp.default_project()
+    if not project:
+        raise SystemExit("no Google Cloud project: pass --project, or `gcloud config set project ID`")
+    return project
+
+
+@_gcp
+def cmd_gcp_projects(args):
+    from . import gcp
+
+    for p in gcp.projects():
+        print(f"{p['id']:<32} {p['name'] or '-':<28} {p['number']}")
+
+
+@_gcp
+def cmd_gcp_disks(args):
+    from . import gcp
+
+    project = _gcp_project(args.project)
+    print(f"# project {project}")
+    for r in gcp.resources(project):
+        where = f"instance={r['instance']}" if r["instance"] else ""
+        if r["kind"] == "snapshot" and r["source"]:
+            where = f"from={r['source']} " + where
+        print(f"{r['kind']:8} {r['name']:<44} {(r['zone'] or '-'):<16} {r['sizeGb']:>5}G {(r['state'] or '-'):<9} "
+              f"{where}".rstrip())
+
+
+@_gcp
+def cmd_gcp_open(args):
+    gcp_open(args.target, args.name, args.snapshot, args.project, args.zone, log)
+
+
+@_azure_locked
+def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, zone: str | None, log) -> dict:
+    """Start a reader VM for a snapshot (snapshotting a disk first if asked) and save it under `name`."""
+    import secrets as _secrets
+
+    from . import gcp, placement
+    from .azure import write_secret
+
+    if name in _load_sources():
+        raise SystemExit(f"{name!r} is already a saved name; choose another, or `remove` it first")
+    project = _gcp_project(project)
+    target = gcp.find(target_name, project)
+    created = False
+    if target["kind"] == "disk":
+        if not snapshot:
+            raise SystemExit(
+                f"{target['name']} is a disk. Cloud Disk Explorer reads snapshots so the disk itself is never touched.\n"
+                f"Re-run with --snapshot to create a snapshot of it (this writes to your project).")
+        if not target["zone"]:
+            raise SystemExit(f"{target['name']} is a regional disk; snapshot it yourself, then open the snapshot")
+        snapshot_name = gcp.create_snapshot(target["name"], target["zone"], project, log)
+        created = True
+        zone = zone or target["zone"]
+        source_disk, instance = target["name"], target["instance"]
+    else:
+        if target["state"] != "READY":
+            raise SystemExit(f"snapshot {target['name']} is {target['state']}, not READY")
+        snapshot_name = target["name"]
+        zone = zone or target.get("sourceZone") or target["zone"]
+        source_disk, instance = target["source"], target["instance"]
+    if not zone:
+        raise SystemExit("cannot tell which zone to read the snapshot in; pass --zone (for example us-central1-a)")
+    token = _secrets.token_urlsafe(32)
+    reader = gcp.start_reader(snapshot_name, zone, project, token, log)
+    write_secret(gcp.token_file(reader["vm"]), token)
+    source = gcp.make_source(project, zone, reader["vm"])
+    sources = _load_sources()
+    sources[name] = source
+    _save_sources(sources)
+    state = _gcp_state()
+    state[name] = {"project": project, "zone": zone, "snapshot": snapshot_name, "vm": reader["vm"],
+                   "disk": reader["disk"], "created_by_cdexp": created, "started": int(time.time())}
+    _save_gcp_state(state)
+    placement.record(name, placement.from_gcp(project, zone, snapshot_name, instance, source_disk))
+    tunnel = gcp.Tunnel(reader["vm"], zone, project, log=log)
+    try:
+        size = gcp.wait_until_serving(tunnel, token, log=log)
+    finally:
+        tunnel.close()
+    log(f"the reader VM serves {size} bytes; saved as {name!r}; try: cdexp info {name}")
+    log(f"it costs while it runs: `cdexp gcp close {name}` deletes the reader VM and its disk")
+    return state[name]
+
+
+@_gcp
+def cmd_gcp_close(args):
+    gcp_close(args.name, args.delete_snapshot, log)
+
+
+@_azure_locked
+def gcp_close(name: str, delete_snapshot: bool, log) -> None:
+    from . import gcp, placement
+
+    state = _gcp_state()
+    entry = state.get(name)
+    if entry is None:
+        raise SystemExit(f"{name!r} was not opened with `cdexp gcp open`")
+    if delete_snapshot and not entry.get("created_by_cdexp"):
+        raise SystemExit("refusing to delete a snapshot Cloud Disk Explorer did not create (nothing was changed)")
+    gcp.stop_reader(entry["vm"], entry["disk"], entry["zone"], entry["project"], log)
+    gcp.token_file(entry["vm"]).unlink(missing_ok=True)
+    if delete_snapshot:
+        gcp.delete_snapshot(entry["snapshot"], entry["project"])
+        log(f"deleted snapshot {entry['snapshot']}")
+    sources = _load_sources()
+    sources.pop(name, None)
+    _save_sources(sources)
+    del state[name]
+    _save_gcp_state(state)
+    placement.forget(name)
+    log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
+
+
 # -- argument parsing ------------------------------------------------------------------------
 
 def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
@@ -1941,6 +2096,26 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("--delete-snapshot", action="store_true")
     p.set_defaults(func=cmd_aws_close)
+    gcp = sub.add_parser("gcp", help="list Google Cloud disks/snapshots and open them through a reader VM "
+                                      "(uses your gcloud sign-in)")
+    gcp_sub = gcp.add_subparsers(dest="gcp_command", required=True)
+    p = gcp_sub.add_parser("projects", help="list the projects you can see")
+    p.set_defaults(func=cmd_gcp_projects)
+    p = gcp_sub.add_parser("disks", help="list disks and snapshots in a project")
+    p.add_argument("--project", help="project ID (default: gcloud's)")
+    p.set_defaults(func=cmd_gcp_disks)
+    p = gcp_sub.add_parser("open", help="start a reader VM for a snapshot and save it under a name (writes to the "
+                                        "project: a disk and a small VM, until `gcp close`)")
+    p.add_argument("target", help="snapshot or disk name")
+    p.add_argument("--name", required=True, help="short name to use with other cdexp commands")
+    p.add_argument("--snapshot", action="store_true", help="target is a disk: snapshot it first")
+    p.add_argument("--project", help="project ID (default: gcloud's)")
+    p.add_argument("--zone", help="zone for the reader VM (default: the source disk's)")
+    p.set_defaults(func=cmd_gcp_open)
+    p = gcp_sub.add_parser("close", help="delete the reader VM and its disk (optionally a snapshot cdexp created)")
+    p.add_argument("name")
+    p.add_argument("--delete-snapshot", action="store_true")
+    p.set_defaults(func=cmd_gcp_close)
     from . import gui; gui.register(sub)  # noqa: E702
     return parser
 

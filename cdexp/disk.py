@@ -72,6 +72,10 @@ class SubFile(io.RawIOBase):
 
 
 def open_source(source: str, cache_dir: Path | None = None, **kwargs):
+    if source.startswith("gcp://"):
+        from .gcp import open_reader
+
+        return open_reader(source, cache_dir=cache_dir)
     if source.startswith("ebs://"):
         from .ebs import EbsSnapshotDisk
 

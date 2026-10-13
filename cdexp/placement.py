@@ -75,6 +75,13 @@ def from_aws(account: str | None, region: str | None, snapshot_id: str, name: st
             "resource_name": name, "instance": instance, "instance_name": instance_name, "volume": volume}
 
 
+def from_gcp(project: str, zone: str | None, snapshot: str, instance: str | None = None,
+             source_disk: str | None = None) -> dict:
+    """A Google Cloud snapshot read through a reader VM: project → zone → (a VM's disks | disks and snapshots)."""
+    return {"cloud": "gcp", "project": project, "zone": zone, "kind": "snapshot", "resource_name": snapshot,
+            "instance": instance, "source_disk": source_disk}
+
+
 def record(name: str, placement: dict) -> dict:
     placements = _load("placements.json")
     placements[name] = placement
@@ -102,6 +109,14 @@ def of(name: str, value: str) -> dict:
         source = cli.resolve_source(name)
     except (SystemExit, OSError):
         source = value
+    if source.startswith("gcp://"):
+        from .gcp import GcpError, parse as parse_gcp
+
+        try:
+            project, zone, vm = parse_gcp(source)
+        except GcpError:
+            return {"cloud": "unplaced", "host": "gcp"}
+        return from_gcp(project, zone, vm)
     if source.startswith("ebs://"):
         from .ebs import parse
 
