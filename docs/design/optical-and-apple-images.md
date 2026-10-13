@@ -1,6 +1,6 @@
 # Design: optical disc images and Apple disk images in blob storage
 
-Status: steps 1 (ISO 9660/Joliet/Rock Ridge, UDF), 2 (BIN/CUE, MDF/MDS) and 3 (DMG with HFS+/APFS) **built** (2026-10-13); step 4 (NRG, CCD, CDI) researched. The question (from the owner): if ISO, MDF/MDS, CDI or
+Status: steps 1 (ISO 9660/Joliet/Rock Ridge, UDF), 2 (BIN/CUE, MDF/MDS) and 3 (DMG with HFS+/APFS) **built** (2026-10-13); step 4: NRG and CCD built, CDI to do. The question (from the owner): if ISO, MDF/MDS, CDI or
 other optical images, or Apple DMG images, are put in an Azure Blob Storage container, can Cloud Disk
 Explorer read their contents the way it reads VHDs?
 
@@ -97,6 +97,15 @@ the encrypted image is refused; a 201 MiB UDZO image over HTTP: index and one sm
 Not verified or not built: encrypted DMGs and APFS volumes, sparse images (UDSP) and sparse bundles,
 multi-segment images, DMGs with only a resource fork (very old images), HFS+ resource forks and extended
 attributes in the index, APFS snapshots, Macs' real system disks (Data/System volume groups, firmlinks).
+
+## Step 4, part 1 as built: NRG and CloneCD
+
+Nero images carry their descriptor at the end: a footer (`NER5` + 64-bit offset, or `NERO` + 32-bit) points
+to big-endian chunks; `DAOX`/`DAOI` give each track's sector size, mode code and file offsets, `ETN2`/`ETNF`
+track-at-once tracks. CloneCD's `.ccd` is an INI file whose `[Entry N]` TOC entries give each track's PLBA;
+the `.img` holds raw sectors from LBA 0, so its first data track is also recognized alone. Both verified as
+the others: generated images that libmirage read with the ISO descriptor at sector 16 and EDC/ECC verified,
+then every file read back. Not verified: images written by Nero or CloneCD themselves.
 
 ## Licensing
 

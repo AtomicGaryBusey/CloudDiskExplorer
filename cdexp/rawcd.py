@@ -1,4 +1,5 @@
-"""Raw CD images: BIN/CUE (CDRWIN), MDF/MDS (Alcohol 120%), and any image of raw 2352-byte sectors.
+"""Raw CD images: BIN/CUE (CDRWIN), MDF/MDS (Alcohol 120%), NRG (Nero), IMG/CCD (CloneCD), and any image of
+raw 2352-byte sectors.
 
 A CD sector is 2352 bytes: a 12-byte sync pattern (00 FF x10 00), a 4-byte header (address and mode),
 then mode 1: 2048 bytes of data and error correction; mode 2 (XA): an 8-byte subheader, then form 1:
@@ -7,9 +8,10 @@ then mode 1: 2048 bytes of data and error correction; mode 2 (XA): an 8-byte sub
 module presents those as a plain stream ("cooked" sectors), which optical.py and udf.py then read.
 
 A single data track needs no descriptor: the layout is recognized from the sync patterns. For
-multi-track discs, the CUE sheet or MDS descriptor says where the data track starts: open
-"optical:DATA+DESCRIPTOR[#TRACK]" (each a saved name, URL or path). The MDS layout follows the format
-notes in CDEmu's libmirage (GPL-2.0, consulted as documentation); no code was taken from it.
+multi-track discs, the CUE sheet, MDS or CCD descriptor says where the data track starts: open
+"optical:DATA+DESCRIPTOR[#TRACK]" (each a saved name, URL or path). An NRG carries its descriptor at its
+end, so it opens on its own. The MDS and NRG layouts follow the format notes in CDEmu's libmirage
+(GPL-2.0, consulted as documentation); no code was taken from it.
 
 Not yet: a data track in a second session (CD-Extra), whose file system addresses count from the start
 of the disc, and audio-only discs (nothing to browse).
@@ -198,6 +200,93 @@ def parse_mds(data: bytes) -> list[Track]:
     return tracks
 
 
+# Nero: mode code -> (mode, bytes of sector data per sector, offset of the 2048 data bytes)
+_NRG_MODES = {0x00: ("mode1", 2048, 0), 0x02: ("mode2form1", 2048, 0), 0x03: ("mode2form2", 2336, 8),
+              0x05: ("mode1", 2352, 16), 0x06: ("mode2", 2352, 24), 0x07: ("audio", 2352, 0),
+              0x0F: ("mode1", 2448, 16), 0x10: ("audio", 2448, 0), 0x11: ("mode2", 2448, 24)}
+
+
+def nrg_tracks(fh) -> list[Track] | None:
+    """The tracks of a Nero image, from the chunk list its footer points to; None if it is not one."""
+    fh.seek(0, io.SEEK_END)
+    size = fh.tell()
+    if size < 12:
+        return None
+    fh.seek(size - 12)
+    tail = fh.read(12)
+    if tail[:4] == b"NER5":
+        start, end, wide = struct.unpack(">Q", tail[4:])[0], size - 12, True
+    elif tail[4:8] == b"NERO":
+        start, end, wide = struct.unpack(">I", tail[8:])[0], size - 8, False
+    else:
+        return None
+    if not 0 <= start < end or end - start > 16 << 20:
+        raise RawCdError("broken NRG chunk list offset")
+    fh.seek(start)
+    data = fh.read(end - start)
+    tracks, pos = [], 0
+    while pos + 8 <= len(data):
+        ident, length = data[pos:pos + 4], struct.unpack_from(">I", data, pos + 4)[0]
+        body = data[pos + 8:pos + 8 + length]
+        if ident in (b"DAOX", b"DAOI"):
+            step = 42 if ident == b"DAOX" else 30
+            for k in range((len(body) - 22) // step):
+                block = body[22 + k * step:22 + (k + 1) * step]
+                size_, mode_code = struct.unpack_from(">HB", block, 12)
+                if ident == b"DAOX":
+                    _pregap, first, last = struct.unpack_from(">QQQ", block, 18)
+                else:
+                    _pregap, first, last = struct.unpack_from(">III", block, 18)
+                mode, sector_size, data_offset = _NRG_MODES.get(mode_code, ("unknown", size_ or 2352, 16))
+                sector_size = size_ or sector_size
+                tracks.append(Track(len(tracks) + 1, mode, first, sector_size,
+                                    (last - first) // sector_size if sector_size else None, data_offset))
+        elif ident in (b"ETN2", b"ETNF"):
+            step = 32 if ident == b"ETN2" else 20
+            for k in range(len(body) // step):
+                block = body[k * step:(k + 1) * step]
+                if ident == b"ETN2":
+                    offset, length_, mode_code = struct.unpack_from(">QQ", block)[0], struct.unpack_from(">Q", block, 8)[0], block[19]
+                else:
+                    offset, length_, mode_code = struct.unpack_from(">I", block)[0], struct.unpack_from(">I", block, 4)[0], block[11]
+                mode, sector_size, data_offset = _NRG_MODES.get(mode_code, ("unknown", 2352, 16))
+                tracks.append(Track(len(tracks) + 1, mode, offset, sector_size, length_ // sector_size, data_offset))
+        elif ident == b"END!":
+            break
+        pos += 8 + length
+    return tracks or None
+
+
+def parse_ccd(text: str) -> list[Track]:
+    """CloneCD: [Entry N] TOC entries (Point = track number, PLBA = start sector; Control bit 2 = data) and
+    [TRACK N] MODE=. The .img holds raw 2352-byte sectors from the first track's start (LBA 0)."""
+    sections: dict[str, dict] = {}
+    current = None
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = sections.setdefault(line[1:-1].strip().upper(), {})
+        elif "=" in line and current is not None:
+            key, _, value = line.partition("=")
+            current[key.strip().upper()] = value.strip()
+    starts = {}
+    for name, fields in sections.items():
+        if name.startswith("ENTRY") and "POINT" in fields:
+            point = int(fields["POINT"], 0)
+            if 0 < point < 100:
+                starts[point] = (int(fields.get("PLBA", "0"), 0), int(fields.get("CONTROL", "0"), 0))
+    tracks = []
+    numbers = sorted(starts)
+    for i, n in enumerate(numbers):
+        plba, control = starts[n]
+        mode_field = sections.get(f"TRACK {n}", {}).get("MODE")
+        mode = {"0": "audio", "1": "mode1", "2": "mode2"}.get(mode_field, "mode1" if control & 4 else "audio")
+        nxt = starts[numbers[i + 1]][0] if i + 1 < len(numbers) else None
+        tracks.append(Track(n, mode, plba * 2352, 2352, (nxt - plba) if nxt is not None else None,
+                            24 if mode == "mode2" else 16))
+    return tracks
+
+
 # -- optical:DATA+DESCRIPTOR sources ----------------------------------------------------------------
 
 class CookedDisk(CookedStream):
@@ -253,6 +342,8 @@ def open_optical(spec: str, resolve, open_disk, cache_dir=None) -> CookedDisk:
             descriptor.close()
         if raw[:16] == b"MEDIA DESCRIPTOR":
             tracks = parse_mds(raw)
+        elif b"[CloneCD]" in raw[:64] or b"[Disc]" in raw[:256]:
+            tracks = parse_ccd(raw.decode("utf-8", "replace"))
         else:
             groups = parse_cue(raw.decode("utf-8", "replace"))
             base = Path(data_source.split("?")[0]).name.lower()
@@ -261,11 +352,12 @@ def open_optical(spec: str, resolve, open_disk, cache_dir=None) -> CookedDisk:
             if not tracks:
                 raise RawCdError(f"the CUE sheet has no FILE entry for {Path(data_source.split('?')[0]).name}")
     else:
-        found = detect(disk)
-        if found is None:
+        tracks = nrg_tracks(disk) or []
+        found = None if tracks else detect(disk)
+        if not tracks and found is None:
             disk.close()
-            raise RawCdError("no raw CD sectors found at the start of the file; give its CUE or MDS too")
-        tracks = [found]
+            raise RawCdError("no raw CD sectors found at the start of the file; give its CUE, MDS or CCD too")
+        tracks = tracks or [found]
     data_tracks = [t for t in tracks if t.mode != "audio"]
     if wanted:
         data_tracks = [t for t in tracks if str(t.number) == wanted]

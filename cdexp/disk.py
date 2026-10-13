@@ -220,10 +220,11 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         result.append(vol)
     if not partitions and not found_trees:
         # A raw CD image (BIN, MDF: 2352-byte sectors) holds its file system in the sectors' data bytes.
-        from .rawcd import CookedStream, detect as detect_raw
+        from .rawcd import CookedStream, detect as detect_raw, nrg_tracks
 
-        try:
-            raw_track = detect_raw(SubFile(disk, 0, usable))
+        try:  # a Nero image says where its data track is; other raw images are recognized by their sync
+            nrg = [t for t in (nrg_tracks(SubFile(disk, 0, disk.size)) or []) if t.mode != "audio"]
+            raw_track = nrg[0] if nrg else detect_raw(SubFile(disk, 0, usable))
         except Exception:
             raw_track = None
         cooked = CookedStream(SubFile(disk, 0, usable), raw_track) if raw_track else None

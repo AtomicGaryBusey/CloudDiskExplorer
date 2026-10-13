@@ -13,7 +13,8 @@ from gi.repository import Mirage  # noqa: E402
 Mirage.initialize()
 d = sys.argv[1]
 for name, files in (("single", ["single.cue"]), ("mixed", ["mixed.cue"]), ("xa", ["xa.cue"]),
-                    ("sub", ["sub.mds"]), ("dvd", ["dvd.mds"])):
+                    ("sub", ["sub.mds"]), ("dvd", ["dvd.mds"]), ("raw.nrg", ["raw.nrg"]), ("old.nrg", ["old.nrg"]),
+                    ("clone", ["clone.ccd"])):
     ctx = Mirage.Context()
     try:
         disc = ctx.load_image([f"{d}/{f}" for f in files])
@@ -26,16 +27,23 @@ for name, files in (("single", ["single.cue"]), ("mixed", ["mixed.cue"]), ("xa",
         tracks.append((t.layout_get_track_number(), t.get_sector_type().value_nick if hasattr(t.get_sector_type(), "value_nick") else int(t.get_sector_type()),
                        t.layout_get_start_sector(), t.layout_get_length(), t.get_track_start()))
     first = disc.get_track_by_index(0)
-    start = first.layout_get_start_sector() + first.get_track_start()
-    sector = disc.get_sector(start + 16)
-    ok, data = sector.get_data()[:2] if isinstance(sector.get_data(), tuple) else (True, sector.get_data())
-    data = bytes(data)
-    verified = []
-    for lba in (start, start + 16, start + 20):
-        s = disc.get_sector(lba)
+    found = None
+    for base in (first.layout_get_start_sector() + first.get_track_start(), first.layout_get_start_sector(), 0):
         try:
-            verified.append(bool(s.verify_lec()))
-        except Exception as exc:
-            verified.append(f"n/a ({type(exc).__name__})")
-    print(f"{name}: tracks (number, type, start, length, index1) {tracks}; sector 16 data {data[1:6]!r}; "
-          f"EDC/ECC verified {verified}")
+            sector = disc.get_sector(base + 16)
+        except Exception:
+            continue
+        got = sector.get_data()
+        data = bytes(got[1] if isinstance(got, tuple) else got)
+        if data[1:6] in (b"CD001", b"BEA01"):
+            found = base
+            break
+    verified = []
+    if found is not None:
+        for lba in (found, found + 16, found + 20):
+            try:
+                verified.append(bool(disc.get_sector(lba).verify_lec()))
+            except Exception as exc:
+                verified.append(f"n/a ({type(exc).__name__})")
+    print(f"{name}: tracks (number, type, start, length, index1) {tracks}; ISO descriptor at sector "
+          f"{None if found is None else found + 16}; EDC/ECC verified {verified}")

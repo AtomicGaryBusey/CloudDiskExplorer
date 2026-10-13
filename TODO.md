@@ -58,7 +58,9 @@ real UDF 2.50 metadata-partition media (Blu-ray), and "Unplaced SAS URLs" naming
 Step 2 done (2026-10-13): BIN/CUE and MDF/MDS. Still open there: real Alcohol-written MDS files,
 multi-FILE cue sheets from real rips, CD-Extra (second-session data).
 Step 3 done (2026-10-13): DMG with HFS+ and APFS. Still open there: encrypted DMGs and APFS volumes, sparse
-images and bundles, multi-segment DMGs, resource forks/xattrs, real Mac system disks. Next: NRG, CCD, CDI.
+images and bundles, multi-segment DMGs, resource forks/xattrs, real Mac system disks.
+Step 4: NRG and CCD done (2026-10-13). Still to do: CDI, and data tracks in a later session (CD-Extra,
+Dreamcast) whose ISO 9660 addresses count from the start of the disc.
 
 ## Requested 2026-10-13: floppy images, archives over range reads, VHDX
 

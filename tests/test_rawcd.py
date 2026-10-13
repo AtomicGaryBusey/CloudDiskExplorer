@@ -1,9 +1,11 @@
-"""Raw CD images (cdexp/rawcd.py): BIN/CUE and MDF/MDS, 2352/2448-byte sectors, modes 1 and 2 (form 1).
+"""Raw CD images (cdexp/rawcd.py): BIN/CUE, MDF/MDS, NRG and IMG/CCD; 2352/2448-byte sectors, modes 1 and 2.
 
 The images are made at test time by tests/fixtures/make-rawcd.py from the xorriso ISO fixture (sync,
 address headers, EDC and P/Q parity per ECMA-130). On 2026-10-13 CDEmu's libmirage 3.3.3 read the same
-images (tests/fixtures/rawcd-libmirage.py): the expected track layouts, the ISO 9660 descriptor at data
-sector 16, and EDC/ECC that libmirage verified.
+images (tests/fixtures/rawcd-libmirage.py): the expected track layouts, the ISO 9660 descriptor at sector
+16 of every CD image, and EDC/ECC that libmirage verified. That cross-check corrected the generator twice:
+real Nero images store track 1's pregap and need CUEX/CUES chunks (v1 with MSF times), and Alcohol records
+a 150-sector pregap in the MDS.
 """
 
 import gzip
@@ -46,11 +48,29 @@ def _check(source, capfdbinary):
 
 
 @pytest.mark.parametrize("name,size,mode", [("single.bin", 2352, "mode1"), ("xa.bin", 2352, "mode2"),
-                                            ("sub.mdf", 2448, "mode1")])
+                                            ("sub.mdf", 2448, "mode1"), ("clone.img", 2352, "mode1"),
+                                            ("raw.nrg", 2352, "mode1")])
 def test_raw_image_alone(raw, env, name, size, mode, capfdbinary):
     vols = volumes(LocalDisk(str(raw / name)))
     assert vols[0].fs_type == "iso9660" and f"{size}-byte {mode} sectors" in vols[0].description
     _check(str(raw / name), capfdbinary)
+
+
+def test_old_nero_image_alone(raw, env, capfdbinary):
+    assert volumes(LocalDisk(str(raw / "old.nrg")))[0].fs_type == "iso9660"
+    _check(str(raw / "old.nrg"), capfdbinary)
+
+
+def test_nero_layout(raw):
+    for name, size in (("raw.nrg", 2352), ("old.nrg", 2048)):
+        track, = rawcd.nrg_tracks(LocalDisk(str(raw / name)))
+        assert (track.mode, track.sector_size, track.offset, track.sectors) == ("mode1", size, 150 * size, 287)
+
+
+def test_ccd_layout(raw):
+    data, music = rawcd.parse_ccd((raw / "clone.ccd").read_text())
+    assert (data.mode, data.offset, data.sectors) == ("mode1", 0, 287)
+    assert (music.mode, music.offset) == ("audio", 287 * 2352)
 
 
 def test_cooked_dvd_mdf_is_a_plain_image(raw, env, capfdbinary):
@@ -59,7 +79,8 @@ def test_cooked_dvd_mdf_is_a_plain_image(raw, env, capfdbinary):
 
 
 @pytest.mark.parametrize("data,descriptor", [("single.bin", "single.cue"), ("mixed.bin", "mixed.cue"),
-                                             ("xa.bin", "xa.cue"), ("sub.mdf", "sub.mds"), ("dvd.mdf", "dvd.mds")])
+                                             ("xa.bin", "xa.cue"), ("sub.mdf", "sub.mds"), ("dvd.mdf", "dvd.mds"),
+                                             ("clone.img", "clone.ccd")])
 def test_with_descriptor(raw, env, data, descriptor, capfdbinary):
     _check(f"optical:{raw / data}+{raw / descriptor}", capfdbinary)
 

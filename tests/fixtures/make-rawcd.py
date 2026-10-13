@@ -10,6 +10,9 @@ Writes, per ECMA-130 (sync, BCD address header, EDC, Reed-Solomon P and Q parity
   sub.mdf/.mds      Alcohol 120% layout: MODE1 data with 96 bytes of subchannel per sector (2448), then
                     an audio track
   dvd.mdf/.mds      a DVD: cooked 2048-byte sectors
+  raw.nrg           Nero v2 (NER5, DAOX): one raw MODE1/2352 track
+  old.nrg           Nero v1 (NERO, DAOI): one 2048-byte MODE1 track
+  clone.img/.ccd/.sub  CloneCD: raw data track 1, audio track 2, 96 bytes of subchannel per sector
 The MDS layout follows the field notes in CDEmu's libmirage (image-mds.h). tests/rawcd-libmirage.py
 reads every image back with libmirage as an independent check.
 """
@@ -151,6 +154,46 @@ def mds(tracks, medium: int, mdf_name: str = "*.mdf") -> bytes:
     return bytes(out)
 
 
+def nrg(data: bytes, sector_size: int, mode_code: int, new: bool = True) -> bytes:
+    """A Nero image: track 1's 2-second pregap and data (Nero stores the pregap: the DAO block's start offset
+    minus its pregap offset), then the chunks (CUEX/CUES, DAOX/DAOI, SINF, MTYP, END!) and the footer."""
+    pregap = b"".join(mode1(lba, bytes(2048)) for lba in range(-150, 0)) if sector_size == 2352 else bytes(150 * 2048)
+    chunks = bytearray()
+    n = len(data) // sector_size
+    # CUEX: cue points (ADR/control, track, index, -, start sector): lead-in, track 1 index 0 and 1, lead-out
+    cues = [(0x41, 0x00, 0x00, -150), (0x41, 0x01, 0x00, -150), (0x41, 0x01, 0x01, 0), (0x41, 0xAA, 0x01, n)]
+    if new:  # CUEX: big-endian LBA
+        body = b"".join(struct.pack(">BBBBi", a, tr, ix, 0, s) for a, tr, ix, s in cues)
+    else:    # CUES: MSF (binary) of the LBA + 150
+        body = b"".join(struct.pack(">BBBBBBBB", a, tr, ix, 0, 0, (s + 150) // 4500, (s + 150) // 75 % 60,
+                                    (s + 150) % 75) for a, tr, ix, s in cues)
+    chunks += (b"CUEX" if new else b"CUES") + struct.pack(">I", len(body)) + body
+    header = struct.pack(">I", 0) + b"0" * 13 + bytes([0, 0, 1, 1, 1])  # 22 bytes: MCN, session type, tracks 1-1
+    track = b" " * 12 + struct.pack(">HBBH", sector_size, mode_code, 0, 0)
+    track += struct.pack(">QQQ" if new else ">III", 0, len(pregap), len(pregap) + len(data))
+    body = header + track
+    chunks += (b"DAOX" if new else b"DAOI") + struct.pack(">I", len(body)) + body
+    chunks += b"SINF" + struct.pack(">I", 4) + struct.pack(">I", 1)   # one track in the session
+    chunks += b"MTYP" + struct.pack(">I", 4) + struct.pack(">I", 1)   # medium: CD
+    chunks += b"END!" + struct.pack(">I", 0)
+    start = len(pregap) + len(data)
+    footer = (b"NER5" + struct.pack(">Q", start)) if new else (b"NERO" + struct.pack(">I", start))
+    return pregap + data + bytes(chunks) + footer
+
+
+def ccd(n_data: int, n_audio: int) -> str:
+    entries = [(0xA0, 0x04, 1), (0xA1, 0x00, 2), (0xA2, 0x00, n_data + n_audio), (1, 0x04, 0), (2, 0x00, n_data)]
+    out = ["[CloneCD]", "Version=3", "", "[Disc]", f"TocEntries={len(entries)}", "Sessions=1", "DataTracksScrambled=0",
+           "CDTextLength=0", ""]
+    for i, (point, control, plba) in enumerate(entries):
+        lba = plba + 150
+        out += [f"[Entry {i}]", "Session=1", f"Point=0x{point:02x}", "ADR=0x01", f"Control=0x{control:02x}",
+                "TrackNo=0", "AMin=0", "ASec=0", "AFrame=0", "ALBA=-150", "Zero=0",
+                f"PMin={lba // 4500}", f"PSec={lba // 75 % 60}", f"PFrame={lba % 75}", f"PLBA={plba}", ""]
+    out += ["[TRACK 1]", "MODE=1", "INDEX 1=0", "", "[TRACK 2]", "MODE=0", f"INDEX 1={n_data}", ""]
+    return "\n".join(out)
+
+
 def main():
     iso, outdir = Path(sys.argv[1]).read_bytes(), Path(sys.argv[2])
     outdir.mkdir(parents=True, exist_ok=True)
@@ -174,11 +217,17 @@ def main():
     data = b"".join(s + sub for s in (raw1[i * 2352:(i + 1) * 2352] for i in range(n)))
     tail = b"".join(audio(1) + sub for _ in range(music))
     (outdir / "sub.mdf").write_bytes(data + tail)
-    (outdir / "sub.mds").write_bytes(mds([(1, 0xAA, 0x08, 2448, 0, 0, n, 0),
+    (outdir / "sub.mds").write_bytes(mds([(1, 0xAA, 0x08, 2448, 0, 0, n, 150),
                                           (2, 0xA9, 0x08, 2448, n + pregap, len(data), music, pregap)], 0x00))
 
     (outdir / "dvd.mdf").write_bytes(b"".join(sectors))
-    (outdir / "dvd.mds").write_bytes(mds([(1, 0xAA, 0x00, 2048, 0, 0, n, 0)], 0x10))
+    (outdir / "dvd.mds").write_bytes(mds([(1, 0xAA, 0x00, 2048, 0, 0, n, 150)], 0x10))
+    (outdir / "raw.nrg").write_bytes(nrg(raw1, 2352, 0x05, new=True))
+    (outdir / "old.nrg").write_bytes(nrg(b"".join(sectors), 2048, 0x00, new=False))
+
+    (outdir / "clone.img").write_bytes(raw1 + audio(music))
+    (outdir / "clone.sub").write_bytes(bytes(96 * (n + music)))
+    (outdir / "clone.ccd").write_text(ccd(n, music))
     print(f"{n} data sectors written to {outdir}")
 
 

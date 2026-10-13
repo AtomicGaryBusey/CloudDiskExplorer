@@ -147,6 +147,7 @@ descriptor for multi-track discs, as `optical:DATA+DESCRIPTOR[#TRACK]`:
 ```sh
 cdexp add game 'optical:game.bin+game.cue'          # saved names, URLs (each blob its own SAS) or paths
 cdexp add disc 'optical:disc.mdf+disc.mds'
+cdexp add clone 'optical:disc.img+disc.ccd'           # CloneCD; a Nero .nrg opens on its own
 ```
 
 Apple disk images (DMG) work the same way: the chunk tables are read from the end of the file and only
