@@ -34,6 +34,7 @@ overview, then use the pages below.
 | [architecture.md](architecture.md) | Module map, data flow from SAS URL to index, on-disk layouts and schema, and threading |
 | [design/remote-block-layer.md](design/remote-block-layer.md) | Design of the page cache and HTTP request strategy in `blob.py` |
 | [design/metadata-prefetch.md](design/metadata-prefetch.md) | Design of the batched metadata prefetch planners for NTFS, ext and XFS |
+| [design/refs-plan.md](design/refs-plan.md) | Plan (proposed): ReFS support: where ReFS shows up on Azure, the available parsers and why we write our own, the format, phases, risks |
 | [design/fast-mft-parser.md](design/fast-mft-parser.md) | Design of the minimal NTFS MFT record parser used to build the index |
 | [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md) | Finding: dissect.fve misreads BitLocker Encrypt-On-Write volumes, and Cloud Disk Explorer's workaround (reported upstream) |
 | [findings/dissect-ntfs-attribute-header.md](findings/dissect-ntfs-attribute-header.md) | Finding: dissect.ntfs drops attributes near the end of full MFT records (reported upstream) |

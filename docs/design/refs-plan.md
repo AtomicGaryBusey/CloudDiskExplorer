@@ -1,0 +1,112 @@
+# Design: ReFS support (game plan)
+
+Status: **proposed** (2026-10-13). Research notes behind it: the three papers, the web references and the
+open-source parsers listed under [Sources](#sources).
+
+## Why, and how much
+
+ReFS is Microsoft's other server file system. On Azure it is **rare on OS disks** (booting from ReFS is only
+a preview) and **uncommon but real on data disks**:
+
+- Azure Backup Server (MABS) and DPM on Azure VMs format their Modern Backup Storage volumes as ReFS;
+- backup repositories (Veeam and others) on Azure VMs;
+- Storage Spaces Direct guest clusters on Azure VMs: ReFS inside Storage Spaces;
+- Windows 11 and Dev Box VMs with a **Dev Drive**, which is ReFS, often in a VHDX file on the NTFS C: drive;
+- Azure Local (Azure Stack HCI) defaults to ReFS, met as exported VHDX files or backups.
+
+Backup servers are high-value targets in ransomware cases, so the volumes worth reading are exactly the ones
+on ReFS. Today Cloud Disk Explorer finds no file system on a ReFS volume and says nothing more.
+
+## What exists (and why we write our own reader)
+
+| Option | Licence | Verdict |
+|---|---|---|
+| `fox-it/dissect.refs` | — | An empty placeholder (one empty commit, PyPI 0.0 name reservation); dissect issue #54 "ReFS support" is open with no reply |
+| **forefst** (Baptiste Bonnet) | GPL-3.0-or-later (compatible with our AGPL) | The most complete: ReFS 3.4-3.14, listing, ADS, hard links, sparse, USN, MLog, deleted-file recovery, snapshots; **its documentation is the best 3.x specification available**. But it is one 17,000-line script that opens paths, keeps global state, reads a cluster at a time with no cache, and buffers files in memory: wrong shape for HTTP range reads. No LZ4/ZSTD decoding |
+| unsound/refsprogs (Erik Larsson) | GPL-2.0-or-later (cannot be combined with AGPL-3.0) | Mature C reader (ReFS 1 and 3, including the 3.12+ layout): **a reference to check our results against**, not code to use |
+| libyal/libfsrefs (Joachim Metz) | LGPL-3.0; format document GFDL | Experimental, ReFS 1 only, no file data; its format document is a good reference for the basics |
+| refs-forensic (Rust) | Apache-2.0 | New, metadata only |
+| ARIN (paper 3), sp3p3x/ReFS-Parser, samridhx0 research | no licence | References only |
+
+**Decision proposed: our own dissect-style reader**, `cdexp/refs/`: a class over a file-like object and an
+offset, cached page reads, batched prefetch of tree levels, lazy directory iteration, and an extent stream
+that handles sparse and unwritten ranges, as our NTFS, XFS and exFAT layers do. Specifications: forefst's
+documentation, the Prade et al. technical report (FAU CS-2019-05), the three papers, and the libfsrefs
+document; cross-checked against refsprogs and forefst output. Where forefst has a small, well-tested
+algorithm (checkpoint choice, container address translation, Trash-table recovery), we may port it with its
+GPL-3.0 notices kept. Built to the dissect pattern, it could later be offered to Fox-IT.
+
+## The format, in one page (3.x)
+
+- **Boot record**: `ReFS` at byte 3, `FSRS` at 0x10, version at 0x28 (major) and 0x29 (minor), cluster
+  size (4 KiB or 64 KiB), sector count; a backup at the end of the volume. Windows **upgrades the on-disk
+  version whenever it mounts a volume**, so the version shows the newest Windows that mounted it.
+- **Superblock** at cluster 30 (backups at the end), pointing to **two checkpoints** written alternately;
+  the valid one with the higher clock is current. A checkpoint holds the log sequence number and the
+  references of 13 tables (object table 0x2, parent-child 0x3, container table 0xb, allocators 0x20-0x22,
+  and others).
+- **Pages** of 16 KiB (4 clusters, or 1 at 64 KiB) with a 0x50-byte header (`SUPB`, `CHKP`, `MSB+`); a page
+  reference holds up to 4 cluster numbers and a CRC64 of the target.
+- **Virtual addresses**: from 3.x, cluster numbers go through the **container table** (container = LCN >>
+  shift; physical = container start + offset). Only the superblock, checkpoints, container table and its
+  allocator use physical addresses.
+- **Minstore B+ trees**: node header, rows, and a pointer array at the end that alone says which rows are
+  live. **Deleted rows stay in the node** until overwritten, and copy-on-write carries them into newer
+  copies of the node.
+- **Files**: 128-bit IDs (directory ID + file ID; root directory 0x600, metadata 0x520, user directories
+  from 0x700); the object table is the only map of where each directory table lives; a file's table sits
+  in its directory's row: four FILETIME timestamps (created, modified, changed, accessed), sizes,
+  attributes, and `$DATA` with its own tree of cluster runs (never resident). A moved file leaves an `ID2`
+  row behind.
+- **Journals**: the redo log (`MLog`, on by default; 29 operation codes, decoded by paper 3) and the USN
+  change journal (off by default, USN_RECORD_V3, which our `journal` already reads).
+- **Later versions**: hard links (3.5), file-level snapshots (3.7), LZ4/ZSTD compression (3.9), EFS (3.14);
+  block clone (3.1) and deduplication share clusters between files through reference counts.
+
+## Phases
+
+| # | Phase | Delivers | Size |
+|---|---|---|---|
+| 0 | **Recognize ReFS** | `info`, the GUI and `check-disk` say "ReFS 3.7, 64 KiB clusters, not browsable yet" instead of "no file system"; `cat`/`cp` of the raw volume still work | 1 day |
+| 1 | **Test volumes** | A `seed-refs.ps1` (like `seed-history.ps1`) run on Windows Server 2019 (ReFS 3.4), 2022 (3.7) and 2025 (3.14) VMs: a small dynamic VHDX formatted ReFS with directories, small and large files, a directory large enough to split nodes, ADS, hard links, sparse and block-cloned files, integrity streams, the USN journal on, API-set times, and deleted, renamed and moved files with a manifest of what was done. Kept small (dynamic VHDX: unwritten space is zeros). Plus forefst's four 3.14 sample images and published outputs, fetched by the tests rather than committed. **Each VM must only ever mount its own volume**, or Windows upgrades it | 2-3 days, three short-lived VMs |
+| 2 | **Read path** | Boot record, superblock and checkpoint choice, container table, object table, directory tables, file tables, extents, streams (sparse, unwritten), ADS, reparse points, hard links; ReFS 3.4-3.14; integrity checks of page CRC64s | 1-2 weeks |
+| 3 | **Integration** | Batched metadata prefetch (object table, then directory tables level by level) so an index build over HTTP takes seconds, the index, `ls`/`tree`/`find`/`stat`/`cat`/`cp`/`collect`/`timeline`/`diff`, the GUI (free through the index), byte-for-byte checks against refsprogs and forefst on the test volumes | 1 week |
+| 4 | **Forensics** | Deleted entries from node slack and copy-on-write copies (like `index-slack`); the older checkpoint as a second view of the volume (like `@vss`); the USN journal through `journal`; an MLog timeline of file operations; shared (cloned or deduplicated) clusters marked; a `check-volume` for ReFS (boot record and superblock backups, both checkpoints, checksum failures) | 1-2 weeks |
+| 5 | **Containers and codecs** | VHDX (dissect.hypervisor already reads it) for Dev Drives and Hyper-V hosts; Storage Spaces mirror layouts (S2D; today only simple spaces); LZ4/ZSTD decompression (3.9+); EFS ciphertext export as on NTFS | 1-2 weeks |
+
+ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless a case needs it.
+
+## Risks
+
+- The format is undocumented; versions differ, and 3.12+ changed the layout again (refsprogs covers it).
+- Copy-on-write history is shallow: Prade et al. recovered about the last 3 versions of an edited file.
+- A test VM that mounts a volume upgrades it: fixtures must be made and detached on the matching version.
+- Compression and EFS need work outside the reader (codecs, keys).
+
+## Decisions for the owner
+
+1. Scope: ReFS 3.4 and later only (proposed), or also 1.x?
+2. Port small forefst algorithms with their GPL-3.0 notices (proposed), or keep the reader clean-room?
+3. Test VMs: create Windows Server 2019 and 2025 VMs for a few hours to make 3.4 and 3.14 volumes (the 2022
+   VM already exists)?
+4. Later: offer the reader to Fox-IT as dissect.refs?
+
+## Sources
+
+- Nordvik, Georges, Toolan, Axelsson, "Reverse engineering of ReFS", *Digital Investigation* 30 (2019),
+  doi:10.1016/j.diin.2019.07.004.
+- Prade, Groß, Dewald, "Forensic Analysis of the Resilient File System (ReFS) Version 3.4", *FSI: Digital
+  Investigation* 32 (2020) 300915 (DFRWS EU), doi:10.1016/j.fsidi.2020.300915; and its technical report
+  FAU CS-2019-05.
+- Lee, Park, Hwang, Lee, Lee, Jeong, "Forensic analysis of ReFS journaling", *FSI: Digital Investigation* 38
+  (2021) 301136 (DFRWS APAC), doi:10.1016/j.fsidi.2021.301136.
+- forefst by Baptiste Bonnet: <https://github.com/xbqt/forefst>, documentation <https://xbpt.gitlab.io/forefst/>.
+- refsprogs by Erik Larsson: <https://github.com/unsound/refsprogs>.
+- libfsrefs by Joachim Metz: <https://github.com/libyal/libfsrefs>.
+- Microsoft: [ReFS overview](https://learn.microsoft.com/windows-server/storage/refs/refs-overview),
+  [Resilient File System (ReFS) (Windows 8 cookbook)](https://learn.microsoft.com/en-us/windows/win32/w8cookbook/resilient-file-system--refs-).
+- [Wikipedia: ReFS](https://en.wikipedia.org/wiki/ReFS) (version table; partly unverified);
+  [ntfs.com ReFS pages](https://www.ntfs.com/refs-basics.htm) (LSoft, a recovery-tool vendor; v1-era,
+  partly inconsistent); [resilientfilesystem.co.uk](https://www.resilientfilesystem.co.uk/) (Andrew Head's
+  2015 study of ReFS v1).
+- Reviewed and not usable (no licence): samridhx0/ReFS-Filesystem-Research, ARIN, sp3p3x/ReFS-Parser.

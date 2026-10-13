@@ -20,6 +20,8 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 | `$bitlocker$` hashes of password and recovery-password protectors, for authorized offline recovery | ntfstool `bitlocker.info` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys) | ntfstool `efs.*` |
 
+| ReFS support: phases 0-5 | [docs/design/refs-plan.md](docs/design/refs-plan.md) |
+
 ## Research
 
 | Question | What it would take | Source |
