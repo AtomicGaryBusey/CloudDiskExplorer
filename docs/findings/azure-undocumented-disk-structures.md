@@ -1,35 +1,101 @@
-# Finding: structures Azure writes on managed disks that Microsoft does not document
+# Finding: structures Azure marketplace images carry outside the partitions, undocumented
 
-Status: **open investigation** (started 2026-10-12). `cdexp check-disk` found them while listing what was
-written outside the partitions of seven Azure managed-disk snapshots. Nothing here is from Microsoft
-documentation: a web search for the markers found none. Everything below is observation.
+Status: **largely explained; two questions open** (investigated 2026-10-12/13). `cdexp check-disk` found
+them while listing what was written outside the partitions of seven Azure managed-disk snapshots. Microsoft
+documents none of this; a web search for the markers and identifiers found nothing. Everything here is
+observation and experiment, with the evidence for each conclusion.
 
-## 1. A 16-byte identifier at byte 65,536 (64 KiB, LBA 128)
+## What they are
 
-- On **every** disk tested: Windows Server 2016 (MBR), 2019 and 2022 (GPT), RHEL 9, Ubuntu 20.04 and an
-  Ubuntu ADE OS disk (GPT).
-- Exactly 16 non-zero bytes at the start of the sector; the rest of the sector is zero. The value differs
-  per disk (for example `f5b1c35f748ac848ac5f9bc25ce63fdd`), so it looks like a GUID.
-- It lies outside every partition (in the gap before the first one), where neither Windows nor Linux
-  writes.
+**1. A 16-byte identifier at byte 65,536 (64 KiB, LBA 128)**, alone in its sector, before the first
+partition. It is **one constant per OS family**, not per disk:
 
-## 2. "VhdePref" data: a `Pref` header and `ferP` blocks
+| Images | Bytes at 64 KiB | As a GUID |
+|---|---|---|
+| Windows Server 2016, 2019, 2022 (g2 and Azure Edition) | `f5b1c35f748ac848ac5f9bc25ce63fdd` | `5fc3b1f5-8a74-48c8-ac5f-9bc25ce63fdd` |
+| Ubuntu 20.04 and 22.04 | `5bb815dd4518ca4a8fc8d5ccca0115ec` | `dd15b85b-1845-4aca-8fc8-d5ccca0115ec` |
+| RHEL 9 | `676faa494d04a8448a821c47119447fc` | `49aa6f67-044d-44a8-8a82-1c47119447fc` |
 
-- **Linux images** (RHEL 9, Ubuntu 20.04, Ubuntu ADE): a sector starting `Pref` at byte 131,072 (128 KiB),
-  then `ferP` blocks from 131,584, about 900 KiB, before the first partition.
-- **Windows OS disks** resized by Azure (2016, 2019, 2022): `ferP` blocks right after a stale VHD footer at
-  the disk's earlier 127 GiB end, up to the new end (59 KiB to 2 MiB). The win2016 region contains the
-  ASCII string `VhdePref`.
-- `ferP` header: `ferP`, a version (1 or 2), then 0x50 at offset 0x10, then counters; the blocks hold
-  arrays of small records that look like (length, offset) pairs.
+Data disks and empty disks have none. It is in the image: a disk created from an image and never booted has it.
 
-## Hypotheses to test
+**2. "VhdePref" data: a boot prefetch list for the image**, in three parts:
 
-- The `ferP` records list disk ranges: perhaps a prefetch list the Azure host uses to read the blocks a
-  VM needs first ("VHD prefetch"), built when an image or disk is prepared.
-- The identifier at 64 KiB may be written by the platform when the disk is created, or baked into the
-  marketplace image.
+- a **record list** (`ferP` header): 0x50 bytes of header (magic `ferP`, i.e. the 32-bit value "Pref";
+  version 1 or 2; header size 0x50 at 0x10; record count at 0x18; bytes used at 0x20 in version 2), then one
+  little-endian 64-bit record per extent: **start sector = value >> 23, length = value & 0x7FFFFF**;
+- on Linux images, a **`Pref` header sector** in front of it, holding sizes (0xC0000 or 0x100000) and a
+  **big-endian FILETIME that is the image's build time** (Ubuntu image 22.04.202608060: 2026-08-06
+  23:18:00 UTC; the RHEL 9 image: 2026-08-04 22:04:41 UTC);
+- on Windows images, a **`VhdePref` trailer sector** (the ASCII string, a GUID, then fields like the `Pref`
+  header's) at the end of a 2 MiB area. On GPT disks the guest's backup GPT is written over the same place.
+
+Where it is: **Linux images** keep it in the gap before the first partition (`Pref` at 128 KiB, records from
+128.5 KiB, about 900 KiB). **Windows images** are a 127 GiB disk followed by 2 MiB: the image's original
+VHD footer ("conectix", creator "wa", 127.000 GiB) stays at the 127 GiB mark, and the prefetch area fills the
+2 MiB after it.
+
+What it lists: mapped onto the NTFS volume of the Server 2016 image, the 19,237 extents cover 5,230 files and
+about 630 MiB, and they are **what Windows reads while booting**: the registry hives (SOFTWARE, COMPONENTS,
+SYSTEM, DRIVERS), `ntoskrnl.exe`, `win32kfull.sys`, drivers, core DLLs, `$MFT`, `$Bitmap`. The file versions
+(10.0.14393.2848) date it to the image build. So this is a list of the blocks a VM created from the image
+reads first, which a host can fetch from storage before the guest asks: a boot accelerator for new VMs.
+
+## How it was established
+
+| Question | Experiment | Result |
+|---|---|---|
+| Written when a disk is created? | A new empty 4 GiB managed disk | Neither structure; only the VHD footer |
+| Part of the image? | Disks created from the Server 2022 Azure Edition and Ubuntu 22.04 images, never attached or booted | Both structures present |
+| Changed by booting? | A fresh disk from the **same image version** as a disk that was booted and then encrypted with Azure Disk Encryption (Ubuntu 22.04.202608060; Server 2022 g2 20348.5622.260906) | The 64 KiB identifier and the whole prefetch region are **byte-identical** |
+| Same across SKUs? | Server 2022 g2 vs Azure Edition, same build | Different prefetch lists (6,891 vs 7,014 records, 108 in common); same identifier |
+| Does anything in the guest use it? | Searched 1,813 Windows drivers, Azure agent, extension and driver-store files (442 MiB) and 2,021 Linux files (Hyper-V modules, Azure Linux agent, cloud-init, systemd, /boot; 141 MiB) for `VhdePref`, the `Pref` magic and the identifiers | **No match**: no guest component refers to it; the consumer is outside the VM |
+| What does a resize do? | Grew an empty disk 4 to 5 GiB, and a fresh Server 2022 disk 127 GiB + 2 MiB to 128 GiB | Empty disk: nothing added. Server 2022: Azure **copied the prefetch data, byte-identical, to the new end** (just before the backup GPT) and left the old copy, and the VHD footer of the previous size stays behind as a stale footer. Each resize adds a copy |
+
+`cdexp check-disk` names all of these (and bounds the record list by its own header), so they are not
+reported as hidden data; the old copies left by resizes are named too.
+
+## Still open
+
+- **The identifier at 64 KiB**: constant per OS family and present in the image; what reads it, and whether
+  it names the prefetch format, the image pipeline, or the publisher, is not known.
+- **Who consumes the prefetch list**: no guest component does, so it is the Azure host or storage stack.
+  Proving it would take timing first boots of VMs from an image with and without the list (writing a
+  modified 127 GiB disk), or Microsoft's confirmation.
 
 ## Experiments (log)
 
-_To be filled in as they run._
+### 2026-10-12: the ferP records are a boot prefetch list (offline analysis)
+
+Layout, from the win2016 block (2 MiB after the stale footer) and the rhel9 one (at 128 KiB + 512):
+
+| Offset | Size | win2016 | rhel9 | Meaning (inferred) |
+|---|---|---|---|---|
+| 0x00 | 4 | `ferP` (0x50726566 little-endian, i.e. "Pref") | same | magic |
+| 0x04 | 4 | 2 | 1 | version |
+| 0x10 | 4 | 0x50 | 0x50 | header size (records start here) |
+| 0x18 | 4 | 0x4b25 (19,237) | 0x1f3 (499) | number of records |
+| 0x20 | 4 | 0x25978 (153,976) | 0 | bytes used: 0x50 + 19,237 x 8, exactly |
+| 0x28 | 4 | 0x552b | 0 | unknown |
+
+Each record is a little-endian 64-bit value: **start sector in the top 41 bits, a length in the low 23**
+(`start = value >> 23`, `length = value & 0x7FFFFF`). Consecutive win2016 records are contiguous runs of the
+same length, as a list of disk reads would be.
+
+Mapping all 19,237 win2016 extents (in 512-byte sectors) onto the NTFS volume's clusters and the files that
+own them: 5,230 files, about 630 MiB, and they are **what Windows reads while it boots**: the registry hives
+(SOFTWARE 68.6 MiB, COMPONENTS 56.4 MiB, SYSTEM 12.5 MiB, DRIVERS 4.8 MiB, SCHEMA.DAT), `ntoskrnl.exe`,
+`win32kfull.sys`, drivers (`evbda.sys`), core DLLs (`shell32`, `combase`, `windows.storage`, `setupapi`,
+`esent`), `$MFT`, `$Bitmap` and the `System32` directory index. 2,614 extents fall outside the NTFS partition
+(the System Reserved partition and partition tables) and 216 on clusters free today.
+
+So: **the ferP blocks are a boot-time prefetch list for the disk image**, and the file versions in it
+(10.0.14393.2848, March 2019) date it to when the marketplace image was built, not to this VM's boots. The
+name suggests "VHD prefetch". A host that knows which blocks a new VM reads first can fetch them from storage
+ahead of the guest, which would speed up the first boot of a VM created from an image. The trailer at the
+end of the win2016 region reads `VhdePref` followed by a GUID (`ec1949e0-a331-4996-8b0f-6c14b731757c` as
+bytes `e04919ec31a396498b0f6c14b731757c`) and further fields.
+
+Open questions: who writes it and when (image publishing, disk creation, or the first boot); whether the
+identifier at 64 KiB belongs to the same mechanism; what the `Pref` sector at 128 KiB on Linux images
+(fields 0x100000, 0x100000, a 16-byte value, 0x10000) describes; why it moved past the old end on resized
+Windows disks.

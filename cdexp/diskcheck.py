@@ -13,8 +13,11 @@ Known structures are accounted for, and everything else is reported:
 - the VHD footer, and stale VHD footers ("conectix") left at an earlier end of the disk when it was
   resized: on a Server 2016 Azure disk, one marked the 127 GiB end of the disk before Azure grew it by 2 MiB;
   with it, a stale backup GPT (header and the entries it declares) on GPT disks;
-- structures Azure writes that Microsoft does not document, named by what they are seen to be: a 16-byte
-  identifier at 64 KiB (every Azure disk tested), and "VhdePref" data ('Pref' and 'ferP' headers);
+- structures that come with Azure marketplace images and that Microsoft does not document (see
+  docs/findings/azure-undocumented-disk-structures.md): a 16-byte identifier at 64 KiB, one constant per OS
+  family; and "VhdePref" data: a boot prefetch list of disk extents ('ferP'), a 'Pref' header with the image's
+  build time, and a 'VhdePref' trailer. Azure copies the prefetch data to the new end when a disk is resized
+  and leaves the old copy;
 - the backup boot sector of a BitLocker volume, which is encrypted with the volume.
 
 Anything else non-zero is reported, with its first bytes, and can be exported. A label is a reading of
@@ -142,8 +145,8 @@ def survey(disk) -> dict:
 
 
 GUID_AT_64K = 65536
-VHDEPREF = ("VhdePref data ('Pref' and 'ferP' headers; undocumented, written by the Azure platform: at 128 KiB "
-            "on the Linux images tested, after the stale footer on resized Windows OS disks)")
+VHDEPREF = ("VhdePref data (undocumented, from the Azure marketplace image; see "
+            "docs/findings/azure-undocumented-disk-structures.md)")
 
 
 def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition: dict, bitlocker: dict) -> list[Region]:
@@ -174,7 +177,7 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
             kind = (f"the sector after BitLocker volume {bitlocker[offset]}: its backup boot sector, encrypted "
                     f"with the volume (check-volume decrypts and compares it)")
         elif offset == GUID_AT_64K and any(sector[:16]) and not any(sector[16:]):
-            kind = ("a 16-byte identifier at 64 KiB (on every Azure disk tested, Windows and Linux; "
+            kind = ("a 16-byte identifier at 64 KiB (from the Azure marketplace image, one value per OS family; "
                     "undocumented)")
         elif any(lo <= offset < hi for lo, hi in entries):
             kind = "GPT partition entries of a stale GPT header (an earlier layout of the disk)"
@@ -182,9 +185,13 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
             kind = VHDEPREF
         elif sector[:4] == b"ferP" and struct.unpack_from("<I", sector, 4)[0] in (1, 2) \
                 and struct.unpack_from("<Q", sector, 0x10)[0] == 0x50:
-            # Runs to the end of this written run: on resized Azure Windows OS disks, from just after the
-            # stale footer to the disk's new end.
-            kind, length = VHDEPREF, len(data) - i
+            # The record list: a 0x50-byte header, then one 8-byte extent (start sector << 23 | length) per
+            # record; its own count bounds it, so whatever follows is classified on its own.
+            count = struct.unpack_from("<I", sector, 0x18)[0]
+            length = min(len(data) - i, (0x50 + 8 * count + SECTOR - 1) // SECTOR * SECTOR)
+            kind = VHDEPREF + f": a boot prefetch list of {count} disk extents"
+        elif sector[:8] == b"VhdePref":
+            kind = VHDEPREF + ": its 'VhdePref' trailer"
         elif gap[0] <= offset < gap[1] and b"GRUB" in data:
             kind = "GRUB boot loader (core.img) before the first partition"
         out.append(_region(disk, offset, offset + length, kind or "unexplained", data[i:i + length]))

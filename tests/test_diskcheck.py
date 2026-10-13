@@ -110,3 +110,25 @@ def test_file_system_slack_is_checked_and_exported(env, tmp_path):
     assert "12 non-zero bytes in the file system slack (3584 bytes at byte 8384512" in finding["detail"]
     exported = next(e for e in report["extracted"] if e["kind"] == "file system slack")
     assert Path(exported["file"]).read_bytes().startswith(b"slack secret")
+
+
+def test_vhdepref_data_is_bounded_by_its_header(env, tmp_path):
+    """A 'ferP' prefetch list ends where its header says; a stale footer right after it is still found."""
+    disk = _copy("luks-detached.img.gz", tmp_path)
+    header = bytearray(512)
+    header[:4] = b"ferP"
+    struct.pack_into("<I", header, 4, 1)
+    struct.pack_into("<Q", header, 0x10, 0x50)
+    struct.pack_into("<I", header, 0x18, 3)
+    for k, (start, length) in enumerate(((2048, 127), (4096, 63), (8192, 7))):
+        struct.pack_into("<Q", header, 0x50 + 8 * k, start << 23 | length)
+    stale = bytearray(512)
+    stale[:8] = b"conectix"
+    struct.pack_into(">Q", stale, 0x30, 11 * MiB + 512)
+    with open(disk, "r+b") as fh:
+        fh.seek(11 * MiB)
+        fh.write(header)
+        fh.write(stale)
+    regions = {r["offset"]: r["what"] for r in _report(["check-disk", str(disk)])["regions"]}
+    assert regions[11 * MiB].endswith("a boot prefetch list of 3 disk extents")
+    assert regions[11 * MiB + 512].startswith("stale VHD footer")
