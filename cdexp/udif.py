@@ -95,13 +95,50 @@ def adc_decompress(data: bytes, size: int) -> bytes:
     return bytes(out[:size])
 
 
+MAX_CHUNK = 64 << 20  # hdiutil writes chunks of 1 MiB or less; a larger claim is refused
+
+
+def _lzfse_raw_size(data: bytes) -> int:
+    """The decompressed size an LZFSE stream declares, from its block headers (layouts from Apple's lzfse,
+    BSD-3-Clause: lzfse_internal.h), so a stream can be refused before it is decompressed."""
+    total, pos = 0, 0
+    while pos + 4 <= len(data):
+        if data[pos:pos + 4] == b"bvx$":  # the end marker: magic only
+            return total
+        if pos + 8 > len(data):
+            break
+        magic, raw = struct.unpack_from("<4sI", data, pos)
+        if magic == b"bvx-":
+            pos += 8 + raw
+        elif magic == b"bvxn":
+            payload, = struct.unpack_from("<I", data, pos + 8)
+            pos += 12 + payload
+        elif magic == b"bvx1":
+            literal, lmd = struct.unpack_from("<II", data, pos + 20)
+            pos += 772 + literal + lmd
+        elif magic == b"bvx2":
+            v0, v1, v2 = struct.unpack_from("<QQQ", data, pos + 8)
+            header = v2 & 0xFFFFFFFF
+            literal, lmd = (v0 >> 20) & 0xFFFFF, (v1 >> 40) & 0xFFFFF
+            pos += header + literal + lmd
+        else:
+            raise UdifError("not an LZFSE stream")
+        total += raw
+    raise UdifError("LZFSE stream without its end marker")
+
+
 def _decompress(kind: int, data: bytes, size: int) -> bytes:
-    if kind == ZLIB:
-        return zlib.decompress(data)
-    if kind == BZIP2:
-        return bz2.decompress(data)
-    if kind == LZMA:
-        return lzma.decompress(data)
+    """Decompress one chunk, never producing more than its declared size: a hostile image could hold a
+    small chunk that expands to gigabytes (a decompression bomb)."""
+    if size > MAX_CHUNK:
+        raise UdifError(f"a chunk of {size} bytes is larger than any hdiutil writes; refused")
+    if kind in (ZLIB, BZIP2, LZMA):
+        engine = (zlib.decompressobj() if kind == ZLIB else bz2.BZ2Decompressor() if kind == BZIP2
+                  else lzma.LZMADecompressor())
+        try:
+            return engine.decompress(data, size)
+        except (zlib.error, OSError, lzma.LZMAError, EOFError) as exc:
+            raise UdifError(f"a {NAMES[kind]} chunk does not decompress: {exc}") from None
     if kind == ADC:
         return adc_decompress(data, size)
     if kind == LZFSE:
@@ -109,6 +146,8 @@ def _decompress(kind: int, data: bytes, size: int) -> bytes:
             import lzfse
         except ImportError:
             raise UdifError('LZFSE-compressed DMGs need the lzfse package (pip install "CloudDiskExplorer[apple]")') from None
+        if _lzfse_raw_size(data) > size:
+            raise UdifError("an LZFSE chunk declares more data than its table entry allows; refused")
         return lzfse.decompress(data)
     raise UdifError(f"unknown chunk type 0x{kind:08x}")
 

@@ -81,3 +81,23 @@ def test_gui_reads_a_dmg(env, server):  # noqa: F811
     assert "rocket \U0001F680.txt" in names
     response, raw = server.request("GET", vol_url("mac", label, "download", path="/random.bin"))
     assert response.status == 200 and hashlib.sha256(raw).digest() == hashlib.sha256(CONTENT["/random.bin"]).digest()
+
+
+@pytest.mark.parametrize("kind,compress", [(udif.ZLIB, __import__("zlib").compress),
+                                           (udif.BZIP2, __import__("bz2").compress),
+                                           (udif.LZMA, __import__("lzma").compress)])
+def test_decompression_is_capped_at_the_chunk_size(kind, compress):
+    bomb = compress(bytes(8 << 20))  # 8 MiB of zeros in a few kilobytes
+    assert len(bomb) < 64 << 10
+    assert len(udif._decompress(kind, bomb, 4096)) == 4096  # never more than the chunk's declared size
+
+
+def test_lzfse_bomb_is_refused_before_decompressing():
+    lzfse = pytest.importorskip("lzfse")
+    bomb = lzfse.compress(bytes(8 << 20))
+    assert udif._lzfse_raw_size(bomb) == 8 << 20
+    with pytest.raises(udif.UdifError, match="declares more"):
+        udif._decompress(udif.LZFSE, bomb, 4096)
+    assert udif._decompress(udif.LZFSE, lzfse.compress(b"x" * 5000), 5000) == b"x" * 5000
+    with pytest.raises(udif.UdifError, match="larger than any"):
+        udif._decompress(udif.ZLIB, b"", 128 << 20)
