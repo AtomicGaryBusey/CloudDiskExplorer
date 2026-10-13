@@ -186,6 +186,41 @@ class RefsFS:
             oid = entry.file_id[0]
         return entry
 
+    # -- reparse points ------------------------------------------------------------------------------
+
+    def reparse(self, entry: Entry) -> tuple[int, str | None] | None:
+        """(reparse tag, target) of a symbolic link or junction, from its reparse attribute (type 0xC0): a value
+        whose content (at the offset in +0x08) is the Windows REPARSE_DATA_BUFFER. A directory keeps it in its
+        own record (its 0x10 row). The target is the print name, or the substitute name without its \\??\\
+        prefix; None for other tags."""
+        record = entry.record
+        if record is None and entry.is_dir:
+            record = next((v for k, v in self._rows(entry.file_id[0]) if k[:2] == b"\x10\x00"), None)
+        if record is None:
+            return None
+        for key, value in self.attributes(record):
+            if len(key) < 12:
+                continue
+            marker = struct.unpack_from("<I", key, 8)[0]
+            kind = struct.unpack_from("<H", key, 12 if marker & 0x80000000 else 8)[0]
+            if kind != 0xC0:
+                continue
+            start, = struct.unpack_from("<I", value, 0x08)
+            buf = value[start:]
+            if len(buf) < 8:
+                return None
+            tag, length = struct.unpack_from("<IH", buf, 0)
+            body = buf[8:8 + length]
+            if tag in (0xA000000C, 0xA0000003) and len(body) >= 8:
+                sub_off, sub_len, print_off, print_len = struct.unpack_from("<4H", body, 0)
+                names = body[(12 if tag == 0xA000000C else 8):]
+                printed = names[print_off:print_off + print_len].decode("utf-16-le", "surrogatepass")
+                sub = names[sub_off:sub_off + sub_len].decode("utf-16-le", "surrogatepass")
+                target = printed or (sub[4:] if sub.startswith("\\??\\") else sub)
+                return tag, escape_lone_surrogates(target)
+            return tag, None
+        return None
+
     # -- attributes and streams ---------------------------------------------------------------------
 
     def attributes(self, record: bytes) -> list[tuple[bytes, bytes]]:

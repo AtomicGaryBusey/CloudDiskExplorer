@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "7"  # 7: dir_data (a directory's unnamed $DATA) in ntfs
+SCHEMA_VERSION = "8"  # 8: ReFS (links, streams); 7: dir_data (a directory's unnamed $DATA) in ntfs
 BATCH = 5000
 
 
@@ -611,7 +611,17 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
             continue
         for e in children:
             child_path = _join(path, e.name)
-            kind = "dir" if e.is_dir else "symlink" if e.attributes & 0x400 else "file"
+            kind = "dir" if e.is_dir else "file"
+            link = tag = None
+            if e.attributes & 0x400:                         # a reparse point: symlink or junction, never followed
+                try:
+                    found = fs.reparse(e)
+                except (RefsError, ValueError, IndexError) as exc:
+                    found = None
+                    log(f"  reparse point of {child_path} unreadable: {exc}")
+                if found:
+                    tag, link = found
+                    kind = "symlink" if tag == 0xA000000C else "junction" if tag == 0xA0000003 else kind
             streams = None
             if not e.is_dir:
                 try:
@@ -620,10 +630,10 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                 except (RefsError, ValueError, IndexError) as exc:
                     log(f"  streams of {child_path} unreadable: {exc}")
             rows.append((child_path, path, e.name, kind, 0 if e.is_dir else e.size, RefsFS.pack_id(e.file_id), 0,
-                         ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed), None, None, None, streams,
-                         e.attributes))
+                         ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed), None, None, link, streams,
+                         e.attributes, tag))
             count += 1
-            if e.is_dir:
+            if kind == "dir":
                 if e.file_id[0] in seen:
                     loops += 1
                     continue

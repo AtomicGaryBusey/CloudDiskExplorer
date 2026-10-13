@@ -203,3 +203,15 @@ def test_gui_browses_it(volume, tmp_path, monkeypatch):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_links_resolve_to_what_windows_reported(volume, tmp_path):
+    name, path, manifest = volume
+    disk = cli.open_any(str(path))
+    vol = get_volume(disk, "1")
+    db = index.build_index(vol, disk, tmp_path / "i.db", log=lambda *_: None)
+    links = [e for e in manifest["entries"] if e["kind"] in ("symlink", "junction")]
+    assert len(links) >= 2
+    for w in links:
+        row = db.lookup(w["path"])
+        assert (row["kind"], row["link"]) == (w["kind"], w["target"]), w["path"]
