@@ -20,7 +20,7 @@ disk can be read on demand.
 
 Reading a filesystem one pointer at a time over the network costs one round trip per pointer.
 That's thousands of round trips for a Windows directory tree. Cloud Disk Explorer instead fetches the
-core metadata of NTFS, ext and XFS in a few large parallel batches, then builds a local index. The other
+core metadata of NTFS, ext, XFS and ReFS in a few large parallel batches, then builds a local index. The other
 file systems are walked directory by directory; every read still goes through the page cache, which
 fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first read:
 
@@ -31,7 +31,7 @@ fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first
 | XFS | AG inode B+trees level by level, then inode chunks and directory extents | full walk from the cache |
 | FAT | (directory walk) | |
 | exFAT | (directory walk, own reader) | includes deleted entry sets |
-| ReFS 3.4-3.14 | (directory walk, own reader: object table, then each directory's table) | every metadata page's checksum is recomputed and reported |
+| ReFS 3.4-3.14 | the object table, then every directory table level by level (own reader) | every metadata page's checksum is recomputed and reported |
 | ISO 9660, Joliet, Rock Ridge | (all directory records, read by pycdlib when the image opens) | one volume per tree; the trees can name files differently |
 | UDF | (directory walk, own reader: file entries and identifiers) | includes deleted identifiers; one more volume beside the ISO trees |
 | HFS+ | (catalog walk, through libfshfs) | |

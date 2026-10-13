@@ -227,3 +227,23 @@ def test_integrity_stream_checksums_verify(volume):
     damaged = bytearray(fs.store.read_clusters(fs.store.translate(stream.extents[0].vlcn)))
     damaged[100] ^= 1
     assert fs.cluster_ok(bytes(damaged), stream.extents[0].digests[0]) is False
+
+
+def test_index_over_http_matches_and_prefetches(volume, range_server, tmp_path, monkeypatch):
+    name, path, manifest = volume
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    batches = []
+    real = index._prefetch_refs
+
+    def recording(volume_, disk_, fs_, log_):
+        real(volume_, disk_, fs_, log_)
+        batches.append(volume_.label)               # the planner ran for this remote volume
+    monkeypatch.setattr(index, "_prefetch_refs", recording)
+    disk = cli.open_any(range_server(path))
+    vol = get_volume(disk, "1")
+    db = index.build_index(vol, disk, tmp_path / "remote.db", log=lambda *_: None)
+    paths = {row["path"] for row in db.db.execute("SELECT path FROM entries")}
+    assert batches and {e["path"] for e in manifest["entries"]} <= paths
+    entry = db.lookup("/data/pattern-17m.bin")
+    data = b"".join(files.stream(vol, disk, entry))
+    assert hashlib.sha256(data).hexdigest() == {e["path"]: e for e in manifest["entries"]}["/data/pattern-17m.bin"]["sha256"]

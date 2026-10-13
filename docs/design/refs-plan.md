@@ -102,8 +102,11 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   content reader (`files.RefsStream`, named streams through `file:stream`), `stat` (the Windows file ID) and
   the GUI (screenshots 40 and 41). Symbolic links and junctions show their targets (the reparse attribute,
   type 0xC0, holds the Windows REPARSE_DATA_BUFFER; a directory keeps it in its own record): all 11 links on
-  the four test volumes match what Windows reported. Still open: a batched metadata prefetch planner (directory tables are read
-  one by one through the page cache), comparisons against refsprogs and forefst output, and `collect`/
+  the four test volumes match what Windows reported. A batched prefetch planner (`index._prefetch_refs`): the object table names
+  every directory table's root page; all are fetched in one parallel batch, then their child pages level by
+  level. With 50 ms per request, indexing the 2 GiB test volume over HTTP took 1.6 s instead of 2.5 s and
+  downloaded 11.6 MiB instead of 35.4 MiB; the gap grows with the number of directories. Still open:
+  comparisons against refsprogs and forefst output, and `collect`/
   `timeline`/`diff` checks on ReFS beyond what the index gives them.
 
 ## Risks

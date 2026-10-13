@@ -582,6 +582,45 @@ ATTR_DIR_EXFAT = 0x10
 
 # -- ReFS --------------------------------------------------------------------------------------
 
+def _prefetch_refs(volume: Volume, disk, fs, log) -> None:
+    """Batched metadata prefetch for a remote ReFS volume: the object table lists the root page of every
+    directory's table; fetch all of them in one parallel batch, then their child pages level by level (a
+    page's children are known only once it is read). Directory walks then read from the cache."""
+    from .refs.minstore import PageRef, RefsError
+
+    if not volume.is_contiguous:
+        return
+    store = fs.store
+    try:
+        refs = [o.root for o in store.objects().values()]
+    except RefsError as exc:
+        log(f"  no prefetch: {exc}")
+        return
+
+    def ranges(page_refs):
+        out = []
+        for ref in page_refs:
+            for lcn in ref.lcns[:store.slots]:
+                try:
+                    out.append((volume.offset + store.translate(lcn) * store.cluster, store.cluster))
+                except RefsError:
+                    pass
+        return out
+
+    level = 0
+    while refs and level < 8:
+        disk.prefetch_ranges(ranges(refs), _progress(log, f"directory tables, level {level}"))
+        children = []
+        for ref in refs:
+            try:
+                node = store.parse_node(store.read_page(ref))
+            except RefsError:
+                continue
+            if node.level:
+                children.extend(PageRef.parse(value) for _, value in node.rows)
+        refs, level = children, level + 1
+
+
 def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     """Walk a ReFS volume with cdexp's own reader (cdexp/refs). `ref` packs the 128-bit file ID Windows reports,
     (directory object ID << 32) | ordinal; a directory's is its object ID << 32. Times are FILETIMEs,
@@ -592,6 +631,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     from .refs.minstore import RefsError
 
     fs: RefsFS = volume.fs
+    _prefetch_refs(volume, disk, fs, log)
 
     def ns(filetime):
         return (filetime - 116444736000000000) * 100 if filetime else None
