@@ -1,0 +1,285 @@
+"""ReFS 3.x files and directories, on top of minstore.Minstore.
+
+Layout (worked out on our own Windows Server fixtures, tests/azure/seed-refs.ps1, against forefst's notes in
+docs/structures/directory_entries.md and extent_descriptors.md):
+
+- Each directory is an object (the object table maps its ID to its own B+ tree). The root is 0x600; user
+  directories start at 0x701. Its rows: 0x10 (the directory's own record), 0x20 (reverse index), 0x30 (one
+  per name) and 0x40 (records of files split out of a name row).
+- A 0x30 key is (u16 type, u16 flags, UTF-16LE name). flags 1: the value is the file's record. flags 2: an
+  index entry: u64 ordinal, u64 home directory, four times, sizes, attributes. A directory's index entry
+  names its own object ID at +0x08; a file's (hard-linked or moved) points to the 0x40 row (ordinal, home)
+  in the home directory, which holds the record.
+- A record starts with a B+ tree node (the file's attributes). Its rows: inline data (marker 0x80000001,
+  type 0x80), extent-backed data (0x80000002, 0x000E0080, sub-stream 0x1000 = the live stream), named
+  streams (type 0xB0: name in the key), links (0x39) and others. An attribute node can be an index node
+  whose rows point at pages elsewhere.
+- Extent-backed data: sizes in the value; at its start, the offset of an extent node. Extent rows are bare
+  24-byte records (virtual cluster, flags, record size, file cluster, run length); flags 0x10 written,
+  0x20 sparse hole, 0x80 a CRC-32C per cluster follows.
+
+File IDs: Windows reports (directory object ID, ordinal) as a 128-bit ID; a directory's is (its object ID, 0).
+A record moved to another directory without being split (ReFS 3.4) keeps its original ID at +0x88 (ordinal)
+and +0x90 (directory); both are zero otherwise.
+
+ReFS 3.4 (Server 2019) writes the older attribute layout: no marker word in the key, the type (0x80 data,
+0xB0 named stream) at key+0x08 and the stream name from key+0x0C; data is always extent-backed, with its
+sizes 4 bytes later than on 3.10 and later; a named stream is kept inline in rows of at most 4,072 bytes,
+keyed by their offset (u32 at key+0x04), the first starting with the usual 60-byte header.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass, field
+
+from ..names import escape_lone_surrogates
+from .minstore import Minstore, PageRef, RefsError, parse_rows
+
+ROOT = 0x600
+NAME, RECORD, LINKED = 0x30, 0x40, 0x10
+INLINE_MARKER, MULTI_MARKER = 0x80000001, 0x80000002
+LIVE_STREAM = 0x1000
+DIRECTORY_FLAG = 0x10000000
+NONRESIDENT_STREAM = 0x10000000
+
+
+@dataclass
+class Extent:
+    vcn: int          # first cluster in the file
+    vlcn: int         # virtual cluster on the volume
+    length: int       # clusters
+    flags: int
+
+    @property
+    def sparse(self) -> bool:
+        return bool(self.flags & 0x20)
+
+    @property
+    def unwritten(self) -> bool:
+        """Allocated, not written as of this record: reads as zeros (flags known and bit 0x10 clear)."""
+        return bool(self.flags) and not self.flags & 0x10 and not self.sparse
+
+
+@dataclass
+class Stream:
+    name: str                   # "" for the file's data
+    size: int
+    valid: int                  # valid data length (bytes past it read as zeros)
+    inline: bytes | None = None
+    extents: list[Extent] = field(default_factory=list)
+
+
+@dataclass
+class Entry:
+    name: str
+    is_dir: bool
+    file_id: tuple[int, int]    # (directory object ID, ordinal); a directory: (its object ID, 0)
+    created: int
+    modified: int
+    changed: int
+    accessed: int
+    attributes: int
+    size: int
+    record: bytes | None        # the file's record (None for a directory)
+    split: bool                 # the name row is an index entry (moved or hard-linked file)
+
+
+def win32_attributes(stored: int) -> int:
+    """ReFS stores the directory bit as 0x10000000; Windows reports FILE_ATTRIBUTE_DIRECTORY (0x10)."""
+    return (stored & ~DIRECTORY_FLAG) | 0x10 if stored & DIRECTORY_FLAG else stored
+
+
+class RefsFS:
+    def __init__(self, fh, offset: int = 0):
+        self.store = Minstore(fh, offset)
+        self.cluster = self.store.cluster
+        self._dirs: dict[int, list] = {}
+
+    # -- directories --------------------------------------------------------------------------------
+
+    def _rows(self, oid: int) -> list[tuple[bytes, bytes]]:
+        if oid not in self._dirs:
+            obj = self.store.objects().get(oid)
+            if obj is None:
+                raise RefsError(f"directory object {oid:#x} is not in the object table")
+            self._dirs[oid] = list(self.store.walk(obj.root))
+        return self._dirs[oid]
+
+    def _record(self, home: int, ordinal: int) -> bytes:
+        for key, value in self._rows(home):
+            if len(key) >= 24 and struct.unpack_from("<H", key)[0] == RECORD and \
+                    struct.unpack_from("<QQ", key, 8) == (ordinal, home):
+                return value
+        raise RefsError(f"no record for file {ordinal:#x} in directory {home:#x}")
+
+    def list(self, oid: int = ROOT) -> list[Entry]:
+        out = []
+        for key, value in self._rows(oid):
+            if len(key) < 4 or struct.unpack_from("<H", key)[0] != NAME:
+                continue
+            flags, = struct.unpack_from("<H", key, 2)
+            name = escape_lone_surrogates(key[4:].decode("utf-16-le", "surrogatepass"))
+            if flags == 1:                                   # the record is the value
+                c, m, ch, a = struct.unpack_from("<4Q", value, 0x28)
+                attributes, = struct.unpack_from("<I", value, 0x48)
+                size, = struct.unpack_from("<Q", value, 0x58)
+                ordinal, first_ordinal, first_dir = struct.unpack_from("<3Q", value, 0x80)
+                file_id = (first_dir, first_ordinal) if first_dir else (oid, ordinal)
+                out.append(Entry(name, False, file_id, c, m, ch, a, win32_attributes(attributes), size, value,
+                                 False))
+            else:                                            # an index entry
+                ordinal, home = struct.unpack_from("<QQ", value, 0)
+                c, m, ch, a, _allocated, size = struct.unpack_from("<6Q", value, 0x10)
+                attributes, = struct.unpack_from("<I", value, 0x40)
+                if attributes & DIRECTORY_FLAG:
+                    out.append(Entry(name, True, (home, 0), c, m, ch, a, win32_attributes(attributes), 0, None, True))
+                else:
+                    out.append(Entry(name, False, (home, ordinal), c, m, ch, a, win32_attributes(attributes), size,
+                                     self._record(home, ordinal), True))
+        return out
+
+    def lookup(self, path: str) -> Entry | None:
+        oid, entry = ROOT, None
+        for part in [p for p in path.split("/") if p]:
+            if entry is not None and not entry.is_dir:
+                return None
+            entry = next((e for e in self.list(oid) if e.name.lower() == part.lower()), None)
+            if entry is None:
+                return None
+            oid = entry.file_id[0]
+        return entry
+
+    # -- attributes and streams ---------------------------------------------------------------------
+
+    def attributes(self, record: bytes) -> list[tuple[bytes, bytes]]:
+        """The rows of a file record's attribute tree, following index nodes to their pages."""
+        level, rows = parse_rows(record, 0)
+        if level == 0:
+            return rows
+        out = []
+        for _key, value in rows:
+            out.extend(self.store.walk(PageRef.parse(value)))
+        return out
+
+    def streams(self, entry: Entry) -> list[Stream]:
+        """The file's data ("") and its named streams."""
+        if entry.record is None:
+            return []
+        attrs = self.attributes(entry.record)
+        legacy = [(k, v) for k, v in attrs if len(k) >= 12 and not struct.unpack_from("<I", k, 8)[0] & 0x80000000
+                  and struct.unpack_from("<H", k, 8)[0] in (0x80, 0xB0)]
+        if legacy:
+            return self._legacy_streams(entry, legacy)
+        data_rows = {}
+        for key, value in attrs:
+            if len(key) >= 0x14 and struct.unpack_from("<II", key, 8) == (MULTI_MARKER, 0x000E0080):
+                data_rows[(0, struct.unpack_from("<I", key, 0x10)[0])] = value
+            elif len(key) >= 0x40 and struct.unpack_from("<I", key, 8)[0] == 3:
+                # A named stream's data rows: (stream id at +0x30, sub-stream at +0x38)
+                data_rows[(struct.unpack_from("<I", key, 0x30)[0], struct.unpack_from("<Q", key, 0x38)[0])] = value
+        out = []
+        for key, value in attrs:
+            if len(key) < 0x10:
+                continue
+            marker, kind = struct.unpack_from("<IH", key, 8)
+            if marker == INLINE_MARKER and kind == 0x80:
+                out.append(self._inline("", value))
+            elif kind == 0xB0 and marker == MULTI_MARKER:
+                name = escape_lone_surrogates(key[0x10:].decode("utf-16-le", "surrogatepass"))
+                flags, = struct.unpack_from("<I", value, 0)
+                if flags & NONRESIDENT_STREAM:
+                    size, = struct.unpack_from("<Q", value, 0x20)
+                    stream_id, = struct.unpack_from("<I", value, 0x3C)
+                    data = data_rows.get((stream_id, LIVE_STREAM))
+                    if data is None:
+                        raise RefsError(f"stream {name!r}: no data row for stream id {stream_id:#x}")
+                    out.append(self._extent_stream(name, data, size))
+                else:
+                    out.append(self._inline(name, value))
+        live = data_rows.get((0, LIVE_STREAM))
+        if live is not None and not any(s.name == "" for s in out):
+            out.insert(0, self._extent_stream("", live, entry.size))
+        return out
+
+    def _legacy_streams(self, entry: Entry, attrs) -> list[Stream]:
+        out, chunks = [], {}
+        for key, value in attrs:
+            kind, = struct.unpack_from("<H", key, 8)
+            if kind == 0x80 and len(key) <= 14:
+                out.insert(0, self._extent_stream("", value, entry.size))
+            elif kind == 0xB0:
+                name = escape_lone_surrogates(key[12:].decode("utf-16-le", "surrogatepass"))
+                chunks.setdefault(name, []).append((struct.unpack_from("<I", key, 4)[0], value))
+        for name, parts in chunks.items():
+            parts.sort()
+            first = parts[0][1]
+            if struct.unpack_from("<I", first, 0)[0] & NONRESIDENT_STREAM:
+                raise RefsError(f"stream {name!r}: an extent-backed named stream in the ReFS 3.4 layout is not "
+                                f"supported yet")
+            content_offset, summary = struct.unpack_from("<II", first, 0x08)
+            size, = struct.unpack_from("<Q", first, 0x20)
+            start = content_offset + summary
+            data = b"".join(v for _, v in parts)[start:start + size]
+            if len(data) != size:
+                raise RefsError(f"stream {name!r}: {len(data)} of {size} bytes in its rows")
+            out.append(Stream(name, size, size, inline=data))
+        return out
+
+    @staticmethod
+    def _inline(name: str, value: bytes) -> Stream:
+        content_offset, summary = struct.unpack_from("<II", value, 0x08)
+        size, = struct.unpack_from("<Q", value, 0x20)
+        start = content_offset + summary
+        return Stream(name, size, size, inline=bytes(value[start:start + size]))
+
+    def _extent_stream(self, name: str, value: bytes, size: int) -> Stream:
+        # Stream size and valid data length: at +0x38/+0x40 from ReFS 3.7 on, 4 bytes later on 3.4. Take the
+        # layout whose size field agrees with the size the directory entry records.
+        at = 0x38 if struct.unpack_from("<Q", value, 0x38)[0] == size else 0x3C
+        if struct.unpack_from("<Q", value, at)[0] != size:
+            raise RefsError(f"stream {name or '(data)'!r}: its record does not state the size {size}")
+        valid, = struct.unpack_from("<Q", value, at + 8)
+        if valid > size:
+            valid = size
+        return Stream(name, size, valid, extents=sorted(self._extents(value, 0), key=lambda e: e.vcn))
+
+    def _extents(self, buf: bytes, base: int, depth: int = 0) -> list[Extent]:
+        header = base + struct.unpack_from("<I", buf, base)[0]
+        if buf[header + 0x0C]:          # an index node: ordinary rows whose values are references to pages
+            if depth > 8:
+                raise RefsError("extent tree deeper than 8 levels (a loop?)")
+            out = []
+            for _key, value in parse_rows(buf, base)[1]:
+                out.extend(self._extents(self.store.read_page(PageRef.parse(value)), 0x50, depth + 1))
+            return out
+        start, count = struct.unpack_from("<II", buf, header + 0x10)
+        end, = struct.unpack_from("<I", buf, header + 0x20)
+        if end < start or (end - start) // 4 != count or header + end > len(buf):
+            raise RefsError("extent node with an inconsistent key index")
+        out = []
+        for i in range(count):
+            row = header + struct.unpack_from("<H", buf, header + start + 4 * i)[0]
+            vlcn, flags, _record_size, vcn, _pad, length = struct.unpack_from("<QHHIII", buf, row)
+            out.append(Extent(vcn, vlcn, length, flags))
+        return out
+
+    def read(self, stream: Stream, offset: int = 0, length: int | None = None) -> bytes:
+        end = stream.size if length is None else min(stream.size, offset + length)
+        if offset >= end:
+            return b""
+        if stream.inline is not None:
+            return stream.inline[offset:end]
+        out = bytearray(end - offset)
+        c = self.cluster
+        for e in stream.extents:
+            run_start, run_end = e.vcn * c, (e.vcn + e.length) * c
+            lo, hi = max(run_start, offset), min(run_end, end, stream.valid)
+            if lo >= hi or e.sparse or e.unwritten:
+                continue
+            first = (lo - run_start) // c
+            data = b"".join(self.store.read_clusters(self.store.translate(e.vlcn + first + i))
+                            for i in range((hi - run_start + c - 1) // c - first))
+            skip = lo - run_start - first * c
+            out[lo - offset:hi - offset] = data[skip:skip + hi - lo]
+        return bytes(out)

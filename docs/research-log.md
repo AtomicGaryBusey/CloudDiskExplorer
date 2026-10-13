@@ -419,7 +419,38 @@ with 310 files (long and Unicode names, a 300-entry multi-cluster directory, int
 files, a file extended without writing, deleted files) matches Linux's hashes. The deleted file is
 recovered byte for byte. 150 corrupted images: no hangs or crashes.
 
-## 24. Open questions
+## 24. ReFS: our own reader, checked against Windows itself
+
+Phase 1 of the [ReFS plan](design/refs-plan.md): `tests/azure/seed-refs.ps1` builds a 2 GiB ReFS volume in a
+fixed VHD on a Windows Server VM, fills it with every feature the reader must handle, and writes a
+manifest of what Windows sees (128-bit file IDs, all four times, attributes, SHA-256 of every file and
+named stream, and a log of deletes, renames, moves and overwrites). The VHD is detached on the VM that
+made it, so no other Windows version mounts (and upgrades) it, and is copied out of a disk snapshot with
+Cloud Disk Explorer itself; each copy's SHA-256 matches the one Windows recorded. Volumes so far: Server 2019
+(ReFS 3.4) and Server 2025 (ReFS 3.14, 4 KiB and 64 KiB clusters).
+
+The reader (`cdexp/refs/minstore.py`, `cdexp/refs/fs.py`) was written from forefst's format notes and our own
+observation, with no forefst code. On all three volumes it lists every entry and reads every file and stream
+exactly as Windows reported them, and every metadata page's checksum matches. What we had to find out
+ourselves, or confirm:
+
+- The checkpoint's self-checksum is CRC-32C over its cluster with its **whole** self-reference zeroed, not
+  just the digest (found by testing variants on the 3.14 volume; both checkpoints then verify).
+- ReFS 3.4 and 3.7 refuse a named stream of 200 KiB ("file system limitation") but leave it behind, empty;
+  3.4 stores named streams inline in 4,072-byte rows keyed by offset. 3.14 stores large ones in extents.
+- A file moved on ReFS 3.4 takes its record with it (no split) and keeps its original ID at +0x88/+0x90 of
+  the record; Windows reports that ID.
+- Server 2025 writes checkpoint flags 0x2682, which forefst lists only for Insider builds.
+- ReFS stores the directory attribute as 0x10000000; Windows reports 0x10.
+- A 1 GiB volume is too small to format as ReFS (status 112, disk full) on Server 2019.
+- The 64 KiB-cluster volume reads with no differences too; it is not committed.
+
+A side lesson about the seeding itself: `Set-Content -Stream` leaves a buffered stream open when the write
+fails; .NET's garbage collector later flushes it, fails again, and the unhandled exception kills
+PowerShell at a random point. The seed now writes streams unbuffered and records a transcript, the error
+and its line, and timestamped progress, which is how the crash was traced (Windows Error Reporting).
+
+## 25. Open questions
 
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.

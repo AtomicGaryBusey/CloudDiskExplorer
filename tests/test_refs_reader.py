@@ -1,0 +1,145 @@
+"""The ReFS reader (cdexp/refs/minstore.py, cdexp/refs/fs.py) against volumes Windows made.
+
+tests/fixtures/refs-2019.vhd.xz (ReFS 3.4, Windows Server 2019) and refs-2025.vhd.xz (ReFS 3.14, Windows Server
+2025): 2 GiB fixed VHDs built by tests/azure/seed-refs.ps1, each with a manifest Windows wrote of every entry
+(128-bit file ID, the four times, attributes, SHA-256 of the data and of each named stream) and of what was
+deleted, renamed, moved and overwritten. Each VHD was detached on the VM that made it and copied out of a
+snapshot of that VM's disk with cdexp; its SHA-256 matches the one Windows recorded after detaching it.
+"""
+
+import hashlib
+import json
+import lzma
+
+import pytest
+
+from cdexp import cli
+from cdexp.refs import fs as refs_fs
+from cdexp.refs.minstore import Minstore, crc32c, crc64_nvme
+
+from test_floppy import FIXTURES
+
+# A 64 KiB-cluster volume from Server 2025 also reads with no differences, but is not committed.
+VOLUMES = {"2019": ("3.4", 2040, 4096), "2025": ("3.14", 2040, 4096)}
+PARTITION = 16 << 20   # the ReFS partition's offset in each VHD (GPT, after the Microsoft reserved partition)
+
+
+def _unpack(name: str, out):
+    """Decompress a fixture VHD into a sparse file (2 GiB, nearly all zeros)."""
+    zero = bytes(1 << 20)
+    with lzma.open(FIXTURES / f"refs-{name}.vhd.xz") as src, open(out, "wb") as dst:
+        while block := src.read(1 << 20):
+            if block == zero[:len(block)]:
+                dst.seek(len(block), 1)
+            else:
+                dst.write(block)
+        dst.truncate()
+    return out
+
+
+@pytest.fixture(scope="module", params=list(VOLUMES))
+def volume(request, tmp_path_factory):
+    name = request.param
+    path = _unpack(name, tmp_path_factory.mktemp("refs") / f"refs-{name}.vhd")
+    manifest = json.loads(lzma.decompress((FIXTURES / f"refs-{name}.json.xz").read_bytes()).decode("utf-8-sig"))
+    return name, path, manifest
+
+
+def test_checksum_functions():
+    assert crc64_nvme(b"123456789") == 0xAE8B14860A799888
+    assert crc32c(b"123456789") == 0xE3069283
+
+
+def test_metadata(volume):
+    name, path, manifest = volume
+    version, _, cluster = VOLUMES[name]
+    m = Minstore(cli.open_any(str(path)), PARTITION)
+    s = m.summary()
+    assert s["version"] == version and s["boot_checksum_ok"] and s["cluster_size"] == cluster
+    assert s["containers"] == 31 and s["clusters_per_container"] == (64 << 20) // cluster   # 64 MiB containers
+    assert all(c.checksum_ok is not False for c in (m._read_checkpoint(lcn) for lcn in m.checkpoint_lcns))
+    objects = m.objects()
+    assert {0x7, 0x8, 0x9, 0xA, 0xD, 0x500, 0x501, 0x520, 0x530, 0x540, 0x541, 0x600} <= set(objects)
+    assert f"{0x600:016x}{0:016x}" == manifest["root_id"]
+    assert not m.stats.checksums_bad
+
+
+def test_every_entry_matches_windows(volume):
+    name, path, manifest = volume
+    fs = refs_fs.RefsFS(cli.open_any(str(path)), PARTITION)
+    got = {}
+
+    def walk(oid, prefix):
+        for e in fs.list(oid):
+            p = f"{prefix}/{e.name}"
+            if p != "/System Volume Information":
+                got[p] = e
+                if e.is_dir:
+                    walk(e.file_id[0], p)
+    walk(refs_fs.ROOT, "")
+    want = {e["path"]: e for e in manifest["entries"]}
+    assert set(got) == set(want) and len(got) == VOLUMES[name][1]
+    streams = 0
+    for p, w in want.items():
+        e = got[p]
+        assert f"{e.file_id[0]:016x}{e.file_id[1]:016x}" == w["id"], p
+        assert (e.created, e.modified, e.changed, e.accessed, e.attributes) == \
+            (w["created"], w["modified"], w["changed"], w["accessed"], w["attributes"]), p
+        if w["kind"] != "file":
+            continue
+        by_name = {s.name: s for s in fs.streams(e)}
+        data = fs.read(by_name[""])
+        assert len(data) == w["size"] and hashlib.sha256(data).hexdigest() == w["sha256"], p
+        for stream, ws in (w.get("streams") or {}).items():
+            assert hashlib.sha256(fs.read(by_name[stream])).hexdigest() == ws["sha256"], f"{p}:{stream}"
+            streams += 1
+    assert streams >= 3
+    assert not fs.store.stats.checksums_bad
+
+
+def test_features_each_version_has(volume):
+    name, path, manifest = volume
+    fs = refs_fs.RefsFS(cli.open_any(str(path)), PARTITION)
+    sparse = {s.name: s for s in fs.streams(fs.lookup("/data/sparse.bin"))}[""]
+    assert any(e.sparse for e in sparse.extents) or sum(e.length for e in sparse.extents) * fs.cluster < sparse.size
+    readme = fs.lookup("/docs/readme.txt")
+    if name == "2019":      # ReFS 3.4: no hard links, streams below 128 KiB only (the 200 KiB one is left empty)
+        assert fs.lookup("/docs/hardlink.txt") is None
+        assert {s.name: s.size for s in fs.streams(readme)}["big"] == 0
+    else:
+        assert fs.lookup("/docs/hardlink.txt").file_id == readme.file_id
+        assert {s.name: s.size for s in fs.streams(readme)}["big"] == 200 * 1024
+    moved = fs.lookup("/data/moved.txt")
+    assert moved.file_id[0] == 0x702          # keeps the ID it had in /docs, where it was created
+
+
+class _OneByteFlipped:
+    """A read-only file with one byte inverted: damage without copying a 2 GiB image."""
+
+    def __init__(self, path, at: int):
+        self.f, self.at, self.pos = open(path, "rb"), at, 0
+
+    def seek(self, offset, whence=0):
+        self.pos = self.f.seek(offset, whence)
+        return self.pos
+
+    def read(self, n=-1):
+        start = self.pos
+        data = bytearray(self.f.read(n))
+        self.pos += len(data)
+        if start <= self.at < start + len(data):
+            data[self.at - start] ^= 0xFF
+        return bytes(data)
+
+
+def test_damaged_metadata_page_is_reported_not_trusted(volume):
+    name, path, _ = volume
+    m = Minstore(open(path, "rb"), PARTITION)
+    ref = m.objects()[0x702].root                     # /docs' directory table
+    at = PARTITION + m.translate(ref.lcns[0]) * m.cluster + 0x200
+    fs = refs_fs.RefsFS(_OneByteFlipped(path, at), PARTITION)
+    try:
+        fs.list(0x702)
+    except Exception:
+        pass                                          # a damaged row may not parse; that is acceptable
+    assert fs.store.stats.checksums_bad, "a page whose checksum does not match must be reported"

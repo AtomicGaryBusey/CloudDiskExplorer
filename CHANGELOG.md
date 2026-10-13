@@ -10,6 +10,9 @@ measured and validated.
 - Saved settings and caches move from `~/.config/azvhd` and `~/.cache/azvhd` to `~/.config/clouddiskexplorer` and `~/.cache/clouddiskexplorer` on first run, and saved names that point at SAS files are updated. `AZVHD_CONFIG` and `AZVHD_CACHE` are still read. Snapshots recorded by `azvhd azure open` can still be deleted with `close --delete-snapshot`.
 - Export manifests are now named `cdexp-manifest.csv`, and new snapshots are named `cdexp-<disk>-<time>` and tagged `created-by=CloudDiskExplorer`.
 
+### ReFS
+- A ReFS 3.x reader (`cdexp/refs/minstore.py`, `cdexp/refs/fs.py`), not yet used by the commands: it reads ReFS 3.4 and 3.14 volumes made by Windows Server 2019 and 2025 exactly as Windows reports them (every entry, ID, time, attribute, file and named stream), and checks every metadata page checksum. Test volumes and manifests from `tests/azure/seed-refs.ps1`.
+
 ### Floppy images
 - Raw floppy dumps (`.img`, `.ima`, `.vfd`, `.flp`) of FAT12 floppies are tested: 1.44 MB and 720 KB images open as a whole-disk FAT volume, with long names (`tests/test_floppy.py`, fixtures from `make-floppy.sh`).
 
