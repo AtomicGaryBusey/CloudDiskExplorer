@@ -1964,6 +1964,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
         p.set_defaults(func=func)
         return p
 
+    p = sub.add_parser("about", help="what Cloud Disk Explorer is: version, license, and its independence from "
+                                     "Microsoft, Amazon and Google")
+    p.set_defaults(func=lambda args: print(__import__("cdexp.about", fromlist=["text"]).text()))
+
     p = sub.add_parser("remove", help="forget a saved name (cached data and saved keys are kept)")
     p.add_argument("name")
     p.set_defaults(func=cmd_remove)

@@ -341,6 +341,15 @@ export interface ServerInfo {
   version: string;
   find_limit: number;
   home: string;
+  /** cdexp/about.py: the same text as `cdexp about`. */
+  about?: {
+    name: string;
+    version: string;
+    license: string;
+    independence: string;
+    also_independent: string;
+    trademarks: string;
+  };
 }
 
 const TOKEN_KEY = "cdexp-token";

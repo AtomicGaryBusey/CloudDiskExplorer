@@ -795,8 +795,10 @@ class Handler(BaseHTTPRequestHandler):
         route = (method if method != "HEAD" else "GET", *parts)
         match route:
             case ("GET", "info"):
+                from ..about import as_json
+
                 return self._json(200, {"version": __version__, "find_limit": FIND_LIMIT,
-                                        "home": str(Path.home())})
+                                        "home": str(Path.home()), "about": as_json()})
             case ("GET", "disks"):
                 return self._json(200, app.list_disks())
             case ("POST", "disks"):

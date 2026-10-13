@@ -23,11 +23,13 @@ import {
   Folder16Regular,
   FolderOpen24Regular,
   HardDrive16Regular,
+  Info16Regular,
   HardDriveRegular,
   LockClosedRegular,
 } from "@fluentui/react-icons";
 import { api, token, type AnalysisKind, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
 import { ANALYSIS_TITLES, AnalysisDialog, type AnalysisRequest } from "./AnalysisDialogs";
+import { AboutDialog } from "./AboutDialog";
 import { AzurePanel } from "./AzurePanel";
 import { AwsPanel } from "./AwsPanel";
 import { GcpPanel } from "./GcpPanel";
@@ -131,6 +133,7 @@ function Explorer() {
   );
 
   const [info, setInfo] = useState<ServerInfo | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [disks, setDisks] = useState<DiskSummary[] | null>(null);
   const [diskInfo, setDiskInfo] = useState<Record<string, DiskState>>({});
   const [tabs, setTabs] = useState<TabState[]>([]);
@@ -381,7 +384,17 @@ function Explorer() {
         <span className="title">Cloud Disk Explorer</span>
         <span className="subtitle">read-only disk image browser{info ? ` · v${info.version}` : ""}</span>
         <span className="spacer" />
+        <Button
+          size="small"
+          appearance="transparent"
+          className="titlebar-button"
+          icon={<Info16Regular />}
+          onClick={() => setAboutOpen(true)}
+        >
+          About
+        </Button>
       </header>
+      {aboutOpen && <AboutDialog info={info} onClose={() => setAboutOpen(false)} />}
       <div className="body">
         <div className="activitybar" role="toolbar" aria-orientation="vertical" aria-label="Views">
           <Tooltip content="Explorer" relationship="label" positioning="after">

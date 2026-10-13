@@ -115,6 +115,38 @@ the name and removed the firewall rule.
 An *idle* timeout was considered and left out: the reader has no service account, so it cannot delete
 itself, and stopping itself would end the VM charge but keep the disk billed.
 
+## A real Windows disk (2026-10-12)
+
+A Windows Server 2022 Datacenter VM (10.0.20348, e2-standard-2, 50 GB pd-balanced boot disk, no external
+IP, no service account) in the owner's test project ran `tests/gcp/seed-windows.ps1` as its startup
+script: known files in C:\cdexp-test, their SHA-256 hashes as Windows computes them (`Get-FileHash`),
+published as the guest attribute `cdexp/manifest`, then a clean shutdown. Then, with the real commands:
+
+| Step | Result |
+|---|---|
+| `gcp open cdexp-wintest --snapshot --hours 2` | snapshot of the 50 GB disk, reader created, serving: **232 s** in all (the snapshot most of it) |
+| `info` | GPT: Microsoft reserved, EFI (FAT), 49.9 GB NTFS; 11 requests, 9.1 MiB |
+| `index` of C: | 410,080 MFT records, 446,513 names, **91 s** the first time |
+| Every file against Windows' hashes | **7 of 7 match**: plain, 5 MiB random, NTFS-compressed (attribute 0x820 = Archive, Compressed, as Windows reported), a file with an alternate data stream, the Unicode-named file, and both names of a hard link (the same MFT record, 111901) |
+| The alternate data stream `with-ads.txt:hidden` | matches |
+| `gcp close --delete-snapshot`, then the Windows VM deleted | nothing left but the 1 GiB fixture disk and snapshot |
+
+Two things this run did **not** show, stated so nobody reads more into it:
+
+- **The deleted file was not found**, by name in the index, in the folder's `$I30` slack, or anywhere in
+  `$MFT` as UTF-16. The `done` file created right after the deletion sits in an MFT record with sequence
+  number 5 (used and freed before), which fits NTFS reusing the deleted file's record, but on a busy system
+  volume that is not proof. Deleted-file listing is tested elsewhere (the NTFS fixture, Azure disks); this
+  test did not demonstrate it.
+- **The Unicode name was garbled by the seed, not the reader.** Windows PowerShell 5.1 read the BOM-less
+  UTF-8 script as Windows-1252, so Windows created `Ã¼nÃ¯cÃ¸dÃ©-å\x90\x8då‰\x8d.txt`; re-encoding that name
+  as Windows-1252 bytes and decoding them as UTF-8 gives exactly `ünïcødé-名前`, and the content matched by
+  hash. The reader showed the name as stored. The script now builds the name from code points (ASCII
+  source); that version has **not been run on Windows yet**.
+
+Not tested yet: disks with customer-managed encryption keys (CMEK), disks much larger than 50 GB, and IAP's
+throughput from a faster link than the owner's.
+
 ## Plan (as proposed)
 
 | # | Step | Size |

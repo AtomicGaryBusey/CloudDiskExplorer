@@ -48,6 +48,9 @@ body {
 .titlebar .spacer {
   flex: 1;
 }
+.titlebar .titlebar-button {
+  color: var(--colorNeutralForegroundOnBrand);
+}
 
 /* -- main body ---------------------------------------------------------------------------------- */
 .body {
