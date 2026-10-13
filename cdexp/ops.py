@@ -272,7 +272,7 @@ def _refs_index_slack(session, opts, log) -> Result:
     under = (lambda p: True) if root == "/" else (lambda p: p == root or p.startswith(root + "/"))
     result = Result("index-slack", [(c, c.replace("_", " ")) for c in REFS_SLACK_COLUMNS], [], {})
     extract = Path(opts.extract) if getattr(opts, "extract", None) else None
-    written = []
+    written, taken = [], set()
 
     def rows():
         counts: dict[str, int] = {}
@@ -285,7 +285,12 @@ def _refs_index_slack(session, opts, log) -> Result:
             e = hit.entry
             digest = hashlib.sha256(hit.content).hexdigest() if hit.content is not None else None
             if extract is not None and hit.content is not None and hit.status == "deleted":
-                target = extract / hit.path.lstrip("/")
+                # Names come from the evidence ("..", slashes, control characters): files.safe_destination
+                # sanitizes each component, never overwrites, and refuses anything outside the folder.
+                from .files import safe_destination
+
+                target = safe_destination(extract, {"path": hit.path, "deleted": 1, "ref": fs.pack_id(e.file_id)},
+                                          taken)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(hit.content)
                 written.append((hit.path, str(target), len(hit.content), digest))

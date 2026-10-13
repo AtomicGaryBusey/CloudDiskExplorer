@@ -443,3 +443,29 @@ def test_metadata_log_timeline_matches_windows(volume, tmp_path, capsys, monkeyp
     created_by_journal = {r["path"] for r in journal if "FILE_CREATE" in r["reasons"]}
     created_by_log = {e["path"] for e in events if e["action"] == "create"}
     assert created_by_journal <= created_by_log
+
+
+def test_extract_never_writes_outside_its_folder(volume, tmp_path, monkeypatch):
+    """Recovered names come from the evidence: a hostile one must not escape --extract's folder."""
+    from cdexp import ops
+    from cdexp.refs import history
+
+    name, path, _ = volume
+    if name != "2025":
+        pytest.skip("one volume is enough")
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    real = history.scan
+
+    def hostile(fs, old_pages=False, log=None):
+        found = real(fs, old_pages=old_pages)
+        for hit in found.hits:
+            if hit.path == "/gone/deleted-small.txt":
+                hit.path = "/../../escaped.txt"
+        return found
+    monkeypatch.setattr(history, "scan", hostile)
+    out = tmp_path / "out" / "recovered"
+    cli.main(["index-slack", "-v", "1", "--extract", str(out), "--format", "json", str(path)])
+    assert not (tmp_path / "escaped.txt").exists() and not (tmp_path / "out" / "escaped.txt").exists()
+    written = [p for p in out.rglob("*") if p.is_file() and p.name != "cdexp-recovered.csv"]
+    assert written and all(p.resolve().is_relative_to(out.resolve()) for p in written)

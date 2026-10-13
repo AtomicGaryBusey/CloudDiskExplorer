@@ -29,8 +29,8 @@ Useful variants:
 ```
 
 pytest is configured in `pyproject.toml` (`testpaths = ["tests"]`). On macOS, with the `[dev]` extra
-installed (it includes boto3, lzfse, libfshfs and dissect.apfs), the suite collects 424 tests and
-reports `422 passed, 2 skipped` (2026-10-13).
+installed (it includes boto3, lzfse, libfshfs and dissect.apfs), the suite collects 427 tests and
+reports `423 passed, 4 skipped` (2026-10-13).
 
 ### Platform notes
 
