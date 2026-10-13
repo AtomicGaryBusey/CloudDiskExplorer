@@ -99,8 +99,8 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
 |---|---|---|
 | One call | `instances create --create-disk=source-snapshot=...,mode=ro,device-name=evidence` | open: 68 s → **58 s** |
 | Shared reader | a running reader in the zone (this machine's, same Spot setting, at least 10 minutes left) gets the next snapshot as another read-only disk (`attach-disk --mode ro`, device `evidence-2`, ...); the reader serves `/disk/evidence-N`; closing one detaches and deletes only its disk | second open: **29 s**; 9 requests read every NTFS file through `evidence-2` |
-| Time limit | `--max-run-duration` (`--hours`, default 8) with `--instance-termination-action=DELETE`: Google deletes the VM even if Cloud Disk Explorer is not running | see below |
-| Spot | `--provisioning-model=SPOT`, same DELETE action | `provisioningModel: SPOT` |
+| Time limit | `--max-run-duration` (`--hours`, default 8) with `--instance-termination-action=DELETE`: Google deletes the VM even if Cloud Disk Explorer is not running | a Spot reader with `--hours 0.17` (10 min) opened at 20:01 was deleted by Google at 20:12 |
+| Spot | `--provisioning-model=SPOT`, same DELETE action | `provisioningModel: SPOT`, read normally |
 | Cache per snapshot | sources carry the snapshot's numeric ID (`gcp://P/Z/VM/DEVICE?snapshot=ID`); the cache is keyed by it, so reopening through a new reader reuses it | both names shared one cache |
 
 **Auto-delete and read-only do not mix**: Google refuses `autoDelete` on a disk attached read-only
@@ -108,7 +108,9 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
 (a hypervisor guarantee, stronger than anything inside the VM), so when Google deletes a reader at its time
 limit the disk made from the snapshot is left, still billed. `gcp.leftover_disks` finds reader-labelled
 disks with no users; `gcp open` warns about them, `gcp cleanup --yes` (and the GUI) deletes them and
-forgets the names that read them.
+forgets the names that read them, and the IAP firewall rule once no reader is left. Tested live: after
+Google deleted the Spot reader above, `gcp cleanup` listed its 1 GB disk, and `--yes` deleted it, forgot
+the name and removed the firewall rule.
 
 An *idle* timeout was considered and left out: the reader has no service account, so it cannot delete
 itself, and stopping itself would end the VM charge but keep the disk billed.

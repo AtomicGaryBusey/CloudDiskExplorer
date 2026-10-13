@@ -1873,6 +1873,8 @@ def cmd_gcp_cleanup(args):
     left = gcp.leftover_disks(project)
     if not left:
         print("no leftover reader disks")
+        if args.yes:
+            gcp.drop_firewall_if_unused(project, log)
         return
     for d in left:
         print(f"{d['name']:<52} {d['zone']:<16} {d['sizeGb']:>5}G  created {d['created']}")

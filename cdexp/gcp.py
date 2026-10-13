@@ -288,6 +288,7 @@ def delete_leftovers(project: str, log=lambda *_: None) -> list[str]:
         log(f"deleting leftover reader disk {d['name']} ({d['sizeGb']} GB, {d['zone']})")
         gcloud("compute", "disks", "delete", d["name"], "--zone", d["zone"], project=project, json_out=False)
         deleted.append(d["name"])
+    drop_firewall_if_unused(project, log)
     return deleted
 
 
@@ -298,11 +299,15 @@ def stop_reader(vm: str, disk: str, zone: str, project: str, log=lambda *_: None
             continue
         log(f"deleting {kind[:-1]} {name}")
         gcloud("compute", kind, "delete", name, "--zone", zone, project=project, json_out=False)
+    drop_firewall_if_unused(project, log)
+
+
+def drop_firewall_if_unused(project: str, log=lambda *_: None) -> None:
+    """Delete the IAP firewall rule when no reader VM is left in the project."""
     readers = gcloud("compute", "instances", "list", "--filter", "labels.cdexp-role=reader", project=project) or []
-    if not readers:
-        if gcloud("compute", "firewall-rules", "list", "--filter", f"name={FIREWALL}", project=project):
-            log(f"deleting firewall rule {FIREWALL} (no reader VMs left)")
-            gcloud("compute", "firewall-rules", "delete", FIREWALL, project=project, json_out=False)
+    if not readers and gcloud("compute", "firewall-rules", "list", "--filter", f"name={FIREWALL}", project=project):
+        log(f"deleting firewall rule {FIREWALL} (no reader VMs left)")
+        gcloud("compute", "firewall-rules", "delete", FIREWALL, project=project, json_out=False)
 
 
 def delete_snapshot(snapshot: str, project: str) -> None:
