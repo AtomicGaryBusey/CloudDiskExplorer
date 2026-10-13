@@ -60,8 +60,9 @@ multi-FILE cue sheets from real rips, CD-Extra (second-session data).
 Step 3 done (2026-10-13): DMG with HFS+ and APFS. Still open there: encrypted DMGs and APFS volumes, sparse
 images and bundles, multi-segment DMGs, resource forks/xattrs, real Mac system disks.
 Step 4: NRG and CCD done (2026-10-13), and later-session data tracks (CD-Extra) for MDS and CCD. Still to
-do: CDI (only partly reverse-engineered, and no openly licensed real samples found: needs the owner's
-decision), multi-session NRG and CUE.
+do: multi-session NRG and CUE. CDI: the owner decided (2026-10-13) to wait for a real sample (a file made
+with DiscJuggler, or a freely licensed homebrew disc) and build it then, tested against real output; the
+format is only partly reverse-engineered (libmirage's notes), so it is not built from those alone.
 
 ## Requested 2026-10-13: floppy images, archives over range reads, VHDX
 

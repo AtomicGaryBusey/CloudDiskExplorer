@@ -126,7 +126,7 @@ DiscJuggler's CDI is only partly reverse-engineered: CDEmu's libmirage parser (G
 code could legally be ported into this AGPL project) marks fields it does not understand. No openly
 licensed real CDI files were found (Internet Archive and GitHub, 2026-10-13: commercial games with
 uploader-applied licence marks only). A parser checked only against libmirage would test agreement with
-its interpretation, not with DiscJuggler. Options are in TODO.md.
+its interpretation, not with DiscJuggler. Decision (owner, 2026-10-13): wait for a real sample, then build it.
 
 ## Licensing
 
