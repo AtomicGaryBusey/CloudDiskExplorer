@@ -19,8 +19,10 @@ disk can be read on demand.
 ## How it stays fast
 
 Reading a filesystem one pointer at a time over the network costs one round trip per pointer.
-That's thousands of round trips for a Windows directory tree. Cloud Disk Explorer instead fetches each
-filesystem's core metadata in a few large parallel batches, then builds a local index:
+That's thousands of round trips for a Windows directory tree. Cloud Disk Explorer instead fetches the
+core metadata of NTFS, ext and XFS in a few large parallel batches, then builds a local index. The other
+file systems are walked directory by directory; every read still goes through the page cache, which
+fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first read:
 
 | Filesystem | Prefetched first | Then |
 |---|---|---|
@@ -29,8 +31,15 @@ filesystem's core metadata in a few large parallel batches, then builds a local 
 | XFS | AG inode B+trees level by level, then inode chunks and directory extents | full walk from the cache |
 | FAT | (directory walk) | |
 | exFAT | (directory walk, own reader) | includes deleted entry sets |
+| ISO 9660, Joliet, Rock Ridge | (all directory records, read by pycdlib when the image opens) | one volume per tree; the trees can name files differently |
+| UDF | (directory walk, own reader: file entries and identifiers) | includes deleted identifiers; one more volume beside the ISO trees |
+| HFS+ | (catalog walk, through libfshfs) | |
+| APFS | (file-system tree walk, through dissect.apfs) | one volume per APFS volume in the container |
 
-Volumes inside LVM (linear logical volumes), BitLocker and LUKS get the same planners.
+Volumes inside LVM (linear logical volumes), BitLocker and LUKS get the same planners. The file systems of
+optical and Apple images sit inside a container that is read the same way: raw CD sectors (BIN, MDF, NRG,
+CloneCD) are mapped to their 2048 data bytes, and a DMG's compressed chunks are fetched and decompressed
+only when a read needs them.
 
 Measured against real Azure disk snapshots with a cold cache, from a home connection (about
 7 MB/s) and from a VM in the same Azure region ([full results](docs/benchmarks.md)):
