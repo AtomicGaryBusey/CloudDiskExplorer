@@ -477,7 +477,7 @@ cancelled). The volume must be indexed.
 
 | Menu item | CLI | Saved as |
 |---|---|---|
-| Check volume… (NTFS) | `check-volume` | text, JSON |
+| Check volume… (NTFS, ReFS; on ReFS with an option to check every integrity stream) | `check-volume` | text, JSON |
 | Check timestamps… (NTFS) | `check-times`, with `--only`, `--history` and `--also` | text, JSON |
 | Change journal… (NTFS) | `journal`, with every filter, `--rules` and `--summary` | CSV, JSON, bodyfile (text and JSON with `--summary`) |
 | Index slack… (NTFS) | `index-slack`, with `PATH` and `--all` | CSV, JSON, bodyfile |

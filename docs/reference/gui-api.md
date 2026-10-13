@@ -711,7 +711,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/pageranges` with `{}`. Respo
 
 | Kind | Body (CLI option) | Rows | Formats |
 |---|---|---|---|
-| `check-volume` | `extract_bad`, `extract_slack`, `extract_unowned`: absolute folders; `ram_slack`: bool | findings | `txt`, `json` |
+| `check-volume` | `extract_bad`, `extract_slack`, `extract_unowned`: absolute folders; `ram_slack`: bool (NTFS); `integrity`: bool (ReFS) | findings | `txt`, `json` |
 | `check-times` | `path` (`PATH`), `only`: list (`--only`), `history`: bool, `also`: list of `SOURCE[:VOLUME]` | findings | `txt`, `json` |
 | `journal` | `reason`: list, `since`, `until`: ISO 8601, `name`: glob, `ref`: int, `rules`: `"default"` or a file path, `summary`: bool | records (none with `summary`) | `csv`, `json`, `bodyfile`; with `summary`: `txt`, `json` |
 | `index-slack` | `path`, `all`: bool | entries | `csv`, `json`, `bodyfile` |

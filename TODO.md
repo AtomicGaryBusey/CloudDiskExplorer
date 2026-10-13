@@ -22,7 +22,7 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 | `$bitlocker$` hashes of password and recovery-password protectors, for authorized offline recovery | ntfstool `bitlocker.info` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys) | ntfstool `efs.*` |
 
-| ReFS support: phases 0-5 | [docs/design/refs-plan.md](docs/design/refs-plan.md) |
+| ReFS support: phases 0-3 done (2026-10-13: reader, browsing, links, integrity checksums, prefetch, `check-volume`); phase 4 (deleted entries, older checkpoint, USN and MLog timeline) and 5 (VHDX, Storage Spaces mirrors, LZ4/ZSTD, EFS) open, plus ReFS 1.x | [docs/design/refs-plan.md](docs/design/refs-plan.md) |
 
 ## AWS support
 

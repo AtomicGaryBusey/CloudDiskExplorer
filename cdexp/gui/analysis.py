@@ -25,18 +25,19 @@ PAGE_MAX = 5000
 TICKET_SECONDS = 60
 EXTENSIONS = {"csv": "csv", "json": "json", "bodyfile": "body", "txt": "txt"}
 
-# kind -> (NTFS only, option defaults as the CLI's argparse would give them)
+# kind -> (file systems it works on, None for any; option defaults as the CLI's argparse would give them)
+NTFS = ("ntfs",)
 KINDS = {
-    "check-volume": (True, {"extract_bad": None, "extract_slack": None, "extract_unowned": None, "ram_slack": False,
-                            "json": False}),
-    "check-disk": (False, {"extract": None, "extract_all": False, "json": False}),
-    "check-times": (True, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
-    "journal": (True, {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
+    "check-volume": (("ntfs", "refs"), {"extract_bad": None, "extract_slack": None, "extract_unowned": None,
+                                        "ram_slack": False, "integrity": False, "json": False}),
+    "check-disk": (None, {"extract": None, "extract_all": False, "json": False}),
+    "check-times": (NTFS, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
+    "journal": (NTFS, {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                        "summary": False, "format": "csv", "output": None}),
-    "index-slack": (True, {"path": "/", "all": False, "format": "csv", "output": None}),
-    "timeline": (False, {"no_deleted": False, "output": None}),
-    "collect": (False, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
-    "diff": (False, {"only": None, "json": False}),
+    "index-slack": (NTFS, {"path": "/", "all": False, "format": "csv", "output": None}),
+    "timeline": (None, {"no_deleted": False, "output": None}),
+    "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
+    "diff": (None, {"only": None, "json": False}),
 }
 TIMES_CHECKS = {"mftmirr", "i30", "usn", "logfile", "history"}
 DIFF_CHANGES = {"added", "removed", "modified"}
@@ -162,6 +163,7 @@ class Analyses:
             opts["extract_slack"] = folder("extract_slack")
             opts["extract_unowned"] = folder("extract_unowned")
             opts["ram_slack"] = bool(body.get("ram_slack"))
+            opts["integrity"] = bool(body.get("integrity"))
         elif kind == "check-disk":
             opts.update(extract=folder("extract"), extract_all=bool(body.get("extract_all")))
         elif kind == "check-times":
@@ -205,10 +207,11 @@ class Analyses:
         if kind not in KINDS or kind == "check-disk":  # check-disk is disk-level
             raise ApiError(404, f"no analysis {kind!r} for a volume", "no_route")
         state = app.volume(name, label)
-        ntfs_only, _ = KINDS[kind]
+        allowed, _ = KINDS[kind]
         layout = next((v for v in app.disk_info(name)["volumes"] if v["label"] == label), {})
-        if ntfs_only and layout.get("fs_type") != "ntfs":
-            raise ApiError(400, f"{kind} works on NTFS volumes only", "bad_request")
+        if allowed and layout.get("fs_type") not in allowed:
+            names = {"ntfs": "NTFS", "refs": "ReFS"}
+            raise ApiError(400, f"{kind} works on {' and '.join(names[f] for f in allowed)} volumes only", "bad_request")
         if not state.is_indexed() or self.app.index_running(state):
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
                            job=state.index_job)

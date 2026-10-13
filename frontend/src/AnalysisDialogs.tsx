@@ -56,10 +56,16 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "check-disk": "Check disk",
 };
 
-const NTFS_ONLY: AnalysisKind[] = ["check-volume", "check-times", "journal", "index-slack"];
+// Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
+const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
+  "check-volume": ["ntfs", "refs"],
+  "check-times": ["ntfs"],
+  journal: ["ntfs"],
+  "index-slack": ["ntfs"],
+};
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string }[] = [
-  { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: $MFTMirr, boot sector backup, $BadClus, $Extend indexes" },
+  { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums" },
   { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: $SI times against $I30, $UsnJrnl and $LogFile" },
   { kind: "journal", label: "Change journal…", icon: <History16Regular />, hint: "cdexp journal: the $UsnJrnl with reasons and paths" },
   { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted and renamed entries in $I30 slack" },
@@ -81,7 +87,8 @@ export function AnalyzeMenuItems({
   return (
     <>
       {MENU.map((item, i) => {
-        const ntfsOnly = NTFS_ONLY.includes(item.kind) && fsType !== "ntfs";
+        const only = ONLY_ON[item.kind];
+        const ntfsOnly = !!only && !only.includes(fsType ?? "");
         const node = (
           <MenuItem
             key={item.kind}
@@ -95,7 +102,7 @@ export function AnalyzeMenuItems({
         return (
           <span key={item.kind} style={{ display: "contents" }}>
             {i === 4 && <MenuDivider />}
-            <Tooltip content={ntfsOnly ? "NTFS volumes only" : item.hint} relationship="description" positioning="after">
+            <Tooltip content={ntfsOnly ? `${only!.map((f) => (f === "ntfs" ? "NTFS" : "ReFS")).join(" and ")} volumes only` : item.hint} relationship="description" positioning="after">
               {node}
             </Tooltip>
           </span>
@@ -151,6 +158,7 @@ export function AnalysisDialog({
   const [slackToo, setSlackToo] = useState(false);
   const [unownedToo, setUnownedToo] = useState(false);
   const [ramSlack, setRamSlack] = useState(false);
+  const [integrity, setIntegrity] = useState(false);
   const [allRegions, setAllRegions] = useState(false);
   const [useFolder, setUseFolder] = useState(false);
   // check-times
@@ -236,6 +244,7 @@ export function AnalysisDialog({
           ...(slackToo ? { extract_slack: folder.trim() } : {}),
           ...(unownedToo ? { extract_unowned: folder.trim() } : {}),
           ...(ramSlack ? { ram_slack: true } : {}),
+          ...(integrity ? { integrity: true } : {}),
         };
       case "check-disk":
         return useFolder ? { extract: folder.trim(), ...(allRegions ? { extract_all: true } : {}) } : {};
@@ -320,7 +329,21 @@ export function AnalysisDialog({
                 tab when it finishes and can be saved in the same formats as the command line.
               </span>
 
-              {kind === "check-volume" && (
+              {kind === "check-volume" && request.fsType === "refs" && (
+                <>
+                  <span>
+                    Checks the boot record and its backup, the three superblock copies, both checkpoints, both copies of
+                    the container and object tables, and every metadata page's checksum.
+                  </span>
+                  <Checkbox
+                    checked={integrity}
+                    onChange={(_, d) => setIntegrity(!!d.checked)}
+                    label="Also read every integrity stream and check each cluster's checksum: reads file data (--integrity)"
+                  />
+                </>
+              )}
+
+              {kind === "check-volume" && request.fsType !== "refs" && (
                 <>
                   <span>
                     Compares <span className="mono">$MFTMirr</span> with <span className="mono">$MFT</span>, the boot sector

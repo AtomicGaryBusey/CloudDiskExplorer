@@ -260,3 +260,33 @@ def test_check_volume_passes_clean_volumes_and_catches_damage(volume):
     at = PARTITION + m.translate(m.objects()[0x702].root.lcns[0]) * m.cluster + 0x200
     coverage, findings = run(refs_fs.RefsFS(_OneByteFlipped(path, at), PARTITION))
     assert any(f["check"] == "pages" and "fails its checksum" in f["detail"] for f in findings)
+
+
+def test_gui_check_volume_matches_the_cli(volume, tmp_path, monkeypatch):
+    import threading
+
+    from cdexp.gui.server import make_server
+
+    from test_gui import Client
+    from test_gui_parity import _cli, _saved
+
+    name, path, _ = volume
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    gui = Client(app.port, app.token)
+    try:
+        gui.json("POST", "/api/disks", {"name": "r", "url": str(path)}, expect=201)
+        job = gui.json("POST", "/api/disks/r/volumes/1/index", {}, expect=202)["job"]
+        assert gui.wait_job(job["id"])["status"] == "done"
+        job = gui.json("POST", "/api/disks/r/volumes/1/analysis/check-volume", {"integrity": True}, expect=202)["job"]
+        job = gui.wait_job(job["id"], timeout=120)
+        assert job["status"] == "done", job["message"]
+        assert _saved(gui, job, "json") == _cli(["check-volume", "-v", "1", str(path), "--integrity", "--json"])
+        response, raw = gui.request("POST", "/api/disks/r/volumes/1/analysis/journal", {})
+        assert response.status == 400 and b"NTFS volumes only" in raw
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.analyses.close()
