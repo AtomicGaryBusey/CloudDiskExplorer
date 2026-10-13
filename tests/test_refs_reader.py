@@ -247,3 +247,16 @@ def test_index_over_http_matches_and_prefetches(volume, range_server, tmp_path, 
     entry = db.lookup("/data/pattern-17m.bin")
     data = b"".join(files.stream(vol, disk, entry))
     assert hashlib.sha256(data).hexdigest() == {e["path"]: e for e in manifest["entries"]}["/data/pattern-17m.bin"]["sha256"]
+
+
+def test_check_volume_passes_clean_volumes_and_catches_damage(volume):
+    from cdexp.refs.check import run
+
+    name, path, _ = volume
+    coverage, findings = run(refs_fs.RefsFS(cli.open_any(str(path)), PARTITION), integrity=True)
+    assert findings == [], findings
+    assert "0 bad" in coverage["metadata pages"] and "0 bad" in coverage["integrity streams"]
+    m = Minstore(open(path, "rb"), PARTITION)
+    at = PARTITION + m.translate(m.objects()[0x702].root.lcns[0]) * m.cluster + 0x200
+    coverage, findings = run(refs_fs.RefsFS(_OneByteFlipped(path, at), PARTITION))
+    assert any(f["check"] == "pages" and "fails its checksum" in f["detail"] for f in findings)

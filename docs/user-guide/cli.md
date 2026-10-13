@@ -937,7 +937,7 @@ of reparse points and object IDs.
 
 ```
 cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] [--extract-slack DIR] [--extract-unowned DIR]
-                   [--ram-slack] DISK
+                   [--ram-slack] [--integrity] DISK
 ```
 
 | Check | Compares | Reported when | Clean volumes |
@@ -980,6 +980,22 @@ reparse: 46 index entries, 46 files with reparse points
 objid: 15 index entries, 15 files with object IDs
 0 finding(s)
 ```
+
+#### On ReFS
+
+On a ReFS volume `check-volume` checks the structures that would show damage or editing after Windows wrote
+them (`cdexp/refs/check.py`). Each passed on all four test volumes (Windows Server 2019, 2022 and 2025).
+
+| Check | Reported when |
+|---|---|
+| `boot` | The boot record's checksum fails, or its backup in the volume's last sector differs (or is missing: a note) |
+| `superblock` | A copy of the three (clusters 30, N-2, N-3) is missing, or they name different checkpoints |
+| `checkpoint` | A checkpoint is unreadable or fails its self-checksum |
+| `tables` | The two copies of the container table, or of the object table, list different keys |
+| `pages` | A metadata page of any table fails its checksum (CRC-64/NVME or SHA-256), or a table is unreadable |
+| `integrity` | With `--integrity`: a cluster of an integrity stream fails its checksum. This reads the data of every such file, so it is off by default |
+
+The `--extract-*` and `--ram-slack` options apply to NTFS only.
 
 ### journal
 

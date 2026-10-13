@@ -271,9 +271,35 @@ FINDING_COLUMNS = [("check", "check"), ("severity", "severity"), ("path", "path"
                    ("detail", "detail")]
 
 
+def _check_refs_volume(session, opts, log) -> Result:
+    from .refs import RefsVolume
+    from .refs.check import run
+
+    if isinstance(session.volume.fs, RefsVolume):
+        raise SystemExit(f"check-volume: {session.volume.fs.describe()}")
+    coverage, findings = run(session.volume.fs, integrity=bool(getattr(opts, "integrity", False)), log=log)
+    summary = {"volume": session.volume.label, "coverage": coverage, "extracted": []}
+
+    def as_text(rows, summary):
+        rows = list(rows)
+        for name, value in summary["coverage"].items():
+            yield f"{name}: {value}\n"
+        yield f"{len(rows)} finding(s)" + (":" if rows else "") + "\n"
+        for f in rows:
+            yield f"[{f['check']}] {f['severity']}: {cli._printable(f['detail'])}\n"
+
+    def as_json(rows, summary):
+        yield json.dumps({"volume": summary["volume"], "coverage": summary["coverage"], "findings": list(rows),
+                          "extracted": []}, indent=2) + "\n"
+
+    return Result("check-volume", FINDING_COLUMNS, findings, {"txt": as_text, "json": as_json}, summary)
+
+
 def run_check_volume(session, opts, log) -> Result:
     from . import extendcheck, mftmirror, volcheck
 
+    if session.volume.fs_type == "refs":
+        return _check_refs_volume(session, opts, log)
     _require_ntfs(session, "check-volume")
     volume = session.volume
     paths = dict(session.index.db.execute(
