@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Build raw CD test images (tests/test_rawcd.py) from an ISO image:
+
+    python3 tests/fixtures/make-rawcd.py ISO OUTDIR
+
+Writes, per ECMA-130 (sync, BCD address header, EDC, Reed-Solomon P and Q parity):
+  single.bin/.cue   one MODE1/2352 track
+  mixed.bin/.cue    MODE1/2352 data track 1, then an AUDIO track 2 with a 2-second pregap (one FILE)
+  xa.bin/.cue       one MODE2/2352 track of form 1 sectors (CD-XA)
+  sub.mdf/.mds      Alcohol 120% layout: MODE1 data with 96 bytes of subchannel per sector (2448), then
+                    an audio track
+  dvd.mdf/.mds      a DVD: cooked 2048-byte sectors
+The MDS layout follows the field notes in CDEmu's libmirage (image-mds.h). tests/rawcd-libmirage.py
+reads every image back with libmirage as an independent check.
+"""
+
+import struct
+import sys
+from pathlib import Path
+
+SYNC = b"\x00" + b"\xff" * 10 + b"\x00"
+
+# -- EDC and ECC (ECMA-130 annex A and B) ---------------------------------------------------------
+EDC = []
+for i in range(256):
+    e = i
+    for _ in range(8):
+        e = (e >> 1) ^ (0xD8018001 if e & 1 else 0)
+    EDC.append(e)
+ECC_F, ECC_B = [0] * 256, [0] * 256
+for i in range(256):
+    j = ((i << 1) ^ (0x11D if i & 0x80 else 0)) & 0xFF
+    ECC_F[i] = j
+    ECC_B[i ^ j] = i
+
+
+def edc(data: bytes) -> int:
+    e = 0
+    for b in data:
+        e = (e >> 8) ^ EDC[(e ^ b) & 0xFF]
+    return e
+
+
+def ecc_block(src: bytearray, major_count, minor_count, major_mult, minor_inc, out: bytearray, out_at: int):
+    size = major_count * minor_count
+    for major in range(major_count):
+        index = (major >> 1) * major_mult + (major & 1)
+        a = b = 0
+        for _ in range(minor_count):
+            t = src[index]
+            index += minor_inc
+            if index >= size:
+                index -= size
+            a ^= t
+            b ^= t
+            a = ECC_F[a]
+        a = ECC_B[ECC_F[a] ^ b]
+        out[out_at + major] = a
+        out[out_at + major + major_count] = a ^ b
+
+
+def ecc(sector: bytearray) -> None:
+    """P then Q parity over bytes 12..2075 (header, data, EDC, zeros, then P)."""
+    region = sector[12:]
+    p = bytearray(172)
+    ecc_block(region[:2064 + 0], 86, 24, 2, 86, p, 0)
+    sector[2076:2076 + 172] = p
+    region = sector[12:2076 + 172]
+    q = bytearray(104)
+    ecc_block(region, 52, 43, 86, 88, q, 0)
+    sector[2248:2248 + 104] = q
+
+
+def bcd(n: int) -> int:
+    return (n // 10) << 4 | n % 10
+
+
+def address(lba: int) -> bytes:
+    lba += 150
+    return bytes([bcd(lba // 4500), bcd(lba // 75 % 60), bcd(lba % 75)])
+
+
+def mode1(lba: int, data: bytes) -> bytes:
+    s = bytearray(2352)
+    s[:12] = SYNC
+    s[12:15] = address(lba)
+    s[15] = 1
+    s[16:2064] = data
+    s[2064:2068] = struct.pack("<I", edc(s[:2064]))
+    ecc(s)
+    return bytes(s)
+
+
+def mode2_form1(lba: int, data: bytes) -> bytes:
+    s = bytearray(2352)
+    s[:12] = SYNC
+    s[12:15] = address(lba)
+    s[15] = 2
+    sub = bytes([0, 0, 0x08, 0])  # file 0, channel 0, submode: data, coding 0
+    s[16:24] = sub + sub
+    s[24:2072] = data
+    s[2072:2076] = struct.pack("<I", edc(s[16:2072]))
+    header = s[12:16]
+    s[12:16] = b"\x00\x00\x00\x00"  # form 1 ECC is computed with the header zeroed
+    ecc(s)
+    s[12:16] = header
+    return bytes(s)
+
+
+def audio(sectors: int) -> bytes:
+    return bytes((i * 7) & 0xFF for i in range(2352)) * sectors
+
+
+def msf(frames: int) -> str:
+    return f"{frames // 4500:02d}:{frames // 75 % 60:02d}:{frames % 75:02d}"
+
+
+# -- MDS --------------------------------------------------------------------------------------------
+
+def mds(tracks, medium: int, mdf_name: str = "*.mdf") -> bytes:
+    """tracks: (number, mode byte, subchannel, sector size, start sector, file offset, length, pregap)."""
+    header_len, session_len, block_len = 88, 24, 80
+    blocks = 3 + len(tracks)
+    blocks_at = header_len + session_len
+    extras_at = blocks_at + blocks * block_len
+    footer_at = extras_at + 8 * len(tracks)
+    name_at = footer_at + 16
+    end = max(t[4] + t[6] for t in tracks)
+    out = bytearray(name_at + len(mdf_name) + 1)
+    out[:16] = b"MEDIA DESCRIPTOR"
+    out[16:18] = bytes([1, 3])
+    struct.pack_into("<HH", out, 0x12, medium, 1)
+    struct.pack_into("<I", out, 0x50, header_len)
+    struct.pack_into("<iiHBBHHII", out, header_len, -150, end, 1, blocks, 3, 1, len(tracks), 0, blocks_at)
+    lead = [(0xA0, 1), (0xA1, len(tracks)), (0xA2, end)]
+    for i, (point, value) in enumerate(lead):
+        pos = blocks_at + i * block_len
+        struct.pack_into("<BBBBB", out, pos, 0, 0, 0x14, 0, point)
+        out[pos + 9] = value if point != 0xA2 else bcd((value + 150) // 4500)
+    for i, (number, mode, sub, size, start, offset, length, pregap) in enumerate(tracks):
+        pos = blocks_at + (3 + i) * block_len
+        adr_ctl = 0x10 if mode == 0xA9 else 0x14
+        struct.pack_into("<BBBBB", out, pos, mode, sub, adr_ctl, 0, number)
+        m = address(start)
+        out[pos + 9:pos + 12] = m
+        struct.pack_into("<IH", out, pos + 12, extras_at + 8 * i, size)
+        struct.pack_into("<IQII", out, pos + 36, start, offset, 1, footer_at)
+        struct.pack_into("<II", out, extras_at + 8 * i, pregap, length)
+    struct.pack_into("<IIII", out, footer_at, name_at, 0, 0, 0)
+    out[name_at:name_at + len(mdf_name)] = mdf_name.encode("ascii")
+    return bytes(out)
+
+
+def main():
+    iso, outdir = Path(sys.argv[1]).read_bytes(), Path(sys.argv[2])
+    outdir.mkdir(parents=True, exist_ok=True)
+    sectors = [iso[i:i + 2048].ljust(2048, b"\0") for i in range(0, len(iso), 2048)]
+    n = len(sectors)
+    raw1 = b"".join(mode1(i, d) for i, d in enumerate(sectors))
+
+    (outdir / "single.bin").write_bytes(raw1)
+    (outdir / "single.cue").write_text('FILE "single.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+
+    pregap, music = 150, 300
+    (outdir / "mixed.bin").write_bytes(raw1 + audio(pregap + music))
+    (outdir / "mixed.cue").write_text(
+        'FILE "mixed.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n'
+        f'  TRACK 02 AUDIO\n    INDEX 00 {msf(n)}\n    INDEX 01 {msf(n + pregap)}\n')
+
+    (outdir / "xa.bin").write_bytes(b"".join(mode2_form1(i, d) for i, d in enumerate(sectors)))
+    (outdir / "xa.cue").write_text('FILE "xa.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
+
+    sub = bytes(96)
+    data = b"".join(s + sub for s in (raw1[i * 2352:(i + 1) * 2352] for i in range(n)))
+    tail = b"".join(audio(1) + sub for _ in range(music))
+    (outdir / "sub.mdf").write_bytes(data + tail)
+    (outdir / "sub.mds").write_bytes(mds([(1, 0xAA, 0x08, 2448, 0, 0, n, 0),
+                                          (2, 0xA9, 0x08, 2448, n + pregap, len(data), music, pregap)], 0x00))
+
+    (outdir / "dvd.mdf").write_bytes(b"".join(sectors))
+    (outdir / "dvd.mds").write_bytes(mds([(1, 0xAA, 0x00, 2048, 0, 0, n, 0)], 0x10))
+    print(f"{n} data sectors written to {outdir}")
+
+
+if __name__ == "__main__":
+    main()

@@ -137,13 +137,21 @@ def resolve_source(name: str) -> str:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return Path(value[1:]).read_text(encoding="utf-8").strip() if value.startswith("@") else value
-    if name.startswith(("http://", "https://", "ebs://", "gcp://")) or Path(name).exists() or name.startswith("spaces:"):
+    if name.startswith(("http://", "https://", "ebs://", "gcp://", "spaces:", "optical:")) or Path(name).exists():
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
 
 
 def open_any(source: str):
-    """Open a disk source: URL, image path, or "spaces:A+B[#Space]" (a Storage Spaces virtual disk)."""
+    """Open a disk source: URL, image path, "spaces:A+B[#Space]" (a Storage Spaces virtual disk), or
+    "optical:DATA[+CUE|MDS][#TRACK]" (a raw CD image and its descriptor)."""
+    if source.startswith("optical:"):
+        from . import rawcd
+
+        try:
+            return rawcd.open_optical(source, resolve_source, open_source, cache_dir=CACHE)
+        except rawcd.RawCdError as exc:
+            raise SystemExit(f"optical: {exc}")
     if source.startswith("spaces:"):
         from . import spaces
 
@@ -406,7 +414,7 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
-    elif not url.startswith(("http://", "https://", "spaces:", "ebs://", "gcp://")):
+    elif not url.startswith(("http://", "https://", "spaces:", "ebs://", "gcp://", "optical:")):
         url = str(Path(url).expanduser().resolve())
     sources = _load_sources()
     sources[args.name] = url

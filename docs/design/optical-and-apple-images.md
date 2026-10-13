@@ -1,6 +1,6 @@
 # Design: optical disc images and Apple disk images in blob storage
 
-Status: step 1 (ISO 9660/Joliet/Rock Ridge and UDF) **built** (2026-10-13); the rest researched. The question (from the owner): if ISO, MDF/MDS, CDI or
+Status: steps 1 (ISO 9660/Joliet/Rock Ridge, UDF) and 2 (BIN/CUE, MDF/MDS) **built** (2026-10-13); the rest researched. The question (from the owner): if ISO, MDF/MDS, CDI or
 other optical images, or Apple DMG images, are put in an Azure Blob Storage container, can Cloud Disk
 Explorer read their contents the way it reads VHDs?
 
@@ -63,6 +63,24 @@ bundles (many files, so a folder of blobs), and any of the MDF/MDS, NRG, CCD, CD
   header with 4 images; 6.8 MiB fetched).
 - Not verified: a VAT image with files, a UDF 2.50 metadata partition holding files (hdiutil wrote type 1
   maps even when asked for 2.50; mkudffs made a VAT instead), sparable partitions (refused with a reason).
+
+## Step 2 as built: raw CD images
+
+`cdexp/rawcd.py` presents the 2048 data bytes of raw sectors (2352, 2448 with 96 bytes of subchannel, 2368;
+mode 1 and mode 2 form 1) as a stream that the ISO/UDF readers read unchanged. A single data track is
+recognized from its sync patterns, so a BIN or MDF can be opened alone; `optical:DATA+DESCRIPTOR[#TRACK]`
+parses a CUE sheet (FILE/TRACK/INDEX, track ends at the next track's pregap) or an MDS descriptor (layout
+per CDEmu libmirage's notes) for multi-track discs. A cooked MDF (DVD, 2048-byte sectors) is a plain image.
+
+Verification: `tests/fixtures/make-rawcd.py` writes single-track, mixed-mode (data + audio with pregap),
+CD-XA, 2448-byte MDF/MDS and DVD MDF/MDS images from an ISO, with ECMA-130 sync, headers, EDC and P/Q
+parity; **libmirage 3.3.3 read every one** (`rawcd-libmirage.py`, openSUSE): the expected tracks, the ISO
+descriptor at data sector 16, and EDC/ECC it verified itself. Cloud Disk Explorer then read every file
+from each, locally and with BIN and CUE as two HTTP URLs.
+
+Not verified: MDS files written by Alcohol 120% itself (the generator follows libmirage's notes, so this
+tests agreement with libmirage, not with Alcohol), CDRWIN cue sheets with several FILE entries from real
+rips, CD-Extra (data in a second session; refused only by not finding a file system), mode 2 form 2.
 
 ## Licensing
 

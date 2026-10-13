@@ -140,6 +140,15 @@ cdexp info ubuntu            # [iso] Rock Ridge, [iso:joliet], [iso:iso9660], pl
 cdexp ls ubuntu -v iso:joliet /
 ```
 
+Raw CD images work too: a BIN or MDF on its own when it holds one data track (raw 2352/2448-byte
+sectors, mode 1 or mode 2 form 1, recognized from the sector sync patterns), or with its CUE sheet or MDS
+descriptor for multi-track discs, as `optical:DATA+DESCRIPTOR[#TRACK]`:
+
+```sh
+cdexp add game 'optical:game.bin+game.cue'          # saved names, URLs (each blob its own SAS) or paths
+cdexp add disc 'optical:disc.mdf+disc.mds'
+```
+
 UDF is read by Cloud Disk Explorer's own reader (UDF 1.02-2.60: embedded, fragmented and sparse files,
 deleted entries, metadata partitions, and the virtual partitions of burned CD-R/DVD-R/BD-R discs); ISO
 9660, Joliet and Rock Ridge by [pycdlib](https://github.com/clalancette/pycdlib). Not yet: sparable

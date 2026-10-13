@@ -165,6 +165,10 @@ class App:
                 raise ApiError(400, f"cannot read {url[1:]}", "bad_url") from None
             if not held.startswith(("http://", "https://")) or any(c.isspace() for c in held):
                 raise ApiError(400, f"{url[1:]} does not contain a single http(s) URL", "bad_url")
+        elif url.startswith("optical:"):
+            body = url[len("optical:"):]
+            if not body or any(c.isspace() for c in body):
+                raise ApiError(400, "optical:DATA[+CUE or MDS][#TRACK]: saved names, URLs or paths", "bad_url")
         elif url.startswith("gcp://"):
             raise ApiError(400, "a gcp:// source is made by gcp open (it needs its reader VM's token)", "bad_url")
         elif url.startswith("ebs://"):

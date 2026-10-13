@@ -1,0 +1,102 @@
+"""Raw CD images (cdexp/rawcd.py): BIN/CUE and MDF/MDS, 2352/2448-byte sectors, modes 1 and 2 (form 1).
+
+The images are made at test time by tests/fixtures/make-rawcd.py from the xorriso ISO fixture (sync,
+address headers, EDC and P/Q parity per ECMA-130). On 2026-10-13 CDEmu's libmirage 3.3.3 read the same
+images (tests/fixtures/rawcd-libmirage.py): the expected track layouts, the ISO 9660 descriptor at data
+sector 16, and EDC/ECC that libmirage verified.
+"""
+
+import gzip
+import hashlib
+import io
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, rawcd
+from cdexp.blob import LocalDisk
+from cdexp.disk import volumes
+
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+random.seed(11)
+RANDOM_SHA = hashlib.sha256(random.randbytes(200 * 1024 + 3)).hexdigest()
+
+
+@pytest.fixture(scope="module")
+def raw(tmp_path_factory):
+    work = tmp_path_factory.mktemp("rawcd")
+    iso = work / "src.iso"
+    iso.write_bytes(gzip.open(FIXTURES / "optical-xorriso.iso.gz").read())
+    subprocess.run([sys.executable, str(FIXTURES / "make-rawcd.py"), str(iso), str(work)], check=True,
+                   capture_output=True)
+    return work
+
+
+def _check(source, capfdbinary):
+    capfdbinary.readouterr()
+    cli.main(["cat", source, "-v", "0", "/random.bin"])
+    assert hashlib.sha256(capfdbinary.readouterr().out).hexdigest() == RANDOM_SHA
+    cli.main(["cat", source, "-v", "0", "/sub/rocket \U0001F680.txt"])
+    assert capfdbinary.readouterr().out == b"emoji\n"
+
+
+@pytest.mark.parametrize("name,size,mode", [("single.bin", 2352, "mode1"), ("xa.bin", 2352, "mode2"),
+                                            ("sub.mdf", 2448, "mode1")])
+def test_raw_image_alone(raw, env, name, size, mode, capfdbinary):
+    vols = volumes(LocalDisk(str(raw / name)))
+    assert vols[0].fs_type == "iso9660" and f"{size}-byte {mode} sectors" in vols[0].description
+    _check(str(raw / name), capfdbinary)
+
+
+def test_cooked_dvd_mdf_is_a_plain_image(raw, env, capfdbinary):
+    assert volumes(LocalDisk(str(raw / "dvd.mdf")))[0].fs_type == "iso9660"
+    _check(str(raw / "dvd.mdf"), capfdbinary)
+
+
+@pytest.mark.parametrize("data,descriptor", [("single.bin", "single.cue"), ("mixed.bin", "mixed.cue"),
+                                             ("xa.bin", "xa.cue"), ("sub.mdf", "sub.mds"), ("dvd.mdf", "dvd.mds")])
+def test_with_descriptor(raw, env, data, descriptor, capfdbinary):
+    _check(f"optical:{raw / data}+{raw / descriptor}", capfdbinary)
+
+
+def test_cue_layout(raw):
+    (name, tracks), = rawcd.parse_cue((raw / "mixed.cue").read_text())
+    data, music = tracks
+    assert name == "mixed.bin" and data.mode == "mode1" and music.mode == "audio"
+    assert data.offset == 0 and data.sectors == 287  # ends where track 2's pregap (index 0) begins
+    assert music.offset == (287 + 150) * 2352       # index 1, after the 2-second pregap
+
+
+def test_mds_layout(raw):
+    data, music = rawcd.parse_mds((raw / "sub.mds").read_bytes())
+    assert (data.number, data.mode, data.sector_size, data.offset, data.sectors) == (1, "mode1", 2448, 0, 287)
+    assert (music.number, music.mode, music.sectors) == (2, "audio", 300)
+    dvd, = rawcd.parse_mds((raw / "dvd.mds").read_bytes())
+    assert dvd.sector_size == 2048 and dvd.data_offset == 0
+
+
+def test_audio_track_is_refused_with_a_reason(raw, env):
+    with pytest.raises(SystemExit, match="audio track"):
+        cli.open_any(f"optical:{raw / 'mixed.bin'}+{raw / 'mixed.cue'}#2")
+
+
+def test_cooked_stream_reads_across_sectors():
+    raw = b"".join(rawcd.SYNC + bytes([0, 2, 0, 1]) + bytes([i]) * 2048 + bytes(288) for i in range(4))
+    track = rawcd.detect(io.BytesIO(raw))
+    assert (track.sector_size, track.data_offset, track.sectors) == (2352, 16, 4)
+    stream = rawcd.CookedStream(io.BytesIO(raw), track)
+    stream.seek(2040)
+    assert stream.read(16) == bytes([0]) * 8 + bytes([1]) * 8
+
+
+def test_gui_adds_an_optical_source(raw, server):  # noqa: F811
+    spec = f"optical:{raw / 'sub.mdf'}+{raw / 'sub.mds'}"
+    server.json("POST", "/api/disks", {"name": "cd", "url": spec}, expect=201)
+    server.json("POST", "/api/disks", {"name": "bad", "url": "optical: x"}, expect=400)
+    layout = server.json("GET", "/api/disks/cd")
+    assert layout["volumes"][0]["fs_type"] == "iso9660"

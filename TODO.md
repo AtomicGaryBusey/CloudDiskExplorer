@@ -55,6 +55,8 @@ CCD, CDI.
 Step 1 done (2026-10-13): ISO 9660/Joliet/Rock Ridge and UDF. Still open there: sparable partitions,
 UDF named streams, a VAT image with files (burned by Windows), Rock Ridge relocated deep directories,
 real UDF 2.50 metadata-partition media (Blu-ray), and "Unplaced SAS URLs" naming plain HTTPS URLs.
+Step 2 done (2026-10-13): BIN/CUE and MDF/MDS. Still open there: real Alcohol-written MDS files,
+multi-FILE cue sheets from real rips, CD-Extra (second-session data). Next: DMG, then NRG, CCD, CDI.
 
 ## Requested 2026-10-13: floppy images, archives over range reads, VHDX
 
