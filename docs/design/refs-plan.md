@@ -91,8 +91,11 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   and extent-backed), the original ID of moved files. Every page checksum (CRC-64/NVME, SHA-256, CRC-32C) is
   recomputed and reported, never fatal. `tests/test_refs_reader.py` compares every entry, time, attribute,
   file and stream with Windows' manifest on each fixture.
-- **Phase 2, still open**: per-cluster checksummed extents (CRC-32C after each record; integrity streams read correctly, the
-  checksums are not checked yet), valid data length beyond the tests' cases, ReFS 3.9/3.10 volumes.
+- **Integrity streams**: each cluster's checksum follows its extent record and is verified on every read:
+  a CRC-32C of the cluster with 4 KiB clusters, four CRC-64/NVME values (one per 16 KiB) with 64 KiB
+  clusters (worked out on our volumes; forefst describes only the first). Mismatches are counted, not
+  fatal (`RefsFS.data_checksums_bad`); they are not yet surfaced in `check-volume` or the GUI.
+- **Phase 2, still open**: valid data length beyond the tests' cases, ReFS 3.9/3.10 volumes.
 
 
 - **Phase 3, done so far**: the reader is wired into detection, the index (`index._build_refs`), the

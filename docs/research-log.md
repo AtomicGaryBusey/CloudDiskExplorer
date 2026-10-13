@@ -443,6 +443,8 @@ ourselves, or confirm:
   the record; Windows reports that ID.
 - Server 2025 writes checkpoint flags 0x2682, which forefst lists only for Insider builds.
 - ReFS stores the directory attribute as 0x10000000; Windows reports 0x10.
+- Integrity-stream checksums: a CRC-32C per 4 KiB cluster, but four CRC-64/NVME values (one per 16 KiB)
+  per 64 KiB cluster; all verify on the four volumes.
 - A 1 GiB volume is too small to format as ReFS (status 112, disk full) on Server 2019.
 - The 64 KiB-cluster volume reads with no differences too; it is not committed.
 - **The Server 2022 volume, built on a BitLocker data disk, was 99 % random-looking bytes**, yet read

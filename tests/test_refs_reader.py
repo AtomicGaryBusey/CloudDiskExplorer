@@ -215,3 +215,15 @@ def test_links_resolve_to_what_windows_reported(volume, tmp_path):
     for w in links:
         row = db.lookup(w["path"])
         assert (row["kind"], row["link"]) == (w["kind"], w["target"]), w["path"]
+
+
+def test_integrity_stream_checksums_verify(volume):
+    name, path, manifest = volume
+    fs = refs_fs.RefsFS(cli.open_any(str(path)), PARTITION)
+    stream = {s.name: s for s in fs.streams(fs.lookup("/data/integrity.bin"))}[""]
+    assert all(e.digests for e in stream.extents)
+    fs.read(stream)
+    assert fs.data_checksums_ok == 256 * 1024 // fs.cluster and not fs.data_checksums_bad
+    damaged = bytearray(fs.store.read_clusters(fs.store.translate(stream.extents[0].vlcn)))
+    damaged[100] ^= 1
+    assert fs.cluster_ok(bytes(damaged), stream.extents[0].digests[0]) is False

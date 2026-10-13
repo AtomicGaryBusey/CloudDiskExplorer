@@ -16,7 +16,7 @@ docs/structures/directory_entries.md and extent_descriptors.md):
   whose rows point at pages elsewhere.
 - Extent-backed data: sizes in the value; at its start, the offset of an extent node. Extent rows are bare
   24-byte records (virtual cluster, flags, record size, file cluster, run length); flags 0x10 written,
-  0x20 sparse hole, 0x80 a CRC-32C per cluster follows.
+  0x20 sparse hole, 0x80 checksums per cluster follow (integrity streams; see RefsFS.cluster_ok).
 
 File IDs: Windows reports (directory object ID, ordinal) as a 128-bit ID; a directory's is (its object ID, 0).
 A record moved to another directory without being split (ReFS 3.4) keeps its original ID at +0x88 (ordinal)
@@ -37,7 +37,7 @@ import struct
 from dataclasses import dataclass, field
 
 from ..names import escape_lone_surrogates
-from .minstore import Minstore, PageRef, RefsError, parse_rows
+from .minstore import Minstore, PageRef, RefsError, crc32c, crc64_nvme, parse_rows
 
 ROOT = 0x600
 NAME, RECORD, LINKED = 0x30, 0x40, 0x10
@@ -53,6 +53,7 @@ class Extent:
     vlcn: int         # virtual cluster on the volume
     length: int       # clusters
     flags: int
+    digests: tuple[bytes, ...] = ()    # per cluster (integrity streams, flag 0x80); see RefsFS.cluster_ok
 
     @property
     def sparse(self) -> bool:
@@ -98,6 +99,8 @@ class RefsFS:
         self.store = Minstore(fh, offset)
         self.cluster = self.store.cluster
         self._dirs: dict[int, list] = {}
+        self.data_checksums_ok = 0
+        self.data_checksums_bad: list[int] = []      # virtual clusters of integrity streams that failed
 
     @property
     def version(self) -> str:
@@ -335,9 +338,25 @@ class RefsFS:
         out = []
         for i in range(count):
             row = header + struct.unpack_from("<H", buf, header + start + 4 * i)[0]
-            vlcn, flags, _record_size, vcn, _pad, length = struct.unpack_from("<QHHIII", buf, row)
-            out.append(Extent(vcn, vlcn, length, flags))
+            vlcn, flags, record_size, vcn, _pad, length = struct.unpack_from("<QHHIII", buf, row)
+            digests = ()
+            per = (record_size - 24) // length if flags & 0x80 and length else 0
+            if per and row + 24 + per * length <= len(buf):
+                trailer = buf[row + 24:row + 24 + per * length]
+                digests = tuple(bytes(trailer[i * per:(i + 1) * per]) for i in range(length))
+            out.append(Extent(vcn, vlcn, length, flags, digests))
         return out
+
+    def cluster_ok(self, data: bytes, digest: bytes) -> bool | None:
+        """Check one cluster of an integrity stream against its stored checksum. Measured on Windows Server
+        2019, 2022 and 2025: with 4 KiB clusters, a CRC-32C of the cluster (4 bytes); with 64 KiB clusters, four
+        CRC-64/NVME values, one per 16 KiB (32 bytes). Other layouts: None (not checked)."""
+        if len(digest) == 4:
+            return struct.pack("<I", crc32c(data)) == digest
+        if len(digest) % 8 == 0 and len(data) % (len(digest) // 8) == 0:
+            part = len(data) // (len(digest) // 8)
+            return b"".join(struct.pack("<Q", crc64_nvme(data[i:i + part])) for i in range(0, len(data), part)) == digest
+        return None
 
     def read(self, stream: Stream, offset: int = 0, length: int | None = None) -> bytes:
         end = stream.size if length is None else min(stream.size, offset + length)
@@ -353,8 +372,17 @@ class RefsFS:
             if lo >= hi or e.sparse or e.unwritten:
                 continue
             first = (lo - run_start) // c
-            data = b"".join(self.store.read_clusters(self.store.translate(e.vlcn + first + i))
-                            for i in range((hi - run_start + c - 1) // c - first))
+            clusters = []
+            for i in range((hi - run_start + c - 1) // c - first):
+                cluster = self.store.read_clusters(self.store.translate(e.vlcn + first + i))
+                if e.digests:
+                    verdict = self.cluster_ok(cluster, e.digests[first + i])
+                    if verdict is True:
+                        self.data_checksums_ok += 1
+                    elif verdict is False:
+                        self.data_checksums_bad.append(e.vlcn + first + i)
+                clusters.append(cluster)
+            data = b"".join(clusters)
             skip = lo - run_start - first * c
             out[lo - offset:hi - offset] = data[skip:skip + hi - lo]
         return bytes(out)
