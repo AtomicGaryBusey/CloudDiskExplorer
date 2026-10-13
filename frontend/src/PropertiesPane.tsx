@@ -345,7 +345,11 @@ function DiskProperties({ info }: { info: DiskInfo }) {
       <Prop name="Name" value={info.name} copy={info.name} />
       <Prop name="Source" value={info.description} mono />
       <Prop name="Size" value={`${formatBytes(info.size)} (${formatCount(info.size)} bytes)`} />
-      <Prop name="VHD" value={info.vhd ? `${info.vhd.type}, ${formatBytes(info.vhd.size)}` : "No footer (raw image)"} />
+      {info.image ? (
+        <Prop name="Image" value={info.image} />
+      ) : (
+        <Prop name="VHD" value={info.vhd ? `${info.vhd.type}, ${formatBytes(info.vhd.size)}` : "No footer (raw image)"} />
+      )}
       {info.written_bytes !== null && (
         <Prop
           name="Written"

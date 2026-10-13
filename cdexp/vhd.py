@@ -1,0 +1,256 @@
+"""Dynamic and differencing VHDs (Virtual Hard Disk v1): the disk inside, read on demand. Written from Microsoft's
+"Virtual Hard Disk Image Format Specification" (version 1.0, 2006), published under the Microsoft Open
+Specification Promise. A fixed VHD is the raw disk plus a 512-byte footer and needs none of this.
+
+All fields are big-endian. The 512-byte footer ("conectix") is at the end of the file, with a copy at offset 0
+for dynamic and differencing disks; its disk type is 2 fixed, 3 dynamic, 4 differencing, and its data offset
+points at the 1 KiB dynamic header ("cxsparse"). That header gives the block size (2 MiB by default) and the block
+allocation table: one 32-bit sector number per block, 0xFFFFFFFF for a block not in the file. An allocated block
+is a sector bitmap (one bit per 512-byte sector, most significant bit first, padded to a whole sector) followed
+by the data. In a dynamic disk an unallocated block reads as zeros; in a differencing disk the parent has it, and
+for an allocated block the bitmap says, per sector, whether this file (1) or the parent (0) has it.
+
+A differencing disk's header names its parent: the parent's unique ID and locators (W2ru: a relative Windows
+path, W2ku: an absolute one, UTF-16LE). The parent is found from the relative path (a local file, or a sibling
+of a URL) or given explicitly as `chain:CHILD+PARENT[+...]`; its footer's unique ID must match.
+"""
+
+from __future__ import annotations
+
+import io
+import struct
+import threading
+import uuid
+from posixpath import dirname, join, normpath
+from urllib.parse import urlsplit, urlunsplit
+
+FOOTER = 512
+SECTOR = 512
+FIXED, DYNAMIC, DIFFERENCING = 2, 3, 4
+UNALLOCATED = 0xFFFFFFFF
+
+
+class VhdError(Exception):
+    pass
+
+
+def _checksum_ok(raw: bytes, at: int) -> bool:
+    stored, = struct.unpack_from(">I", raw, at)
+    total = sum(raw) - sum(raw[at:at + 4])
+    return (~total) & 0xFFFFFFFF == stored
+
+
+def sparse_type(fh) -> int | None:
+    """DYNAMIC or DIFFERENCING if the file ends in a VHD footer of that type, else None."""
+    try:
+        fh.seek(0, io.SEEK_END)
+        size = fh.tell()
+        if size < 3 * FOOTER:
+            return None
+        fh.seek(size - FOOTER)
+        footer = fh.read(FOOTER)
+    except OSError:
+        return None
+    if footer[:8] != b"conectix":
+        return None
+    kind, = struct.unpack_from(">I", footer, 60)
+    return kind if kind in (DYNAMIC, DIFFERENCING) else None
+
+
+class VhdDisk(io.RawIOBase):
+    """The virtual disk inside a dynamic or differencing VHD, as a seekable file object."""
+
+    def __init__(self, fh, source: str = "", opener=None, parent=None):
+        self.fh = fh
+        self.source = source
+        self.parent = None
+        self.lock = threading.Lock()
+        fh.seek(0, io.SEEK_END)
+        self.file_size = fh.tell()
+        footer = self._read(self.file_size - FOOTER, FOOTER)
+        if footer[:8] != b"conectix":
+            footer = self._read(0, FOOTER)          # the copy at the start, if the end was damaged
+            if footer[:8] != b"conectix":
+                raise VhdError("no VHD footer (conectix)")
+        self.footer_checksum_ok = _checksum_ok(footer, 64)
+        header_offset, = struct.unpack_from(">Q", footer, 16)
+        self.size, = struct.unpack_from(">Q", footer, 48)
+        self.disk_type, = struct.unpack_from(">I", footer, 60)
+        self.unique_id = str(uuid.UUID(bytes=footer[68:84]))
+        self.creator = footer[28:32].decode("latin-1").strip("\0 ")
+        if self.disk_type not in (DYNAMIC, DIFFERENCING):
+            raise VhdError(f"disk type {self.disk_type}: not a dynamic or differencing VHD")
+        header = self._read(header_offset, 1024)
+        if header[:8] != b"cxsparse":
+            raise VhdError("no dynamic disk header (cxsparse)")
+        self.header_checksum_ok = _checksum_ok(header, 36)
+        table_offset, = struct.unpack_from(">Q", header, 16)
+        entries, self.block_size = struct.unpack_from(">II", header, 28)
+        if not self.block_size or self.block_size % SECTOR or self.block_size & (self.block_size - 1):
+            raise VhdError(f"block size {self.block_size}: not a power of two of whole sectors")
+        if entries * self.block_size < self.size:
+            raise VhdError("the block table is smaller than the disk")
+        raw = self._read(table_offset, entries * 4)
+        self.bat = struct.unpack(f">{entries}I", raw)
+        self.bitmap_size = -(-(self.block_size // SECTOR // 8) // SECTOR) * SECTOR
+        self.parent_id = str(uuid.UUID(bytes=header[40:56]))
+        self.parent_name = header[64:576].decode("utf-16-be", "replace").split("\0")[0]
+        self.locators = {}
+        for i in range(8):
+            code, _space, length, _r, offset = struct.unpack_from(">4sIIIQ", header, 576 + 24 * i)
+            if code.strip(b"\0") and length and offset + length <= self.file_size:
+                text = self._read(offset, length)
+                encoding = "utf-16-le" if code in (b"W2ru", b"W2ku") else "utf-8"
+                self.locators[code.decode("latin-1")] = text.decode(encoding, "replace").split("\0")[0]
+        self.parent = parent
+        if self.disk_type == DIFFERENCING and parent is None:
+            if opener is None:
+                raise VhdError("a differencing VHD: its parent is needed (give it as chain:CHILD+PARENT)")
+            self.parent = self._open_parent(opener)
+        if self.parent is not None:
+            theirs = getattr(self.parent, "unique_id", None)
+            if theirs != self.parent_id:
+                raise VhdError(f"the parent's unique ID {theirs} is not the {self.parent_id} this child names: "
+                               "not its parent (or the parent was replaced)")
+            if self.parent.size < self.size:
+                raise VhdError("the parent is smaller than the child")
+        self.pos = 0
+        self.cache_path = getattr(fh, "cache_path", None)
+        self.allocated = None
+        self._bitmaps: dict[int, bytes] = {}
+
+    def _read(self, offset: int, length: int) -> bytes:
+        with self.lock:
+            self.fh.seek(offset)
+            data = self.fh.read(length)
+        if len(data) < length:
+            raise VhdError(f"short read at byte {offset} of the VHD")
+        return data
+
+    def parent_candidates(self) -> list[str]:
+        rel = self.locators.get("W2ru")
+        if not rel or not self.source:
+            return []
+        rel = rel.replace("\\", "/")
+        if self.source.startswith(("http://", "https://")):
+            parts = urlsplit(self.source)
+            return [urlunsplit(parts._replace(path=normpath(join(dirname(parts.path), rel))))]
+        return [normpath(join(dirname(self.source), rel))]
+
+    def _open_parent(self, opener):
+        errors = []
+        for candidate in self.parent_candidates():
+            try:
+                return opener(candidate)
+            except Exception as exc:  # noqa: BLE001 (any reason a candidate fails is reported)
+                errors.append(f"{candidate}: {exc}")
+        names = ", ".join(f"{k}={v}" for k, v in self.locators.items()) or self.parent_name or "no path"
+        raise VhdError("a differencing VHD whose parent could not be opened (" + ("; ".join(errors) or
+                       "no relative path") + f"); it names {names}; give the parent explicitly as chain:CHILD+PARENT")
+
+    def _bitmap(self, block: int, sector_offset: int) -> bytes:
+        bitmap = self._bitmaps.get(block)
+        if bitmap is None:
+            bitmap = self._read(sector_offset * SECTOR, self.bitmap_size)
+            self._bitmaps[block] = bitmap
+        return bitmap
+
+    def block_runs(self, offset: int, length: int):
+        """(virtual offset, length, file offset, None for zeros, or "parent") covering [offset, offset+length)."""
+        end = min(offset + length, self.size)
+        while offset < end:
+            block = offset // self.block_size
+            inside = offset - block * self.block_size
+            n = min(end - offset, self.block_size - inside)
+            entry = self.bat[block] if block < len(self.bat) else UNALLOCATED
+            if entry == UNALLOCATED:
+                yield offset, n, "parent" if self.parent is not None else None
+            else:
+                data = entry * SECTOR + self.bitmap_size
+                if self.parent is None:
+                    yield offset, n, data + inside
+                else:
+                    bitmap = self._bitmap(block, entry)
+                    pos = 0
+                    while pos < n:                         # runs of sectors with the same owner
+                        s = (inside + pos) // SECTOR
+                        here = bitmap[s // 8] >> (7 - s % 8) & 1
+                        m = min(n - pos, (s + 1) * SECTOR - (inside + pos))
+                        while pos + m < n:
+                            t = (inside + pos + m) // SECTOR
+                            if (bitmap[t // 8] >> (7 - t % 8) & 1) != here:
+                                break
+                            m = min(n - pos, m + SECTOR)
+                        yield offset + pos, m, (data + inside + pos) if here else "parent"
+                        pos += m
+            offset += n
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), max(0, self.size - self.pos))
+        done = 0
+        for voff, n, where in self.block_runs(self.pos, want):
+            at = voff - self.pos
+            if where is None:
+                buffer[at:at + n] = bytes(n)
+            elif where == "parent":
+                self.parent.seek(voff)
+                data = self.parent.read(n)
+                buffer[at:at + len(data)] = data
+                if len(data) < n:
+                    buffer[at + len(data):at + n] = bytes(n - len(data))
+            else:
+                buffer[at:at + n] = self._read(where, n)
+            done = at + n
+        self.pos += done
+        return done
+
+    def prefetch_ranges(self, ranges, progress=None) -> int:
+        own, parent = [], []
+        for offset, length in ranges:
+            for voff, n, where in self.block_runs(offset, length):
+                if where == "parent":
+                    parent.append((voff, n))
+                elif where is not None:
+                    own.append((where, n))
+        fetched = self.fh.prefetch_ranges(own, progress) if own and hasattr(self.fh, "prefetch_ranges") else 0
+        if parent and self.parent is not None and hasattr(self.parent, "prefetch_ranges"):
+            fetched += self.parent.prefetch_ranges(parent, progress)
+        return fetched
+
+    @property
+    def stats(self):
+        return getattr(self.fh, "stats", None)
+
+    def kind(self) -> str:
+        return "differencing" if self.disk_type == DIFFERENCING else "dynamic"
+
+    def describe(self) -> str:
+        depth, parent = 0, self.parent
+        while parent is not None:
+            depth += 1
+            parent = getattr(parent, "parent", None)
+        bad = [n for n, ok in (("footer", self.footer_checksum_ok), ("header", self.header_checksum_ok)) if not ok]
+        return (f"VHD, {self.kind()}, {self.size / 2**30:.2f} GiB, {self.block_size >> 10} KiB blocks"
+                + (f", {depth} parent{'s' if depth > 1 else ''}" if depth else "")
+                + (f"; {' and '.join(bad)} checksum wrong" if bad else ""))
+
+    def close(self):
+        try:
+            self.fh.close()
+            if self.parent is not None:
+                self.parent.close()
+        finally:
+            super().close()

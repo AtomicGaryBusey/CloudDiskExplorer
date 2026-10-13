@@ -169,6 +169,19 @@ volume (`0:apfs0`, ...). Install with `pip install "CloudDiskExplorer[apple]"`. 
 a 201 MiB compressed DMG over HTTP fetched 3.1 MiB. Not yet: encrypted DMGs and APFS volumes (refused
 with a reason), sparse images and bundles, multi-segment DMGs.
 
+Virtual hard disks: a fixed VHD is a raw disk with a footer; dynamic and differencing VHDs and every kind
+of VHDX (fixed, dynamic, differencing; 512-byte or 4 KiB sectors) are read through their block allocation
+tables, so only the blocks a read touches are fetched. A differencing disk's parent is found from the
+relative path it records (a file beside it, or a blob beside it in the same container with the same SAS
+query), or named with `chain:CHILD+PARENT[+GRANDPARENT...]`; a parent whose ID does not match the child is
+refused. A VHDX not closed cleanly (copied while attached, or from a crashed host) has metadata writes in
+its log: they are replayed in memory, as the specification requires, and the image is never written to.
+
+```sh
+cdexp info vm.vhdx                                    # parents beside it are found
+cdexp add vm 'chain:checkpoint.avhdx+vm.vhdx'         # or give the chain, child first
+```
+
 UDF is read by Cloud Disk Explorer's own reader (UDF 1.02-2.60: embedded, fragmented and sparse files,
 deleted entries, metadata partitions, and the virtual partitions of burned CD-R/DVD-R/BD-R discs); ISO
 9660, Joliet and Rock Ridge by [pycdlib](https://github.com/clalancette/pycdlib). Not yet: sparable
@@ -333,6 +346,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 
 ### Formats and specifications
 
+- Microsoft's [MS-VHDX] Virtual Hard Disk v2 (VHDX) File Format, revision 8.0 (`cdexp/vhdx.py`, written
+  from it) and the Virtual Hard Disk Image Format Specification 1.0 (dynamic and differencing VHDs,
+  `cdexp/vhd.py`), both published by Microsoft for implementers.
 - Apple's UDIF layout (koly trailer, blkx/mish chunk tables) as documented by libyal's libmodi
   ("Mac OS disk image formats") and Apple's `hdiutil(1)`; Apple Data Compression (ADC).
 - ECMA-130 (raw CD sectors: sync, header, EDC, P/Q parity); CDEmu libmirage's MDS notes (GPL, consulted only).

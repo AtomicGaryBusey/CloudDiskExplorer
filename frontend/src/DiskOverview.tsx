@@ -53,7 +53,7 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
           {formatBytes(state.size)} ({formatCount(state.size)} bytes)
         </dd>
         <dt>Format</dt>
-        <dd>{state.vhd ? `${state.vhd.type} VHD` : "raw image (no VHD footer)"}</dd>
+        <dd>{state.image ?? (state.vhd ? `${state.vhd.type} VHD` : "raw image (no VHD footer)")}</dd>
         {state.written_bytes !== null && (
           <>
             <dt>Written</dt>

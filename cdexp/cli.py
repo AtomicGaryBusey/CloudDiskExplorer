@@ -137,14 +137,15 @@ def resolve_source(name: str) -> str:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return Path(value[1:]).read_text(encoding="utf-8").strip() if value.startswith("@") else value
-    if name.startswith(("http://", "https://", "ebs://", "gcp://", "spaces:", "optical:")) or Path(name).exists():
+    if name.startswith(("http://", "https://", "ebs://", "gcp://", "spaces:", "optical:", "chain:")) or Path(name).exists():
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
 
 
 def open_any(source: str):
-    """Open a disk source: URL, image path, "spaces:A+B[#Space]" (a Storage Spaces virtual disk), or
-    "optical:DATA[+CUE|MDS][#TRACK]" (a raw CD image and its descriptor)."""
+    """Open a disk source: URL, image path, "spaces:A+B[#Space]" (a Storage Spaces virtual disk),
+    "optical:DATA[+CUE|MDS][#TRACK]" (a raw CD image and its descriptor) or "chain:CHILD+PARENT[+...]" (a
+    differencing VHD or VHDX chain, child first). VHDX, dynamic VHD and DMG files are opened as the disk inside."""
     if source.startswith("optical:"):
         from . import rawcd
 
@@ -159,9 +160,18 @@ def open_any(source: str):
             return spaces.open_space(source, resolve_source, open_source, cache_dir=CACHE)
         except spaces.SpacesError as exc:
             raise SystemExit(f"storage spaces: {exc}")
+    if source.startswith("chain:"):  # a differencing chain given explicitly: chain:CHILD+PARENT[+...]
+        return _open_chain([resolve_source(part) for part in source[6:].split("+")])
     disk = open_source(source, cache_dir=CACHE)
     from . import udif
 
+    try:  # a VHDX or a dynamic/differencing VHD: the disk is inside, in blocks (partly in parents, if differencing)
+        inner = _open_container(disk, source, opener=_open_parent)
+    except ContainerError as exc:
+        disk.close()
+        raise SystemExit(str(exc))
+    if inner is not None:
+        return inner
     reason = udif.encrypted_reason(disk)
     if reason:
         disk.close()
@@ -173,6 +183,83 @@ def open_any(source: str):
             disk.close()
             raise SystemExit(f"DMG: {exc}")
     return disk
+
+
+def image_format(disk) -> str | None:
+    """What a container image (VHDX, DMG) says about itself; None for raw images and fixed VHDs."""
+    describe = getattr(disk, "describe", None)
+    return describe() if callable(describe) else None
+
+
+def _local_identity(source: str) -> str:
+    """Path, size and modification time of a local image; for a chain:, every member (a differencing disk's
+    contents depend on its parents too)."""
+    parts = source[len("chain:"):].split("+") if source.startswith("chain:") else [source]
+    out = []
+    for part in parts:
+        try:
+            part = resolve_source(part)
+        except SystemExit:
+            pass
+        if os.path.exists(part):
+            stat = os.stat(part)
+            out.append(f"{os.path.abspath(part)}|{stat.st_size}|{stat.st_mtime_ns}")
+        else:
+            out.append(redact(part) if part.startswith(("http://", "https://")) else part)
+    return "+".join(out)
+
+
+class ContainerError(Exception):
+    pass
+
+
+def _open_container(disk, source: str, opener=None, parent=None):
+    """The disk inside a VHDX or a dynamic/differencing VHD, or None if `disk` is neither."""
+    from . import vhd, vhdx
+
+    try:
+        if vhdx.is_vhdx(disk):
+            return vhdx.VhdxDisk(disk, source, opener=opener, parent=parent)
+        if vhd.sparse_type(disk):
+            return vhd.VhdDisk(disk, source, opener=opener, parent=parent)
+    except vhdx.VhdxError as exc:
+        raise ContainerError(f"VHDX: {exc}") from None
+    except vhd.VhdError as exc:
+        raise ContainerError(f"VHD: {exc}") from None
+    return None
+
+
+def _open_parent(source: str):
+    """Open the parent of a differencing VHD or VHDX (and, recursively, its own parent)."""
+    disk = open_source(source, cache_dir=CACHE)
+    try:
+        inner = _open_container(disk, source, opener=_open_parent)
+    except ContainerError:
+        disk.close()
+        raise
+    if inner is None:
+        disk.close()
+        raise ContainerError(f"{source}: not a VHD or VHDX, so not a differencing disk's parent")
+    return inner
+
+
+def _open_chain(sources: list[str]):
+    """chain:CHILD+PARENT[+...]: each named parent is used as given (its locators are not followed)."""
+    parent = None
+    opened = []
+    try:
+        for source in reversed(sources):
+            disk = open_source(source, cache_dir=CACHE)
+            opened.append(disk)
+            inner = _open_container(disk, source, parent=parent)
+            if inner is None:
+                raise ContainerError(f"{source}: not a VHD or VHDX")
+            parent = inner
+    except ContainerError as exc:
+        for disk in opened:
+            disk.close()
+        raise SystemExit(str(exc))
+    return parent
 
 
 class Session:
@@ -199,8 +286,7 @@ class Session:
         if self.disk.cache_path is not None:
             base = self.disk.cache_path
         else:
-            stat = os.stat(self.source)
-            key = hashlib.sha256(f"{os.path.abspath(self.source)}|{stat.st_size}|{stat.st_mtime_ns}".encode())
+            key = hashlib.sha256(_local_identity(self.source).encode())
             base = CACHE / f"local-{key.hexdigest()[:24]}"
             base.mkdir(parents=True, exist_ok=True)
         return base / f"index-{self.volume.label.replace('/', '_').replace(':', '_')}.sqlite"
@@ -429,7 +515,7 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
-    elif not url.startswith(("http://", "https://", "spaces:", "ebs://", "gcp://", "optical:")):
+    elif not url.startswith(("http://", "https://", "spaces:", "ebs://", "gcp://", "optical:", "chain:")):
         url = str(Path(url).expanduser().resolve())
     sources = _load_sources()
     sources[args.name] = url
@@ -440,6 +526,9 @@ def cmd_add(args):
 def _describe(value: str) -> str:
     if value.startswith("@"):
         return f"URL in {value[1:]}"
+    for prefix in ("chain:", "optical:", "spaces:"):  # chains of names, paths and URLs: redact each URL
+        if value.startswith(prefix):
+            return prefix + "+".join(_describe(part) for part in value[len(prefix):].split("+"))
     return redact(value) if value.startswith(("http://", "https://")) else value
 
 
@@ -568,10 +657,16 @@ def cmd_place(args):
 def cmd_info(args):
     session = Session(args, need_volume=False)
     disk = session.disk
-    print(f"source:   {redact(session.source) if session.source.startswith('http') else session.source}")
+    print(f"source:   {_describe(session.source)}")
     print(f"size:     {disk.size} ({disk.size / 2**30:.2f} GiB)")
+    image = image_format(disk)
     footer = read_footer(disk)
-    print(f"vhd:      {footer.disk_type} VHD, {footer.current_size / 2**30:.2f} GiB" if footer else "vhd:      no footer (raw image)")
+    if image:
+        print(f"image:    {image}")
+    elif footer:
+        print(f"vhd:      {footer.disk_type} VHD, {footer.current_size / 2**30:.2f} GiB")
+    else:
+        print("vhd:      no footer (raw image)")
     if disk.allocated is not None:
         used = sum(end - start for start, end in disk.allocated)
         print(f"written:  {used / 2**30:.2f} GiB ({100 * used / disk.size:.1f}%) in {len(disk.allocated)} page ranges")
@@ -2030,7 +2125,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     def disk_command(name, func, help, volume=True):
         p = sub.add_parser(name, help=help)
-        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; or a local image (raw, VHD, ISO, DMG, BIN, MDF, NRG, ...)")
+        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); or a local image (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, ...)")
         if volume:
             p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
         p.set_defaults(func=func)
@@ -2109,7 +2204,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="NTFS: skip alternate data streams (exported by default as NAME[STREAM])")
 
     p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume")
-    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; or a local image (raw, VHD, ISO, DMG, BIN, MDF, NRG, ...)")
+    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); or a local image (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, ...)")
     p.add_argument("-v", "--volume", required=True, help="volume label from `info`")
     p.add_argument("--bek", help="BitLocker external key file (.BEK)")
     p.add_argument("--recovery-password", help="BitLocker 48-digit recovery password")
@@ -2123,7 +2218,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_unlock)
 
     p = sub.add_parser("collect", help="collect a built-in artifact set (Windows/Linux triage, Azure agent)")
-    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; or a local image (raw, VHD, ISO, DMG, BIN, MDF, NRG, ...)")
+    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); or a local image (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, ...)")
     p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
     p.add_argument("-o", "--output", help="output directory")
     p.add_argument("-t", "--target", action="append", help="target name (repeatable; default by filesystem)")

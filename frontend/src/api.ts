@@ -146,6 +146,7 @@ export interface UnlockResult {
 export interface DiskInfo extends DiskSummary {
   size: number;
   vhd: { type: string; size: number } | null;
+  image: string | null;
   written_bytes: number | null;
   page_ranges: number | null;
   volumes: VolumeInfo[];

@@ -190,6 +190,22 @@ def _lvm_volumes(pv_fh, pv_offset: int):
         yield f"lvm:{vg.name}/{name}", offset, size, fh
 
 
+def sector_size(disk) -> int:
+    """The disk's logical sector size: what a VHDX says, else 4096 if the GPT header is at byte 4096 (a 4Kn disk
+    image), else 512."""
+    declared = getattr(disk, "logical_sector", None)
+    if declared:
+        return declared
+    try:
+        disk.seek(512)
+        at_512 = disk.read(8)
+        disk.seek(4096)
+        at_4096 = disk.read(8)
+    except Exception:
+        return 512
+    return 4096 if at_4096 == b"EFI PART" and at_512 != b"EFI PART" else 512
+
+
 def volumes(disk, detect: bool = True) -> list[Volume]:
     """List partitions (and LVM logical volumes inside them). A bare filesystem is volume "0"."""
     from dissect.volume.disk import Disk
@@ -199,8 +215,9 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
 
     result = []
     try:
-        disk.seek(0)
-        partitions = Disk(disk).partitions
+        sector = sector_size(disk)
+        disk.seek(0)  # dissect reads from the current position
+        partitions = Disk(disk, sector_size=sector).partitions
     except Exception:
         partitions = []
 

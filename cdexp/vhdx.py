@@ -1,0 +1,450 @@
+"""VHDX (Virtual Hard Disk v2): the disk inside, read on demand. Written from Microsoft's open specification
+[MS-VHDX] revision 8.0 (2024-04-23), which Microsoft licenses for implementation.
+
+Layout: the first 1 MB holds the file type identifier ("vhdxfile"), two headers at 64 and 128 KiB (CRC-32C; the
+valid one with the higher sequence number is current) and two region tables at 192 and 256 KiB (CRC-32C), which
+locate the block allocation table (BAT) and the metadata region. The metadata gives the block size, the virtual
+size, the sector sizes, the disk ID and, for a differencing disk, the parent locator.
+
+The BAT has a 64-bit entry per payload block (state in bits 0-2, file offset in MB in bits 20-63), with one
+sector-bitmap entry after every "chunk ratio" payload entries (chunk = 2^23 logical sectors). Payload states:
+0 not present (a differencing disk's parent holds it; otherwise zeros), 1 undefined, 2 zero, 3 unmapped (all read
+as zeros here), 6 fully present, 7 partially present (differencing only: the sector bitmap says, per sector,
+whether this file or the parent has it).
+
+The log: a VHDX not closed cleanly can hold metadata writes that a reader MUST replay first. The evidence is never
+written: the active log sequence is found as [MS-VHDX] 2.3.3 describes and replayed into an in-memory overlay
+over the file's bytes; `log_replayed` says how many entries were applied.
+
+A differencing disk needs its parent: found from the parent locator's relative path (a local file, or a sibling of
+a URL, keeping its query), or given explicitly with the source `chain:CHILD+PARENT[+GRANDPARENT...]`. The parent's
+DataWriteGuid must match the child's parent_linkage, as the specification requires; otherwise it is refused.
+"""
+
+from __future__ import annotations
+
+import io
+import struct
+import threading
+import uuid
+from collections import OrderedDict
+from posixpath import dirname, join, normpath
+from urllib.parse import urlsplit, urlunsplit
+
+from .refs.minstore import crc32c
+
+MB = 1 << 20
+SIGNATURE = b"vhdxfile"
+BAT_GUID = uuid.UUID("2DC27766-F623-4200-9D64-115E9BFD4A08").bytes_le
+METADATA_GUID = uuid.UUID("8B7CA206-4790-4B9A-B8FE-575F050F886E").bytes_le
+FILE_PARAMETERS = uuid.UUID("CAA16737-FA36-4D43-B3B6-33F0AA44E76B").bytes_le
+VIRTUAL_DISK_SIZE = uuid.UUID("2FA54224-CD1B-4876-B211-5DBED83BF4B8").bytes_le
+VIRTUAL_DISK_ID = uuid.UUID("BECA12AB-B2E6-4523-93EF-C309E000C746").bytes_le
+LOGICAL_SECTOR_SIZE = uuid.UUID("8141BF1D-A96F-4709-BA47-F233A8FAAB5F").bytes_le
+PHYSICAL_SECTOR_SIZE = uuid.UUID("CDA348C7-445D-4471-9CC9-E9885251C556").bytes_le
+PARENT_LOCATOR = uuid.UUID("A8D35F2D-B30B-454D-ABF7-D3D84834AB0C").bytes_le
+VHDX_LOCATOR_TYPE = uuid.UUID("B04AEFB7-D19E-4A81-B789-25B8E9445913").bytes_le
+KNOWN_METADATA = {FILE_PARAMETERS, VIRTUAL_DISK_SIZE, VIRTUAL_DISK_ID, LOGICAL_SECTOR_SIZE, PHYSICAL_SECTOR_SIZE,
+                  PARENT_LOCATOR}
+NOT_PRESENT, UNDEFINED, ZERO, UNMAPPED, FULLY_PRESENT, PARTIALLY_PRESENT = 0, 1, 2, 3, 6, 7
+SB_PRESENT = 6
+
+
+class VhdxError(Exception):
+    pass
+
+
+def is_vhdx(fh) -> bool:
+    try:
+        fh.seek(0)
+        return fh.read(8) == SIGNATURE
+    except OSError:
+        return False
+
+
+def _crc_ok(buf: bytes, at: int = 4) -> bool:
+    body = bytearray(buf)
+    stored, = struct.unpack_from("<I", body, at)
+    body[at:at + 4] = b"\0\0\0\0"
+    return crc32c(bytes(body)) == stored
+
+
+class _LogOverlay:
+    """The file's bytes with the active log sequence applied in memory (4 KiB granularity)."""
+
+    def __init__(self, fh, sectors: dict[int, bytes]):
+        self.fh, self.sectors = fh, sectors
+
+    def read_at(self, offset: int, length: int) -> bytes:
+        self.fh.seek(offset)
+        data = bytearray(self.fh.read(length))
+        if len(data) < length:
+            data += bytes(length - len(data))
+        for sector in range((offset // 4096) * 4096, offset + length, 4096):
+            patch = self.sectors.get(sector)
+            if patch is None:
+                continue
+            lo, hi = max(sector, offset), min(sector + 4096, offset + length)
+            data[lo - offset:hi - offset] = patch[lo - sector:hi - sector]
+        return bytes(data)
+
+
+class VhdxDisk(io.RawIOBase):
+    """The virtual disk inside a VHDX, as a seekable file object."""
+
+    def __init__(self, fh, source: str = "", opener=None, parent=None, cache_blocks: int = 16):
+        self.fh = fh
+        self.source = source
+        self.parent = None
+        self.lock = threading.Lock()
+        fh.seek(0)
+        if fh.read(8) != SIGNATURE:
+            raise VhdxError("not a VHDX file (no vhdxfile signature)")
+        self.creator = self._read(8, 512).decode("utf-16-le", "replace").split("\0")[0]
+        self.header = self._current_header()
+        self.log_replayed = 0
+        self.overlay = _LogOverlay(fh, {})
+        if self.header["log_guid"] != bytes(16):
+            self.overlay = _LogOverlay(fh, self._replay_log())
+        regions = self._regions()
+        if BAT_GUID not in regions or METADATA_GUID not in regions:
+            raise VhdxError("the region table has no BAT or no metadata region")
+        self._metadata(*regions[METADATA_GUID])
+        self.chunk_ratio = (1 << 23) * self.logical_sector // self.block_size
+        bat_offset, bat_length = regions[BAT_GUID]
+        blocks = -(-self.size // self.block_size)
+        if self.has_parent:  # [MS-VHDX] 2.5: up to the sector bitmap entry of the last chunk
+            entries = -(-blocks // self.chunk_ratio) * (self.chunk_ratio + 1)
+        else:                # up to the last payload block
+            entries = blocks + (blocks - 1) // self.chunk_ratio
+        raw = self.overlay.read_at(bat_offset, min(bat_length, entries * 8))
+        self.bat = struct.unpack_from(f"<{len(raw) // 8}Q", raw)
+        self.blocks = blocks
+        self.parent = parent
+        if self.has_parent and parent is None:
+            if opener is None:
+                raise VhdxError("a differencing VHDX: its parent is needed (give it as chain:CHILD+PARENT)")
+            self.parent = self._open_parent(opener)
+        if self.parent is not None:
+            self._check_parent(self.parent)
+        self._cache: OrderedDict[int, bytes] = OrderedDict()
+        self._cache_max = cache_blocks
+        self.pos = 0
+        self.cache_path = getattr(fh, "cache_path", None)
+        self.allocated = None
+
+    # -- structures ------------------------------------------------------------------------------------
+
+    def _read(self, offset: int, length: int) -> bytes:
+        with self.lock:
+            self.fh.seek(offset)
+            data = self.fh.read(length)
+        if len(data) < length:
+            raise VhdxError(f"short read at byte {offset} of the VHDX")
+        return data
+
+    def _current_header(self) -> dict:
+        found = []
+        for offset in (64 * 1024, 128 * 1024):
+            raw = self._read(offset, 4096)
+            if raw[:4] != b"head" or not _crc_ok(raw):
+                continue
+            seq, = struct.unpack_from("<Q", raw, 8)
+            log_version, version, log_length = struct.unpack_from("<HHI", raw, 0x40)
+            log_offset, = struct.unpack_from("<Q", raw, 0x48)
+            found.append({"sequence": seq, "file_write_guid": raw[0x10:0x20], "data_write_guid": raw[0x20:0x30],
+                          "log_guid": raw[0x30:0x40], "log_version": log_version, "version": version,
+                          "log_length": log_length, "log_offset": log_offset})
+        if not found:
+            raise VhdxError("no valid header (both fail their signature or CRC-32C): the file is corrupt")
+        header = max(found, key=lambda h: h["sequence"])
+        if header["version"] != 1:
+            raise VhdxError(f"VHDX format version {header['version']} (only version 1 is specified)")
+        if header["log_guid"] != bytes(16) and header["log_version"] != 0:
+            raise VhdxError(f"log version {header['log_version']} with a log to replay (only 0 is specified)")
+        return header
+
+    def _regions(self) -> dict:
+        for offset in (192 * 1024, 256 * 1024):
+            raw = self.overlay.read_at(offset, 64 * 1024)
+            if raw[:4] != b"regi" or not _crc_ok(raw):
+                continue
+            count, = struct.unpack_from("<I", raw, 8)
+            if count > 2047:
+                continue
+            regions = {}
+            for i in range(count):
+                guid, file_offset, length, required = struct.unpack_from("<16sQII", raw, 16 + 32 * i)
+                if required & 1 and guid not in (BAT_GUID, METADATA_GUID):
+                    raise VhdxError(f"a required region this reader does not know ({uuid.UUID(bytes_le=guid)})")
+                regions[guid] = (file_offset, length)
+            return regions
+        raise VhdxError("no valid region table (both copies fail their signature or CRC-32C)")
+
+    def _metadata(self, offset: int, length: int):
+        table = self.overlay.read_at(offset, 64 * 1024)
+        if table[:8] != b"metadata":
+            raise VhdxError("no metadata table")
+        count, = struct.unpack_from("<H", table, 10)
+        items = {}
+        for i in range(min(count, 2047)):
+            guid, item_offset, item_length, flags = struct.unpack_from("<16sIII", table, 32 + 32 * i)
+            is_user, required = flags & 1, flags & 4
+            if required and not is_user and guid not in KNOWN_METADATA:
+                raise VhdxError(f"a required metadata item this reader does not know ({uuid.UUID(bytes_le=guid)})")
+            if item_length > MB or item_offset + item_length > length:
+                raise VhdxError("a metadata item outside the metadata region")
+            items[guid] = self.overlay.read_at(offset + item_offset, item_length) if item_length else b""
+        for name, guid in (("file parameters", FILE_PARAMETERS), ("virtual disk size", VIRTUAL_DISK_SIZE),
+                           ("logical sector size", LOGICAL_SECTOR_SIZE)):
+            if guid not in items:
+                raise VhdxError(f"no {name} metadata item")
+        self.block_size, bits = struct.unpack_from("<II", items[FILE_PARAMETERS], 0)
+        self.leave_allocated, self.has_parent = bool(bits & 1), bool(bits & 2)
+        self.size, = struct.unpack_from("<Q", items[VIRTUAL_DISK_SIZE], 0)
+        self.logical_sector, = struct.unpack_from("<I", items[LOGICAL_SECTOR_SIZE], 0)
+        self.physical_sector = struct.unpack_from("<I", items[PHYSICAL_SECTOR_SIZE], 0)[0] \
+            if PHYSICAL_SECTOR_SIZE in items else None
+        self.disk_id = str(uuid.UUID(bytes_le=items[VIRTUAL_DISK_ID])) if VIRTUAL_DISK_ID in items else None
+        if not (MB <= self.block_size <= 256 * MB) or self.block_size & (self.block_size - 1):
+            raise VhdxError(f"block size {self.block_size}: not a power of two between 1 and 256 MB")
+        if self.logical_sector not in (512, 4096) or self.size % self.logical_sector or self.size > 64 << 40:
+            raise VhdxError(f"implausible geometry: size {self.size}, logical sector {self.logical_sector}")
+        self.locator = self._parent_locator(items.get(PARENT_LOCATOR, b"")) if self.has_parent else {}
+
+    @staticmethod
+    def _parent_locator(raw: bytes) -> dict:
+        if len(raw) < 20 or raw[:16] != VHDX_LOCATOR_TYPE:
+            raise VhdxError("a differencing VHDX without a VHDX parent locator")
+        count, = struct.unpack_from("<H", raw, 18)
+        out = {}
+        for i in range(count):
+            ko, vo, kl, vl = struct.unpack_from("<IIHH", raw, 20 + 12 * i)
+            if ko + kl > len(raw) or vo + vl > len(raw):
+                continue
+            out[raw[ko:ko + kl].decode("utf-16-le", "replace")] = raw[vo:vo + vl].decode("utf-16-le", "replace")
+        return out
+
+    # -- the log ---------------------------------------------------------------------------------------
+
+    def _entry(self, log: bytes, at: int, log_guid: bytes):
+        """A valid log entry at `at` of the log: (sequence, tail, length, {file offset: 4 KiB}) or None."""
+        size = len(log)
+        if at + 64 > size or log[at:at + 4] != b"loge":
+            return None
+        length, tail, seq, count = struct.unpack_from("<IIQI", log, at + 8)
+        if not length or length % 4096 or seq == 0 or log[at + 32:at + 48] != log_guid:
+            return None
+        raw = bytes(log[(at + i) % size] for i in range(length)) if at + length > size else log[at:at + length]
+        if not _crc_ok(raw):
+            return None
+        descriptors = []
+        for i in range(count):
+            d = 64 + 32 * i if i < 126 else 4096 + 32 * (i - 126)
+            if d + 32 > length:
+                return None
+            descriptors.append(raw[d:d + 32])
+        data_at = 4096 * (1 if count <= 126 else 1 + -(-(count - 126) // 128))
+        writes = {}
+        for desc in descriptors:
+            if desc[:4] == b"zero":
+                zero_length, file_offset, dseq = struct.unpack_from("<QQQ", desc, 8)
+                if dseq != seq:
+                    return None
+                for o in range(0, zero_length, 4096):
+                    writes[file_offset + o] = bytes(4096)
+            elif desc[:4] == b"desc":
+                trailing, leading, file_offset, dseq = struct.unpack_from("<4sQQQ", desc, 4)
+                sector = raw[data_at:data_at + 4096]
+                data_at += 4096
+                if dseq != seq or len(sector) < 4096 or sector[:4] != b"data" or \
+                        struct.unpack_from("<I", sector, 4)[0] != seq >> 32 or \
+                        struct.unpack_from("<I", sector, 4092)[0] != seq & 0xFFFFFFFF:
+                    return None
+                writes[file_offset] = struct.pack("<Q", leading) + sector[8:4092] + trailing
+            else:
+                return None
+        return seq, tail, length, writes
+
+    def _replay_log(self) -> dict[int, bytes]:
+        h = self.header
+        log = self._read(h["log_offset"], h["log_length"])
+        size, guid = len(log), h["log_guid"]
+        best: list = []
+        tail = old_tail = 0
+        while True:
+            seq_entries, head = [], tail
+            while True:
+                entry = self._entry(log, head, guid)
+                if entry is None or (seq_entries and entry[0] != seq_entries[-1][1][0] + 1):
+                    break
+                seq_entries.append((head, entry))
+                head = (head + entry[2]) % size
+                if len(seq_entries) > size // 4096:
+                    break
+            valid = bool(seq_entries) and seq_entries[-1][1][1] in {at for at, _ in seq_entries}
+            if valid and (not best or seq_entries[-1][1][0] > best[-1][1][0]):
+                best = seq_entries
+            tail = (tail + 4096) % size if not valid else head
+            if tail <= old_tail:
+                break
+            old_tail = tail
+        if not best:
+            raise VhdxError("the header says the log holds writes, but it has no valid log sequence: corrupt")
+        start = next(i for i, (at, _) in enumerate(best) if at == best[-1][1][1])
+        sectors: dict[int, bytes] = {}
+        for _, (_, _, _, writes) in best[start:]:
+            sectors.update(writes)
+        self.log_replayed = len(best) - start
+        return sectors
+
+    # -- the parent ------------------------------------------------------------------------------------
+
+    def parent_candidates(self) -> list[str]:
+        out = []
+        rel = self.locator.get("relative_path")
+        if rel and self.source:
+            rel_posix = rel.replace("\\", "/")
+            if self.source.startswith(("http://", "https://")):
+                parts = urlsplit(self.source)
+                out.append(urlunsplit(parts._replace(path=normpath(join(dirname(parts.path), rel_posix)))))
+            else:
+                out.append(normpath(join(dirname(self.source), rel_posix)))
+        return out
+
+    def _open_parent(self, opener):
+        errors = []
+        for candidate in self.parent_candidates():
+            try:
+                return opener(candidate)
+            except Exception as exc:  # noqa: BLE001 (any reason a candidate fails is reported)
+                errors.append(f"{candidate}: {exc}")
+        paths = ", ".join(f"{k}={v}" for k, v in self.locator.items() if k.endswith("path"))
+        raise VhdxError("a differencing VHDX whose parent could not be opened (" + ("; ".join(errors) or "no "
+                        "relative path") + f"); its locator names {paths or 'no path'}; give the parent "
+                        "explicitly as chain:CHILD+PARENT")
+
+    def _check_parent(self, parent):
+        linkage = {self.locator.get(k, "").strip("{}").lower() for k in ("parent_linkage", "parent_linkage2")} - {""}
+        if not isinstance(parent, VhdxDisk):
+            raise VhdxError("the parent of a VHDX must be a VHDX")
+        theirs = str(uuid.UUID(bytes_le=parent.header["data_write_guid"]))
+        if linkage and theirs not in linkage:
+            raise VhdxError(f"the parent's DataWriteGuid {{{theirs}}} does not match the child's parent_linkage "
+                            f"{sorted(linkage)}: not this child's parent (or the parent was changed since)")
+        if parent.logical_sector != self.logical_sector or parent.size < self.size:
+            raise VhdxError("the parent's sector size or size does not fit the child")
+
+    # -- reading ---------------------------------------------------------------------------------------
+
+    def _entry_for(self, block: int) -> tuple[int, int]:
+        index = block + block // self.chunk_ratio
+        value = self.bat[index] if index < len(self.bat) else 0
+        return value & 7, (value >> 20) * MB
+
+    def _bitmap(self, block: int) -> bytes | None:
+        chunk = block // self.chunk_ratio
+        index = (chunk + 1) * (self.chunk_ratio + 1) - 1
+        value = self.bat[index] if index < len(self.bat) else 0
+        if value & 7 != SB_PRESENT:
+            return None
+        return self._read((value >> 20) * MB, MB)
+
+    def block_runs(self, offset: int, length: int):
+        """(virtual offset, length, file offset or None for zeros or "parent") covering [offset, offset+length)."""
+        end = min(offset + length, self.size)
+        while offset < end:
+            block = offset // self.block_size
+            inside = offset - block * self.block_size
+            n = min(end - offset, self.block_size - inside)
+            state, file_offset = self._entry_for(block)
+            if state == FULLY_PRESENT:
+                yield offset, n, file_offset + inside
+            elif state == PARTIALLY_PRESENT and self.parent is not None:
+                bitmap = self._bitmap(block)
+                sector = self.logical_sector
+                first_sector = (block % self.chunk_ratio) * (self.block_size // sector)
+                pos = 0
+                while pos < n:
+                    s = (inside + pos) // sector
+                    bit = first_sector + s
+                    present = bitmap is not None and bitmap[bit // 8] >> (bit % 8) & 1
+                    m = min(n - pos, (s + 1) * sector - (inside + pos))
+                    yield offset + pos, m, (file_offset + inside + pos) if present else "parent"
+                    pos += m
+            elif state in (NOT_PRESENT, PARTIALLY_PRESENT) and self.parent is not None:
+                yield offset, n, "parent"
+            else:                                    # undefined, zero, unmapped, or not present without a parent
+                yield offset, n, None
+            offset += n
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), max(0, self.size - self.pos))
+        done = 0
+        for voff, n, where in self.block_runs(self.pos, want):
+            at = voff - self.pos
+            if where is None:
+                buffer[at:at + n] = bytes(n)
+            elif where == "parent":
+                self.parent.seek(voff)
+                data = self.parent.read(n)
+                buffer[at:at + len(data)] = data
+                if len(data) < n:
+                    buffer[at + len(data):at + n] = bytes(n - len(data))
+            else:
+                buffer[at:at + n] = self._read(where, n)
+            done = at + n
+        self.pos += done
+        return done
+
+    def prefetch_ranges(self, ranges, progress=None) -> int:
+        """Fetch the file ranges behind virtual ranges in one batch (and the parent's, for a differencing disk)."""
+        own, parent = [], []
+        for offset, length in ranges:
+            for voff, n, where in self.block_runs(offset, length):
+                if where == "parent":
+                    parent.append((voff, n))
+                elif where is not None:
+                    own.append((where, n))
+        fetched = self.fh.prefetch_ranges(own, progress) if own and hasattr(self.fh, "prefetch_ranges") else 0
+        if parent and self.parent is not None and hasattr(self.parent, "prefetch_ranges"):
+            fetched += self.parent.prefetch_ranges(parent, progress)
+        return fetched
+
+    @property
+    def stats(self):
+        return getattr(self.fh, "stats", None)
+
+    def kind(self) -> str:
+        return "differencing" if self.has_parent else "fixed" if self.leave_allocated else "dynamic"
+
+    def describe(self) -> str:
+        depth, parent = 0, self.parent
+        while parent is not None:
+            depth += 1
+            parent = getattr(parent, "parent", None)
+        return (f"VHDX, {self.kind()}, {self.size / 2**30:.2f} GiB, {self.block_size >> 20} MiB blocks, "
+                f"{self.logical_sector}-byte sectors" + (f", {depth} parent{'s' if depth > 1 else ''}" if depth else "")
+                + (f"; {self.log_replayed} log entr{'y' if self.log_replayed == 1 else 'ies'} replayed in memory"
+                   if self.log_replayed else ""))
+
+    def close(self):
+        try:
+            self.fh.close()
+            if self.parent is not None:
+                self.parent.close()
+        finally:
+            super().close()

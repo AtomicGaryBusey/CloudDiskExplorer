@@ -58,6 +58,9 @@ flowchart TD
     RD --> DMG{"DMG? (udif.py)"}
     LD --> DMG
     DMG -- yes --> UD["UdifDisk<br/>chunks decompressed on demand"] --> VOL
+    RD --> VHX{"VHDX / dynamic VHD?<br/>(vhdx.py, vhd.py)"}
+    LD --> VHX
+    VHX -- yes --> VD["VhdxDisk / VhdDisk<br/>BAT, parents, log replay"] --> VOL
     OPT["optical:DATA+CUE/MDS/CCD"] --> CK["CookedDisk (rawcd.py)<br/>2048-byte data sectors"] --> VOL
     RD <--> PC[("Page cache<br/>chunks.bin + bitmap")]
     RD --> AU[("audit.jsonl")]
@@ -99,6 +102,8 @@ flowchart TD
 | `cdexp/optical.py` | ISO 9660, Joliet and Rock Ridge trees through pycdlib (data read from each file's extents); recognizing an image's trees from its descriptors | `recognize`, `trees`, `OpticalFS`, `RunStream`, `TREES` |
 | `cdexp/udf.py` | UDF 1.02-2.60, our own reader (ECMA-167 / OSTA UDF): file entries, all allocation descriptor types, metadata and virtual (VAT) partitions, deleted identifiers | `UdfFS`, `UdfError` |
 | `cdexp/rawcd.py` | Raw CD images (2352/2448/2368-byte sectors) as 2048-byte data sectors; CUE, MDS, NRG and CCD descriptors; later-session tracks as the disc's address space | `detect`, `CookedStream`, `SessionView`, `CookedDisk`, `parse_cue`, `parse_mds`, `nrg_tracks`, `parse_ccd`, `open_optical` |
+| `cdexp/vhdx.py` | VHDX ([MS-VHDX]): headers, region table, metadata, BAT with sector bitmaps, parent locators and the DataWriteGuid check, log replay into an in-memory overlay |
+| `cdexp/vhd.py` | Dynamic and differencing VHDs: footer and dynamic header, BAT, per-sector bitmaps, parent locators and the unique-ID check |
 | `cdexp/udif.py` | Apple disk images (UDIF): the `koly` trailer and `blkx` chunk tables; chunks fetched and decompressed on demand (raw, ADC, zlib, bzip2, LZFSE, LZMA), output capped at each chunk's declared size | `UdifDisk`, `is_udif`, `encrypted_reason`, `adc_decompress`, `UdifError` |
 | `cdexp/apple.py` | HFS+ (libfshfs) and APFS (dissect.apfs, one volume per APFS volume in a container) | `HfsFS`, `ApfsFS`, `apfs_volumes`, `is_hfs`, `is_apfs_container` |
 | `cdexp/names.py` | Names that are not valid Unicode: lone UTF-16 surrogates shown and stored as `\uD83D`; dissect.cstruct's UTF-16 decoding patched to `surrogatepass` | `escape_lone_surrogates`, `decode_utf16`, `patch_wchar` |
@@ -132,6 +137,12 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
 - `optical:DATA[+CUE|MDS|CCD][#TRACK]`: a raw CD image and its descriptor (`rawcd.open_optical`), returned
   as a `CookedDisk` of 2048-byte data sectors (a later-session track as a `SessionView` of the disc's
   address space).
+- `chain:CHILD+PARENT[+...]`: a differencing VHD or VHDX chain given explicitly (`_open_chain`).
+- A source that starts with `vhdxfile` is wrapped in `vhdx.VhdxDisk`, one that ends in a dynamic or
+  differencing VHD footer in `vhd.VhdDisk` (`_open_container`). Both read through their block allocation
+  tables; a differencing disk's parent is opened from its relative locator (`_open_parent`) and checked
+  against the child's parent ID. A VHDX whose header names a log is replayed into an in-memory overlay.
+  The logical sector size of a VHDX (512 or 4096) is passed to the partition parser (`disk.sector_size`).
 - Any source whose last 512 bytes are a UDIF `koly` trailer is wrapped in `udif.UdifDisk` (an Apple disk
   image); an encrypted DMG (`encrcdsa`, `AEA1`) is refused with the reason.
 

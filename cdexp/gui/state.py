@@ -485,6 +485,7 @@ class DiskState:
                 self._layout = {
                     "size": disk.size,
                     "vhd": {"type": footer.disk_type, "size": footer.current_size} if footer else None,
+                    "image": cli.image_format(disk),
                     "written_bytes": written,
                     "page_ranges": len(disk.allocated) if disk.allocated is not None else None,
                     "volumes": vols,

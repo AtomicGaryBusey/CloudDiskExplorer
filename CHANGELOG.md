@@ -10,6 +10,11 @@ measured and validated.
 - Saved settings and caches move from `~/.config/azvhd` and `~/.cache/azvhd` to `~/.config/clouddiskexplorer` and `~/.cache/clouddiskexplorer` on first run, and saved names that point at SAS files are updated. `AZVHD_CONFIG` and `AZVHD_CACHE` are still read. Snapshots recorded by `azvhd azure open` can still be deleted with `close --delete-snapshot`.
 - Export manifests are now named `cdexp-manifest.csv`, and new snapshots are named `cdexp-<disk>-<time>` and tagged `created-by=CloudDiskExplorer`.
 
+### Disk images
+- VHDX (fixed, dynamic and differencing, 512-byte and 4 KiB sectors) and dynamic and differencing VHDs, local or in blob storage, read through their block tables (`cdexp/vhdx.py`, `cdexp/vhd.py`, written from Microsoft's specifications). Differencing disks find their parent beside them (or take `chain:CHILD+PARENT`) and refuse a parent whose ID does not match. A VHDX with an unreplayed log (copied while attached) is replayed in memory. `info` and the GUI show the image format. Tested on images Windows Server 2022 made (diskpart and the VirtDisk API) and on qemu-img's.
+- Disks with 4 KiB logical sectors: the partition table is read with the right sector size.
+- The GUI's Add disk accepts `spaces:` sources, as the CLI does.
+
 ### ReFS
 - `cdexp mlog` (and Analyze → Metadata log… in the GUI): ReFS's metadata log as a timeline of creates, hard links, renames, moves and deletes, with LSNs and the logged records' times. On the test volumes it matches every action Windows made and every create in the change journal, and also shows creations from before the journal was on.
 - Shared clusters: `stat` and the GUI's properties show how many of a ReFS file's clusters other files also point at (block clone, deduplication), from the block reference-count table.

@@ -169,6 +169,15 @@ class App:
             body = url[len("optical:"):]
             if not body or any(c.isspace() for c in body):
                 raise ApiError(400, "optical:DATA[+CUE or MDS][#TRACK]: saved names, URLs or paths", "bad_url")
+        elif url.startswith("chain:"):
+            parts = url[len("chain:"):].split("+")
+            if len(parts) < 2 or not all(parts) or any(c.isspace() for c in url):
+                raise ApiError(400, "chain:CHILD+PARENT[+...]: a differencing VHD or VHDX chain, child first; saved "
+                                    "names, URLs or paths", "bad_url")
+        elif url.startswith("spaces:"):
+            body = url[len("spaces:"):]
+            if not body or any(c.isspace() for c in body):
+                raise ApiError(400, "spaces:A+B[#SPACE]: the member disks; saved names, URLs or paths", "bad_url")
         elif url.startswith("gcp://"):
             raise ApiError(400, "a gcp:// source is made by gcp open (it needs its reader VM's token)", "bad_url")
         elif url.startswith("ebs://"):

@@ -1,0 +1,358 @@
+"""VHDX images (cdexp/vhdx.py, from Microsoft's open specification [MS-VHDX]) and dynamic and differencing VHDs
+(cdexp/vhd.py, from Microsoft's VHD Image Format Specification).
+
+qemu-made fixtures (tests/fixtures/make-vhdx.sh), each holding the ReFS 2019 fixture disk: a dynamic VHD, a
+dynamic VHDX with 1 MiB blocks, a fixed one, and a dynamic one whose header names an unreplayed log entry (a BAT update qemu wrote)
+with that BAT sector put back as it was: read without the log, a 64 KiB write at 1536 MiB is missing.
+"""
+
+import io
+import lzma
+import struct
+
+import pytest
+
+from cdexp import cli, vhd, vhdx
+from cdexp.disk import volumes
+from cdexp.refs.minstore import crc32c
+
+from test_floppy import FIXTURES
+from test_gui import env, server  # noqa: F401 (fixtures)
+from test_refs_reader import PARTITION
+
+
+def _unpack(name: str, out):
+    with lzma.open(FIXTURES / name) as src, open(out, "wb") as dst:
+        zero = bytes(1 << 20)
+        while block := src.read(1 << 20):
+            if block == zero[:len(block)]:
+                dst.seek(len(block), 1)
+            else:
+                dst.write(block)
+        dst.truncate()
+    return out
+
+
+@pytest.fixture(scope="module")
+def images(tmp_path_factory):
+    d = tmp_path_factory.mktemp("vhdx")
+    raw = _unpack("refs-2019.vhd.xz", d / "refs.vhd")
+    with open(raw, "r+b") as f:  # the fixed VHD minus its footer: what each VHDX holds
+        f.truncate(2 << 30)
+    out = {"raw": raw}
+    for name in ("dynamic", "fixed", "dirty"):
+        out[name] = _unpack(f"vhdx-{name}.vhdx.xz", d / f"{name}.vhdx")
+    out["vhd"] = _unpack("vhd-dynamic.vhd.xz", d / "dynamic.vhd")
+    return out
+
+
+def _differences(disk, raw_path) -> list[int]:
+    """4 KiB blocks where the disk and the raw image differ."""
+    out = []
+    with open(raw_path, "rb") as raw:
+        pos = 0
+        while pos < disk.size:
+            disk.seek(pos)
+            a, b = disk.read(4 << 20), raw.read(4 << 20)
+            if a != b:
+                out += [pos + i for i in range(0, len(a), 4096) if a[i:i + 4096] != b[i:i + 4096]]
+            pos += len(a)
+    return out
+
+
+@pytest.mark.parametrize("name,kind,block", [("dynamic", "dynamic", 1 << 20), ("fixed", "fixed", 16 << 20)])
+def test_reads_the_disk_inside_byte_for_byte(images, name, kind, block):
+    disk = cli.open_any(str(images[name]))
+    assert isinstance(disk, vhdx.VhdxDisk)
+    assert (disk.size, disk.kind(), disk.block_size, disk.logical_sector) == (2 << 30, kind, block, 512)
+    assert disk.creator.startswith("QEMU") and not disk.log_replayed
+    assert _differences(disk, images["raw"]) == []
+    refs = [v for v in volumes(disk) if v.fs_type == "refs"]
+    assert [v.offset for v in refs] == [PARTITION]
+
+
+def test_dynamic_vhd_reads_the_disk_inside(images):
+    disk = cli.open_any(str(images["vhd"]))
+    assert isinstance(disk, vhd.VhdDisk)
+    assert (disk.size, disk.kind(), disk.block_size) == (2 << 30, "dynamic", 2 << 20)
+    assert disk.footer_checksum_ok and disk.header_checksum_ok
+    assert disk.describe() == "VHD, dynamic, 2.00 GiB, 2048 KiB blocks"
+    assert _differences(disk, images["raw"]) == []
+    assert [v.offset for v in volumes(disk) if v.fs_type == "refs"] == [PARTITION]
+
+
+def test_replays_the_log_in_memory(images):
+    path = images["dirty"]
+    before = path.read_bytes()
+    disk = cli.open_any(str(path))
+    assert disk.log_replayed == 1 and "1 log entry replayed" in disk.describe()
+    assert _differences(disk, images["raw"]) == [(1536 << 20) + i for i in range(0, 64 << 10, 4096)]
+    disk.seek(1536 << 20)
+    assert disk.read(64 << 10) == b"\x5a" * (64 << 10)
+    assert path.read_bytes() == before  # the evidence is not written to
+    # Without the log, the BAT in the file says those blocks are not there.
+    raw_bat = disk.fh
+    regions = {}
+    raw_bat.seek(192 << 10)
+    table = raw_bat.read(64 << 10)
+    for i in range(struct.unpack_from("<I", table, 8)[0]):
+        guid, off, length, _ = struct.unpack_from("<16sQII", table, 16 + 32 * i)
+        regions[guid] = off
+    raw_bat.seek(regions[vhdx.BAT_GUID] + 8 * (1536 + 1536 // disk.chunk_ratio))
+    assert struct.unpack("<Q", raw_bat.read(8))[0] & 7 in (vhdx.NOT_PRESENT, vhdx.ZERO)
+    assert disk._entry_for(1536)[0] == vhdx.FULLY_PRESENT
+
+
+def _patched(path, edits) -> io.BytesIO:
+    data = bytearray(path.read_bytes()[:4 << 20])
+    for offset, value in edits:
+        data[offset:offset + len(value)] = value
+    return io.BytesIO(bytes(data))
+
+
+def _fix_crc(data: bytearray, at: int, length: int):
+    data[at + 4:at + 8] = b"\0\0\0\0"
+    data[at + 4:at + 8] = struct.pack("<I", crc32c(bytes(data[at:at + length])))
+
+
+def test_refuses_what_the_specification_says_to_refuse(images):
+    head = images["dynamic"].read_bytes()[:1 << 20]
+    with pytest.raises(vhdx.VhdxError, match="no vhdxfile signature"):
+        vhdx.VhdxDisk(io.BytesIO(b"x" * 8 + head[8:]))
+    broken = bytearray(head)
+    broken[(64 << 10) + 100] ^= 1
+    broken[(128 << 10) + 100] ^= 1
+    with pytest.raises(vhdx.VhdxError, match="no valid header"):
+        vhdx.VhdxDisk(io.BytesIO(bytes(broken)))
+    # A required region this reader does not know.
+    unknown = bytearray(head)
+    for table in (192 << 10, 256 << 10):
+        count, = struct.unpack_from("<I", unknown, table + 8)
+        struct.pack_into("<16sQII", unknown, table + 16 + 32 * count, b"\x11" * 16, 64 << 20, 1 << 20, 1)
+        struct.pack_into("<I", unknown, table + 8, count + 1)
+        _fix_crc(unknown, table, 64 << 10)
+    with pytest.raises(vhdx.VhdxError, match="required region"):
+        vhdx.VhdxDisk(io.BytesIO(bytes(unknown)))
+    # The older header is used when the newer one is damaged.
+    one = bytearray(head)
+    seqs = [struct.unpack_from("<Q", one, at + 8)[0] for at in (64 << 10, 128 << 10)]
+    newer = (64 << 10) if seqs[0] > seqs[1] else (128 << 10)
+    one[newer + 100] ^= 1
+    data = bytearray(images["dynamic"].read_bytes())
+    data[:1 << 20] = one
+    disk = vhdx.VhdxDisk(io.BytesIO(bytes(data)))
+    assert disk.header["sequence"] == min(seqs)
+
+
+def test_a_dynamic_disk_has_no_parent(images):
+    data = bytearray(images["dynamic"].read_bytes())
+    disk = vhdx.VhdxDisk(io.BytesIO(bytes(data)))
+    assert not disk.has_parent and disk.parent_candidates() == []
+
+
+def test_cli_info_and_gui_name_the_format(images, env, server, capsys):  # noqa: F811
+    cli.main(["info", str(images["dynamic"])])
+    out = capsys.readouterr().out
+    assert "image:    VHDX, dynamic, 2.00 GiB, 1 MiB blocks, 512-byte sectors" in out
+    assert "refs" in out
+    server.json("POST", "/api/disks", {"name": "vx", "url": str(images["dynamic"])}, expect=201)
+    layout = server.json("GET", "/api/disks/vx")
+    assert layout["image"].startswith("VHDX, dynamic") and layout["size"] == 2 << 30
+    assert [v["fs_type"] for v in layout["volumes"] if v["fs_type"] == "refs"] == ["refs"]
+
+
+def test_prefetch_maps_virtual_ranges_to_file_ranges(images):
+    disk = cli.open_any(str(images["dynamic"]))
+    calls = []
+
+    class Recorder:
+        def prefetch_ranges(self, ranges, progress=None):
+            calls.extend(ranges)
+            return len(ranges)
+
+    real = disk.fh
+    disk.fh = Recorder()
+    try:
+        disk.prefetch_ranges([(PARTITION, 8192), (1 << 30, 4096)])
+    finally:
+        disk.fh = real
+    state, file_offset = disk._entry_for(PARTITION >> 20)
+    assert state == vhdx.FULLY_PRESENT and calls[0] == (file_offset, 8192)
+    assert len(calls) == 1 or disk._entry_for(1 << 10)[0] == vhdx.FULLY_PRESENT
+
+
+# -- Windows-made images ---------------------------------------------------------------------------------------
+# tests/fixtures/vhdx-windows.tar.xz, from tests/azure/seed-vhdx.ps1 on Windows Server 2022 (diskpart and the VirtDisk
+# API): a dynamic VHDX with 32 MiB blocks and a two-deep differencing chain on it, a fixed VHDX, a 4096-byte-sector
+# VHDX with 1 MiB blocks and a child, a dynamic VHD and a differencing VHD on it, and a copy of the grandchild taken
+# while Windows had it attached. manifest.json holds each layer's files as Windows saw them with that layer attached.
+
+LAYERS = {"base": "base.vhdx", "child": "child.vhdx", "grand": "grand.vhdx", "fixed": "fixed.vhdx",
+          "small": "small.vhdx", "small-child": "small-child.vhdx", "vhd-base": "vhd-base.vhd",
+          "vhd-child": "vhd-child.vhd"}
+
+
+@pytest.fixture(scope="module")
+def windows(tmp_path_factory):
+    import json
+    import tarfile
+
+    d = tmp_path_factory.mktemp("vhdx-windows")
+    with tarfile.open(FIXTURES / "vhdx-windows.tar.xz") as tar:
+        for member in tar:
+            assert member.isfile() and "/" not in member.name
+            src = tar.extractfile(member)
+            with open(d / member.name, "wb") as dst:   # sparse: the images are mostly zeros
+                zero = bytes(1 << 20)
+                while block := src.read(1 << 20):
+                    if block == zero[:len(block)]:
+                        dst.seek(len(block), 1)
+                    else:
+                        dst.write(block)
+                dst.truncate()
+    manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8-sig"))
+    return d, manifest
+
+
+def _ntfs_files(disk) -> dict[str, str]:
+    """path -> SHA-256 of every file on the disk's NTFS volume, as cdexp reads it."""
+    import hashlib
+    import tempfile
+    from pathlib import Path
+
+    from cdexp import files, index
+    from cdexp.disk import get_volume
+
+    label = next(v.label for v in volumes(disk) if v.fs_type == "ntfs")
+    volume = get_volume(disk, label)
+    db = Path(tempfile.mkdtemp()) / "index.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    out = {}
+    for row in idx.db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0"):
+        path = row[0]
+        if path.startswith("/$") or path.startswith("/System Volume Information"):
+            continue
+        out[path] = hashlib.sha256(b"".join(files.stream(volume, disk, idx.lookup(path)))).hexdigest()
+    return out
+
+
+@pytest.mark.parametrize("layer", list(LAYERS))
+def test_every_windows_layer_reads_as_windows_saw_it(windows, layer):
+    d, manifest = windows
+    disk = cli.open_any(str(d / LAYERS[layer]))       # parents found from their locators' relative paths
+    want = {f["path"]: f["sha256"] for f in manifest["layers"][layer]}
+    assert _ntfs_files(disk) == want
+    expected = {"base": ("VHDX", "dynamic", 0, 512), "child": ("VHDX", "differencing", 1, 512),
+                "grand": ("VHDX", "differencing", 2, 512), "fixed": ("VHDX", "fixed", 0, 512),
+                "small": ("VHDX", "dynamic", 0, 4096), "small-child": ("VHDX", "differencing", 1, 4096),
+                "vhd-base": ("VHD", "dynamic", 0, 512), "vhd-child": ("VHD", "differencing", 1, 512)}[layer]
+    depth, parent = 0, disk.parent
+    while parent is not None:
+        depth, parent = depth + 1, parent.parent
+    assert (type(disk).__name__[:-4].upper(), disk.kind(), depth, getattr(disk, "logical_sector", 512)) == expected
+
+
+def test_partially_present_blocks_take_sectors_from_the_parent(windows):
+    d, manifest = windows
+    child = cli.open_any(str(d / "child.vhdx"))
+    states = {v & 7 for i, v in enumerate(child.bat) if (i + 1) % (child.chunk_ratio + 1)}
+    assert vhdx.PARTIALLY_PRESENT in states and child._bitmap(0) is not None
+    # The child's 4 KiB overwrite straddles the virtual 32 MiB mark (a block boundary). NTFS wrote the two whole
+    # 4 KiB clusters it touches: their sectors come from the child, the sectors on either side from the base.
+    at = manifest["child_overwrite"]["disk_offset"]
+    assert at < 32 << 20 < at + 4096
+    start, end = at // 4096 * 4096, -(-(at + 4096) // 4096) * 4096
+    runs = list(child.block_runs(start - 512, end - start + 1024))
+    assert runs[0][:3] == (start - 512, 512, "parent") and runs[-1][:3] == (end, 512, "parent")
+    inside = runs[1:-1]
+    assert all(isinstance(where, int) for _, _, where in inside) and sum(n for _, n, _ in inside) == end - start
+    assert any(off == 32 << 20 for off, _, _ in inside)       # split at the block boundary
+
+
+def test_a_copy_taken_while_attached_needs_its_log(windows):
+    d, manifest = windows
+    live = cli.open_any(str(d / "live.vhdx"))
+    grand = cli.open_any(str(d / "grand.vhdx"))
+    assert live.header["log_guid"] != bytes(16) and live.log_replayed == 7
+    # Replayed, its BAT is the detached grandchild's except one block whose allocation Windows had not logged yet
+    # (its data was not in the copy either): a copy of an attached disk is crash-consistent at best.
+    differ = [i for i in range(len(grand.bat)) if grand.bat[i] != live.bat[i]]
+    assert differ == [9] and live.bat[9] & 7 == vhdx.NOT_PRESENT
+    # Without the log, nothing the grandchild wrote is there at all.
+    import struct as _struct
+    live.fh.seek(192 << 10)
+    table = live.fh.read(64 << 10)
+    bat_at = next(off for guid, off, _, _ in (_struct.unpack_from("<16sQII", table, 16 + 32 * i)
+                                              for i in range(_struct.unpack_from("<I", table, 8)[0]))
+                  if guid == vhdx.BAT_GUID)
+    live.fh.seek(bat_at)
+    assert not any(v & 7 for v in _struct.unpack(f"<{len(live.bat)}Q", live.fh.read(8 * len(live.bat))))
+    seen = _ntfs_files(live)
+    child = {f["path"]: f["sha256"] for f in manifest["layers"]["child"]}
+    assert seen["/big.txt"] == child["/big.txt"] and seen["/child.txt"] == child["/child.txt"]
+
+
+def test_explicit_chains_and_wrong_parents(windows, images, tmp_path):
+    d, _ = windows
+    disk = cli.open_any(f"chain:{d / 'grand.vhdx'}+{d / 'child.vhdx'}+{d / 'base.vhdx'}")
+    assert disk.parent.parent.parent is None and disk.describe().endswith("2 parents")
+    with pytest.raises(SystemExit, match="DataWriteGuid .* does not match"):
+        cli.open_any(f"chain:{d / 'grand.vhdx'}+{d / 'base.vhdx'}")       # skips a generation
+    with pytest.raises(SystemExit, match="unique ID .* is not the"):
+        cli.open_any(f"chain:{d / 'vhd-child.vhd'}+{images['vhd']}")              # another dynamic VHD
+    with pytest.raises(SystemExit, match="must be a VHDX"):
+        cli.open_any(f"chain:{d / 'child.vhdx'}+{d / 'vhd-base.vhd'}")
+    with pytest.raises(SystemExit, match="its parent is needed"):
+        cli.open_any(f"chain:{d / 'child.vhdx'}")
+    lonely = tmp_path / "child.vhdx"
+    lonely.write_bytes((d / "child.vhdx").read_bytes())
+    with pytest.raises(SystemExit, match=r"parent could not be opened .*give the parent explicitly as chain:CHILD\+PARENT"):
+        cli.open_any(str(lonely))
+
+
+def test_parent_found_next_to_a_url_keeps_the_query(windows, env):  # noqa: F811
+    import http.server
+    import threading
+    from urllib.parse import urlsplit
+
+    from conftest import RangeHandler
+
+    d, manifest = windows
+    seen = []
+
+    class Directory(RangeHandler):
+        @property
+        def path_on_disk(self):
+            parts = urlsplit(self.path)
+            seen.append((parts.path, parts.query))
+            return d / parts.path.rsplit("/", 1)[-1]
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Directory)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/disks/vhd-child.vhd?sv=test&sig=SECRET"
+        disk = cli.open_any(url)
+        assert disk.parent is not None
+        assert _ntfs_files(disk) == {f["path"]: f["sha256"] for f in manifest["layers"]["vhd-child"]}
+        assert {p for p, _ in seen} == {"/disks/vhd-child.vhd", "/disks/vhd-base.vhd"}
+        assert all(q == "sv=test&sig=SECRET" for _, q in seen)
+    finally:
+        server.shutdown()
+    assert cli._describe(f"chain:{url}+x") == f"chain:http://127.0.0.1:{server.server_port}/disks/vhd-child.vhd+x"
+
+
+def test_gui_opens_a_chain(windows, env, server):  # noqa: F811
+    d, manifest = windows
+    server.json("POST", "/api/disks", {"name": "wchain", "url": f"chain:{d / 'small-child.vhdx'}+{d / 'small.vhdx'}"},
+                expect=201)
+    layout = server.json("GET", "/api/disks/wchain")
+    assert layout["image"] == "VHDX, differencing, 0.25 GiB, 2 MiB blocks, 4096-byte sectors, 1 parent"
+    label = next(v["label"] for v in layout["volumes"] if v["fs_type"] == "ntfs")
+    job = server.json("POST", f"/api/disks/wchain/volumes/{label}/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    from test_gui import vol_url
+
+    names = {row["name"] for row in server.json("GET", vol_url("wchain", label, "ls", path="/"))}
+    assert {"small.txt", "small-child.txt"} <= names
+    server.json("POST", "/api/disks", {"name": "bad", "url": "chain:onlyone"}, expect=400)
