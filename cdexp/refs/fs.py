@@ -22,6 +22,9 @@ File IDs: Windows reports (directory object ID, ordinal) as a 128-bit ID; a dire
 A record moved to another directory without being split (ReFS 3.4) keeps its original ID at +0x88 (ordinal)
 and +0x90 (directory); both are zero otherwise.
 
+ReFS 3.7 (Server 2022) uses the marker form for data, and chunks inline named streams as 3.4 does (the
+marker sits at key+0x08, the chunk offset at key+0x04, the name from key+0x10).
+
 ReFS 3.4 (Server 2019) writes the older attribute layout: no marker word in the key, the type (0x80 data,
 0xB0 named stream) at key+0x08 and the stream name from key+0x0C; data is always extent-backed, with its
 sizes 4 bytes later than on 3.10 and later; a named stream is kept inline in rows of at most 4,072 bytes,
@@ -178,7 +181,7 @@ class RefsFS:
             elif len(key) >= 0x40 and struct.unpack_from("<I", key, 8)[0] == 3:
                 # A named stream's data rows: (stream id at +0x30, sub-stream at +0x38)
                 data_rows[(struct.unpack_from("<I", key, 0x30)[0], struct.unpack_from("<Q", key, 0x38)[0])] = value
-        out = []
+        out, chunks = [], {}
         for key, value in attrs:
             if len(key) < 0x10:
                 continue
@@ -187,16 +190,8 @@ class RefsFS:
                 out.append(self._inline("", value))
             elif kind == 0xB0 and marker == MULTI_MARKER:
                 name = escape_lone_surrogates(key[0x10:].decode("utf-16-le", "surrogatepass"))
-                flags, = struct.unpack_from("<I", value, 0)
-                if flags & NONRESIDENT_STREAM:
-                    size, = struct.unpack_from("<Q", value, 0x20)
-                    stream_id, = struct.unpack_from("<I", value, 0x3C)
-                    data = data_rows.get((stream_id, LIVE_STREAM))
-                    if data is None:
-                        raise RefsError(f"stream {name!r}: no data row for stream id {stream_id:#x}")
-                    out.append(self._extent_stream(name, data, size))
-                else:
-                    out.append(self._inline(name, value))
+                chunks.setdefault(name, []).append((struct.unpack_from("<I", key, 4)[0], value))
+        out.extend(self._named_streams(chunks, data_rows))
         live = data_rows.get((0, LIVE_STREAM))
         if live is not None and not any(s.name == "" for s in out):
             out.insert(0, self._extent_stream("", live, entry.size))
@@ -211,14 +206,26 @@ class RefsFS:
             elif kind == 0xB0:
                 name = escape_lone_surrogates(key[12:].decode("utf-16-le", "surrogatepass"))
                 chunks.setdefault(name, []).append((struct.unpack_from("<I", key, 4)[0], value))
+        out.extend(self._named_streams(chunks, {}))
+        return out
+
+    def _named_streams(self, chunks: dict, data_rows: dict) -> list[Stream]:
+        """Named streams from their rows. A stream kept inline may span several rows of at most 4,072 bytes
+        (ReFS 3.4 and 3.7), keyed by their offset (u32 at key+0x04); the first starts with the 60-byte header.
+        An extent-backed one (flag 0x10000000) names, at +0x3C, the stream id of its data rows."""
+        out = []
         for name, parts in chunks.items():
-            parts.sort()
+            parts.sort(key=lambda p: p[0])
             first = parts[0][1]
-            if struct.unpack_from("<I", first, 0)[0] & NONRESIDENT_STREAM:
-                raise RefsError(f"stream {name!r}: an extent-backed named stream in the ReFS 3.4 layout is not "
-                                f"supported yet")
-            content_offset, summary = struct.unpack_from("<II", first, 0x08)
             size, = struct.unpack_from("<Q", first, 0x20)
+            if struct.unpack_from("<I", first, 0)[0] & NONRESIDENT_STREAM:
+                stream_id, = struct.unpack_from("<I", first, 0x3C)
+                data = data_rows.get((stream_id, LIVE_STREAM))
+                if data is None:
+                    raise RefsError(f"stream {name!r}: no data row for stream id {stream_id:#x}")
+                out.append(self._extent_stream(name, data, size))
+                continue
+            content_offset, summary = struct.unpack_from("<II", first, 0x08)
             start = content_offset + summary
             data = b"".join(v for _, v in parts)[start:start + size]
             if len(data) != size:

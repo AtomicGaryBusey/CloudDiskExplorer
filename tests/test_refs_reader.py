@@ -1,10 +1,13 @@
 """The ReFS reader (cdexp/refs/minstore.py, cdexp/refs/fs.py) against volumes Windows made.
 
-tests/fixtures/refs-2019.vhd.xz (ReFS 3.4, Windows Server 2019) and refs-2025.vhd.xz (ReFS 3.14, Windows Server
-2025): 2 GiB fixed VHDs built by tests/azure/seed-refs.ps1, each with a manifest Windows wrote of every entry
+tests/fixtures/refs-2019.vhd.xz (ReFS 3.4, Windows Server 2019), refs-2022.vhd.xz (ReFS 3.7, Server 2022) and
+refs-2025.vhd.xz (ReFS 3.14, Server 2025): 2 GiB fixed VHDs built by tests/azure/seed-refs.ps1, each with a manifest Windows wrote of every entry
 (128-bit file ID, the four times, attributes, SHA-256 of the data and of each named stream) and of what was
 deleted, renamed, moved and overwritten. Each VHD was detached on the VM that made it and copied out of a
 snapshot of that VM's disk with cdexp; its SHA-256 matches the one Windows recorded after detaching it.
+Except refs-2022: it was made on a BitLocker volume, where space never written (or trimmed) on the Azure disk
+reads back as BitLocker's decryption of zeros, random-looking bytes. Every 4 KiB block whose ciphertext was all
+zeros (503,887 of them, none holding file data) was zeroed before compression, so its hash differs.
 """
 
 import hashlib
@@ -20,7 +23,7 @@ from cdexp.refs.minstore import Minstore, crc32c, crc64_nvme
 from test_floppy import FIXTURES
 
 # A 64 KiB-cluster volume from Server 2025 also reads with no differences, but is not committed.
-VOLUMES = {"2019": ("3.4", 2040, 4096), "2025": ("3.14", 2040, 4096)}
+VOLUMES = {"2019": ("3.4", 2040, 4096), "2022": ("3.7", 2041, 4096), "2025": ("3.14", 2040, 4096)}
 PARTITION = 16 << 20   # the ReFS partition's offset in each VHD (GPT, after the Microsoft reserved partition)
 
 
@@ -106,6 +109,10 @@ def test_features_each_version_has(volume):
     if name == "2019":      # ReFS 3.4: no hard links, streams below 128 KiB only (the 200 KiB one is left empty)
         assert fs.lookup("/docs/hardlink.txt") is None
         assert {s.name: s.size for s in fs.streams(readme)}["big"] == 0
+    elif name == "2022":    # ReFS 3.7: hard links, but streams below 128 KiB only, kept inline in chunks
+        assert fs.lookup("/docs/hardlink.txt").file_id == readme.file_id
+        sizes = {s.name: s.size for s in fs.streams(readme)}
+        assert sizes["big"] == 0 and sizes["mid"] == 64 * 1024
     else:
         assert fs.lookup("/docs/hardlink.txt").file_id == readme.file_id
         assert {s.name: s.size for s in fs.streams(readme)}["big"] == 200 * 1024

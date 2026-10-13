@@ -133,7 +133,7 @@ records the operating system's own view (sizes and SHA-256 values) as ground tru
 | `exfat.img.gz`, `exfat.json` | `make-exfat.sh` | 310 files: long and Unicode names, a 300-entry directory over several clusters, interleaved fragmented files, a file extended without writing, a recoverable deleted file | `test_exfat.py` |
 | `emoji.img.gz`, `emoji.json` | `make-emoji.sh` (Docker) | ext4, XFS, NTFS, exFAT and FAT32 with emoji names (single, a ZWJ family, a skin tone, VS16, a flag, an emoji folder, a 60-emoji name), each file holding its own name; a lone UTF-16 surrogate patched into an NTFS name; non-UTF-8 bytes in an ext4/XFS name | `test_emoji.py` |
 | `floppy-1440.img.gz`, `floppy-720.img.gz` | `make-floppy.sh` (macOS) | Raw sector dumps of a 1.44 MB and a 720 KB FAT12 floppy (no partition table, label FLOPPY): long names, a non-ASCII name, a 216 KB file over many clusters | `test_floppy.py` (CLI layers and the GUI API) |
-| `refs-2019.vhd.xz`, `refs-2025.vhd.xz` and their `.json.xz` manifests | `tests/azure/seed-refs.ps1` on Windows Server 2019 and 2025 (Azure VMs; launched with `tests/azure/launch-task.py`) | 2 GiB ReFS 3.4 and 3.14 volumes (4 KiB clusters; a 64 KiB-cluster one is kept out of git, see the research log): small, large, fragmented, sparse, extended, block-cloned and integrity-stream files, named streams, hard links, symbolic links and a junction, 2,000 files in one directory, 12 nested levels, API-set times, Unicode names; deleted, renamed, moved and overwritten files. The manifest is what Windows saw | `test_refs_reader.py` |
+| `refs-2019.vhd.xz`, `refs-2022.vhd.xz`, `refs-2025.vhd.xz` and their `.json.xz` manifests | `tests/azure/seed-refs.ps1` on Windows Server 2019, 2022 and 2025 (Azure VMs; launched with `tests/azure/launch-task.py`) | 2 GiB ReFS 3.4, 3.7 and 3.14 volumes (4 KiB clusters; a 64 KiB-cluster one is kept out of git, see the research log): small, large, fragmented, sparse, extended, block-cloned and integrity-stream files, named streams, hard links, symbolic links and a junction, 2,000 files in one directory, 12 nested levels, API-set times, Unicode names; deleted, renamed, moved and overwritten files. The manifest is what Windows saw | `test_refs_reader.py` |
 | `optical-mac.iso.gz` | `make-optical.sh mac` (macOS, `hdiutil makehybrid`) | UDF + Joliet + ISO 9660; emoji stored as UTF-16 surrogate pairs | `test_optical.py` |
 | `optical-xorriso.iso.gz`, `optical-udf.img.gz`, `optical-vat.img.gz` | `make-optical.sh linux` (Docker) | Rock Ridge + Joliet + ISO 9660 (xorriso); a UDF-only image written by the Linux driver (small files embedded in their file entries, a deleted file); an empty DVD-R file system from mkudffs (a virtual partition with a VAT) | `test_optical.py` |
 | `optical-session2.iso.gz` | `xorriso -as mkisofs -R -J -C 0,11700` (Docker) | A file system mastered for a second session starting at sector 11700 | `test_rawcd.py` (CD-Extra) |
@@ -357,7 +357,10 @@ For that, Cloud Disk Explorer is checked against test VMs seeded with known cont
 `seed-refs.ps1` builds `DIR\refs-TAG.vhd` (a ReFS volume, detached at the end) and `refs-TAG.json` (Windows'
 manifest of it). Copy both out of a snapshot of the VM's disk with `cdexp azure open --snapshot` and
 `cdexp cp`, check the VHD's SHA-256 against `vhd_sha256` in the manifest, then compress them with `xz -9`.
-Never attach the VHD on another Windows version: mounting upgrades a ReFS volume.
+Never attach the VHD on another Windows version: mounting upgrades a ReFS volume. If the VHD sat on a
+BitLocker volume (the Server 2022 test VM's `T:`), its unwritten space reads as random bytes (BitLocker
+decrypting zeros) and does not compress: zero every block whose ciphertext on the disk is all zeros first,
+as was done for `refs-2022.vhd.xz` (see the research log, section 24).
 
 `seed-linux-ade.sh` partitions and formats the LUN 0 data disk as ext4 (label `azvhd-data`) if it
 has no partition yet, mounts it at `/data` by UUID through `/etc/fstab` (as Azure Disk Encryption

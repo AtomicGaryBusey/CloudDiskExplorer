@@ -1,6 +1,6 @@
 # Design: ReFS support (game plan)
 
-Status: **approved, in progress** (2026-10-13): phase 0 done; phase 1 done for Server 2019 and 2025 (2022 to come); phase 2 well under way (see [Progress](#progress)). Research notes behind it: the three papers, the web references and the
+Status: **approved, in progress** (2026-10-13): phase 0 done; phase 1 done (Server 2019, 2022 and 2025); phase 2 well under way (see [Progress](#progress)). Research notes behind it: the three papers, the web references and the
 open-source parsers listed under [Sources](#sources).
 
 ## Why, and how much
@@ -79,9 +79,9 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
 ## Progress
 
 - **Phase 1** (2026-10-13): `tests/azure/seed-refs.ps1` volumes from Server 2019 (ReFS 3.4) and Server 2025
-  (ReFS 3.14, 4 KiB and 64 KiB clusters), with Windows' manifests. The 3.4 and 3.14 4 KiB volumes are
-  `tests/fixtures/refs-*.vhd.xz` and `refs-*.json.xz` (1.5 MB together); the 64 KiB one is not
-  committed. Server 2022 (ReFS 3.7) to come. forefst's sample images are
+  (ReFS 3.14, 4 KiB and 64 KiB clusters), with Windows' manifests. Server 2022 (ReFS 3.7) followed. The 3.4, 3.7 and
+  3.14 4 KiB volumes are `tests/fixtures/refs-*.vhd.xz` and `refs-*.json.xz` (2.3 MB together); the 64 KiB one is not
+  committed. forefst's sample images are
   large (one unpacks to 2 TB with tens of GB of real data), so they are not used in tests.
 - **Phase 2, done so far**: boot record (checksum checked), superblock (three copies, newest clock),
   checkpoints (self-checksum verified, newest valid wins), direct and indirect root lists, page references
@@ -93,7 +93,7 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   file and stream with Windows' manifest on each fixture.
 - **Phase 2, still open**: reparse point targets (symlinks and junctions are listed, not resolved),
   per-cluster checksummed extents (CRC-32C after each record; integrity streams read correctly, the
-  checksums are not checked yet), valid data length beyond the tests' cases, ReFS 3.7 and 3.9/3.10 volumes.
+  checksums are not checked yet), valid data length beyond the tests' cases, ReFS 3.9/3.10 volumes.
   Nothing is wired into `cdexp` commands or the GUI yet (phase 3); `cdexp info` still says "not browsable
   yet".
 
