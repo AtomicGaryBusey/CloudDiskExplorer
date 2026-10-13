@@ -165,6 +165,8 @@ class App:
                 raise ApiError(400, f"cannot read {url[1:]}", "bad_url") from None
             if not held.startswith(("http://", "https://")) or any(c.isspace() for c in held):
                 raise ApiError(400, f"{url[1:]} does not contain a single http(s) URL", "bad_url")
+        elif url.startswith("gcp://"):
+            raise ApiError(400, "a gcp:// source is made by gcp open (it needs its reader VM's token)", "bad_url")
         elif url.startswith("ebs://"):
             from ..blob import RemoteError
             from ..ebs import parse
@@ -500,6 +502,44 @@ class App:
         job = self.jobs.start("aws", f"Open {target.strip()} as {name}", work, disk=name)
         return {"job": job.to_json()}
 
+    def gcp_open(self, body):
+        """`cdexp gcp open` as a job: a reader VM takes a minute or two to start."""
+        target, name = body.get("target"), body.get("name")
+        if not isinstance(target, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", target.strip()):
+            raise ApiError(400, "target (a snapshot or disk name) is required", "bad_request")
+        if not isinstance(name, str) or not NAME_RE.match(name):
+            raise ApiError(400, "a name is required (no slashes or control characters)", "bad_name")
+        if name in cli._load_sources():
+            raise ApiError(409, f"{name!r} is already a saved name; choose another, or remove it first", "name_taken")
+        project, zone = _gcp_where(body)
+        snapshot = body.get("snapshot") is True
+
+        def work(job):
+            _gcp_call(lambda: cli.gcp_open(target.strip(), name, snapshot, project, zone,
+                                           lambda message: job.update(str(message), None)))
+            self.library.forget(name)
+            return f"Opened {name}; it is in the disk list (its reader VM runs until you close it)"
+
+        job = self.jobs.start("gcp", f"Open {target.strip()} as {name}", work, disk=name)
+        return {"job": job.to_json()}
+
+    def gcp_close(self, name, body):
+        """`cdexp gcp close` as a job: deleting the reader VM takes a minute."""
+        entry = cli._gcp_state().get(name)
+        if entry is None:
+            raise ApiError(404, f"{name!r} was not opened with gcp open", "not_found")
+        delete_snapshot = bool(body.get("delete_snapshot"))
+        if delete_snapshot and not entry.get("created_by_cdexp"):
+            raise ApiError(409, "refusing to delete a snapshot Cloud Disk Explorer did not create", "not_ours")
+        self.library.forget(name)  # closes the disk and its tunnel
+
+        def work(job):
+            _gcp_call(lambda: cli.gcp_close(name, delete_snapshot, lambda message: job.update(str(message), None)))
+            return f"Closed {name}: its reader VM and disk are deleted"
+
+        job = self.jobs.start("gcp", f"Close {name}", work, disk=name)
+        return {"job": job.to_json()}
+
     def start_export(self, name, label, body):
         state = self.volume(name, label)
         paths = body.get("paths")
@@ -580,6 +620,30 @@ def _aws_call(func):
         return func()
     except (AwsError, RemoteError) as exc:
         raise ApiError(502, scrub(f"aws: {exc}"), "aws") from None
+    except SystemExit as exc:
+        raise ApiError(400, scrub(str(exc.code)), "bad_request") from None
+
+
+def _gcp_where(params: dict) -> tuple[str | None, str | None]:
+    """(project, zone) from a query or body; None for either means gcloud's default (or the disk's zone)."""
+    out = []
+    for key in ("project", "zone"):
+        value = params.get(key) or None
+        if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", value)):
+            raise ApiError(400, f"{key} must be an ID like my-project-123 or us-central1-a", "bad_request")
+        out.append(value)
+    return out[0], out[1]
+
+
+def _gcp_call(func):
+    """Run a gcloud-backed call; its errors become 502 gcp (bad input from the CLI's checks, 400)."""
+    from ..blob import RemoteError
+    from ..gcp import GcpError
+
+    try:
+        return func()
+    except (GcpError, RemoteError) as exc:
+        raise ApiError(502, scrub(f"gcp: {exc}"), "gcp") from None
     except SystemExit as exc:
         raise ApiError(400, scrub(str(exc.code)), "bad_request") from None
 
@@ -840,6 +904,27 @@ class Handler(BaseHTTPRequestHandler):
                 _azure_call(lambda: cli.azure_close(name, bool(body.get("delete_snapshot")), lambda *_: None))
                 app.library.forget(name)
                 return self._json(200, {"closed": name})
+            case ("GET", "gcp", "projects"):
+                from .. import gcp
+
+                return self._json(200, _gcp_call(lambda: {"projects": gcp.projects(),
+                                                          "default": gcp.default_project()}))
+            case ("GET", "gcp", "resources"):
+                project, _ = _gcp_where(query)
+                from .. import gcp
+
+                def listing():
+                    where = project or gcp.default_project()
+                    if not where:
+                        raise SystemExit("no project: choose one, or `gcloud config set project ID`")
+                    return {"project": where, "resources": gcp.resources(where)}
+                return self._json(200, _gcp_call(listing))
+            case ("GET", "gcp", "opened"):
+                return self._json(200, cli._gcp_state())
+            case ("POST", "gcp", "open"):
+                return self._json(202, app.gcp_open(self._body()))
+            case ("POST", "gcp", "opened", name, "close"):
+                return self._json(202, app.gcp_close(name, self._body()))
             case ("GET", "aws", "profiles"):
                 return self._json(200, {"profiles": _aws_profiles(), "default": os.environ.get("AWS_PROFILE")})
             case ("GET", "aws", "identity"):

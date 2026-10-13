@@ -235,6 +235,11 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `POST` | [`/api/azure/open`](#azure) | 202 | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it |
 | `POST` | [`/api/azure/opened/{name}/renew`](#azure) | 200 | Grant a new SAS |
 | `POST` | [`/api/azure/opened/{name}/close`](#azure) | 200 | Revoke the SAS; optionally delete a snapshot Cloud Disk Explorer created |
+| `GET` | [`/api/gcp/projects`](#google-cloud) | 200 | Projects gcloud can see, and its default |
+| `GET` | [`/api/gcp/resources`](#google-cloud) | 200 | Disks and snapshots in a project (`gcp disks`) |
+| `GET` | [`/api/gcp/opened`](#google-cloud) | 200 | Names opened with `gcp open` (reader VMs running) |
+| `POST` | [`/api/gcp/open`](#google-cloud) | 202 | Start a reader VM for a snapshot (optionally snapshot a disk first) |
+| `POST` | [`/api/gcp/opened/{name}/close`](#google-cloud) | 202 | Delete the reader VM and its disk; optionally a snapshot Cloud Disk Explorer created |
 | `GET` | [`/api/aws/profiles`](#aws) | 200 | AWS CLI profiles on this machine |
 | `GET` | [`/api/aws/identity`](#aws) | 200 | The account and identity signed in (`aws accounts`) |
 | `GET` | [`/api/aws/resources`](#aws) | 200 | EBS volumes and the account's snapshots in a region (`aws disks`) |
@@ -764,6 +769,22 @@ optional everywhere (empty: `$AWS_PROFILE` or the default chain, and the profile
 Errors: `502 aws` with the AWS message, `400 bad_request`. `POST /api/disks` also accepts
 `ebs://SNAPSHOT?region=R&profile=P` as `url`.
 
+### Google Cloud
+
+These run `gcloud`, as the CLI does. `project` defaults to gcloud's.
+
+- `GET /api/gcp/projects`: `{"projects": [{"id", "name", "number"}], "default"}`.
+- `GET /api/gcp/resources?project=ID`: `{"project", "resources": [{"kind": "disk"|"snapshot", "name", "zone",
+  "sizeGb", "state", "instance", "source", "encrypted", "created_by_cdexp"}]}`. Reader disks are left out.
+- `GET /api/gcp/opened`: `{"NAME": {"project", "zone", "snapshot", "vm", "disk", "created_by_cdexp", "started"}}`.
+- `POST /api/gcp/open` `{"target", "name", "snapshot": bool, "project", "zone"}`: a job (kind `gcp`) that
+  creates the reader disk and VM and waits until it serves. `snapshot` must be `true` for a disk.
+- `POST /api/gcp/opened/{name}/close` `{"delete_snapshot": bool}`: a job (kind `gcp`). Deleting a
+  snapshot Cloud Disk Explorer did not create is refused (`409 not_ours`).
+
+Errors: `502 gcp` with the gcloud message, `400 bad_request`. `POST /api/disks` refuses `gcp://`
+sources: they are made by `gcp open`, which holds the reader's token.
+
 ### The Explorer tree: where each disk lives
 
 `GET /api/disks` gives each disk a `placement`, which the Explorer tree groups by:
@@ -780,6 +801,7 @@ Errors: `502 aws` with the AWS message, `400 bad_request`. `POST /api/disks` als
 |---|---|---|---|
 | `azure` | `snapshot`, `disk` | tenant, subscription, `resource_group`, `resource_name`, `resource_id`, `vm` (disk's VM, or the snapshot's source disk's VM when known), `source_disk` | Azure → tenant → subscription → resource group → Virtual machines → VM (or Disks and snapshots) |
 | `azure` | `blob` | tenant, subscription and `resource_group` when known (`null` until located), `storage_account`, `container`, `blob` | … → resource group → Storage accounts → account → container → blob |
+| `gcp` | `snapshot` | `project`, `zone`, `resource_name` (snapshot), `instance` (VM of the source disk), `source_disk` | Google Cloud → project → zone → VM instances → VM (or Disks and snapshots) |
 | `aws` | `snapshot` | `account`, `region`, `resource_id` (snapshot ID), `resource_name` (Name tag), `instance`, `instance_name`, `volume` | AWS → account → region → Instances → instance (or Volumes and snapshots) |
 | `unplaced` | — | `host` | Unplaced SAS URLs (a managed snapshot's SAS URL names no snapshot) |
 | `local` | — | `path` | Local images |

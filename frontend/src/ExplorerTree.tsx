@@ -4,6 +4,8 @@
 //                                                  → Storage accounts → account → container → blob
 //   AWS → account → region → Instances → instance → snapshots
 //                         → Volumes and snapshots
+//   Google Cloud → project → zone → VM instances → instance → snapshots (read through a reader VM)
+//                               → Disks and snapshots
 //   Local images · Unplaced SAS URLs
 // then, below each saved disk, its volumes, filesystem root and folders (unchanged). Saved disks are
 // placed by their `placement` (GET /api/disks). With "Show all Azure resources" on, everything the
@@ -37,6 +39,7 @@ import {
   Camera20Regular,
   Cloud20Regular,
   CloudArchive20Regular,
+  CloudDatabase20Regular,
   Globe20Regular,
   Server20Regular,
   Cube20Regular,
@@ -437,6 +440,7 @@ export function ExplorerTree(props: Props) {
   const grouped = useMemo(() => {
     const local: DiskSummary[] = [];
     const aws: DiskSummary[] = [];
+    const gcp: DiskSummary[] = [];
     const unplaced: DiskSummary[] = [];
     const other: DiskSummary[] = [];
     const unlocated: DiskSummary[] = [];
@@ -446,6 +450,7 @@ export function ExplorerTree(props: Props) {
       if (!p) other.push(d);
       else if (p.cloud === "local") local.push(d);
       else if (p.cloud === "aws") aws.push(d);
+      else if (p.cloud === "gcp") gcp.push(d);
       else if (p.cloud === "unplaced") unplaced.push(d);
       else if (p.subscription_id) {
         const key = lc(p.subscription_id);
@@ -453,7 +458,7 @@ export function ExplorerTree(props: Props) {
       } else unlocated.push(d);
     }
     const sort = byName<DiskSummary>((d) => d.name);
-    return { local: local.sort(sort), aws: aws.sort(sort), unplaced: unplaced.sort(sort), other: other.sort(sort), unlocated: unlocated.sort(sort), bySub };
+    return { local: local.sort(sort), aws: aws.sort(sort), gcp: gcp.sort(sort), unplaced: unplaced.sort(sort), other: other.sort(sort), unlocated: unlocated.sort(sort), bySub };
   }, [disks]);
 
   /** Tenants → subscriptions, from az (when signed in) merged with the saved placements. */
@@ -1038,6 +1043,52 @@ export function ExplorerTree(props: Props) {
       );
   };
 
+  /** Google Cloud snapshots read through a reader VM: project → zone → (VM instances → VM | Disks and snapshots). */
+  const renderGcp = () => {
+    const tree = new Map<string, Map<string, DiskSummary[]>>();
+    for (const d of grouped.gcp) {
+      const p = d.placement!;
+      const zones = tree.get(p.project ?? "") ?? new Map<string, DiskSummary[]>();
+      zones.set(p.zone ?? "", [...(zones.get(p.zone ?? "") ?? []), d]);
+      tree.set(p.project ?? "", zones);
+    }
+    return [...tree.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([project, zones]) =>
+        branch(`gcp${SEP}${project}`, <Building20Regular />, project || "Project not known", () =>
+          [...zones.entries()]
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([zone, list]) => {
+              const base = `gcp${SEP}${project}${SEP}${zone}`;
+              const byVm = new Map<string, DiskSummary[]>();
+              const loose: DiskSummary[] = [];
+              for (const d of list) {
+                const vm = d.placement!.instance;
+                if (vm) byVm.set(vm, [...(byVm.get(vm) ?? []), d]);
+                else loose.push(d);
+              }
+              const label = (d: DiskSummary) => d.placement!.resource_name ?? d.name;
+              return branch(base, <Globe20Regular />, zone || "Zone not known", () => [
+                byVm.size > 0 &&
+                  branch(`${base}${SEP}I`, <Server20Regular />, "VM instances", () =>
+                    [...byVm.entries()]
+                      .sort(([a], [b]) => a.localeCompare(b))
+                      .map(([vm, disks]) =>
+                        branch(`${base}${SEP}I${SEP}${vm}`, <Desktop20Regular />, vm, () =>
+                          disks.map((d) => renderDisk(d, <Camera20Regular />, label(d))),
+                        ),
+                      ),
+                  ),
+                loose.length > 0 &&
+                  branch(`${base}${SEP}V`, <BoxMultiple20Regular />, "Disks and snapshots", () =>
+                    loose.map((d) => renderDisk(d, <Camera20Regular />, label(d))),
+                  ),
+              ]);
+            }),
+        ),
+      );
+  };
+
   const root = (value: string, icon: React.ReactElement, label: string, list: DiskSummary[], diskIcon: React.ReactElement) =>
     list.length > 0 && branch(value, icon, label, () => list.map((d) => renderDisk(d, diskIcon)));
 
@@ -1082,6 +1133,7 @@ export function ExplorerTree(props: Props) {
             <>
               {branch("azure", <Cloud20Regular />, "Azure", renderAzure)}
               {grouped.aws.length > 0 && branch("aws", <CloudArchive20Regular />, "AWS", renderAws)}
+              {grouped.gcp.length > 0 && branch("gcp", <CloudDatabase20Regular />, "Google Cloud", renderGcp)}
               {root("local", <Laptop20Regular />, "Local images", grouped.local, <HardDrive20Regular />)}
               {root("unplaced", <QuestionCircle20Regular />, "Unplaced SAS URLs", grouped.unplaced, <HardDrive20Regular />)}
               {root("other", <Folder20Regular />, "Other disks", grouped.other, <HardDrive20Regular />)}

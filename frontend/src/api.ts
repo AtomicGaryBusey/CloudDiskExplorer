@@ -72,7 +72,10 @@ export const entryKey = (e: Pick<Entry, "path" | "ref" | "deleted" | "stream">) 
 
 /** Where a saved disk lives, for the Explorer tree (see docs/reference/gui-api.md). */
 export interface Placement {
-  cloud: "azure" | "aws" | "unplaced" | "local";
+  cloud: "azure" | "aws" | "gcp" | "unplaced" | "local";
+  /** Google Cloud: project and zone of a snapshot read through a reader VM. */
+  project?: string | null;
+  zone?: string | null;
   /** AWS: account ID, region, and the instance and volume a snapshot came from. */
   account?: string | null;
   region?: string | null;
@@ -162,7 +165,7 @@ export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 
 export interface Job {
   id: string;
-  kind: "index" | "export" | "analysis" | "azure" | "aws";
+  kind: "index" | "export" | "analysis" | "azure" | "aws" | "gcp";
   title: string;
   progress: number | null;
   status: "running" | "done" | "error" | "cancelled";
@@ -270,6 +273,36 @@ export interface AwsResource {
   started?: string | null;
   description?: string | null;
   created_by_cdexp?: boolean;
+}
+
+export interface GcpProject {
+  id: string;
+  name: string | null;
+  number: string | null;
+}
+
+/** A persistent disk or snapshot (`cdexp gcp disks`). */
+export interface GcpResource {
+  kind: "disk" | "snapshot";
+  name: string;
+  zone: string | null;
+  sizeGb: number;
+  state: string | null;
+  instance: string | null;
+  source: string | null;
+  encrypted: boolean;
+  created?: string | null;
+  created_by_cdexp: boolean;
+}
+
+export interface GcpOpened {
+  project: string;
+  zone: string;
+  snapshot: string;
+  vm: string;
+  disk: string;
+  created_by_cdexp: boolean;
+  started: number;
 }
 
 export interface AwsOpened {
@@ -445,6 +478,14 @@ export const api = {
     (await call<{ placement: Placement }>("POST", `/api/disks/${enc(name)}/locate`)).data,
   placeDisk: async (name: string, resourceId: string) =>
     (await call<{ placement: Placement }>("POST", `/api/disks/${enc(name)}/place`, { resource_id: resourceId })).data,
+  gcpProjects: async () => (await call<{ projects: GcpProject[]; default: string | null }>("GET", "/api/gcp/projects")).data,
+  gcpResources: async (project: string) =>
+    (await call<{ project: string; resources: GcpResource[] }>("GET", `/api/gcp/resources?project=${enc(project)}`)).data,
+  gcpOpened: async () => (await call<Record<string, GcpOpened>>("GET", "/api/gcp/opened")).data,
+  gcpOpen: async (body: { target: string; name: string; snapshot: boolean; project?: string; zone?: string }) =>
+    (await call<{ job: Job }>("POST", "/api/gcp/open", body)).data.job,
+  gcpClose: async (name: string, deleteSnapshot: boolean) =>
+    (await call<{ job: Job }>("POST", `/api/gcp/opened/${enc(name)}/close`, { delete_snapshot: deleteSnapshot })).data.job,
   awsProfiles: async () => (await call<{ profiles: string[]; default: string | null }>("GET", "/api/aws/profiles")).data,
   awsIdentity: async (profile: string, region: string) =>
     (await call<AwsIdentity>("GET", `/api/aws/identity?profile=${enc(profile)}&region=${enc(region)}`)).data,

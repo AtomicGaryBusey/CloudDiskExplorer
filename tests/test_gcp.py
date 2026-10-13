@@ -163,3 +163,44 @@ def test_stop_reader_refuses_what_it_did_not_make(monkeypatch):
     with pytest.raises(gcp.GcpError, match="refusing"):
         gcp.stop_reader("web-1", "web-1-boot", ZONE, PROJECT)
     assert not any("delete" in call for call in calls)
+
+
+# -- the GUI's Google Cloud view ----------------------------------------------------------------
+
+@pytest.fixture
+def gui(fake_cloud):
+    from cdexp.gui.server import make_server
+    from test_gui import Client
+
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    client = Client(app.port, app.token)
+    yield client
+    httpd.shutdown()
+    httpd.server_close()
+    app.library.close()
+
+
+def test_gui_open_read_and_close(gui, fake_cloud):
+    made, stopped, deleted = fake_cloud
+    job = gui.json("POST", "/api/gcp/open", {"target": "web-1-boot", "name": "boot"}, expect=202)["job"]
+    assert gui.wait_job(job["id"])["status"] == "error" and made == []  # a disk needs snapshot: true
+    job = gui.json("POST", "/api/gcp/open", {"target": "nightly", "name": "web"}, expect=202)["job"]
+    assert gui.wait_job(job["id"])["status"] == "done"
+    disk = next(d for d in gui.json("GET", "/api/disks") if d["name"] == "web")
+    assert disk["placement"]["cloud"] == "gcp" and disk["placement"]["instance"] == "web-1"
+    layout = gui.json("GET", "/api/disks/web")
+    assert [v["fs_type"] for v in layout["volumes"]] == ["ext", "xfs", "ntfs"]
+    token = gcp.token_file(gui.json("GET", "/api/gcp/opened")["web"]["vm"]).read_text()
+    assert all(token.encode() not in body for body in gui.bodies)
+    gui.json("POST", "/api/gcp/opened/web/close", {"delete_snapshot": True}, expect=409)
+    job = gui.json("POST", "/api/gcp/opened/web/close", {}, expect=202)["job"]
+    assert gui.wait_job(job["id"])["status"] == "done" and len(stopped) == 1
+    assert gui.json("GET", "/api/gcp/opened") == {}
+    gui.json("POST", "/api/gcp/opened/web/close", {}, expect=404)
+
+
+def test_gui_rejects_bad_input(gui):
+    gui.json("GET", "/api/gcp/resources?project=Bad_Project", expect=400)
+    gui.json("POST", "/api/gcp/open", {"target": "x; rm", "name": "n"}, expect=400)
+    gui.json("POST", "/api/disks", {"name": "g", "url": f"gcp://{PROJECT}/{ZONE}/vm-1"}, expect=400)

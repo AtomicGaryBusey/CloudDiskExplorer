@@ -37,4 +37,7 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `30-snapshot-and-open-dark.png` | Snapshot and open… on a VM's disk (dark theme): the box that allows the write to the subscription must be ticked |
 | `31-aws-explorer-tree.png` | AWS in the Explorer tree (a fictional account, `111122223333` from the AWS documentation): account → region → Instances → instance → EBS snapshot → volumes, read through the EBS direct APIs |
 | `32-aws-view.png` | The AWS view (`cdexp aws accounts`, `disks`, `open`, `close`): a profile and region, the volumes and snapshots grouped by instance, and what is opened |
+| `34-gcp-explorer-tree.png` | Google Cloud in the Explorer tree (a fictional project): project → zone → VM instances → VM → snapshot → volumes, read through a reader VM |
+| `35-gcp-view.png` | The Google Cloud view (`cdexp gcp projects`, `disks`, `open`, `close`): disks and snapshots by VM, and the readers that are running |
+| `36-gcp-open-reader.png` | Open… on a snapshot: what the reader VM is, what it writes to the project and that it costs until closed |
 | `33-aws-snapshot-and-open.png` | Open… on an EBS volume: as on Azure, the box that allows a snapshot (a write to the AWS account) must be ticked |

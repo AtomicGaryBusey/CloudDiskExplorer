@@ -1,6 +1,6 @@
 # Design: Google Cloud persistent disk snapshots
 
-Status: **researched, proposed** (2026-10-12). Not built yet.
+Status: **built** (2026-10-12): route A, the reader VM. Route B (export) is not built.
 
 ## The question
 
@@ -69,7 +69,25 @@ read with `dissect.hypervisor` (not yet a dependency).
 
 B can come later as `--via export` for cases where a copy in Cloud Storage is wanted.
 
-## Plan
+## Built and measured (2026-10-12)
+
+- `cdexp/gcp_reader.py` (the server) and `cdexp/gcp.py` (gcloud, the reader VM, the tunnel); `cdexp gcp
+  projects/disks/open/close`; the GUI's Google Cloud view and Explorer tree branch.
+- The reader runs as a systemd `DynamicUser` with only the `disk` group, `ProtectSystem=strict` and
+  `NoNewPrivileges`; the token reaches it through instance metadata (readable by whoever can read the VM's
+  metadata in the project, and useless without IAP tunnel rights as well).
+- In the owner's test project (us-central1-a): `gcp open` on a 1 GiB snapshot of the
+  multi-filesystem fixture served in 68 s (VM creation, boot, IAP reachable); all 912 files on ext4, XFS
+  and NTFS matched the manifest; `gcp close` deleted the VM, its disk and the firewall rule.
+- `gcloud start-iap-tunnel` exits when its first connection test fails, which it does until the VM has
+  booted ("Failed to lookup instance"): the tunnel is retried until the reader answers.
+- **Throughput through IAP: 6-7 MiB/s**, from Washington State to us-central1, for 4 MiB range reads:
+  the same with 1, 8 or 16 parallel requests, with 1, 4 or 8 tunnels, with NumPy in gcloud's Python,
+  and with data already in the VM's page cache. So the limit is IAP's forwarding, not the disk or VM.
+  Enough for browsing, indexing and extracting files; slow for bulk copies (a 1 GiB $MFT takes about
+  2.5 minutes). A direct connection was not measured (see TODO.md).
+
+## Plan (as proposed)
 
 | # | Step | Size |
 |---|---|---|

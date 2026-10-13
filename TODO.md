@@ -32,10 +32,15 @@ Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
 
 ## Google Cloud support
 
-Wanted by the owner if possible (2026-10-12). Possible, but not like Azure or AWS: Google Cloud has no API
-that reads snapshot data, so a reader VM serves a disk made from the snapshot (read-only, through an IAP
-tunnel), or the disk is exported to Cloud Storage. Plan and evidence: [docs/design/gcp.md](docs/design/gcp.md).
-Needs a signed-in `gcloud`, a test project and approval to create a disk and VM there.
+Done on 2026-10-12 through a reader VM ([docs/design/gcp.md](docs/design/gcp.md)). Still open:
+
+- The IAP tunnel carries about 7 MiB/s. A direct connection (an external IP admitted only from the
+  investigator's address, with TLS and the token) is likely much faster; measuring it needs the owner's OK
+  (it exposes the reader to the internet, if only to one address).
+- Reuse the local cache when the same snapshot is opened again (the cache is keyed by the reader VM today).
+- Export to Cloud Storage (`--via export`) for a stable copy.
+- Test resources in the owner's test project: disk `cdexp-test-multifs` and snapshot
+  `cdexp-test-multifs-snap` (1 GiB, the multi-filesystem fixture).
 
 ## Research
 

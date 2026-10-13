@@ -30,7 +30,11 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
           <MessageBarBody>{state.error}</MessageBarBody>
         </MessageBar>
         <p>
-          If the SAS URL has expired, add the disk again under the same name with a new URL.{" "}
+          {/EBS|aws:/.test(state.error)
+            ? "If your AWS sign-in has expired, run aws login (or aws sso login) and retry."
+            : /gcp|IAP|reader VM/.test(state.error)
+              ? "A Google Cloud disk is read through its reader VM: check that gcloud is signed in and the VM is running (gcp open), then retry."
+              : "If the SAS URL has expired, add the disk again under the same name with a new URL."}{" "}
           <Button size="small" onClick={onRetry}>
             Retry
           </Button>
