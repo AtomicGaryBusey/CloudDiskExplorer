@@ -34,8 +34,11 @@ def raw(tmp_path_factory):
     work = tmp_path_factory.mktemp("rawcd")
     iso = work / "src.iso"
     iso.write_bytes(gzip.open(FIXTURES / "optical-xorriso.iso.gz").read())
-    subprocess.run([sys.executable, str(FIXTURES / "make-rawcd.py"), str(iso), str(work)], check=True,
-                   capture_output=True)
+    # optical-session2.iso.gz: mastered by `xorriso -as mkisofs -R -J -C 0,11700` for a second session
+    session2 = work / "session2.iso"
+    session2.write_bytes(gzip.open(FIXTURES / "optical-session2.iso.gz").read())
+    subprocess.run([sys.executable, str(FIXTURES / "make-rawcd.py"), str(iso), str(work), str(session2), "11700"],
+                   check=True, capture_output=True)
     return work
 
 
@@ -121,3 +124,27 @@ def test_gui_adds_an_optical_source(raw, server):  # noqa: F811
     server.json("POST", "/api/disks", {"name": "bad", "url": "optical: x"}, expect=400)
     layout = server.json("GET", "/api/disks/cd")
     assert layout["volumes"][0]["fs_type"] == "iso9660"
+
+
+@pytest.mark.parametrize("data,descriptor", [("extra.img", "extra.ccd"), ("extra.mdf", "extra.mds")])
+def test_cd_extra_data_in_the_second_session(raw, env, data, descriptor, capfdbinary):
+    """Session 1 audio, session 2 data at sector 11700, its ISO 9660 addresses counted from the start of the
+    disc (libmirage read both images with the descriptor at sector 11716)."""
+    source = f"optical:{raw / data}+{raw / descriptor}"
+    _check(source, capfdbinary)
+    cli.main(["cat", source, "-v", "0", "/hello.txt"])
+    assert capfdbinary.readouterr().out == b"hello extra\n"
+    disk = cli.open_any(source)
+    assert disk.track.lba == 11700 and isinstance(disk.view, rawcd.SessionView)
+
+
+def test_session_view_mirrors_the_descriptor_area():
+    cooked = io.BytesIO(b"".join(bytes([i % 251]) * 2048 for i in range(100)))
+    cooked.size = 100 * 2048
+    view = rawcd.SessionView(cooked, 1000)
+    view.seek(16 * 2048)
+    assert view.read(2048) == bytes([16]) * 2048          # the track's own descriptor area
+    view.seek(1020 * 2048)
+    assert view.read(2048) == bytes([20]) * 2048          # absolute sector 1020 = track sector 20
+    view.seek(500 * 2048)
+    assert view.read(2048) == bytes(2048)                 # session 1: not in this track

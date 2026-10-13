@@ -14,7 +14,7 @@ Mirage.initialize()
 d = sys.argv[1]
 for name, files in (("single", ["single.cue"]), ("mixed", ["mixed.cue"]), ("xa", ["xa.cue"]),
                     ("sub", ["sub.mds"]), ("dvd", ["dvd.mds"]), ("raw.nrg", ["raw.nrg"]), ("old.nrg", ["old.nrg"]),
-                    ("clone", ["clone.ccd"])):
+                    ("clone", ["clone.ccd"]), ("extra.ccd", ["extra.ccd"]), ("extra.mds", ["extra.mds"])):
     ctx = Mirage.Context()
     try:
         disc = ctx.load_image([f"{d}/{f}" for f in files])
@@ -28,6 +28,9 @@ for name, files in (("single", ["single.cue"]), ("mixed", ["mixed.cue"]), ("xa",
                        t.layout_get_start_sector(), t.layout_get_length(), t.get_track_start()))
     first = disc.get_track_by_index(0)
     found = None
+    data_tracks = [disc.get_track_by_index(i) for i in range(disc.get_number_of_tracks())
+                   if disc.get_track_by_index(i).get_sector_type() != 1]  # not audio
+    first = data_tracks[0] if data_tracks else first
     for base in (first.layout_get_start_sector() + first.get_track_start(), first.layout_get_start_sector(), 0):
         try:
             sector = disc.get_sector(base + 16)

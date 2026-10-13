@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build raw CD test images (tests/test_rawcd.py) from an ISO image:
 
-    python3 tests/fixtures/make-rawcd.py ISO OUTDIR
+    python3 tests/fixtures/make-rawcd.py ISO OUTDIR [SESSION2_ISO START]
 
 Writes, per ECMA-130 (sync, BCD address header, EDC, Reed-Solomon P and Q parity):
   single.bin/.cue   one MODE1/2352 track
@@ -13,6 +13,9 @@ Writes, per ECMA-130 (sync, BCD address header, EDC, Reed-Solomon P and Q parity
   raw.nrg           Nero v2 (NER5, DAOX): one raw MODE1/2352 track
   old.nrg           Nero v1 (NERO, DAOI): one 2048-byte MODE1 track
   clone.img/.ccd/.sub  CloneCD: raw data track 1, audio track 2, 96 bytes of subchannel per sector
+  extra.img/.ccd/.sub, extra.mdf/.mds  CD-Extra (with SESSION2_ISO, mastered for sector START, e.g. by
+                    `xorriso -as mkisofs -C 0,START`): session 1 an audio track, session 2 the data track,
+                    whose addresses count from the start of the disc
 The MDS layout follows the field notes in CDEmu's libmirage (image-mds.h). tests/rawcd-libmirage.py
 reads every image back with libmirage as an independent check.
 """
@@ -194,6 +197,75 @@ def ccd(n_data: int, n_audio: int) -> str:
     return "\n".join(out)
 
 
+def cd_extra(outdir: Path, iso2: bytes, start: int, audio_sectors: int) -> None:
+    """Session 1: audio track 1 at LBA 0; session 2: data track 2 at `start` (after the lead-out, the next
+    lead-in and a 150-sector pregap, none of them stored)."""
+    sectors = [iso2[i:i + 2048].ljust(2048, b"\0") for i in range(0, len(iso2), 2048)]
+    n = len(sectors)
+    data = b"".join(mode1(start + i, d) for i, d in enumerate(sectors))
+    music = audio(audio_sectors)
+    (outdir / "extra.img").write_bytes(music + data)
+    (outdir / "extra.sub").write_bytes(bytes(96 * (audio_sectors + n)))
+    entries = [(1, 0xA0, 0x00, 1), (1, 0xA1, 0x00, 1), (1, 0xA2, 0x00, audio_sectors), (1, 1, 0x00, 0),
+               (2, 0xA0, 0x04, 2), (2, 0xA1, 0x04, 2), (2, 0xA2, 0x04, start + n), (2, 2, 0x04, start)]
+    out = ["[CloneCD]", "Version=3", "", "[Disc]", f"TocEntries={len(entries)}", "Sessions=2",
+           "DataTracksScrambled=0", "CDTextLength=0", ""]
+    for i, (session, point, control, plba) in enumerate(entries):
+        lba = plba + 150
+        out += [f"[Entry {i}]", f"Session={session}", f"Point=0x{point:02x}", "ADR=0x01", f"Control=0x{control:02x}",
+                "TrackNo=0", "AMin=0", "ASec=0", "AFrame=0", "ALBA=-150", "Zero=0",
+                f"PMin={lba // 4500}", f"PSec={lba // 75 % 60}", f"PFrame={lba % 75}", f"PLBA={plba}", ""]
+    out += ["[TRACK 1]", "MODE=0", "INDEX 1=0", "", "[TRACK 2]", "MODE=1", "INDEX 1=0", ""]
+    (outdir / "extra.ccd").write_text("\n".join(out))
+
+    sub = bytes(96)
+    raw_audio = b"".join(music[i * 2352:(i + 1) * 2352] + sub for i in range(audio_sectors))
+    raw_data = b"".join(data[i * 2352:(i + 1) * 2352] + sub for i in range(n))
+    (outdir / "extra.mdf").write_bytes(raw_audio + raw_data)
+    (outdir / "extra.mds").write_bytes(mds_sessions(
+        [[(1, 0xA9, 0x08, 2448, 0, 0, audio_sectors, 150)],
+         [(2, 0xAA, 0x08, 2448, start, len(raw_audio), n, 150)]], 0x00))
+
+
+def mds_sessions(sessions, medium: int, mdf_name: str = "*.mdf") -> bytes:
+    """Like mds(), with several sessions: a session block each, then each session's lead-in and track
+    blocks, the extra blocks, one footer and the file name."""
+    header_len, session_len, block_len = 88, 24, 80
+    blocks_at = header_len + session_len * len(sessions)
+    counts = [3 + len(s) for s in sessions]
+    extras_at = blocks_at + sum(counts) * block_len
+    total_tracks = sum(len(s) for s in sessions)
+    footer_at = extras_at + 8 * total_tracks
+    name_at = footer_at + 16
+    out = bytearray(name_at + len(mdf_name) + 1)
+    out[:16] = b"MEDIA DESCRIPTOR"
+    out[16:18] = bytes([1, 3])
+    struct.pack_into("<HH", out, 0x12, medium, len(sessions))
+    struct.pack_into("<I", out, 0x50, header_len)
+    block, extra = blocks_at, 0
+    for number, tracks in enumerate(sessions, 1):
+        first, last = tracks[0][0], tracks[-1][0]
+        end = max(t[4] + t[6] for t in tracks)
+        begin = tracks[0][4] - tracks[0][7]  # the session starts at its first track's index 0
+        struct.pack_into("<iiHBBHHII", out, header_len + session_len * (number - 1), begin, end, number,
+                         3 + len(tracks), 3, first, last, 0, block)
+        for point, value in ((0xA0, first), (0xA1, last), (0xA2, end)):
+            struct.pack_into("<BBBBB", out, block, 0, 0, 0x14, 0, point)
+            out[block + 9] = value if point != 0xA2 else bcd((value + 150) // 4500)
+            block += block_len
+        for (tno, mode, sub, size, start, offset, length, pregap) in tracks:
+            struct.pack_into("<BBBBB", out, block, mode, sub, 0x10 if mode == 0xA9 else 0x14, 0, tno)
+            out[block + 9:block + 12] = address(start)
+            struct.pack_into("<IH", out, block + 12, extras_at + 8 * extra, size)
+            struct.pack_into("<IQII", out, block + 36, start, offset, 1, footer_at)
+            struct.pack_into("<II", out, extras_at + 8 * extra, pregap, length)
+            block += block_len
+            extra += 1
+    struct.pack_into("<IIII", out, footer_at, name_at, 0, 0, 0)
+    out[name_at:name_at + len(mdf_name)] = mdf_name.encode("ascii")
+    return bytes(out)
+
+
 def main():
     iso, outdir = Path(sys.argv[1]).read_bytes(), Path(sys.argv[2])
     outdir.mkdir(parents=True, exist_ok=True)
@@ -228,6 +300,8 @@ def main():
     (outdir / "clone.img").write_bytes(raw1 + audio(music))
     (outdir / "clone.sub").write_bytes(bytes(96 * (n + music)))
     (outdir / "clone.ccd").write_text(ccd(n, music))
+    if len(sys.argv) > 4:
+        cd_extra(outdir, Path(sys.argv[3]).read_bytes(), int(sys.argv[4]), music)
     print(f"{n} data sectors written to {outdir}")
 
 

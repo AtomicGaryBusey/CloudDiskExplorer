@@ -13,8 +13,9 @@ multi-track discs, the CUE sheet, MDS or CCD descriptor says where the data trac
 end, so it opens on its own. The MDS and NRG layouts follow the format notes in CDEmu's libmirage
 (GPL-2.0, consulted as documentation); no code was taken from it.
 
-Not yet: a data track in a second session (CD-Extra), whose file system addresses count from the start
-of the disc, and audio-only discs (nothing to browse).
+A data track in a later session (CD-Extra, Dreamcast) holds a file system whose sector addresses count
+from the start of the disc: such a track is presented as the whole disc's address space (SessionView), so
+the ISO 9660 reader finds its descriptors and every directory and file where the addresses say.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ class Track:
     sectors: int | None       # length in sectors, when known
     data_offset: int = 16     # where the 2048 data bytes start inside a raw sector
     begin: int | None = None  # byte offset where the track's region starts (its pregap, index 0)
+    lba: int = 0              # absolute sector address of the track's index 1 on the disc
 
 
 def detect(fh, offset: int = 0) -> Track | None:
@@ -196,7 +198,7 @@ def parse_mds(data: bytes) -> list[Track]:
             kind = _MDS_MODES.get(low if low < 8 else low - 8, "unknown")
             sectors = struct.unpack_from("<I", data, extra + 4)[0] if extra else None
             data_offset = 0 if size in (2048, 2048 + 96) else (24 if kind.startswith("mode2") else 16)
-            tracks.append(Track(point, kind, start_offset, size, sectors, data_offset))
+            tracks.append(Track(point, kind, start_offset, size, sectors, data_offset, None, start_sector))
     return tracks
 
 
@@ -258,8 +260,10 @@ def nrg_tracks(fh) -> list[Track] | None:
 
 
 def parse_ccd(text: str) -> list[Track]:
-    """CloneCD: [Entry N] TOC entries (Point = track number, PLBA = start sector; Control bit 2 = data) and
-    [TRACK N] MODE=. The .img holds raw 2352-byte sectors from the first track's start (LBA 0)."""
+    """CloneCD: [Entry N] TOC entries (Point = track number, A0/A2 = session start and lead-out; PLBA = start
+    sector on the disc) and [TRACK N] (MODE, INDEX 0/1 relative to the session). The .img holds the tracks'
+    raw 2352-byte sectors one after another, without the gaps between sessions, so a track's offset is the
+    sum of the lengths before it (the layout CDEmu's libmirage uses)."""
     sections: dict[str, dict] = {}
     current = None
     for line in text.splitlines():
@@ -269,32 +273,97 @@ def parse_ccd(text: str) -> list[Track]:
         elif "=" in line and current is not None:
             key, _, value = line.partition("=")
             current[key.strip().upper()] = value.strip()
-    starts = {}
+    entries = []
     for name, fields in sections.items():
         if name.startswith("ENTRY") and "POINT" in fields:
             point = int(fields["POINT"], 0)
-            if 0 < point < 100:
-                starts[point] = (int(fields.get("PLBA", "0"), 0), int(fields.get("CONTROL", "0"), 0))
-    tracks = []
-    numbers = sorted(starts)
-    for i, n in enumerate(numbers):
-        plba, control = starts[n]
-        mode_field = sections.get(f"TRACK {n}", {}).get("MODE")
+            if 0 < point < 100 or point == 0xA2:
+                entries.append((int(fields.get("SESSION", "1"), 0), 1000 if point == 0xA2 else point,
+                                int(fields.get("PLBA", "0"), 0), int(fields.get("CONTROL", "0"), 0)))
+    entries.sort()
+
+    def pregap(point: int, first_in_session: bool) -> int:
+        fields = sections.get(f"TRACK {point}", {})
+        index0 = int(fields.get("INDEX 0", "0") or 0)
+        index1 = int(fields.get("INDEX 1", "0") or 0)
+        return index1 - index0 if (first_in_session and index1) or (index0 and index1) else 0
+
+    tracks, running = [], 0
+    for i, (session, point, plba, control) in enumerate(entries):
+        if point == 1000:
+            continue
+        first = i == 0 or entries[i - 1][0] != session
+        nxt = entries[i + 1] if i + 1 < len(entries) else None
+        cur_pregap = pregap(point, first)
+        next_pregap = pregap(nxt[1], False) if nxt is not None and nxt[1] != 1000 else 0
+        length = (nxt[2] - next_pregap) - (plba - cur_pregap) if nxt is not None else None
+        mode_field = sections.get(f"TRACK {point}", {}).get("MODE")
         mode = {"0": "audio", "1": "mode1", "2": "mode2"}.get(mode_field, "mode1" if control & 4 else "audio")
-        nxt = starts[numbers[i + 1]][0] if i + 1 < len(numbers) else None
-        tracks.append(Track(n, mode, plba * 2352, 2352, (nxt - plba) if nxt is not None else None,
-                            24 if mode == "mode2" else 16))
+        tracks.append(Track(point, mode, (running + cur_pregap) * 2352, 2352,
+                            None if length is None else length - cur_pregap, 24 if mode == "mode2" else 16,
+                            running * 2352, plba))
+        running += length or 0
     return tracks
+
+
+class SessionView(io.RawIOBase):
+    """A data track in a later session, as the whole disc's address space: sector s >= the track's start
+    is the track's sector s - start; sectors 16-79 (the volume descriptor area, which on such a disc
+    belongs to the first session) mirror the track's own 16-79, where its descriptors are; others are zeros."""
+
+    def __init__(self, cooked: "CookedStream", start: int):
+        self.cooked, self.start, self.pos = cooked, start, 0
+        self.size = (start * DATA) + cooked.size
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), max(0, self.size - self.pos))
+        done = 0
+        while done < want:
+            position = self.pos + done
+            sector, inside = divmod(position, DATA)
+            n = min(want - done, DATA - inside)
+            if sector >= self.start:
+                source = (sector - self.start) * DATA + inside
+            elif 16 <= sector < 80:
+                source = sector * DATA + inside
+            else:
+                buffer[done:done + n] = bytes(n)
+                done += n
+                continue
+            self.cooked.seek(source)
+            chunk = self.cooked.read(n)
+            buffer[done:done + len(chunk)] = chunk
+            done += len(chunk)
+            if len(chunk) < n:
+                break
+        self.pos += done
+        return done
 
 
 # -- optical:DATA+DESCRIPTOR sources ----------------------------------------------------------------
 
-class CookedDisk(CookedStream):
-    """A data track as a disk: what open_any returns for "optical:" sources."""
+class CookedDisk(io.RawIOBase):
+    """A data track as a disk: what open_any returns for "optical:" sources. A track in a later session is
+    presented as the whole disc's address space (SessionView), so its absolute addresses resolve."""
 
     def __init__(self, disk, track: Track, cache_root=None, key: str = ""):
-        super().__init__(disk, track)
-        self.disk = disk
+        self.disk, self.track = disk, track
+        self.cooked = CookedStream(disk, track)
+        self.view = SessionView(self.cooked, track.lba) if track.lba > 0 else self.cooked
+        self.size = self.view.size
         self.allocated = None
         self.cache_path = None
         if getattr(disk, "cache_path", None) is not None:
@@ -311,9 +380,26 @@ class CookedDisk(CookedStream):
     def stats(self):
         return self.disk.stats
 
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.view.tell()
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        return self.view.seek(offset, whence)
+
+    def readinto(self, buffer):
+        return self.view.readinto(buffer)
+
     def prefetch_ranges(self, ranges, progress=None) -> int:
-        raw = [r for offset, length in ranges for r in self.raw_ranges(offset, length)]
-        return self.disk.prefetch_ranges(raw, progress) if hasattr(self.disk, "prefetch_ranges") else 0
+        start = self.track.lba * DATA if self.view is not self.cooked else 0
+        raw = [r for offset, length in ranges if offset >= start
+               for r in self.cooked.raw_ranges(offset - start, length)]
+        return self.disk.prefetch_ranges(raw, progress) if raw and hasattr(self.disk, "prefetch_ranges") else 0
 
     def close(self):
         try:

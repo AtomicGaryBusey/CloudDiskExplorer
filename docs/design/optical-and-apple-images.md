@@ -1,6 +1,6 @@
 # Design: optical disc images and Apple disk images in blob storage
 
-Status: steps 1 (ISO 9660/Joliet/Rock Ridge, UDF), 2 (BIN/CUE, MDF/MDS) and 3 (DMG with HFS+/APFS) **built** (2026-10-13); step 4: NRG and CCD built, CDI to do. The question (from the owner): if ISO, MDF/MDS, CDI or
+Status: steps 1 (ISO 9660/Joliet/Rock Ridge, UDF), 2 (BIN/CUE, MDF/MDS) and 3 (DMG with HFS+/APFS) **built** (2026-10-13); step 4: NRG, CCD and multi-session (CD-Extra) built; CDI pending a decision. The question (from the owner): if ISO, MDF/MDS, CDI or
 other optical images, or Apple DMG images, are put in an Azure Blob Storage container, can Cloud Disk
 Explorer read their contents the way it reads VHDs?
 
@@ -106,6 +106,27 @@ track-at-once tracks. CloneCD's `.ccd` is an INI file whose `[Entry N]` TOC entr
 the `.img` holds raw sectors from LBA 0, so its first data track is also recognized alone. Both verified as
 the others: generated images that libmirage read with the ISO descriptor at sector 16 and EDC/ECC verified,
 then every file read back. Not verified: images written by Nero or CloneCD themselves.
+
+## Step 4, part 2: later sessions (CD-Extra)
+
+A file system in a later session uses sector addresses counted from the start of the disc. `SessionView`
+presents such a track as the disc's whole address space: sectors from the track's start map to the track;
+sectors 16-79 (which on the disc belong to session 1) mirror the track's own descriptor area, so the ISO
+9660 reader finds the volume descriptors at sector 16 as it expects; other sectors read as zeros. The
+start comes from the MDS (start sector) or the CCD (PLBA); CloneCD image offsets now follow libmirage's
+per-session layout (the lead-out and lead-in between sessions are not stored in the .img).
+
+Verified with CD-Extra images (an audio track in session 1, a file system mastered by
+`xorriso -as mkisofs -C 0,11700` in session 2) as MDF/MDS and IMG/CCD: libmirage places the descriptor at
+sector 11716, and every file reads back. Not covered: multi-session NRG and CUE sheets.
+
+## CDI: not built
+
+DiscJuggler's CDI is only partly reverse-engineered: CDEmu's libmirage parser (GPL-2.0-or-later, so its
+code could legally be ported into this AGPL project) marks fields it does not understand. No openly
+licensed real CDI files were found (Internet Archive and GitHub, 2026-10-13: commercial games with
+uploader-applied licence marks only). A parser checked only against libmirage would test agreement with
+its interpretation, not with DiscJuggler. Options are in TODO.md.
 
 ## Licensing
 
