@@ -1,0 +1,83 @@
+"""The reader VM's block server (cdexp/gcp_reader.py), run locally over the multi-filesystem fixture and read
+with the same RemoteDisk that reads Azure blobs."""
+
+import gzip
+import http.client
+import io
+import json
+import secrets
+import shutil
+import threading
+from pathlib import Path
+
+import pytest
+
+from cdexp import files, index
+from cdexp.blob import RemoteDisk
+from cdexp.disk import get_volume
+from cdexp.gcp_reader import MAX_RANGE, make_server
+
+FIXTURES = Path(__file__).parent / "fixtures"
+MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def served(tmp_path_factory):
+    image = tmp_path_factory.mktemp("gcp") / "disk.img"
+    with gzip.open(FIXTURES / "multi-fs.img.gz") as src, open(image, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    token = secrets.token_urlsafe(32)
+    server = make_server(str(image), 0, token, host="127.0.0.1")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_address[1], token, image
+    server.shutdown()
+    server.server_close()
+
+
+def _request(port, method, path, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request(method, path, headers=headers or {})
+    response = conn.getresponse()
+    body = response.read()
+    conn.close()
+    return response, body
+
+
+def test_every_file_through_remote_disk(served, tmp_path):
+    port, token, _ = served
+    disk = RemoteDisk(f"http://127.0.0.1:{port}/disk?token={token}", cache_dir=tmp_path / "cache")
+    for label, fs_type in (("0", "ext"), ("1", "xfs"), ("2", "ntfs")):
+        volume = get_volume(disk, label)
+        assert volume.fs_type == fs_type
+        index.build_index(volume, disk, tmp_path / f"{label}.sqlite", log=lambda *_: None)
+        idx = index.open_index(tmp_path / f"{label}.sqlite")
+        for path, digest in MANIFEST["files"].items():
+            assert files.extract(volume, disk, idx.lookup(path), io.BytesIO())["sha256"] == digest
+    assert token not in (disk.cache_path / "source.json").read_text(encoding="utf-8")
+
+
+def test_token_is_required(served):
+    port, token, _ = served
+    assert _request(port, "HEAD", "/disk")[0].status == 403
+    assert _request(port, "HEAD", "/disk?token=" + "x" * len(token))[0].status == 403
+    assert _request(port, "HEAD", f"/other?token={token}")[0].status == 404
+    assert _request(port, "HEAD", f"/disk?token={token}")[0].status == 200
+
+
+def test_ranges(served):
+    port, token, image = served
+    size = image.stat().st_size
+    ok, body = _request(port, "GET", f"/disk?token={token}", {"Range": "bytes=512-1023"})
+    assert ok.status == 206 and body == image.read_bytes()[512:1024]
+    assert ok.getheader("Content-Range") == f"bytes 512-1023/{size}"
+    assert _request(port, "GET", f"/disk?token={token}")[0].status == 400
+    assert _request(port, "GET", f"/disk?token={token}", {"Range": f"bytes=0-{MAX_RANGE}"})[0].status == 400
+    assert _request(port, "GET", f"/disk?token={token}", {"Range": f"bytes={size}-{size + 9}"})[0].status == 416
+    tail, body = _request(port, "GET", f"/disk?token={token}", {"Range": f"bytes={size - 10}-{size + 99}"})
+    assert tail.status == 206 and len(body) == 10
+
+
+def test_nothing_but_reads(served):
+    port, token, _ = served
+    for method in ("PUT", "POST", "DELETE"):
+        assert _request(port, method, f"/disk?token={token}")[0].status == 405
