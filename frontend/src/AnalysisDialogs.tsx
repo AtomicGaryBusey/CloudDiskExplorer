@@ -149,6 +149,8 @@ export function AnalysisDialog({
   const [path, setPath] = useState("/");
   const [folder, setFolder] = useState("");
   const [slackToo, setSlackToo] = useState(false);
+  const [unownedToo, setUnownedToo] = useState(false);
+  const [ramSlack, setRamSlack] = useState(false);
   const [allRegions, setAllRegions] = useState(false);
   const [useFolder, setUseFolder] = useState(false);
   // check-times
@@ -229,9 +231,12 @@ export function AnalysisDialog({
   const body = (): Record<string, unknown> | string => {
     switch (kind) {
       case "check-volume":
-        return useFolder || slackToo
-          ? { ...(useFolder ? { extract_bad: folder.trim() } : {}), ...(slackToo ? { extract_slack: folder.trim() } : {}) }
-          : {};
+        return {
+          ...(useFolder ? { extract_bad: folder.trim() } : {}),
+          ...(slackToo ? { extract_slack: folder.trim() } : {}),
+          ...(unownedToo ? { extract_unowned: folder.trim() } : {}),
+          ...(ramSlack ? { ram_slack: true } : {}),
+        };
       case "check-disk":
         return useFolder ? { extract: folder.trim(), ...(allRegions ? { extract_all: true } : {}) } : {};
       case "check-times": {
@@ -332,7 +337,17 @@ export function AnalysisDialog({
                     onChange={(_, d) => setSlackToo(!!d.checked)}
                     label="Export the file system slack and volume slack, with hashes (--extract-slack)"
                   />
-                  {(useFolder || slackToo) && (
+                  <Checkbox
+                    checked={unownedToo}
+                    onChange={(_, d) => setUnownedToo(!!d.checked)}
+                    label="Export clusters marked used that no file owns, with hashes (--extract-unowned)"
+                  />
+                  <Checkbox
+                    checked={ramSlack}
+                    onChange={(_, d) => setRamSlack(!!d.checked)}
+                    label="Also check every file's RAM slack: reads one sector per file, 2-3 minutes on a system volume (--ram-slack)"
+                  />
+                  {(useFolder || slackToo || unownedToo) && (
                     <Field label="Folder on this computer" hint="An absolute path; created if needed.">
                       <Input className="mono" value={folder} onChange={(_, d) => setFolder(d.value)} />
                     </Field>

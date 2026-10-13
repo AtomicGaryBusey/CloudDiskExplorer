@@ -27,7 +27,8 @@ EXTENSIONS = {"csv": "csv", "json": "json", "bodyfile": "body", "txt": "txt"}
 
 # kind -> (NTFS only, option defaults as the CLI's argparse would give them)
 KINDS = {
-    "check-volume": (True, {"extract_bad": None, "extract_slack": None, "json": False}),
+    "check-volume": (True, {"extract_bad": None, "extract_slack": None, "extract_unowned": None, "ram_slack": False,
+                            "json": False}),
     "check-disk": (False, {"extract": None, "extract_all": False, "json": False}),
     "check-times": (True, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (True, {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
@@ -159,6 +160,8 @@ class Analyses:
         if kind == "check-volume":
             opts["extract_bad"] = folder("extract_bad")
             opts["extract_slack"] = folder("extract_slack")
+            opts["extract_unowned"] = folder("extract_unowned")
+            opts["ram_slack"] = bool(body.get("ram_slack"))
         elif kind == "check-disk":
             opts.update(extract=folder("extract"), extract_all=bool(body.get("extract_all")))
         elif kind == "check-times":

@@ -317,3 +317,9 @@ def test_check_disk_saves_what_the_cli_prints(gui, images):
     response, _ = gui.request("POST", f"/api/disks/history/volumes/{quote(_label(gui, 'history'), safe='')}"
                                       "/analysis/check-disk", {})
     assert response.status == 404  # a disk-level analysis
+
+
+def test_check_volume_with_every_option_matches_the_cli(gui, images, tmp_path):
+    job = _run(gui, "ntfs-slack", "check-volume", {"ram_slack": True})
+    assert job["status"] == "done", job["message"]
+    assert _saved(gui, job, "json") == _cli(["check-volume", str(images["ntfs-slack"]), "--ram-slack", "--json"])

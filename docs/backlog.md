@@ -16,9 +16,6 @@ From the [coverage reviews](forensics/coverage-reviews.md):
 
 | Candidate | Source |
 |---|---|
-| Clusters allocated in `$Bitmap` that no file owns | Thakur Ashutosh's NTFS guide |
 | A `$LogFile` listing with operation names, per MFT record | Thakur Ashutosh's NTFS guide; ntfstool `logfile.dump` |
 | `$bitlocker$` hashes of password and recovery-password protectors, for authorized offline recovery | ntfstool `bitlocker.info` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys) | ntfstool `efs.*` |
-| Files allocated whole clusters beyond their size; a larger `$Boot`; a non-default cluster size | Cheong Kai Wee, hidden data in NTFS |
-| A volume-wide scan for non-zero RAM slack (opt-in: reads the last cluster of every file) | Cheong Kai Wee, hidden data in NTFS |

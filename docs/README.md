@@ -43,6 +43,7 @@ overview, then use the pages below.
 | [findings/stale-data-in-preallocated-space.md](findings/stale-data-in-preallocated-space.md) | Finding: preallocated space (NTFS valid data length, XFS unwritten extents) was read as file contents; 123 such files on a clean Windows Server (reported upstream) |
 | [forensics/coverage-reviews.md](forensics/coverage-reviews.md) | Published NTFS forensics material checked against Cloud Disk Explorer, with credit, and the gaps each points to |
 | [findings/ntfs-timestamps-on-real-systems.md](findings/ntfs-timestamps-on-real-systems.md) | Finding: how often timestamp forgery signals (whole seconds, $SI before $FN, cloned times, differing $FN copies) occur on clean Windows Server volumes, measured against Galhuber and Luh (ARES 2021) |
+| [findings/azure-undocumented-disk-structures.md](findings/azure-undocumented-disk-structures.md) | Finding (open): an identifier at 64 KiB and "VhdePref" data that Azure writes on managed disks, undocumented |
 | [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple spaces), reverse-engineered |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
 | [backlog.md](backlog.md) | Work considered and not done yet: upstream reports to consider, feature candidates from the coverage reviews |

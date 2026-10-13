@@ -811,7 +811,8 @@ changes: the MFT mirror, the backup boot sector, the bad-cluster list, and the t
 of reparse points and object IDs.
 
 ```
-cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] [--extract-slack DIR] DISK
+cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] [--extract-slack DIR] [--extract-unowned DIR]
+                   [--ram-slack] DISK
 ```
 
 | Check | Compares | Reported when | Clean volumes |
@@ -821,6 +822,11 @@ cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] [--extract-slack DIR]
 | `badclus` | The clusters `$BadClus:$Bad` allocates, which are those NTFS marks bad | Any: a virtual disk has no bad sectors, and marking healthy clusters bad hides data from the file system | 0 |
 | `reparse` | `$Extend/$Reparse:$R` (one entry per reparse point: tag and file reference) with every file's `$REPARSE_POINT` | An entry whose file record is free or holds another file, an entry whose file has another tag or none, a file whose reparse point is not listed | 0 (46-196 reparse points per volume) |
 | `slack` | File system slack (after the last whole cluster) and volume slack (after the file system, to the partition's end, less the backup boot sector) | Any non-zero byte: Windows leaves both empty (`--extract-slack DIR` exports them) | All zeros on four volumes |
+| `unowned` | `$Bitmap` with the clusters every attribute of every in-use MFT record maps | Clusters marked used that no file owns (`--extract-unowned DIR` exports them) | 0 |
+| `overalloc` (note) | Each stream's allocated size with its size | Whole clusters allocated beyond the size: extra clusters a disk editor gave a file, or an application's preallocation | 0-3 per volume, all logs and databases |
+| `boot` | `$Boot`'s allocated size | Not 8,192 bytes (16 sectors): extra clusters given to the boot file | 8,192 |
+| `clustersize` (note) | The cluster size with Windows' default for the volume's size | A different size (chosen at format time; larger clusters leave more slack) | default |
+| `ramslack` (with `--ram-slack`) | Every file's last sector after its end | Non-zero bytes: Windows writes zeros, also after truncating a file (tested on Server 2022); ntfs-3g keeps old bytes. Reads one sector per file: 2-3 minutes on a Windows system volume over the network | 0 of 165,000 files |
 | `dirdata` | Every directory's attributes | A directory with an unnamed `$DATA` attribute (hidden data: NTFS never creates one) | 0 |
 | `objid` | `$Extend/$ObjId:$O` (one entry per object ID, with the file reference) with every file's `$OBJECT_ID` | The same three cases for object IDs | 0 |
 

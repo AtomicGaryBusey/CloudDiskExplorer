@@ -1,0 +1,142 @@
+"""check-volume's allocation checks: clusters marked used that no file owns, whole clusters allocated beyond a
+stream's size, a larger $Boot, RAM slack (opt-in), and a non-default cluster size (Cheong Kai Wee, 2006).
+
+Uses tests/fixtures/ntfs-meta.img.gz (ntfs-3g); MFT record 70 is a 5,000-byte non-resident file. Real-volume
+baselines are in cdexp/allocation.py.
+"""
+
+import gzip
+import io
+import json
+import shutil
+import struct
+from contextlib import redirect_stdout
+from pathlib import Path
+
+import pytest
+from dissect.ntfs import NTFS
+
+from cdexp import allocation, cli
+
+FIX = Path(__file__).parent / "fixtures"
+FILE = 70
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+@pytest.fixture
+def image(env, tmp_path):
+    path = tmp_path / "meta.img"
+    with gzip.open(FIX / "ntfs-meta.img.gz") as src, open(path, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    return path
+
+
+def _report(*args) -> dict:
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        cli.main(["check-volume", *map(str, args), "--json"])
+    return json.loads(buffer.getvalue())
+
+
+def patch_record(image: Path, segment: int, edit) -> None:
+    """Edit an MFT record as a disk editor would: undo the fixups, call edit(raw), redo them."""
+    with open(image, "r+b") as fh:
+        fs = NTFS(fh)
+        size = fs._record_size
+        position = fs.mft.get(0).dataruns()[0][0] * fs.cluster_size + segment * size
+        fh.seek(position)
+        raw = bytearray(fh.read(size))
+        usa_offset, usa_count = struct.unpack_from("<HH", raw, 4)
+        usn = bytes(raw[usa_offset:usa_offset + 2])
+        for i in range(1, usa_count):
+            raw[i * 512 - 2:i * 512] = raw[usa_offset + 2 * i:usa_offset + 2 * i + 2]
+        edit(raw)
+        for i in range(1, usa_count):
+            raw[usa_offset + 2 * i:usa_offset + 2 * i + 2] = raw[i * 512 - 2:i * 512]
+            raw[i * 512 - 2:i * 512] = usn
+        fh.seek(position)
+        fh.write(raw)
+
+
+def _data_attribute(raw: bytearray) -> int:
+    offset = struct.unpack_from("<H", raw, 0x14)[0]
+    while struct.unpack_from("<I", raw, offset)[0] != 0x80:
+        offset += struct.unpack_from("<I", raw, offset + 4)[0]
+    return offset
+
+
+def test_a_clean_volume(image):
+    report = _report(image, "--ram-slack")
+    assert report["coverage"]["allocation"].split("; ")[1:] == [
+        "0 used cluster(s) no file owns", "0 stream(s) allocated whole clusters beyond their size",
+        "$Boot 8192 bytes", "cluster size 4096 (default)"]
+    # make-ntfs-meta.sh wrote 8 KiB and truncated the file to 5,000 bytes: ntfs-3g keeps the old bytes
+    # after the end in the last sector, so this "clean" volume has RAM slack data by design.
+    assert report["coverage"]["ram slack"] == "1 files checked, 1 with data"
+    assert [(f["check"], f["ref"]) for f in report["findings"]] == [("ramslack", FILE)]
+
+
+def test_clusters_used_that_no_file_owns(image, tmp_path):
+    with open(image, "r+b") as fh:
+        fs = NTFS(fh)
+        bitmap = fs.mft.get("$Bitmap").open().read()
+        free = next(c for c in range(2000, 0, -1) if not bitmap[c // 8] >> (c % 8) & 1)
+        fh.seek(free * fs.cluster_size)
+        fh.write(b"hidden in a cluster no file owns")
+        lcn, _ = fs.mft.get("$Bitmap").dataruns()[0]
+        fh.seek(lcn * fs.cluster_size + free // 8)
+        byte = fh.read(1)[0]
+        fh.seek(lcn * fs.cluster_size + free // 8)
+        fh.write(bytes([byte | 1 << (free % 8)]))
+    out = tmp_path / "unowned"
+    report = _report(image, "--extract-unowned", out)
+    finding = next(f for f in report["findings"] if f["check"] == "unowned")
+    assert f"LCN {free}+1" in finding["detail"]
+    assert Path(report["extracted"][0]["file"]).read_bytes().startswith(b"hidden in a cluster no file owns")
+
+
+def test_whole_clusters_beyond_the_size(image):
+    def grow(raw):
+        attr = _data_attribute(raw)
+        allocated = struct.unpack_from("<Q", raw, attr + 0x28)[0]
+        struct.pack_into("<Q", raw, attr + 0x28, allocated + 2 * 4096)
+    patch_record(image, FILE, grow)
+    finding = next(f for f in _report(image)["findings"] if f["check"] == "overalloc")
+    assert finding["ref"] == FILE and finding["detail"].startswith("2 whole cluster(s) allocated beyond")
+
+
+def test_a_larger_boot_file(image):
+    def grow(raw):
+        attr = _data_attribute(raw)
+        struct.pack_into("<Q", raw, attr + 0x28, 16384)
+    patch_record(image, 7, grow)
+    finding = next(f for f in _report(image)["findings"] if f["check"] == "boot")
+    assert "$Boot has 16384 bytes allocated; Windows gives it 8192" in finding["detail"]
+
+
+def test_ram_slack(image):
+    with open(image, "r+b") as fh:
+        fs = NTFS(fh)
+        lcn, _ = fs.mft.get(FILE).dataruns()[-1]
+        last = (lcn + 1) * fs.cluster_size  # the file's second (last) cluster
+        fh.seek(last + 5000 % fs.cluster_size)  # from the end of the file to its sector's end
+        fh.write(b"\0" * 120)
+    assert not [f for f in _report(image, "--ram-slack")["findings"] if f["check"] == "ramslack"]
+    with open(image, "r+b") as fh:
+        fh.seek(last + 5000 % 4096 + 10)
+        fh.write(b"RAM")
+    assert not [f for f in _report(image)["findings"] if f["check"] == "ramslack"]  # opt-in
+    finding = next(f for f in _report(image, "--ram-slack")["findings"] if f["check"] == "ramslack")
+    assert finding["ref"] == FILE and finding["detail"].startswith("3 non-zero byte(s) between the end of the file")
+
+
+def test_default_cluster_sizes():
+    assert allocation.default_cluster_size(100 << 30) == 4096
+    assert allocation.default_cluster_size(20 << 40) == 8192
+    assert allocation.default_cluster_size(300 << 40) == 128 << 10

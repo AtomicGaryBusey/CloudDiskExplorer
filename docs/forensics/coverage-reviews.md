@@ -79,14 +79,14 @@ this review:
 | Faked bad clusters (`$BadClus:$Bad` runs) | `check-volume` reports and exports them (tested) | 0 | — |
 | Boot sector vs backup | `check-volume` (the backup is past the partition on resized Azure volumes, not "the last sector", as the paper assumes from Windows XP) | match | — |
 | Alternate data streams, on files and directories | Listed, searched, exported | — | — |
-| File slack | `cat --slack` per file | — | No volume-wide scan for non-zero *RAM slack* (end of file to end of its sector), which Windows zero-fills |
+| File slack | `cat --slack` per file | 0 of 165,000 files with RAM slack data; Windows zeroes it even after a truncation | **Built**: `check-volume --ram-slack` |
 | Unused space in an MFT record | `stat` / `cat --record-slack` | 9.3% of records | — |
 | **Unnamed `$DATA` on a directory** | Was invisible (the index set a directory's size to 0 and `cat` refused directories) | 0 directories on all four volumes | **Built**: `stat`, `find --with dir-data`, `cat 'DIR::$DATA'`, exports as `DIR[$DATA]`, `check-volume`, the GUI |
 | Volume slack (partition end vs file system end) and file system slack (after the last whole cluster) | Was not reported | Volume slack 0-512 B (the backup boot sector); file system slack 1,024-3,584 B (under one cluster), all zeros | **Built**: `check-volume` (`--extract-slack`) |
-| Clusters allocated beyond a file's size | Readable (`cat --slack` reads to the end of the allocation), not detected | 0-3 files per volume with a whole extra cluster | Yes (a short list to review) |
-| Extra clusters given to `$Boot` | Only the boot sector is compared | `$Boot` is 8,192 B on all four | Yes |
-| Clusters marked used that no file owns | Not detected (in the backlog) | Windows sets the `$Bitmap` bits past the last cluster (1-13 per volume), so those must be excluded | Yes |
-| Non-default cluster size | Not noted | 4 KiB on all four (the default) | Yes (a note) |
+| Clusters allocated beyond a file's size | Readable (`cat --slack`) | 0-3 files per volume, all logs and databases that preallocate | **Built**: `check-volume` notes |
+| Extra clusters given to `$Boot` | Only the boot sector was compared | `$Boot` is 8,192 B on all four | **Built**: `check-volume` |
+| Clusters marked used that no file owns | Was not detected | 0 on all four (the `$Bitmap` bits past the last cluster, which Windows sets, are excluded) | **Built**: `check-volume` (`--extract-unowned`) |
+| Non-default cluster size | Was not noted | 4 KiB on all four (the default) | **Built**: `check-volume` note |
 | Data in unallocated MFT records | Deleted records are indexed | — | — |
 
 **Built**: `cdexp check-disk`. Cloud disks add a place the paper could not see: **written space outside every partition**. Azure's

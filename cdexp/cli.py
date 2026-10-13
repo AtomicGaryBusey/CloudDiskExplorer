@@ -1699,6 +1699,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--extract-bad", metavar="DIR", help="write the clusters marked bad to DIR, with hashes")
     p.add_argument("--extract-slack", metavar="DIR",
                    help="write the file system slack and volume slack to DIR, with hashes")
+    p.add_argument("--extract-unowned", metavar="DIR",
+                   help="write the clusters $Bitmap marks used that no file owns to DIR, with hashes")
+    p.add_argument("--ram-slack", action="store_true",
+                   help="also check every file's RAM slack (end of file to end of sector, which Windows zeroes); "
+                        "reads one sector per file: 2-3 minutes on a Windows system volume over the network")
 
     p = disk_command("check-disk", cmd_check_disk,
                      "list what was written outside every partition, explain the known structures, and report the "

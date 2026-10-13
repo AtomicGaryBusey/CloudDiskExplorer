@@ -314,6 +314,45 @@ def run_check_volume(session, opts, log) -> Result:
     extend_coverage, extend_findings = extendcheck.check(volume, paths, log)
     findings += [{"check": f.check, "severity": "inconsistent", "path": f.path, "ref": f.ref, "detail": f.detail}
                  for f in extend_findings]
+    from . import allocation
+
+    log("decoding every attribute's clusters")
+    alloc = allocation.survey(volume, want_tails=bool(getattr(opts, "ram_slack", False)))
+    unowned = allocation.unowned_runs(volume, alloc)
+    if unowned:
+        findings.append({"check": "unowned", "severity": "inconsistent",
+                         "detail": f"$Bitmap marks {sum(c for _, c in unowned)} cluster(s) in use that no file owns, in "
+                                   f"{len(unowned)} run(s) (LCN " + ", ".join(f"{a}+{c}" for a, c in unowned[:10])
+                                   + "). NTFS never leaves clusters like that (0 on four Windows volumes): data may "
+                                     "be hidden there. Export them with --extract-unowned"})
+    for segment, stream, real, allocated in alloc.over:
+        extra = (allocated - (real + volume.fs.cluster_size - 1) // volume.fs.cluster_size * volume.fs.cluster_size)
+        findings.append({"check": "overalloc", "severity": "note", "path": paths.get(segment, f"@{segment}")
+                         + (f":{stream}" if stream else ""), "ref": segment,
+                         "detail": f"{extra // volume.fs.cluster_size} whole cluster(s) allocated beyond the stream's "
+                                   f"size ({real} bytes, {allocated} allocated). Applications that preallocate do this "
+                                   f"(0-3 files per clean volume, all logs and databases); a disk editor can too. "
+                                   f"`cat --slack` reads them"})
+    if alloc.boot_allocated is not None and alloc.boot_allocated != 8192:
+        findings.append({"check": "boot", "severity": "inconsistent",
+                         "detail": f"$Boot has {alloc.boot_allocated} bytes allocated; Windows gives it 8192 "
+                                   f"(16 sectors). Extra clusters given to $Boot can hide data: read them with "
+                                   f"`cat /$Boot`"})
+    expected = allocation.default_cluster_size(volume.size)
+    if volume.fs.cluster_size != expected:
+        findings.append({"check": "clustersize", "severity": "note",
+                         "detail": f"the cluster size is {volume.fs.cluster_size} bytes; Windows' default for a "
+                                   f"volume this size is {expected}. Chosen at format time: some workloads ask for "
+                                   f"larger clusters, and larger clusters leave more file slack to hide data in"})
+    slack_files = allocation.ram_slack(volume, session.disk, alloc, log) if getattr(opts, "ram_slack", False) else []
+    for segment, size, nonzero in slack_files:
+        findings.append({"check": "ramslack", "severity": "inconsistent", "path": paths.get(segment, f"@{segment}"),
+                         "ref": segment,
+                         "detail": f"{nonzero} non-zero byte(s) between the end of the file ({size} bytes) and the end "
+                                   f"of its last sector. Windows writes zeros there, also when a file is truncated "
+                                   f"(0 of 165,000 files on four Windows volumes): data hidden in the file's slack, "
+                                   f"or a file last written by another NTFS driver (ntfs-3g keeps old bytes after a "
+                                   f"truncation). `cat --slack` reads it"})
     slack = volcheck.slack_regions(volume)
     for r in slack:
         if r["nonzero"]:
@@ -323,12 +362,20 @@ def run_check_volume(session, opts, log) -> Result:
                                        f"it empty: data may be hidden there. Export it with --extract-slack"})
     extracted = (volcheck.extract_bad(volume, session.disk, bad, Path(opts.extract_bad))
                  if opts.extract_bad and bad else [])
+    if getattr(opts, "extract_unowned", None) and unowned:
+        extracted += allocation.extract_clusters(volume, unowned, opts.extract_unowned, "unowned")
     if getattr(opts, "extract_slack", None):
         extracted += volcheck.extract_slack(volume, slack, Path(opts.extract_slack))
     coverage = {"mftmirr": f"{mirror.get('records', 0)} records compared",
                 "boot": boot["status"] + (f" ({boot['where']})" if "where" in boot else ""),
                 "badclus": f"{sum(c for _, c in bad)} bad cluster(s)",
                 "dirdata": f"{len(hidden_dirs)} directories with an unnamed $DATA attribute",
+                "allocation": f"{alloc.records} records; {sum(c for _, c in unowned)} used cluster(s) no file owns; "
+                              f"{len(alloc.over)} stream(s) allocated whole clusters beyond their size; $Boot "
+                              f"{alloc.boot_allocated} bytes; cluster size {volume.fs.cluster_size} "
+                              f"({'default' if volume.fs.cluster_size == expected else 'not the default'})",
+                "ram slack": (f"{len(alloc.tails)} files checked, {len(slack_files)} with data"
+                              if getattr(opts, "ram_slack", False) else "not checked (--ram-slack)"),
                 "slack": "; ".join(f"{r['kind']} {r['length']} B, {r['nonzero']} non-zero" for r in slack) or "none",
                 **extend_coverage}
     summary = {"volume": volume.label, "coverage": coverage, "extracted": extracted}
@@ -342,7 +389,8 @@ def run_check_volume(session, opts, log) -> Result:
             where = f"{cli._printable(f['path'])}  @{f['ref']}: " if "path" in f else ""
             yield f"[{f['check']}] {f['severity']}: {where}{cli._printable(f['detail'])}\n"
         for item in summary["extracted"]:
-            what = f"LCN {item['lcn']}+{item['clusters']}" if "lcn" in item else f"{item['kind']} at {item['offset']}"
+            what = (f"{item.get('kind', 'bad clusters')} LCN {item['lcn']}+{item['clusters']}" if "lcn" in item
+                    else f"{item['kind']} at {item['offset']}")
             yield f"extracted {what} to {item['file']}  sha256={item['sha256']}\n"
 
     def as_json(rows, summary):
