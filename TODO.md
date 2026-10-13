@@ -22,6 +22,20 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 
 | ReFS support: phases 0-5 | [docs/design/refs-plan.md](docs/design/refs-plan.md) |
 
+## AWS support (target: end of the week of 2026-10-12)
+
+The owner now has an AWS account. Requested: read EBS snapshots the way Azure snapshots are read.
+
+| Piece | Notes |
+|---|---|
+| Read path | The **EBS direct APIs**: `ListSnapshotBlocks` lists the snapshot's written 512 KiB blocks (the counterpart of Azure's Get Page Ranges) and `GetSnapshotBlock` reads one block by index and token, so the block layer can read only what was written. Needs a block source in the cache layer next to the SAS one, with request batching and the audit log |
+| Credentials | The AWS CLI's credential chain (profiles, SSO, environment), as `az login` is used for Azure; never stored by Cloud Disk Explorer; tokens kept out of logs as SAS tokens are |
+| Open / close | Snapshot an EBS volume first (`CreateSnapshot`, a write, behind the same explicit confirmation as Azure's Snapshot and open), tag it as created by Cloud Disk Explorer, and delete only those |
+| Explorer tree | AWS → account (ID and alias) → region → EC2 instance → its volumes and their snapshots, and snapshots on their own; placements as for Azure |
+| CLI and GUI | `cdexp aws accounts/snapshots/open/close` with GUI parity |
+| Encryption | EBS encryption is transparent through the direct APIs for an authorized caller (KMS); BitLocker or LUKS inside the guest as today |
+| Tests | Stubbed API tests; a real snapshot of a small test volume in the owner's account |
+
 ## Research
 
 | Question | What it would take | Source |
