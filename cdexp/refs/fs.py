@@ -281,6 +281,19 @@ class RefsFS:
             out.extend(self.store.walk(PageRef.parse(value)))
         return out
 
+    def efs_metadata(self, entry: Entry) -> bytes | None:
+        """An EFS-encrypted file's key blobs (DDF/DRF), or None. ReFS keeps them in an attribute row of type
+        0x100 named "$EFS" (NTFS's $LOGGED_UTILITY_STREAM type): a 12-byte header (+0x04 length, +0x08 offset of
+        the data) and then the same EFS metadata NTFS keeps in its $EFS attribute (seen on ReFS 3.14, Server 2025)."""
+        if entry.record is None:
+            return None
+        for key, value in self.attributes(entry.record):
+            if len(key) >= 0x18 and struct.unpack_from("<IH", key, 8) == (MULTI_MARKER, 0x100) \
+                    and key[0x10:].decode("utf-16-le", "replace") == "$EFS":
+                length, offset = struct.unpack_from("<II", value, 4) if len(value) >= 12 else (0, 0)
+                return value[offset:offset + length] if 12 <= offset and offset + length <= len(value) else value
+        return None
+
     def streams(self, entry: Entry) -> list[Stream]:
         """The file's data ("") and its named streams."""
         if entry.record is None:

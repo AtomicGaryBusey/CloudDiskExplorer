@@ -29,8 +29,8 @@ Useful variants:
 ```
 
 pytest is configured in `pyproject.toml` (`testpaths = ["tests"]`). On macOS, with the `[dev]` extra
-installed (it includes boto3, lzfse, libfshfs and dissect.apfs), the suite collects 454 tests and
-reports `450 passed, 4 skipped` (2026-10-13).
+installed (it includes boto3, lzfse, libfshfs and dissect.apfs), the suite collects 460 tests and
+reports `456 passed, 4 skipped` (2026-10-13).
 
 ### Platform notes
 
@@ -124,8 +124,10 @@ records the operating system's own view (sizes and SHA-256 values) as ground tru
 |---|---|---|---|
 | `ntfs-traps.img.gz`, `ntfs-traps.json` | `make-ntfs-traps.sh` | An ntfs-3g volume with what Windows refuses to create: case-only name differences, Win32-illegal names, 1,101 hard links, colon names | `test_ntfs_traps.py` |
 | `vhdx-dynamic/fixed/dirty.vhdx.xz`, `vhd-dynamic.vhd.xz` | `make-vhdx.sh` (qemu-img and qemu-io in Docker, from `refs-2019.vhd.xz`) | The ReFS 2019 disk as a dynamic VHDX (1 MiB blocks), a fixed VHDX, a dynamic VHD, and a dynamic VHDX whose header names an unreplayed log entry (made from a real qemu log entry, see the script) | `test_spaces.py` (mirror part) | The Windows-made mirror pool: slab records against `Get-PhysicalExtent` (data and side objects), every file of both mirrors with all four members and with one missing, copy comparison (one `$LogFile` range) and `copy=N`, parity and lost slabs refused, `check-disk` in the CLI and the GUI |
+| `test_refs_efs.py` | EFS on ReFS (ciphertext and `$EFS` exports matching what Windows' raw EFS backup holds; every other file against Windows' hashes); a Dev Drive whose newest changes are only in the metadata log (`mlog` marks them `in_checkpoint = no`, a clean volume has none); the GUI's `mlog` and entry view |
 | `test_vhdx.py` |
 | `spaces-mirror.tar.xz` | `tests/azure/seed-spaces-mirror.ps1` on Windows Server 2022 (four VHDX files pooled inside Windows) | A two-way mirror (1 column, 256 KiB), a two-way mirror (2 columns, 64 KiB) and a parity space (3 columns), NTFS with 42 files each; the manifest (files' SHA-256, `Get-PhysicalExtent` sizes, columns, copies and disks; host-bearing fields removed) | `test_spaces.py` |
+| `refs-efs.vhd.xz`, `refs-devdrive.vhdx.xz`, `refs-2025-efs.json` | `tests/azure/seed-refs-compress.ps1` on Windows Server 2025 | A ReFS 3.14 volume with EFS-encrypted files (two incompressible files' clusters zeroed afterwards, as the JSON says) and a Dev Drive in a VHDX whose last file is only in the log; Windows' hashes and the EFS export hashes | `test_refs_efs.py` |
 | `vhdx-windows.tar.xz` | `tests/azure/seed-vhdx.ps1` on Windows Server 2022 (diskpart and the VirtDisk API) | Dynamic, differencing (two deep), fixed and 4 KiB-sector VHDX, a dynamic VHD and a differencing one, a copy of a VHDX taken while attached, and Windows' manifest of every layer's files | `test_vhdx.py` |
 | `history.vhd.gz`, `history.json` | `tests/azure/seed-history.ps1` on Windows Server 2022, then `zero-free-clusters.py` | An NTFS volume Windows made with a 1 MiB change journal and two Volume Shadow Copies taken between bursts of activity: the live journal and log have forgotten the first files, the shadow copies have not. An API time change between the copies | `test_history.py` (stitching rules, and a SetMace-style forgery seen only with `--history`) |
 | `timecheck.vhd.gz`, `timecheck.json` | `tests/azure/seed-timecheck.ps1` on Windows Server 2022, then `zero-free-clusters.py` | A small NTFS volume that Windows made, with real `$I30` index buffers, change journal and `$LogFile`; an API-timestomped file, a tunneled file, and targets that the test rewrites in the MFT as SetMace does | `test_timecheck.py` |
@@ -358,6 +360,7 @@ For that, Cloud Disk Explorer is checked against test VMs seeded with known cont
 | `tests/azure/seed-windows.ps1` | Windows VM | SYSTEM, through `az vm run-command invoke` |
 | `tests/azure/seed-linux-ade.sh` | Ubuntu VM with a data disk at LUN 0, before enabling Azure Disk Encryption | root, through `az vm run-command invoke`; then run `seed-linux.sh` too |
 | `tests/azure/seed-spaces-mirror.ps1` | Windows Server 2022 VM (parameter `Dir`) | SYSTEM, through `az vm run-command invoke` (a few minutes); zip the folder and copy it out of a snapshot like the VHDX fixtures |
+| `tests/azure/seed-refs-compress.ps1` | Windows Server 2025 VM (parameter `Dir`) | SYSTEM, through `launch-task.py`; it writes `progress.txt` (poll it) and per-volume JSON; pack the folder with `tar.exe -czf` (fixed VHDs are over 2 GiB) |
 | `tests/azure/seed-vhdx.ps1` | Windows Server 2022 VM (parameter `Dir`) | SYSTEM, through `launch-task.py`; zip the folder, copy it out of a snapshot with `cdexp cp`, check the hashes against `manifest.json` |
 | `tests/azure/seed-refs.ps1` | Windows Server 2019, 2022 or 2025 VM (parameters `Dir`, `Tag`, `ClusterKB`, `SizeMB`) | SYSTEM, as a scheduled task started by `tests/azure/launch-task.py` (run-command ends long scripts early); it writes `refs-TAG.progress`, `.transcript` and `.error` beside the VHD |
 

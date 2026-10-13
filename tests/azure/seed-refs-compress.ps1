@@ -64,8 +64,9 @@ function Snapshot([string]$root) {
 $manifest = [ordered]@{ windows = (Get-CimInstance Win32_OperatingSystem).Caption
                         build = [Environment]::OSVersion.Version.ToString(); volumes = [ordered]@{} }
 
-$plans = @(@{ tag = "lz4"; letter = "L"; format = "LZ4"; chunk = 65536; type = "Compress" },
-           @{ tag = "zstd"; letter = "Z"; format = "ZSTD"; chunk = 262144; type = "Compress" },
+# DedupAndCompress throughout: with -Type Compress the job refuses -FullRun and scans nothing (2026-10-13).
+$plans = @(@{ tag = "lz4"; letter = "L"; format = "LZ4"; chunk = 65536; type = "DedupAndCompress" },
+           @{ tag = "zstd"; letter = "Z"; format = "ZSTD"; chunk = 262144; type = "DedupAndCompress" },
            @{ tag = "dedup"; letter = "Q"; format = "LZ4"; chunk = 65536; type = "DedupAndCompress" })
 foreach ($p in $plans) {
     $vhd = "$Dir\refs-$($p.tag).vhd"
@@ -106,17 +107,25 @@ foreach ($p in $plans) {
     $v = [ordered]@{ refsinfo_before = (Run fsutil @("fsinfo", "refsinfo", "$($p.letter):")) }
     $v.compress = Run refsutil @("compression", "$($p.letter):", "/c", "/f", $p.format, "/cs", "$($p.chunk)")
     # refsutil only sets the parameters (it compressed nothing on 2026-10-13); the dedup service compresses.
+    # Change tracking starts when dedup is enabled; files written before it were never scanned, so enable first
+    # and rewrite the files (copy and replace) before the job.
     Enable-ReFSDedup -Volume "$($p.letter):" -Type $p.type | Out-Null
     Step "dedup enabled ($($p.type)) on $($p.tag)"
-    Start-ReFSDedupJob -Volume "$($p.letter):" -FullRun -MinimumLastModifiedTimeHours 0 -CompressionFormat $p.format `
-        -CompressionChunkSize $p.chunk | Out-Null
-    $deadline = (Get-Date).AddMinutes(20)
+    Get-ChildItem -Recurse -File $root | ForEach-Object { Copy-Item $_.FullName "$($_.FullName).tmp"; Move-Item -Force "$($_.FullName).tmp" $_.FullName }
+    Write-VolumeCache -DriveLetter $p.letter
+    Step "files rewritten on $($p.tag)"
+    try {
+        Start-ReFSDedupJob -Volume "$($p.letter):" -FullRun -MinimumLastModifiedTimeHours 0 -CompressionFormat $p.format `
+            -CompressionChunkSize $p.chunk -ErrorAction Stop | Out-Null
+        Step "dedup job started on $($p.tag)"
+    } catch { $v.dedup_job_error = "$_"; Step "dedup job refused on $($p.tag): $_" }
+    $deadline = (Get-Date).AddMinutes(5)   # jobs ran about 1 minute on 2026-10-13
     do {
         Start-Sleep 15
         $status = Get-ReFSDedupStatus -Volume "$($p.letter):" | Select-Object * -ExcludeProperty CimClass, CimInstanceProperties, CimSystemProperties
         $text = ($status | Format-List | Out-String) -replace "\s+", " "
         Step "  dedup status $($p.tag): $($text.Substring(0, [Math]::Min(300, $text.Length)))"
-    } while (($text -match "Running|InProgress|Queued|Initializing") -and (Get-Date) -lt $deadline)
+    } while (-not $v.dedup_job_error -and ($text -match "Running|InProgress|Queued|Initializing") -and (Get-Date) -lt $deadline)
     $v.dedup_status = $status
     Write-VolumeCache -DriveLetter $p.letter
     $v.query = Run refsutil @("compression", "$($p.letter):", "/q")

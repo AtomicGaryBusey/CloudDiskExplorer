@@ -131,7 +131,7 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   rename, move or delete by forefst's rules plus two of our own (a reverse-index insert is ReFS 3.4's create; a
   directory's removed, unreturned name is its delete, since 3.7+ does not log the table's destruction). On all
   four volumes every manifest action and every journal create is found.
-- **Phase 4 is complete.** Next: phase 5 (VHDX, Storage Spaces mirrors, LZ4/ZSTD, EFS), then ReFS 1.x.
+- **Phase 4 is complete.** Phase 5 (2026-10-13): VHDX, Storage Spaces mirrors and EFS done; LZ4/ZSTD blocked (below). Then ReFS 1.x.
 - **Phase 5, containers** (2026-10-13): VHDX and dynamic/differencing VHD (our own readers, `cdexp/vhdx.py`,
   `cdexp/vhd.py`) and Storage Spaces mirror spaces are done; see the changelog and
   [findings/storage-spaces.md](../findings/storage-spaces.md).
@@ -146,10 +146,13 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   its full cluster count. Why "compressible" stays 0 is not known (candidates not tested: 64 KiB clusters,
   larger or Storage Spaces-backed volumes, the Azure Edition image, data that has aged). Without a volume
   holding compressed extents there is nothing to decode yet.
-- **Phase 5, EFS: applies.** `cipher /e` works on ReFS 3.14 (Server 2025): the file gets the Encrypted
-  attribute. Microsoft's NTFS/ReFS feature table lists EFS as NTFS-only, so this was checked rather than
-  assumed. Reading EFS files on ReFS (ciphertext export, as on NTFS) needs a volume with encrypted files:
-  the seed now keeps them (`efs\` on refs-lz4).
+- **Phase 5, EFS: done.** `cipher /e` works on ReFS 3.14 (Server 2025), although Microsoft's NTFS/ReFS
+  feature table lists EFS as NTFS-only. The key blobs are in an attribute row of type 0x100 named `$EFS` (a
+  12-byte header, +0x04 length, +0x08 offset, then the NTFS-style EFS metadata); the ciphertext is the data
+  stream, kept to whole 512-byte blocks on export. Both match Windows' raw EFS backup of the same files.
+- **Changes only in the log** (found on the Dev Drive): the checkpoint's +0x70 is the log LSN it includes (on
+  cleanly detached volumes, the last record's LSN plus one, on 3.4, 3.7 and 3.14); records at or past it are
+  not in the browsed tree. `mlog` marks them. Replaying them is not done.
 - **Dev Drive**: `Format-Volume -DevDrive` works on Server 2025 inside a VHDX (ReFS 3.14, "a trusted
   developer volume" in the ReFS mount event); the seed keeps it as `devdrive.vhdx`.
 

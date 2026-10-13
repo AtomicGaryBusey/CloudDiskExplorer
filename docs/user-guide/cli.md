@@ -861,6 +861,8 @@ Behavior:
   data stream goes next to its file as `NAME[STREAM]`. An EFS-encrypted file is written as
   ciphertext up to the next 512-byte boundary (what decryption needs), and its `$EFS` key blobs go
   next to it as `NAME[$EFS]`; see [findings/efs-ciphertext-length.md](../findings/efs-ciphertext-length.md).
+  The same holds on ReFS (Windows Server 2025 encrypts ReFS files with EFS): the key blobs come from ReFS's
+  `$EFS` attribute, and both were checked against Windows' raw EFS backup of the same files.
 - **Deleted files.** `--deleted` controls deleted entries found by a recursive copy (`-r`).
   An entry you name explicitly, by path or `@N`, is meant to be copied even without `--deleted`,
   but currently it is not: see [Known issues](#known-issues). Cloud Disk Explorer reads whatever the deleted
@@ -1139,6 +1141,14 @@ operations only.
 | `file`, `kind` | the file ID (`0xDIRECTORY:0xFILE`) when the record carries it, and file or dir |
 | `created` ... `accessed` | the times in the logged record, when it carries them (creates, moves) |
 | `opcodes` | the redo operations in the transaction |
+| `in_checkpoint` | `no` when the transaction was logged after the checkpoint the volume is read from |
+
+**Changes only in the log.** ReFS writes a checkpoint now and then; between checkpoints, changes are in the
+log only, and Windows replays them when it next mounts the volume. A volume taken while in use, or detached
+without a final checkpoint, can have its newest changes in the log alone: the tree Cloud Disk Explorer (or
+any reader that does not replay the log) shows does not have them. `mlog` marks those transactions
+`in_checkpoint = no` and says how many there are. Example: a Dev Drive in a VHDX, detached right after a
+file was written, browsed as an empty volume while `mlog` listed the file's create (`tests/test_refs_efs.py`).
 
 On the four test volumes (Windows Server 2019, 2022 and 2025), every create the change journal recorded,
 every delete, rename and move Windows made, and the hard link are in the timeline; it also has the creations
@@ -1949,6 +1959,9 @@ These are current behaviors to be aware of:
 
 - **Storage Spaces:** simple and mirror spaces. Parity spaces are reported, not read.
 - **EFS** files are exported as ciphertext; Cloud Disk Explorer does not decrypt them.
+- **ReFS:** compressed data (LZ4/ZSTD, ReFS 3.9+) is not decoded yet: no volume with compressed data could be
+  made to test against. Changes that are only in the metadata log are not replayed; `mlog` lists them
+  (`in_checkpoint = no`).
 - **Data Deduplication** and cloud placeholder files are reported as unreadable (their data is
   elsewhere).
 - **Optical and Apple images:** CDI, multi-session NRG and CUE, UDF sparable partitions and named

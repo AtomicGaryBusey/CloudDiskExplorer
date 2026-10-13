@@ -1,0 +1,127 @@
+"""EFS on ReFS, and a ReFS volume whose newest changes are only in its metadata log (Windows Server 2025).
+
+tests/fixtures/refs-efs.vhd.xz and refs-devdrive.vhdx.xz come from tests/azure/seed-refs-compress.ps1;
+tests/fixtures/refs-2025-efs.json says how (two incompressible files' clusters were zeroed afterwards) and holds
+Windows' file hashes, the EFS files' plaintext hashes, and the hashes of the EFS exports, whose bytes were found
+in Windows' own raw EFS backup (OpenEncryptedFileRaw) of the same files.
+"""
+
+import csv
+import hashlib
+import json
+import lzma
+import struct
+
+import pytest
+
+from cdexp import cli
+from cdexp.disk import volumes
+
+from test_floppy import FIXTURES
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+
+MANIFEST = json.loads((FIXTURES / "refs-2025-efs.json").read_text(encoding="utf-8"))
+
+
+def _unpack(name: str, out):
+    zero = bytes(1 << 20)
+    with lzma.open(FIXTURES / name) as src, open(out, "wb") as dst:
+        while block := src.read(1 << 20):
+            if block == zero[:len(block)]:
+                dst.seek(len(block), 1)
+            else:
+                dst.write(block)
+        dst.truncate()
+    return out
+
+
+@pytest.fixture(scope="module")
+def images(tmp_path_factory):
+    d = tmp_path_factory.mktemp("refs-efs")
+    return {"efs": _unpack("refs-efs.vhd.xz", d / "refs-efs.vhd"),
+            "devdrive": _unpack("refs-devdrive.vhdx.xz", d / "devdrive.vhdx")}
+
+
+def test_files_match_windows_and_efs_files_are_flagged(images, capsys):
+    want = MANIFEST["refs_efs"]
+    cli.main(["cp", str(images["efs"]), "-o", str(images["efs"].parent / "all"), "-r", "/"])
+    capsys.readouterr()
+    out = images["efs"].parent / "all"
+    for f in want["files"]:
+        if f["path"] in want["zeroed"]:
+            continue
+        assert hashlib.sha256((out / f["path"].lstrip("/")).read_bytes()).hexdigest() == f["sha256"], f["path"]
+    with open(out / "cdexp-manifest.csv", newline="", encoding="utf-8") as fh:
+        rows = {r["path"]: r for r in csv.DictReader(fh)}
+    assert "EFS-encrypted: contents are ciphertext" in rows["/efs/secret-small.txt"]["notes"]
+    assert rows["/efs/secret-small.txt:$EFS:$LOGGED_UTILITY_STREAM"]["size"] == "672"
+
+
+def test_efs_export_is_what_windows_raw_backup_holds(images, tmp_path, capsys):
+    want = MANIFEST["refs_efs"]
+    cli.main(["cp", str(images["efs"]), "-o", str(tmp_path), "-r", "/efs"])
+    capsys.readouterr()
+    got = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (tmp_path / "efs").iterdir()}
+    assert got == want["efs_export_sha256"]
+    plain = {f["path"].rsplit("/", 1)[1]: f for f in want["efs_plaintext"]}
+    for name, f in plain.items():
+        data = (tmp_path / "efs" / name).read_bytes()
+        assert len(data) == -(-f["size"] // 512) * 512            # whole 512-byte EFS blocks
+        assert hashlib.sha256(data).hexdigest() != f["sha256"]    # ciphertext, not the plaintext
+        efs = (tmp_path / "efs" / f"{name}[$EFS]").read_bytes()
+        assert struct.unpack_from("<II", efs, 0) == (len(efs), 0) and struct.unpack_from("<I", efs, 8)[0] == 2
+
+
+def test_a_plain_file_has_no_efs_metadata(images):
+    from cdexp.disk import get_volume
+
+    disk = cli.open_any(str(images["efs"]))
+    label = next(v.label for v in volumes(disk) if v.fs_type == "refs")
+    fs = get_volume(disk, label).fs
+    assert fs.efs_metadata(fs.lookup("/tiny.txt")) is None
+    assert len(fs.efs_metadata(fs.lookup("/efs/secret-small.txt"))) == 672
+
+
+def test_changes_only_in_the_log_are_reported(images, capsys):
+    # The Dev Drive's last checkpoint (log LSN at checkpoint +0x70) predates /dev.txt: the tree is empty, the log
+    # has the creates, and mlog says they are not in the checkpoint.
+    disk = cli.open_any(str(images["devdrive"]))
+    assert disk.describe().startswith("VHDX, dynamic, 50.00 GiB")
+    vol = next(v for v in volumes(disk) if v.fs_type == "refs")
+    assert vol.fs.store.checkpoint.log_lsn == 0x10000000A
+    cli.main(["mlog", str(images["devdrive"])])
+    captured = capsys.readouterr()
+    rows = list(csv.DictReader(captured.out.splitlines()))
+    assert [(r["path"], r["in_checkpoint"]) for r in rows] == [
+        ("/System Volume Information", "no"), ("/System Volume Information/WPSettings.dat", "no"), ("/dev.txt", "no")]
+    assert "3 of them were logged after the checkpoint" in captured.err
+    assert MANIFEST["devdrive"]["files_windows_saw"][0]["path"] == "/dev.txt"
+
+
+def test_clean_volumes_have_everything_in_the_checkpoint(images):
+    from cdexp.refs.mlog import timeline
+
+    disk = cli.open_any(str(images["efs"]))
+    vol = next(v for v in volumes(disk) if v.fs_type == "refs")
+    events = timeline(vol.fs)
+    assert events and all(e.in_checkpoint for e in events)
+
+
+def _indexed(server, name, path):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": name, "url": str(path)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", f"/api/disks/{name}")["volumes"] if v["fs_type"] == "refs")
+    job = server.json("POST", f"/api/disks/{name}/volumes/{label}/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    return label
+
+
+def test_gui_mlog_and_efs_entry(images, env, server):  # noqa: F811
+    label = _indexed(server, "devdrive", images["devdrive"])
+    job = server.json("POST", f"/api/disks/devdrive/volumes/{label}/analysis/mlog", {}, expect=202)["job"]
+    job = server.wait_job(job["id"], timeout=120)
+    assert job["status"] == "done", job
+    rows = server.json("GET", f"/api/jobs/{job['id']}/result?offset=0&limit=10")["rows"]
+    assert {r["in_checkpoint"] for r in rows} == {"no"}
+    label = _indexed(server, "efs", images["efs"])
+    entry = server.json("GET", vol_url("efs", label, "entry", path="/efs/secret-small.txt"))
+    assert "encrypted (EFS)" in entry["attributes"]

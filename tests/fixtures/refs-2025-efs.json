@@ -1,0 +1,195 @@
+{
+ "windows": "Microsoft Windows Server 2025 Datacenter",
+ "build": "10.0.26100.0",
+ "made_by": "tests/azure/seed-refs-compress.ps1 on an Azure VM, 2026-10-13",
+ "refs_efs": {
+  "image": "refs-efs.vhd.xz: the script's refs-lz4.vhd (2 GiB fixed VHD, GPT, ReFS 3.14, 4 KiB clusters) with the data clusters of /noise/noise.bin and /mixed/mixed.bin zeroed afterwards (incompressible test data, 7 MiB); those two files no longer match their hashes",
+  "partition_offset": 16777216,
+  "zeroed": [
+   "/noise/noise.bin",
+   "/mixed/mixed.bin"
+  ],
+  "files": [
+   {
+    "path": "/dups/big-copy-1.txt",
+    "size": 25165824,
+    "sha256": "19586ab3c671036837a717fb4cd04e726d18db14dde597a075759ba2f8cf3162"
+   },
+   {
+    "path": "/dups/big-copy-2.txt",
+    "size": 25165824,
+    "sha256": "19586ab3c671036837a717fb4cd04e726d18db14dde597a075759ba2f8cf3162"
+   },
+   {
+    "path": "/dups/big-copy-3.txt",
+    "size": 25165824,
+    "sha256": "19586ab3c671036837a717fb4cd04e726d18db14dde597a075759ba2f8cf3162"
+   },
+   {
+    "path": "/dups/half-shared.txt",
+    "size": 16777216,
+    "sha256": "98bd8e08f7854796f24f82d15ec35bc3e745b99a5af8c79c020e98df5e316056"
+   },
+   {
+    "path": "/mixed/mixed.bin",
+    "size": 8388608,
+    "sha256": "e330eb0a3c790b8043be06c51c6c74fb5bcdda004b3d1de50ce47eb3a7a79773"
+   },
+   {
+    "path": "/mixed/odd-size.txt",
+    "size": 1234567,
+    "sha256": "c2dfcbe652a53ee566d876e19bdadb258f11ebc1a8bd37fd398ee63152754551"
+   },
+   {
+    "path": "/noise/noise.bin",
+    "size": 3145728,
+    "sha256": "2faa569bef3f94fd72878eaa50a2155ec4e3868346106b316119251ccbfb893b"
+   },
+   {
+    "path": "/text/big.txt",
+    "size": 25165824,
+    "sha256": "19586ab3c671036837a717fb4cd04e726d18db14dde597a075759ba2f8cf3162"
+   },
+   {
+    "path": "/text/small-1.txt",
+    "size": 3017,
+    "sha256": "76d16171d3e3e275ed652f2d38ce1c5e612f918f2adff3527dee22a2bc2b5f2b"
+   },
+   {
+    "path": "/text/small-10.txt",
+    "size": 30017,
+    "sha256": "0e34b5ab6f3148542c844e0dff6301c2311edfc8afe1a91e45825285274eabe5"
+   },
+   {
+    "path": "/text/small-11.txt",
+    "size": 33017,
+    "sha256": "9f3ac670f192009d4d315297068a675eb0534bc1ff2fe5768e4852b9b106958d"
+   },
+   {
+    "path": "/text/small-12.txt",
+    "size": 36017,
+    "sha256": "03ebd51441eaf3a0fce9ac877079ca0ee9ff6abe3466f6f3cae3ddaca70bc30c"
+   },
+   {
+    "path": "/text/small-13.txt",
+    "size": 39017,
+    "sha256": "fe0a82a193f30084e61be46ba5b3f55bf718a6f94779c0b5229f4f4d5ba27d25"
+   },
+   {
+    "path": "/text/small-14.txt",
+    "size": 42017,
+    "sha256": "cd693236331de63f68e9f3c3fa247b5175b65dbaf678714b16706ebe8fb09a23"
+   },
+   {
+    "path": "/text/small-15.txt",
+    "size": 45017,
+    "sha256": "b2f84dedca2e6f13ed0b4a60e2167ab2d71efbfcec3c4242dcbe9ae6111ec50a"
+   },
+   {
+    "path": "/text/small-16.txt",
+    "size": 48017,
+    "sha256": "576d20bedaba63cea31f0bbebee9727ebe98e932173e5c2c9a35ad4160fd3c88"
+   },
+   {
+    "path": "/text/small-17.txt",
+    "size": 51017,
+    "sha256": "cf67865cd9b589176cf6850df4fc91683494f70334ae82365290d94f46e9e3fa"
+   },
+   {
+    "path": "/text/small-18.txt",
+    "size": 54017,
+    "sha256": "a75325dc7e62da2722abab5f90f70718561a9d2cac097c637268b5791683ed28"
+   },
+   {
+    "path": "/text/small-19.txt",
+    "size": 57017,
+    "sha256": "4ad3cdeda08544e2726e8add4a36501744024719cc307232acc60076fe762588"
+   },
+   {
+    "path": "/text/small-2.txt",
+    "size": 6017,
+    "sha256": "68acc987f0a50500d763379f47cc3d9de7a45dd25ebe8832fffb50ba696b4ea5"
+   },
+   {
+    "path": "/text/small-20.txt",
+    "size": 60017,
+    "sha256": "cbea85387237fa7c4ab5ea0fd5814facd76f9e0c4d5086dcdd0f784ed8f45aff"
+   },
+   {
+    "path": "/text/small-3.txt",
+    "size": 9017,
+    "sha256": "95a9a49018e5ed74d7d2c23d6182c3324ddf42a74b39f3032254953061506598"
+   },
+   {
+    "path": "/text/small-4.txt",
+    "size": 12017,
+    "sha256": "8b43e763e3daea26d7101ae9601dd63dd952a8b62d71ffcc606485f136ff88eb"
+   },
+   {
+    "path": "/text/small-5.txt",
+    "size": 15017,
+    "sha256": "e81a6fb60818ba68ea7ef6c41b41585c2d94ceb9461df25f06283460179bca76"
+   },
+   {
+    "path": "/text/small-6.txt",
+    "size": 18017,
+    "sha256": "53cff97dab8bee91472294e5050fd2d35c39b3fdad6b9d15beeb3a78483a4e38"
+   },
+   {
+    "path": "/text/small-7.txt",
+    "size": 21017,
+    "sha256": "188e5dfb720da53e0fb3c80dd98fc07528a3b2fb1307df1dd5d84529877243f6"
+   },
+   {
+    "path": "/text/small-8.txt",
+    "size": 24017,
+    "sha256": "dd0a3bf041f82427483ddada0c988f472bb8c265081faf2ea687039ec71aa8ae"
+   },
+   {
+    "path": "/text/small-9.txt",
+    "size": 27017,
+    "sha256": "bfad57a3e6709ca214949cbfbb87f915d1fdcb6d59d8b1198517cc25b9799fbe"
+   },
+   {
+    "path": "/tiny.txt",
+    "size": 4,
+    "sha256": "8950abfda7b727630760dd35bcf5c3daa7631aff223a90f7728c0d2521dde10c"
+   }
+  ],
+  "efs_plaintext": [
+   {
+    "path": "/efs/secret-big.txt",
+    "size": 300000,
+    "sha256": "f1dc4b8e711f6cc1429d766ccfabf4f7a20176491034e6b81b2e885331631a15"
+   },
+   {
+    "path": "/efs/secret-small.txt",
+    "size": 18,
+    "sha256": "d2caae8cbddd5143623d26651e2220b506beb5bcd3d8080a742d4a6b45d7ebed"
+   }
+  ],
+  "efs_attributes": [
+   "secret-big.txt: Archive, Encrypted",
+   "secret-small.txt: Archive, Encrypted"
+  ],
+  "efs_cipher_c": "Listing L:\\efs\\\r\n New files added to this directory will be encrypted.\r\n\r\nE secret-small.txt\r\n  Compatibility Level:\r\n    Windows XP/Server 2003\r\n\r\n  Users who can decrypt:\r\n    NT AUTHORITY\\SYSTEM [SYSTEM(SYSTEM@NT AUTHORITY)]\r\n    Certificate thumbprint: 398C 091F 4E2B 9A77 70D7 06D5 3B76 8C04 881D DE25 \r\n\r\n  No recovery certificate found.\r\n\r\n  Key Information:\r\n    Algorithm: AES\r\n    Key Length: 256\r\n    Key Entropy: 256",
+  "efs_export_sha256": {
+   "secret-big.txt": "da180742c3ea0be6153069bc42d79dc2bd91580b4a7b59ba48476c86f5377e75",
+   "secret-big.txt[$EFS]": "b3558a21f07a4c17390d1db11d4fdaed28d06e9a8e5a39c281a7be54f5d06e2c",
+   "secret-small.txt": "dfd514fe1ec4383e28f4ae5a3ae1886f5093286889abc2cface07d47e7fb708a",
+   "secret-small.txt[$EFS]": "ad86683238bac6e5b28549f774f01d9bace65a9a95e7c9d9a891fa38086a8136"
+  },
+  "efs_export_verified": "each export's bytes found in Windows' raw EFS backup (OpenEncryptedFileRaw/ReadEncryptedFileRaw) of the same file: the small file's whole ciphertext and $EFS, the big file's $EFS, first 64 bytes, bytes 150000-150064 and last 96 bytes (past its size)",
+  "compression": "refsutil compression and ReFS dedup jobs compressed nothing (see docs/design/refs-plan.md)"
+ },
+ "devdrive": {
+  "image": "devdrive.vhdx.xz: a Dev Drive (Format-Volume -DevDrive) in a dynamic 50 GiB VHDX; /dev.txt was written and the VHDX detached; the newest checkpoint does not include it: the metadata log does",
+  "files_windows_saw": [
+   {
+    "path": "/dev.txt",
+    "size": 22,
+    "sha256": "90869a029f7520d205b407dc62a93cd61f508227cc6a32704656f6e9d8f7c484"
+   }
+  ]
+ }
+}

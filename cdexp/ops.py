@@ -195,7 +195,7 @@ NAMESPACES = {0: "POSIX", 1: "WIN32", 2: "DOS", 3: "WIN32_AND_DOS"}
 
 
 MLOG_COLUMNS = ["lsn", "action", "path", "old_path", "file", "kind", "created", "modified", "changed", "accessed",
-                "opcodes"]
+                "opcodes", "in_checkpoint"]
 
 
 def run_mlog(session, opts, log) -> Result:
@@ -230,11 +230,18 @@ def run_mlog(session, opts, log) -> Result:
                    "modified": cli._time_full(times[1]), "changed": cli._time_full(times[2]),
                    "accessed": cli._time_full(times[3]),
                    "opcodes": "|".join(OPCODES.get(c, f"{c:#x}") for c in e.opcodes),
+                   "in_checkpoint": "yes" if e.in_checkpoint else "no",
                    "_seconds": [(t or 0) // 1_000_000_000 for t in (times[3], times[1], times[2], times[0])],
                    "_ref": (e.file_id[0] << 32 | e.file_id[1]) if e.file_id else 0}
         result.summary["counts"] = counts
         result.notes.append(f"{len(events)} name operations in the log: "
                             + ", ".join(f"{n} {a}" for a, n in sorted(counts.items())))
+        pending = sum(1 for e in events if not e.in_checkpoint)
+        result.summary["not_in_checkpoint"] = pending
+        if pending:
+            result.notes.append(f"{pending} of them were logged after the checkpoint this volume is read from "
+                                "(in_checkpoint = no): they are in the log only, so the browsed tree does not show them; "
+                                "Windows would replay them on the next mount")
 
     def as_csv(rows, _summary):
         yield _csv_line(MLOG_COLUMNS)

@@ -72,6 +72,7 @@ class Event:
     is_dir: bool
     times: tuple | None                  # (created, modified, changed, accessed) FILETIMEs, from the record
     opcodes: list[int] = field(default_factory=list)
+    in_checkpoint: bool = True           # False: logged after the checkpoint the reader shows (not applied yet)
 
 
 def _records(store):
@@ -181,6 +182,12 @@ def timeline(fs: RefsFS, paths: dict[int, str] | None = None) -> list[Event]:
                     destroyed.setdefault(o.directory, lsn)
                 elif o.opcode == 0x0F and o.nested is not None and o.directory:
                     destroyed_named.setdefault((o.directory, o.nested), lsn)
+    # Records at or past the checkpoint's log LSN (checkpoint +0x70) are not in the tree the reader shows: on a
+    # volume detached without a final checkpoint, Windows would replay them on the next mount. On cleanly detached
+    # volumes (Server 2019, 2022, 2025) the checkpoint LSN is the last record's LSN plus one.
+    since = fs.store.checkpoint.log_lsn
+    for e in events:
+        e.in_checkpoint = not since or e.lsn < since
     # A directory's own table may be destroyed in a later transaction than the removal of its name.
     by_path = {p: oid for oid, p in paths.items()}
     renamed_away = {e.old_path for e in events if e.action in ("rename", "move")}

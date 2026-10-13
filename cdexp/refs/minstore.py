@@ -119,6 +119,7 @@ class Checkpoint:
     ref_size: int
     roots: list[PageRef]
     checksum_ok: bool | None
+    log_lsn: int = 0     # +0x70: the log position the checkpoint includes; later MLog records are not in it
 
 
 @dataclass
@@ -254,8 +255,9 @@ class Minstore:
             table, = struct.unpack_from("<I", page, 0x94)
         offsets = struct.unpack_from("<13I", page, table)
         roots = [PageRef.parse(page, o) for o in offsets]
+        log_lsn, = struct.unpack_from("<Q", page, 0x70)
         return Checkpoint(lcn, clock, allocator_clock, major, minor, flags, ref_size, roots,
-                          self._checkpoint_checksum(page, self_offset, ref_size))
+                          self._checkpoint_checksum(page, self_offset, ref_size), log_lsn)
 
     def _checkpoint_checksum(self, page: bytes, self_offset: int, ref_size: int) -> bool | None:
         """The checkpoint's own page reference (at the offset in CHKP+0x58) holds a checksum of the checkpoint:

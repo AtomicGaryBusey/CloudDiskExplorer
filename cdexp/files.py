@@ -450,8 +450,10 @@ def efs_tail(volume: Volume, entry) -> bytes:
     """Ciphertext of an EFS file's last 512-byte block beyond its logical size (b"" if none)."""
     size = entry["size"] or 0
     end = -(-size // EFS_BLOCK) * EFS_BLOCK
-    if volume.fs_type != "ntfs" or end == size:
+    if volume.fs_type not in ("ntfs", "refs") or end == size:
         return b""
+    if volume.fs_type == "refs":
+        return _refs_efs_tail(volume, entry, size, end)
     try:
         runs = volume.fs.mft.get(entry["ref"]).dataruns("")
     except Exception:
@@ -472,8 +474,40 @@ def efs_tail(volume: Volume, entry) -> bytes:
     return bytes(out)
 
 
+def _refs_found(volume: Volume, entry):
+    fs = volume.fs
+    return _refs_deleted(fs, entry) if entry["deleted"] else fs.lookup(entry["path"])
+
+
+def _refs_efs_tail(volume: Volume, entry, size: int, end: int) -> bytes:
+    """ReFS: the ciphertext between the file size and the end of its last 512-byte EFS block, from its extents."""
+    fs = volume.fs
+    try:
+        found = _refs_found(volume, entry)
+        stream = next((s for s in fs.streams(found) if s.name == ""), None) if found is not None else None
+    except Exception:
+        return b""
+    if stream is None or stream.inline is not None:
+        return b""
+    unit, out, position = fs.cluster, bytearray(), 0
+    for lcn, count in fs.physical_runs(stream):
+        run_start, run_end = position, position + count * unit
+        position = run_end
+        lo, hi = max(size, run_start), min(end, run_end)
+        if lo >= hi:
+            continue
+        out += bytes(hi - lo) if lcn is None else fs.store.read(lcn * unit + lo - run_start, hi - lo)
+    return bytes(out)
+
+
 def efs_metadata(volume: Volume, entry) -> bytes | None:
     """The raw $EFS attribute ($LOGGED_UTILITY_STREAM named "$EFS"): the encrypted file key blobs."""
+    if volume.fs_type == "refs":
+        try:
+            found = _refs_found(volume, entry)
+            return volume.fs.efs_metadata(found) if found is not None else None
+        except Exception:
+            return None
     if volume.fs_type != "ntfs" or entry["ref"] is None:
         return None
     try:

@@ -18,6 +18,9 @@ measured and validated.
 - Local `spaces:` sources get an index path keyed on every member file (before, the whole source string was passed to `os.stat`, so indexing a space of local files failed).
 
 ### ReFS
+- EFS on ReFS: encrypted files are exported as ciphertext in whole 512-byte blocks with their `$EFS` key blobs (`NAME[$EFS]`), as on NTFS; ReFS keeps the blobs in an attribute of type 0x100 named `$EFS`. Checked against Windows' raw EFS backup (OpenEncryptedFileRaw) on Windows Server 2025.
+- `mlog` has an `in_checkpoint` column and a note: transactions logged after the checkpoint the volume is read from (the checkpoint's log LSN, at +0x70) are changes the browsed tree does not show, which Windows would replay on mount.
+- Compression (LZ4/ZSTD) is not read yet: no Windows volume with compressed data could be made (see `docs/design/refs-plan.md`).
 - `cdexp mlog` (and Analyze → Metadata log… in the GUI): ReFS's metadata log as a timeline of creates, hard links, renames, moves and deletes, with LSNs and the logged records' times. On the test volumes it matches every action Windows made and every create in the change journal, and also shows creations from before the journal was on.
 - Shared clusters: `stat` and the GUI's properties show how many of a ReFS file's clusters other files also point at (block clone, deduplication), from the block reference-count table.
 - `journal` reads ReFS's change journal (IDs as `0xDIRECTORY:0xFILE`, `--ref` takes hex), in the CLI and the GUI.
