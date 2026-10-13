@@ -10,6 +10,9 @@ measured and validated.
 - Saved settings and caches move from `~/.config/azvhd` and `~/.cache/azvhd` to `~/.config/clouddiskexplorer` and `~/.cache/clouddiskexplorer` on first run, and saved names that point at SAS files are updated. `AZVHD_CONFIG` and `AZVHD_CACHE` are still read. Snapshots recorded by `azvhd azure open` can still be deleted with `close --delete-snapshot`.
 - Export manifests are now named `cdexp-manifest.csv`, and new snapshots are named `cdexp-<disk>-<time>` and tagged `created-by=CloudDiskExplorer`.
 
+### Explorer tree
+- Plain web URLs (for example a distribution's ISO on its download server) are grouped under **Web URLs** in the GUI and `sources --tree`, no longer under **Unplaced SAS URLs**, which now holds only Azure SAS URLs that name no snapshot. `locate` says a web URL has nothing to locate instead of asking Azure.
+
 ### Reading remote disks
 - Read-only random access to Azure page blobs and managed-disk snapshots over a SAS URL (HTTP range requests).
 - 64 KiB page cache on disk, with adjacent pages coalesced into requests of up to 4 MiB.

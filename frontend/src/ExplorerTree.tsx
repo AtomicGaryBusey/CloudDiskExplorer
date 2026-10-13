@@ -6,7 +6,7 @@
 //                         → Volumes and snapshots
 //   Google Cloud → project → zone → VM instances → instance → snapshots (read through a reader VM)
 //                               → Disks and snapshots
-//   Local images · Unplaced SAS URLs
+//   Local images · Web URLs · Unplaced SAS URLs
 // then, below each saved disk, its volumes, filesystem root and folders (unchanged). Saved disks are
 // placed by their `placement` (GET /api/disks). With "Show all Azure resources" on, everything the
 // `az login` account can see is listed too, loaded as each level is expanded, and can be opened from
@@ -289,7 +289,7 @@ function buildGroups(saved: DiskSummary[], browse: SubData | null): Map<string, 
 
 export function ExplorerTree(props: Props) {
   const { disks, diskInfo, activeLocation } = props;
-  const [openItems, setOpenItems] = useState<Set<string>>(new Set(["azure", "local", "unplaced", "other"]));
+  const [openItems, setOpenItems] = useState<Set<string>>(new Set(["azure", "local", "web", "unplaced", "other"]));
   const [folders, setFolders] = useState<Record<string, FolderState>>({});
   const [browseAll, setBrowseAll] = useState(() => localStorage.getItem(BROWSE_KEY) !== "added");
   const [tenants, setTenants] = useState<Loadable<AzureTenant[]> | undefined>(undefined);
@@ -442,6 +442,7 @@ export function ExplorerTree(props: Props) {
     const aws: DiskSummary[] = [];
     const gcp: DiskSummary[] = [];
     const unplaced: DiskSummary[] = [];
+    const web: DiskSummary[] = [];
     const other: DiskSummary[] = [];
     const unlocated: DiskSummary[] = [];
     const bySub = new Map<string, DiskSummary[]>();
@@ -452,13 +453,14 @@ export function ExplorerTree(props: Props) {
       else if (p.cloud === "aws") aws.push(d);
       else if (p.cloud === "gcp") gcp.push(d);
       else if (p.cloud === "unplaced") unplaced.push(d);
+      else if (p.cloud === "web") web.push(d);
       else if (p.subscription_id) {
         const key = lc(p.subscription_id);
         bySub.set(key, [...(bySub.get(key) ?? []), d]);
       } else unlocated.push(d);
     }
     const sort = byName<DiskSummary>((d) => d.name);
-    return { local: local.sort(sort), aws: aws.sort(sort), gcp: gcp.sort(sort), unplaced: unplaced.sort(sort), other: other.sort(sort), unlocated: unlocated.sort(sort), bySub };
+    return { local: local.sort(sort), aws: aws.sort(sort), gcp: gcp.sort(sort), unplaced: unplaced.sort(sort), web: web.sort(sort), other: other.sort(sort), unlocated: unlocated.sort(sort), bySub };
   }, [disks]);
 
   /** Tenants → subscriptions, from az (when signed in) merged with the saved placements. */
@@ -1135,6 +1137,7 @@ export function ExplorerTree(props: Props) {
               {grouped.aws.length > 0 && branch("aws", <CloudArchive20Regular />, "AWS", renderAws)}
               {grouped.gcp.length > 0 && branch("gcp", <CloudDatabase20Regular />, "Google Cloud", renderGcp)}
               {root("local", <Laptop20Regular />, "Local images", grouped.local, <HardDrive20Regular />)}
+              {root("web", <Globe20Regular />, "Web URLs", grouped.web, <HardDrive20Regular />)}
               {root("unplaced", <QuestionCircle20Regular />, "Unplaced SAS URLs", grouped.unplaced, <HardDrive20Regular />)}
               {root("other", <Folder20Regular />, "Other disks", grouped.other, <HardDrive20Regular />)}
               {disks.length === 0 && (

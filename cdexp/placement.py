@@ -22,6 +22,7 @@ from . import cli
 
 _BLOB_HOST = re.compile(r"(?P<account>[a-z0-9]{3,24})\.blob\.core\.(windows\.net|chinacloudapi\.cn|usgovcloudapi\.net)$")
 _MANAGED_HOST = re.compile(r"^md-[a-z0-9]+\.")
+_AZURE_DISK_HOST = re.compile(r"\.blob\.storage\.azure\.net$")
 
 
 def _file(name: str) -> Path:
@@ -130,13 +131,18 @@ def of(name: str, value: str) -> dict:
     if match and not _MANAGED_HOST.match(host):
         container, _, blob = unquote(url.path).lstrip("/").partition("/")
         return from_blob(match["account"], container, blob)
-    return {"cloud": "unplaced", "host": host}
+    if match or _AZURE_DISK_HOST.search(host):
+        return {"cloud": "unplaced", "host": host}   # a managed disk's or snapshot's SAS URL: `place` says which
+    return {"cloud": "web", "host": host}          # any other web server (a distribution's ISO, ...)
 
 
 def locate(name: str) -> dict:
     """Fill in where a source lives through `az` and save it."""
     from . import azure
 
+    current = of(name, cli._load_sources().get(name, ""))
+    if current.get("cloud") == "web":
+        raise SystemExit(f"{name}: {current.get('host')} is not an Azure storage host; nothing to locate")
     remember_accounts(azure.accounts())
     current = of(name, cli._load_sources().get(name, ""))
     if current.get("kind") == "blob":

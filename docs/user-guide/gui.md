@@ -102,6 +102,7 @@ Google Cloud
       ├─ VM instances → VM → snapshot read through a reader VM
       └─ Disks and snapshots
 Local images
+Web URLs
 Unplaced SAS URLs
 ```
 
@@ -116,8 +117,8 @@ and below each disk, as before: volumes → the filesystem root → folders.
   snapshot shows its name tag and ID (AWS) or its name (Google Cloud), with the saved name dimmed after
   it. The branches appear only when there is something in them; unlike Azure, they do not list
   everything the sign-in can see (use the AWS and Google Cloud views for that).
-- Any other HTTP(S) URL, even one that is not an Azure SAS URL (for example a public ISO on a vendor's
-  download server), goes under **Unplaced SAS URLs**.
+- Any other HTTP(S) URL (for example a public ISO on a vendor's download server) goes under **Web URLs**,
+  by host. These are not in any cloud account, so they have no **Place…** or **Locate in Azure**.
 
 ![Google Cloud in the Explorer tree](../screenshots/34-gcp-explorer-tree.png)
 

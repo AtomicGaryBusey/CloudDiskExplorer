@@ -72,7 +72,7 @@ export const entryKey = (e: Pick<Entry, "path" | "ref" | "deleted" | "stream">) 
 
 /** Where a saved disk lives, for the Explorer tree (see docs/reference/gui-api.md). */
 export interface Placement {
-  cloud: "azure" | "aws" | "gcp" | "unplaced" | "local";
+  cloud: "azure" | "aws" | "gcp" | "unplaced" | "web" | "local";
   /** Google Cloud: project and zone of a snapshot read through a reader VM. */
   project?: string | null;
   zone?: string | null;

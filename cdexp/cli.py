@@ -504,6 +504,8 @@ def source_tree(sources: dict) -> list[str]:
                 path = ["Azure", tenant, sub, group, "Disks and snapshots", f"{p['resource_name']}  [{name}]"]
         elif p["cloud"] == "local":
             path = ["Local images", f"{name}  ({_printable(p['path'])})"]
+        elif p["cloud"] == "web":
+            path = ["Web URLs", f"{name}  ({p.get('host')})"]
         else:
             path = ["Unplaced SAS URLs", f"{name}  ({p.get('host')})"]
         node = tree
@@ -534,8 +536,11 @@ def source_tree(sources: dict) -> list[str]:
 
     tree = merge(tree)
 
+    top = ["Azure", "AWS", "Google Cloud", "Local images", "Web URLs", "Unplaced SAS URLs"]   # as in the GUI
+
     def walk(node, depth):
-        for key in sorted(node, key=str.lower):
+        order = (lambda k: (top.index(k) if k in top else len(top), k.lower())) if depth == 0 else str.lower
+        for key in sorted(node, key=order):
             lines.append("  " * depth + _printable(key))
             walk(node[key], depth + 1)
     walk(tree, 0)

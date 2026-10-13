@@ -842,7 +842,8 @@ sources: they are made by `gcp open`, which holds the reader's token.
 | `azure` | `blob` | tenant, subscription and `resource_group` when known (`null` until located), `storage_account`, `container`, `blob` | … → resource group → Storage accounts → account → container → blob |
 | `gcp` | `snapshot` | `project`, `zone`, `resource_name` (snapshot), `instance` (VM of the source disk), `source_disk` | Google Cloud → project → zone → VM instances → VM (or Disks and snapshots) |
 | `aws` | `snapshot` | `account`, `region`, `resource_id` (snapshot ID), `resource_name` (Name tag), `instance`, `instance_name`, `volume` | AWS → account → region → Instances → instance (or Volumes and snapshots) |
-| `unplaced` | — | `host` | Unplaced SAS URLs (a managed snapshot's SAS URL names no snapshot; any other HTTP(S) URL) |
+| `unplaced` | — | `host` | Unplaced SAS URLs (an Azure SAS URL that names no snapshot: a managed disk's or snapshot's, or a blob URL not yet located) |
+| `web` | — | `host` | Web URLs (any other HTTP(S) server, for example a distribution's ISO) |
 | `local` | — | `path` | Local images |
 
 Placements are saved in `~/.config/clouddiskexplorer/placements.json` when a disk is opened through

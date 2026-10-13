@@ -457,7 +457,7 @@ cdexp sources [--tree]
 
 `--tree` groups them as the GUI's Explorer tree does: Azure → tenant → subscription → resource
 group → Virtual machines → VM (or Disks and snapshots, or Storage accounts → account → container →
-blob), then Local images and Unplaced SAS URLs. Each line ends with `[NAME]`.
+blob), then Local images, Web URLs (any other web server) and Unplaced SAS URLs. Each line ends with `[NAME]`.
 
 ```
 Azure
@@ -467,6 +467,8 @@ Azure
         Virtual machines
           web01
             web01-osdisk-case42  [web01]
+Web URLs
+  ubuntu-iso  (releases.ubuntu.com)
 Unplaced SAS URLs
   old-case  (md-nnhxshg5jv5z.z33.blob.storage.azure.net)
 ```

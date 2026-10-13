@@ -48,6 +48,10 @@ def test_placement_from_the_url_and_from_azure(env, tmp_path):
     assert (blob["kind"], blob["storage_account"], blob["container"], blob["blob"], blob["subscription_id"]) == \
         ("blob", "evidence01", "vhds", "case 42/web01.vhd", None)
     assert placement.of("managed", "") == {"cloud": "unplaced", "host": "md-abc123.z33.blob.storage.azure.net"}
+    _save("iso", "https://releases.example.org/24.04/server.iso")
+    assert placement.of("iso", "") == {"cloud": "web", "host": "releases.example.org"}
+    with pytest.raises(SystemExit, match="not an Azure storage host"):
+        placement.locate("iso")
     located = placement.locate("blob")
     assert (located["subscription_name"], located["tenant_name"], located["resource_group"]) == \
         ("Production", "Contoso", "rg-store")
