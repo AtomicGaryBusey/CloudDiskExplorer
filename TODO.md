@@ -43,6 +43,16 @@ Done on 2026-10-12 through a reader VM ([docs/design/gcp.md](docs/design/gcp.md)
 - Test resources in the owner's test project: disk `cdexp-test-multifs` and snapshot
   `cdexp-test-multifs-snap` (1 GiB, the multi-filesystem fixture).
 
+## Optical disc images and Apple disk images
+
+Wanted by the owner (2026-10-13): ISO, MDF/MDS, CDI and other optical images, and DMGs, read from blob
+storage like VHDs. The transport already works; the formats need parsers. Researched and prototyped over
+range reads ([docs/design/optical-and-apple-images.md](docs/design/optical-and-apple-images.md)): pycdlib
+(ISO 9660/Joliet/Rock Ridge/UDF), libmodi (UDIF DMG), dissect.apfs and libfsapfs (APFS), libfshfs (HFS+)
+all read test images, emoji names included; a 201 MiB DMG gave up one small file for 4.1 MiB downloaded.
+Plan: ISO/UDF first, then BIN/CUE and MDF/MDS (own parsers), DMG (own UDIF reader or libmodi), then NRG,
+CCD, CDI.
+
 ## Research
 
 | Question | What it would take | Source |

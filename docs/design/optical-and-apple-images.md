@@ -1,0 +1,75 @@
+# Design: optical disc images and Apple disk images in blob storage
+
+Status: **researched** (2026-10-13), not built. The question (from the owner): if ISO, MDF/MDS, CDI or
+other optical images, or Apple DMG images, are put in an Azure Blob Storage container, can Cloud Disk
+Explorer read their contents the way it reads VHDs?
+
+## Short answer
+
+**Yes for the transport, not yet for the formats.** `RemoteDisk` reads any blob with range requests, block
+blobs included (`cdexp add NAME <SAS URL>`). What is missing is the parsing above it: today Cloud Disk
+Explorer understands MBR/GPT/LVM and NTFS, ext2/3/4, XFS, FAT and exFAT only. Prototypes below show that
+the formats can be read over range requests, selectively, with existing libraries.
+
+Two small transport differences from VHD page blobs: block blobs have no Get Page Ranges, so unwritten
+regions are not skipped (images are compact, so it matters little); and the GUI's storage-account browser
+lists only page blobs and `.vhd/.vhdx/.img/.raw/.dd`, so its filter would need the new extensions.
+
+## What exists (checked 2026-10-13 on PyPI and GitHub)
+
+| Format | Library | Licence | Notes |
+|---|---|---|---|
+| ISO 9660, Joliet, Rock Ridge, El Torito, UDF | [pycdlib](https://github.com/clalancette/pycdlib) 1.22.0 | LGPL-2.1-only | Pure Python; `open_fp()` takes any file object |
+| APFS | [dissect.apfs](https://github.com/fox-it/dissect.apfs) 1.1 (Fox-IT) | AGPL-3.0-or-later | Same family and licence as our stack; used by dissect.target |
+| APFS | [libfsapfs](https://github.com/libyal/libfsapfs) (Joachim Metz) | LGPL-3.0-or-later | C with Python bindings; wheels for macOS, Linux, Windows; status "experimental" |
+| HFS+ (and HFS) | [libfshfs](https://github.com/libyal/libfshfs) | LGPL-3.0-or-later | The only reader found; status "experimental"; no dissect module exists |
+| DMG (UDIF), sparse image, sparse bundle | [libmodi](https://github.com/libyal/libmodi) | LGPL-3.0-or-later | UDIF uncompressed, ADC, bzip2, LZFSE/LZVN, LZMA, zlib; not encrypted or multi-segment images; status "experimental" |
+| Apple Sparse Image Format (ASIF, macOS VM disks) | dissect.hypervisor (`disk/asif.py`) | AGPL-3.0-or-later | Already a dissect dependency's sibling |
+| BIN/CUE, ISO/CUE | [libodraw](https://github.com/libyal/libodraw) | LGPL-3.0-or-later | Status "alpha"; nothing else |
+| MDF/MDS (Alcohol), NRG (Nero), CCD/IMG/SUB (CloneCD), CDI (DiscJuggler), B5T/B6T, C2D | none usable as a library | — | [libmirage](https://github.com/cdemu/cdemu) (CDEmu, GPL-2.0, C/GLib) parses them all: a reference for our own parsers, not code to take |
+
+Not found: any dissect module for ISO 9660, UDF, HFS+ or DMG (dissect.target's containers and filesystems
+were listed); `dmglib` only wraps macOS's `hdiutil` (mounting), so it cannot read over the network.
+
+## Prototypes (2026-10-13), read over HTTP range requests through RemoteDisk
+
+Test tree: 3 small files, a 3 MiB random file, a subfolder with `rocket 🚀.txt`.
+
+| Image | Made by | Read with | Result |
+|---|---|---|---|
+| ISO, Rock Ridge tree | genisoimage, xorriso | pycdlib | 4/4 files, the emoji one included |
+| ISO, Joliet and UDF trees | **macOS `hdiutil makehybrid`** (emoji stored as UTF-16 surrogate pairs) | pycdlib | the emoji file read through both |
+| ISO, Joliet and UDF trees | genisoimage, xorriso | — | **the writers lose the emoji**: genisoimage without `-input-charset` stores `ð___`, with it cuts the name at the emoji (UDF and Joliet); xorriso stores `_` in Joliet (which is UCS-2 by its standard). Not a reader problem |
+| DMG, HFS+, zlib (UDZO) | `hdiutil create` | libmodi + libfshfs | 4/4 |
+| DMG, APFS, LZFSE (ULFO) | `hdiutil create` | libmodi + dissect.apfs, and libmodi + libfsapfs | 4/4 with each |
+| DMG, HFS+, zlib, 201 MiB | `hdiutil create` | libmodi + libfshfs | one 10-byte file read with **6 requests, 4.1 MiB downloaded**: only the index and the chunks holding the file |
+
+The partition map inside the DMGs was read with dissect.volume. Not tried yet: Windows-written ISOs
+(oscdimg, IMAPI), multi-session discs, UDF 2.50+ (Blu-ray metadata partitions), encrypted DMGs, sparse
+bundles (many files, so a folder of blobs), and any of the MDF/MDS, NRG, CCD, CDI formats.
+
+## Licensing
+
+pycdlib (LGPL-2.1) and the libyal libraries (LGPL-3.0-or-later) can be used as unmodified libraries by an
+AGPL-3.0 program. dissect.apfs is AGPL like the rest of our dissect stack, so it is preferred for APFS. The
+optical raw formats would be our own code, written from format descriptions, with libmirage consulted as a
+reference only (no code copied).
+
+## Proposed plan
+
+| # | Step | Notes |
+|---|---|---|
+| 1 | **ISO 9660/Joliet/Rock Ridge + UDF** via pycdlib; `info`, index, browse, export, GUI; tests with ISOs from macOS, xorriso and Windows (an Azure VM with `oscdimg` or IMAPI2) | The most common format; unlocks the optical containers |
+| 2 | **Raw optical containers**: BIN/CUE and MDF/MDS first (2352-byte sectors: sync, header, data, ECC mapped to 2048-byte data sectors; track tables), then NRG, CCD; CDI last (least documented) | Our own small parsers; a cue sheet or MDS descriptor is a second blob next to the image |
+| 3 | **DMG**: our own UDIF reader (the `koly` trailer, the `blkx` tables, chunk decompression on demand; zlib, bzip2 and LZMA are in the standard library, LZFSE and ADC need a decoder) so chunk fetches go through our cache and batching, or libmodi if that proves enough; then dissect.apfs for APFS and libfshfs for HFS+ | Encrypted DMGs: a later step (AES with a password-derived key) |
+| 4 | The GUI's blob browser and `azure blobs` list `.iso`, `.dmg`, `.bin`/`.cue`, `.mdf`/`.mds`, `.nrg`, `.cdi`, `.ccd` too | Small |
+
+## Sources
+
+- [pycdlib](https://github.com/clalancette/pycdlib); ECMA-119 (ISO 9660), the Joliet specification,
+  ECMA-167 / OSTA UDF.
+- [dissect.apfs](https://github.com/fox-it/dissect.apfs), [dissect.hypervisor](https://github.com/fox-it/dissect.hypervisor),
+  [dissect.target](https://github.com/fox-it/dissect.target).
+- libyal by Joachim Metz: [libfshfs](https://github.com/libyal/libfshfs), [libfsapfs](https://github.com/libyal/libfsapfs),
+  [libmodi](https://github.com/libyal/libmodi) (and its format documentation), [libodraw](https://github.com/libyal/libodraw).
+- [CDEmu / libmirage](https://github.com/cdemu/cdemu) (GPL-2.0): optical image formats, as a reference.
