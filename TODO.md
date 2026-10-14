@@ -22,7 +22,7 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 | `$bitlocker$` hashes of password and recovery-password protectors, for authorized offline recovery | ntfstool `bitlocker.info` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys) | ntfstool `efs.*` |
 
-| ReFS support: phases 0-5 done (2026-10-13) except LZ4/ZSTD compression, which waits for a real volume with compressed data (no Windows Server 2025 setup tried would compress anything; see the plan). Phase 6 (ReFS 1.2 browsing) done 2026-10-14; node slack, `--old-pages`, the journal and `check-volume` followed; integrity-stream data checksums (CRC-64 per 16 KiB) added 2026-10-14; still open on 1.x: the metadata log (undocumented 1.x format), ReFS 1.1 (no 2012 image to make one). Also: replaying changes that are only in the metadata log (`mlog` lists them) | [docs/design/refs-plan.md](docs/design/refs-plan.md) |
+| ReFS support: phases 0-5 done (2026-10-13) except LZ4/ZSTD compression, which waits for a real volume with compressed data (no Windows Server 2025 setup tried would compress anything; see the plan). Phase 6 (ReFS 1.2 browsing) done 2026-10-14; node slack, `--old-pages`, the journal and `check-volume` followed; integrity-stream data checksums (CRC-64 per 16 KiB) added 2026-10-14; the 1.x metadata log turned out not to exist (2026-10-15: every block of the 1.2 volume accounted for without one; refs-plan); still open on 1.x: block reference counts, ReFS 1.1 (no 2012 image to make one). Also: replaying changes that are only in the metadata log (`mlog` lists them) | [docs/design/refs-plan.md](docs/design/refs-plan.md) |
 
 ## AWS support
 

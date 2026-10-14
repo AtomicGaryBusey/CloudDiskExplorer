@@ -112,10 +112,9 @@ def test_index_links_and_cli(image, manifest, capsys, tmp_path):
     assert capsys.readouterr().out == "s" * 98 + "\r\n"
 
 
-def test_mlog_refuses_clearly(image):
-    # The 1.x metadata log is a different format (no "MLog" records on the volume; libfsrefs' log information object
-    # 0x9 is not in its object table): not read yet.
-    with pytest.raises(SystemExit, match="mlog: not supported on ReFS 1.2 yet"):
+def test_mlog_says_there_is_no_log(image):
+    # ReFS 1.x has no metadata log: every block of this volume is accounted for without one (refs-plan, phase 6)
+    with pytest.raises(SystemExit, match="no metadata log to read on ReFS 1.x"):
         cli.main(["mlog", str(image)])
 
 
@@ -212,3 +211,12 @@ def test_gui_integrity_check_matches_the_cli(image, env, server):  # noqa: F811
     saved = _saved(server, job, "json")
     assert b"16 16 KiB units ok, 0 bad" in saved
     assert saved == _cli(["check-volume", "-v", "1", str(image), "--integrity", "--json"])
+
+
+def test_gui_mlog_explains_there_is_no_log(image, env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "r12", "url": str(image)}, expect=201)
+    job = server.json("POST", "/api/disks/r12/volumes/1/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    job = server.json("POST", "/api/disks/r12/volumes/1/analysis/mlog", {}, expect=202)["job"]
+    job = server.wait_job(job["id"], timeout=120)
+    assert job["status"] == "error" and "no metadata log to read on ReFS 1.x" in job["message"], job

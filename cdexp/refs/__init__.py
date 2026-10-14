@@ -50,12 +50,16 @@ def recognize(fh) -> RefsVolume | None:
     return RefsVolume(major, minor, bytes_per_sector, bytes_per_sector * sectors_per_cluster, sectors, serial)
 
 
-def require_3x(fs, command: str) -> None:
-    """Stop a command that reads ReFS 3.x structures (the log, node slack, the change journal, check-volume) on a
-    ReFS 1.x volume, which the 1.x reader (v1.py) browses but these commands do not read yet."""
+NO_LOG_1X = ("mlog: no metadata log to read on ReFS 1.x: on a ReFS 1.2 volume made by Windows Server 2012 R2 "
+             "every block is accounted for without one (docs/design/refs-plan.md, phase 6). File changes are in "
+             "its change journal: cdexp journal")
+
+
+def require_log(fs) -> None:
+    """`mlog` on ReFS 1.x: there is no metadata log to read (the 1.2 volume's blocks were all accounted for without
+    one: docs/design/refs-plan.md, phase 6)."""
     if getattr(fs, "v1", False):
-        raise SystemExit(f"{command}: not supported on ReFS {fs.version} yet (ReFS 1.x volumes can be browsed, "
-                         "listed and exported)")
+        raise SystemExit(NO_LOG_1X)
 
 
 def open_refs(fh):

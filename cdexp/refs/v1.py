@@ -28,8 +28,9 @@ structures; where they differ from the volume, the volume wins (noted below):
   Measured on integrity.bin of the Server 2012 R2 volume (256 KiB: 16 values, each the CRC-64 of its 16 KiB).
 
 Deleted entries (node slack and old copies of directory blocks), the change journal and check-volume work as on 3.x.
-Not read yet on 1.x: the metadata log (a different format: no "MLog" records), block reference counts, EFS (which
-ReFS 1.x does not support). See docs/design/refs-plan.md (phase 6).
+There is no metadata log on 1.2: every block of the Server 2012 R2 volume is accounted for without one (the
+change journal and old metadata copies are what record changes; docs/design/refs-plan.md, phase 6). Not read
+yet on 1.x: block reference counts. EFS does not exist on ReFS 1.x. See docs/design/refs-plan.md (phase 6).
 """
 
 from __future__ import annotations

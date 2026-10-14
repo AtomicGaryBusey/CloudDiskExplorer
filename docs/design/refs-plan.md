@@ -141,11 +141,29 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   and `--old-pages` (all five deleted files back byte for byte), the change journal (version 3 records, but with
   the directory in the low 64 bits of the 128-bit IDs, the reverse of 3.x) and `check-volume` (boot record and
   backup, three superblock copies, both checkpoints, every block's CRC-64; a bad block is a finding, as on 3.x).
-  Not yet on 1.x: the metadata log (no "MLog" records; libfsrefs' log information object 0x9 is not in the object
-  table: a different, undocumented format), block reference counts. Integrity-stream data checksums were added
-  later the same day: after each run, a descriptor and one CRC-64/NVME per 16 KiB unit (checked on reads and by
-  `check-volume --integrity`; a changed byte is reported). ReFS 1.1
-  (Server 2012, Windows 8) is untested: no 2012 image is available to make one.
+  Not yet on 1.x: block reference counts. Integrity-stream data checksums were added later the same day: after
+  each run, a descriptor and one CRC-64/NVME per 16 KiB unit (checked on reads and by `check-volume --integrity`;
+  a changed byte is reported). ReFS 1.1 (Server 2012, Windows 8) is untested: no 2012 image is available to make
+  one.
+- **ReFS 1.2 has no metadata log (2026-10-15).** libfsrefs lists the log information object (0x9) for format
+  version 3 only, and its version 1 checkpoint has no field like version 3's "oldest log record". To check rather
+  than assume, every block of the Server 2012 R2 volume (126,976 blocks of 16 KiB, after thousands of creates,
+  deletes and renames) was accounted for:
+  - Non-zero blocks: 204 live metadata blocks (every tree walked, every file record read), 4,443 blocks of file
+    data (every stream's runs), the superblock and two checkpoints and the two superblock copies at the end, 111
+    old copies of B+ tree blocks (`--old-pages` reads them), the Unicode upcase table (8 blocks), one block of the
+    volume-information object's data, 12 blocks of freed data of the deleted and rewritten test files, and the
+    boot sector and its backup. Nothing else.
+  - Allocated blocks that are all zeros (from the cluster allocator, checkpoint tree 2: rows of 4,096 blocks with
+    a 1,024-bit map, one bit per 64 KiB cluster, set when allocated): the unused part of the change journal's
+    32 MiB (its two runs, blocks 220-1299 and 1304-2271), the unused 16 KiB blocks of clusters holding small
+    files, and the reserved start of the volume. A log idle after a clean shutdown would show up here; none does.
+  - The superblock (200 bytes in use) and the checkpoints (307) hold no block number beyond the checkpoints and
+    the six tree roots; the 272 at +0x70 of a checkpoint is 0x110, the offset of its last tree reference.
+  So on 1.2 the change journal is the record of file changes, and old metadata copies are the record of earlier
+  states; `cdexp mlog` says so on a 1.x volume. Checkpoint tree 3 is a block-level allocator for the small
+  metadata areas (blocks 0-180, around the two checkpoints, the end of the volume); its bitmaps' layout is not
+  decoded. Not checked: a volume caught mid-write (it would take a 2012 R2 guest stopped while writing).
 - **Phase 5, containers** (2026-10-13): VHDX and dynamic/differencing VHD (our own readers, `cdexp/vhdx.py`,
   `cdexp/vhd.py`) and Storage Spaces mirror spaces are done; see the changelog and
   [findings/storage-spaces.md](../findings/storage-spaces.md).

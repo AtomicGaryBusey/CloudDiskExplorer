@@ -207,9 +207,9 @@ def run_mlog(session, opts, log) -> Result:
         raise SystemExit("mlog works on ReFS volumes only")
     if isinstance(session.volume.fs, RefsVolume):
         raise SystemExit(f"mlog: {session.volume.fs.describe()}")
-    from .refs import require_3x
+    from .refs import require_log
 
-    require_3x(session.volume.fs, "mlog")
+    require_log(session.volume.fs)
     paths = {0x600: ""}
     for ref, path in session.index.db.execute(
             "SELECT ref, path FROM entries WHERE kind = 'dir' AND deleted = 0 AND ref IS NOT NULL"):

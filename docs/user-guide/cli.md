@@ -213,8 +213,8 @@ Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in th
 recognized but cannot be read says why in `info`, for example
 `UDF tree of the optical image (not readable yet: *UDF Sparable Partition partitions are not supported yet)`
 or `APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 are
-browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` says it is not
-supported yet); a ReFS volume whose metadata cannot be
+browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
+journal is read by `journal`); a ReFS volume whose metadata cannot be
 read is listed with the reason, for example `ReFS 3.7, 64 KiB clusters, serial ...: metadata unreadable (...)`,
 and can still be exported raw. Encrypted
 volumes are BitLocker (including Azure Disk Encryption on Windows) and LUKS (including Azure Disk
@@ -1260,8 +1260,9 @@ cdexp journal web01 --format bodyfile -o journal.body && mactime -b journal.body
 
 ### mlog
 
-ReFS only. List ReFS's metadata log (MLog) as a timeline of name operations: creates, renames, moves, hard
-links and deletes (`cdexp/refs/mlog.py`).
+ReFS 3.x only. List ReFS's metadata log (MLog) as a timeline of name operations: creates, renames, moves,
+hard links and deletes (`cdexp/refs/mlog.py`). ReFS 1.x has no metadata log (a 1.2 volume's blocks are all
+accounted for without one); on 1.x, `mlog` says so, and `journal` reads the change journal.
 
 ```
 cdexp mlog [-v LABEL] [--format csv|json|bodyfile] [-o FILE] DISK
