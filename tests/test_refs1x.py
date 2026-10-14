@@ -220,3 +220,24 @@ def test_gui_mlog_explains_there_is_no_log(image, env, server):  # noqa: F811
     job = server.json("POST", "/api/disks/r12/volumes/1/analysis/mlog", {}, expect=202)["job"]
     job = server.wait_job(job["id"], timeout=120)
     assert job["status"] == "error" and "no metadata log to read on ReFS 1.x" in job["message"], job
+
+
+def test_allocation_check(image, fs, tmp_path, capsys):
+    """1.x: the cluster allocator (one bit per 64 KiB) and, in the metadata areas, the 16 KiB block allocator,
+    against every referenced block. Clean, then with data written into an allocated block nothing points at."""
+    from cdexp.refs import allocation
+
+    coverage, findings = allocation.check(fs)
+    assert not findings and coverage["allocation"].endswith(
+        "13 allocated, unreferenced and all zero; 0 allocated, unreferenced and holding data; 0 referenced but marked free")
+    captured = {}
+    report = allocation._report
+    allocation._report = lambda fs_, unit, a, r, res, name, *rest: captured.update(a=a, r=r, res=res) or ({}, [])
+    try:
+        allocation.check(fs)
+    finally:
+        allocation._report = report
+    spare = min(captured["a"] - captured["r"] - set().union(*captured["res"].values()))
+    cli.main(["check-volume", str(_tampered(image, tmp_path, spare, "spare.vhd"))])
+    out = capsys.readouterr().out
+    assert f"1 16 KiB block(s) at {spare} " in out and "hold data" in out

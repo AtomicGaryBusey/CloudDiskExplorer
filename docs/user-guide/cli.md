@@ -1172,7 +1172,7 @@ objid: 15 index entries, 15 files with object IDs
 #### On ReFS
 
 On a ReFS volume `check-volume` checks the structures that would show damage or editing after Windows wrote
-them (`cdexp/refs/check.py`). Each passed on all four test volumes (Windows Server 2019, 2022 and 2025).
+them (`cdexp/refs/check.py`). Each passed on all the test volumes (Windows Server 2012 R2, 2019, 2022 and 2025); `allocation` gives one note on the 2019 volume (below).
 
 | Check | Reported when |
 |---|---|
@@ -1182,6 +1182,15 @@ them (`cdexp/refs/check.py`). Each passed on all four test volumes (Windows Serv
 | `tables` | The two copies of the container table, or of the object table, list different keys |
 | `pages` | A metadata page of any table fails its checksum (CRC-64/NVME or SHA-256), or a table is unreadable |
 | `integrity` | With `--integrity`: a cluster of an integrity stream fails its checksum. This reads the data of every such file, so it is off by default |
+| `allocation` | The allocators mark a cluster in use that holds data but that nothing on the volume points at (a note), or mark a cluster free that a table or a file uses (inconsistent). It reads the metadata and only the few clusters that are allocated with nothing pointing at them |
+
+The `allocation` coverage line accounts for every allocated cluster (on ReFS 1.x, every 16 KiB block):
+referenced by a table, a file or a system object; the metadata log's reserved space; the boot area, superblocks
+and checkpoints; pages only the older checkpoint still reaches; structures that are on every clean test volume
+without a pointer (a record naming the ReFS version at cluster 35, the log's type-1 records); and what is left,
+all-zero or holding data. On the test volumes nothing is in use and marked free, and the only allocated data
+nothing points at is one earlier copy of a metadata page on the Server 2019 volume. How the allocators are read
+is in `cdexp/refs/allocation.py`.
 
 The `--extract-*` and `--ram-slack` options apply to NTFS only.
 

@@ -13,6 +13,7 @@ zeros (503,887 of them, none holding file data) was zeroed before compression, s
 import hashlib
 import json
 import lzma
+import struct
 
 import pytest
 
@@ -254,8 +255,13 @@ def test_check_volume_passes_clean_volumes_and_catches_damage(volume):
 
     name, path, _ = volume
     coverage, findings = run(refs_fs.RefsFS(cli.open_any(str(path)), PARTITION), integrity=True)
-    assert findings == [], findings
+    # The 2019 volume keeps one earlier copy of a metadata page allocated that neither checkpoint references
+    expected = [f"cluster 372 (0x174000): a metadata page (MSB+)"] if name == "2019" else []
+    assert [f["detail"][:len(e)] for f, e in zip(findings, expected)] == expected and len(findings) == len(expected), \
+        findings
     assert "0 bad" in coverage["metadata pages"] and "0 bad" in coverage["integrity streams"]
+    assert "0 allocated, unreferenced and holding data" in coverage["allocation"] or name == "2019"
+    assert coverage["allocation"].endswith("0 referenced but marked free"), coverage["allocation"]
     m = Minstore(open(path, "rb"), PARTITION)
     at = PARTITION + m.translate(m.objects()[0x702].root.lcns[0]) * m.cluster + 0x200
     coverage, findings = run(refs_fs.RefsFS(_OneByteFlipped(path, at), PARTITION))
@@ -469,3 +475,53 @@ def test_extract_never_writes_outside_its_folder(volume, tmp_path, monkeypatch):
     assert not (tmp_path / "escaped.txt").exists() and not (tmp_path / "out" / "escaped.txt").exists()
     written = [p for p in out.rglob("*") if p.is_file() and p.name != "cdexp-recovered.csv"]
     assert written and all(p.resolve().is_relative_to(out.resolve()) for p in written)
+
+
+def _allocation_sets(fs):
+    """(allocated, referenced, reserved) as allocation.check computes them."""
+    from cdexp.refs import allocation
+
+    captured = {}
+    report = allocation._report
+    try:
+        allocation._report = lambda fs_, unit, a, r, res, name, *rest: captured.update(a=a, r=r, res=res) or ({}, [])
+        allocation.check(fs)
+    finally:
+        allocation._report = report
+    return captured["a"], captured["r"], set().union(*captured["res"].values())
+
+
+def test_allocation_finds_unreferenced_data_and_free_clusters_in_use(volume):
+    """Data written into an allocated cluster nothing points at is reported; an allocator bit cleared under a
+    file's data is reported as in use but free."""
+    from cdexp.refs.allocation import check
+
+    name, path, _ = volume
+    fs = refs_fs.RefsFS(cli.open_any(str(path)), PARTITION)
+    allocated, referenced, reserved = _allocation_sets(fs)
+    store = fs.store
+    spare = min(c for c in allocated - referenced - reserved if not any(store.read_clusters(c)))
+    _, findings = check(refs_fs.RefsFS(_OneByteFlipped(path, PARTITION + spare * store.cluster + 100), PARTITION))
+    assert any(f"at {spare} " in f["detail"] and "hold data" in f["detail"] for f in findings), findings
+    # the medium allocator's bitmap byte for a referenced cluster (outside the ranges it hands to the other
+    # allocators), inverted: that cluster now reads as free
+    handed = set()
+    for index in (2, 12):
+        for _key, value in store.walk(store.checkpoint.roots[index], physical=index == 12):
+            start, count = struct.unpack_from("<QQ", value, 0)
+            handed.update(range(start, start + count))
+    for page in store.leaf_pages(store.checkpoint.roots[1]):
+        for _key, value in store.parse_node(page).rows:
+            start, count = struct.unpack_from("<QQ", value, 0)
+            inside = sorted(c for c in referenced if start <= c < start + count and c not in handed)
+            if len(value) <= 24 or not inside:
+                continue
+            target = inside[0]
+            at_value = page.find(bytes(value[:24]))
+            lcn = store.translate(struct.unpack_from("<Q", page, 0x20)[0])
+            at = PARTITION + lcn * store.cluster + at_value + 0x18 + ((target - start) >> 3)
+            _, findings = check(refs_fs.RefsFS(_OneByteFlipped(path, at), PARTITION))
+            assert any(f["severity"] == "inconsistent" and "in use but the allocator marks them free" in f["detail"]
+                       for f in findings), findings
+            return
+    pytest.fail("no allocator row with a bitmap covers a referenced cluster")

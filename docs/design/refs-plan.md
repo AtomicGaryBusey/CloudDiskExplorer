@@ -145,6 +145,20 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   each run, a descriptor and one CRC-64/NVME per 16 KiB unit (checked on reads and by `check-volume --integrity`;
   a changed byte is reported). ReFS 1.1 (Server 2012, Windows 8) is untested: no 2012 image is available to make
   one.
+- **Allocation check (2026-10-15).** `check-volume` compares the allocators with every referenced cluster
+  (`cdexp/refs/allocation.py`, which describes the layouts). 3.x: the medium, container and small allocators
+  (roots 1, 2, 12) keep a row per range with a u16 free count and a bitmap (set bits = count minus free on every
+  row); the medium allocator hands ranges to the other two and counts them used, and inside those the
+  sub-allocator's bitmap counts; physical cluster numbers; a row without a bitmap is all free on 3.4, and on 3.7
+  and later all allocated when its free count is 0; on 3.4 a container with no row is described by its
+  container-table row (used = size: full; and a third count = size: the metadata log's reserved space), while
+  3.7 and later leave those counts unset and the log's space is found by its MLog records. The older checkpoint's
+  pages stay allocated until the next checkpoint (on the Dev Drive volume three of them were already free). 1.x:
+  checkpoint tree 2 allocates 64 KiB clusters, tree 3 allocates 16 KiB blocks in the metadata areas. On all six
+  test volumes nothing in use is marked free; the only allocated data nothing points at is an earlier copy of a
+  metadata page on the 2019 volume. Unexplained but on every clean 3.x volume, with no pointer to them: a record
+  at cluster 35 that starts at byte 128 with the ReFS version and a time, and two clusters of type-1 MLog records
+  before the log's space; reported as a baseline, not as findings.
 - **ReFS 1.2 has no metadata log (2026-10-15).** libfsrefs lists the log information object (0x9) for format
   version 3 only, and its version 1 checkpoint has no field like version 3's "oldest log record". To check rather
   than assume, every block of the Server 2012 R2 volume (126,976 blocks of 16 KiB, after thousands of creates,

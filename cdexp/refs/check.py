@@ -151,6 +151,7 @@ def run(fs: RefsFS, integrity: bool = False, log=lambda *_: None) -> tuple[dict,
                                          f"{len(fs.data_checksums_bad)} bad")
     else:
         coverage["integrity streams"] = "not checked (--integrity)"
+    _allocation(fs, coverage, findings, log)
     return coverage, findings
 
 
@@ -275,6 +276,7 @@ def run_v1(fs, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list
                                          f"{len(fs.data_checksums_bad)} bad (CRC-64 per 16 KiB)")
     else:
         coverage["integrity streams"] = "not checked (--integrity)"
+    _allocation(fs, coverage, findings, log)
     return coverage, findings
 
 
@@ -302,3 +304,18 @@ def _integrity(fs, finding) -> int:
                                              f"{len(fs.data_checksums_bad) - bad_before} cluster(s) fail their checksum")
     walk(0x600, "")
     return files
+
+
+def _allocation(fs, coverage, findings, log) -> None:
+    """Allocated against referenced clusters (allocation.py): it reads the metadata, and only the few clusters
+    that are allocated with nothing pointing at them."""
+    from .allocation import check
+
+    log("comparing the allocators with what is referenced")
+    try:
+        more, found = check(fs, log)
+    except Exception as exc:   # an allocator layout this does not know: say so, never fail the whole check
+        coverage["allocation"] = f"not checked: {type(exc).__name__}: {exc}"
+        return
+    coverage.update(more)
+    findings.extend(found)
