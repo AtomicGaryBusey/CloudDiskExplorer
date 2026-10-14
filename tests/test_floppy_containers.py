@@ -119,3 +119,20 @@ def test_images_made_by_teledisk():
     assert len(set(images.values())) == 1
     from cdexp.floppy import lzw1x_decode
     assert lzw1x_decode((real / "td105.adv.td0").read_bytes()[12:]) == (real / "td105.norm.td0").read_bytes()[12:]
+
+
+def test_old_advanced_compression_is_linear():
+    """A large stream of 12-bit codes decodes in linear time (no whole-input integer shifts)."""
+    import time
+
+    from cdexp.floppy import lzw1x_decode
+
+    bits = bytearray()
+    for _ in range(200):
+        bits += (3 * 4096).to_bytes(2, "little")   # 4096 literal codes; 12-bit codes pack 2 per 3 bytes
+        for k in range(0, 4096, 2):
+            a, b = k % 256, (k + 1) % 256
+            bits += bytes((a & 0xFF, (a >> 8) | ((b & 0xF) << 4), b >> 4))
+    started = time.monotonic()
+    assert len(lzw1x_decode(bytes(bits))) == 200 * 4096
+    assert time.monotonic() - started < 5

@@ -241,3 +241,12 @@ def test_allocation_check(image, fs, tmp_path, capsys):
     cli.main(["check-volume", str(_tampered(image, tmp_path, spare, "spare.vhd"))])
     out = capsys.readouterr().out
     assert f"1 16 KiB block(s) at {spare} " in out and "hold data" in out
+
+
+def test_allocator_rows_are_bounded():
+    """A crafted allocator row's first block and count are cut to the volume, so it cannot drive a huge loop."""
+    from cdexp.refs.allocation import _bounded
+
+    row = struct.pack("<QQ", 10, 1 << 60) + bytes(48)
+    assert _bounded(row, 1000) == (10, 990)
+    assert _bounded(struct.pack("<QQ", 1 << 62, 5) + bytes(48), 1000) == (1000, 0)

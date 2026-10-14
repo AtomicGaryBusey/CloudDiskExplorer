@@ -392,15 +392,16 @@ class HuffModel:
 def lzw1x_decode(data: bytes) -> bytes:
     """Teledisk 1.x "old advanced" compression (see the module docstring): blocks of 12-bit LZW codes."""
     bits_total = len(data) * 8
-    value = int.from_bytes(data, "little")
+    padded = data + bytes(4)
     pos = 0
     out = bytearray()
 
-    def take(n: int) -> int:
+    def take(n: int) -> int:   # n <= 16: from the 3 bytes that hold them (never the whole input as one number)
         nonlocal pos
-        v = (value >> pos) & ((1 << n) - 1)
+        i = pos >> 3
+        v = (padded[i] | padded[i + 1] << 8 | padded[i + 2] << 16) >> (pos & 7)
         pos += n
-        return v
+        return v & ((1 << n) - 1)
 
     while bits_total - pos >= 16:
         size = take(16)

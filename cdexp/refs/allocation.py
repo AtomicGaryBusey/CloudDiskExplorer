@@ -152,7 +152,7 @@ def _check_v3(fs, log):
 
         def on_stream(s):
             for e in s.extents:
-                if not e.sparse and e.vlcn:
+                if not e.sparse and e.vlcn and e.length <= store.boot.clusters:   # a crafted run: not followed
                     data_virtual.update(range(e.vlcn, e.vlcn + e.length))
 
         log("reading every file record")
@@ -196,8 +196,10 @@ def _check_v3(fs, log):
             for index in (1, 2, 12)}
     # The medium allocator hands ranges (whole containers, or a few clusters) to the container and small
     # allocators and counts them as used; inside each such range, the sub-allocator's bitmap is what counts.
+    clusters = store.boot.clusters
+
     def row_allocation(value):
-        start, count = struct.unpack_from("<QQ", value, 0)
+        start, count = _bounded(value, clusters)
         if len(value) >= 0x18 + (count + 7) // 8:
             bitmap = value[0x18:0x18 + (count + 7) // 8]
             return start, count, {start + i for i in range(count) if bitmap[i >> 3] >> (i & 7) & 1}
@@ -207,7 +209,7 @@ def _check_v3(fs, log):
 
     for index in (1, 2, 12):
         for value in rows[index]:
-            start, count, _ = row_allocation(value)
+            start, count = _bounded(value, clusters)
             covered.update(range(start // cpc, (start + count + cpc - 1) // cpc))
     for value in rows[1]:
         allocated |= row_allocation(value)[2]
@@ -220,7 +222,7 @@ def _check_v3(fs, log):
         value = bytes(value)
         size, used, third = struct.unpack_from("<QQQ", value, 0x18)
         physical = struct.unpack_from("<Q", value, len(value) - 16)[0]
-        if physical // cpc in covered or used != size:   # 3.4 only: 3.7 and later leave these counts unset
+        if physical // cpc in covered or used != size or size > cpc or physical + size > clusters:   # 3.4 only: 3.7 and later leave these counts unset
             continue
         (log_area if third == size else allocated).update(range(physical, physical + size))
     # 3.7 and later: the log's space is a run allocated whole with MLog records near its start
@@ -288,13 +290,13 @@ def _check_v1(fs, log):
         for obj in objects.values():
             try:
                 for key, value in store.walk(obj.root):
-                    data.update(_runs_in(bytes(value), _digests1))
+                    data.update(_runs_in(bytes(value), store.size // BLOCK))
             except Exception:
                 pass
 
         def on_stream(s):
             for e in s.extents:
-                if not e.sparse and e.vlcn:
+                if not e.sparse and e.vlcn and e.vlcn + e.length <= store.size // BLOCK:
                     data.update(range(e.vlcn, e.vlcn + e.length))
 
         log("reading every file record")
@@ -314,11 +316,14 @@ def _check_v1(fs, log):
     for _key, value in store.walk(store.checkpoint.roots[2]):
         value = bytes(value)
         start, count, size, bits = struct.unpack_from("<QQII", value, 0)
+        if start >= blocks or size > len(value) or bits > 8 * len(value) or bits > blocks:
+            continue   # not an allocator row this reader understands (or a crafted one): never a huge loop
         bitmap = value[size - bits // 8:size]
-        allocated_clusters.update(start // per_cluster + i for i in range(bits) if bitmap[i >> 3] >> (i & 7) & 1)
+        allocated_clusters.update(start // per_cluster + i for i in range(len(bitmap) * 8)
+                                  if i < bits and bitmap[i >> 3] >> (i & 7) & 1)
     for _key, value in store.walk(store.checkpoint.roots[3]):
         value = bytes(value)
-        start, count = struct.unpack_from("<QQ", value, 0)
+        start, count = _bounded(value, blocks)
         at, length = struct.unpack_from("<II", value, 0x30)
         bitmap = value[at:at + length]
         metadata_area.update(range(start, start + count))
@@ -338,14 +343,22 @@ def _check_v1(fs, log):
     return _report(fs, BLOCK, allocated, referenced, reserved, "16 KiB block")
 
 
-def _runs_in(value: bytes, digests) -> set[int]:
+def _bounded(value: bytes, units: int) -> tuple[int, int]:
+    """(first, count) of an allocator row, cut to the volume: a crafted row cannot make a loop longer than it."""
+    start, count = struct.unpack_from("<QQ", value, 0)
+    start = min(start, units)
+    return start, min(count, units - start)
+
+
+def _runs_in(value: bytes, blocks: int) -> set[int]:
     """Blocks of the data runs in a 1.x table row: each run is (file offset, length, volume position) and a checksum
     descriptor (u16 0 or 1, type 0 or 2, size 8, u32 bytes that follow), which is what makes it recognisable."""
     out = set()
     for at in range(0, len(value) - 31, 8):
         vcn, length, position = struct.unpack_from("<QQQ", value, at)
         present, kind, size, total = struct.unpack_from("<HBBI", value, at + 24)
-        if size != 8 or present > 1 or kind not in (0, 2) or not 0 < length < 1 << 24 or not position:
+        if size != 8 or present > 1 or kind not in (0, 2) or not 0 < length < 1 << 24 or not position \
+                or position + length > blocks:
             continue
         if (present, kind, total) not in ((0, 0, 0), (1, 2, 8 * length)):
             continue
