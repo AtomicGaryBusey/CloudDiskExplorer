@@ -58,8 +58,9 @@ made it.
 
 Make an image from the snapshot, `gcloud compute images export --export-format vhdx` (or `vpc`,
 `qcow2`; Cloud Build runs Daisy with a temporary VM), then read the object in the bucket through a V4
-signed URL with range reads. A VHDX, dynamic VHD or qcow2 container only holds written data and can be
-read with `dissect.hypervisor` (not yet a dependency).
+signed URL with range reads. A VHDX, dynamic VHD or qcow2 container only holds written data. (Since
+written: VHDX and dynamic VHD are read by Cloud Disk Explorer's own `cdexp/vhdx.py` and `cdexp/vhd.py`; qcow2
+is not read.)
 
 | For | Against |
 |---|---|

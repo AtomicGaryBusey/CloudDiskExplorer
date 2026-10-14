@@ -20,3 +20,6 @@ spike/*.md
 
 # uv lockfile: installs use `uv pip install`, not `uv sync`
 uv.lock
+
+# CodeGraph index (local only)
+.codegraph/

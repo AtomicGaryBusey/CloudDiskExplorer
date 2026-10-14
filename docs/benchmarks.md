@@ -75,13 +75,13 @@ same home connection (about 6-7 MiB/s).
 
 | What | Result | Source |
 |---|---|---|
-| AWS: `info` of a 1 GiB EBS snapshot made from the multi-filesystem fixture (us-east-2) | 5 requests, 2.5 MiB | [design/aws.md](design/aws.md) |
+| AWS: `info` of a 1 GiB EBS snapshot made from the multi-filesystem fixture (us-east-2) | 5 requests, 2.5 MiB | Not recorded in another document |
 | Google Cloud: reader VM ready after `gcp open` | 58-68 s for a new reader, 29 s when one is running | [design/gcp.md](design/gcp.md) |
 | Google Cloud: reads through the IAP tunnel | 6-7 MiB/s, the same with 1-16 parallel requests, 1-8 tunnels, and a direct connection: the home link is the limit | [design/gcp.md](design/gcp.md) |
 | Google Cloud: index of a Windows Server 2022 C: (410,080 MFT records) through a reader | 91 s, cold | [design/gcp.md](design/gcp.md) |
-| Ubuntu 24.04.5 server ISO (3.8 GB) over HTTP: `info` | 3 s | [design/optical-and-apple-images.md](design/optical-and-apple-images.md) |
+| Ubuntu 24.04.5 server ISO (4.1 GB) over HTTP: `info` | 3 s | [design/optical-and-apple-images.md](design/optical-and-apple-images.md) |
 | Windows Server 2025 ISO (5.6 GiB) over HTTP: UDF index and structural checks | 6.8 MiB fetched | same |
-| A 201 MiB compressed DMG over HTTP: index and one small file | 6 requests, 3.1 MiB | same |
+| A 201 MiB compressed (UDZO) DMG over HTTP: index and one small file | 3.1 MiB with `cdexp/udif.py` (requests not recorded); the earlier prototype (libmodi + libfshfs) read one 10-byte file with 6 requests, 4.1 MiB | same |
 
 ## Optical and Apple images over HTTPS: prefetch planners (2026-10-14)
 

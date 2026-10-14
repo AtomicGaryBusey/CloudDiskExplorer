@@ -1,8 +1,9 @@
 # Cloud Disk Explorer documentation
 
 Cloud Disk Explorer browses and extracts files from cloud VM disks (Azure managed disks and VHD blobs, Amazon
-EBS snapshots, Google Cloud snapshots) and from optical and Apple disk images, using HTTP range requests,
-without downloading the disk. Start with the [project README](../README.md) for an overview, then use the
+EBS snapshots, Google Cloud snapshots), VHD and VHDX files, optical and Apple disk images, archives (zip,
+tar, 7z, cab, RAR) and floppy and retro-computer disk images, using HTTP range requests, without downloading
+the disk. Start with the [project README](../README.md) for an overview, then use the
 pages below.
 
 ## Using Cloud Disk Explorer
@@ -44,7 +45,8 @@ pages below.
 | [design/remote-block-layer.md](design/remote-block-layer.md) | Design of the page cache and HTTP request strategy in `blob.py` |
 | [design/metadata-prefetch.md](design/metadata-prefetch.md) | Design of the batched metadata prefetch planners for NTFS, ext and XFS |
 | [design/optical-and-apple-images.md](design/optical-and-apple-images.md) | Optical and Apple images in blob storage: ISO 9660/Joliet/Rock Ridge, our own UDF reader, raw CD images (BIN/CUE, MDF/MDS, NRG, CloneCD, CD-Extra), DMG with HFS+ and APFS; what was verified and how; CDI pending |
-| [design/refs-plan.md](design/refs-plan.md) | Plan (approved, Phase 0 done): ReFS support: where ReFS shows up on Azure, the available parsers and why we write our own, the format, phases, risks |
+| [design/refs-plan.md](design/refs-plan.md) | Plan and progress: phases 0-6 done (readers for ReFS 3.x and 1.2), LZ4/ZSTD compression still open. ReFS support: where ReFS shows up on Azure, the available parsers and why we write our own, the format, phases, risks |
+| [design/archives.md](design/archives.md) | Archives over range reads: zip, tar, 7z, cab and RAR as volumes, split sets, passwords, `inner:` sources, our own decoders and when external tools are used |
 | [design/fast-mft-parser.md](design/fast-mft-parser.md) | Design of the minimal NTFS MFT record parser used to build the index |
 | [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md) | Finding: dissect.fve misreads BitLocker Encrypt-On-Write volumes, and Cloud Disk Explorer's workaround (reported upstream) |
 | [findings/dissect-ntfs-attribute-header.md](findings/dissect-ntfs-attribute-header.md) | Finding: dissect.ntfs drops attributes near the end of full MFT records (reported upstream) |
@@ -55,7 +57,7 @@ pages below.
 | [forensics/coverage-reviews.md](forensics/coverage-reviews.md) | Published NTFS forensics material checked against Cloud Disk Explorer, with credit, and the gaps each points to |
 | [findings/ntfs-timestamps-on-real-systems.md](findings/ntfs-timestamps-on-real-systems.md) | Finding: how often timestamp forgery signals (whole seconds, $SI before $FN, cloned times, differing $FN copies) occur on clean Windows Server volumes, measured against Galhuber and Luh (ARES 2021) |
 | [findings/azure-undocumented-disk-structures.md](findings/azure-undocumented-disk-structures.md) | Finding: an identifier at 64 KiB and a boot prefetch list ("VhdePref") that Azure marketplace images carry outside their partitions, undocumented; how they were traced |
-| [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple spaces), reverse-engineered |
+| [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple and mirror spaces), reverse-engineered |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
 | [TODO.md](../TODO.md) | The backlog: upstream reports to consider, feature candidates from the coverage reviews, open research questions |
 | [research-log.md](research-log.md) | What was tried, measured and learned while building Cloud Disk Explorer, including all performance figures |

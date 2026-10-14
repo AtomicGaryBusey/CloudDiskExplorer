@@ -1702,7 +1702,7 @@ def cmd_azure_blobs(args):
     elif parts:
         found = azure.blobs(subscription, parts[0], parts[1], key)
         if not found:
-            log(f"no disk images (page blobs, or .vhd/.vhdx/.img/.raw/.dd/.bin) in {parts[0]}/{parts[1]}")
+            log(f"no disk images (page blobs, or {'/'.join(azure.DISK_IMAGE_SUFFIXES)}) in {parts[0]}/{parts[1]}")
         for blob in found:
             print(f"{blob['type'] or '-':<10} {blob['size'] or 0:>14}  {blob['name']}")
 

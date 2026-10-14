@@ -12,11 +12,16 @@ For the graphical browser, see [gui.md](gui.md). For how Cloud Disk Explorer wor
   - [The DISK argument](#the-disk-argument)
   - [Volume labels](#volume-labels)
   - [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)
+  - [Archives](#archives)
+  - [Floppy images](#floppy-images)
+  - [Split sets](#split-sets)
+  - [A file inside another source](#a-file-inside-another-source)
   - [Path syntax](#path-syntax)
   - [The index](#the-index)
   - [Output conventions](#output-conventions)
   - [Timestamps](#timestamps)
 - [Commands](#commands)
+- [Version](#version)
 - [Exit status](#exit-status)
 - [Environment variables](#environment-variables)
 - [Files, keys and caches](#files-keys-and-caches)
@@ -48,6 +53,8 @@ Optional extras:
 |---|---|---|
 | `aws` | boto3 with its CRT (`aws login` credentials) | the `aws` subcommands and `ebs://` sources |
 | `apple` | `lzfse`, `libfshfs-python`, `dissect.apfs` | LZFSE-compressed DMGs, HFS+ and APFS volumes |
+| `zstd` | `zstandard` | Zstandard archives (`.tar.zst`, `.zst`, Zstandard members of zip and 7z) on Python before 3.14 |
+| `gzip` | `indexed_gzip` | Large `.tar.gz` and `.gz` files (32 MiB and up): their seek points are kept in the cache, so reopening one does not decompress it again |
 
 ```sh
 pip install -e ".[aws,apple]"
@@ -79,14 +86,18 @@ tools.
 | [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
-| [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files | yes |
-| [`journal`](#journal) | NTFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
-| [`index-slack`](#index-slack) | NTFS: recover deleted, renamed and moved entries from directory index (`$I30`) slack | yes |
+| [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation | yes |
+| [`check-archive`](#check-archive) | Read every member of an archive and check it against the archive's CRC-32s and checksums | no |
+| [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
+| [`mlog`](#mlog) | ReFS 3.x: list the metadata log as a timeline of creates, renames, moves, hard links and deletes | yes |
+| [`index-slack`](#index-slack) | NTFS and ReFS: recover deleted, renamed and moved entries from directory index slack (`$I30` on NTFS; node slack and, with `--old-pages`, old directory pages on ReFS) | yes |
 | [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
 | [`timeline`](#timeline) | Write a Sleuth Kit bodyfile of every indexed entry | yes |
 | [`diff`](#diff) | Compare two volumes: files added, removed and changed | yes (both) |
-| [`unlock`](#unlock) | Verify and save a key for a BitLocker or LUKS volume | no |
+| [`unlock`](#unlock) | Verify and save a key for a BitLocker or LUKS volume, or the password of an archive (zip, 7z, RAR) | no |
+| [`azure tenants`](#azure-tenants) | List the tenants and subscriptions your `az login` can see | no |
+| [`azure blobs`](#azure-blobs) | List storage accounts, their containers, or the disk images in a container | no |
 | [`azure disks`](#azure-disks) | List managed disks and snapshots | no |
 | [`azure open`](#azure-open) | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it | no |
 | [`azure renew`](#azure-renew) | Grant a new SAS for a name opened with `azure open` | no |
@@ -375,7 +386,7 @@ time zone and is shown as UTC; zip's NTFS extra field and pax records give full 
 
 ### Floppy images
 
-A raw floppy dump (`.img`, `.ima`, `.vfd`, `.flp`) is read as a whole-disk FAT volume. Two container formats from
+A raw floppy dump (`.img`, `.ima`, `.vfd`, `.flp`) is read as a whole-disk FAT volume. Three container formats from
 floppy archiving are read as the sectors inside them:
 
 | Format | Read |
@@ -423,7 +434,6 @@ the same folder, or at the same URL with the same SAS query), or given as `parts
 | `X.z01`, `X.z02`, ..., `X.zip` (name `X.zip` or `X.z01`) | Info-ZIP `zip -s`, WinZip | a split zip: its offsets count from the start of the part they name |
 | `X.part1.rar`, `X.part2.rar`, ... | RAR volumes | each volume's headers read in turn; a file split across volumes is one member, its pieces joined (its CRC-32 is in the last piece) |
 | `X.rar`, `X.r00`, `X.r01`, ... | RAR volumes, old naming | as above |
-
 | `A.cab`, then the cabinets its header names | cabinet sets (`makecab`, installers) | a folder that continues into the next cabinet is joined, a data block split between two cabinets too; each file once |
 
 The last part of a split zip read alone lists every member and reads those stored in it; the others say they
@@ -505,6 +515,8 @@ How the index is built depends on the filesystem:
 | HFS+ | None | libfshfs (`cdexp/apple.py`) | No |
 | APFS | None | dissect.apfs (`cdexp/apple.py`) | No |
 | exFAT | None | Cloud Disk Explorer's own reader (`cdexp/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters (which may have been reused); fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are listed but not entered. |
+| ReFS | ReFS 3.x: the root page of every directory's table (listed in the object table) in one batch of parallel requests, then their child pages level by level (when contiguous). ReFS 1.x: none | Cloud Disk Explorer's own reader (`cdexp/refs`) | Yes: entries still in the directory pages' node slack (see [index-slack on ReFS](#index-slack-on-refs)) |
+| Archives; Amiga and Commodore disks | None (the archive's file list is read when it is opened) | Cloud Disk Explorer's own readers (`cdexp/archive`) | Commodore disks only: scratched files |
 
 "Contiguous" means the volume has an absolute offset on the disk: a partition, a linear LVM
 volume in one segment, a BitLocker volume, or a LUKS volume on one of these (its offset is shifted
@@ -626,7 +638,10 @@ cdexp sources [--tree]
 
 `--tree` groups them as the GUI's Explorer tree does: Azure → tenant → subscription → resource
 group → Virtual machines → VM (or Disks and snapshots, or Storage accounts → account → container →
-blob), then Local images, Web URLs (any other web server) and Unplaced SAS URLs. Each line ends with `[NAME]`.
+blob), AWS → account → region → Instances → instance (or Volumes and snapshots), Google Cloud → project →
+zone → VM instances → instance (or Disks and snapshots), then Local images, Web URLs (any other web server)
+and Unplaced SAS URLs. A disk or blob in a cloud is shown with its saved name at the end, `RESOURCE  [NAME]`;
+the other groups show `NAME  (PATH)` or `NAME  (HOST)`.
 
 ```
 Azure
@@ -697,12 +712,14 @@ volumes:
 |---|---|
 | `source` | The URL without its query string, or the local path |
 | `size` | Size of the blob or file in bytes, including any VHD footer |
-| `vhd` | The VHD footer's disk type and size, or `no footer (raw image)` |
+| `image` | What a container image or an archive says about itself, printed instead of `vhd`: a VHDX, a dynamic or differencing VHD, a DMG, a floppy container (ImageDisk, Teledisk, MSA), an Amiga or Commodore disk, or an archive (for example `VHD, dynamic, 2.00 GiB, 2048 KiB blocks` or `7z archive`) |
+| `vhd` | For a fixed VHD, its footer's disk type and size; for a raw image, `no footer (raw image)` |
 | `written` | Only for Azure page blobs: bytes in written page ranges, and the number of ranges |
 | `cache` | Only for remote disks: the cache directory |
 | `volumes` | One line per volume: `[LABEL] SIZE KIND DESCRIPTION @OFFSET` |
 
-`KIND` is the filesystem (`ntfs`, `ext`, `xfs`, `fat`, `exfat`), `-` if none was recognized, or for
+`KIND` is the filesystem (for example `ntfs`, `refs 3.4`, `ext`, `xfs`, `fat`, `exfat`, `hfs`, `apfs`,
+`udf`, `iso9660`, or `archive` for an archive or a disk read as a file tree), `-` if none was recognized, or for
 an encrypted volume `bitlocker` or `luks` followed by `(locked)` or `(key saved)`. A Linux Azure
 Disk Encryption OS volume, whose LUKS header is in a file on another volume, shows as
 `luks, header 1:/luks/osluksheader (locked)` (or `(key saved)`). `DESCRIPTION` is the partition
@@ -747,7 +764,9 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 |---|---|---|
 | `fs_type`, `volume`, `seconds`, `complete`, `schema`, `built_at` | all | Filesystem, volume label, build time, completion flag (`"1"`), schema version, Unix time of the build |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
-| `names`, `unreadable_dirs`, `directory_loops` | ext, XFS, FAT, exFAT | Entries indexed, directories that could not be read, directories skipped because the walk had already entered the same inode |
+| `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
+| `names`, `unreadable_dirs`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS | Entries indexed, directories that could not be read, directories skipped because the walk had already entered the same inode |
+| `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 
 You only need `index` to force a rebuild. Other commands build the index on demand.
 
@@ -837,6 +856,7 @@ Use the pattern `'*'` to search the whole volume.
 | `unusual-ea` | An EA that Windows doesn't write itself (`$KERNEL.*` names count as Windows': only kernel mode can set them) | 0 |
 | `txf` | A `$TXF_DATA` marker (Transactional NTFS) | 10 to 18 (the Credential Vault uses TxF) |
 | `object-id` | An object ID | 6 to 17 |
+| `dir-data` | A directory with an unnamed `$DATA` attribute (hidden data: NTFS never gives a directory one; see [cat](#cat)) | 0 |
 | `short-name` | An 8.3 short name | Most entries with long names |
 | `odd-short-name` | A short name not derived from the long name | 0 to 3 (Edge installer renames) |
 | `truncated-times` | `$SI` created, modified and accessed at whole seconds or milliseconds while changed is not: what `SetFileTime`-based timestomping tools leave | 134 to 216, nearly all under `/WindowsAzure` (the guest agent's extracted packages) |
@@ -866,7 +886,7 @@ notation of Galhuber and Luh (ARES 2021), for example
 apart; compare it with the paper's table of patterns that normal operations leave. When the 8.3
 name's `$FILE_NAME` copy holds other times than the long name's, they are shown as
 `$FILE_NAME (8.3) ...`. See [findings/ntfs-timestamps-on-real-systems.md](../findings/ntfs-timestamps-on-real-systems.md)
-for how often each of these occurs on clean Windows volumes. `ref` is the MFT segment or inode number (`None` on FAT and exFAT).
+for how often each of these occurs on clean Windows volumes. `ref` is the MFT segment or inode number, on exFAT the byte offset of the entry's File directory entry (`None` on FAT).
 
 On NTFS, `stat` also shows metadata that the native NT API sets and Explorer never shows, when
 present:
@@ -991,9 +1011,8 @@ Behavior:
   The same holds on ReFS (Windows Server 2025 encrypts ReFS files with EFS): the key blobs come from ReFS's
   `$EFS` attribute, and both were checked against Windows' raw EFS backup of the same files.
 - **Deleted files.** `--deleted` controls deleted entries found by a recursive copy (`-r`).
-  An entry you name explicitly, by path or `@N`, is meant to be copied even without `--deleted`,
-  but currently it is not: see [Known issues](#known-issues). Cloud Disk Explorer reads whatever the deleted
-  entry's metadata still points to. Those clusters may have been reused, so check the content.
+  An entry you name explicitly, by path or `@N`, is copied even without `--deleted`. Cloud Disk Explorer
+  reads whatever the deleted entry's metadata still points to. Those clusters may have been reused, so check the content.
 - **Safe paths.** Every path component is sanitized. Control characters, `/` and `\` become `_`,
   and `.` and `..` become `_` and `__`. On Windows, names that Windows can't create are changed
   too: `<>:"|?*` become `_`, reserved device names get a leading `_` (`_CON`, `_aux.txt`), and a
@@ -1001,8 +1020,8 @@ Behavior:
   through a symbolic link planted in it.
 - **No overwriting.** Cloud Disk Explorer never overwrites a file. If the destination exists, or another entry
   in the same run already used it, the new file gets a suffix: ` (deleted, ref N)` or ` (ref N)`
-  for entries with a number, then a counter (` 2`, ` 3`, ...). Entries without a number (FAT,
-  exFAT) get a counter alone. The suffix goes before the first `.` in the name, for example
+  for entries with a number, then a counter (` 2`, ` 3`, ...). Entries without a number (FAT)
+  get a counter alone. The suffix goes before the first `.` in the name, for example
   `notes (deleted, ref 99).txt` or `HELLO 1.TXT`.
 - **Prefetch.** When copying more than one file, Cloud Disk Explorer first fetches the contents of all files up
   to 256 MiB each in parallel batches (contiguous volumes only), then copies them one by one.
@@ -1031,7 +1050,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `btime`, `mtime`, `ctime`, `atime` | Indexed timestamps, UTC, or `-` |
 | `extracted_at` | UTC time the row was written |
 | `output` | Absolute path of the output file |
-| `ref` | MFT segment or inode number (empty on FAT and exFAT) |
+| `ref` | MFT segment or inode number; on exFAT the directory entry offset (empty on FAT) |
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
 | `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. |
 
@@ -1086,7 +1105,7 @@ Default targets by filesystem:
 |---|---|
 | NTFS, FAT | `windows`, `azure-windows` |
 | ext, XFS | `linux`, `azure-linux` |
-| exFAT | none: pass `-t` |
+| any other (exFAT, ReFS, HFS+, APFS, optical, archives) | none: pass `-t` (without it, `collect` stops with `no default targets for FS; pass -t (see --list)`) |
 
 Pattern rules:
 
@@ -1183,6 +1202,10 @@ $ cdexp check-volume web01
 mftmirr: 4 records compared
 boot: match (the sector after the partition)
 badclus: 0 bad cluster(s)
+dirdata: 0 directories with an unnamed $DATA attribute
+allocation: ... records; 0 used cluster(s) no file owns; 0 stream(s) allocated whole clusters beyond their size; $Boot 8192 bytes; cluster size 4096 (default)
+ram slack: not checked (--ram-slack)
+slack: file system slack ... B, 0 non-zero; volume slack ... B, 0 non-zero
 reparse: 46 index entries, 46 files with reparse points
 objid: 15 index entries, 15 files with object IDs
 0 finding(s)
@@ -1323,7 +1346,7 @@ any reader that does not replay the log) shows does not have them. `mlog` marks 
 `in_checkpoint = no` and says how many there are. Example: a Dev Drive in a VHDX, detached right after a
 file was written, browsed as an empty volume while `mlog` listed the file's create (`tests/test_refs_efs.py`).
 
-On the four test volumes (Windows Server 2019, 2022 and 2025), every create the change journal recorded,
+On the three ReFS 3.x test volumes (Windows Server 2019, 2022 and 2025), every create the change journal recorded,
 every delete, rename and move Windows made, and the hard link are in the timeline; it also has the creations
 from before the journal was turned on (`System Volume Information`, ReFS's metadata files).
 
@@ -1383,8 +1406,9 @@ A ReFS directory is a B+ tree of pages. Two places keep entries that are gone fr
 - **Old pages** (`--old-pages`; **reads every cluster of the volume**): ReFS writes a changed page to a new
   place and leaves the old one until the space is reused. Old copies of directory tables still hold files as
   they were before the deletion, with their extents, and the contents of deleted directories. On the four test
-  volumes (Windows Server 2019, 2022, 2025) this recovered every deleted file byte for byte except two on the
-  64 KiB-cluster volume, whose old page had been reused.
+  volumes (ReFS 1.2 from Windows Server 2012 R2, with 64 KiB clusters; ReFS 3.4, 3.7 and 3.14 from Server 2019,
+  2022 and 2025) this recovered every deleted file byte for byte. On a 64 KiB-cluster Server 2025 volume that is
+  not among the test fixtures, two files did not come back: their old page had been reused.
 
 | Column | Meaning |
 |---|---|
@@ -1454,7 +1478,7 @@ updating them; timestomping through the Windows API (`SetFileTime`) updates them
 so it is not reported here (`find --with truncated-times` and the time pattern cover that).
 
 ```
-cdexp check-times [-v LABEL] [--only i30|usn|logfile|history ...] [--json]
+cdexp check-times [-v LABEL] [--only mftmirr|i30|usn|logfile|history ...] [--json]
                   [--history] [--also SOURCE[:VOLUME] ...] DISK [PATH]
 ```
 
@@ -1482,6 +1506,7 @@ excused by `usn` and `logfile`, since that change explains a difference; `i30` s
 
 ```
 $ cdexp check-times web01
+mftmirr: records compared 4
 i30: directories 30321; entries checked 250131; unreadable directories 0
 usn: journal records 234209; files created in the journal window 2545; journal window ...
 logfile: log records 63759; files whose creation the log still holds 520
@@ -1807,11 +1832,12 @@ Writes to Azure: the snapshot (only with `--snapshot`) and the access grant. See
 Grant a new read-only SAS for a name opened with `azure open`, and replace the saved URL.
 
 ```
-cdexp azure renew [--duration DURATION] NAME
+cdexp azure renew [--duration DURATION] [--secondary-key | --secondary-key-file FILE] NAME
 ```
 
-`--duration` works as in `azure open` (default `4h`). Commands that read the name pick up the new
-URL automatically. Writes to Azure: a new access grant.
+`--duration` works as in `azure open` (default `4h`). For a blob, `--secondary-key` and
+`--secondary-key-file` work as described in [The secondary access key](#the-secondary-access-key). Commands
+that read the name pick up the new URL automatically. Writes to Azure: a new access grant.
 
 ### azure preserve
 
@@ -1904,8 +1930,8 @@ account 111122223333  region eu-west-1  profile case42
 signed in as arn:aws:sts::111122223333:assumed-role/Investigator/analyst
 ```
 
-All `aws` subcommands take `--profile` (default: `$AWS_PROFILE`, else boto3's default chain) and
-`--region` (default: the profile's). Credentials stay with the AWS CLI: Cloud Disk Explorer never stores
+`aws accounts`, `aws disks` and `aws open` take `--profile` (default: `$AWS_PROFILE`, else boto3's default
+chain) and `--region` (default: the profile's); `aws close` uses the profile and region saved with the name. Credentials stay with the AWS CLI: Cloud Disk Explorer never stores
 them. Errors are reported as `aws: ...`, for example a hint to run `aws login --profile PROFILE` when
 there are no credentials.
 
@@ -2071,9 +2097,8 @@ with the manifest.
 
 | Status | When |
 |---|---|
-| `0` | Success. Also when the output pipe is closed early (for example `cdexp cat ... | head`). |
-| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...` or
-`optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied. |
+| `0` | Success. Also when the output pipe is closed early (for example `cdexp cat ... \| head`). |
+| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied. |
 | `2` | Invalid command-line arguments (argparse usage error). Also any other error, including network and HTTP errors from the storage service. See below. |
 | `130` | Interrupted with Ctrl+C. |
 

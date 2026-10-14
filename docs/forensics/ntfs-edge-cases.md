@@ -211,4 +211,5 @@ names in the grid, the tree, the breadcrumbs and the Properties pane.
 |---|---|
 | BitLocker data volume added after ADE was enabled (no ADE metadata on the disk) | `unlock --keyvault` follows the VM to its vault and tries its keys; `--vault NAME` tries every key in a vault |
 | Windows Storage Spaces, simple (striped) | Reassembled from the member disks: `spaces:DISK1+DISK2#Space`. See [storage-spaces.md](../findings/storage-spaces.md) |
-| Storage Spaces mirror or parity | Not supported yet; reported, never guessed |
+| Storage Spaces mirror | Reassembled with every copy kept: reads use the lowest-numbered copy present, or copy N with `spaces:DISK1+DISK2#Space,copy=N`; a mirror with one member missing is read from the other copy; `check-disk` compares the copies |
+| Storage Spaces parity | Not supported; refused with the reason, never guessed |

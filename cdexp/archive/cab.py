@@ -4,8 +4,9 @@ The header, folder and file records are at the start of the cabinet, so listing 
 A "folder" is one compressed stream made of data blocks (CFDATA) of up to 32 KiB each; a file is a range of
 its folder's output. Compression: none, MSZIP (each block a deflate stream that may use the previous block's
 output as its dictionary), LZX (window 2^15 to 2^21) and Quantum, all decoded here (Quantum with a caution: see
-the decoder below). Files that
-continue from or into another cabinet of a set are listed, not read.
+the decoder below). The cabinets of a set are joined into one stream, so a file that continues from or into
+another cabinet is read when every part is present; when a part is missing, the file is listed and reading it
+is refused with that reason.
 
 Names are UTF-8 when the attribute bit 0x80 says so, otherwise the writer's ANSI code page (taken as
 Windows-1252). Times are MS-DOS times (local time of the machine that wrote the cabinet, shown as UTC).

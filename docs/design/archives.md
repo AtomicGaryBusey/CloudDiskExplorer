@@ -14,7 +14,7 @@ local file, and reads only what it needs. Code: `cdexp/archive/`, `cdexp/inner.p
 | tar.gz, tar.bz2, tar.xz | inside the compressed stream | decompress up to the member | the whole archive, once |
 | .gz, .bz2, .xz (not a tar) | one member | decompress up to the offset | the whole file, once, to learn the size |
 | 7z | header at the end (usually compressed itself) | decompress its "folder" up to the member; a solid archive puts many files in one folder | two or three reads |
-| cab | header, folders and files at the start | decompress its folder up to the member (MSZIP, LZX) | one or two reads |
+| cab | header, folders and files at the start | decompress its folder up to the member (MSZIP, LZX, Quantum) | one or two reads |
 | RAR 4 and 5 | a header before each member | stored members directly; compressed ones by `rardec.py` (a port of libarchive's decoders) | one header per member |
 
 `stream.Decompressed` gives any compressed stream a seekable face. For zlib streams (gzip and deflate) it
@@ -75,8 +75,8 @@ liblzma underneath) and its own code:
   250 and 140). The model's arena is read and written with `struct`, a context's four fields in one call, and
   the escape path's scans are C-level (slices, `accumulate`, `bisect`). The RAR test archives are too small to
   fill a model, so `ppmd-h-restarts.bin` (a stream from a benchmark encoder driving the same model, decoded
-  identically by the first version) keeps the restart and sub-allocator paths tested. Checked against libarchive's 73 RAR test archives
-  (every member's CRC-32; 64 members byte for byte against bsdtar 3.7.7, the rest are in volume sets, encrypted,
+  identically by the first version) keeps the restart and sub-allocator paths tested. The decoder was checked against 73 RAR test
+  archives from libarchive's test suite (every member's CRC-32; 64 members byte for byte against bsdtar 3.7.7, the rest are in volume sets, encrypted,
   or beyond what bsdtar reads), its crafted archives and 400 randomly damaged ones (each fails with an error).
 
 Read through an external program, when one is installed: libarchive's `bsdtar` first, then 7-Zip (`7zz` or
@@ -107,8 +107,9 @@ decrypted piece by piece, each piece with the salt and IV of its own volume's he
 them; no encrypted volume set is among the test archives, so that path is not yet checked on a real one. Only
 for a method `rardec.py` does not decode is a plain copy of the archive written for bsdtar (every member
 decrypted, its encryption record removed, headers rewritten with new CRCs). Not decrypted: PKWARE strong
-encryption. Several passwords can be given; each member takes the first that fits (zip and
-RAR 5 by their password checks, RAR 3/4 by the CRC-32).
+encryption with certificates (a list of recipients), with an algorithm other than AES (DES, 3DES, RC2, RC4 and
+others), or whose random data is under 3DES; each is refused with the reason. Several passwords can be given;
+each member takes the first that fits (zip and RAR 5 by their password checks, RAR 3/4 by the CRC-32).
 
 ## Split sets
 
@@ -190,9 +191,11 @@ disk image in a zip without compression (`zip -0`) keeps it fast to read.
   stored), GNU tar (a sparse member); and odd layouts written by hand: duplicate names, `..`, absolute and
   drive-letter paths, a code page 437 name, a UTF-8 name without its flag, a self-extracting stub in front,
   an encrypted member, Zip64 records.
-- libarchive's test archives: 67 7z, 7 cab and 22 RAR files, compared with bsdtar 3.7.7 and with the CRC-32
-  each 7z and RAR archive stores; 25 are kept in `tests/fixtures/archives/libarchive/` (see its README), with
-  three self-extracting samples (a 7z in a Windows program, RAR 4 and RAR 5 in Windows programs).
+- libarchive's test archives: the readers were first compared on 67 7z, 7 cab and 22 RAR files with bsdtar
+  3.7.7 and with the CRC-32 each 7z and RAR archive stores; the RAR decoder was later checked on 73 of its RAR
+  test archives (above). Not all are kept: `tests/fixtures/archives/libarchive/` holds 42 of them (25 RAR, 8 7z,
+  6 cab and three self-extracting samples: a 7z in a Windows program, RAR 4 and RAR 5 in Windows programs), and
+  its `volumes/` folder 18 parts of three RAR volume sets (see its README).
 - Split sets: a 7z in four `.001` parts and an Info-ZIP split zip in four parts (`tests/fixtures/archives/split/`),
   found from their first part locally and over HTTP and given as `parts:`; libarchive's RAR 4 and RAR 5 volume
   sets (stored, compressed and solid; every member checked against its CRC-32); a raw image in three `.001` parts.

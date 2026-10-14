@@ -27,8 +27,9 @@ uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/pytest
 ```
 
-The `dev` extra installs pytest and the optional libraries the tests use: boto3 (the `[aws]` extra) and
-lzfse, libfshfs-python and dissect.apfs (the `[apple]` extra). pycdlib (ISO 9660) is a regular dependency.
+The `dev` extra installs pytest and the optional libraries the tests use: boto3 (the `[aws]` extra),
+lzfse, libfshfs-python and dissect.apfs (the `[apple]` extra), zstandard (the `[zstd]` extra) and indexed_gzip
+(the `[gzip]` extra). pycdlib (ISO 9660) is a regular dependency.
 Some tests build a FAT image with macOS `hdiutil` and are skipped on other platforms. See
 [docs/testing.md](docs/testing.md).
 
@@ -36,6 +37,8 @@ Some tests build a FAT image with macOS `hdiutil` and are skipped on other platf
 |---|---|---|
 | `[aws]` | `boto3[crt]` | `cdexp aws` and `ebs://` sources (the CRT part is needed for `aws login` credentials) |
 | `[apple]` | `lzfse`, `libfshfs-python`, `dissect.apfs` | DMGs with LZFSE chunks, HFS+ and APFS |
+| `[zstd]` | `zstandard` | Zstandard archives (`.tar.zst`, `.zst`, zstd members of zip and 7z) on Python before 3.14 |
+| `[gzip]` | `indexed_gzip` | Large `.tar.gz` and `.gz` (32 MiB or more): seek points saved in the cache, so a reopened archive is not decompressed again |
 
 To work on the `azure` subcommands or `unlock --keyvault`, install the
 [Azure CLI](https://aka.ms/azure-cli); for `gcp`, the [Google Cloud CLI](https://cloud.google.com/sdk);
@@ -70,7 +73,7 @@ See [frontend/README.md](frontend/README.md) for details.
 | `cdexp/gui/` | The GUI server, and `static/` with the built frontend |
 | `frontend/` | GUI frontend source |
 | `tests/` | pytest tests |
-| `tests/fixtures/` | Committed test images and the scripts that build them: file systems and names (`make-*.sh`, Docker), optical images (`make-optical.sh`: macOS and Docker parts), DMGs (`make-dmg.sh`, macOS only), raw CD images (`make-rawcd.py`, generated at test time, cross-checked with `rawcd-libmirage.py`). See [docs/testing.md](docs/testing.md#fixtures) |
+| `tests/fixtures/` | Committed test images and the scripts that build them: file systems and names (`make-*.sh`, Docker), optical images (`make-optical.sh`: macOS and Docker parts), DMGs (`make-dmg.sh`, macOS only), raw CD images (`make-rawcd.py`, generated at test time, cross-checked with `rawcd-libmirage.py`), archives (`make-archives.py`: 7-Zip, Info-ZIP zip and Docker), floppy containers (`make-floppy-containers.py`, Docker: libdsk), Amiga, Commodore and Atari disks (`make-retro-disks.py`, Docker), qemu-made VHDX and VHD images (`make-vhdx.sh`, Docker). See [docs/testing.md](docs/testing.md#fixtures) |
 | `tests/azure/` | Scripts that seed Azure test VMs with known files |
 | `tests/aws/` | `make-snapshot.py`: an EBS snapshot written from a local image, for the live AWS test |
 | `tests/gcp/` | `seed-windows.ps1`: seeds a Google Cloud Windows VM and publishes Windows' own hashes |
@@ -169,9 +172,12 @@ A SAS URL grants read access to the disk to anyone who has it.
 ### Read-only toward Azure, AWS and Google Cloud
 
 - `blob.py` sends only `HEAD` and `GET` to the storage service. Keep it that way.
-- Only the `azure` subcommands (`open`, `renew`, `close`) change anything in Azure, and only when
+- Only the `azure` subcommands (`open`, `renew`, `preserve`, `close`) change anything in Azure, and only when
   the user asks: snapshot creation needs `--snapshot`, and deletion needs `--delete-snapshot` and is
-  refused for snapshots Cloud Disk Explorer did not create. `unlock --keyvault` and the GUI's Key Vault unlock
+  refused for snapshots Cloud Disk Explorer did not create. `preserve` writes only to the destination
+  container it is given: the copy (never over an existing blob), its metadata and `BLOB.custody.json`, and on
+  request the container itself (`--create-container`), a legal hold or an unlocked retention policy; it
+  never locks a policy. `unlock --keyvault` and the GUI's Key Vault unlock
   read a Key Vault secret and change nothing.
 - Cloud Disk Explorer never grants access to a disk directly, only to snapshots.
 - Tests must not call Azure; stub `azure.az`.

@@ -48,7 +48,7 @@ maintained release branches yet.
 | SAS URLs | Anyone with one can read the disk until it expires or is revoked |
 | AWS and Google Cloud sign-ins | They act in the investigator's accounts; Cloud Disk Explorer uses them but never stores them |
 | A Google Cloud reader VM's token | With network access to the reader (through IAP), it reads the disk the reader serves |
-| Encryption keys (BEK files, recovery passwords, LUKS passphrases, Key Vault secrets) | They decrypt the volume |
+| Encryption keys (BEK files, recovery passwords, LUKS passphrases, Key Vault secrets) and archive passwords | They decrypt the volume or the archive's members |
 | The investigator's workstation | Hostile evidence must not compromise it |
 
 | Input | Trust |
@@ -59,6 +59,7 @@ maintained release branches yet.
 | Requests to the GUI server | Untrusted until authenticated (other local users, other web pages in the browser) |
 | Output of the `az` CLI, of `gcloud`, and of boto3 calls | Trusted (the investigator's own sign-ins) |
 | Bytes of optical and Apple images (ISO 9660, UDF, raw CD sectors and their CUE/MDS/NRG/CCD descriptors, DMG chunk tables and chunks, HFS+, APFS) | **Untrusted**, like any disk image |
+| Bytes of VHD and VHDX images (footers, block tables, a VHDX's log, parent locators), ReFS volumes, archives (zip, tar, 7z, cab, RAR, and gzip, bzip2, xz and Zstandard streams), floppy containers (ImageDisk, Teledisk, MSA) and Amiga and Commodore disks | **Untrusted**, like any disk image |
 
 ## Hostile disk images
 
@@ -80,6 +81,12 @@ code:
 | DMG chunk tables (`udif.py`) | Ours | The XML property list is parsed with Python's `plistlib`, which refuses XML entity declarations. See the decompression caps below |
 | HFS+ | libfshfs (C, LGPL, "experimental") | Runs native code on hostile input, unlike the rest of Cloud Disk Explorer; it is optional (the `[apple]` extra) |
 | APFS | dissect.apfs | Pure Python, like the other dissect parsers |
+| VHD and VHDX (`vhd.py`, `vhdx.py`) | Ours | Block tables only select which bytes to read; a VHDX log is replayed in memory and the image is never written; a parent whose ID does not match the child is refused |
+| ReFS 1.x and 3.x (`refs/`) | Ours | Every metadata page's or block's checksum is checked and failures reported; the allocation check in `check-volume` cuts allocator rows, bitmap sizes and data runs taken from the volume to the volume's size (commit `f7b963f`) |
+| Archives: zip, tar, 7z, cab (MSZIP, LZX, Quantum), RAR (`archive/`, RAR decompression in `rardec.py`) | Ours (tar headers through Python's `tarfile`; deflate, bzip2, LZMA and xz through Python's zlib, bz2 and lzma) | Member names are kept as stored and never followed (`..` shown escaped); RAR 5 headers over 2 MiB are refused; RAR decoding stops near the member's declared size; libmspack's crafted Quantum cabinets end in an error, not a crash or hang. Zstandard is decompressed by `compression.zstd` or the `zstandard` package, and large gzip files optionally by `indexed_gzip` (native code) |
+| Archive members in methods not decoded here (`archive/external.py`) | libarchive's `bsdtar` or 7-Zip, run as separate programs when installed | Native code on hostile input. Member names are passed after `--` and escaped so they cannot become options or patterns; each run has a time limit |
+| Floppy containers: ImageDisk, Teledisk (LZW and LZHUF), MSA, DOS 1.x (`floppy.py`) | Ours | Declared sectors and decompressed output stop at 64 MiB (commits `6d0b959`, `002ef2f`); Teledisk 1.x codes are read in linear time (`f7b963f`); header text is shown escaped |
+| Amiga, Commodore and Atari ST disks (`archive/retro.py`) | Ours | Recognized by exact size and structure; Amiga header checksums checked; Commodore sector chains stop at a loop or a length limit. 900 randomly damaged images ended in an error, never a crash or hang |
 
 - Filesystem detection treats any parser exception as "not this filesystem". An LVM parse failure is
   ignored.
@@ -121,8 +128,10 @@ code:
   interleave is used only if exactly one candidate passes filesystem consistency checks.
 - `tests/fuzz/fuzz_filesystems.py` corrupts ext4, XFS, NTFS and GPT metadata and runs the full
   open and index pipeline with a time limit. See [docs/testing.md](docs/testing.md#fuzzing).
-- All parsing happens in pure Python. A crafted image can cause an exception, high CPU use, or high
-  memory use, but Cloud Disk Explorer runs no code from the image.
+- Cloud Disk Explorer's own parsers and decoders are pure Python. Native code meets hostile input in a few
+  places: libfshfs (C) for HFS+, `bsdtar` or 7-Zip for archive methods not decoded here, and the optional
+  native decompressors `indexed_gzip` and `zstandard` (and Python's own zlib, bz2 and lzma modules). A crafted
+  image can cause an exception, high CPU use, or high memory use, but no code from the image is executed.
 
 Remaining risk: denial of service. A crafted image may make a parser slow or memory-hungry, and
 Cloud Disk Explorer has no global time or memory limit. The exFAT reader limits every FAT chain to the volume's
@@ -260,7 +269,8 @@ characters.
 | `sources.json` | 0600 | SAS URLs, unless saved as file references |
 | `sas/NAME` | 0600 | SAS URLs from `azure open` |
 | `azure.json` | 0600 | Snapshot resource IDs (they include subscription IDs) |
-| `keys/*.json` | 0600 | Decryption keys |
+| `keys/*.json` | 0600 | Decryption keys, and archive passwords as given to `unlock` |
+| `gcp/VM.token` | 0600 | The token of a Google Cloud reader VM |
 | `gui/launch-*.html` | 0600 | The GUI session token, for up to 15 seconds |
 
 Cloud Disk Explorer sets its umask to 077, so these modes also apply to anything else it creates. If you set
@@ -305,6 +315,7 @@ Cloud Disk Explorer is read-only toward evidence.
 | `cdexp azure open SNAPSHOT` | A read-only access grant on the snapshot (`az snapshot grant-access --access-level Read`) | Explicit command |
 | `cdexp azure open DISK --snapshot` | A new incremental snapshot of the disk in its resource group, tagged `created-by=CloudDiskExplorer`, then a read-only access grant on it. **Without `--snapshot`, nothing is created.** Cloud Disk Explorer never grants access to a disk itself. | Explicit command and flag |
 | `cdexp azure renew NAME` | A new read-only access grant | Explicit command |
+| `cdexp azure preserve NAME --to ACCOUNT/CONTAINER[/BLOB]` | Only in the destination container named: a server-side copy of the source (never over an existing blob), its metadata (source, time, SHA-256 when computed) and `BLOB.custody.json`; with `--create-container` the container; with `--legal-hold` a legal hold and with `--retention-days` an **unlocked** time-based retention policy on it. It never locks a policy. The source is only read. | Explicit command |
 | `cdexp azure close NAME` | Revokes access to the snapshot | Explicit command |
 | `cdexp azure close NAME --delete-snapshot` | Also deletes the snapshot, **only if Cloud Disk Explorer created it** (recorded in `azure.json`). Otherwise it refuses before changing anything. | Explicit command and flag |
 
@@ -364,8 +375,12 @@ you put them. Treat all of these as evidence:
 These are known weaknesses in the current version:
 
 - **No resource limits** on parsing hostile images (see [Parser faults](#parser-faults)), apart from the
-  bounds listed there (DMG chunk decompression, UDF depth and extents, exFAT chains).
-- **Native code on hostile input**: HFS+ is parsed by libfshfs, a C library marked experimental.
+  bounds listed there (DMG chunk decompression, UDF depth and extents, exFAT chains, floppy containers and
+  MSA at 64 MiB, Teledisk 1.x decoding, the ReFS allocation check, RAR header sizes, the time limit on external
+  archive tools).
+- **Native code on hostile input**: HFS+ is parsed by libfshfs, a C library marked experimental; archive
+  members in methods not decoded here go to `bsdtar` or 7-Zip; `indexed_gzip` and `zstandard` are native
+  when installed.
 - **The Google Cloud reader's token** is readable from the VM's instance metadata by project members
   who can read instance metadata, and the IAP-to-VM leg is plain HTTP inside Google's network.
 - **Secrets as arguments**: `unlock --recovery-password` and `--passphrase`, and SAS URLs given

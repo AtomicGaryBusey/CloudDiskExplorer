@@ -46,7 +46,7 @@ HTTP request:
 
 ## Hashes and the manifest
 
-`cp` and `collect` append one row per file to `cdexp-manifest.csv` in the output directory:
+`cp`, `collect` and the GUI's export append one row per file to `cdexp-manifest.csv` in the output directory:
 
 | Column | Meaning |
 |---|---|
@@ -60,7 +60,8 @@ HTTP request:
 | `extracted_at` | When the file was written (UTC) |
 | `output` | The local file that was written |
 | `ref` | MFT segment or inode number |
-| `command` | `cp`, or `collect <targets>` |
+| `command` | `cp`, `collect <targets>`, or `gui` (an export from the GUI) |
+| `notes` | What an examiner should know about the bytes written, empty otherwise: EFS ciphertext, data past the valid data length read as zeros, a WOF-compressed file decompressed, and similar. A manifest written by an older version without this column keeps its 16 columns when appended to |
 
 Output files are opened with exclusive creation, so a file is never overwritten.
 

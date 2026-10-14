@@ -6,14 +6,18 @@ Explorer read their contents the way it reads VHDs?
 
 ## Short answer
 
-**Yes for the transport, not yet for the formats.** `RemoteDisk` reads any blob with range requests, block
-blobs included (`cdexp add NAME <SAS URL>`). What is missing is the parsing above it: today Cloud Disk
-Explorer understands MBR/GPT/LVM and NTFS, ext2/3/4, XFS, FAT and exFAT only. Prototypes below show that
-the formats can be read over range requests, selectively, with existing libraries.
+**Yes.** `RemoteDisk` reads any blob with range requests, block blobs included (`cdexp add NAME <SAS URL>`),
+and the parsing above it is now built: ISO 9660, Joliet, Rock Ridge and UDF (step 1), raw CD images as
+BIN/CUE and MDF/MDS (step 2), DMG with HFS+ and APFS (step 3), and NRG, CloneCD and later sessions (step 4);
+CDI is not read. When this question was first asked, Cloud Disk Explorer understood MBR/GPT/LVM and NTFS,
+ext2/3/4, XFS, FAT and exFAT only; the prototypes below showed that the formats could be read over range
+requests, selectively, with existing libraries.
 
 Two small transport differences from VHD page blobs: block blobs have no Get Page Ranges, so unwritten
-regions are not skipped (images are compact, so it matters little); and the GUI's storage-account browser
-lists only page blobs and `.vhd/.vhdx/.img/.raw/.dd`, so its filter would need the new extensions.
+regions are not skipped (images are compact, so it matters little); and the storage-account browser (the
+GUI's, and `cdexp azure blobs`) lists page blobs and blobs whose names end in a disk image suffix
+(`azure.DISK_IMAGE_SUFFIXES`: `.vhd`, `.vhdx`, `.img`, `.raw`, `.dd`, `.bin`, `.iso`, `.udf`, `.dmg`, `.mdf`,
+`.mds`, `.cue`).
 
 ## What exists (checked 2026-10-13 on PyPI and GitHub)
 
@@ -80,7 +84,8 @@ from each, locally and with BIN and CUE as two HTTP URLs.
 
 Not verified: MDS files written by Alcohol 120% itself (the generator follows libmirage's notes, so this
 tests agreement with libmirage, not with Alcohol), CDRWIN cue sheets with several FILE entries from real
-rips, CD-Extra (data in a second session; refused only by not finding a file system), mode 2 form 2.
+rips, mode 2 form 2. (CD-Extra, data in a second session, was not read by step 2; step 4, part 2 reads it:
+[below](#step-4-part-2-later-sessions-cd-extra).)
 
 ## Step 3 as built: DMG
 

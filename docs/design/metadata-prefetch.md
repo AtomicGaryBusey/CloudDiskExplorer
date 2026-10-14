@@ -80,6 +80,18 @@ These still use a plain directory walk. The FAT table is small, but directories 
 chains scattered in the data area. A planner would batch directory clusters level by level. EFI
 partitions are small, so this has a low priority.
 
+## ReFS, ISO 9660 and HFS+
+
+- **ReFS 3.x** (`index._prefetch_refs`): the object table names the root page of every directory table; all
+  are fetched in one parallel batch, then their child pages level by level. ReFS 1.x has no planner yet.
+  Measured in the [ReFS plan](refs-plan.md#progress) (phase 3): with 50 ms per request, a 2 GiB test volume
+  indexed in 1.6 s instead of 2.5 s, with 11.6 MiB downloaded instead of 35.4 MiB.
+- **ISO 9660, Joliet and HFS+** (`cdexp/planners.py`): the path table of each volume descriptor lists every
+  directory's first sector (one batch, then a second for directories longer than one sector); the HFS+ volume
+  header gives the extents of the catalog, extents overflow and attributes files. UDF images already read in a
+  few requests and have no planner. Measured on public images over HTTPS in
+  [benchmarks](../benchmarks.md#optical-and-apple-images-over-https-prefetch-planners-2026-10-14).
+
 ## Content prefetch
 
 The same principle applies to file contents:

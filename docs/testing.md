@@ -29,8 +29,8 @@ Useful variants:
 ```
 
 pytest is configured in `pyproject.toml` (`testpaths = ["tests"]`). On macOS, with the `[dev]` extra
-installed (it includes boto3, lzfse, libfshfs and dissect.apfs), the suite collects 468 tests and
-reports `464 passed, 4 skipped` (2026-10-14).
+installed (it includes boto3, lzfse, libfshfs, dissect.apfs, zstandard and indexed_gzip), the suite collects
+632 tests and reports `627 passed, 5 skipped` (as of 2026-10-14).
 
 ### Platform notes
 
@@ -44,9 +44,12 @@ Three fixtures provide real disk images:
   and unknown-volume regression tests. Check the skip count before relying on a run made on Linux
   or Windows.
 
-Two skips are expected everywhere: `test_planner_index_matches_plain_walk[ntfs]`, because NTFS has no
-directory-walk builder to compare against, and `test_every_file_from_aws` in `test_ebs.py`, which runs only
-with `CDEXP_AWS_SNAPSHOT` set (see [AWS](#aws)).
+Five skips are expected everywhere: `test_planner_index_matches_plain_walk[ntfs]`, because NTFS has no
+directory-walk builder to compare against; `test_every_file_from_aws` in `test_ebs.py`, which runs only
+with `CDEXP_AWS_SNAPSHOT` set (see [AWS](#aws)); `test_real_lzx_cabinet_over_https` in `test_archives.py`,
+which runs only with `CDEXP_NETWORK_TESTS=1`; and `test_extract_never_writes_outside_its_folder` in
+`test_refs_reader.py` for two of its three volumes (one is enough). `ppmd.7z` in `test_archives.py` is
+also skipped when neither bsdtar nor 7-Zip is installed.
 
 `tests/test_dmg.py` is skipped as a whole when `libfshfs-python`, `dissect.apfs` or `lzfse` is missing
 (the `[apple]` extra). Some fixtures can only be rebuilt on macOS (`make-dmg.sh`, the `mac` part of
@@ -63,7 +66,7 @@ Defined in `tests/conftest.py`, plus a few per-file fixtures.
 | `multi_fs_image` (`test_filesystems.py`) | session | `tests/fixtures/multi-fs.img.gz` decompressed to a temporary file. See [The multi-filesystem fixture](#the-multi-filesystem-fixture). |
 | `luks_image` (`test_encryption.py`, `test_gui.py`) | session | `tests/fixtures/luks2.img.gz` decompressed to a temporary file. See [The LUKS fixture](#the-luks-fixture). |
 | `luks_disk` (`test_gui.py`) | function | Adds `luks_image`, served through `range_server`, to the GUI server as disk `enc` |
-| `env` (`test_cli.py`, `test_gui.py`, `test_regressions.py`) | function | Points `cli.CACHE` and `cli.CONFIG` at a temporary directory, so tests never touch your real configuration or cache. |
+| `env` (defined in 19 test files, among them `test_cli.py`, `test_gui.py` and `test_regressions.py`) | function | Points `cli.CACHE` and `cli.CONFIG` at a temporary directory, so tests never touch your real configuration or cache. |
 | `fake` (`test_azure.py`) | function | Replaces `azure.az` with `FakeAz`, which records every call and returns canned JSON. `fake.writes()` lists the calls that would change Azure (`create`, `grant-access`, `revoke-access`, `delete`). |
 | `server` (`test_gui.py`) | function | A GUI server on a random port in a background thread, with a `Client` that sends the token and Host header, records every response body, and asserts on every response that there is no `Access-Control-Allow-Origin` header and that `/api` responses have `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. |
 
@@ -117,16 +120,17 @@ image fixture: it is covered by `test_fvefix.py` and by the Azure integration ch
 
 ### Other fixtures
 
-All are built in Docker (`--privileged`, for loop mounts) by a script next to them, and each
-records the operating system's own view (sizes and SHA-256 values) as ground truth:
+Most are built by a script next to them: in Docker (`--privileged`, for loop mounts), or on macOS with
+`hdiutil` (`make-dmg.sh`, `make-floppy.sh`, the `mac` part of `make-optical.sh`). The Windows-made ones come
+from seed scripts in `tests/azure/` run on Windows VMs. Some are upstream test files kept unchanged
+(libarchive, libmspack, zip.js and retrocompressor; each folder has a README and the licence). The fixtures
+made here record the view of the operating system or tool that made them (sizes and SHA-256 values) as
+ground truth:
 
 | Fixture | Script | Contents | Tests |
 |---|---|---|---|
 | `ntfs-traps.img.gz`, `ntfs-traps.json` | `make-ntfs-traps.sh` | An ntfs-3g volume with what Windows refuses to create: case-only name differences, Win32-illegal names, 1,101 hard links, colon names | `test_ntfs_traps.py` |
-| `vhdx-dynamic/fixed/dirty.vhdx.xz`, `vhd-dynamic.vhd.xz` | `make-vhdx.sh` (qemu-img and qemu-io in Docker, from `refs-2019.vhd.xz`) | The ReFS 2019 disk as a dynamic VHDX (1 MiB blocks), a fixed VHDX, a dynamic VHD, and a dynamic VHDX whose header names an unreplayed log entry (made from a real qemu log entry, see the script) | `test_spaces.py` (mirror part) | The Windows-made mirror pool: slab records against `Get-PhysicalExtent` (data and side objects), every file of both mirrors with all four members and with one missing, copy comparison (one `$LogFile` range) and `copy=N`, parity and lost slabs refused, `check-disk` in the CLI and the GUI |
-| `test_refs_efs.py` | EFS on ReFS (ciphertext and `$EFS` exports matching what Windows' raw EFS backup holds; every other file against Windows' hashes); a Dev Drive whose newest changes are only in the metadata log (`mlog` marks them `in_checkpoint = no`, a clean volume has none); the GUI's `mlog` and entry view |
-| `test_refs1x.py` | The ReFS 1.2 volume: checkpoint and checksums, every one of 2,040 entries against Windows' manifest (IDs, times, attributes, sizes, file and stream SHA-256), links and the junction, `ls`/`cat`, node slack and `--old-pages` recovery against Windows' hashes, `check-volume` clean and with a damaged block, the change journal against Windows' actions, `mlog` refusing 1.x, the GUI |
-| `test_vhdx.py` |
+| `vhdx-dynamic/fixed/dirty.vhdx.xz`, `vhd-dynamic.vhd.xz` | `make-vhdx.sh` (qemu-img and qemu-io in Docker, from `refs-2019.vhd.xz`) | The ReFS 2019 disk as a dynamic VHDX (1 MiB blocks), a fixed VHDX, a dynamic VHD, and a dynamic VHDX whose header names an unreplayed log entry (made from a real qemu log entry, see the script) | `test_vhdx.py` |
 | `spaces-mirror.tar.xz` | `tests/azure/seed-spaces-mirror.ps1` on Windows Server 2022 (four VHDX files pooled inside Windows) | A two-way mirror (1 column, 256 KiB), a two-way mirror (2 columns, 64 KiB) and a parity space (3 columns), NTFS with 42 files each; the manifest (files' SHA-256, `Get-PhysicalExtent` sizes, columns, copies and disks; host-bearing fields removed) | `test_spaces.py` |
 | `refs-efs.vhd.xz`, `refs-devdrive.vhdx.xz`, `refs-2025-efs.json` | `tests/azure/seed-refs-compress.ps1` on Windows Server 2025 | A ReFS 3.14 volume with EFS-encrypted files (two incompressible files' clusters zeroed afterwards, as the JSON says) and a Dev Drive in a VHDX whose last file is only in the log; Windows' hashes and the EFS export hashes | `test_refs_efs.py` |
 | `refs-2012r2.vhd.xz`, `refs-2012r2.json.xz` | `tests/azure/seed-refs.ps1` in a Windows Server 2012 R2 guest (`tests/azure/refs1x/`: nested Hyper-V in Azure, from an ISO) | ReFS 1.2, 64 KiB clusters, the usual seed (no hard links or block clones on 1.2), and Windows' manifest | `test_refs1x.py` |
@@ -148,14 +152,16 @@ records the operating system's own view (sizes and SHA-256 values) as ground tru
 | raw CD images (made at test time) | `make-rawcd.py` from `optical-xorriso.iso.gz` and `optical-session2.iso.gz` | BIN/CUE (single, mixed-mode, CD-XA), MDF/MDS (2448-byte sectors, DVD), NRG v1 and v2, CloneCD, CD-Extra as MDF/MDS and IMG/CCD; sync, headers, EDC and P/Q parity per ECMA-130 | `test_rawcd.py` |
 | `floppies/*` and `floppies/floppies.json` | `make-floppy-containers.py` (libdsk's dsktrans, dosfstools and mtools in Docker; our LZHUF encoder, checked by libdsk) | ImageDisk and Teledisk files of the 720 KB and 1.44 MB floppies written by libdsk; a Teledisk file with advanced compression; an ImageDisk file with a data-error, a deleted and an unavailable sector; a 160 KB DOS 1.x floppy without a BIOS parameter block | `test_floppy_containers.py` |
 | `retro/*` and `retro/retro.json` | `make-retro-disks.py` (amitools' xdftool and rdbtool, VICE's c1541, dosfstools and mtools, Hatari's hmsa, in Docker) | Amiga OFS and FFS (directory cache, international names) disks with nested directories, a file over an extension block, protection bits and a deleted file; Amiga hard-disk files, bare and with an RDB and two partitions; Commodore 1541 (SEQ, PRG, a scratched file), 1571 (a file on both sides) and 1581 disks; an Atari ST disk and its MSA conversion | `test_retro_disks.py`: every file against the manifest, details, error bytes, damage refused, CLI and GUI |
-| `archives/*` and `archives/archives.json` | `make-archives.py` (Python's zip and tar writers with fixed times; 7-Zip 26.04; gcab and GNU tar in Docker) | zip (deflate, stored, bzip2, LZMA, an NTFS times extra, a symlink, duplicate, `..`, absolute and drive-letter names, code page 437 and unflagged UTF-8 names, a self-extracting stub, an encrypted member), ustar/GNU/pax tar (long names, a hard link, a device, pax times) plain and in gzip, bzip2, xz and Zstandard, two concatenated gzip streams and two Zstandard frames, a GNU sparse tar, single .gz, .xz and .zst files, 7z (solid, non-solid, Deflate, Copy, BCJ + LZMA, PPMd, encrypted members and an encrypted file list), cab (MSZIP, stored) | `test_floppy_containers.py` | Every ImageDisk and Teledisk fixture's sectors against the manifest (geometry, worn-disk notes, advanced compression); `info` and `cat` inside them; a DOS 1.x floppy's files; a Teledisk file over HTTP; cut-short ImageDisk, damaged compressed data and a bad header CRC refused; LZHUF; Teledisk 1.05 and 2.15's own files (`floppies/teledisk-real/`, from retrocompressor, MIT): both compressions decode to the programs' uncompressed images; the GUI on an ImageDisk file |
-| `test_archives.py` |
+| `archives/*` and `archives/archives.json` | `make-archives.py` (Python's zip and tar writers with fixed times; 7-Zip 26.04; gcab and GNU tar in Docker) | zip (deflate, stored, bzip2, LZMA, an NTFS times extra, a symlink, duplicate, `..`, absolute and drive-letter names, code page 437 and unflagged UTF-8 names, a self-extracting stub, an encrypted member), ustar/GNU/pax tar (long names, a hard link, a device, pax times) plain and in gzip, bzip2, xz and Zstandard, two concatenated gzip streams and two Zstandard frames, a GNU sparse tar, single .gz, .xz and .zst files, 7z (solid, non-solid, Deflate, Copy, BCJ + LZMA, PPMd, encrypted members and an encrypted file list), cab (MSZIP, stored) | `test_archives.py` |
 | `archives/split/*` | `make-archives.py` (7-Zip `-v64k`, Info-ZIP `zip -s 64k`) | a 7z in four byte-split parts and a zip split into four parts, 200 KiB of random data plus a text file | `test_archives.py` |
 | `archives/libarchive/rar[45]_*encrypted*.rar`, `cab_multi.p2.cab` | libarchive's test suite (BSD-2-Clause) | RAR 4 and 5 encrypted members, encrypted headers, solid and not (passwords `password`, `password2`); the second cabinet of a set | `test_archives.py` |
 | `archives/libarchive/volumes/*` | libarchive's test suite (BSD-2-Clause) | RAR 5 solid volumes, RAR 4 compressed volumes, RAR 4 stored volumes (ten parts); `volumes.json` records each member's pieces and SHA-256 | `test_archives.py` |
 | `archives/libarchive/*` | libarchive's own test suite, unchanged (BSD-2-Clause; see its README) | RAR 4 and 5 (stored, compressed, links, owners, Unicode names, encrypted headers, a multi-volume part), LZX cabinets, 7z coder chains (LZMA1 + BCJ/ARM, Deflate + Delta, BCJ2), malformed 7z and cab, self-extracting 7z and RAR 4/5 in Windows programs | `test_archives.py` |
-| `dmg-hfs-zlib/adc/bzip2.dmg`, `dmg-apfs-lzfse/lzma.dmg`, `dmg-encrypted.dmg` | `make-dmg.sh` (macOS, `hdiutil create`) | HFS+ and APFS images in five chunk formats, and an AES-encrypted image (password `test`) | `test_vhdx.py` | qemu-made VHDX (dynamic, fixed, one needing a log replay) and dynamic VHD read byte for byte against the ReFS disk inside; what [MS-VHDX] says to refuse (bad headers, unknown required regions); every file of every layer of Windows-made VHDX and VHD chains (two-deep differencing, 4 KiB sectors, fixed) against Windows' manifest; partially present blocks split per sector at a block boundary; a VHDX copied while attached (7 log entries replayed; the one block Windows had not logged is absent); `chain:` sources, wrong and missing parents; a parent found beside a URL with the same query; `info`, the GUI's layout and a GUI `chain:` disk |
-| `test_dmg.py` |
+| `archives/libmspack/*` | libmspack's and cabextract's test files, unchanged (LGPL-2.1; see its README) | A cabinet with one MSZIP, one LZX and one Quantum folder (the Quantum member decodes to the text and MD5 libmspack's test expects); crafted Quantum cabinets from three CVEs | `test_archives.py` |
+| `archives/securezip/*` | zip.js's test data, unchanged (BSD-3-Clause; see its README); made with PKWARE's SecureZIP | PKWARE strong encryption: AES-256, -128 and -192 members, stored and Deflate64 members, a mixed archive, an encrypted central directory (password `lorem.txt`) | `test_archives.py` |
+| `archives/ppmd-h-restarts.bin` | A benchmark encoder driving `rardec`'s PPMd model (see `test_ppmd_model_restarts`) | PPMd var.H data over 200 KB of text with a 1 MiB model, so the model fills and restarts; RAR's own test archives are too small for that | `test_archives.py` |
+| `luks-detached.img.gz` | `make-luks-detached.sh` (Docker, `--privileged`) | An MBR disk: a FAT partition holding `/luks/header.img`, the detached LUKS2 header of the second partition, which has none of its own (as on Azure Disk Encryption's Linux OS disks); an ext4 file system with `luks-known.txt` inside | `test_diskcheck.py`, `test_gui_parity.py` |
+| `dmg-hfs-zlib/adc/bzip2.dmg`, `dmg-apfs-lzfse/lzma.dmg`, `dmg-encrypted.dmg` | `make-dmg.sh` (macOS, `hdiutil create`) | HFS+ and APFS images in five chunk formats, and an AES-encrypted image (password `test`) | `test_dmg.py` |
 
 **libmirage as an independent check.** The raw CD images are generated by our own script, so a reader
 that agreed with that script would prove little. `tests/fixtures/rawcd-libmirage.py` reads every one of
@@ -226,6 +232,7 @@ Reads the [multi-filesystem fixture](#the-multi-filesystem-fixture) through `ran
 | `test_ntfs_deleted_entry_and_stream` | The deleted NTFS file is indexed with `deleted = 1`; `known.txt` lists the `Zone.Identifier` stream, and reading it returns its content |
 | `test_planner_index_matches_plain_walk[ext]`, `[xfs]` | The index built with the prefetch planner has exactly the same live entries (path, kind, size) as a plain directory walk. (`[ntfs]` is skipped.) |
 | `test_xfs_planner_prefetches_inode_chunks` | The XFS volume has at least 4 allocation groups, and after `_xfs_prefetch` the directory walk needs at most 2 more requests |
+| `test_diff_volumes` | `cdexp diff --json` of a volume with itself is empty; ext4 against NTFS reports added (`/$MFT`) and removed (`lost+found`) entries; `--only added` keeps only additions |
 
 ### `tests/test_cli.py`: the command line
 
@@ -273,6 +280,7 @@ Uses only `http.client`, so it tests the server as any client would see it.
 | `test_unlock_with_key_file_and_size_limit` | A key file over 64 KiB is refused; a key file unlocks and is saved as bytes |
 | `test_unlock_rate_limit` | After 5 failed attempts, even the right key gets 429 `rate_limited` with `retry_after`, and nothing is saved; after the window, the key works |
 | `test_unlock_from_key_vault` | With a stubbed `az`: no snapshot gives 400 `no_snapshot` without calling Azure; `keyvault` must be `true`; with a snapshot, the secret is read and the volume unlocks; an Azure error gives 502 `keyvault_failed` |
+| `test_unlock_from_vault_without_ade_settings` | A data disk added after Azure Disk Encryption, whose snapshot has no encryption settings: the vault is found through the disk's VM and the right secret among several unlocks the volume; a malformed vault name and a vault given with a passphrase give 400; a vault in which no key fits gives 422 `bad_key` and saves nothing; no secret appears in any response |
 | `test_cli_unlock_seen_after_refresh` | A key saved by `cdexp unlock` shows up after `GET /api/disks/{disk}?refresh=1` |
 | `test_refresh_reopens_replaced_source` | A disk whose source was replaced with `cdexp add` keeps its old source until a refresh, which reopens it |
 | `test_head_does_not_consume_ticket` | A `HEAD` with a ticket does not use it up; the following `GET` downloads the file; a second `GET` gets 401 |
@@ -304,10 +312,22 @@ Tests for bugs found in a documentation review.
 | `test_fat_lookups_are_case_insensitive` | `ls /windows/system32` finds `/Windows/System32` on FAT |
 | `test_unknown_volume_label_is_a_clean_error` | `-v 9` ends with a one-line `no volume ...` message |
 | `test_directory_loop_terminates` | A directory that contains its ancestor's inode is walked once, and `directory_loops` is 1 |
+| `test_cp_copies_explicitly_named_deleted_entry` | `cp` of a deleted path named explicitly copies it |
+| `test_cp_recursive_skips_deleted_without_flag` | A recursive `cp` leaves deleted entries out unless asked |
+| `test_extracted_files_and_cache_are_private` | Extracted files are mode 0600, and nothing in the cache is readable by group or others (the umask) |
+| `test_ntfs_paths_are_case_insensitive` | `cat /KNOWN.TXT` finds `/known.txt` on NTFS |
+| `test_ext_paths_stay_case_sensitive` | The same lookup fails on ext4 |
+| `test_ext4_btime_is_creation_time_not_change_time` | An ext4 entry's `btime` is the inode's `crtime`, with no fallback |
+| `test_unlock_records_inner_filesystem` | `unlock` writes `luks:ext` for the volume to `volumes.json` |
+| `test_fat_directory_loop_terminates` | A FAT directory whose entry points back at its own first cluster is walked once |
+| `test_head_without_size_is_a_clean_error` | A `HEAD` response with no size raises `RemoteError` (`did not report a size`) |
+| `test_windows_safe_export_names[...]` | Export names Windows would refuse (`CON`, `nul.txt`, `COM1.log`, trailing dot or space, `:`, `\|`) get a `_`; ordinary names are unchanged |
+| `test_undecodable_names_are_indexed` | A name that is not valid UTF-8 is indexed, shown as `\xNN` text |
+| `test_manifest_keeps_an_older_header` | Appending to a manifest written before the `notes` column keeps its 16 columns; a new one has 17 |
+| `test_efs_files_are_flagged` | An EFS-encrypted file's export gets a note in `notes`; its other streams and plain files do not |
+| `test_efs_tail_keeps_the_whole_last_block` | `files.efs_tail` returns the bytes after the file's end up to the next 512-byte boundary |
 
-Some fixes have no test here: `cp` copying deleted entries named explicitly, `cp` and `collect`
-exiting 1 on failures, the umask, `unlock` writing `volumes.json`, `btime` without fallback, and
-case-insensitive lookups on NTFS.
+One fix has no test here: `cp` and `collect` exiting 1 on failures.
 
 ### New test files (2026-10-12 and 13)
 
@@ -322,6 +342,29 @@ case-insensitive lookups on NTFS.
 | `test_rawcd.py` | Raw images alone (BIN, XA, 2448-byte MDF, CloneCD IMG, NRG v1/v2), with CUE/MDS/CCD descriptors, CUE/MDS/NRG/CCD layouts, refusing an audio track, CD-Extra through MDS and CCD, `SessionView`, the GUI's `optical:` sources |
 | `test_archives.py` | Every member of every archive fixture against its manifest (kinds, links, contents; encrypted members refused); the libarchive corpus against its recorded results and stored CRC-32s; `stat` details (zip NTFS times, pax times, owners, modes, hard links, devices); a tar member opened by its header offset without a listing; sparse tar holes; concatenated gzip streams; Zip64 records with and without a stub in front; a 7z header with impossible counts, cut-short zip and gzip; zlib states kept by `Decompressed`; listing a remote zip from its end (bytes fetched); `inner:` sources (a FAT floppy in a zip, a zip on a FAT volume); the GUI on a 7z and an `inner:` disk; `check-archive` on clean archives and on damaged copies (deflate data, stored 7z data, a cabinet block, a gzip stream, a zip local header name), and in the GUI; self-extracting archives found in programs, a decoy signature in a program skipped; Zstandard tars, frames and the message without a decoder; split sets from their first part (local, HTTP, old RAR naming, a raw image in `.001` parts) and as `parts:`, the last part of a split zip alone, RAR volume sets member by member, the GUI on sets; decryption of ZipCrypto, WinZip AES (AE-1, AE-2 with its HMAC), 7z AES (members and file list) and RAR 3/4 and 5 (members, headers, solid; two passwords in one archive) with right, wrong and no passwords; `unlock --password-file/--password-stdin` and the GUI's archive unlock, a RAR with encrypted headers browsed after it; cabinet sets by recorded names and as `parts:`; LZX frames that continue the bitstream; `test_real_lzx_cabinet_over_https` (opt-in, `CDEXP_NETWORK_TESTS=1`): Microsoft's wsusscn2.cab over HTTPS |
 | `test_dmg.py` | The HFS+ planner reads the catalog extents; every file from five DMG fixtures, APFS volumes listed by name, the encrypted DMG refused, ADC, prefetch mapped to compressed chunks, the GUI, and decompression bombs (zlib, bzip2, LZMA capped; LZFSE refused before decompressing; chunks over 64 MiB refused) |
+
+### Other test files
+
+| File | Covers |
+|---|---|
+| `test_spaces.py` (the mirror part) | The Windows-made mirror pool: slab records against `Get-PhysicalExtent` (data and side objects), every file of both mirrors with all four members and with one missing, copy comparison (one `$LogFile` range) and `copy=N`, parity and lost slabs refused, `check-disk` in the CLI and the GUI |
+| `test_refs_efs.py` | EFS on ReFS (ciphertext and `$EFS` exports matching what Windows' raw EFS backup holds; every other file against Windows' hashes); a Dev Drive whose newest changes are only in the metadata log (`mlog` marks them `in_checkpoint = no`, a clean volume has none); the GUI's `mlog` and entry view |
+| `test_refs1x.py` | The ReFS 1.2 volume: checkpoint and checksums, every one of 2,040 entries against Windows' manifest (IDs, times, attributes, sizes, file and stream SHA-256), links and the junction, `ls`/`cat`, node slack and `--old-pages` recovery against Windows' hashes, `check-volume` clean and with a damaged block, the change journal against Windows' actions, `mlog` refusing 1.x, the GUI |
+| `test_floppy_containers.py` | Every ImageDisk and Teledisk fixture's sectors against the manifest (geometry, worn-disk notes, advanced compression); `info` and `cat` inside them; a DOS 1.x floppy's files; a Teledisk file over HTTP; cut-short ImageDisk, damaged compressed data and a bad header CRC refused; LZHUF; Teledisk 1.05 and 2.15's own files (`floppies/teledisk-real/`, from retrocompressor, MIT): both compressions decode to the programs' uncompressed images; the GUI on an ImageDisk file |
+| `test_vhdx.py` | qemu-made VHDX (dynamic, fixed, one needing a log replay) and dynamic VHD read byte for byte against the ReFS disk inside; what [MS-VHDX] says to refuse (bad headers, unknown required regions); every file of every layer of Windows-made VHDX and VHD chains (two-deep differencing, 4 KiB sectors, fixed) against Windows' manifest; partially present blocks split per sector at a block boundary; a VHDX copied while attached (7 log entries replayed; the one block Windows had not logged is absent); `chain:` sources, wrong and missing parents; a parent found beside a URL with the same query; `info`, the GUI's layout and a GUI `chain:` disk |
+| `test_allocation.py` | `check-volume`'s allocation checks: clusters marked used that no file owns, whole clusters allocated beyond a stream's size, a larger `$Boot`, RAM slack (opt-in), a non-default cluster size (on `ntfs-meta.img.gz`) |
+| `test_dir_data.py` | A directory's unnamed `$DATA` attribute (which NTFS never creates and Windows never shows), added to a directory of an ntfs-3g volume as a disk editor would |
+| `test_diskcheck.py` | `check-disk` (space outside every partition) and `check-volume`'s slack: planted data is reported and exported, known structures are explained |
+| `test_fastcrypto.py` | The native XTS path produces exactly what dissect.fve's own implementation produces |
+| `test_gui_parity.py` | Every analysis run through the GUI's API saves the same bytes as the CLI prints with the same options; the GUI exposes the CLI's other options (`find --with`, `cat` variants, `cp --no-streams`, `collect`, `unlock --header`, remove) |
+| `test_journal.py` | `cdexp journal`: the change journal listed with reasons, reconstructed paths, filters and rules (on `history.vhd.gz`, whose journal has wrapped) |
+| `test_mftmirror.py` | `$MFTMirr` compared with `$MFT`, and a broken `$MFT` record 0 read from the mirror (on damaged copies of `ntfs-tricks.img.gz`) |
+| `test_placement.py` | Where each saved disk lives (the GUI's Explorer tree, `cdexp sources --tree`), with `az` stubbed out |
+| `test_preserve.py` | `cdexp azure preserve` without Azure: a fake Blob service that "copies" by serving a file, with the source and copy as real HTTP range servers |
+| `test_refs.py` | ReFS recognized from its boot record; a volume whose metadata cannot be read says why (the reader itself: `test_refs_reader.py`) |
+| `test_rename.py` | Compatibility with installs from before the rename (azvhd to Cloud Disk Explorer / cdexp) |
+| `test_volcheck.py` | `check-volume`: the backup boot sector and clusters `$BadClus` marks bad (on changed copies of `ntfs-tricks.img.gz`) |
+| `test_vssfix.py` | dissect.volume VSS: a shadow copy without a previous bitmap reads unchanged blocks from the volume |
 
 ## Cloud integration checks
 

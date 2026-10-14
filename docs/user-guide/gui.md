@@ -67,12 +67,12 @@ the address bar, so reloading the tab keeps working, but a new tab or window nee
 | Activity bar (far left) | Explorer, the [Azure](#azure-view), [AWS](#aws-view) and [Google Cloud](#google-cloud-view) views, **Add disk**, and a button to show or hide Activities |
 | Explorer | The tree: **Disks**, then each saved disk, its volumes, and their folders |
 | Tabs | One tab per opened volume (and one per disk overview). Middle-click a tab to close it. |
-| Command bar | Back, Forward, Up, **Refresh**, **Download**, **Export**, **Copy path**, **Show deleted**, **Properties**, and the filter and search box |
+| Command bar | Back, Forward, Up, **Refresh**, **Download**, **Export**, **Copy path**, **Show deleted**, **Properties**, **Analyze**, the search filter list, and the filter and search box |
 | Address bar | A breadcrumb: `DISK / Volume LABEL (FS, SIZE)` and the folders down to the current one |
 | File grid | The folder's contents, or search results |
 | Status bar | Item count, deleted count, and the number and total size of selected items |
 | Properties | Everything the index knows about the selected item, or about the disk on a disk tab |
-| Activities | Index builds and exports, with progress |
+| Activities | Index builds, exports, analyses and Azure, AWS and Google Cloud jobs, with progress |
 
 The panes can be resized by dragging the splitters. The theme follows your operating system's light
 or dark setting.
@@ -159,7 +159,7 @@ and below each disk, as before: volumes → the filesystem root → folders.
   `not indexed` if there is no index yet. Hover for the partition description and offset. A volume
   whose filesystem was recognized but cannot be read yet shows `unknown`, and its description ends
   with the reason, for example `(not readable yet: an encrypted APFS volume: not supported yet)`.
-- **ReFS** volumes (3.4 to 3.14) are browsed like NTFS ones. The properties panel shows the file ID as
+- **ReFS** volumes (1.2, and 3.4 to 3.14) are browsed like NTFS ones. The properties panel shows the file ID as
   Windows reports it (`0x702:0x2`, directory and file) and the named streams; a ReFS volume whose
   metadata cannot be read shows `ReFS` with the reason in its description.
 
@@ -168,9 +168,9 @@ and below each disk, as before: volumes → the filesystem root → folders.
   you expand them. The tree shows live folders only; deleted ones appear in the grid.
 - A locked encrypted volume shows a lock icon. Clicking it opens **Unlock…** (see
   [Encrypted volumes](#encrypted-volumes)).
-- The `...` menu on each item has more actions: **Open overview**, **Refresh** and
-  **Remove from list** for disks; **Open in new tab** and **Build index** or **Rebuild index** for
-  volumes (**Unlock…** instead, for a locked volume); **Open in new tab** for folders.
+- The `...` menu on each item has more actions: **Open overview**, **Refresh**, **Check disk…**,
+  **Page ranges…** and **Remove from list** for disks; **Open in new tab**, **Build index** or
+  **Rebuild index**, and **Analyze** for volumes (**Unlock…** instead, for a locked volume); **Open in new tab** for folders.
   Middle-click a folder to open it in a new tab.
 - **Refresh** on a disk re-reads the disk's source URL and volume list. If the source URL changed
   (for example after `cdexp azure renew`), the disk is reopened, unless an index build or export
@@ -218,8 +218,9 @@ For a file or folder, the Properties pane shows:
   disk and the volume.
 - **Timestamps**: created, modified, changed (on NTFS, "MFT entry changed") and accessed, in UTC with
   full sub-second precision. On NTFS these are the `$STANDARD_INFORMATION` times. If one is more
-  than a second earlier than its `$FILE_NAME` counterpart, it is marked "Earlier than the $FILE_NAME
-  time: possible timestomping".
+  than a second earlier than its `$FILE_NAME` counterpart and is a whole second (no fraction), it is
+  marked "Whole-second time earlier than the $FILE_NAME time: check for timestomping". An earlier time
+  alone is common on clean systems, so it is not marked.
 - **NTFS metadata**, when present: the owner and group SIDs; the 8.3 short name, with a warning when
   it isn't derived from the long name; the object ID and birth volume, object and domain IDs (with
   the time and node of version 1 UUIDs); the extended attributes, each with its size, its `NEED_EA`
@@ -247,7 +248,7 @@ On a disk tab, the pane shows the disk's source, size, VHD type, written size an
      (for example an ISO on a download server),
    - `@/path/to/file.sas`, the path of a file that holds the URL (Cloud Disk Explorer re-reads the file, so a
      renewed SAS written to it is picked up),
-   - the path of a local image: raw, fixed VHD, ISO/UDF, a raw CD image (BIN, MDF, NRG, CloneCD IMG)
+   - the path of a local image: raw, VHD (fixed, dynamic or differencing), VHDX, ISO/UDF, a raw CD image (BIN, MDF, NRG, CloneCD IMG)
      or a DMG, or of an archive (zip, tar, tar.gz, 7z, cab, RAR, ...): an archive is one volume, and the
      Properties pane shows what it records about each member under **Archive** (compression, packed size,
      CRC-32, encryption, ...),
@@ -275,7 +276,8 @@ through the AWS and Google Cloud views, appear in the GUI automatically.
 Browsing and searching need a local index of the volume, the same one the CLI uses. Building it
 reads the filesystem metadata once: the whole `$MFT` on NTFS, inode tables and directories on ext,
 or inode B+trees, inode chunks and directories on XFS. On FAT and exFAT Cloud Disk Explorer walks the directories;
-on ISO 9660, UDF, HFS+ and APFS it walks the directory tree through the volume's reader.
+on ReFS it walks the directory tables; on ISO 9660, UDF, HFS+ and APFS it walks the directory tree
+through the volume's reader; in an archive it reads the member list.
 
 To build it, do one of the following:
 
@@ -315,10 +317,11 @@ longer exists) are under `/$Orphan`.
 
 ## Deleted files
 
-On NTFS, the index includes MFT records that are no longer in use, and on UDF the file identifiers
-marked deleted (with the data their file entry still describes, if it survives). They appear in the
-grid dimmed and struck through, with a **Deleted** marker. Other filesystems do not show deleted
-entries.
+On NTFS, the index includes MFT records that are no longer in use; on exFAT, deleted directory entry
+sets; on ReFS, entries found in the slack of directory pages; on UDF, the file identifiers marked
+deleted (with the data their file entry still describes, if it survives); and on Commodore disks,
+scratched files. They appear in the grid dimmed and struck through, with a **Deleted** marker. Other
+filesystems do not show deleted entries.
 
 - **Show deleted** in the command bar hides or shows them. The status bar says how many are hidden.
 - A deleted file and the live file that replaced it can have the same path. The GUI keeps track of
@@ -340,6 +343,7 @@ On NTFS, the Properties pane also offers the other things `cdexp cat` can write:
 | **Download file slack** (files) | `cat --slack` | `NAME.slack` |
 | **Download MFT record slack** (files and folders) | `cat --record-slack` | `NAME.record-slack` |
 | **Download raw (past valid data length)** (when the valid data length is below the size) | `cat --raw` | `NAME.raw` |
+| **Download the hidden $DATA** (folders with an unnamed `$DATA` attribute) | `cat 'DIR::$DATA'` | `NAME.dir-data` |
 
 Downloads are not hashed or logged in a manifest. For evidence, use Export.
 
@@ -430,12 +434,12 @@ Linux VMs with Azure Disk Encryption keep the LUKS header of the OS disk's root 
 automatically, the same way the CLI does, so such a volume shows as "LUKS, locked" and unlocks like
 any other LUKS volume.
 
-| Volume state | Shown as | What you can do |
-|---|---|---|
 For any other detached header, enter it in the Unlock dialog's **Detached header** field (LUKS
 only) as `LABEL:PATH`: the volume label and the path of the header file on that volume, as
 `cdexp unlock --header` takes it.
 
+| Volume state | Shown as | What you can do |
+|---|---|---|
 | Locked: no saved key, or a saved key that failed when the GUI tried it | Lock icon, and "BitLocker, locked" or "LUKS, locked" instead of a filesystem. The description starts with ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` `` (`Luks-encrypted` for LUKS). | **Unlock…** only. There is no Open or Build index. |
 | Key saved and working | The filesystem inside, for example NTFS. The description starts with `Bitlocker (unlocked with saved key)` (or `Luks (...)`). | Open and index it as usual. |
 
@@ -487,7 +491,7 @@ cancelled). The volume must be indexed.
 
 | Menu item | CLI | Saved as |
 |---|---|---|
-| Check volume… (NTFS, ReFS; on ReFS with an option to check every integrity stream) | `check-volume` | text, JSON |
+| Check volume… (NTFS, ReFS): options to export bad clusters, slack and unowned clusters with hashes, to check RAM slack (NTFS), and to check every integrity stream (ReFS) | `check-volume` with `--extract-bad`, `--extract-slack`, `--extract-unowned`, `--ram-slack`, `--integrity` | text, JSON |
 | Check archive… (archives: every member against its CRC-32 or checksums; zip local headers) | `check-archive --all` | text, JSON, CSV |
 | Check timestamps… (NTFS) | `check-times`, with `--only`, `--history` and `--also` | text, JSON |
 | Change journal… (NTFS, ReFS) | `journal`, with every filter, `--rules` and `--summary` | CSV, JSON, bodyfile (text and JSON with `--summary`) |
@@ -522,7 +526,7 @@ your `az login`:
   **Close…** (`azure close`: revokes the SAS and removes the name). **Also delete the snapshot** is
   offered only for snapshots Cloud Disk Explorer created.
 - **Preserve…** (`azure preserve`), on each opened name: the destination (`ACCOUNT/CONTAINER[/BLOB]`) and
-  the same options as the command: create the container, SHA-256 of the copy, compare with the source, a
+  the command's options except `--resume`, `--subscription` and `--custody-dir`: create the container, SHA-256 of the copy, compare with the source, a
   legal hold tag and retention days. It runs as an activity. When it finishes, the activity gives the copy,
   its SHA-256 and the path of the chain-of-custody record.
 
@@ -584,10 +588,10 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
   deletes the reader VM and its disk (or, on a shared reader, detaches and deletes only this disk), and
   the IAP firewall rule when no reader is left. **Also delete the snapshot** is offered only for
   snapshots Cloud Disk Explorer created.
-- **Leftover disks**: when Google has deleted a reader VM at its time limit, the disk made from the
+- Leftover disks: when Google has deleted a reader VM at its time limit, the disk made from the
   snapshot stays (Google refuses auto-delete on a disk attached read-only) and is still billed. The view
-  then shows a warning listing the disks with their zone and size, and **Delete leftover disks**
-  (`gcp cleanup --yes`), which deletes them, forgets the names that read them, and removes the firewall
+  then shows a warning listing the disks with their zone and size, and **Delete leftover disks
+  (gcp cleanup --yes)**, which deletes them, forgets the names that read them, and removes the firewall
   rule when no reader is left. The snapshots stay.
 
 ## About Cloud Disk Explorer

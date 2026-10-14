@@ -65,7 +65,8 @@ Other details:
 - Never-written regions of the disk (usually over 90%) are skipped using Azure's Get Page Ranges API; on
   AWS the EBS direct APIs list the written blocks the same way. Google Cloud has no such list, so a
   reader VM serves every block of its disk (see [Google Cloud snapshots](#google-cloud-snapshots)).
-- Every request is recorded in an audit log next to the cache. The tool only ever sends `HEAD` and `GET`.
+- Every request is recorded in an audit log next to the cache. Reading a disk sends only `HEAD` and `GET`;
+  only `azure preserve` writes, and only to the destination container it is given.
 - Extracted files get MD5, SHA-1 and SHA-256 hashes in a CSV manifest.
 - `timeline` writes a Sleuth Kit bodyfile, including NTFS `$FILE_NAME` timestamps (useful for spotting timestomping).
 
@@ -223,7 +224,7 @@ cdexp check-archive triage.zip                # every member against its stored 
 Self-extracting 7z and RAR files (an archive appended to a program) are found inside the program, and split
 sets (`X.001`, `X.z01`…`X.zip`, `X.part1.rar`, `X.rar`+`X.r00`) are read as one from their first part.
 Encrypted zip (ZipCrypto, WinZip AES), 7z (AES-256) and RAR (RAR 3/4 and RAR 5 AES) members, and encrypted file
-lists, are decrypted once the password (or several) is given with `cdexp unlock -v 0 --password-file FILE` or the
+lists, are decrypted once the password (or several) is given with `cdexp unlock ARCHIVE -v 0 --password-file FILE` or the
 GUI's Archive password dialog. Cabinet sets are joined like split archives. `.tar.zst`
 and Zstandard members need Python 3.14 or `pip install "CloudDiskExplorer[zstd]"`. Decompressed here: zip
 stored, deflate, bzip2, LZMA, xz and Zstandard; gzip, bzip2, xz and Zstandard around tar; 7z LZMA, LZMA2,
@@ -292,8 +293,9 @@ NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat
 - a Properties pane with every timestamp and the MFT reference;
 - an Activities pane for index builds, exports and analyses;
 - an Analyze menu with every analysis of the command line (check-volume, check-times, journal,
-  index-slack, timeline, collect, diff), whose results can be saved byte for byte as the CLI prints
-  them, and an Azure view for `azure disks`, `open`, `renew` and `close`.
+  index-slack, mlog, check-archive, timeline, collect, diff; check-disk from a disk's **Check disk…**),
+  whose results can be saved byte for byte as the CLI prints them, and an Azure view for `azure disks`,
+  `open`, `renew`, `preserve` and `close`.
 
 Everything the command line does, the GUI does too ([parity table](docs/reference/gui-api.md#parity-with-the-command-line)).
 
@@ -337,7 +339,8 @@ the volume (see `cdexp/fvefix.py`).
   journal and the metadata log as timelines ([plan](docs/design/refs-plan.md)). **ReFS 1.2** (Windows Server
   2012 R2, Windows 8.1) is browsed too: files, folders, named streams, links, sparse files, times and IDs, checked
   against a volume Server 2012 R2 made; deleted files (node slack and `--old-pages`), the change journal
-  and `check-volume` work on 1.2 too; only `mlog` (1.x's log is a different, undocumented format) is 3.x only.
+  and `check-volume` work on 1.2 too. ReFS 1.x has no metadata log (every block of a 1.2 volume is accounted for
+  without one), so `mlog` is 3.x only; on 1.2 it says so and points to `journal`.
 - **Windows Storage Spaces** (simple and mirror) are reassembled from their member disks, VHDs or VHDXs:
   `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`. A mirror reads with a member missing, and `check-disk`
   reports where its copies differ. Parity spaces are recognized, not read yet.
@@ -384,7 +387,7 @@ listed here.
 | Project | What Cloud Disk Explorer uses it for | License |
 |---|---|---|
 | [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Volume Shadow Copies, the NTFS, ext2/3/4, XFS and FAT parsers, BitLocker and LUKS. The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`: Apache-2.0) |
-| [cryptography](https://cryptography.io) (with [cffi](https://github.com/python-cffi/cffi) and [pycparser](https://github.com/eliben/pycparser)) | Native AES-XTS for BitLocker and LUKS (`cdexp/fastcrypto.py`) | Apache-2.0 or BSD-3-Clause |
+| [cryptography](https://cryptography.io) (with [cffi](https://github.com/python-cffi/cffi) and [pycparser](https://github.com/eliben/pycparser)) | Native AES-XTS for BitLocker and LUKS (`cdexp/fastcrypto.py`), and AES for encrypted archives: zip (WinZip AES), 7z, RAR and SecureZIP (`cdexp/archive/crypto.py`) | Apache-2.0 or BSD-3-Clause |
 | [PyCryptodome](https://www.pycryptodome.org) | AES used by `dissect.fve` | BSD-2-Clause and public domain |
 | [Requests](https://requests.readthedocs.io), with [urllib3](https://github.com/urllib3/urllib3), [idna](https://github.com/kjd/idna), [charset-normalizer](https://github.com/jawah/charset_normalizer) and [certifi](https://github.com/certifi/python-certifi) | HTTP range reads from Azure | Apache-2.0, MIT, BSD-3-Clause, MIT, MPL-2.0 |
 | [defusedxml](https://github.com/tiran/defusedxml) | Parsing Azure XML responses safely | PSF-2.0 |
@@ -422,6 +425,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   [\[MS-CAB\]](https://learn.microsoft.com/openspecs/windows_protocols/ms-cab/) and the LZX description in
   [\[MS-PATCH\]](https://learn.microsoft.com/openspecs/windows_protocols/ms-patch/), with the frame and
   alignment rules as **libmspack** (Stuart Caie, LGPL-2.1) implements them (consulted only, no code taken);
+  Quantum, which has no published specification, from **Matthew Russotto**'s research as libmspack's `qtmd.c`
+  (Stuart Caie, LGPL-2.1) describes and implements it (consulted only, no code taken; `cdexp/archive/cab.py`);
   RARLAB's [RAR 5.0 archive format](https://www.rarlab.com/technote.htm) description and the RAR 4 layout as
   documented with RAR (headers).
 - RAR decompression (`cdexp/archive/rardec.py`) is a Python port of **libarchive**'s RAR decoders
@@ -434,7 +439,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   only to make fixtures.
 - Amiga and Commodore disks (`cdexp/archive/retro.py`) follow the layouts documented in **Laurent Clevy**'s "The ADF
   disk format" FAQ and **Peter Schepers**' D64.TXT; the test images are made by **amitools**' xdftool (Christian
-  Vogelgsang, GPL-2.0) and **VICE**'s c1541 (the VICE team, GPL-2.0), run only to make fixtures.
+  Vogelgsang, GPL-2.0) and **VICE**'s c1541 (the VICE team, GPL-2.0), run only to make fixtures. Atari ST MSA
+  files (`cdexp/floppy.py`) were checked against **Hatari**'s `hmsa` (the Hatari team, GPL-2.0-or-later), which
+  also made the `atari.msa` fixture.
 - Teledisk 1.x compression (LZW) follows the description in **Dan Gordon**'s
   [retrocompressor](https://github.com/dfgordon/retrocompressor) (MIT); its test files made by Teledisk 1.05 and
   2.15 are kept in `tests/fixtures/floppies/teledisk-real/` with that licence.
@@ -444,7 +451,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   (BSD-3-Clause), kept in `tests/fixtures/archives/securezip/` with its licence.
 - **libarchive**'s test archives (BSD-2-Clause): 42 of them, and three RAR volume sets, are kept, unchanged, in
   [tests/fixtures/archives/libarchive/](tests/fixtures/archives/libarchive/README.md) to test the readers on
-  RAR and LZX archives no free tool here can make.
+  RAR and LZX archives no free tool here can make. **libmspack**'s Quantum test cabinets (Stuart Caie,
+  LGPL-2.1) are kept, unchanged, in [tests/fixtures/archives/libmspack/](tests/fixtures/archives/libmspack/README.md)
+  with that licence.
 
 - **Microsoft**: the [VHD format](https://learn.microsoft.com/windows/win32/vstor/about-vhd) (fixed
   VHD footer), the Blob service [Get Page Ranges](https://learn.microsoft.com/rest/api/storageservices/get-page-ranges)
@@ -527,12 +536,19 @@ Bugs found while building this were reported to the projects we depend on:
   containers with [ntfs-3g](https://github.com/tuxera/ntfs-3g), [e2fsprogs](https://e2fsprogs.sourceforge.net),
   [xfsprogs](https://git.kernel.org/pub/scm/fs/xfs/xfsprogs-dev.git), [exfatprogs](https://github.com/exfatprogs/exfatprogs),
   [cryptsetup](https://gitlab.com/cryptsetup/cryptsetup), [util-linux](https://github.com/util-linux/util-linux)
-  and [attr](https://savannah.nongnu.org/projects/attr). The scripts are next to the images.
-- Real-disk tests and benchmarks used Azure VMs from the Windows Server 2016, 2019 and 2022, Ubuntu
-  20.04 and 22.04, and Red Hat Enterprise Linux 9 marketplace images. Windows' own tools (`compact`,
-  `fsutil`, `cipher`, `vssadmin`, `Get-FileHash`) produced the ground truth (`tests/azure`). No disk
-  images from these systems are distributed; `tests/fixtures/wof` holds two small WOF streams of
-  synthetic text that Windows compressed.
+  and [attr](https://savannah.nongnu.org/projects/attr). The FAT floppy and Atari ST fixtures were made with
+  [dosfstools](https://github.com/dosfstools/dosfstools) and [mtools](https://www.gnu.org/software/mtools/)
+  (both GPL-3.0-or-later; Debian and Ubuntu containers), used only to make fixtures. The scripts are next to
+  the images.
+- Real-disk tests and benchmarks used Azure VMs from the Windows Server 2016, 2019, 2022 and 2025, Ubuntu
+  20.04 and 22.04, and Red Hat Enterprise Linux 9 marketplace images, and a Windows Server 2012 R2 guest
+  under Hyper-V on an Azure VM (no 2012 R2 cloud image remains). Windows' own tools (`compact`, `fsutil`,
+  `cipher`, `vssadmin`, `Get-FileHash`) produced the ground truth (`tests/azure`). No operating-system disk
+  images are distributed. The fixtures that Windows made hold only small test volumes with synthetic files
+  written by the scripts in `tests/azure`: NTFS volumes (`history.vhd.gz`, `timecheck.vhd.gz`), ReFS volumes
+  from Windows Server 2012 R2, 2019, 2022 and 2025 (`refs-*.vhd.xz`) and a Dev Drive
+  (`refs-devdrive.vhdx.xz`), VHDX files and a Storage Spaces mirror from Windows Server 2022, and, in
+  `tests/fixtures/wof`, two small WOF streams of synthetic text that Windows compressed.
 - The screenshots in `docs/screenshots` were captured with [Puppeteer](https://pptr.dev) and headless
   Google Chrome.
 

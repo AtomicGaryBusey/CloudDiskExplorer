@@ -154,9 +154,13 @@ One index entry: a file, directory, symbolic link or other object.
 | `fn_btime`, `fn_mtime` | string or null | NTFS `$FILE_NAME` created and modified |
 | `link` | string or null | Symbolic link target |
 | `streams` | object | NTFS alternate data streams, `{name: size}`; `{}` otherwise |
-| `attributes` | Windows file attribute names (`read-only`, `hidden`, `system`, `archive`, `compressed`, `encrypted (EFS)`, ...) on NTFS, FAT and exFAT; `null` elsewhere |
-| `reparse` | NTFS reparse point type and tag, for example `symlink (0xa000000c)`; `null` if none |
-| `valid_data_length` | Only from `GET .../entry`: the NTFS valid data length of a file when it is below `size` (bytes past it read as zeros), else `null` |
+| `attributes` | array or null | Windows file attribute names (`read-only`, `hidden`, `system`, `archive`, `compressed`, `encrypted (EFS)`, ...) on NTFS, FAT and exFAT; `null` elsewhere |
+| `reparse` | string or null | NTFS reparse point type and tag, for example `symlink (0xa000000c)`; `null` if none |
+| `valid_data_length` | integer or null | Only from `GET .../entry`: the NTFS valid data length of a file when it is below `size` (bytes past it read as zeros), else `null` |
+| `ntfs` | object | Only from `GET .../entry`, NTFS: the record's details (owner, short name, `$FILE_NAME` times, object ID, extended attributes, ...), as `cdexp stat` shows them |
+| `refs` | object | Only from `GET .../entry`, a ReFS file: `{"shared_clusters", "clusters"}` (clusters it shares with other files, of its own) |
+| `archive` | array | Only from `GET .../entry`, in an archive or a disk read as one: `[label, value]` pairs, as `cdexp stat` shows them (compression, CRC-32, encryption, a caution, ...) |
+| `stream` | string | Only from `find`: set when the match is a stream's name (`NAME:STREAM`) |
 
 Timestamps are RFC 3339 strings in UTC with a `Z` suffix and up to nine fractional digits, with
 trailing zeros removed (no fraction if it is zero). They are strings because nanosecond integers
@@ -198,7 +202,7 @@ A background index build or export.
 | `cancellable` | boolean | `true` for exports and analyses. Index builds and `azure`, `aws` and `gcp` jobs cannot be cancelled. |
 | `analysis` | string | Analyses (and `collect` exports): the kind, as in the URL |
 | `result` | object | Finished analyses: `{"rows": N, "formats": [...]}` |
-| `disk`, `volume` | string | The disk name and volume label |
+| `disk`, `volume` | string, string or null | The disk name and volume label (`null` for disk-level analyses: `pageranges`, `check-disk`) |
 | `output` | string | Exports only: the output folder |
 | `errors` | array of strings | Exports only, once the export has finished (not after cancellation or an unexpected error): up to 100 per-file error messages |
 
@@ -223,7 +227,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `POST` | [`/api/disks/{disk}/volumes/{label}/download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket) | 201 | Get a single-use download ticket |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/download`](#get-apidisksdiskvolumeslabeldownload) | 200 | Download a file or stream |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/export`](#post-apidisksdiskvolumeslabelexport) | 202 | Start an export |
-| `POST` | [`/api/disks/{disk}/volumes/{label}/analysis/{kind}`](#analyses) | 202 | Start an analysis: `check-volume`, `check-times`, `journal`, `index-slack`, `mlog`, `timeline`, `collect`, `diff` |
+| `POST` | [`/api/disks/{disk}/volumes/{label}/analysis/{kind}`](#analyses) | 202 | Start an analysis: `check-volume`, `check-times`, `journal`, `index-slack`, `mlog`, `timeline`, `collect`, `diff`, `check-archive` |
 | `POST` | [`/api/disks/{disk}/analysis/{kind}`](#analyses) | 202 | Disk-level analyses: `pageranges` (written ranges), `check-disk` (space outside the partitions) |
 | `POST` | [`/api/disks/{disk}/locate`](#the-explorer-tree-where-each-disk-lives) | 200 | Find where a blob SAS URL lives in Azure (`locate`) |
 | `POST` | [`/api/disks/{disk}/place`](#the-explorer-tree-where-each-disk-lives) | 200 | Say which Azure disk or snapshot an unplaced SAS URL is (`place`) |
@@ -239,6 +243,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/azure/opened`](#azure) | 200 | Names opened with `azure open` |
 | `POST` | [`/api/azure/open`](#azure) | 202 | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it |
 | `POST` | [`/api/azure/opened/{name}/renew`](#azure) | 200 | Grant a new SAS |
+| `POST` | [`/api/azure/opened/{name}/preserve`](#azure) | 202 | Copy it server-side into a container you control, verify it and record the chain of custody (`azure preserve`) |
 | `POST` | [`/api/azure/opened/{name}/close`](#azure) | 200 | Revoke the SAS; optionally delete a snapshot Cloud Disk Explorer created |
 | `GET` | [`/api/gcp/projects`](#google-cloud) | 200 | Projects gcloud can see, and its default |
 | `GET` | [`/api/gcp/resources`](#google-cloud) | 200 | Disks and snapshots in a project (`gcp disks`) |
@@ -331,14 +336,14 @@ Request body:
 | Field | Rules |
 |---|---|
 | `name` | 1 to 100 characters, with no `/`, `\` or control characters (after trimming whitespace) |
-| `url` | One of: an `http://` or `https://` URL; `@PATH` where `PATH` (with `~` expanded) is a readable file containing a single URL with no whitespace; the path of an existing local file (an image: raw, VHD, ISO/UDF, raw CD, DMG); `ebs://SNAPSHOT?region=R&profile=P` (checked for a valid snapshot ID); or `optical:DATA[+DESCRIPTOR][#TRACK]` (not empty, no whitespace; the parts are resolved when the disk is opened). `gcp://` sources are refused: `gcp open` makes them, with the reader VM's token |
+| `url` | One of: an `http://` or `https://` URL; `@PATH` where `PATH` (with `~` expanded) is a readable file containing a single URL with no whitespace; the path of an existing local file (an image: raw, VHD, ISO/UDF, raw CD, DMG); `ebs://SNAPSHOT?region=R&profile=P` (checked for a valid snapshot ID); `optical:DATA[+DESCRIPTOR][#TRACK]`; or `chain:`, `parts:`, `spaces:` and `inner:` sources, as in [cli.md](../user-guide/cli.md#the-disk-argument) (not empty, no whitespace; the parts are resolved when the disk is opened). `gcp://` sources are refused: `gcp open` makes them, with the reader VM's token |
 
 Response `201`: `{"name": "web01", "description": "https://.../abcd"}`
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `bad_name` | Missing or invalid name |
-| 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, an invalid `ebs://` or empty `optical:` source, a `gcp://` source, a path that is not an existing file, or the configuration could not be written |
+| 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, an invalid `ebs://` source, an empty `optical:`, `chain:`, `parts:`, `spaces:` or `inner:` source, a `gcp://` source, a path that is not an existing file, or the configuration could not be written |
 
 The contents of an `@` file are never included in a response, including errors. The URL is not
 tested; `GET /api/disks/{disk}` opens it.
@@ -361,6 +366,7 @@ Response `200`:
   "description": "URL in /home/me/.config/clouddiskexplorer/sas/web01",
   "size": 136367309312,
   "vhd": {"type": "fixed", "size": 136367308800},
+  "image": "fixed VHD, 127 GiB",
   "written_bytes": 15247757312,
   "page_ranges": 5021,
   "volumes": [
@@ -376,14 +382,15 @@ Response `200`:
 | Field | Meaning |
 |---|---|
 | `size` | Blob or file size in bytes; for a DMG, the size of the disk inside; for an `optical:` source, the size of its track's data (or of the disc's address space, for a later-session track) |
+| `image` | What the image is, as `cdexp info` says on its `image:` line (a container format, an archive, a floppy container, ...) |
 | `vhd` | VHD footer `{type, size}` (`type` is `fixed`, `dynamic`, `differencing` or `unknown`), or `null` for a raw image |
 | `written_bytes`, `page_ranges` | Total bytes and number of written ranges: Azure page blobs (Get Page Ranges) and EBS snapshots (the blocks `ListSnapshotBlocks` lists), else `null` |
 | `volumes[].label` | Volume label, as in `cdexp info`. Shadow copies of readable NTFS volumes appear as extra volumes `LABEL@vssN` (with `offset` `null`); encode `@` in URLs as is or as `%40`. Optical images have one volume per directory tree (`0`, `0:rockridge`, `0:joliet`, `0:iso9660`; `iso`, `iso:joliet`, ... next to a hybrid ISO's partitions), APFS containers one per APFS volume (`LABEL:apfsN`); encode `:` as `%3A`. |
 | `volumes[].size` | Bytes |
-| `volumes[].fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, `iso9660` (the ISO 9660, Joliet and Rock Ridge trees), `udf`, `hfs`, `apfs`, `refs` (ReFS 3.x through Cloud Disk Explorer's reader; when its metadata cannot be read the description says why and indexing fails with that reason), or `null`. For an encrypted volume, the filesystem inside if a saved key unlocks the volume (taken from `volumes.json`, or found by unlocking once with the saved key if nothing is recorded), else `null`. |
+| `volumes[].fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, `iso9660` (the ISO 9660, Joliet and Rock Ridge trees), `udf`, `hfs`, `apfs`, `archive` (an archive, or a disk read as a file tree: Amiga, Commodore), `refs` (ReFS 1.2 and 3.x through Cloud Disk Explorer's readers; when its metadata cannot be read the description says why and indexing fails with that reason), or `null`. For an encrypted volume, the filesystem inside if a saved key unlocks the volume (taken from `volumes.json`, or found by unlocking once with the saved key if nothing is recorded), else `null`. |
 | `volumes[].description` | Partition type and name, `LVM logical volume`, `whole disk`, `X tree of the optical image`, `X tree of the raw CD image (2352-byte mode1 sectors)`, `APFS volume 'NAME'`, or `... (APFS container)`. A volume recognized but not readable yet ends with `(not readable yet: REASON)`, `fs_type` `null`. For a ReFS volume it starts with its version, cluster size and serial. Encrypted volumes have a prefix: `Bitlocker (unlocked with saved key) · ` or ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` · `` (`Luks` for LUKS). |
 | `volumes[].offset` | Absolute byte offset on the disk, or `null` (LVM, shadow copies, and raw CD tracks, whose data bytes are not contiguous on the disk) |
-| `volumes[].encryption` | `bitlocker`, `luks` or `null`. `luks` includes a volume whose LUKS header is detached (Linux Azure Disk Encryption), found as `cdexp unlock` finds it. |
+| `volumes[].encryption` | `bitlocker`, `luks`, `archive` (a password-protected archive: its file list encrypted, or encrypted members) or `null`. `luks` includes a volume whose LUKS header is detached (Linux Azure Disk Encryption), found as `cdexp unlock` finds it. |
 | `volumes[].key_saved` | `true` if a key is saved for this volume |
 | `volumes[].locked` | `true` for an encrypted volume that cannot be opened: no key is saved, or no filesystem is recorded and the saved key failed when tried. Unlock it with [`POST .../unlock`](#post-apidisksdiskvolumeslabelunlock). |
 | `volumes[].indexed` | `true` if a complete index exists |
@@ -406,10 +413,12 @@ Verify a key for an encrypted volume and save it, like `cdexp unlock` (see
 volume. The call is synchronous: it returns when the key has been checked (a Key Vault request can
 take a few seconds).
 
-Request body: exactly one of these key fields.
+Request body: exactly one of these key fields (`header` may come with a LUKS key).
 
 | Field | Volume | Value |
 |---|---|---|
+| `password` | archive (zip, 7z, RAR) | The archive's password: a non-empty string of at most 1024 characters, given alone (`cdexp unlock --password-file`). Response `{"unlocked": true, "encryption": "archive", "fs_type": "archive"}` |
+| `header` | LUKS | `LABEL:/PATH` of a detached LUKS header on another volume of the disk (`unlock --header`), with `passphrase`, `keyfile_base64` or `keyvault` |
 | `recovery_password` | BitLocker | The recovery password: a non-empty string of at most 1024 characters |
 | `bek_base64` | BitLocker | A BEK file, base64-encoded. Decoded size 1 byte to 64 KiB. |
 | `passphrase` | LUKS | A non-empty string of at most 1024 characters |
@@ -444,7 +453,7 @@ Response `200`:
 {"unlocked": true, "encryption": "luks", "fs_type": "ext"}
 ```
 
-`encryption` is `bitlocker` or `luks`. `fs_type` is the filesystem inside, or `null` if none was
+`encryption` is `bitlocker`, `luks` or `archive`. `fs_type` is the filesystem inside, or `null` if none was
 recognized.
 
 | Status | Code | When |
@@ -452,8 +461,9 @@ recognized.
 | 400 | `bad_request` | Not exactly one key field, an unknown field, `snapshot` or `vault` without `keyvault`, a malformed `vault`, `keyvault` not `true`, an empty or too long string, invalid base64, or a decoded file that is empty or over 64 KiB |
 | 400 | `wrong_method` | The key field does not suit the volume (for example `passphrase` for a BitLocker volume) |
 | 400 | `no_snapshot` | `keyvault` without `snapshot`, and no snapshot was recorded by `cdexp azure open` for this disk |
+| 400 | `bad_header` | No LUKS header at `header` |
 | 404 | `no_disk`, `no_volume` | Unknown disk or volume |
-| 409 | `not_encrypted` | The volume is not BitLocker or LUKS encrypted |
+| 409 | `not_encrypted` | The volume is not BitLocker or LUKS encrypted (with `password`: not an archive) |
 | 422 | `bad_key` | The key did not unlock the volume (with a vault: none of its keys did). Nothing is saved. Counts toward the rate limit. |
 | 422 | `no_vault` | The snapshot has no Azure Disk Encryption settings and its vault could not be found through a VM (the disk is no longer attached). Give `vault`. |
 | 422 | `keyvault_failed` | The disk uses a key-encryption key (not supported) |
@@ -484,7 +494,7 @@ Request body (optional): `{"rebuild": true}`
 | Otherwise | `{"job": JOB}` (a new `index` job) |
 
 Errors returned by the request: the request body errors and the common volume errors (including
-`423 locked`). Errors during the build are reported in the job (`status: "error"`), for example
+`423 locked`), and `409 busy`: `rebuild` while an analysis of the volume is running. Errors during the build are reported in the job (`status: "error"`), for example
 `volume LABEL has no recognized filesystem`, or `the saved key no longer unlocks volume LABEL;
 unlock it again`.
 
@@ -527,7 +537,7 @@ Search the whole volume by name.
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `pattern` | required | Name pattern. `*` matches any run of characters, `?` one character, everything else is literal. Matched against the name only, ignoring the case of ASCII letters. Surrounding whitespace is trimmed. |
+| `pattern` | required | Name pattern. `*` matches any run of characters, `?` one character, everything else is literal. Matched against the name, and against alternate data streams' names (`NAME:STREAM` matches set `stream` in the entry), ignoring the case of ASCII letters. Surrounding whitespace is trimmed. |
 | `deleted` | `1` | `0` to leave out deleted entries |
 
 Response `200`: an array of up to 5000 [Entry](#entry) objects, sorted by path. The response header
@@ -535,7 +545,7 @@ Response `200`: an array of up to 5000 [Entry](#entry) objects, sorted by path. 
 
 The frontend wraps plain text as `*TEXT*` before calling this endpoint; the API does not.
 
-Errors: common volume errors, `409 not_indexed`, `400 bad_pattern` (empty).
+Errors: common volume errors, `409 not_indexed`, `400 bad_pattern` (empty), `400 bad_request` (an unknown `with` filter).
 
 ### POST /api/disks/{disk}/volumes/{label}/download-ticket
 
@@ -577,14 +587,14 @@ Two ways to call it:
 | Form | Authentication | Parameters |
 |---|---|---|
 | Ticket | none (the ticket) | `ticket`. Any `path`, `ref` or `stream` parameters are ignored. |
-| Header | `X-Cdexp-Token` | `path`, optional `ref`, optional `stream`, as for `download-ticket` |
+| Header | `X-Cdexp-Token` | `path`, optional `ref`, optional `stream`, optional `variant`, as for `download-ticket` |
 
 Response `200`:
 
 | Header | Value |
 |---|---|
 | `Content-Type` | `application/octet-stream` |
-| `Content-Disposition` | `attachment; filename="ASCII-NAME"; filename*=UTF-8''PERCENT-ENCODED-NAME`. The name is the entry name, plus `_STREAM` for a stream. In the plain `filename`, characters other than letters, digits, `.`, `_`, space and `-` are replaced with `_`. |
+| `Content-Disposition` | `attachment; filename="ASCII-NAME"; filename*=UTF-8''PERCENT-ENCODED-NAME`. The name is the entry name, plus `_STREAM` for a stream and `.VARIANT` for a variant (`NAME.slack`, `NAME.raw`, ...). In the plain `filename`, characters other than letters, digits, `.`, `_`, space and `-` are replaced with `_`. |
 | `Cache-Control` | `no-store` |
 
 There is **no `Content-Length`**: the body ends when the connection closes. This is deliberate, so a
@@ -623,10 +633,10 @@ Request body:
 
 | Field | Required | Default | Meaning |
 |---|---|---|---|
-| `paths` | yes | | Non-empty array. Each item is a path string, `"@N"`, or `{"path": ..., "ref": N}` (`ref` may be `null`). |
+| `paths` | yes | | Non-empty array. Each item is a path string, `"@N"`, or `{"path": ..., "ref": N, "stream": NAME}` (`ref` may be `null`; `stream` exports one alternate data stream). |
 | `output` | yes | | Absolute path of the output folder (`~` is expanded). Created if needed. Must not be an existing non-directory. |
 | `recursive` | no | `true` | Export directories recursively (files only). If `false`, a directory item is an error. |
-| `deleted` | no | `false` | Include deleted entries. Without it, deleted entries are skipped, even if named directly. |
+| `deleted` | no | `false` | Include deleted entries found under a directory. Entries named directly in `paths` are copied even when deleted, as `cdexp cp` does. |
 
 Items are resolved when the request is made. Response `202`: `{"job": JOB}` (an `export` job).
 
@@ -653,7 +663,8 @@ It checks for cancellation before each file. Per-file failures are collected in 
 export continues. On completion `message` is
 `Exported X of Y file(s) to FOLDER`, with `; N failed (first: ...)` appended if any failed.
 
-Alternate data streams cannot be exported through this endpoint.
+Alternate data streams are exported with their files as `NAME[STREAM]` (unless `streams` is `false`), or alone with an
+item's `stream`.
 
 ### GET /api/jobs
 
@@ -688,14 +699,14 @@ same options, and save their results in the same formats, byte for byte.
 | `index` | Build index / Rebuild index | `POST .../index` |
 | `ls`, `tree`, `stat` | Folder view, tree, Properties | `ls`, `entry` |
 | `find [--with FILTER]` | Search, with the filter list | `find?pattern=&with=` |
-| `cat [--raw\|--slack\|--record-slack]` | Download, and Download file slack / record slack / raw past valid data length | `download-ticket` with `variant` |
+| `cat [--raw\|--slack\|--record-slack]`, `cat 'DIR::$DATA'` | Download, and Download file slack / record slack / raw past valid data length / the hidden $DATA | `download-ticket` with `variant` |
 | `cp [-r] [--deleted] [--no-streams]` | Export… | `POST .../export` (`streams`) |
 | `collect [-t] [--deleted] [--no-streams] [--dry-run]` | Collect… | analysis `collect` |
-| `unlock` (all key types, `--header`) | Unlock… | `POST .../unlock` (`header`) |
+| `unlock` (all key types, `--header`, `--password-file`) | Unlock…, Archive password… | `POST .../unlock` (`header`, `password`) |
 | `diff` | Compare with… | analysis `diff` |
 | `timeline` | Timeline… | analysis `timeline` |
-| `check-volume`, `check-times`, `journal`, `index-slack` | Analyze menu | analyses of the same names |
-| `azure tenants`, `blobs`, `disks`, `open`, `renew`, `close`, `locate`, `place` | Azure view and the Explorer tree | `/api/azure/...`, `POST /api/disks/{disk}/locate`, `place` |
+| `check-volume`, `check-times`, `journal`, `index-slack`, `mlog`, `check-archive` | Analyze menu | analyses of the same names |
+| `azure tenants`, `blobs`, `disks`, `open`, `renew`, `preserve`, `close`, `locate`, `place` | Azure view and the Explorer tree | `/api/azure/...`, `POST /api/disks/{disk}/locate`, `place` |
 | `aws accounts`, `disks`, `open`, `close` | AWS view | `/api/aws/...` |
 | `gcp projects`, `disks`, `open`, `close`, `cleanup` | Google Cloud view | `/api/gcp/...` |
 | `check-disk` | Check disk… | analysis `check-disk` (disk-level) |
@@ -721,13 +732,14 @@ unless marked), or `POST /api/disks/{disk}/analysis/pageranges` with `{}`. Respo
 | `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list | changes | `txt`, `json` |
 | `pageranges` | — | ranges | `txt` |
 | `check-disk` (disk-level, like `pageranges`) | `extract`: absolute folder, `extract_all`: bool | regions | `txt`, `json` |
+| `check-archive` | (none; archive volumes only) | members | `txt`, `json`, `csv` |
 
-Invalid options: `400 bad_request` with the CLI's own message. A failure while running (for example
+Invalid options, or a kind run on a volume it does not apply to (for example `mlog` on NTFS): `400 bad_request` with the CLI's own message. A failure while running (for example
 a volume without a change journal) ends the job with `status` `error` and the CLI's message.
 
 ### GET /api/jobs/{id}/result
 
-Query: `offset` (default 0), `limit` (default 500, at most 5000). Response `200`:
+Query: `offset` (default 0), `limit` (default 500, at most 5000); `400 bad_request` if either is not an integer. Response `200`:
 
 ```json
 {"analysis": "journal", "total": 234209, "offset": 0,
@@ -743,7 +755,7 @@ or failed).
 
 ### POST /api/jobs/{id}/result-ticket
 
-Body `{"format": "csv"}`. Response `201` `{"ticket": "..."}`, valid for 60 s, once. Then
+Body `{"format": "csv"}`. Response `201` `{"ticket": "...", "expires_in": 60}`, valid for 60 s, once. Then
 `GET /api/jobs/{id}/result/download?ticket=...` returns the file as an attachment
 (`{analysis}-{disk}-{volume}.{ext}`), identical to the CLI's output with the same options.
 Errors: `400 bad_format`, `401 bad_ticket`.
@@ -764,8 +776,13 @@ These run `az`, as the CLI does, with the signed-in account.
   (kind `azure`). `snapshot` must be `true` when the target is a disk (that writes to the subscription:
   an incremental snapshot).
 - `POST /api/azure/opened/{name}/renew` `{"duration"}`: `{"expires"}`.
+- `POST /api/azure/opened/{name}/preserve` `{"to": "ACCOUNT/CONTAINER[/BLOB]", "create_container", "sha256",
+  "compare", "resume": bool, "legal_hold": TAG, "retention_days": 1-146000}` (`azure preserve`): `202 {"job"}`,
+  kind `azure`; the finished job carries `custody`, the path of the chain-of-custody record. `404 not_found`
+  (no such saved disk), `400 bad_request` (a destination, tag or period that is not valid).
 - `POST /api/azure/opened/{name}/close` `{"delete_snapshot": bool}`: `{"closed": name}`. Deleting a
-  snapshot Cloud Disk Explorer did not create is refused (`409 not_ours`).
+  snapshot Cloud Disk Explorer did not create is refused (`409 not_ours`); `404 not_found` if the name was not
+  opened with `azure open`.
 
 Errors: `502 azure` with the `az` message, `400 bad_request`.
 
@@ -875,10 +892,10 @@ no blob data role (`--secondary-key`, `--secondary-key-file`):
 - `POST /api/azure/storage-key` `{"subscription", "account", "fetch": true}` (key2 fetched with the
   sign-in) or `{"subscription", "account", "key": "..."}` (accepted only once confirmed to be key2).
   Response `200` `{"account", "key": "secondary (key2), verified", "held": "in memory for this session"}`;
-  the key is never sent back. `422 bad_key`: the primary key, another key, or a key that cannot be
-  confirmed.
+  the key is never sent back. `422 bad_key`: the primary key or another key; `502 bad_key`: the key could not
+  be confirmed (Azure's message, scrubbed).
 - `GET /api/azure/storage-keys`: the accounts whose key is held (names only).
-- `DELETE /api/azure/storage-key/{account}`: forget it.
+- `DELETE /api/azure/storage-key/{account}`: forget it; `{"forgotten": ACCOUNT}`.
 
 While a key is held, `containers`, `blobs`, blob `open` and `renew` for that account use it.
 
@@ -892,7 +909,7 @@ role) instead of a snapshot SAS. As for snapshots, the CLI is `cdexp azure open 
   `odd-short-name`, `short-name`, `truncated-times`, `txf`, `unusual-ea`); `pattern` defaults to `*`
   when `with` is given.
 - `POST .../download-ticket` takes `variant`: `slack` (`cat --slack`), `record-slack`
-  (`cat --record-slack`) or `raw` (`cat --raw`).
+  (`cat --record-slack`), `raw` (`cat --raw`) or `dir-data` (a directory's hidden `$DATA`: `cat 'DIR::$DATA'`).
 - `POST .../export` takes `streams` (default `true`; `false` is `cp --no-streams`).
 - `POST .../unlock` takes `header`: `LABEL:PATH` of a detached LUKS header on another volume
   (`unlock --header`), with `passphrase`, `keyfile_base64` or `keyvault`.
@@ -927,7 +944,9 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 | `too_large` | 413 | Body over 1 MiB |
 | `bad_content_type` | 415 | Body is not `application/json` |
 | `bad_json` | 400 | Body is not a JSON object |
-| `bad_request` | 400 | Bad `Content-Length` (not an integer, or negative), or an invalid unlock body |
+| `bad_request` | 400 | A request this endpoint cannot accept: a bad `Content-Length`, an invalid body or query parameter (unlock, analysis options, cloud parameters, `variant`, `with`, ...) |
+| `busy` | 409 | `rebuild` while an analysis of the volume is running |
+| `bad_header` | 400 | Unlock: no LUKS header at `header` |
 | `bad_name` | 400 | Invalid disk name |
 | `bad_url` | 400 | Invalid disk URL or path |
 | `no_disk` | 404 | Unknown disk |
@@ -945,7 +964,7 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 | `wrong_method` | 400 | The unlock key field does not suit the volume's encryption |
 | `no_snapshot` | 400 | Key Vault unlock without a snapshot, and none recorded by `cdexp azure open` |
 | `not_encrypted` | 409 | Unlock on a volume that is not BitLocker or LUKS |
-| `bad_key` | 422 | The key did not unlock the volume; nothing saved |
+| `bad_key` | 422, 502 | The key did not unlock the volume, nothing saved (422); a storage account key that is not the secondary (422) or could not be confirmed (502) |
 | `no_vault` | 422 | Key Vault unlock: no ADE settings on the snapshot and no vault found through the VM |
 | `keyvault_failed` | 422, 502 | Key Vault unlock failed: a KEK (422); `az` error or unreadable secret (502) |
 | `rate_limited` | 429 | Too many failed unlock attempts for the volume (`retry_after`: seconds) |

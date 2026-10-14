@@ -102,8 +102,8 @@ flowchart TD
 | `cdexp/optical.py` | ISO 9660, Joliet and Rock Ridge trees through pycdlib (data read from each file's extents); recognizing an image's trees from its descriptors | `recognize`, `trees`, `OpticalFS`, `RunStream`, `TREES` |
 | `cdexp/udf.py` | UDF 1.02-2.60, our own reader (ECMA-167 / OSTA UDF): file entries, all allocation descriptor types, metadata and virtual (VAT) partitions, deleted identifiers | `UdfFS`, `UdfError` |
 | `cdexp/rawcd.py` | Raw CD images (2352/2448/2368-byte sectors) as 2048-byte data sectors; CUE, MDS, NRG and CCD descriptors; later-session tracks as the disc's address space | `detect`, `CookedStream`, `SessionView`, `CookedDisk`, `parse_cue`, `parse_mds`, `nrg_tracks`, `parse_ccd`, `open_optical` |
-| `cdexp/vhdx.py` | VHDX ([MS-VHDX]): headers, region table, metadata, BAT with sector bitmaps, parent locators and the DataWriteGuid check, log replay into an in-memory overlay |
-| `cdexp/vhd.py` | Dynamic and differencing VHDs: footer and dynamic header, BAT, per-sector bitmaps, parent locators and the unique-ID check |
+| `cdexp/vhdx.py` | VHDX ([MS-VHDX]): headers, region table, metadata, BAT with sector bitmaps, parent locators and the DataWriteGuid check, log replay into an in-memory overlay | `VhdxDisk`, `is_vhdx`, `VhdxError` |
+| `cdexp/vhd.py` | Dynamic and differencing VHDs: footer and dynamic header, BAT, per-sector bitmaps, parent locators and the unique-ID check | `VhdDisk`, `sparse_type`, `VhdError` |
 | `cdexp/udif.py` | Apple disk images (UDIF): the `koly` trailer and `blkx` chunk tables; chunks fetched and decompressed on demand (raw, ADC, zlib, bzip2, LZFSE, LZMA), output capped at each chunk's declared size | `UdifDisk`, `is_udif`, `encrypted_reason`, `adc_decompress`, `UdifError` |
 | `cdexp/apple.py` | HFS+ (libfshfs) and APFS (dissect.apfs, one volume per APFS volume in a container) | `HfsFS`, `ApfsFS`, `apfs_volumes`, `is_hfs`, `is_apfs_container` |
 | `cdexp/names.py` | Names that are not valid Unicode: lone UTF-16 surrogates shown and stored as `\uD83D`; dissect.cstruct's UTF-16 decoding patched to `surrogatepass` | `escape_lone_surrogates`, `decode_utf16`, `patch_wchar` |
@@ -115,7 +115,20 @@ flowchart TD
 | `cdexp/gui/jobs.py` | Background jobs for index builds and exports | `JobManager`, `Job`, `Cancelled` |
 | `cdexp/gui/export.py` | GUI export with the same manifest as `cp` | `collect_targets`, `export`, `MANIFEST_COLUMNS` |
 | `cdexp/gui/static/` | The built frontend (committed) | |
+| `cdexp/gui/analysis.py` | The CLI's analyses (`ops.py`) run as GUI background jobs, their rows kept on disk for paging and saving in the CLI's formats | |
 | `frontend/` | Frontend source: React, TypeScript, Vite, Fluent UI | see `frontend/README.md` |
+
+The table above covers the main path from a source to an exported file. The other modules, in brief (each
+module's docstring says more):
+
+| Group | Modules |
+|---|---|
+| Sources and containers | `inner.py` (a file inside another source, as a disk), `parts.py` (split sets read as one disk), `floppy.py` (ImageDisk and Teledisk containers; DOS 1.x and Atari ST FAT floppies), `spaces.py` (Storage Spaces virtual disks), `planners.py` (batched prefetch for the optical and Apple file systems) |
+| NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `vssfix.py` (runtime patches for dissect bugs), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
+| Analyses | `ops.py` (shared by the CLI and the GUI), `allocation.py`, `extendcheck.py`, `volcheck.py` (`check-volume`), `diskcheck.py` (`check-disk`), `timecheck.py`, `timestamps.py`, `history.py` (`check-times`), `indexslack.py` (`$I30` slack), `journal.py` (the change journal; rules in `rules/`) |
+| Azure evidence | `preserve.py` (`azure preserve`: a server-side copy into a container the investigator names) |
+| Archives (`cdexp/archive/`) | `__init__.py` (recognition, `open_archive`), `zip.py`, `tar.py`, `sevenzip.py`, `cab.py`, `rar.py` and `rardec.py`, `retro.py` (Amiga ADF and RDB, Commodore disks), `stream.py` (seekable decompression), `crypto.py` (password decryption), `external.py` (bsdtar or 7-Zip for methods not decompressed here), `check.py` (`check-archive`) |
+| ReFS (`cdexp/refs/`) | `__init__.py` (recognition, `open_refs`), `minstore.py` (3.x metadata layer), `fs.py` (3.x files and directories), `v1.py` (1.x reader), `history.py` (deleted and renamed entries), `mlog.py` (the redo log), `check.py` and `allocation.py` (`check-volume`) |
 
 ## Data flow
 
@@ -131,7 +144,13 @@ and is read on each call); otherwise an `http(s)://` string or an existing path 
 tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read`, `seek`, `tell`, `size`,
 `cache_path`, `allocated`, `stats` and `prefetch_ranges`.
 
-`cli.open_any(source)` is what the CLI and GUI call. It adds three kinds of source on top:
+`cli.open_any(source)` is what the CLI and GUI call. It adds these kinds of source on top:
+
+- `inner:SOURCE#[VOLUME:]PATH`: a file inside another source (a VHD in a zip, an ISO on an NTFS volume),
+  found through that volume's index and read as a disk (`inner.py`, `_open_inner`); what it holds is then
+  unwrapped like any other image.
+- `parts:A+B[+...]`, or a split set found from its first part (`X.001`, `X.z01`, `X.part1.rar`, cabinet
+  sets): the parts joined end to end as one disk (`parts.py`, `_open_parts`).
 
 - `spaces:A+B[#Space[,copy=N]]`: a Storage Spaces virtual disk assembled from member disks (`spaces.py`);
   members are opened through `_open_unwrapped`, so they can be VHD or VHDX files. Mirror slabs keep every
@@ -148,6 +167,8 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
   The logical sector size of a VHDX (512 or 4096) is passed to the partition parser (`disk.sector_size`).
 - Any source whose last 512 bytes are a UDIF `koly` trailer is wrapped in `udif.UdifDisk` (an Apple disk
   image); an encrypted DMG (`encrcdsa`, `AEA1`) is refused with the reason.
+- An ImageDisk (`.imd`) or Teledisk (`.td0`) floppy image is read as the sector image inside it
+  (`floppy.open_container`, `_open_floppy`).
 
 ### 2. The remote block layer
 
@@ -226,6 +247,11 @@ the usable size is the footer's current size; otherwise the whole file.
 - With no partitions and no optical trees, a raw CD image (BIN, MDF, IMG, NRG) is recognized from its
   sector sync patterns (or an NRG's chunk list) and its data track gets the same tree volumes, read through
   a `CookedStream` (`offset` is `None`: not contiguous with the disk).
+- With no partitions and no optical trees, an Amiga hard disk with a Rigid Disk Block gets one volume per
+  partition (`archive.retro.rdb_partitions`), each with `tree = "archive:adf"`.
+- With no partitions, no optical trees and no RDB, an archive (zip, tar, 7z, cab, rar, a single `.gz`,
+  `.bz2`, `.xz` or `.zst` file, an ADF or D64 disk image) found by `archive.locate` is volume `0`, with
+  `tree = "archive:FORMAT"`; a self-extracting archive's volume starts after the program in front of it.
 - With `detect=True`, `detect_filesystem(fh, vol.tree)` is run on every volume. A volume that is
   recognized but cannot be read yet (sparable UDF, encrypted APFS, ...) gets the reason appended to its
   description (`fh.cdexp_unreadable`).
@@ -273,27 +299,32 @@ Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded f
 
 ### 5. Filesystem parsers
 
-`detect_filesystem(fh, tree=None)` tries, in order, `dissect.ntfs.NTFS`, `dissect.extfs.ExtFS`,
-`dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`, then HFS+ (`H+`,
-`HX` or `BD` at byte 1024, through `apple.HfsFS`), and returns the first that accepts the volume as
-`(fs_type, fs)`: `ntfs`, `ext`, `xfs`, `fat`, `exfat` or `hfs`. Any exception from a parser means "not
-this filesystem". Last comes ReFS: `refs.open_refs` returns a browsable `refs.fs.RefsFS` for 3.x or
+`detect_filesystem(fh, tree=None)` first patches dissect (`ntfsfix.patch`, and `xfsfix.patch`, which makes
+dissect.xfs read unwritten extents as zeros), then tries, in order, NTFS (`mftmirror.open_ntfs`: dissect.ntfs,
+falling back to `$MFTMirr`'s copy of a broken `$MFT` record 0-3, as Windows does at mount),
+`dissect.extfs.ExtFS`, `dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`,
+then FAT readers for floppies `FATFS` refuses (`floppy.bpbless_fat`: a DOS 1.x disk with no BIOS parameter
+block; `floppy.atari_fat`: an Atari ST disk), then HFS+ (`H+`, `HX` or `BD` at byte 1024, through
+`apple.HfsFS`), and returns the first that accepts the volume as `(fs_type, fs)`: `ntfs`, `ext`, `xfs`,
+`fat`, `exfat` or `hfs`. Any exception from a parser means "not this filesystem". Last comes ReFS: `refs.open_refs` returns a browsable `refs.fs.RefsFS` for 3.x or
 `refs.v1.Refs1FS` for 1.x (16 KiB metadata blocks, 1.x node and record layouts; a subclass of `RefsFS`, so the
-index and export paths are shared; `refs.require_3x` stops the commands that read 3.x-only structures) (`fs_type`
+index and export paths are shared; `refs.require_log` stops `mlog` on 1.x, saying there is no metadata log to read) (`fs_type`
 `refs`), or, when the boot record says ReFS but the metadata cannot be read, `refs.RefsVolume` with the
 reason (indexing it raises `RefsUnsupported`). `index._build_refs` walks the directory tables into the
 index; `ref` packs the 128-bit file ID as `(directory object ID << 32) | ordinal`. `files.open_entry` reads
 ReFS data and named streams through `files.RefsStream`, with physical runs for prefetch.
 
-With `tree` set, the volume's tree decides: `udf` opens `udf.UdfFS` (pycdlib cannot open images without
+With `tree` set, the volume's tree decides: `archive:FORMAT` opens the archive (`archive.open_archive`), `udf` opens `udf.UdfFS` (pycdlib cannot open images without
 an ISO 9660 tree), `rockridge`, `joliet` and `iso9660` open `optical.OpticalFS`, and `apfs:N` opens
-`apple.ApfsFS` for the N-th volume of the container. The fs types are `udf`, `iso9660` and `apfs`.
+`apple.ApfsFS` for the N-th volume of the container. The fs types are `archive`, `udf`, `iso9660` and `apfs`.
 
 `ntfsfix.patch()` also calls `names.patch_wchar()`: dissect.cstruct decodes UTF-16 strictly, so one NTFS
 name holding a lone surrogate made its whole MFT record (and the file's data) unreadable.
 
-dissect is used for everything except building the NTFS index. Reading file contents always goes
-through dissect.
+dissect reads NTFS, ext, XFS and FAT (and builds no index: the NTFS index is built from the `$MFT`
+directly), plus BitLocker, LUKS, LVM and the partition tables. exFAT, UDF, ISO 9660, ReFS, the archives,
+the floppy containers, the Amiga and Commodore disks, VHD, VHDX and DMG are read by Cloud Disk Explorer's
+own readers; HFS+ by libfshfs and APFS by dissect.apfs.
 
 ### 6. The index
 
@@ -309,7 +340,8 @@ are made, never the resulting index (`tests/test_filesystems.py` checks this for
 | `_build_xfs` | XFS | If contiguous, `_xfs_prefetch` fetches, in batches across all allocation groups: every AGI header, then each level of every inode B+tree, then the inode chunks that hold allocated inodes, then the blocks of every extent-format directory. It parses the AGI and B+tree blocks itself with `struct`. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
 | `_build_exfat` | exFAT | Walk the directories with `cdexp/exfat.py`, including deleted entry sets; `ref` is the byte offset of each entry's File directory entry. Directories are tracked by first cluster against loops. |
 | `_build_walk` | FAT | Walk the tree with dissect, depth first, with no prefetch. The FAT volume label entry is skipped. |
-| `_build_optical` | ISO 9660, UDF, HFS+, APFS | List the reader's `entries()` (optical.py, udf.py, apple.py): `ref` is the position in the walk (optical), the HFS+ catalog ID or the APFS inode number; `attributes` holds the ISO 9660 file flags, the UDF file characteristics or the POSIX mode; deleted UDF identifiers are marked deleted. |
+| `_build_refs` | ReFS | If contiguous (3.x only), `_prefetch_refs` fetches the root page of every directory table listed in the object table in one parallel batch, then their child pages level by level. Then walk the directories with `cdexp/refs`; `ref` packs the 128-bit file ID. Deleted entries left in the directories' node slack are added as deleted rows. |
+| `_build_optical` | ISO 9660, UDF, HFS+, APFS, archives | List the reader's `entries()` (optical.py, udf.py, apple.py, archive/): `ref` is the position in the walk (optical), the HFS+ catalog ID, the APFS inode number, or an archive member's header offset or position; `attributes` holds the ISO 9660 file flags, the UDF file characteristics, the POSIX mode, or the Windows attributes an archive records; deleted UDF identifiers are marked deleted. |
 
 Names are stored so SQLite can hold them: ext/XFS bytes that are not UTF-8 as `\xNN` text, lone UTF-16
 surrogates (NTFS, exFAT, FAT, UDF, Joliet) as `\uXXXX` text (`names.escape_lone_surrogates`). NTFS, exFAT,
@@ -332,7 +364,7 @@ Timestamps: `btime` is the inode's `crtime` (ext, XFS) with no fallback, or the 
 the inode change time, and is not set on FAT.
 
 Rows are inserted in batches of 5000. When the builder finishes, `Index._finish` writes metadata
-including `complete = 1` and `schema = 6`. `Index.complete` requires both, so an interrupted build or
+including `complete = 1` and `schema = 8` (`SCHEMA_VERSION`). `Index.complete` requires both, so an interrupted build or
 an older schema is rebuilt.
 
 Queries (`Index`): `lookup` (by exact path; the live entry first), `lookup_all` (all entries at a
@@ -351,6 +383,8 @@ on the name, with `*` and `?` translated) and `timeline` (all rows). The CLI pas
 | ext, XFS | `fs.get_inode(ref)`; `node.open()`; extents from `files.node_runs(node)` in blocks (`dataruns` is a method in `dissect.extfs` and a property in `dissect.xfs`) |
 | FAT | `fs.get(path)`; no extents |
 | exFAT | `fs.entry_at(ref)` (falling back to a path lookup for entry sets that cross a cluster), then `ExfatStream`, which reads zeros past the valid data length; extents in sectors |
+| ReFS | `fs.lookup(path)` (a deleted entry from its directory's node slack), then `files.RefsStream` over the named or unnamed stream; extents from `fs.physical_runs` in clusters (none for inline data) |
+| Archive | `fs.entry(ref)`, then `fs.open(member)` (decompressing, or decrypting with the saved password); extents in bytes from `fs.volume_runs`: data stored unchanged, or a member's contiguous compressed bytes |
 | ISO 9660, UDF, HFS+, APFS | `fs.entry(ref)`, then `fs.open(entry)`: a `RunStream` over the file's extents (offset `None` = unrecorded or sparse, read as zeros), a UDF file's embedded data, libfshfs's reader, or dissect.apfs's; prefetch extents in 2048-byte units from the recorded runs |
 
 `files.stream` reads in 4 MiB chunks. Before reading each 64 MiB window of a file, it prefetches the
@@ -478,6 +512,11 @@ temporary file and an atomic rename. Only the `azure` subcommands and Key Vault 
 option, both through `cli.keyvault_key`) call it.
 See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
 
+`preserve.py` (`azure preserve NAME --to ACCOUNT/CONTAINER[/BLOB]`) is the one command that writes data blobs:
+it asks Azure Storage to copy the source with Copy Blob into a container the user names (Azure to Azure, not
+through this computer), checks the copy, and uploads a chain-of-custody record beside it. It authenticates with
+the signed-in identity (`az login`), never a storage account key.
+
 `aws.py` uses boto3 with the AWS CLI's credential chain (`--profile`, `aws login`, SSO, environment);
 nothing is stored. `cli.aws_open` snapshots a volume only with `--snapshot` (tagged
 `CreatedBy=CloudDiskExplorer`), waits until the EBS direct APIs see the snapshot (`aws.wait_readable`:
@@ -531,7 +570,8 @@ auto-delete, so a reader deleted at its time limit leaves its disk: `leftover_di
 │   ├── pageranges.json          page blobs only
 │   ├── volumes.json             after the first volume selection
 │   ├── audit.jsonl
-│   └── index-<label>.sqlite     one per indexed volume
+│   ├── index-<label>.sqlite     one per indexed volume
+│   └── gzip-index-<offset>-<packed>.idx   seek points of a large .gz or .tar.gz (extra [gzip])
 ├── ebs-<snapshot ID>/           one per EBS snapshot (pages are 512 KiB EBS blocks); same files as above
 ├── <24 hex>/track-N-OFFSET/     an optical: data track of a remote image (index files)
 ├── optical-<24 hex>/            an optical: data track of a local image (index files)
@@ -604,7 +644,7 @@ birth IDs, the owner SID) are read on demand by `ntfsmeta.details`. EA names in 
 | Key | Set by | Meaning |
 |---|---|---|
 | `complete` | all | `1` when the build finished |
-| `schema` | all | `6` (`SCHEMA_VERSION`) |
+| `schema` | all | `8` (`SCHEMA_VERSION`) |
 | `built_at` | all | Unix time |
 | `fs_type`, `volume`, `seconds` | all | Filesystem, volume label, build duration |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | Counts from the MFT parse |
@@ -660,6 +700,8 @@ cancellation between files.
 | `cryptography` | AES-XTS for BitLocker and LUKS (`fastcrypto.py`) |
 | `boto3[crt]` (extra `[aws]`) | EC2, STS and the EBS direct APIs; the CRT extra for `aws login` credentials |
 | `lzfse`, `libfshfs-python`, `dissect.apfs` (extra `[apple]`) | LZFSE-compressed DMG chunks, HFS+, APFS |
+| `zstandard` (extra `[zstd]`) | Zstandard archives and members on Python before 3.14 |
+| `indexed_gzip` (extra `[gzip]`) | Seek points for large `.gz` and `.tar.gz` files, saved in the cache |
 | `pytest` (dev) | Tests |
 
 The frontend uses React, Fluent UI React v9 and Fluent UI System Icons, built with Vite and

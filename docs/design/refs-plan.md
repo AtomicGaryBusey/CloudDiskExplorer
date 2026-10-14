@@ -1,6 +1,6 @@
 # Design: ReFS support (game plan)
 
-Status: **approved, in progress** (2026-10-13): phase 0 done; phase 1 done (Server 2019, 2022 and 2025); phase 2 well under way (see [Progress](#progress)). Research notes behind it: the three papers, the web references and the
+Status: **approved, in progress** (2026-10-13): phases 0 to 4 done; phase 5 done (VHDX, Storage Spaces mirrors, EFS) except LZ4/ZSTD compression, which Windows could not be made to write; phase 6 (ReFS 1.2) browsing, deleted entries, change journal and `check-volume` done (see [Progress](#progress)). Research notes behind it: the three papers, the web references and the
 open-source parsers listed under [Sources](#sources).
 
 ## Why, and how much
@@ -15,7 +15,8 @@ a preview) and **uncommon but real on data disks**:
 - Azure Local (Azure Stack HCI) defaults to ReFS, met as exported VHDX files or backups.
 
 Backup servers are high-value targets in ransomware cases, so the volumes worth reading are exactly the ones
-on ReFS. Today Cloud Disk Explorer finds no file system on a ReFS volume and says nothing more.
+on ReFS. When this plan was written, Cloud Disk Explorer found no file system on a ReFS volume and said nothing
+more; it now reads ReFS 1.2 and 3.x volumes with its own reader (`cdexp/refs/`).
 
 ## What exists (and why we write our own reader)
 
@@ -145,7 +146,7 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   each run, a descriptor and one CRC-64/NVME per 16 KiB unit (checked on reads and by `check-volume --integrity`;
   a changed byte is reported). ReFS 1.1 (Server 2012, Windows 8) is untested: no 2012 image is available to make
   one.
-- **Allocation check (2026-10-15).** `check-volume` compares the allocators with every referenced cluster
+- **Allocation check (2026-10-14).** `check-volume` compares the allocators with every referenced cluster
   (`cdexp/refs/allocation.py`, which describes the layouts). 3.x: the medium, container and small allocators
   (roots 1, 2, 12) keep a row per range with a u16 free count and a bitmap (set bits = count minus free on every
   row); the medium allocator hands ranges to the other two and counts them used, and inside those the
@@ -159,7 +160,7 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   metadata page on the 2019 volume. Unexplained but on every clean 3.x volume, with no pointer to them: a record
   at cluster 35 that starts at byte 128 with the ReFS version and a time, and two clusters of type-1 MLog records
   before the log's space; reported as a baseline, not as findings.
-- **The two unexplained structures, explained (2026-10-15).** Cluster 35 is the volume information as formatting
+- **The two unexplained structures, explained (2026-10-14).** Cluster 35 is the volume information as formatting
   wrote it. The live record is in the volume-information object (0x500, copy 0x501), row 0x520: two ReFS versions,
   flags, and two FILETIMEs that bracket the format (on every test volume, 1.2 included, the seeding script noted
   the format 0.8 to 2.5 seconds after the second). On 1.2 the same record is object 0x500's row 0x540 data.
@@ -168,7 +169,7 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   available). The two type-1 MLog clusters are two copies of one record, identical but for two generation counters
   one apart, written alternately: probably the log's restart area (as NTFS keeps two restart pages); not decoded
   further. Both stay in the allocation baseline, now named.
-- **ReFS 1.2 has no metadata log (2026-10-15).** libfsrefs lists the log information object (0x9) for format
+- **ReFS 1.2 has no metadata log (2026-10-14).** libfsrefs lists the log information object (0x9) for format
   version 3 only, and its version 1 checkpoint has no field like version 3's "oldest log record". To check rather
   than assume, every block of the Server 2012 R2 volume (126,976 blocks of 16 KiB, after thousands of creates,
   deletes and renames) was accounted for:
@@ -230,7 +231,8 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
 1. **Scope**: ReFS 3.4 and later first; **1.x in a later phase** (Phase 6).
 2. **forefst**: port a few small algorithms, keeping their GPL-3.0-or-later notices. They live in one clearly
    marked module (`cdexp/refs/forefst_port.py`) with a provenance note per function, so the rest of the reader
-   stays our own work.
+   stays our own work. As built, no forefst code was needed and that module was not created: the reader is
+   written from forefst's documentation and other sources, and uses no forefst code (`cdexp/refs/minstore.py`).
 3. **Test VMs**: approved (Windows Server 2019 and 2025 for a few hours; 2022 exists).
 4. **Fox-IT**: possible later. Their CLA (section 4) requires each contribution to be the contributor's
    original creation and (section 8) third-party code to be submitted separately and marked; they also take a
