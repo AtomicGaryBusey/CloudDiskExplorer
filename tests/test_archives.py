@@ -813,3 +813,23 @@ def test_gui_unlocks_an_encrypted_zip_file_list(env, server):  # noqa: F811
     assert vol["encryption"] == "archive" and vol["locked"]
     server.json("POST", "/api/disks/ses/volumes/0/unlock", {"password": "wrong"}, expect=422)
     server.json("POST", "/api/disks/ses/volumes/0/unlock", {"password": "lorem.txt"}, expect=200)
+
+
+def test_quantum_cabinets():
+    """Quantum: libmspack's test cabinet decodes to the text (and MD5) its tests expect; crafted ones fail cleanly."""
+    lib = HERE / "libmspack"
+    fs = open_archive(open(lib / "mszip_lzx_qtm.cab", "rb"))
+    assert fs.summary() == "cabinet (version 1.3; LZX:18, MSZIP, Quantum)"
+    member = fs.lookup("/qtm.txt")
+    assert member.info["method"] == "Quantum (window 2^18)" and "checked on one small sample" in member.info["caution"]
+    data = fs.open(member).read()
+    assert data == b"If you can read this, the Quantum decompressor is working!\n"
+    assert hashlib.md5(data).hexdigest() == "98fcfa4962a0f169a3c7fdbcb445cf17"
+    for name in ("qtm-max-size-block.cab", "cve-2010-2801-qtm-flush.cab", "cve-2014-9556-qtm-infinite-loop.cab"):
+        fs = open_archive(open(lib / name, "rb"))
+        for m in fs.entries():
+            if m.kind == "file":
+                try:
+                    fs.open(m).read()
+                except ArchiveError:
+                    pass

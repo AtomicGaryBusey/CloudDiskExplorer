@@ -42,6 +42,13 @@ liblzma underneath) and its own code:
   (window 2^15 to 2^21, Intel E8 translation, uncompressed blocks, matches that run on into the next
   block). The LZX decoder is our own, written from [MS-PATCH] with the frame and alignment rules libmspack
   follows.
+- cab Quantum: our own decoder, written from Matthew Russotto's research as libmspack's qtmd.c (Stuart Caie,
+  LGPL-2.1) describes and implements it, consulted only: an adaptive arithmetic coder over nine frequency models,
+  32 KiB frames, position slots; a 0xFF appended after each block, as libmspack does, to find the end of a frame.
+  Checked on one real member only (libmspack's 59-byte test, its expected MD5); no Quantum cabinet made by
+  Microsoft's tools was found, and cabriolet's Quantum compressor writes streams neither 7-Zip nor this decoder
+  reads. A cabinet keeps no checksum of decompressed data, so each Quantum member carries a caution (in `stat` and
+  the GUI) to confirm its contents with 7-Zip or cabextract.
 - RAR: `cdexp/archive/rardec.py`, a Python port of libarchive 3.7.7's own RAR decoders (BSD-2-Clause: Grzegorz
   Antoniak's RAR 5 reader; Tim Kientzle's and Andres Mejia's RAR 2.9-4.x reader) and of PPMd variant H from
   libarchive's `archive_ppmd7.c` (Igor Pavlov, public domain, after Dmitry Shkarin's PPMd var.H). libarchive's
@@ -70,8 +77,8 @@ RISC-V filters (Python's lzma module does not expose them), and zip Deflate64 an
 whole archive is passed to the program (through a pipe for zip and RAR, as a temporary copy for 7z, which
 must be seekable) and the one member is written to a temporary file. A program that does not finish within
 a deadline (30 seconds, or 2 MiB/s of archive if longer) is stopped: libarchive's own test suite has a RAR
-file that sends bsdtar 3.7.7 into a loop. What neither program reads (Zstandard plus SPARC in 7z, Quantum in
-cabinets) is listed with the reason.
+file that sends bsdtar 3.7.7 into a loop. What neither program reads (Zstandard plus SPARC in 7z) is listed
+with the reason.
 
 Decrypted with a password the investigator supplies (`cdexp unlock`, `cdexp/archive/crypto.py`): zip
 ZipCrypto (the 12-byte header's check byte tests the password; the key state is kept every 1 MiB so reads can

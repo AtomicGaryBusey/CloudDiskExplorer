@@ -346,7 +346,7 @@ a solid archive holds many files; the whole tar of a tar.gz).
 | tar (ustar, GNU, pax), plain or in gzip, bzip2, xz, Zstandard | everything, sparse members included (Zstandard: with Python 3.14 or the `zstandard` package, `pip install "CloudDiskExplorer[zstd]"`) | | |
 | .gz, .bz2, .xz, .zst holding one file | everything; concatenated streams | | |
 | 7z, self-extracting, split | LZMA, LZMA2, Deflate, BZip2, Copy, Zstandard; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters; AES-256 with a password ([unlock](#unlock)), the file list too | BCJ2, PPMd, ARM64, RISC-V | |
-| cab, sets | none, MSZIP, LZX | | Quantum; files continuing in a cabinet that is not there |
+| cab, sets | none, MSZIP, LZX, Quantum (with a caution: checked on one 59-byte sample only, and a cabinet has no checksum of decompressed data) | | files continuing in a cabinet that is not there |
 | RAR 4, RAR 5, self-extracting, volume sets | stored and compressed members (RAR 5 LZ and filters; RAR 2.9-4.x LZ, PPMd and the standard filters), solid archives in any order; AES (RAR 3/4, RAR 5) with a password, headers too | RAR 7 compression, RAR 1.5-2.6 compression, non-standard RarVM filters (handed over; not checked, no samples) | files continuing in a volume that is not there |
 
 A self-extracting 7z or RAR (an archive appended to a Windows or Linux program) is found in the first 4 MiB of

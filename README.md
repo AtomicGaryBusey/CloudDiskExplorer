@@ -225,7 +225,7 @@ GUI's Archive password dialog. Cabinet sets are joined like split archives. `.ta
 and Zstandard members need Python 3.14 or `pip install "CloudDiskExplorer[zstd]"`. Decompressed here: zip
 stored, deflate, bzip2, LZMA, xz and Zstandard; gzip, bzip2, xz and Zstandard around tar; 7z LZMA, LZMA2,
 Deflate, BZip2 and Copy with the BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64 and Delta filters; cab MSZIP and
-LZX; RAR 5 and RAR 2.9-4.x compression (LZ, PPMd, filters), solid archives included. 7z BCJ2 and PPMd and a
+LZX and Quantum (Quantum with a caution: checked on one small sample); RAR 5 and RAR 2.9-4.x compression (LZ, PPMd, filters), solid archives included. 7z BCJ2 and PPMd and a
 few rarer methods are read through libarchive's `bsdtar` or 7-Zip when one is installed; RAR 7 and RAR 1.5-2.6
 compression are handed to them too (no such archive was available to check whether they read it). PKWARE strong encryption with AES (SecureZIP), the file list too, is decrypted with the password; its other ciphers and certificates are listed, not decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
 is stored twice the earlier copies are named `NAME;1`, `NAME;2`, ... Details:

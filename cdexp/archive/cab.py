@@ -3,7 +3,8 @@
 The header, folder and file records are at the start of the cabinet, so listing needs one or two reads.
 A "folder" is one compressed stream made of data blocks (CFDATA) of up to 32 KiB each; a file is a range of
 its folder's output. Compression: none, MSZIP (each block a deflate stream that may use the previous block's
-output as its dictionary) and LZX (window 2^15 to 2^21; decoded here). Quantum is listed, not read. Files that
+output as its dictionary), LZX (window 2^15 to 2^21) and Quantum, all decoded here (Quantum with a caution: see
+the decoder below). Files that
 continue from or into another cabinet of a set are listed, not read.
 
 Names are UTF-8 when the attribute bit 0x80 says so, otherwise the writer's ANSI code page (taken as
@@ -141,7 +142,11 @@ class CabFS(ArchiveFS):
                 else:
                     kind = self.folders[gid]["kind"]
                     m.info["method"] = TYPES.get(kind & 0x0F, f"type {kind & 0x0F}") + \
-                        (f" (window 2^{(kind >> 8) & 0x1F})" if kind & 0x0F == 3 else "")
+                        (f" (window 2^{(kind >> 8) & 0x1F})" if kind & 0x0F in (2, 3) else "")
+                    if kind & 0x0F == 2:
+                        m.info["caution"] = ("Quantum: a cabinet keeps no checksum of the decompressed data, and this "
+                                             "decoder has been checked on one small sample only; confirm the contents "
+                                             "with 7-Zip or cabextract before relying on them")
                     pieces = {c for c, _, _ in self.folders[gid]["parts"]}
                     if len(pieces) > 1:
                         m.info["volumes"] = f"in a folder over {len(pieces)} cabinets"
@@ -216,7 +221,7 @@ class CabFS(ArchiveFS):
                     runs.extend(pieces)
                     size += unpacked
                 stream = RunStream(self.fh, runs, size)
-            elif method in (1, 3):
+            elif method in (1, 2, 3):
                 stream = BlockStream(self.fh, lambda: self._blocks(folder), method, (kind >> 8) & 0x1F)
             else:
                 raise ArchiveError(f"{TYPES.get(method, method)} compression is not decompressed")
@@ -302,7 +307,8 @@ class BlockStream(io.RawIOBase):
     def _reset(self):
         self.next_block = 0
         self.history = b""            # MSZIP: the previous block's output
-        self.lzx = LzxDecoder(self.window_bits) if self.method == 3 else None
+        self.lzx = LzxDecoder(self.window_bits) if self.method == 3 else \
+            QuantumDecoder(self.window_bits) if self.method == 2 else None
 
     def _discover(self, upto: int) -> None:
         """Find blocks until one covers unpacked offset `upto`, or there are no more."""
@@ -653,3 +659,185 @@ def _undo_e8(frame: bytearray, position: int, file_size: int) -> None:
             relative = absolute - current if absolute >= 0 else absolute + file_size
             struct.pack_into("<i", frame, i + 1, relative)
         i += 5
+
+
+# -- Quantum (compression type 2) -----------------------------------------------------------------------------
+#
+# David Stafford's Quantum, as Microsoft's cabinets use it; no published specification. Written from Matthew
+# Russotto's research as libmspack's qtmd.c (Stuart Caie, LGPL-2.1) describes and implements it, consulted only:
+# an adaptive arithmetic coder over nine frequency models (four literal models of 64 symbols, two fixed-length
+# match models, a variable-length match model with its length model, and the selector), 32 KiB frames (the coder
+# restarts at each, the models carry on), offsets from position slots. Each CFDATA block may end with up to four
+# padding bytes: as libmspack does, a 0xFF is added after each block's data, and after a frame the input is
+# aligned to a byte and read up to that 0xFF.
+
+QTM_FRAME = 32768
+QTM_POSITION_BASE, QTM_EXTRA_BITS = [], []
+_offset = 0
+for _i in range(42):
+    QTM_POSITION_BASE.append(_offset)
+    QTM_EXTRA_BITS.append(((_i if _i >= 2 else 2) - 2) >> 1)
+    _offset += 1 << QTM_EXTRA_BITS[-1]
+QTM_LENGTH_BASE, QTM_LENGTH_EXTRA = [], []
+_offset = 0
+for _i in range(26):
+    QTM_LENGTH_BASE.append(_offset)
+    QTM_LENGTH_EXTRA.append(((_i if _i >= 2 else 2) - 2) >> 2)
+    _offset += 1 << QTM_LENGTH_EXTRA[-1]
+QTM_LENGTH_BASE.append(254)
+QTM_LENGTH_EXTRA.append(0)
+del _i, _offset
+
+
+class _QtmModel:
+    """Symbols in order of decreasing frequency, with cumulative frequencies (one more entry, 0, at the end)."""
+
+    __slots__ = ("syms", "cum", "shifts_left")
+
+    def __init__(self, start: int, count: int):
+        self.syms = [start + i for i in range(count + 1)]
+        self.cum = [count - i for i in range(count + 1)]
+        self.shifts_left = 4
+
+    def update(self) -> None:
+        n = len(self.syms) - 1
+        cum = self.cum
+        self.shifts_left -= 1
+        if self.shifts_left:
+            for i in range(n - 1, -1, -1):
+                cum[i] >>= 1
+                if cum[i] <= cum[i + 1]:
+                    cum[i] = cum[i + 1] + 1
+            return
+        self.shifts_left = 50
+        freq = [((cum[i] - cum[i + 1]) + 1) >> 1 for i in range(n)]
+        syms = self.syms
+        for i in range(n - 1):   # selection sort, as the encoder does: its instability is part of the format
+            for j in range(i + 1, n):
+                if freq[i] < freq[j]:
+                    freq[i], freq[j] = freq[j], freq[i]
+                    syms[i], syms[j] = syms[j], syms[i]
+        total = 0
+        for i in range(n - 1, -1, -1):
+            total += freq[i]
+            cum[i] = total
+
+
+class QuantumDecoder:
+    """Decodes a cabinet folder's Quantum stream one CFDATA block at a time."""
+
+    def __init__(self, window_bits: int):
+        if not 10 <= window_bits <= 21:
+            raise ArchiveError(f"Quantum window 2^{window_bits} is not valid")
+        self.window = 1 << window_bits
+        w = window_bits * 2
+        self.literals = [_QtmModel(64 * k, 64) for k in range(4)]
+        self.model4 = _QtmModel(0, min(w, 24))
+        self.model5 = _QtmModel(0, min(w, 36))
+        self.model6 = _QtmModel(0, w)
+        self.model6len = _QtmModel(0, 27)
+        self.model7 = _QtmModel(0, 7)
+        self.data = bytearray()
+        self.pos = 0                    # bit position in data
+        self.out = bytearray()          # the window: the last `window` bytes of output, at least
+        self.frame_todo = QTM_FRAME
+        self.header_read = False
+        self.H = self.L = self.C = 0
+
+    def _bits(self, n: int) -> int:
+        """n bits, most significant first (n <= 24)."""
+        if n == 0:
+            return 0
+        p = self.pos
+        if (p + n + 7) >> 3 > len(self.data):
+            raise ArchiveError("Quantum data ends early")
+        i = p >> 3
+        chunk = int.from_bytes(self.data[i:i + 4].ljust(4, b"\0"), "big")
+        self.pos = p + n
+        return (chunk >> (32 - (p & 7) - n)) & ((1 << n) - 1)
+
+    def _symbol(self, model: _QtmModel) -> int:
+        H, L, C = self.H, self.L, self.C
+        cum = model.cum
+        rng = ((H - L) & 0xFFFF) + 1
+        symf = (((C - L + 1) * cum[0] - 1) // rng) & 0xFFFF
+        i = 1
+        n = len(cum) - 1
+        while i < n and cum[i] > symf:
+            i += 1
+        sym = model.syms[i - 1]
+        rng = (H - L) + 1
+        total = cum[0]
+        H = (L + (cum[i - 1] * rng) // total - 1) & 0xFFFF
+        L = (L + (cum[i] * rng) // total) & 0xFFFF
+        for k in range(i):
+            cum[k] += 8
+        if cum[0] > 3800:
+            model.update()
+        while True:
+            if (L & 0x8000) != (H & 0x8000):
+                if (L & 0x4000) and not (H & 0x4000):   # underflow
+                    C ^= 0x4000
+                    L &= 0x3FFF
+                    H |= 0x4000
+                else:
+                    break
+            L = (L << 1) & 0xFFFF
+            H = ((H << 1) | 1) & 0xFFFF
+            C = ((C << 1) | self._bits(1)) & 0xFFFF
+        self.H, self.L, self.C = H, L, C
+        return sym
+
+    def frame(self, data: bytes, size: int) -> bytes:
+        self.data = self.data[self.pos >> 3:] + data + b"\xff"
+        self.pos &= 7
+        start = len(self.out)
+        out = self.out
+        while len(out) - start < size:
+            if not self.header_read:
+                self.H, self.L, self.C = 0xFFFF, 0, self._bits(16)
+                self.header_read = True
+            goal = min(start + size, len(out) + self.frame_todo)
+            while len(out) < goal:
+                selector = self._symbol(self.model7)
+                if selector < 4:
+                    out.append(self._symbol(self.literals[selector]))
+                    self.frame_todo -= 1
+                    continue
+                if selector == 4:
+                    slot = self._symbol(self.model4)
+                    offset = QTM_POSITION_BASE[slot] + self._bits(QTM_EXTRA_BITS[slot]) + 1
+                    length = 3
+                elif selector == 5:
+                    slot = self._symbol(self.model5)
+                    offset = QTM_POSITION_BASE[slot] + self._bits(QTM_EXTRA_BITS[slot]) + 1
+                    length = 4
+                elif selector == 6:
+                    slot = self._symbol(self.model6len)
+                    length = QTM_LENGTH_BASE[slot] + self._bits(QTM_LENGTH_EXTRA[slot]) + 5
+                    slot = self._symbol(self.model6)
+                    offset = QTM_POSITION_BASE[slot] + self._bits(QTM_EXTRA_BITS[slot]) + 1
+                else:
+                    raise ArchiveError(f"Quantum: selector {selector}")
+                if offset > len(out) or offset > self.window:
+                    raise ArchiveError("Quantum: a match before the start of the data")
+                if length > self.frame_todo:
+                    raise ArchiveError("Quantum: a match runs past the end of its frame")
+                for _ in range(length):   # byte by byte: the source may overlap what is being written
+                    out.append(out[-offset])
+                self.frame_todo -= length
+            if self.frame_todo == 0:
+                self.pos = (self.pos + 7) & ~7
+                while True:
+                    if (self.pos >> 3) >= len(self.data):
+                        raise ArchiveError("Quantum: no 0xFF after a frame")
+                    if self._bits(8) == 0xFF:
+                        break
+                self.header_read = False
+                self.frame_todo = QTM_FRAME
+            if len(out) - start > size:
+                raise ArchiveError("Quantum: the block decodes to more than its size")
+        result = bytes(out[start:start + size])
+        if len(out) > 2 * self.window + QTM_FRAME:
+            del out[:len(out) - self.window]
+        return result
