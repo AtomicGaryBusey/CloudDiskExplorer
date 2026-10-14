@@ -24,8 +24,9 @@ structures; where they differ from the volume, the volume wins (noted below):
   (at the offset in +0x04) holds the allocated size, size and valid length at +0x0C/+0x14/+0x1C, and whose rows
   are runs: (file offset, length, volume position, ?) in 16 KiB units.
 
-Not read yet on 1.x: deleted entries in node slack, the metadata log, integrity-stream checksums of data, EFS
-(which ReFS 1.x does not support). See docs/design/refs-plan.md (phase 6).
+Deleted entries (node slack and old copies of directory blocks), the change journal and check-volume work as on 3.x.
+Not read yet on 1.x: the metadata log (a different format: no "MLog" records), integrity-stream checksums of data,
+block reference counts, EFS (which ReFS 1.x does not support). See docs/design/refs-plan.md (phase 6).
 """
 
 from __future__ import annotations
@@ -102,6 +103,28 @@ def parse_rows1(buf: bytes, base: int) -> tuple[int, list[tuple[int, bytes, byte
     return level, rows
 
 
+def all_rows1(buf: bytes, base: int):
+    """Every row a 1.x node still holds, live or not: (live, key, value). As on 3.x, rows sit one after another
+    from the header's first-row offset (+0x00) to its data-area end (+0x04), and the key index names only the live
+    ones; the others (flag 0x4, "free" in libfsrefs) are deleted or superseded rows not overwritten yet."""
+    header = base + struct.unpack_from("<I", buf, base)[0]
+    if header + 0x20 > len(buf):
+        return
+    first, used = struct.unpack_from("<II", buf, header)
+    start, count, end = struct.unpack_from("<III", buf, header + 0x10)
+    live = set()
+    if end >= start and (end - start) // 4 == count and header + end <= len(buf):
+        live = {header + struct.unpack_from("<H", buf, header + start + 4 * i)[0] for i in range(count)}
+    pos, stop = header + first, min(header + used, len(buf))
+    while pos + 16 <= stop:
+        size, key_offset, key_length, _flags, value_offset, value_length = struct.unpack_from("<IHHHHH", buf, pos)
+        if size < 16 or pos + size > len(buf) or key_offset + key_length > size or value_offset + value_length > size:
+            break
+        yield (pos in live, bytes(buf[pos + key_offset:pos + key_offset + key_length]),
+               bytes(buf[pos + value_offset:pos + value_offset + value_length]))
+        pos += size
+
+
 class Store1:
     """The metadata of one ReFS 1.x volume: blocks, checksums, the checkpoint and the object table."""
 
@@ -143,9 +166,8 @@ class Store1:
         if ref.checksum_type == 2 and len(ref.checksum) == 8:
             if struct.pack("<Q", crc64_nvme(page)) == ref.checksum:
                 self.stats.checksums_ok += 1
-            else:
+            else:                               # recorded and reported (check-volume), not hidden, as on 3.x
                 self.stats.checksums_bad.append((0, ref.block))
-                raise RefsError(f"metadata block {ref.block} fails its checksum")
         else:
             self.stats.checksums_unchecked += 1
         return page
@@ -194,6 +216,18 @@ class Store1:
                 yield from self.walk(Ref1.parse(value), depth + 1)
             else:
                 yield key, value
+
+    def leaf_pages(self, ref: Ref1, depth: int = 0):
+        """Every leaf block (bytes) of the tree rooted at ref."""
+        if depth > 12:
+            raise RefsError("B+ tree deeper than 12 levels (a loop?)")
+        page = self.read_page(ref)
+        level, rows = parse_rows1(page, 0x30)
+        if level == 0:
+            yield page
+            return
+        for _flags, _key, value in rows:
+            yield from self.leaf_pages(Ref1.parse(value), depth + 1)
 
     def objects(self) -> dict[int, Object1]:
         if self._objects is None:
@@ -270,11 +304,23 @@ class Refs1FS(RefsFS):
         out.extend(self._named_streams(chunks, {}))
         return out
 
+    def physical_runs(self, stream: Stream) -> list[tuple[int | None, int]]:
+        """(volume block or None for zeros, count) in file order, in 16 KiB units: 1.x has no containers."""
+        runs, position = [], 0
+        for e in stream.extents:
+            if e.vcn > position:
+                runs.append((None, e.vcn - position))
+            runs.append((None if e.sparse or e.unwritten else e.vlcn, e.length))
+            position = e.vcn + e.length
+        return runs
+
     def _data(self, value: bytes, entry: Entry) -> Stream:
         """The data attribute: an embedded node with sizes in its header data and runs as its rows."""
         header = struct.unpack_from("<H", value, 4)[0]
         allocated, size, valid = struct.unpack_from("<QQQ", value, header + 0x0C)
-        if size != entry.size and not entry.deleted:
+        # System files such as the change journal (object 0x520's "Change Journal") keep their size only in the
+        # attribute, as on 3.x: an entry size of 0 defers to it.
+        if size != entry.size and not entry.deleted and entry.size != 0:
             raise RefsError(f"data of {entry.name!r}: its attribute says {size} bytes, its entry {entry.size}")
         level, rows = parse_rows1(value, 0)
         if level:
@@ -291,8 +337,55 @@ class Refs1FS(RefsFS):
             extents.append(Extent(vcn, position, length, WRITTEN if position else 0x20))
         return Stream("", size, min(valid, size), extents=sorted(extents, key=lambda e: e.vcn))
 
+    # -- deleted-entry recovery (history.py, RefsFS.deleted) -------------------------------------------------------
+
+    @staticmethod
+    def page_rows(page: bytes):
+        return all_rows1(page, 0x30)
+
+    @staticmethod
+    def page_position(page: bytes) -> tuple[int, int]:
+        """(block number, sequence) from a 1.x block header."""
+        return struct.unpack_from("<QQ", page, 0)
+
+    def old_table_pages(self, directories: list[int], log=lambda *_: None):
+        """Old copies of directory blocks anywhere on the volume. A 1.x block header names no table, so a block
+        counts as a directory's if it is a leaf whose file records (live or in slack) name that directory as
+        their home (+0x50); blocks of the live directory tables are skipped."""
+        store = self.store
+        live_blocks = set()
+        for oid in directories:
+            obj = store.objects().get(oid)
+            if obj:
+                live_blocks.update(struct.unpack_from("<Q", page, 0)[0] for page in store.leaf_pages(obj.root))
+        total = store.size // BLOCK
+        for block in range(total):
+            if block and block % 65536 == 0:
+                log(f"  {block * BLOCK >> 20} of {total * BLOCK >> 20} MiB")
+            if block in live_blocks:
+                continue
+            try:
+                page = store.read_clusters(block)
+            except RefsError:
+                break
+            if struct.unpack_from("<Q", page, 0)[0] != block:
+                continue
+            try:
+                header = 0x30 + struct.unpack_from("<I", page, 0x30)[0]
+                if header + 0x20 > len(page) or page[header + 0x0C]:
+                    continue
+                homes = set()
+                for _live, key, value in all_rows1(page, 0x30):
+                    if len(key) >= 4 and key[:4] == b"\x30\x00\x01\x00" and len(value) >= 0x60:
+                        homes.add(struct.unpack_from("<Q", value, 0x50)[0])
+            except struct.error:
+                continue
+            for home in homes:
+                if home >= ROOT:
+                    yield home, page, block
+
     def deleted(self, oid: int, live_ids: set | None = None) -> list[Entry]:
-        return []               # node slack of 1.x directories: not read yet
+        return RefsFS.deleted(self, oid, live_ids)
 
     def efs_metadata(self, entry: Entry) -> bytes | None:
         return None             # ReFS 1.x does not support EFS

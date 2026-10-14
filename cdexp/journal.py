@@ -78,9 +78,10 @@ def flag_names(value: int, table: dict[int, str]) -> list[str]:
     return names + ([f"0x{rest:x}"] if rest else [])
 
 
-def parse(buf: bytes, counts: Counter, id128: bool = False):
+def parse(buf: bytes, counts: Counter, id128: bool = False, directory_low: bool = False):
     """Yield the version 2 and 3 records in one run of $J data; count every version seen in `counts`. With id128
-    (ReFS), a version 3 record's IDs are kept whole as (high 64 bits, low 64 bits)."""
+    (ReFS), a version 3 record's IDs are kept whole as (directory object ID, ordinal): the directory is the high 64
+    bits on ReFS 3.x and the low 64 bits on ReFS 1.x (directory_low; seen on Windows Server 2012 R2)."""
     off = 0
     while off + 8 <= len(buf):
         length, major = struct.unpack_from("<IH", buf, off)
@@ -96,8 +97,9 @@ def parse(buf: bytes, counts: Counter, id128: bool = False):
             (_, _, _, fref, pref, usn, ts, reason, source, sec, attrs, nlen, noff) = layout.unpack_from(buf, off)
             name = buf[off + noff:off + noff + nlen].decode("utf-16-le", "replace") if noff + nlen <= length else ""
             if major == 3 and id128:  # ReFS: (directory object ID, ordinal)
-                ref = struct.unpack_from("<QQ", fref)[::-1]
-                parent = struct.unpack_from("<QQ", pref)[::-1]
+                step = 1 if directory_low else -1
+                ref = struct.unpack_from("<QQ", fref)[::step]
+                parent = struct.unpack_from("<QQ", pref)[::step]
                 yield Record(usn, filetime_ns(ts), reason, ref, parent, name, attrs, source, sec, major)
             else:
                 if major == 3:  # FILE_ID_128: on NTFS the low 64 bits are the file reference
@@ -151,7 +153,8 @@ def read_refs(volume, disk, log, counts: Counter):
     for lcn, count in runs:
         size = count * fs.cluster
         if lcn is not None:
-            yield from parse(fs.read(stream, position, size), counts, id128=True)
+            yield from parse(fs.read(stream, position, size), counts, id128=True,
+                             directory_low=getattr(fs, "v1", False))
         position += size
 
 

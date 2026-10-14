@@ -80,10 +80,6 @@ def run_journal(session, opts, log) -> Result:
     refs = session.volume.fs_type == "refs"
     if not refs:
         _require_ntfs(session, "journal")
-    else:
-        from .refs import require_3x
-
-        require_3x(session.volume.fs, "journal")
     try:
         rules = journal.load_rules(opts.rules) if opts.rules else []
         wanted = journal.Filter(journal.reason_mask(opts.reason or []), cli._when(opts.since), cli._when(opts.until),
@@ -280,9 +276,6 @@ def _refs_index_slack(session, opts, log) -> Result:
 
     if isinstance(session.volume.fs, RefsVolume):
         raise SystemExit(f"index-slack: {session.volume.fs.describe()}")
-    from .refs import require_3x
-
-    require_3x(session.volume.fs, "index-slack")
     fs = session.volume.fs
     root = session.entry(opts.path)["path"]
     history = scan(fs, old_pages=bool(getattr(opts, "old_pages", False)), log=log)
@@ -442,9 +435,6 @@ def _check_refs_volume(session, opts, log) -> Result:
 
     if isinstance(session.volume.fs, RefsVolume):
         raise SystemExit(f"check-volume: {session.volume.fs.describe()}")
-    from .refs import require_3x
-
-    require_3x(session.volume.fs, "check-volume")
     coverage, findings = run(session.volume.fs, integrity=bool(getattr(opts, "integrity", False)), log=log)
     summary = {"volume": session.volume.label, "coverage": coverage, "extracted": []}
 

@@ -791,8 +791,9 @@ def cmd_stat(args):
     fields = [("path", row["path"]), ("kind", row["kind"]), ("size", row["size"]),
               ("ref", row["ref"]), ("deleted", bool(row["deleted"]))]
     if session.volume.fs_type == "refs" and row["ref"] is not None:
-        fields.insert(4, ("file id", f"0x{row['ref'] >> 32:x}:0x{row['ref'] & 0xFFFFFFFF:x} (directory:file, as Windows "
-                                     f"reports it)"))
+        # Windows' 128-bit ID puts the directory in the high 64 bits on ReFS 3.x and in the low 64 bits on 1.x;
+        # shown here the same way on both.
+        fields.insert(4, ("file id", f"0x{row['ref'] >> 32:x}:0x{row['ref'] & 0xFFFFFFFF:x} (directory:file)"))
     if row["link"]:
         fields.append(("link", row["link"]))
     labels = {"btime": "created", "mtime": "modified", "ctime": "changed (metadata)", "atime": "accessed",

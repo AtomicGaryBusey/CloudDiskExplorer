@@ -283,7 +283,8 @@ the volume (see `cdexp/fvefix.py`).
   node slack and old copy-on-write pages (`index-slack --old-pages`), and `journal` and `mlog` read the change
   journal and the metadata log as timelines ([plan](docs/design/refs-plan.md)). **ReFS 1.2** (Windows Server
   2012 R2, Windows 8.1) is browsed too: files, folders, named streams, links, sparse files, times and IDs, checked
-  against a volume Server 2012 R2 made; the log, node slack, the journal and `check-volume` are 3.x only so far.
+  against a volume Server 2012 R2 made; deleted files (node slack and `--old-pages`), the change journal
+  and `check-volume` work on 1.2 too; only `mlog` (1.x's log is a different, undocumented format) is 3.x only.
 - **Windows Storage Spaces** (simple and mirror) are reassembled from their member disks, VHDs or VHDXs:
   `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`. A mirror reads with a member missing, and `check-disk`
   reports where its copies differ. Parity spaces are recognized, not read yet.

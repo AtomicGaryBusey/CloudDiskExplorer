@@ -137,8 +137,12 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   cloud offers 2012 images: `tests/azure/refs1x/`). Corrections to libfsrefs found on the volume: the CRC-64 is the
   same CRC-64/NVME as 3.x (it says ECMA-182), computed over the whole 16 KiB block (the superblock and checkpoints
   over themselves with their 24-byte self reference zeroed); a node header's key-index end is at +0x18; data runs
-  are in 16 KiB units. Every entry, ID, time, attribute, size, file and stream hash matches Windows. Not yet on 1.x:
-  node slack, the metadata log, the change journal, `check-volume`, integrity-stream data checksums. ReFS 1.1
+  are in 16 KiB units. Every entry, ID, time, attribute, size, file and stream hash matches Windows. Then (2026-10-14) node slack
+  and `--old-pages` (all five deleted files back byte for byte), the change journal (version 3 records, but with
+  the directory in the low 64 bits of the 128-bit IDs, the reverse of 3.x) and `check-volume` (boot record and
+  backup, three superblock copies, both checkpoints, every block's CRC-64; a bad block is a finding, as on 3.x).
+  Not yet on 1.x: the metadata log (no "MLog" records; libfsrefs' log information object 0x9 is not in the object
+  table: a different, undocumented format), integrity-stream data checksums, block reference counts. ReFS 1.1
   (Server 2012, Windows 8) is untested: no 2012 image is available to make one.
 - **Phase 5, containers** (2026-10-13): VHDX and dynamic/differencing VHD (our own readers, `cdexp/vhdx.py`,
   `cdexp/vhd.py`) and Storage Spaces mirror spaces are done; see the changelog and

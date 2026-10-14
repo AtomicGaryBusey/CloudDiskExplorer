@@ -8,6 +8,7 @@ refused hard links, block cloning and a 200 KiB named stream (the manifest's not
 import hashlib
 import json
 import lzma
+import struct
 
 import pytest
 
@@ -111,10 +112,63 @@ def test_index_links_and_cli(image, manifest, capsys, tmp_path):
     assert capsys.readouterr().out == "s" * 98 + "\r\n"
 
 
-@pytest.mark.parametrize("command", ["mlog", "index-slack", "check-volume", "journal"])
-def test_commands_that_need_3x_refuse_clearly(image, command):
-    with pytest.raises(SystemExit, match=f"{command}: not supported on ReFS 1.2 yet"):
-        cli.main([command, str(image)])
+def test_mlog_refuses_clearly(image):
+    # The 1.x metadata log is a different format (no "MLog" records on the volume; libfsrefs' log information object
+    # 0x9 is not in its object table): not read yet.
+    with pytest.raises(SystemExit, match="mlog: not supported on ReFS 1.2 yet"):
+        cli.main(["mlog", str(image)])
+
+
+def test_deleted_renamed_and_moved_entries(fs, manifest):
+    from cdexp.refs.history import scan
+
+    deleted = {a["path"]: a["sha256"] for a in manifest["actions"] if a["op"] == "delete"}
+    slack = {h.path: h.status for h in scan(fs).hits}
+    # Node slack: what the directory blocks still hold (Windows truncates before deleting, so no data there).
+    assert slack == {"/docs/before-rename.txt": "renamed", "/docs/moving.txt": "moved",
+                     "/gone/deleted-100k.bin": "deleted", "/gone/deleted-small.txt": "deleted"}
+    # Old copies of directory blocks: every deleted file back, byte for byte, the deleted folder's too.
+    old = {h.path: h for h in scan(fs, old_pages=True).hits if h.status == "deleted"}
+    assert set(old) == set(deleted) | {"/gone/deleted-dir"}
+    for path, digest in deleted.items():
+        assert hashlib.sha256(old[path].content).hexdigest() == digest, path
+
+
+def _tampered(image, tmp_path, block: int, name: str):
+    bad = tmp_path / name
+    bad.write_bytes(image.read_bytes())
+    with open(bad, "r+b") as f:
+        f.seek(PARTITION + block * 16384 + 0x200)
+        byte = f.read(1)
+        f.seek(-1, 1)
+        f.write(bytes([byte[0] ^ 0xFF]))
+    return bad
+
+
+def test_check_volume_clean_and_tampered(image, fs, tmp_path, capsys):
+    cli.main(["check-volume", str(image)])
+    out = capsys.readouterr().out
+    assert "superblock: 3 of 3 copies readable" in out and "self-checksum ok" in out and "0 finding(s)" in out
+    assert "checksums 389 ok, 0 bad block(s)" in out
+    # One byte changed in a leaf block of /many (2,000 files): reported, and (as on 3.x) still read.
+    many = next(e for e in fs.list() if e.name == "many").file_id[0]
+    leaf = sorted(struct.unpack_from("<Q", page, 0)[0] for page in fs.store.leaf_pages(fs.store.objects()[many].root))[1]
+    cli.main(["check-volume", str(_tampered(image, tmp_path, leaf, "leaf.vhd"))])
+    out = capsys.readouterr().out
+    assert f"metadata block {leaf} fails its checksum" in out and "1 bad block(s)" in out and "1 finding(s)" in out
+    assert "2021 file records" in out
+    # One byte changed in the object table's root (block 182): reported too.
+    cli.main(["check-volume", str(_tampered(image, tmp_path, 182, "objects.vhd"))])
+    assert "metadata block 182 fails its checksum" in capsys.readouterr().out
+
+
+def test_change_journal(image, manifest, capsys):
+    cli.main(["journal", str(image)])
+    rows = capsys.readouterr().out.splitlines()
+    deletes = {line.split(",")[6] for line in rows if "FILE_DELETE" in line}
+    renames = {line.split(",")[6] for line in rows if "RENAME_NEW_NAME" in line}
+    assert {a["path"] for a in manifest["actions"] if a["op"] == "delete"} | {"/gone/deleted-dir"} == deletes
+    assert renames == {a["to"] for a in manifest["actions"] if a["op"] in ("rename", "move")}
 
 
 def test_gui_browses_refs_1x(image, env, server):  # noqa: F811

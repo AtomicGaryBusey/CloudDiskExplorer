@@ -20,7 +20,7 @@ import struct
 from dataclasses import dataclass, field
 
 from .fs import ROOT, Entry, RefsFS
-from .minstore import RefsError, all_rows
+from .minstore import RefsError
 
 
 @dataclass
@@ -49,8 +49,7 @@ def _directory_pages(fs: RefsFS, oid: int):
     obj = fs.store.objects().get(oid)
     if obj is None:
         return
-    for page in fs.store.leaf_pages(obj.root):
-        yield page
+    yield from fs.store.leaf_pages(obj.root)
 
 
 def scan(fs: RefsFS, old_pages: bool = False, log=lambda *_: None) -> History:
@@ -82,14 +81,9 @@ def scan(fs: RefsFS, old_pages: bool = False, log=lambda *_: None) -> History:
     candidates: list[Hit] = []
 
     def collect(oid: int, page: bytes, source: str, only_slack: bool, physical: int | None = None):
-        if physical is None:                 # a live page: its header names its own (virtual) first cluster
-            try:
-                physical = store.translate(struct.unpack_from("<Q", page, 0x20)[0])
-            except RefsError:
-                physical = -1
-        cluster = physical
-        clock, = struct.unpack_from("<Q", page, 0x10)
-        for is_live, key, value in all_rows(page, 0x50):
+        where, clock = fs.page_position(page)
+        cluster = where if physical is None else physical
+        for is_live, key, value in fs.page_rows(page):
             if only_slack and is_live:
                 continue
             try:
@@ -108,30 +102,9 @@ def scan(fs: RefsFS, old_pages: bool = False, log=lambda *_: None) -> History:
             out.unreadable += 1
     if old_pages:
         log("reading every cluster for old copies of directory tables")
-        live_pages = set()
-        for oid in names:
-            obj = store.objects().get(oid)
-            if obj:
-                live_pages.update(store.translate(lcn) for lcn in obj.root.lcns[:store.slots] if lcn)
-        total = store.boot.clusters
-        for lcn in range(0, total - store.slots + 1):
-            if lcn and lcn % 262144 == 0:
-                log(f"  {lcn * store.cluster >> 20} of {total * store.cluster >> 20} MiB")
-            try:
-                head = store.read(lcn * store.cluster, 0x50)
-            except RefsError:
-                break
-            if head[:4] != b"MSB+":
-                continue
-            table, = struct.unpack_from("<Q", head, 0x48)
-            if table < ROOT or table >= 1 << 40 or lcn in live_pages:
-                continue
-            page = store.read_clusters(lcn, store.slots)
-            header = 0x50 + struct.unpack_from("<I", page, 0x50)[0]
-            if header + 0x10 > len(page) or page[header + 0x0C]:
-                continue                                     # index pages hold no names
+        for table, page, physical in fs.old_table_pages(list(names), log):
             out.pages_scanned += 1
-            collect(table, page, "old page", only_slack=False, physical=lcn)
+            collect(table, page, "old page", only_slack=False, physical=physical)
 
     # Directories known only from deleted rows get a path too, so their recovered contents can be placed.
     for hit in candidates:

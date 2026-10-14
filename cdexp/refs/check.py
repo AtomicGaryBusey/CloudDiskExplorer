@@ -24,6 +24,8 @@ from .minstore import SUPERBLOCK_LCN, RefsError, boot_checksum
 
 
 def run(fs: RefsFS, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list[dict]]:
+    if getattr(fs, "v1", False):
+        return run_v1(fs, integrity, log)
     store = fs.store
     coverage: dict[str, str] = {}
     findings: list[dict] = []
@@ -149,4 +151,123 @@ def run(fs: RefsFS, integrity: bool = False, log=lambda *_: None) -> tuple[dict,
                                          f"{len(fs.data_checksums_bad)} bad")
     else:
         coverage["integrity streams"] = "not checked (--integrity)"
+    return coverage, findings
+
+
+def run_v1(fs, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list[dict]]:
+    """ReFS 1.x (measured on Windows Server 2012 R2, ReFS 1.2): the same boot record and checksum, its backup in the
+    last sector, three superblock copies (16 KiB blocks 30, N-2 and N-3), two self-checked checkpoints, one object
+    table (no second copy to compare), and every metadata block's CRC-64."""
+    from .v1 import BLOCK, SUPERBLOCK, Ref1
+
+    store = fs.store
+    coverage: dict[str, str] = {}
+    findings: list[dict] = []
+
+    def finding(check, detail, severity="inconsistent"):
+        findings.append({"check": check, "severity": severity, "detail": detail})
+
+    boot = store.read(0, 512)
+    stored, = struct.unpack_from("<H", boot, 0x16)
+    sectors, bytes_per_sector = struct.unpack_from("<QI", boot, 0x18)
+    if boot_checksum(boot) != stored:
+        finding("boot", "the boot record's checksum does not match: it was changed after formatting")
+    try:
+        backup = store.read((sectors - 1) * bytes_per_sector, 512)
+    except RefsError:
+        backup = b""
+    if backup[3:7] != b"ReFS":
+        coverage["boot"] = f"checksum {'ok' if boot_checksum(boot) == stored else 'bad'}; no backup in the last sector"
+        finding("boot", "no backup boot record in the volume's last sector", "note")
+    else:
+        same = backup == boot
+        coverage["boot"] = f"checksum {'ok' if boot_checksum(boot) == stored else 'bad'}; backup {'identical' if same else 'differs'}"
+        if not same:
+            diff = [hex(i) for i in range(512) if boot[i] != backup[i]]
+            finding("boot", f"the backup boot record (last sector) differs from the boot record at byte(s) "
+                            f"{', '.join(diff[:12])}{' ...' if len(diff) > 12 else ''}")
+
+    blocks = store.size // BLOCK
+    copies = []
+    for block in (SUPERBLOCK, blocks - 2, blocks - 3):
+        try:
+            page, ok = store._self_checked(block, 0x58)
+        except (RefsError, struct.error):
+            page, ok = b"", False
+        if len(page) < 0x60 or struct.unpack_from("<Q", page, 0)[0] != block:
+            finding("superblock", f"no superblock at block {block}")
+            continue
+        if not ok:
+            finding("superblock", f"the superblock at block {block} fails its self-checksum")
+        sequence, = struct.unpack_from("<Q", page, 0x48)
+        offset, count = struct.unpack_from("<II", page, 0x50)
+        copies.append((block, sequence, struct.unpack_from(f"<{count}Q", page, offset) if count <= 4 else ()))
+    if len({c[2] for c in copies}) > 1:
+        finding("superblock", "the superblock copies name different checkpoints: "
+                + "; ".join(f"block {b}: {', '.join(map(str, cps))}" for b, _, cps in copies))
+    coverage["superblock"] = (f"{len(copies)} of 3 copies readable (blocks {', '.join(str(c[0]) for c in copies)}), "
+                              f"sequences {', '.join(str(c[1]) for c in copies)}")
+
+    states = []
+    for block in (copies[0][2] if copies else ()):
+        try:
+            page, ok = store._self_checked(block, 0x38)
+            sequence, = struct.unpack_from("<Q", page, 0x40)
+            states.append(f"block {block}: sequence {sequence}, self-checksum {'ok' if ok else 'BAD'}")
+            if not ok:
+                finding("checkpoint", f"the checkpoint at block {block} fails its self-checksum")
+        except (RefsError, struct.error) as exc:
+            states.append(f"block {block}: unreadable")
+            finding("checkpoint", f"the checkpoint at block {block} is unreadable: {exc}")
+    coverage["checkpoints"] = "; ".join(states)
+    coverage["table copies"] = "ReFS 1.x keeps one object table (nothing to compare)"
+
+    before, ok_before, bad_before = store.stats.pages, store.stats.checksums_ok, len(store.stats.checksums_bad)
+    unreadable = 0
+    for index, root in enumerate(store.checkpoint.roots):
+        try:
+            for _ in store.walk(root):
+                pass
+        except RefsError as exc:
+            unreadable += 1
+            finding("pages", f"checkpoint tree {index} is unreadable: {exc}")
+    objects = store.objects()
+    for oid, obj in sorted(objects.items()):
+        try:
+            for _ in store.walk(obj.root):
+                pass
+        except RefsError as exc:
+            unreadable += 1
+            finding("pages", f"the table of object {oid:#x} is unreadable: {exc}")
+    records = 0
+
+    def walk(oid, path, depth=0):
+        nonlocal records, unreadable
+        if depth > 64:
+            return
+        try:
+            entries = fs.list(oid)
+        except RefsError:
+            return
+        for e in entries:
+            if e.is_dir:
+                if not e.attributes & 0x400:
+                    walk(e.file_id[0], f"{path}/{e.name}", depth + 1)
+                continue
+            records += 1
+            try:
+                fs.streams(e)                 # reads the record's attribute and run blocks
+            except RefsError as exc:
+                unreadable += 1
+                finding("pages", f"{path}/{e.name}: its record's blocks are unreadable: {exc}")
+    walk(0x600, "")
+    bad_blocks = sorted({block for _table, block in store.stats.checksums_bad[bad_before:]})
+    for block in bad_blocks:
+        finding("pages", f"metadata block {block} fails its checksum: damaged, or edited after Windows wrote it")
+    coverage["metadata pages"] = (f"{len(objects)} objects, {len(store.checkpoint.roots)} checkpoint trees, "
+                                  f"{records} file records; {store.stats.pages - before} blocks read; checksums "
+                                  f"{store.stats.checksums_ok - ok_before} ok, {len(bad_blocks)} bad block(s); "
+                                  f"{unreadable} unreadable")
+    coverage["integrity streams"] = ("not checked: integrity-stream data checksums are not decoded on ReFS 1.x yet"
+                                     if integrity else "not checked (--integrity; not decoded on ReFS 1.x yet)")
     return coverage, findings

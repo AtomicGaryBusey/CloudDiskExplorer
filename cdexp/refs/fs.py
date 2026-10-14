@@ -199,6 +199,49 @@ class RefsFS:
                 out.append(entry)
         return out
 
+    # -- what deleted-entry recovery (history.py) needs, per format version -----------------------------------------
+
+    @staticmethod
+    def page_rows(page: bytes):
+        """Every row a directory page holds, live or not: (live, key, value)."""
+        return all_rows(page, 0x50)
+
+    def page_position(self, page: bytes) -> tuple[int, int]:
+        """(physical first cluster, clock) of a page, from its header."""
+        try:
+            physical = self.store.translate(struct.unpack_from("<Q", page, 0x20)[0])
+        except RefsError:
+            physical = -1
+        return physical, struct.unpack_from("<Q", page, 0x10)[0]
+
+    def old_table_pages(self, directories: list[int], log=lambda *_: None):
+        """Leaf pages of directory tables anywhere on the volume that are not the live ones (old copy-on-write
+        copies): (directory object ID, page, physical cluster). Reads every cluster."""
+        store = self.store
+        live_pages = set()
+        for oid in directories:
+            obj = store.objects().get(oid)
+            if obj:
+                live_pages.update(store.translate(lcn) for lcn in obj.root.lcns[:store.slots] if lcn)
+        total = store.boot.clusters
+        for lcn in range(0, total - store.slots + 1):
+            if lcn and lcn % 262144 == 0:
+                log(f"  {lcn * store.cluster >> 20} of {total * store.cluster >> 20} MiB")
+            try:
+                head = store.read(lcn * store.cluster, 0x50)
+            except RefsError:
+                break
+            if head[:4] != b"MSB+":
+                continue
+            table, = struct.unpack_from("<Q", head, 0x48)
+            if table < ROOT or table >= 1 << 40 or lcn in live_pages:
+                continue
+            page = store.read_clusters(lcn, store.slots)
+            header = 0x50 + struct.unpack_from("<I", page, 0x50)[0]
+            if header + 0x10 > len(page) or page[header + 0x0C]:
+                continue                                     # index pages hold no names
+            yield table, page, lcn
+
     def deleted(self, oid: int, live_ids: set | None = None) -> list[Entry]:
         """Name rows still in the directory's pages but no longer in its key index (node slack): deleted, renamed
         or moved entries. A row whose file ID still has a live name is an older copy (a rename, or a move: pass
@@ -210,7 +253,7 @@ class RefsFS:
         live_ids = (live_ids or set()) | {e.file_id for e in self.list(oid)}
         out, seen = [], set()
         for page in self.store.leaf_pages(obj.root):
-            for live, key, value in all_rows(page, 0x50):
+            for live, key, value in self.page_rows(page):
                 if live:
                     continue
                 try:
