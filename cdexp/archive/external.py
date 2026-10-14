@@ -168,8 +168,27 @@ def _extract(fs, member, name: str):
     message = errors.read().decode("utf-8", "replace").strip()
     errors.close()
     size = out.seek(0, 2)
+    if code != 0 and size == member.size and _crc_matches(out, member):
+        out.seek(0)   # bsdtar failed after writing the member (on a later one): its CRC-32 says it is whole
+        return out
     if code != 0 or size != member.size:
         out.close()
+        if "solid archive support unavailable" in message:
+            raise ArchiveError("bsdtar (libarchive) does not read RAR 4 solid archives past their first member; "
+                               "a 7-Zip or unrar with RAR support would")
         raise ArchiveError(f"bsdtar could not extract it ({method}): " + (message or f"{size} of {member.size} bytes"))
     out.seek(0)
     return out
+
+
+def _crc_matches(out, member) -> bool:
+    import zlib
+
+    stored = member.info.get("crc32")
+    if stored is None:
+        return False
+    out.seek(0)
+    crc = 0
+    while block := out.read(COPY):
+        crc = zlib.crc32(block, crc)
+    return crc == stored

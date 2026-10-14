@@ -7,6 +7,7 @@ it (a local file, or a URL with the same query, as a differencing disk's parent 
     X.z01, X.z02, ..., X.zip                a split zip (Info-ZIP zip -s); X.zip or X.z01 may be named
     X.part1.rar, X.part2.rar, ...           RAR volumes (any digit width)
     X.rar, X.r00, X.r01, ...                RAR volumes, old naming
+    A.cab, then the name each cabinet records as the next one (cabinet sets: the names are in the headers)
 
 The parts are joined end to end (`ConcatDisk`), with the place where each starts kept (`boundaries`): a byte
 split needs nothing more; a split zip's offsets count from the start of the part they name, and a RAR volume
@@ -80,8 +81,71 @@ def _exists(source: str) -> bool:
     return os.path.isfile(source)
 
 
+def _head(source: str, n: int) -> bytes:
+    if source.startswith(("http://", "https://")):
+        from .blob import RemoteDisk, RemoteError
+
+        try:
+            disk = RemoteDisk(source)
+        except (RemoteError, OSError):
+            return b""
+        try:
+            disk.seek(0)
+            return disk.read(min(n, disk.size))
+        finally:
+            disk.close()
+    try:
+        with open(source, "rb") as f:
+            return f.read(n)
+    except OSError:
+        return b""
+
+
+def _cab_next(head: bytes) -> tuple[bool, str | None]:
+    """(has a previous cabinet, the next cabinet's name) from a cabinet header."""
+    import struct
+
+    if len(head) < 36 or head[:4] != b"MSCF":
+        return False, None
+    flags, = struct.unpack_from("<H", head, 30)
+    at = 36
+    if flags & 4:
+        reserve, = struct.unpack_from("<H", head, at)
+        at += 4 + reserve
+    for wanted in (1, 2):
+        if flags & wanted:
+            names = []
+            for _ in range(2):
+                end = head.find(b"\0", at)
+                if end < 0:
+                    return bool(flags & 1), None
+                names.append(head[at:end].decode("cp1252", "replace"))
+                at = end + 1
+            if wanted == 2:
+                return bool(flags & 1), names[0]
+    return bool(flags & 1), None
+
+
+def cabinet_set(source: str) -> list[str] | None:
+    """A cabinet set from its first cabinet: each header names the next cabinet, found beside it."""
+    has_previous, nxt = _cab_next(_head(source, 4096))
+    if has_previous or not nxt:
+        return None
+    found = [source]
+    while nxt and len(found) < MAX_PARTS:
+        path = sibling(source, nxt.replace("\\", "/").rsplit("/", 1)[-1])
+        head = _head(path, 4096)
+        if not head.startswith(b"MSCF"):
+            break
+        found.append(path)
+        _, nxt = _cab_next(head)
+    return found if len(found) > 1 else None
+
+
 def discover(source: str) -> list[str] | None:
     """The parts of the set `source` begins (two or more), or None when it is a single file."""
+    if source.lower().split("?", 1)[0].endswith(".cab"):
+        return cabinet_set(source)
     names = candidates(source)
     if names is None:
         return None

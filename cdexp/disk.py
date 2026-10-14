@@ -325,6 +325,20 @@ def _apfs_volumes(container: "Volume") -> list:
     return out
 
 
+def apply_archive_password(vol: Volume, saved: dict | None) -> None:
+    """Reopen an archive volume with the password(s) `cdexp unlock` saved: an encrypted file list, or encrypted
+    members."""
+    password = (saved or {}).get("passwords") or (saved or {}).get("password")
+    if password is None or not (vol.tree or "").startswith("archive:"):
+        return
+    from .archive import ArchiveError, open_archive
+
+    try:
+        vol.fs_type, vol.fs = "archive", open_archive(vol.fh, vol.tree[len("archive:"):], password=password)
+    except ArchiveError as exc:
+        vol.fh.cdexp_unreadable = str(exc)
+
+
 def _layout_cache(disk):
     return disk.cache_path / "volumes.json" if getattr(disk, "cache_path", None) else None
 
@@ -519,14 +533,7 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
             else:
                 return f"{vol.encryption}:locked"
         vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
-        password = keys.get(vol.label, {}).get("password")
-        if password is not None and (vol.tree or "").startswith("archive:"):
-            from .archive import ArchiveError, open_archive
-
-            try:   # the password from `cdexp unlock`: an encrypted file list, or encrypted members
-                vol.fs_type, vol.fs = "archive", open_archive(vol.fh, vol.tree[len("archive:"):], password=password)
-            except ArchiveError as exc:
-                vol.fh.cdexp_unreadable = str(exc)
+        apply_archive_password(vol, keys.get(vol.label))
         kind = vol.fs_type
         return f"{vol.encryption}:{kind}" if vol.encryption else kind
 

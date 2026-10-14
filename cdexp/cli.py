@@ -1210,31 +1210,37 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     log(str(session.disk.stats))
     return len(targets) - copied
 
-def _read_password(args) -> str:
-    """An archive password: from a file (its first line), from standard input, or typed at a prompt. Never taken
-    as a command-line argument, which other users and shell histories can see."""
+def _read_password(args) -> list[str]:
+    """Archive passwords: from a file or standard input (one per line, tried in order: members of one archive can
+    have different passwords), or one typed at a prompt. Never taken as a command-line argument, which other users
+    and shell histories can see."""
     if args.password_file:
-        text = Path(args.password_file).expanduser().read_text(encoding="utf-8")
-        return text.splitlines()[0] if text else ""
-    if args.password_stdin:
-        return sys.stdin.readline().rstrip("\r\n")
-    if not sys.stdin.isatty():
+        lines = Path(args.password_file).expanduser().read_text(encoding="utf-8").splitlines()
+    elif args.password_stdin:
+        lines = [line.rstrip("\r\n") for line in sys.stdin]
+    elif not sys.stdin.isatty():
         raise SystemExit("give the archive password with --password-file FILE or --password-stdin")
-    import getpass
+    else:
+        import getpass
 
-    return getpass.getpass("archive password: ")
+        lines = [getpass.getpass("archive password: ")]
+    passwords = [line for line in lines if line]
+    if not passwords:
+        raise SystemExit("no password given")
+    return passwords
 
 
 def _unlock_archive(args, disk, vol) -> None:
     from .archive import ArchiveError, check_password, open_archive
 
-    password = _read_password(args)
+    passwords = _read_password(args)
     try:
-        fs = open_archive(vol.fh, vol.tree[len("archive:"):], password=password)
+        fs = open_archive(vol.fh, vol.tree[len("archive:"):], password=passwords)
         checked = check_password(fs)
     except ArchiveError as exc:
         raise SystemExit(f"the password does not unlock this archive: {exc}")
-    path = save_key(args.disk, args.volume, {"password": password})
+    key = {"password": passwords[0]} if len(passwords) == 1 else {"password": passwords[0], "passwords": passwords}
+    path = save_key(args.disk, args.volume, key)
     log(f"password checked: {checked}")
     log(f"password saved to {path} (mode 0600)")
     disk.close()
@@ -2376,9 +2382,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--recovery-password", help="BitLocker 48-digit recovery password")
     p.add_argument("--passphrase", help="LUKS passphrase")
     p.add_argument("--password-file", metavar="FILE",
-                   help="archives (zip, 7z): a file whose first line is the password (without these two options, "
-                        "the password is asked for at a prompt)")
-    p.add_argument("--password-stdin", action="store_true", help="archives: read the password from standard input")
+                   help="archives (zip, 7z, RAR): a file holding the password, or several, one per line (without these "
+                        "two options, one password is asked for at a prompt)")
+    p.add_argument("--password-stdin", action="store_true",
+                   help="archives: read the password (or several, one per line) from standard input")
     p.add_argument("--keyfile", help="LUKS key file")
     p.add_argument("--keyvault", action="store_true", help="fetch the Azure Disk Encryption key from Key Vault")
     p.add_argument("--snapshot", help="with --keyvault: snapshot name or ID (default: from `azure open`)")

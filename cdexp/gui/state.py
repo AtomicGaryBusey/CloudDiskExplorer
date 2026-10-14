@@ -286,6 +286,9 @@ class VolumeState:
                             raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; "
                                                 "unlock it again", "locked") from None
                     vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
+                    from ..disk import apply_archive_password
+
+                    apply_archive_password(vol, saved)
                     if vol.encryption:
                         self.disk_state.remember(self.label, vol.encryption, vol.fs_type)
                     self.volume = vol
@@ -417,7 +420,8 @@ class DiskState:
         password is saved), else None."""
         from ..archive import ArchiveError, open_archive
 
-        password = keys.get(vol.label, {}).get("password")
+        saved = keys.get(vol.label, {})
+        password = saved.get("passwords") or saved.get("password")
         reason = getattr(vol.fh, "cdexp_unreadable", "") or ""
         if vol.fs is None:
             if "encrypted" not in reason:

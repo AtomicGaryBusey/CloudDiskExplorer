@@ -270,9 +270,10 @@ class SevenZipFS(ArchiveFS):
     kind = "7z"
     decrypts = True   # AES-256, with the password from `cdexp unlock`
 
-    def __init__(self, fh, password: str | None = None):
+    def __init__(self, fh, password=None):
         super().__init__(fh)
-        self.password = password
+        self.passwords = [password] if isinstance(password, str) else list(password or [])
+        self.password = self.passwords[0] if self.passwords else None
         self.header_encrypted = False   # the file list itself is encrypted
         self._keys: dict[bytes, tuple[bytes, bytes]] = {}
         fh.seek(0)
@@ -316,16 +317,22 @@ class SevenZipFS(ArchiveFS):
             if encrypted and self.password is None:
                 raise ArchiveError("the file list is encrypted (7z header encryption): unlock the volume with its "
                                    "password (cdexp unlock -v VOLUME --password-file FILE)")
-            try:
-                stream = self._folder_stream(packed, 0)
-                data = stream.read(folder.size)
-            except ArchiveError:
-                if encrypted:
-                    raise ArchiveError("wrong password: the encrypted file list does not decrypt") from None
-                raise
+            data = None
+            for password in (self.passwords if encrypted else [self.password]):
+                self.password = password
+                try:
+                    candidate = self._folder_stream(packed, 0).read(folder.size)
+                except ArchiveError:
+                    if encrypted:
+                        continue
+                    raise
+                if encrypted and folder.crc is not None and zlib.crc32(candidate) != folder.crc:
+                    continue
+                data = candidate
+                break
+            if data is None:
+                raise ArchiveError("wrong password: the encrypted file list does not decrypt")
             if folder.crc is not None and zlib.crc32(data) != folder.crc:
-                if encrypted:
-                    raise ArchiveError("wrong password: the encrypted file list does not decrypt")
                 self.problems.append("the decoded 7z header fails its CRC")
         raise ArchiveError("7z header nested too deeply")
 

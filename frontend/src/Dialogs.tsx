@@ -338,7 +338,7 @@ export function UnlockDialog({
               {archive ? (
                 <span>
                   Volume <b className="mono">{request.volume.label}</b> on {request.disk} is a password-protected archive
-                  (zip ZipCrypto or AES, or 7z AES). Cloud Disk Explorer checks the password on an encrypted member (or the
+                  (zip ZipCrypto or AES, 7z AES, RAR 3/4 or 5 AES). Cloud Disk Explorer checks the password on an encrypted member (or the
                   encrypted file list), then saves it with 0600 permissions, as{" "}
                   <span className="mono">cdexp unlock --password-file</span> does. Decryption happens on this computer.
                 </span>

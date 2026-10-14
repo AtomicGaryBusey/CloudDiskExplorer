@@ -22,22 +22,23 @@ TYPES = {0: "none", 1: "MSZIP", 2: "Quantum", 3: "LZX"}
 FRAME = 32768
 
 
-class CabFS(ArchiveFS):
-    kind = "cab"
+class _Cabinet:
+    """One cabinet's header, folders and where its file list is, at `base` in the (joined) stream."""
 
-    def __init__(self, fh):
-        super().__init__(fh)
-        fh.seek(0)
+    def __init__(self, fh, base: int):
+        fh.seek(base)
         head = fh.read(36)
         if len(head) < 36 or head[:4] != b"MSCF":
-            raise ArchiveError("not a cabinet")
-        (self.size, self.files_offset, minor, major, self.folder_count, self.file_count, self.flags,
+            raise ArchiveError("not a cabinet" if base == 0 else f"the part at offset {base} is not a cabinet")
+        (self.size, files_offset, minor, major, folder_count, self.file_count, self.flags,
          self.set_id, self.index) = struct.unpack_from("<4xI4xI4xBBHHHHH", head, 4)
+        self.base = base
         self.version = f"{major}.{minor}"
+        self.files_offset = base + files_offset
         at = 36
         self.reserve_header = self.reserve_folder = self.reserve_data = 0
-        fh.seek(0)
-        block = fh.read(min(max(self.files_offset, 36) + 65536, 1 << 20))
+        fh.seek(base)
+        block = fh.read(min(max(files_offset, 36) + 65536, 1 << 20))
         if self.flags & 4:
             self.reserve_header, self.reserve_folder, self.reserve_data = struct.unpack_from("<HBB", block, at)
             at += 4 + self.reserve_header
@@ -48,87 +49,152 @@ class CabFS(ArchiveFS):
         if self.flags & 2:
             self.next, at = _cstring(block, at)
             _, at = _cstring(block, at)
-        self.folders = []
-        for _ in range(self.folder_count):
+        self.folders = []   # (offset of its first data block in the stream, number of blocks, compression)
+        for _ in range(folder_count):
             start, blocks, kind = struct.unpack_from("<IHH", block, at)
-            self.folders.append((start, blocks, kind))
+            self.folders.append((base + start, blocks, kind))
             at += 8 + self.reserve_folder
-        self._block = block
+        self.block = block   # the header, and the file list when it is near
+
+
+class CabFS(ArchiveFS):
+    kind = "cab"
+
+    def __init__(self, fh):
+        super().__init__(fh)
+        from ..parts import boundaries_of
+
+        bounds = boundaries_of(fh) or [(0, None)]
+        self.cabinets = [_Cabinet(fh, base) for base, _ in bounds]
+        first = self.cabinets[0]
+        self.version, self.flags, self.index = first.version, first.flags, first.index
+        # Folders across the set: a cabinet's first folder continues the previous cabinet's last one when the two
+        # say so (flags "has previous" and "has next").
+        self.folders: list[dict] = []          # {"kind": compression, "parts": [(cabinet, start, blocks)]}
+        self._map: dict[tuple[int, int], int] = {}
+        for i, cab in enumerate(self.cabinets):
+            for f, (start, count, kind) in enumerate(cab.folders):
+                if f == 0 and i and cab.flags & 1 and self.cabinets[i - 1].flags & 2 and self.folders:
+                    folder = len(self.folders) - 1
+                    self.folders[folder]["parts"].append((i, start, count))
+                else:
+                    folder = len(self.folders)
+                    self.folders.append({"kind": kind, "parts": [(i, start, count)]})
+                self._map[(i, f)] = folder
         self._streams: dict[int, io.RawIOBase] = {}
 
     def summary(self) -> str:
         kinds = sorted({TYPES.get(k & 0x0F, f"type {k & 0x0F}") + (f":{(k >> 8) & 0x1F}" if k & 0x0F == 3 else "")
-                        for _, _, k in self.folders})
+                        for k in (f["kind"] for f in self.folders)})
         text = f"cabinet (version {self.version}; {', '.join(kinds) or 'empty'})"
-        if self.flags & 3:
+        if len(self.cabinets) > 1:
+            text += f", a set of {len(self.cabinets)} cabinets"
+        elif self.flags & 3:
             text += f", cabinet {self.index + 1} of a set"
         return text
 
     def _scan(self) -> list[Member]:
-        block, at = self._block, self.files_offset
-        if at + 16 * self.file_count > len(block):
-            self.fh.seek(at)
-            block, at = self.fh.read(1 << 22), 0
-        out = []
-        for n in range(self.file_count):
-            if at + 16 > len(block):
-                self.problems.append(f"the file list ends after {n} of {self.file_count} files")
-                break
-            size, offset, folder, date, time, attrs = struct.unpack_from("<IIHHHH", block, at)
-            end = block.find(b"\0", at + 16)
-            if end < 0:
-                self.problems.append(f"file record {n} has no end")
-                break
-            raw = block[at + 16:end]
-            at = end + 1
-            name = raw.decode("utf-8", "surrogateescape") if attrs & 0x80 else raw.decode("cp1252", "replace")
-            m = Member(stored=name, kind="file", size=size, ref=n + 1, backslash=True, mtime=dos_time(date, time),
-                       attributes=attrs & 0x37)   # read-only, hidden, system, archive (0x40 run after extract, 0x80 UTF-8)
-            if attrs & 0x40:
-                m.info["note"] = "marked to run after extraction (attribute 0x40)"
-            m.info["_folder"], m.info["_offset"] = folder, offset
-            if folder >= 0xFFFD:
-                m.info["split"] = {0xFFFD: "continues from the previous cabinet",
-                                   0xFFFE: "continues into the next cabinet",
-                                   0xFFFF: "continues from the previous cabinet into the next"}[folder]
-            elif folder < len(self.folders):
-                kind = self.folders[folder][2]
-                m.info["method"] = TYPES.get(kind & 0x0F, f"type {kind & 0x0F}") + \
-                    (f" (window 2^{(kind >> 8) & 0x1F})" if kind & 0x0F == 3 else "")
-            else:
-                m.info["note"] = f"names folder {folder}, which the cabinet does not have"
-            out.append(m)
+        out, seen = [], set()
+        last = len(self.cabinets) - 1
+        for i, cab in enumerate(self.cabinets):
+            block, at = cab.block, cab.files_offset - cab.base
+            if at + 16 * cab.file_count > len(block):
+                self.fh.seek(cab.files_offset)
+                block, at = self.fh.read(1 << 22), 0
+            for n in range(cab.file_count):
+                if at + 16 > len(block):
+                    self.problems.append(f"the file list ends after {n} of {cab.file_count} files")
+                    break
+                size, offset, folder, date, time, attrs = struct.unpack_from("<IIHHHH", block, at)
+                end = block.find(b"\0", at + 16)
+                if end < 0:
+                    self.problems.append(f"file record {n} has no end")
+                    break
+                raw = block[at + 16:end]
+                at = end + 1
+                name = raw.decode("utf-8", "surrogateescape") if attrs & 0x80 else raw.decode("cp1252", "replace")
+                split = None
+                if folder in (0xFFFD, 0xFFFF):      # continued from the previous cabinet: this one's first folder
+                    local = 0
+                    if i == 0:
+                        split = "continues from a cabinet that is not here"
+                elif folder == 0xFFFE:              # continued into the next cabinet: this one's last folder
+                    local = len(cab.folders) - 1
+                else:
+                    local = folder
+                if folder in (0xFFFE, 0xFFFF) and i == last and not split:
+                    split = "continues into a cabinet that is not here"
+                gid = self._map.get((i, local))
+                key = (gid, offset, size, raw)
+                if gid is not None and key in seen:
+                    continue   # the same file, listed again by the next cabinet of the set
+                seen.add(key)
+                m = Member(stored=name, kind="file", size=size, ref=len(out) + 1, backslash=True,
+                           mtime=dos_time(date, time), attributes=attrs & 0x37)
+                if attrs & 0x40:
+                    m.info["note"] = "marked to run after extraction (attribute 0x40)"
+                m.info["_folder"], m.info["_offset"] = gid, offset
+                if split:
+                    m.info["split"] = split
+                elif gid is None:
+                    m.info["note"] = f"names folder {folder}, which the cabinet does not have"
+                else:
+                    kind = self.folders[gid]["kind"]
+                    m.info["method"] = TYPES.get(kind & 0x0F, f"type {kind & 0x0F}") + \
+                        (f" (window 2^{(kind >> 8) & 0x1F})" if kind & 0x0F == 3 else "")
+                    pieces = {c for c, _, _ in self.folders[gid]["parts"]}
+                    if len(pieces) > 1:
+                        m.info["volumes"] = f"in a folder over {len(pieces)} cabinets"
+                out.append(m)
         return out
 
     def _blocks(self, folder: int):
-        """The folder's data blocks: (offset of the payload, packed size, unpacked size)."""
-        start, count, _ = self.folders[folder]
-        out, at = [], start
+        """The folder's data blocks in order: (pieces, packed, unpacked, checks). A block split between two
+        cabinets (its first part has an unpacked size of 0) is one block of two pieces. `pieces` are (offset,
+        length) of compressed bytes; `checks` are (stored checksum, the 4 size bytes it covers) per piece."""
         fh = self.fh
-        fh.seek(at)
-        for _ in range(count):
-            head = fh.read(8 + self.reserve_data)
-            if len(head) < 8:
-                raise ArchiveError("cabinet data ends early")
-            _, packed, unpacked = struct.unpack_from("<IHH", head)
-            payload = at + 8 + self.reserve_data
-            out.append((payload, packed, unpacked))
-            at = payload + packed
-            fh.seek(at)
-        return out
+        pending, pending_checks = [], []
+        for cabinet, start, count in self.folders[folder]["parts"]:
+            reserve = self.cabinets[cabinet].reserve_data
+            at = start
+            for n in range(count):
+                fh.seek(at)
+                head = fh.read(8 + reserve)
+                if len(head) < 8:
+                    raise ArchiveError("cabinet data ends early")
+                stored, packed, unpacked = struct.unpack_from("<IHH", head)
+                payload = at + 8 + reserve
+                at = payload + packed
+                pending.append((payload, packed))
+                pending_checks.append((stored, head[4:8]))
+                if unpacked == 0 and n == count - 1:
+                    continue   # split: the rest of this block starts the next cabinet's part
+                yield pending, sum(p for _, p in pending), unpacked, pending_checks
+                pending, pending_checks = [], []
+        if pending:
+            raise ArchiveError("a data block continues into a cabinet that is not here")
 
     def verify(self, member: Member):
         """(all good, text) for the checksums of the data blocks the member's bytes come from; None if none recorded."""
         folder = member.info.get("_folder")
-        if folder is None or folder >= len(self.folders):
+        if folder is None:
             return None
-        sums = self._block_sums(folder)
         start, end = member.info["_offset"], member.info["_offset"] + member.size
         position, used = 0, []
-        for (_, _, unpacked), verdict in zip(self._blocks(folder), sums):
+        for pieces, _, unpacked, checks in self._blocks(folder):
             if position < end and position + unpacked > start or (member.size == 0 and position == start):
-                used.append(verdict)
+                verdicts = []
+                for (offset, length), (stored, sizes) in zip(pieces, checks):
+                    if stored == 0:
+                        verdicts.append(None)
+                        continue
+                    self.fh.seek(offset)
+                    verdicts.append(checksum(sizes, checksum(self.fh.read(length), 0)) == stored)
+                known = [v for v in verdicts if v is not None]
+                used.append(None if not known else all(known))
             position += unpacked
+            if position >= end and used:
+                break
         recorded = [v for v in used if v is not None]
         if not recorded:
             return None
@@ -137,39 +203,21 @@ class CabFS(ArchiveFS):
             return False, f"{bad} of {len(used)} data block(s) fail their checksum"
         return True, f"{len(recorded)} data block checksum(s) match"
 
-    def _block_sums(self, folder: int) -> list:
-        """Per data block of the folder: True/False for its checksum, None when the cabinet left it zero."""
-        cached = getattr(self, "_sums", {}).get(folder)
-        if cached is not None:
-            return cached
-        start, count, _ = self.folders[folder]
-        out, at = [], start
-        for _ in range(count):
-            self.fh.seek(at)
-            head = self.fh.read(8 + self.reserve_data)
-            stored, packed, unpacked = struct.unpack_from("<IHH", head)
-            data = self.fh.read(packed)
-            if stored == 0:
-                out.append(None)
-            else:
-                out.append(checksum(head[4:8], checksum(data, 0)) == stored)
-            at += 8 + self.reserve_data + packed
-        self._sums = getattr(self, "_sums", {})
-        self._sums[folder] = out
-        return out
-
     def _folder_stream(self, folder: int):
         stream = self._streams.get(folder)
         if stream is None:
-            kind = self.folders[folder][2]
+            kind = self.folders[folder]["kind"]
             method = kind & 0x0F
-            blocks = self._blocks(folder)
             if method == 0:
                 from ..optical import RunStream
 
-                stream = RunStream(self.fh, [(o, u) for o, _, u in blocks], sum(u for _, _, u in blocks))
+                runs, size = [], 0
+                for pieces, _, unpacked, _ in self._blocks(folder):
+                    runs.extend(pieces)
+                    size += unpacked
+                stream = RunStream(self.fh, runs, size)
             elif method in (1, 3):
-                stream = BlockStream(self.fh, blocks, method, (kind >> 8) & 0x1F)
+                stream = BlockStream(self.fh, lambda: self._blocks(folder), method, (kind >> 8) & 0x1F)
             else:
                 raise ArchiveError(f"{TYPES.get(method, method)} compression is not decompressed")
             self._streams[folder] = stream
@@ -181,7 +229,7 @@ class CabFS(ArchiveFS):
         if member.info.get("split"):
             raise ArchiveError(f"{member.info['split']}: needs the other cabinets of the set")
         folder = member.info["_folder"]
-        if folder >= len(self.folders):
+        if folder is None:
             raise ArchiveError(member.info.get("note", "no such folder"))
         stream = self._folder_stream(folder)
         if isinstance(stream, RunStream):   # stored: map straight to the cabinet's bytes
@@ -226,24 +274,48 @@ def _cstring(block: bytes, at: int) -> tuple[str, int]:
 
 class BlockStream(io.RawIOBase):
     """A compressed cabinet folder, decompressed block by block. Each block's output is kept for the next block
-    (MSZIP's dictionary, LZX's window); a read behind the current block starts again from the first block."""
+    (MSZIP's dictionary, LZX's window); a read behind the current block starts again from the first block.
 
-    def __init__(self, fh, blocks, method: int, window_bits: int):
-        self.fh, self.blocks, self.method, self.window_bits = fh, blocks, method, window_bits
-        self.starts = []
-        total = 0
-        for _, _, unpacked in blocks:
-            self.starts.append(total)
-            total += unpacked
-        self.size = total
+    `blocks` yields (pieces, packed, unpacked) in order, where pieces are the (offset, length) runs of the block's
+    compressed bytes (two when a block is split between two cabinets of a set). It is read lazily: a folder of a
+    large remote cabinet can have tens of thousands of blocks, and only those up to the wanted data are fetched."""
+
+    def __init__(self, fh, blocks, method: int, window_bits: int, size: int | None = None):
+        from .stream import Prefetcher
+
+        self.fh, self.method, self.window_bits = fh, method, window_bits
+        self._iter = iter(blocks())
+        self.known: list = []          # blocks found so far
+        self.starts: list[int] = []
+        self._end = 0                  # unpacked bytes covered by the known blocks
+        self._done = False
+        self.size = size if size is not None else 1 << 62
+        self._ahead = Prefetcher(fh)
+        from collections import OrderedDict
+
+        self._frames: OrderedDict[int, bytes] = OrderedDict()   # recently decoded blocks, so reading back is free
         self.pos = 0
         self._reset()
 
+    KEEP = 512   # decoded blocks kept (16 MiB)
+
     def _reset(self):
         self.next_block = 0
-        self.current = (-1, b"")      # (block index, its output)
         self.history = b""            # MSZIP: the previous block's output
         self.lzx = LzxDecoder(self.window_bits) if self.method == 3 else None
+
+    def _discover(self, upto: int) -> None:
+        """Find blocks until one covers unpacked offset `upto`, or there are no more."""
+        while not self._done and self._end <= upto:
+            try:
+                block = next(self._iter)
+            except StopIteration:
+                self._done = True
+                self.size = min(self.size, self._end)
+                return
+            self.known.append(block)
+            self.starts.append(self._end)
+            self._end += block[2]
 
     def readable(self):
         return True
@@ -260,9 +332,12 @@ class BlockStream(io.RawIOBase):
 
     def _decode_next(self) -> bytes:
         index = self.next_block
-        offset, packed, unpacked = self.blocks[index]
-        self.fh.seek(offset)
-        data = self.fh.read(packed)
+        pieces, packed, unpacked = self.known[index][:3]
+        data = b""
+        for offset, length in pieces:
+            self._ahead.need(offset, None)
+            self.fh.seek(offset)
+            data += self.fh.read(length)
         if len(data) < packed:
             raise ArchiveError("cabinet data ends early")
         if self.method == 1:
@@ -282,20 +357,31 @@ class BlockStream(io.RawIOBase):
         return out
 
     def readinto(self, buffer):
-        want = min(len(buffer), max(0, self.size - self.pos))
-        done = 0
-        while done < want:
-            from bisect import bisect_right
+        from bisect import bisect_right
 
+        done, want = 0, len(buffer)
+        while done < want:
+            self._discover(self.pos)
+            if self.pos >= self._end:
+                break
             index = bisect_right(self.starts, self.pos) - 1
-            if self.current[0] != index:
+            block = self._frames.get(index)
+            if block is not None:
+                self._frames.move_to_end(index)
+            else:
                 if index < self.next_block:
-                    self._reset()
+                    self._reset()   # behind what is kept: decode again from the folder's first block
                 while self.next_block <= index:
-                    self.current = (self.next_block, self._decode_next())
-            block = self.current[1]
+                    number = self.next_block
+                    decoded = self._decode_next()
+                    self._frames[number] = decoded
+                    if len(self._frames) > self.KEEP:
+                        self._frames.popitem(last=False)
+                block = self._frames[index]
             inside = self.pos - self.starts[index]
             chunk = block[inside:inside + want - done]
+            if not chunk:
+                break
             buffer[done:done + len(chunk)] = chunk
             done += len(chunk)
             self.pos += len(chunk)
@@ -322,6 +408,13 @@ class _Bits:
         self.data, self.pos, self.buf, self.count = b"", 0, 0, 0
 
     def feed(self, data: bytes) -> None:
+        """The next frame's bytes. Words loaded from past the end of the last ones were zeros standing in for
+        bytes not given yet: drop them (they are the newest bits), so this data continues the stream."""
+        past = self.pos - len(self.data)
+        if past > 0 and self.count:
+            dropped = min(self.count, past * 8)
+            self.buf >>= dropped
+            self.count -= dropped
         self.data, self.pos = data, 0
 
     def ensure(self, n: int) -> None:
@@ -338,6 +431,19 @@ class _Bits:
         self.ensure(n)
         self.count -= n
         return (self.buf >> self.count) & ((1 << n) - 1)
+
+    def align_bytes(self) -> None:
+        """Before an uncompressed block: skip 1 to 16 bits (16 when already on a word boundary), then give back
+        the whole words already loaded into the buffer, so raw bytes are read from the right place."""
+        partial = self.count % 16
+        if partial:
+            self.count -= partial
+        elif self.count >= 16:
+            self.count -= 16
+        else:
+            self.pos += 2
+        self.pos -= self.count // 8
+        self.count, self.buf = 0, 0
 
     def align_frame(self) -> None:
         """At a frame's end: drop the bits left in the current 16-bit word."""
@@ -442,10 +548,7 @@ class LzxDecoder:
             _lengths(b, self.len_lengths, 0, NUM_LEN_SYMS)
             self.lengths = _Huffman(self.len_lengths, "length tree") if any(self.len_lengths) else None
         elif self.block_type == 3:
-            if b.count == 0:
-                b.ensure(16)   # aligned already: the next 16 bits are padding
-            b.count = 0
-            b.buf = 0
+            b.align_bytes()
             self.recent = list(struct.unpack("<III", b.raw(12)))
         else:
             raise ArchiveError(f"LZX: invalid block type {self.block_type}")
@@ -458,7 +561,7 @@ class LzxDecoder:
                 self.e8_size = (b.read(16) << 16) | b.read(16)
             self.header_read = True
         out = self.out
-        start = len(out)
+        start = self._frame_start   # a match of the previous frame may already have produced some of this one
         end = start + size
         while len(out) < end:
             if self.block_left == 0:
@@ -517,20 +620,23 @@ class LzxDecoder:
             self.block_left -= len(out) - (target - take)
             if self.block_left < 0:   # the last match ran into the next block: counted against it
                 self._overrun, self.block_left = -self.block_left, 0
-        if len(out) != end:
-            raise ArchiveError("LZX: a match runs past the end of the frame")
+        # A match may run past the frame's end (Microsoft's compressor does this; libarchive allows it): the bytes
+        # beyond belong to the next frame.
         b.align_frame()
         frame = bytearray(out[start:end])
         if self.e8_size and self.frames < 32768 and size > 10:
             _undo_e8(frame, self.offset + start, self.e8_size)
         self.frames += 1
-        if len(out) > 2 * self.window:   # keep only the window
-            drop = len(out) - self.window
+        self._frame_start = end
+        if len(out) > 2 * self.window:   # keep only the window (and what the next frame already has)
+            drop = min(len(out) - self.window, self._frame_start)
             del out[:drop]
             self.offset += drop
+            self._frame_start -= drop
         return bytes(frame)
 
     _odd = False
+    _frame_start = 0
     _overrun = 0
 
 

@@ -126,6 +126,7 @@ class ArchiveFS:
         self.comment: str | None = None
         self.label = ""
         self.password: str | None = None   # from `cdexp unlock`: decrypts encrypted members
+        self.passwords: list[str] = []      # all those given (a password file may hold several)
 
     # -- what subclasses provide ---------------------------------------------------------------------
 
@@ -376,10 +377,15 @@ def locate(fh) -> tuple[str, int] | None:
     return name, at
 
 
-def open_archive(fh, kind: str | None = None, name_hint: str | None = None, password: str | None = None) -> ArchiveFS:
+def open_archive(fh, kind: str | None = None, name_hint: str | None = None, password=None) -> ArchiveFS:
+    """`password`: a password, or a list of them (tried in order where the format allows: zip and RAR members,
+    7z and RAR file lists)."""
+    passwords = [password] if isinstance(password, str) else list(password or [])
     with damage():
-        fs = _open_archive(fh, kind, name_hint, password)
-    fs.password = password
+        fs = _open_archive(fh, kind, name_hint, passwords or None)
+    fs.passwords = passwords
+    if getattr(fs, "password", None) is None or fs.password not in passwords:
+        fs.password = passwords[0] if passwords else None
     return fs
 
 
@@ -424,7 +430,7 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
     if kind == "rar":
         from .rar import RarFS
 
-        return RarFS(fh)
+        return RarFS(fh, password=password)
     raise ArchiveError(f"unknown archive kind {kind}")
 
 
@@ -459,7 +465,7 @@ def check_password(fs: ArchiveFS) -> str:
         if getattr(fs, "header_encrypted", False):
             return "the encrypted file list decrypts"
         raise ArchiveError("nothing in this archive is encrypted")
-    member = min(members, key=lambda m: m.size)
+    member = members[0]   # the first in archive order: in a solid archive, the one that needs no other
     with damage():
         data = fs.open(member).read(min(member.size, 1 << 20))
     crc = member.info.get("crc32")

@@ -240,7 +240,7 @@ class ZipFS(ArchiveFS):
 
         info = member.info
         last = None
-        for password in _password_bytes(self.password):
+        for password in _password_bytes(self.passwords or ([self.password] if self.password else None)):
             try:
                 if "_aes" in info:
                     strength, inner, _ = info["_aes"]
@@ -298,19 +298,20 @@ class ZipFS(ArchiveFS):
         return extract(self, member)
 
 
-def _password_bytes(password: str | None):
-    """The password as zip tools encode it: UTF-8 (Info-ZIP, 7-Zip), else the DOS code page (Windows Explorer)."""
-    if password is None:
+def _password_bytes(passwords):
+    """Each password as zip tools encode it: UTF-8 (Info-ZIP, 7-Zip), else the DOS code page (Windows Explorer)."""
+    if not passwords:
         raise ArchiveError("encrypted: unlock the volume with its password")
     seen = []
-    for encoding in ("utf-8", "cp437", "cp1252"):
-        try:
-            encoded = password.encode(encoding)
-        except UnicodeEncodeError:
-            continue
-        if encoded not in seen:
-            seen.append(encoded)
-            yield encoded
+    for password in passwords:
+        for encoding in ("utf-8", "cp437", "cp1252"):
+            try:
+                encoded = password.encode(encoding)
+            except UnicodeEncodeError:
+                continue
+            if encoded not in seen:
+                seen.append(encoded)
+                yield encoded
 
 
 def _extras(extra: bytes) -> dict[int, bytes]:

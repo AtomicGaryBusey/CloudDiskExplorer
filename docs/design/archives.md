@@ -59,8 +59,16 @@ jump), WinZip AES AE-1 and AE-2 (PBKDF2-HMAC-SHA1, AES in counter mode with WinZ
 the 2-byte password check, and for AE-2, which stores no CRC-32, the HMAC-SHA1 checked by `check-archive`), and
 7z AES-256 (SHA-256 key stretching over 2^N rounds, AES-CBC, any block decrypted on its own), including an
 encrypted file list. The password is never taken on the command line; it is saved 0600 with the volume keys.
-Listed, not decrypted: RAR encryption (RAR decompression is external, and neither bsdtar nor this 7-Zip build
-takes a password here; encrypted RAR headers cannot be listed), PKWARE strong encryption.
+RAR is decrypted too: RAR 5 (PBKDF2-HMAC-SHA256 key, password check value, CRC-32s made into MACs when flag
+0x02 says so) and RAR 3/4 (RAR's SHA-1 key derivation over 2^18 rounds, including its altered SHA-1 for passwords
+long enough to fill a block; no password check, so the CRC-32 decides), headers included. A stored member is
+decrypted here. A compressed one cannot be: RAR decompression is external, and bsdtar decrypts nothing. So a
+plain copy of the archive is written: every member decrypted (its AES padding cut off, by walking the RAR 5
+compressed blocks to the last one) and its encryption record removed, headers rewritten with new CRCs; bsdtar
+decompresses that. bsdtar 3.7.7 reads RAR 4 solid archives up to their first member only; it writes that member
+and then fails, which is accepted when the member's CRC-32 matches. Not decrypted: encrypted members of RAR volume
+sets, PKWARE strong encryption. Several passwords can be given; each member takes the first that fits (zip and
+RAR 5 by their password checks, RAR 3/4 by the CRC-32).
 
 ## Split sets
 
@@ -72,7 +80,10 @@ directory, the part it starts on and the offset in that part; the zip reader add
 volumes each begin with their own signature and main header: the RAR reader walks them in turn, and a file split
 across volumes (flagged "continues in the next" and "continues from the previous") becomes one member with its
 pieces in order; the last piece's header holds the whole file's CRC-32. bsdtar reads a set's compressed members
-from the volumes joined into one stream, as libarchive reads sets. Not joined yet: cabinet sets.
+from the volumes joined into one stream, as libarchive reads sets. A cabinet set is found from the first cabinet
+by the next-cabinet names in each header; a folder that continues into the next cabinet becomes one folder, a data
+block split between two cabinets (its first part has an unpacked size of 0) one block, and a file listed by both
+cabinets one member.
 
 ## Self-extracting archives
 
@@ -147,6 +158,13 @@ disk image in a zip without compression (`zip -0`) keeps it fast to read.
   sets (stored, compressed and solid; every member checked against its CRC-32); a raw image in three `.001` parts.
 - Decryption: zips made by Info-ZIP (ZipCrypto) and 7-Zip (WinZip AES-256, and an AE-2 copy), the 7z fixtures
   with encrypted data and an encrypted file list; wrong passwords refused by the check each format has.
-- Not yet tested on: Windows-made LZX cabinets of real size (no LZX cabinet larger than a few hundred bytes
-  was at hand; LZX is checked on libarchive's three), RAR archives with Windows NTFS streams and ACLs, zip
+- A real LZX cabinet: Microsoft's Windows Update offline-scan cabinet (`wsusscn2.cab`, 643 MB, LZX:21, one
+  folder of 22,372 blocks) read over HTTPS: listing takes one request; `index.xml` reads in seconds; the cabinet
+  inside it (`package2.cab`, itself LZX:21) passes `check-archive` for all 12,513 members, which checks both
+  layers of LZX output against the inner cabinet's block checksums; and the first 19 MB of the folder decode
+  byte for byte as bsdtar decodes them. This found two faults now fixed: a match may run past a 32 KiB frame
+  into the next (Microsoft's compressor does this), and the bit reader must not carry a word read past the end of
+  one frame's data into the next. Reading back within a member keeps the last 512 decoded blocks (16 MiB).
+  `test_real_lzx_cabinet_over_https` repeats it when `CDEXP_NETWORK_TESTS=1`.
+- Not yet tested on: RAR archives with Windows NTFS streams and ACLs, zip
   archives over 4 GiB written by real tools, tar files from Solaris or AIX.

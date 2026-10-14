@@ -343,8 +343,8 @@ a solid archive holds many files; the whole tar of a tar.gz).
 | tar (ustar, GNU, pax), plain or in gzip, bzip2, xz, Zstandard | everything, sparse members included (Zstandard: with Python 3.14 or the `zstandard` package, `pip install "CloudDiskExplorer[zstd]"`) | | |
 | .gz, .bz2, .xz, .zst holding one file | everything; concatenated streams | | |
 | 7z, self-extracting, split | LZMA, LZMA2, Deflate, BZip2, Copy, Zstandard; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters; AES-256 with a password ([unlock](#unlock)), the file list too | BCJ2, PPMd, ARM64, RISC-V | |
-| cab | none, MSZIP, LZX | | Quantum; files continuing in another cabinet |
-| RAR 4, RAR 5, self-extracting, volume sets | stored members | compressed members | encrypted members and headers; files continuing in a volume that is not there |
+| cab, sets | none, MSZIP, LZX | | Quantum; files continuing in a cabinet that is not there |
+| RAR 4, RAR 5, self-extracting, volume sets | stored members; AES (RAR 3/4, RAR 5) with a password, headers too | compressed members (decrypted first) | members after the first of a RAR 4 solid archive (bsdtar 3.7.7); encrypted members of volume sets; files continuing in a volume that is not there |
 
 A self-extracting 7z or RAR (an archive appended to a Windows or Linux program) is found in the first 4 MiB of
 the program; `info` says how many bytes of program come before it. Only a signature whose header passes its
@@ -382,10 +382,12 @@ the same folder, or at the same URL with the same SAS query), or given as `parts
 | `X.part1.rar`, `X.part2.rar`, ... | RAR volumes | each volume's headers read in turn; a file split across volumes is one member, its pieces joined (its CRC-32 is in the last piece) |
 | `X.rar`, `X.r00`, `X.r01`, ... | RAR volumes, old naming | as above |
 
+| `A.cab`, then the cabinets its header names | cabinet sets (`makecab`, installers) | a folder that continues into the next cabinet is joined, a data block split between two cabinets too; each file once |
+
 The last part of a split zip read alone lists every member and reads those stored in it; the others say they
 are on a part that is not there. Compressed RAR members of a volume set are read through bsdtar (given the
-volumes end to end, as libarchive reads sets) or 7-Zip. Cabinet sets (`cab` files continuing in the next) are
-not joined yet.
+volumes end to end, as libarchive reads sets) or 7-Zip. A cabinet set is found from its first cabinet by the
+names its headers record (renamed cabinets: give them as `parts:`).
 
 ### A file inside another source
 
@@ -1543,8 +1545,9 @@ cdexp unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase 
 cdexp unlock -v 0 [--password-file FILE | --password-stdin] ARCHIVE
 ```
 
-For an archive (zip encrypted with ZipCrypto or WinZip AES, or 7z encrypted with AES-256, its file list too),
-the password is read from the first line of `FILE`, from standard input, or typed at a prompt; it is never taken
+For an archive (zip encrypted with ZipCrypto or WinZip AES, 7z with AES-256, RAR 3/4 or RAR 5 with AES, file
+lists too), the passwords are read from `FILE` or standard input, one per line and tried in order (members of
+one archive can have different passwords), or one is typed at a prompt; it is never taken
 as an argument, where other users and the shell history would see it. Cloud Disk Explorer checks it by
 decrypting the smallest encrypted member (and its CRC-32, when small enough to read whole), or the encrypted
 file list, then saves it with mode 0600 like the other keys. Every command then reads the encrypted members:
@@ -1558,8 +1561,9 @@ cdexp unlock -v 0 --password-file case42.pw tests/fixtures/archives/encrypted-na
 cdexp cat tests/fixtures/archives/encrypted-names.7z /readme.txt
 ```
 
-RAR encryption is not decrypted (RAR compression is read through bsdtar or 7-Zip, which take no password here),
-nor is PKWARE's strong encryption (flag bit 6).
+A compressed RAR member is decrypted into a plain copy of the archive, which bsdtar decompresses: bsdtar 3.7.7
+reads RAR 4 solid archives up to their first member only, so later members of a solid RAR 4 archive are not read
+(the reason is given). PKWARE's strong encryption (zip flag bit 6) is not decrypted.
 
 | Option | Applies to | Meaning |
 |---|---|---|
@@ -1571,8 +1575,8 @@ nor is PKWARE's strong encryption (flag bit 6).
 | `--keyvault` | both | Fetch the Azure Disk Encryption secret for the snapshot from Key Vault, using `az` |
 | `--snapshot SNAPSHOT` | `--keyvault` | Snapshot name or resource ID. Default: the snapshot recorded by `azure open` for this `DISK` name. |
 | `--vault VAULT` | both | Try every Azure Disk Encryption secret in the Key Vault `VAULT` until one unlocks the volume. For volumes whose snapshot carries no encryption settings. |
-| `--password-file FILE` | archives | The archive's password: the first line of `FILE` |
-| `--password-stdin` | archives | The archive's password: one line from standard input. Without either option the password is asked for at a prompt |
+| `--password-file FILE` | archives | The archive's passwords, one per line of `FILE` |
+| `--password-stdin` | archives | The archive's passwords, one per line of standard input. Without either option one password is asked for at a prompt |
 | `--header LABEL:PATH` | LUKS | A detached LUKS header: the file `PATH` on volume `LABEL` of the same disk. Found automatically for Azure Disk Encryption, so you normally leave it out. With `--header`, the volume is treated as LUKS. |
 
 If several key options are given, the first in the order above is used.

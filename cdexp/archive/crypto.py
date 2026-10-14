@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import io
+import struct
 from .stream import ArchiveError
 
 def _aes():
@@ -234,3 +235,83 @@ class CbcStream(_Window):
         data = self.fh.read((last - first) * 16)
         plain = Cipher(algorithms.AES(self.key), modes.CBC(iv)).decryptor().update(data)
         return plain[offset - first * 16:offset - first * 16 + n]
+
+
+# -- RAR ------------------------------------------------------------------------------------------------------
+
+def rar5_keys(password: str, salt: bytes, count: int) -> tuple[bytes, bytes, bytes]:
+    """RAR 5 (RARLAB's RAR 5.0 format description): PBKDF2-HMAC-SHA256 of the UTF-8 password gives the AES-256 key
+    (2^count rounds), the key for checksums made into MACs (2^count + 16 rounds) and the password check (2^count +
+    32 rounds, its 32 bytes folded to 8 by XOR)."""
+    if count > 24:
+        raise ArchiveError(f"RAR 5 key derivation with 2^{count} rounds is refused (too slow to try)")
+    secret = password.encode("utf-8")
+    rounds = 1 << count
+    key = hashlib.pbkdf2_hmac("sha256", secret, salt, rounds)
+    hash_key = hashlib.pbkdf2_hmac("sha256", secret, salt, rounds + 16)
+    value = hashlib.pbkdf2_hmac("sha256", secret, salt, rounds + 32)
+    check = bytearray(8)
+    for i, b in enumerate(value):
+        check[i % 8] ^= b
+    return key, hash_key, bytes(check)
+
+
+def rar5_check_ok(check_record: bytes, check: bytes) -> bool:
+    """The 12-byte password check of a RAR 5 encryption record: 8 bytes of check, then the first 4 bytes of their
+    SHA-256 (which says the record itself is intact)."""
+    if len(check_record) < 12 or hashlib.sha256(check_record[:8]).digest()[:4] != check_record[8:12]:
+        return True   # damaged record: cannot tell, so do not refuse the password on it
+    return hmac.compare_digest(check_record[:8], check)
+
+
+def rar5_mac_crc(hash_key: bytes, crc: int) -> int:
+    """A CRC-32 as RAR 5 stores it when checksums are made into MACs (encryption flag 0x02)."""
+    digest = hmac.new(hash_key, crc.to_bytes(4, "little"), hashlib.sha256).digest()
+    out = 0
+    for i, b in enumerate(digest):
+        out ^= b << ((i & 3) * 8)
+    return out
+
+
+def _rar3_corrupt(data: bytearray, at: int) -> None:
+    """RAR 3's SHA-1 writes its expanded message words back into the input block it hashed (from unrar's
+    sha1_process_rar29): passwords long enough for the input to span a whole block depend on it."""
+    words = list(struct.unpack_from(">16L", data, at))
+    for t in range(16, 80):
+        tmp = words[(t - 3) & 15] ^ words[(t - 8) & 15] ^ words[(t - 14) & 15] ^ words[(t - 16) & 15]
+        words[t & 15] = ((tmp << 1) | (tmp >> 31)) & 0xFFFFFFFF
+    struct.pack_into("<16L", data, at, *words)
+
+
+def rar3_key(password: str, salt: bytes) -> tuple[bytes, bytes]:
+    """RAR 3/4 (AES-128): SHA-1 over 2^18 rounds of (password in UTF-16LE, salt, round number in 3 bytes); the IV
+    takes one byte of the running digest every 2^14 rounds; the key is the final digest's first 16 bytes, each
+    32-bit word in little-endian order."""
+    seed = bytearray(password.encode("utf-16-le") + salt)
+    h = hashlib.sha1()
+    total = 0
+    iv = bytearray()
+    for i in range(16):
+        for j in range(0x4000):
+            n = i * 0x4000 + j
+            position = total & 63
+            h.update(bytes(seed))
+            if len(seed) > 64:   # the input spanned whole blocks: RAR's SHA-1 altered them (see _rar3_corrupt)
+                at = 64 - position
+                while at + 64 <= len(seed):
+                    _rar3_corrupt(seed, at)
+                    at += 64
+            total += len(seed)
+            h.update(n.to_bytes(3, "little"))
+            total += 3
+            if j == 0:
+                iv.append(h.copy().digest()[19])
+    digest = h.digest()
+    key = b"".join(digest[k:k + 4][::-1] for k in range(0, 16, 4))
+    return key, bytes(iv)
+
+
+def cbc_decrypt(key: bytes, iv: bytes, data: bytes) -> bytes:
+    Cipher, algorithms, modes = _aes()
+    data = data[:len(data) - len(data) % 16]
+    return Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor().update(data)

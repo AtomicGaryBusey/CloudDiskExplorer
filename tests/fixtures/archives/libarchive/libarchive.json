@@ -166,7 +166,7 @@
  "cab_multi.p1.cab": {
   "entries": {
    "/ones": {
-    "error": "continues into the next cabinet",
+    "error": "continues into a cabinet that is not here",
     "kind": "file"
    }
   },
@@ -358,7 +358,7 @@
   "summary": "RAR 5 archive"
  },
  "rar_encryption_header.rar": {
-  "error": "the RAR headers are encrypted (file names too); they are not decrypted"
+  "error": "the RAR headers are encrypted (file names too): unlock the volume with its password (cdexp unlock -v VOLUME --password-file FILE)"
  },
  "rar_sfx.exe": {
   "entries": {

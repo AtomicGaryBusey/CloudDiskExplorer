@@ -5,8 +5,14 @@ Each member's header comes just before its data, so listing reads one header per
 neighbouring small members cheap). Stored members (method 0, "store") are read straight from their bytes. RAR
 compression is proprietary to RARLAB, whose unrar licence forbids using its code to re-create the compressor,
 so it is not decompressed here: compressed members go through libarchive's bsdtar (its own, independently
-written RAR decoder) when it is installed. Encrypted members are listed, not decrypted; an archive whose headers
-are encrypted cannot be listed. Members split across volumes of a multi-volume set are listed, not read.
+written RAR decoder) when it is installed.
+
+Encryption, with the password from `cdexp unlock` (key derivation and AES in crypto.py): RAR 5 (AES-256, keys from
+PBKDF2-HMAC-SHA256, a password check value, checksums optionally made into MACs) and RAR 3/4 (AES-128, keys from
+RAR's SHA-1 derivation, no password check: the CRC-32 tells). Encrypted headers are decrypted to list the files.
+A stored member is decrypted here; a compressed one is decrypted into a plain copy of the archive (every member,
+in order, so solid archives decompress), which bsdtar then decompresses. Encrypted members of volume sets are not
+decrypted.
 """
 
 from __future__ import annotations
@@ -76,9 +82,17 @@ def _rar4_unicode(name: bytes, encoded: bytes) -> str:
 
 class RarFS(ArchiveFS):
     kind = "rar"
+    decrypts = True
 
-    def __init__(self, fh):
+    def __init__(self, fh, password=None):
         super().__init__(fh)
+        self.passwords = [password] if isinstance(password, str) else list(password or [])
+        self.password = self.passwords[0] if self.passwords else None
+        self._header_key = None      # RAR 5 encrypted headers: the AES key
+        self._header_hp = False      # RAR 4 encrypted headers (-hp): a key per header, from its salt
+        self._keys: dict = {}
+        self._plain: dict = {}       # password -> path of a decrypted copy of the archive (for bsdtar)
+        self._main_raw = None
         fh.seek(0)
         head = fh.read(8)
         if head.startswith(RAR5):
@@ -107,31 +121,78 @@ class RarFS(ArchiveFS):
     # -- headers -------------------------------------------------------------------------------------------
 
     def _read_main(self) -> None:
-        block = self._header_at(self.start)
+        block = self._header_at(self.start, plain=True)
         if block is None:
             raise ArchiveError("no RAR main header")
-        kind, flags, body, _, _ = block
+        kind, flags, body, after, _ = block
         if self.version == 5:
             if kind == 4:
-                raise ArchiveError("the RAR headers are encrypted (file names too); they are not decrypted")
+                self._unlock_headers5(body)
+                block = self._header_at(after)
+                if block is None:
+                    raise ArchiveError("no RAR main header after the encryption header")
+                kind, flags, body, _, _ = block
             if kind == 1:
+                self._main_raw = body[0]
                 flags, _ = _vint(body[0], body[1])   # the archive flags, after the common fields
                 self.volume = bool(flags & 0x01)
                 self.solid = bool(flags & 0x04)
                 self.locked = bool(flags & 0x10)
         else:
             if kind == 0x73:
+                self._main_raw = body
                 if flags & 0x0080:
-                    raise ArchiveError("the RAR headers are encrypted (file names too); they are not decrypted")
+                    self._unlock_headers4(after)
                 self.volume = bool(flags & 0x0001)
                 self.solid = bool(flags & 0x0008)
                 self.locked = bool(flags & 0x0004)
 
-    def _header_at(self, at: int):
-        """(type, flags, header bytes, data offset, data size) of the block at `at`, or None at the end."""
+    def _need_password(self) -> None:
+        if not self.passwords:
+            raise ArchiveError("the RAR headers are encrypted (file names too): unlock the volume with its password "
+                               "(cdexp unlock -v VOLUME --password-file FILE)")
+
+    def _unlock_headers5(self, body) -> None:
+        self._need_password()
+        from .crypto import rar5_check_ok, rar5_keys
+
+        data, p, _ = body
+        _, p = _vint(data, p)        # encryption version (0: AES-256)
+        flags, p = _vint(data, p)
+        count = data[p]
+        salt = data[p + 1:p + 17]
+        check = data[p + 17:p + 29] if flags & 0x01 else None
+        for password in self.passwords:
+            key, _, value = rar5_keys(password, salt, count)
+            if check is not None and not rar5_check_ok(check, value):
+                continue
+            self._header_key, self.password = key, password
+            return
+        raise ArchiveError("wrong password: it does not match the RAR 5 header encryption's check")
+
+    def _unlock_headers4(self, after: int) -> None:
+        """RAR 3/4 -hp: no password check; the first encrypted header's CRC tells."""
+        self._need_password()
+        self._header_hp = True
+        for password in self.passwords:
+            self.password = password
+            try:
+                if self._header_at(after) is not None:
+                    return
+            except ArchiveError:
+                continue
+        raise ArchiveError("wrong password: the encrypted RAR headers do not decrypt")
+
+    def _header_at(self, at: int, plain: bool = False):
+        """(type, flags, header bytes, data offset, data size) of the block at `at`, or None at the end. `plain`: the
+        header is not encrypted even when the archive's headers are (a volume's first header)."""
         fh = self.fh
         if at >= self.total:
             return None
+        if self.version == 5 and self._header_key is not None and not plain:
+            return self._header5_encrypted(at)
+        if self.version == 4 and self._header_hp and not plain:
+            return self._header4_encrypted(at)
         fh.seek(at)
         if self.version == 5:
             head = fh.read(16)
@@ -144,14 +205,7 @@ class RarFS(ArchiveFS):
             data = fh.read(size)
             if len(data) < size:
                 raise ArchiveError(f"RAR header at {at} ends early")
-            kind, p = _vint(data, 0)
-            flags, p = _vint(data, p)
-            extra = data_size = 0
-            if flags & 0x01:
-                extra, p = _vint(data, p)
-            if flags & 0x02:
-                data_size, p = _vint(data, p)
-            return kind, flags, (data, p, extra), at + body + size, data_size
+            return self._parse5(data, at + body + size)
         head = fh.read(7)
         if len(head) < 7:
             return None
@@ -160,12 +214,91 @@ class RarFS(ArchiveFS):
             raise ArchiveError(f"RAR block at {at} has a bad size")
         fh.seek(at)
         data = fh.read(size)
+        return self._parse4(data, at + size)
+
+    @staticmethod
+    def _parse5(data: bytes, data_at: int):
+        kind, p = _vint(data, 0)
+        flags, p = _vint(data, p)
+        extra = data_size = 0
+        if flags & 0x01:
+            extra, p = _vint(data, p)
+        if flags & 0x02:
+            data_size, p = _vint(data, p)
+        return kind, flags, (data, p, extra), data_at, data_size
+
+    @staticmethod
+    def _parse4(data: bytes, data_at: int):
+        _, kind, flags, size = struct.unpack_from("<HBHH", data)
         add = 0
         if flags & 0x8000 or kind in (0x74, 0x7A):
             add, = struct.unpack_from("<I", data, 7)
         if kind in (0x74, 0x7A) and flags & 0x0100 and len(data) >= 36:
             add |= struct.unpack_from("<I", data, 32)[0] << 32
-        return kind, flags, data, at + size, add
+        return kind, flags, data, data_at, add
+
+    def _header5_encrypted(self, at: int):
+        """RAR 5: a 16-byte IV, then the header (CRC-32, size, body) in AES-256-CBC, padded to 16 bytes."""
+        import zlib
+
+        from .crypto import cbc_decrypt
+
+        fh = self.fh
+        fh.seek(at)
+        iv = fh.read(16)
+        first = fh.read(16)
+        if len(first) < 16:
+            return None
+        plain = cbc_decrypt(self._header_key, iv, first)
+        size, body = _vint(plain, 4)
+        if size > 2 << 20:
+            raise ArchiveError(f"encrypted RAR header at {at} does not decrypt (a wrong password?)")
+        padded = -(-(body + size) // 16) * 16
+        fh.seek(at + 16)
+        plain = cbc_decrypt(self._header_key, iv, fh.read(padded))
+        if zlib.crc32(plain[4:body + size]) != struct.unpack_from("<I", plain)[0]:
+            raise ArchiveError(f"encrypted RAR header at {at} fails its CRC (a wrong password?)")
+        return self._parse5(plain[body:body + size], at + 16 + padded)
+
+    def _header4_encrypted(self, at: int):
+        """RAR 3/4 -hp: an 8-byte salt, then the header in AES-128-CBC with the key from that salt, padded to 16."""
+        import zlib
+
+        from .crypto import cbc_decrypt, rar3_key
+
+        fh = self.fh
+        fh.seek(at)
+        salt = fh.read(8)
+        first = fh.read(16)
+        if len(first) < 16:
+            return None
+        key, iv = self._rar3(self.password, salt)
+        head = cbc_decrypt(key, iv, first)
+        crc, kind, flags, size = struct.unpack_from("<HBHH", head)
+        if size < 7:
+            raise ArchiveError(f"encrypted RAR header at {at} does not decrypt (a wrong password?)")
+        padded = -(-size // 16) * 16
+        fh.seek(at + 8)
+        data = cbc_decrypt(key, iv, fh.read(padded))[:size]
+        if zlib.crc32(data[2:]) & 0xFFFF != crc:
+            raise ArchiveError(f"encrypted RAR header at {at} fails its CRC (a wrong password?)")
+        return self._parse4(data, at + 8 + padded)
+
+    def _rar3(self, password: str, salt: bytes):
+        from .crypto import rar3_key
+
+        k = ("rar3", password, salt)
+        if k not in self._keys:
+            self._keys[k] = rar3_key(password, salt)
+        return self._keys[k]
+
+    def _rar5(self, password: str, salt: bytes, count: int):
+        from .crypto import rar5_keys
+
+        k = ("rar5", password, salt, count)
+        if k not in self._keys:
+            self._keys[k] = rar5_keys(password, salt, count)
+        return self._keys[k]
 
     def _blocks(self):
         """Every block, volume after volume (each volume starts with its own signature and main header)."""
@@ -177,8 +310,10 @@ class RarFS(ArchiveFS):
                     self.problems.append(f"part {n + 1} is not a RAR {self.version} volume")
                     return
             at, end = vstart + sig_len, vstart + vsize
+            first = True
             while at < end:
-                block = self._header_at(at)
+                block = self._header_at(at, plain=first)
+                first = False   # only a volume's first header is never encrypted
                 if block is None:
                     break
                 yield at, block
@@ -282,6 +417,7 @@ class RarFS(ArchiveFS):
             m.info["note"] = "unpacked size unknown"
         m.info["_from_prev"], m.info["_to_next"] = bool(header_flags & 0x08), bool(header_flags & 0x10)
         m.info["_segments"] = [(data_at, data_size)]
+        m.info["_raw"] = (data, header_flags)
         if host == 0:
             m.attributes = attrs
         else:
@@ -301,8 +437,15 @@ class RarFS(ArchiveFS):
             if size == 0 or end > len(extra):
                 break
             kind, q = _vint(extra, q)
-            if kind == 1:
+            if kind == 1:   # encryption: version, flags, KDF count, salt, IV, [password check]
                 m.info["encrypted"] = "AES-256 (RAR 5)"
+                _, q = _vint(extra, q)
+                flags, q = _vint(extra, q)
+                m.info["_crypt5"] = {"flags": flags, "count": extra[q], "salt": extra[q + 1:q + 17],
+                                     "iv": extra[q + 17:q + 33],
+                                     "check": extra[q + 33:q + 45] if flags & 0x01 else None}
+                if flags & 0x02 and m.info.get("crc32") is not None:   # the CRC-32 is a MAC: checked by verify()
+                    m.info["_mac_crc"] = m.info.pop("crc32")
             elif kind == 3:   # file times
                 flags, q = _vint(extra, q)
                 unix = flags & 0x01
@@ -376,6 +519,7 @@ class RarFS(ArchiveFS):
                 name = raw.decode("utf-8")
             except UnicodeDecodeError:
                 name = raw.decode("cp437")
+        salt_at = p if flags & 0x0400 else None
         if flags & 0x0400:
             p += 8   # salt
         directory = (flags & 0xE0) == 0xE0
@@ -392,6 +536,7 @@ class RarFS(ArchiveFS):
             m.info["solid"] = "uses the dictionary of the members before it (solid)"
         m.info["_from_prev"], m.info["_to_next"] = bool(flags & 0x01), bool(flags & 0x02)
         m.info["_segments"] = [(data_at, packed)]
+        m.info["_raw"] = (data, salt_at)
         if host == 3:
             m.mode = attrs
             m.info["mode"] = attrs
@@ -452,9 +597,247 @@ class RarFS(ArchiveFS):
             raise ArchiveError(f"{member.info['split']}: needs the other volumes of the set")
         if member.kind == "symlink":
             return io.BytesIO((member.link or "").encode("utf-8", "surrogateescape"))
+        if member.info.get("encrypted"):
+            return self._open_encrypted(member)
         if member.info["_method"] == 0:
             member.runs = list(member.info["_segments"])
             return RunStream(self.fh, member.runs, member.size)
         from .external import extract
 
         return extract(self, member)
+
+    # -- encrypted members ---------------------------------------------------------------------------------
+
+    def _candidates(self, member: Member) -> list[str]:
+        """The passwords to try for a member, in order; RAR 5's password check rules out the wrong ones."""
+        if not self.passwords:
+            raise ArchiveError("encrypted: unlock the volume with its password")
+        crypt = member.info.get("_crypt5")
+        if crypt is None or crypt["check"] is None:
+            return list(self.passwords)
+        from .crypto import rar5_check_ok
+
+        found = [p for p in self.passwords if rar5_check_ok(crypt["check"], self._rar5(p, crypt["salt"], crypt["count"])[2])]
+        if not found:
+            raise ArchiveError("wrong password: none matches the member's RAR 5 password check")
+        return found
+
+    def _decrypt(self, member: Member, password: str) -> bytes:
+        """The member's data area, decrypted (still compressed, unless stored; padded to 16 bytes)."""
+        from .crypto import cbc_decrypt
+
+        (offset, length), = member.info["_segments"]
+        self.fh.seek(offset)
+        data = self.fh.read(length)
+        crypt = member.info.get("_crypt5")
+        if crypt is not None:
+            key = self._rar5(password, crypt["salt"], crypt["count"])[0]
+            return cbc_decrypt(key, crypt["iv"], data)
+        raw, salt_at = member.info["_raw"]
+        if salt_at is None:
+            raise ArchiveError("an encrypted RAR 2 member (its old cipher is not supported)")
+        key, iv = self._rar3(password, raw[salt_at:salt_at + 8])
+        return cbc_decrypt(key, iv, data)
+
+    def _crc_matches(self, member: Member, password: str, data: bytes) -> bool | None:
+        import zlib
+
+        crc = zlib.crc32(data)
+        if member.info.get("_mac_crc") is not None:
+            from .crypto import rar5_mac_crc
+
+            crypt = member.info["_crypt5"]
+            return rar5_mac_crc(self._rar5(password, crypt["salt"], crypt["count"])[1], crc) == member.info["_mac_crc"]
+        stored = member.info.get("crc32")
+        return None if stored is None else crc == stored
+
+    def _open_encrypted(self, member: Member):
+        if self.volumes:
+            raise ArchiveError("encrypted members of a RAR volume set are not decrypted yet")
+        problem = None
+        for password in self._candidates(member):
+            if member.info["_method"] == 0:
+                data = self._decrypt(member, password)[:member.size]
+                if self._crc_matches(member, password, data) is False:
+                    problem = "the decrypted data fails its CRC-32"
+                    continue
+                return io.BytesIO(data)
+            from .external import extract
+
+            plain = self._plain_copy(password)
+            try:
+                out = extract(plain, member)
+            except ArchiveError as exc:
+                if "RAR 4 solid" in str(exc):
+                    raise   # not the password: the tool
+                problem = str(exc)
+                continue
+            if member.info.get("_mac_crc") is not None:
+                data = out.read()
+                out.seek(0)
+                if self._crc_matches(member, password, data) is False:
+                    problem = "the decrypted data fails its CRC-32"
+                    continue
+            return out
+        raise ArchiveError(f"wrong password, or damaged ({problem})")
+
+    def verify(self, member: Member):
+        """RAR 5 checksums made into MACs (encryption flag 0x02): check the CRC-32 that way."""
+        if member.info.get("_mac_crc") is None or not self.passwords:
+            return None
+        data = self.open(member).read()
+        for password in self._candidates(member):
+            if self._crc_matches(member, password, data):
+                return True, "the CRC-32 (stored as a MAC) matches"
+        return False, "the CRC-32 (stored as a MAC) does not match"
+
+    def _plain_copy(self, password: str):
+        """A copy of the archive with every member decrypted with `password` and its encryption records removed:
+        what bsdtar can decompress (it decrypts nothing). Members another password protects come out as noise,
+        which matters only to themselves (in a solid archive, all use one password)."""
+        if password in self._plain:
+            return self._plain[password]
+        import tempfile
+
+        if not hasattr(self, "_workdir"):
+            self._workdir = tempfile.TemporaryDirectory(prefix="cdexp-rar-")
+        path = f"{self._workdir.name}/plain{len(self._plain)}.rar"
+        with open(path, "wb") as out:
+            if self.version == 5:
+                self._write_plain5(out, password)
+            else:
+                self._write_plain4(out, password)
+
+        class Plain:
+            kind = "rar"
+            volumes = None
+
+            def __init__(self, path):
+                self.fh = open(path, "rb")
+
+        self._plain[password] = Plain(path)
+        return self._plain[password]
+
+    def _data_of(self, member: Member, password: str) -> bytes:
+        if member.info.get("encrypted"):
+            try:
+                data = self._decrypt(member, password)
+            except ArchiveError:
+                return b""
+            if self.version == 5 and member.info["_method"]:
+                data = data[:_rar5_compressed_length(data)]   # the AES padding is not data (bsdtar reads on)
+            return data
+        (offset, length), = member.info["_segments"]
+        self.fh.seek(offset)
+        return self.fh.read(length)
+
+    def _write_plain5(self, out, password: str) -> None:
+        import zlib
+
+        def block(body: bytes) -> bytes:
+            head = _vint_bytes(len(body)) + body
+            return struct.pack("<I", zlib.crc32(head)) + head
+
+        out.write(RAR5)
+        out.write(block(self._main_raw))
+        for m in self.members():
+            if "_raw" not in m.info:
+                continue
+            data, header_flags = m.info["_raw"]
+            kind, p = _vint(data, 0)
+            hflags, p = _vint(data, p)
+            extra_size = data_size = 0
+            if hflags & 0x01:
+                extra_size, p = _vint(data, p)
+            if hflags & 0x02:
+                data_size, p = _vint(data, p)
+            fields_end = len(data) - extra_size
+            # the file fields, without the CRC-32 when it is a MAC (bsdtar would check it as a plain CRC)
+            q = p
+            file_flags, q = _vint(data, q)
+            rest_start = q
+            fields = bytearray()
+            unp, q = _vint(data, q)
+            attrs, q = _vint(data, q)
+            mtime = crc = b""
+            if file_flags & 0x02:
+                mtime, q = data[q:q + 4], q + 4
+            if file_flags & 0x04:
+                crc, q = data[q:q + 4], q + 4
+            if m.info.get("_mac_crc") is not None:
+                file_flags &= ~0x04
+                crc = b""
+            fields += _vint_bytes(file_flags) + _vint_bytes(unp) + _vint_bytes(attrs) + mtime + crc + data[q:fields_end]
+            del rest_start
+            extra = bytearray()
+            e = fields_end
+            while e < len(data):
+                size, r = _vint(data, e)
+                end = r + size
+                record_kind, _ = _vint(data, r)
+                if record_kind not in (1, 2):   # drop encryption and the hash (a MAC too, when encrypted)
+                    extra += data[e:end]
+                e = end
+            payload = self._data_of(m, password)
+            flags = (hflags & ~0x19) | (0x01 if extra else 0) | 0x02
+            body = _vint_bytes(kind) + _vint_bytes(flags) + (_vint_bytes(len(extra)) if extra else b"") + \
+                _vint_bytes(len(payload)) + bytes(fields) + bytes(extra)
+            out.write(block(body))
+            out.write(payload)
+        out.write(block(_vint_bytes(5) + _vint_bytes(0) + _vint_bytes(0)))
+
+    def _write_plain4(self, out, password: str) -> None:
+        import zlib
+
+        def block(data: bytes) -> bytes:
+            data = bytearray(data)
+            struct.pack_into("<H", data, 5, len(data))
+            struct.pack_into("<H", data, 0, zlib.crc32(bytes(data[2:])) & 0xFFFF)
+            return bytes(data)
+
+        out.write(RAR4)
+        main = bytearray(self._main_raw)
+        struct.pack_into("<H", main, 3, struct.unpack_from("<H", main, 3)[0] & ~0x0080)
+        out.write(block(main))
+        for m in self.members():
+            if "_raw" not in m.info:
+                continue
+            raw, salt_at = m.info["_raw"]
+            payload = self._data_of(m, password)
+            data = bytearray(raw if salt_at is None else raw[:salt_at] + raw[salt_at + 8:])
+            flags = struct.unpack_from("<H", data, 3)[0] & ~(0x0004 | 0x0400 | 0x0003)
+            struct.pack_into("<H", data, 3, flags)
+            struct.pack_into("<I", data, 7, len(payload) & 0xFFFFFFFF)
+            if flags & 0x0100:
+                struct.pack_into("<I", data, 32, len(payload) >> 32)
+            out.write(block(data))
+            out.write(payload)
+        out.write(block(struct.pack("<HBHH", 0, 0x7B, 0x4000, 7)))
+
+
+def _rar5_compressed_length(data: bytes) -> int:
+    """How much of `data` is RAR 5 compressed blocks, up to the one flagged last (each block: flags, a check byte,
+    a 1-3 byte size, then that many bytes). Past a header whose check byte is wrong, the rest is kept."""
+    at = 0
+    while at + 3 <= len(data):
+        flags, check = data[at], data[at + 1]
+        count = ((flags >> 3) & 3) + 1
+        if count > 3 or at + 2 + count > len(data):
+            return len(data)
+        size = int.from_bytes(data[at + 2:at + 2 + count], "little")
+        if check != (0x5A ^ flags ^ (size & 0xFF) ^ ((size >> 8) & 0xFF) ^ ((size >> 16) & 0xFF)) & 0xFF:
+            return len(data)
+        at += 2 + count + size
+        if flags & 0x40:   # the file's last block
+            return min(at, len(data))
+    return len(data)
+
+
+def _vint_bytes(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = value & 0x7F
+        value >>= 7
+        out.append(b | (0x80 if value else 0))
+        if not value:
+            return bytes(out)

@@ -631,3 +631,111 @@ def test_unlock_archive_cli_and_gui(tmp_path, monkeypatch, capsys, env, server):
     server.json("POST", "/api/disks", {"name": "gui-members", "url": str(HERE / "encrypted.7z")}, expect=201)
     vol = server.json("GET", "/api/disks/gui-members")["volumes"][0]
     assert vol["encryption"] == "archive" and not vol["locked"] and "1 encrypted member" in vol["description"]
+
+
+ENCRYPTED_RAR = ["rar4_encrypted.rar", "rar4_encrypted_filenames.rar", "rar4_solid_encrypted.rar",
+                 "rar4_solid_encrypted_filenames.rar", "rar5_encrypted.rar", "rar5_encrypted_filenames.rar",
+                 "rar5_solid_encrypted.rar", "rar5_solid_encrypted_filenames.rar"]
+
+
+@pytest.mark.parametrize("name", ENCRYPTED_RAR)
+def test_rar_decryption(name):
+    path = HERE / "libarchive" / name
+    with open(path, "rb") as fh:
+        if "filenames" in name:
+            with pytest.raises(ArchiveError, match="headers are encrypted"):
+                open_archive(fh)
+            with pytest.raises(ArchiveError, match="wrong password"):
+                open_archive(fh, password="nope")
+    if not EXTERNAL:
+        pytest.skip("RAR decompression goes through bsdtar")
+    fs = open_archive(open(path, "rb"), password=["password", "password2"])
+    got = {m.path: m for m in fs.entries()}
+    assert set(got) == {"/a.txt", "/b.txt", "/c.txt", "/d.txt"}
+    for path_, member in got.items():
+        letter = path_[1]
+        if "rar4_solid" in name and letter != "a":
+            # bsdtar 3.7.7 reads a RAR 4 solid archive's first member only; the message says so
+            with pytest.raises(ArchiveError, match="RAR 4 solid"):
+                fs.open(member)
+            continue
+        assert fs.open(member).read() == f"This is from {letter}.txt".encode(), (name, path_)
+    rows = {r["path"]: r["status"] for r in check(fs)}
+    assert rows["/a.txt"] == "ok" and (rows["/b.txt"] == "ok" or "rar4_solid" in name)
+
+
+def test_rar_unlock_with_two_passwords(tmp_path, capsys, monkeypatch):
+    if not EXTERNAL:
+        pytest.skip("RAR decompression goes through bsdtar")
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    pw = tmp_path / "pw.txt"
+    pw.write_text("password\npassword2\n")
+    source = str(HERE / "libarchive" / "rar5_encrypted.rar")
+    cli.main(["unlock", source, "-v", "0", "--password-file", str(pw)])
+    for letter in "bd":
+        cli.main(["cat", source, f"/{letter}.txt"])
+        assert capsys.readouterr().out == f"This is from {letter}.txt"
+
+
+def test_cabinet_sets(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    lib = HERE / "libarchive"
+    # found from the first cabinet by the names its header records
+    for part in ("p1", "p2"):
+        shutil.copy(lib / f"cab_multi.{part}.cab", tmp_path / f"test_read_format_cab_multi.{part}.cab")
+    for source in (str(tmp_path / "test_read_format_cab_multi.p1.cab"),
+                   f"parts:{lib / 'cab_multi.p1.cab'}+{lib / 'cab_multi.p2.cab'}"):
+        fs = get_volume(cli.open_any(source), "0").fs
+        assert fs.summary() == "cabinet (version 1.3; none), a set of 2 cabinets"
+        (member,) = fs.entries()
+        assert member.path == "/ones" and fs.open(member).read() == b"\x01" * 512
+        assert fs.verify(member) == (True, "1 data block checksum(s) match")
+    # the first cabinet alone: listed, the reason given
+    fs = open_archive(open(lib / "cab_multi.p1.cab", "rb"))
+    assert fs.entries()[0].info["split"] == "continues into a cabinet that is not here"
+
+
+def test_lzx_frames_continue_the_bitstream():
+    from cdexp.archive.cab import _Bits
+
+    # a frame whose data ends on an odd word boundary: the reader loads a filler word past its end, which must
+    # not be taken for the next frame's first bits
+    bits = _Bits()
+    bits.feed(b"\xff\xff")          # one word of real data
+    assert bits.read(16) == 0xFFFF
+    bits.ensure(1)                  # what a Huffman lookup does near the end: loads a filler word (zeros)
+    bits.align_frame()
+    bits.feed(b"\x34\x12")          # the next frame
+    assert bits.read(16) == 0x1234
+
+
+@pytest.mark.skipif(not __import__("os").environ.get("CDEXP_NETWORK_TESTS"),
+                    reason="reads Microsoft's 643 MB wsusscn2.cab over HTTPS (about 20 MB); set CDEXP_NETWORK_TESTS=1")
+def test_real_lzx_cabinet_over_https(tmp_path, monkeypatch):
+    """A real LZX:21 cabinet: its first member, and a cabinet inside it whose own block checksums (12,513 members)
+    check the LZX output of both layers."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    url = "https://catalog.s.download.windowsupdate.com/microsoftupdate/v6/wsusscan/wsusscn2.cab"
+    fs = get_volume(cli.open_any(url), "0").fs
+    assert fs.summary().startswith("cabinet (version 1.3; LZX:21)")
+    assert fs.open(fs.lookup("/index.xml")).read().lstrip(b"\xef\xbb\xbf").startswith(b"<INDEX")
+    inner = get_volume(cli.open_any(f"inner:{url}#/package2.cab"), "0").fs
+    statuses = {r["status"] for r in check(inner)}
+    assert statuses == {"ok"}
+
+
+def test_gui_unlocks_a_rar_with_encrypted_headers(env, server):  # noqa: F811
+    if not EXTERNAL:
+        pytest.skip("RAR decompression goes through bsdtar")
+    server.json("POST", "/api/disks", {"name": "rarh", "url": str(HERE / "libarchive" / "rar5_encrypted_filenames.rar")},
+                expect=201)
+    vol = server.json("GET", "/api/disks/rarh")["volumes"][0]
+    assert vol["encryption"] == "archive" and vol["locked"]
+    server.json("POST", "/api/disks/rarh/volumes/0/unlock", {"password": "wrong"}, expect=422)
+    server.json("POST", "/api/disks/rarh/volumes/0/unlock", {"password": "password"}, expect=200)
+    job = server.json("POST", "/api/disks/rarh/volumes/0/index", {}, expect=202)["job"]
+    done = server.wait_job(job["id"])
+    assert done["status"] == "done", done.get("message")
+    names = {row["name"] for row in server.json("GET", vol_url("rarh", "0", "ls", path="/"))}
+    assert names == {"a.txt", "b.txt", "c.txt", "d.txt"}

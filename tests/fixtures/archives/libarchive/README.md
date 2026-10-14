@@ -44,3 +44,14 @@ read with bsdtar 3.7.7 or 7-Zip 26.04.
 | 7zip_sfx_modified_pe.exe | a 7z archive appended to a Windows program (self-extracting) |
 | rar_sfx.exe | a RAR 4 archive appended to a Windows program |
 | rar5_sfx.exe | a RAR 5 archive appended to a Windows program |
+| cab_multi.p2.cab | the second cabinet of that set (the headers name them `test_read_format_cab_multi.p1.cab` and `.p2.cab`) |
+| rar4_encrypted.rar, rar5_encrypted.rar | RAR 4 and 5, two members encrypted: b.txt with the password `password`, d.txt with `password2` |
+| rar4_encrypted_filenames.rar, rar5_encrypted_filenames.rar | RAR 4 (`-hp`) and 5 with encrypted headers, password `password` |
+| rar4_solid_encrypted.rar, rar5_solid_encrypted.rar | solid and encrypted, password `password` |
+| rar4_solid_encrypted_filenames.rar, rar5_solid_encrypted_filenames.rar | solid, encrypted headers, password `password` |
+
+The passwords are those libarchive's test (`test_read_format_rar_encryption.c`) documents; every member holds
+"This is from NAME".
+
+`volumes/` holds three RAR volume sets from the same suite (RAR 5 solid, RAR 4 compressed, RAR 4 stored in ten
+parts); `volumes.json` records each member's pieces and SHA-256.
