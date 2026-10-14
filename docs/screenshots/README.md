@@ -46,3 +46,5 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `39-windows-iso-udf.png` | The Windows Server 2025 evaluation ISO read over HTTPS from Microsoft's download server: its UDF tree (`sources`), with the ISO 9660 stub tree as a second volume |
 | `37-about.png` | The About box: version, license, and the statement that Cloud Disk Explorer is independent of Microsoft, Amazon and Google (the same text as `cdexp about` and the README) |
 | `33-aws-snapshot-and-open.png` | Open… on an EBS volume: as on Azure, the box that allows a snapshot (a write to the AWS account) must be ticked |
+| `42-refs12-disk-overview.png` | A ReFS 1.2 volume made by Windows Server 2012 R2 (from `tests/fixtures/refs-2012r2.vhd.xz`, demo name) in the disk overview: ReFS 1.2, 64 KiB clusters, indexed |
+| `43-refs12-browsing.png` | Browsing it: the API-backdated file, a Unicode/emoji name, the renamed file, and `readme.txt`'s properties with its 1.x file ID and named streams |
