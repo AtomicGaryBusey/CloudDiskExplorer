@@ -306,9 +306,18 @@ function Entry([string]$path, [string]$kind) {
         $links = @(fsutil hardlink list $path)
         if ($links.Count -gt 1) { $e.hardlinks = @($links | ForEach-Object { $_.Replace("\", "/") }) }
     } elseif ($kind -ne "dir") {
-        $e.target = [string]((Get-Item -LiteralPath $path -Force).Target)
+        $e.target = (LinkInfo $path).target
     }
     $e
+}
+# PowerShell 4 (Server 2012 R2) has no LinkType or Target on file-system items: read them from fsutil there.
+function LinkInfo([string]$path) {
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.PSObject.Properties["LinkType"]) { return @{ type = [string]$item.LinkType; target = [string]$item.Target } }
+    $q = fsutil reparsepoint query $path | Out-String
+    $type = if ($q -match "Mount Point") { "Junction" } elseif ($q -match "Symbolic Link") { "SymbolicLink" } else { "" }
+    $print = [regex]::Match($q, "Print Name:\s*(.*)").Groups[1].Value.Trim()
+    @{ type = $type; target = $print }
 }
 $entries = New-Object System.Collections.ArrayList
 function Walk([string]$dir) {
@@ -318,7 +327,7 @@ function Walk([string]$dir) {
         $attr = [IO.File]::GetAttributes($p)
         $isDir = ($attr -band [IO.FileAttributes]::Directory) -ne 0
         if ($attr -band [IO.FileAttributes]::ReparsePoint) {
-            $kind = if ($isDir) { (Get-Item -LiteralPath $p -Force).LinkType.ToLower() } else { "symlink" }
+            $kind = if ($isDir) { (LinkInfo $p).type.ToLower() } else { "symlink" }
             [void]$entries.Add((Entry $p $kind))
         } elseif ($isDir) {
             [void]$entries.Add((Entry $p "dir"))
