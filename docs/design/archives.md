@@ -76,8 +76,13 @@ cabinets) is listed with the reason.
 Decrypted with a password the investigator supplies (`cdexp unlock`, `cdexp/archive/crypto.py`): zip
 ZipCrypto (the 12-byte header's check byte tests the password; the key state is kept every 1 MiB so reads can
 jump), WinZip AES AE-1 and AE-2 (PBKDF2-HMAC-SHA1, AES in counter mode with WinZip's little-endian counter,
-the 2-byte password check, and for AE-2, which stores no CRC-32, the HMAC-SHA1 checked by `check-archive`), and
-7z AES-256 (SHA-256 key stretching over 2^N rounds, AES-CBC, any block decrypted on its own), including an
+the 2-byte password check, and for AE-2, which stores no CRC-32, the HMAC-SHA1 checked by `check-archive`), PKWARE
+strong encryption with AES (APPNOTE 7.2-7.3: the decryption header; master key DeriveKey(SHA-1(password)), which
+decrypts the random data, PKCS#7 padded, so a wrong password shows; file key DeriveKey(SHA-1(IV + random data));
+the verification block and the file data one AES-CBC stream; DeriveKey, which APPNOTE does not define, as 7-Zip's
+ZipStrong.cpp and Microsoft's CryptDeriveKey give it: SHA-1 of the digest in 0x36 and in 0x5C padding; an
+encrypted central directory the same way, then inflated, its encryption described by the version-2 Zip64 end
+record; checked on SecureZIP archives from zip.js's tests), and 7z AES-256 (SHA-256 key stretching over 2^N rounds, AES-CBC, any block decrypted on its own), including an
 encrypted file list. The password is never taken on the command line; it is saved 0600 with the volume keys.
 RAR is decrypted too: RAR 5 (PBKDF2-HMAC-SHA256 key, password check value, CRC-32s made into MACs when flag
 0x02 says so) and RAR 3/4 (RAR's SHA-1 key derivation over 2^18 rounds, including its altered SHA-1 for passwords

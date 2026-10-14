@@ -227,7 +227,7 @@ stored, deflate, bzip2, LZMA, xz and Zstandard; gzip, bzip2, xz and Zstandard ar
 Deflate, BZip2 and Copy with the BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64 and Delta filters; cab MSZIP and
 LZX; RAR 5 and RAR 2.9-4.x compression (LZ, PPMd, filters), solid archives included. 7z BCJ2 and PPMd and a
 few rarer methods are read through libarchive's `bsdtar` or 7-Zip when one is installed; RAR 7 and RAR 1.5-2.6
-compression are handed to them too (no such archive was available to check whether they read it). PKWARE strong encryption is listed, not decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
+compression are handed to them too (no such archive was available to check whether they read it). PKWARE strong encryption with AES (SecureZIP), the file list too, is decrypted with the password; its other ciphers and certificates are listed, not decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
 is stored twice the earlier copies are named `NAME;1`, `NAME;2`, ... Details:
 [docs/design/archives.md](docs/design/archives.md).
 
@@ -431,6 +431,10 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - Teledisk 1.x compression (LZW) follows the description in **Dan Gordon**'s
   [retrocompressor](https://github.com/dfgordon/retrocompressor) (MIT); its test files made by Teledisk 1.05 and
   2.15 are kept in `tests/fixtures/floppies/teledisk-real/` with that licence.
+- PKWARE strong encryption follows PKWARE's APPNOTE (section 7) and, for the key derivation APPNOTE leaves
+  undefined, **Igor Pavlov**'s 7-Zip (`ZipStrong.cpp`, read for the algorithm only) and Microsoft's CryptDeriveKey
+  documentation. The SecureZIP test archives come from **Gildas Lormeau**'s [zip.js](https://github.com/gildas-lormeau/zip.js)
+  (BSD-3-Clause), kept in `tests/fixtures/archives/securezip/` with its licence.
 - **libarchive**'s test archives (BSD-2-Clause): 42 of them, and three RAR volume sets, are kept, unchanged, in
   [tests/fixtures/archives/libarchive/](tests/fixtures/archives/libarchive/README.md) to test the readers on
   RAR and LZX archives no free tool here can make.

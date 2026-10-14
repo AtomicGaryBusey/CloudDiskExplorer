@@ -767,3 +767,49 @@ def test_ppmd_model_restarts():
     model.init_range(Feed((HERE / "ppmd-h-restarts.bin").read_bytes()))
     out = bytes(model.decode_symbol() for _ in range(200000))
     assert hashlib.sha256(out).hexdigest() == "b793ff9c725506e19a9d7c340b24c4a38370e7557cbe85c8257582fd27375285"
+
+
+SECUREZIP = HERE / "securezip"
+
+
+@pytest.mark.parametrize("name, cipher", [("lorem-secure.zip", "AES-256"), ("lorem-secure-aes128.zip", "AES-128"),
+                                          ("lorem-secure-aes192.zip", "AES-192"), ("lorem-secure-store.zip", "AES-256"),
+                                          ("lorem-secure-full.zip", "AES-256"), ("lorem-secure-full-small.zip", "AES-256")])
+def test_pkware_strong_encryption(name, cipher):
+    """SecureZIP's AES strong encryption, member data and (-full) the central directory, with the password."""
+    fs = open_archive(open(SECUREZIP / name, "rb"), password=["wrong", "lorem.txt"])
+    (member,) = [m for m in fs.entries() if m.kind == "file"]
+    data = fs.open(member).read()
+    assert data.startswith(b"Lorem ipsum") and zlib.crc32(data) == member.info["crc32"]
+    assert member.info["encrypted"] == f"PKWARE strong encryption ({cipher})"
+    assert {r["status"] for r in check(fs)} == {"ok"}
+    if "full" in name:
+        assert "file list encrypted (PKWARE strong encryption, AES-256; decrypted" in fs.summary()
+        with pytest.raises(ArchiveError, match="file list is encrypted"):
+            open_archive(open(SECUREZIP / name, "rb")).entries()
+        with pytest.raises(ArchiveError, match="wrong password"):
+            open_archive(open(SECUREZIP / name, "rb"), password="nope").entries()
+    else:
+        fs = open_archive(open(SECUREZIP / name, "rb"), password="nope")
+        with pytest.raises(ArchiveError, match="wrong password"):
+            fs.open([m for m in fs.entries() if m.kind == "file"][0]).read()
+
+
+def test_pkware_strong_encryption_mixed_and_deflate64():
+    fs = open_archive(open(SECUREZIP / "lorem-secure-mixed.zip", "rb"), password="lorem.txt")
+    got = {m.path: m for m in fs.entries()}
+    assert got["/strong.txt"].info["encrypted"] == "PKWARE strong encryption (AES-256)"
+    for path in ("/plain.txt", "/strong.txt", "/traditional.txt"):
+        data = fs.open(got[path]).read()
+        assert data.startswith(path[1:].encode() + b" - Lorem") and zlib.crc32(data) == got[path].info["crc32"]
+    fs = open_archive(open(SECUREZIP / "lorem-secure-deflate64.zip", "rb"), password="lorem.txt")
+    with pytest.raises(ArchiveError, match="Deflate64 under encryption"):
+        fs.open(fs.lookup("/lorem.txt")).read()
+
+
+def test_gui_unlocks_an_encrypted_zip_file_list(env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "ses", "url": str(SECUREZIP / "lorem-secure-full.zip")}, expect=201)
+    vol = server.json("GET", "/api/disks/ses")["volumes"][0]
+    assert vol["encryption"] == "archive" and vol["locked"]
+    server.json("POST", "/api/disks/ses/volumes/0/unlock", {"password": "wrong"}, expect=422)
+    server.json("POST", "/api/disks/ses/volumes/0/unlock", {"password": "lorem.txt"}, expect=200)

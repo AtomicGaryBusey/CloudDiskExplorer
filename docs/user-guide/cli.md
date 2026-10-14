@@ -342,7 +342,7 @@ a solid archive holds many files; the whole tar of a tar.gz).
 
 | Format | Read here | Through bsdtar or 7-Zip (when installed) | Listed only |
 |---|---|---|---|
-| zip, Zip64, self-extracting, split | stored, deflate, bzip2, LZMA, xz, Zstandard; ZipCrypto and WinZip AES with a password ([unlock](#unlock)) | Deflate64, PPMd | PKWARE strong encryption; members on parts that are not there |
+| zip, Zip64, self-extracting, split | stored, deflate, bzip2, LZMA, xz, Zstandard; ZipCrypto, WinZip AES and PKWARE strong encryption with AES (the file list too) with a password ([unlock](#unlock)) | Deflate64, PPMd (not under encryption) | PKWARE strong encryption with 3DES, RC2, RC4 or certificates; members on parts that are not there |
 | tar (ustar, GNU, pax), plain or in gzip, bzip2, xz, Zstandard | everything, sparse members included (Zstandard: with Python 3.14 or the `zstandard` package, `pip install "CloudDiskExplorer[zstd]"`) | | |
 | .gz, .bz2, .xz, .zst holding one file | everything; concatenated streams | | |
 | 7z, self-extracting, split | LZMA, LZMA2, Deflate, BZip2, Copy, Zstandard; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters; AES-256 with a password ([unlock](#unlock)), the file list too | BCJ2, PPMd, ARM64, RISC-V | |
@@ -1596,7 +1596,11 @@ cdexp cat tests/fixtures/archives/encrypted-names.7z /readme.txt
 
 A compressed RAR member is decrypted and decompressed here. In a solid archive, a member is decoded through the
 members before it, so reading a late member of a large solid archive takes as long as reading those too.
-PKWARE's strong encryption (zip flag bit 6) is not decrypted.
+PKWARE's strong encryption (zip flag bit 6; SecureZIP) is decrypted when it uses AES with a password, including an
+encrypted central directory (whose local headers are masked, so they are not compared with it). Its key
+derivation, which APPNOTE leaves undefined, follows 7-Zip and Microsoft's CryptDeriveKey; it was checked on
+SecureZIP archives (AES-128, -192 and -256, stored and deflated, the file list encrypted). 3DES, RC2 and RC4 and
+certificate-only archives are listed with the reason, not decrypted (no sample to check them on).
 
 | Option | Applies to | Meaning |
 |---|---|---|

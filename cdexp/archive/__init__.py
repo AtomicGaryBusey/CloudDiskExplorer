@@ -404,7 +404,7 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
     if kind == "zip":
         from .zip import ZipFS
 
-        return ZipFS(fh)
+        return ZipFS(fh, password=password)
     if kind == "tar":
         from .tar import TarFS
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import stat
 import struct
+import zlib
 
 from . import ArchiveError, ArchiveFS, Member, dos_time, filetime
 from .stream import Decompressed, bzip2, deflate, lzma1_filter, lzma_raw, xz, zstd
@@ -62,7 +63,7 @@ class ZipFS(ArchiveFS):
     kind = "zip"
     decrypts = True   # ZipCrypto and WinZip AES, with the password from `cdexp unlock`
 
-    def __init__(self, fh):
+    def __init__(self, fh, password=None):
         super().__init__(fh)
         from ..parts import boundaries_of
 
@@ -85,16 +86,24 @@ class ZipFS(ArchiveFS):
                 z64 += self.disk_starts[z64_disk]
             fh.seek(z64)
             head = fh.read(56)
+            record_at = z64
             if head[:4] != b"PK\x06\x06":
                 # data in front of the archive moves the Zip64 record too; it ends where the locator begins
-                fh.seek(self.end_offset - 20 - 56)
+                record_at = self.end_offset - 20 - 56
+                fh.seek(record_at)
                 head = fh.read(56)
                 if head[:4] != b"PK\x06\x06":
                     raise ArchiveError("Zip64 end record not found")
             disk, cd_disk = struct.unpack_from("<II", head, 16)
             self.count, _, self.cd_size, cd_offset = struct.unpack_from("<QQQQ", head, 24)
             self.zip64 = True
-            directory_end = self.end_offset - 20 - 56
+            record_size, = struct.unpack_from("<Q", head, 4)
+            if record_size >= 44 + 28:   # version 2: the central directory's compression and strong encryption
+                ext = fh.read(28)   # straight after the 56 bytes just read
+                if len(ext) == 28:
+                    method, packed, size, alg, bits = struct.unpack_from("<HQQHH", ext, 0)
+                    self.cd_encryption = {"method": method, "packed": packed, "size": size, "alg": alg, "bits": bits}
+            directory_end = record_at   # the directory ends where the Zip64 record starts (it may be longer than 56)
         else:
             directory_end = self.end_offset
         self.parts = disk + 1
@@ -115,19 +124,64 @@ class ZipFS(ArchiveFS):
                                    f"part {cd_disk + 1}: give all the parts, or put them beside it")
             self.problems.append(f"the last of the {disk + 1} parts of a split zip: only the members stored in it can be "
                                  f"read (give all the parts, or put them beside it)")
+        if self.cd_encryption is not None:
+            # an encrypted file list: read now (with the password, if given), as 7z and RAR do, so a volume
+            # without it is reported locked rather than empty
+            self.passwords = [password] if isinstance(password, str) else list(password or [])
+            self.password = self.passwords[0] if self.passwords else None
+            self._central = self._central_directory()
 
     def summary(self) -> str:
         text = "zip archive" + (" (Zip64)" if self.zip64 else "")
+        if self.cd_encryption is not None:
+            from .crypto import STRONG_NAMES
+
+            alg = STRONG_NAMES.get(self.cd_encryption["alg"], f"algorithm {self.cd_encryption['alg']:#06x}")
+            text += (f", file list encrypted (PKWARE strong encryption, {alg}"
+                     + ("; decrypted, local headers masked" if getattr(self, "masked_locals", False) else "") + ")")
         if self.disk_starts:
             text += f", split into {self.parts} parts"
         if self.shift > 0:
             text += f", {self.shift} bytes before it (self-extracting?)"
         return text
 
-    def _scan(self) -> list[Member]:
+    cd_encryption = None
+
+    def _central_directory(self) -> bytes:
         fh = self.fh
         fh.seek(self.cd_offset)
         data = fh.read(self.cd_size)
+        if self.cd_encryption is None or data[:4] == b"PK\x01\x02":
+            return data
+        # PKWARE strong encryption of the central directory (APPNOTE 7.3; flag bit 13 masks the local headers):
+        # a decryption header and AES-CBC as for a member, then the directory compressed with the method the
+        # Zip64 end record names. Checked on SecureZIP archives.
+        from .crypto import strong_stream
+
+        if not (self.passwords or self.password):
+            raise ArchiveError("the file list is encrypted (PKWARE strong encryption): unlock the volume with its "
+                               "password (cdexp unlock -v VOLUME --password-file FILE)")
+        problem = None
+        for password in _password_bytes(self.passwords or [self.password]):
+            try:
+                stream, _ = strong_stream(fh, self.cd_offset, self.cd_size, password)
+                plain = stream._read_at(0, stream.size)
+                method = self.cd_encryption["method"]
+                if method == 8:
+                    plain = zlib.decompress(plain, -15)
+                elif method != 0:
+                    raise ArchiveError(f"an encrypted central directory compressed with method {method}")
+            except (ArchiveError, zlib.error) as exc:
+                problem = str(exc)
+                continue
+            if len(plain) == self.cd_encryption["size"] and plain[:4] == b"PK\x01\x02":
+                self.masked_locals = True   # APPNOTE 7.3: local headers and the end record's counts are masked
+                return plain
+            problem = "the decrypted file list is not a central directory"
+        raise ArchiveError(f"wrong password for the encrypted file list ({problem})")
+
+    def _scan(self) -> list[Member]:
+        data = getattr(self, "_central", None) or self._central_directory()
         out, at = [], 0
         while at + 46 <= len(data) and data[at:at + 4] == b"PK\x01\x02":
             (made, _need, flags, method, time, date, crc, packed, size, nlen, elen, clen, disk, _iattr, eattr,
@@ -180,6 +234,11 @@ class ZipFS(ArchiveFS):
                         info["crc32"] = None
                 info["encrypted"] = f"AES{strength}" if method == 99 else \
                     ("strong encryption" if flags & 0x40 else "ZipCrypto (traditional PKWARE)")
+                if flags & 0x40 and 0x0017 in fields and len(fields[0x0017]) >= 4:   # its algorithm (APPNOTE 7.2.3)
+                    from .crypto import STRONG_NAMES
+
+                    alg, = struct.unpack_from("<H", fields[0x0017], 2)
+                    info["encrypted"] = f"PKWARE strong encryption ({STRONG_NAMES.get(alg, f'algorithm {alg:#06x}')})"
             if self.split and disk != self.parts - 1:
                 info["split"] = f"on part {disk + 1} of the split zip, which is not here"
             if host == 3 or (host == 19):
@@ -203,7 +262,7 @@ class ZipFS(ArchiveFS):
                 if times:
                     m.mtime, m.atime, m.btime = times
             out.append(m)
-        if len(out) != self.count and not self.split:
+        if len(out) != self.count and not self.split and not getattr(self, "masked_locals", False):
             self.problems.append(f"the end record counts {self.count} members; the directory holds {len(out)}")
         for m in out:
             if m.kind == "symlink" and (not m.info.get("encrypted") or self.password) and m.size < 4096:
@@ -230,7 +289,7 @@ class ZipFS(ArchiveFS):
         if not flags & 0x08 and packed != 0xFFFFFFFF:   # without a data descriptor the local sizes are real
             if (crc, packed, size) != member.info["_central"]:
                 differences.append("CRC-32 or sizes")
-        if differences:
+        if differences and not getattr(self, "masked_locals", False):
             member.info["local_mismatch"] = "the local header differs from the central directory: " + ", ".join(differences)
         return offset + 30 + nlen + elen
 
@@ -246,7 +305,11 @@ class ZipFS(ArchiveFS):
                     strength, inner, _ = info["_aes"]
                     return WinZipAesStream(self.fh, start, info["packed"], password, strength), inner
                 if info["_flags"] & 0x40:
-                    raise ArchiveError("PKWARE strong encryption is not decrypted")
+                    from .crypto import strong_stream
+
+                    stream, header = strong_stream(self.fh, start, info["packed"], password)
+                    info["encrypted"] = f"PKWARE strong encryption ({header['name']})"
+                    return stream, info["_method"]
                 check = (info["_dostime"] >> 8) & 0xFF if info["_flags"] & 0x08 else (info["crc32"] >> 24) & 0xFF
                 return ZipCryptoStream(self.fh, start, info["packed"], password, check), info["_method"]
             except ArchiveError as exc:
