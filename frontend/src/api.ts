@@ -157,6 +157,7 @@ export interface DiskInfo extends DiskSummary {
 
 export type AnalysisKind =
   | "check-volume"
+  | "check-archive"
   | "check-times"
   | "journal"
   | "index-slack"

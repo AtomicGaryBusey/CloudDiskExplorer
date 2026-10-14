@@ -136,6 +136,63 @@
    "size": 0
   }
  },
+ "concat.tar.zst": {
+  "/bin": {
+   "kind": "dir"
+  },
+  "/bin/random.bin": {
+   "kind": "file",
+   "sha256": "5bc64d2d452d2a9a3bb7bb669bec351df79b71b45772f19afac01edc10454cac",
+   "size": 16384
+  },
+  "/dev": {
+   "kind": "dir"
+  },
+  "/dev/null": {
+   "kind": "other"
+  },
+  "/docs": {
+   "kind": "dir"
+  },
+  "/docs/notes.txt": {
+   "kind": "file",
+   "sha256": "1b92a0e811da51d6eac219e737c96419a5c3978a27be7f286193624be00f704e",
+   "size": 26400
+  },
+  "/docs/ünïcödé ✓.txt": {
+   "kind": "file",
+   "sha256": "6469558ba2f9e56ae343ba22053ccdc0a303ad9a83f554de3314edc8428d4ae6",
+   "size": 17
+  },
+  "/empty": {
+   "kind": "dir"
+  },
+  "/hard.txt": {
+   "kind": "file",
+   "sha256": "ea0463d12bc36581369e010a3546c36c2b2c70e79b77b3acf15fdd9c13cf3bfb"
+  },
+  "/link": {
+   "kind": "symlink",
+   "link": "readme.txt"
+  },
+  "/long": {
+   "kind": "dir"
+  },
+  "/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.txt": {
+   "kind": "file",
+   "sha256": "bbdbb75b415ee9a40f0b3796a8b41a0b7723afe5726b870474ad220a4886d06d"
+  },
+  "/readme.txt": {
+   "kind": "file",
+   "sha256": "ea0463d12bc36581369e010a3546c36c2b2c70e79b77b3acf15fdd9c13cf3bfb",
+   "size": 14
+  },
+  "/zero.bin": {
+   "kind": "file",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  }
+ },
  "copy.7z": {
   "/bin": {
    "kind": "dir"
@@ -377,6 +434,12 @@
    "sha256": "1b92a0e811da51d6eac219e737c96419a5c3978a27be7f286193624be00f704e"
   }
  },
+ "notes.txt.zst": {
+  "/notes.txt": {
+   "kind": "file",
+   "sha256": "1b92a0e811da51d6eac219e737c96419a5c3978a27be7f286193624be00f704e"
+  }
+ },
  "pax.tar": {
   "/bin": {
    "kind": "dir"
@@ -549,6 +612,63 @@
   }
  },
  "pax.tar.xz": {
+  "/bin": {
+   "kind": "dir"
+  },
+  "/bin/random.bin": {
+   "kind": "file",
+   "sha256": "5bc64d2d452d2a9a3bb7bb669bec351df79b71b45772f19afac01edc10454cac",
+   "size": 16384
+  },
+  "/dev": {
+   "kind": "dir"
+  },
+  "/dev/null": {
+   "kind": "other"
+  },
+  "/docs": {
+   "kind": "dir"
+  },
+  "/docs/notes.txt": {
+   "kind": "file",
+   "sha256": "1b92a0e811da51d6eac219e737c96419a5c3978a27be7f286193624be00f704e",
+   "size": 26400
+  },
+  "/docs/ünïcödé ✓.txt": {
+   "kind": "file",
+   "sha256": "6469558ba2f9e56ae343ba22053ccdc0a303ad9a83f554de3314edc8428d4ae6",
+   "size": 17
+  },
+  "/empty": {
+   "kind": "dir"
+  },
+  "/hard.txt": {
+   "kind": "file",
+   "sha256": "ea0463d12bc36581369e010a3546c36c2b2c70e79b77b3acf15fdd9c13cf3bfb"
+  },
+  "/link": {
+   "kind": "symlink",
+   "link": "readme.txt"
+  },
+  "/long": {
+   "kind": "dir"
+  },
+  "/long/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.txt": {
+   "kind": "file",
+   "sha256": "bbdbb75b415ee9a40f0b3796a8b41a0b7723afe5726b870474ad220a4886d06d"
+  },
+  "/readme.txt": {
+   "kind": "file",
+   "sha256": "ea0463d12bc36581369e010a3546c36c2b2c70e79b77b3acf15fdd9c13cf3bfb",
+   "size": 14
+  },
+  "/zero.bin": {
+   "kind": "file",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  }
+ },
+ "pax.tar.zst": {
   "/bin": {
    "kind": "dir"
   },

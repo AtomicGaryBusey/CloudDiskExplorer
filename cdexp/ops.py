@@ -423,6 +423,52 @@ def run_index_slack(session, opts, log) -> Result:
     return result
 
 
+# -- check-archive ----------------------------------------------------------------------------------
+
+ARCHIVE_COLUMNS = [("status", "status"), ("path", "path"), ("method", "compression"), ("size", "size"),
+                   ("stored_crc", "stored CRC-32"), ("read_crc", "read CRC-32"), ("detail", "detail")]
+
+
+def run_check_archive(session, opts, log) -> Result:
+    """Every member read and checked against what the archive recorded (see cdexp/archive/check.py)."""
+    from .archive.check import check
+
+    if session.volume.fs_type != "archive":
+        raise SystemExit("check-archive works on archives only (a zip, tar, 7z, cab, RAR, .gz, ... opened as a disk)")
+    fs = session.volume.fs
+    summary = {"archive": fs.describe(), "counts": {}}
+    show_all = bool(getattr(opts, "all", False))
+
+    def rows():
+        counts = summary["counts"]
+        for row in check(fs, log=log):
+            counts[row["status"]] = counts.get(row["status"], 0) + 1
+            yield row
+
+    def as_text(rows, summary):
+        rows = list(rows)
+        counts = summary["counts"]
+        yield f"{summary['archive']}\n"
+        yield (f"{sum(counts.values())} checked: " + ", ".join(f"{counts.get(k, 0)} {k}" for k in
+               ("ok", "bad", "warning", "unchecked")) + "\n")
+        for r in rows:
+            if show_all or r["status"] != "ok":
+                yield f"[{r['status']}] {cli._printable(r['path'])}" + (f": {r['detail']}" if r["detail"] else "") + "\n"
+
+    def as_json(rows, summary):
+        yield json.dumps({"archive": summary["archive"], "members": list(rows), "counts": summary["counts"]},
+                         indent=2) + "\n"
+
+    return Result("check-archive", ARCHIVE_COLUMNS, rows(), {"txt": as_text, "json": as_json, "csv": _archive_csv},
+                  summary)
+
+
+def _archive_csv(rows, _summary):
+    yield _csv_line([k for k, _ in ARCHIVE_COLUMNS])
+    for r in rows:
+        yield _csv_line([r.get(k) if r.get(k) is not None else "" for k, _ in ARCHIVE_COLUMNS])
+
+
 # -- check-volume -----------------------------------------------------------------------------------
 
 FINDING_COLUMNS = [("check", "check"), ("severity", "severity"), ("path", "path"), ("ref", "ref"),

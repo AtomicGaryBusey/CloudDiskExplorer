@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from ..names import escape_lone_surrogates
 from . import ArchiveError, ArchiveFS, Member, filetime
-from .stream import Decompressed, Filtered, _Copy, bzip2, deflate, lzma1_filter, lzma2_filter, lzma_raw
+from .stream import Decompressed, Filtered, _Copy, bzip2, deflate, lzma1_filter, lzma2_filter, lzma_raw, zstd
 
 SIGNATURE = b"7z\xbc\xaf\x27\x1c"
 (END, HEADER, ARCHIVE_PROPERTIES, ADDITIONAL_STREAMS, MAIN_STREAMS, FILES_INFO, PACK_INFO, UNPACK_INFO,
@@ -30,6 +30,7 @@ SIGNATURE = b"7z\xbc\xaf\x27\x1c"
  NAME, CTIME, ATIME, MTIME, WIN_ATTRIBUTES, COMMENT, ENCODED_HEADER, START_POS, DUMMY) = range(26)
 
 COPY, LZMA, LZMA2, DEFLATE, DEFLATE64, BZIP2 = b"\x00", b"\x03\x01\x01", b"\x21", b"\x04\x01\x08", b"\x04\x01\x09", b"\x04\x02\x02"
+ZSTD = b"\x04\xf7\x11\x01"
 AES, DELTA, BCJ2, PPMD = b"\x06\xf1\x07\x01", b"\x03", b"\x03\x03\x01\x1b", b"\x03\x04\x01"
 BRANCH = {b"\x03\x03\x01\x03": ("BCJ", lzma.FILTER_X86), b"\x03\x03\x02\x05": ("PPC", lzma.FILTER_POWERPC),
           b"\x03\x03\x04\x01": ("IA64", lzma.FILTER_IA64), b"\x03\x03\x05\x01": ("ARM", lzma.FILTER_ARM),
@@ -460,6 +461,8 @@ class SevenZipFS(ArchiveFS):
             inner = bzip2
         elif base.id == COPY:
             inner = _Copy
+        elif base.id == ZSTD:   # 7-Zip ZS and p7zip-zstd: a plain Zstandard frame
+            inner = zstd
         else:
             raise ArchiveError(f"coders {folder.method()} are not decompressed by cdexp itself")
         if not filters:

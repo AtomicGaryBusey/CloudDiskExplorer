@@ -31,6 +31,7 @@ KINDS = {
     "check-volume": (("ntfs", "refs"), {"extract_bad": None, "extract_slack": None, "extract_unowned": None,
                                         "ram_slack": False, "integrity": False, "json": False}),
     "check-disk": (None, {"extract": None, "extract_all": False, "json": False}),
+    "check-archive": (("archive",), {"all": True, "json": False, "csv": False}),
     "check-times": (NTFS, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                        "summary": False, "format": "csv", "output": None}),
@@ -213,7 +214,7 @@ class Analyses:
         allowed, _ = KINDS[kind]
         layout = next((v for v in app.disk_info(name)["volumes"] if v["label"] == label), {})
         if allowed and layout.get("fs_type") not in allowed:
-            names = {"ntfs": "NTFS", "refs": "ReFS"}
+            names = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive"}
             raise ApiError(400, f"{kind} works on {' and '.join(names[f] for f in allowed)} volumes only", "bad_request")
         if not state.is_indexed() or self.app.index_running(state):
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
@@ -221,7 +222,7 @@ class Analyses:
         opts = self._options(kind, body)
         title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
-                 "diff": "Compare", "mlog": "Metadata log"}[kind] + f" {name} / {label}"
+                 "diff": "Compare", "mlog": "Metadata log", "check-archive": "Check archive"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -251,6 +252,8 @@ class Analyses:
                 return ops.run_journal(session, opts, log)
             if kind == "index-slack":
                 return ops.run_index_slack(session, opts, log)
+            if kind == "check-archive":
+                return ops.run_check_archive(session, opts, log)
             if kind == "mlog":
                 return ops.run_mlog(session, opts, log)
             if kind == "timeline":

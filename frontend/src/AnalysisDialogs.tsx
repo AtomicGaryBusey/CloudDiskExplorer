@@ -46,6 +46,7 @@ export interface AnalysisRequest {
 
 export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "check-volume": "Check volume",
+  "check-archive": "Check archive",
   "check-times": "Check timestamps",
   journal: "Change journal",
   "index-slack": "Index slack",
@@ -60,6 +61,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
 const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "check-volume": ["ntfs", "refs"],
+  "check-archive": ["archive"],
   "check-times": ["ntfs"],
   journal: ["ntfs", "refs"],
   "index-slack": ["ntfs", "refs"],
@@ -68,6 +70,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string }[] = [
   { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums" },
+  { kind: "check-archive", label: "Check archive…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-archive: read every member and check it against its stored CRC-32 (zip, 7z, RAR), its blocks' checksums (cab) or the gzip/bzip2/xz stream's own checks; zip local headers against the central directory" },
   { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: $SI times against $I30, $UsnJrnl and $LogFile" },
   { kind: "journal", label: "Change journal…", icon: <History16Regular />, hint: "cdexp journal: the $UsnJrnl with reasons and paths" },
   { kind: "mlog", label: "Metadata log…", icon: <DocumentSearch16Regular />, hint: "cdexp mlog: ReFS's metadata log as a timeline of creates, renames, moves, hard links and deletes" },
@@ -104,8 +107,8 @@ export function AnalyzeMenuItems({
         );
         return (
           <span key={item.kind} style={{ display: "contents" }}>
-            {i === 4 && <MenuDivider />}
-            <Tooltip content={ntfsOnly ? `${only!.map((f) => (f === "ntfs" ? "NTFS" : "ReFS")).join(" and ")} volumes only` : item.hint} relationship="description" positioning="after">
+            {i === 5 && <MenuDivider />}
+            <Tooltip content={ntfsOnly ? (only!.includes("archive") ? "Archives only" : `${only!.map((f) => (f === "ntfs" ? "NTFS" : "ReFS")).join(" and ")} volumes only`) : item.hint} relationship="description" positioning="after">
               {node}
             </Tooltip>
           </span>
@@ -287,6 +290,8 @@ export function AnalysisDialog({
           ...(request?.fsType === "refs" && extractDeleted ? { extract: folder.trim() } : {}),
         };
       case "mlog":
+        return {};
+      case "check-archive":
         return {};
       case "timeline":
         return { deleted };

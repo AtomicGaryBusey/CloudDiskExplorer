@@ -334,3 +334,96 @@ def test_member_names_never_become_options(monkeypatch):
     with pytest.raises(ArchiveError):
         external.extract(fs, member)
     assert not any("--options=x" in argv for argv in calls)
+
+
+def _tampered(tmp_path, name: str, edit) -> Path:
+    data = bytearray((HERE / name).read_bytes())
+    edit(data)
+    out = tmp_path / f"tampered-{name}"
+    out.write_bytes(bytes(data))
+    return out
+
+
+def test_check_archive(tmp_path, capsys):
+    for name in ("basic.zip", "solid.7z", "mszip.cab", "notes.txt.gz", "pax.tar.xz"):
+        cli.main(["check-archive", str(HERE / name)])
+        out = capsys.readouterr().out
+        assert " 0 bad, 0 warning" in out, (name, out)
+    for name in ("libarchive/rar5_win32.rar", "libarchive/cab_3.cab"):
+        if name.endswith(".rar") and not EXTERNAL:
+            continue
+        cli.main(["check-archive", str(HERE / name)])
+        assert " 0 bad" in capsys.readouterr().out
+
+    def flip_notes(d):
+        d[d.find(b"docs/notes.txt") + 54] ^= 0x55
+
+    def rename_local(d):
+        i = d.find(b"readme.txt")
+        d[i:i + 10] = b"README.TXT"
+
+    for name, edit, expect in (("basic.zip", flip_notes, "[bad] /docs/notes.txt"),
+                               ("copy.7z", lambda d: d.__setitem__(2000, d[2000] ^ 1), "the CRC-32 does not match"),
+                               ("stored.cab", lambda d: d.__setitem__(5000, d[5000] ^ 1), "fail their checksum"),
+                               ("pax.tar.gz", lambda d: d.__setitem__(3000, d[3000] ^ 1), "[bad] (gzip stream)")):
+        with pytest.raises(SystemExit, match="failed their check"):
+            cli.main(["check-archive", str(_tampered(tmp_path, name, edit))])
+        assert expect in capsys.readouterr().out, name
+    cli.main(["check-archive", "--json", str(_tampered(tmp_path, "basic.zip", rename_local))])
+    report = json.loads(capsys.readouterr().out)
+    (row,) = [m for m in report["members"] if m["status"] == "warning"]
+    assert row["path"] == "/readme.txt" and "name 'README.TXT'" in row["detail"]
+    floppy = tmp_path / "floppy.img"
+    floppy.write_bytes(gzip.decompress((HERE.parent / "floppy-1440.img.gz").read_bytes()))
+    with pytest.raises(SystemExit, match="archives only"):
+        cli.main(["check-archive", str(floppy)])
+
+
+def test_gui_check_archive(env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "arc", "url": str(HERE / "basic.zip")}, expect=201)
+    job = server.json("POST", "/api/disks/arc/volumes/0/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    job = server.json("POST", "/api/disks/arc/volumes/0/analysis/check-archive", {}, expect=202)["job"]
+    done = server.wait_job(job["id"])
+    assert done["status"] == "done" and done["message"].startswith("6 row(s)")
+
+
+def test_self_extracting_archives(tmp_path, capsys):
+    for name, kind, at in (("7zip_sfx_modified_pe.exe", "7z", 4629), ("rar_sfx.exe", "RAR", 98816)):
+        path = HERE / "libarchive" / name
+        disk = LocalDisk(str(path))
+        (vol,) = [v for v in volumes(disk) if v.fs_type == "archive"]
+        assert vol.offset == at and f"self-extracting: {at} bytes of program before it" in vol.description
+        cli.main(["info", str(path)])
+        assert f"{kind} archive, self-extracting ({at} bytes" in capsys.readouterr().out
+    # a program that carries a bare RAR signature (as SFX modules do) before the real archive: not taken for it
+    seven = (HERE / "solid.7z").read_bytes()
+    decoy = tmp_path / "setup.exe"
+    decoy.write_bytes(b"MZ" + bytes(100) + b"Rar!\x1a\x07\x00" + bytes(300) + seven)
+    fs = open_archive(open(decoy, "rb"))
+    assert fs.kind == "7z" and {m.path for m in fs.entries()} == set(MANIFEST["solid.7z"])
+    # a program with no archive in it is not an archive
+    plain = tmp_path / "plain.exe"
+    plain.write_bytes(b"MZ" + bytes(5000) + b"7z\xbc\xaf\x27\x1c" + bytes(100))
+    assert recognize(open(plain, "rb")) is None and not any(v.fs_type for v in volumes(LocalDisk(str(plain))))
+
+
+def test_zstandard(capsys, monkeypatch):
+    concat = open_archive(open(HERE / "concat.tar.zst", "rb"))
+    concat.entries()
+    assert concat.summary() == "tar archive (zstd-compressed)" and concat.fh.members == 2
+    cli.main(["check-archive", str(HERE / "pax.tar.zst")])
+    assert " 0 bad" in capsys.readouterr().out
+    # without the zstandard package (and before Python 3.14), a clear reason
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_zstd(name, *args, **kwargs):
+        if name in ("zstandard", "compression"):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_zstd)
+    with pytest.raises(ArchiveError, match="zstandard package"):
+        open_archive(open(HERE / "notes.txt.zst", "rb")).entries()

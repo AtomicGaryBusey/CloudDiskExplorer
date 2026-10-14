@@ -1,6 +1,7 @@
 """Archives as browsable volumes: zip, tar (plain, gzip, bzip2, xz), single gzip/bzip2/xz files, 7z, cab, rar.
 
-An archive in a blob (or a local file) opens like a disk image: one volume, "0", whose tree is the archive's
+A Zstandard-compressed tar (.tar.zst) or file is read too, with Python 3.14's compression.zstd or the zstandard
+package. An archive in a blob (or a local file) opens like a disk image: one volume, "0", whose tree is the archive's
 file list. Listing reads only the archive's own index where it has one (zip, 7z, cab: at the end or the
 start) and the member headers otherwise (tar, rar), through the same range reads and page cache as disk
 images. A member stored without compression is read straight from its bytes; a compressed one is
@@ -21,12 +22,13 @@ from __future__ import annotations
 import io
 import stat
 import struct
+import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .stream import ArchiveError, Decompressed
 
-FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "7z": "7z",
+FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "zstd": "Zstandard", "7z": "7z",
                 "cab": "cabinet (cab)", "rar": "RAR"}
 
 
@@ -295,6 +297,8 @@ def recognize(fh) -> str | None:
         return "bzip2"
     if head.startswith(b"\xfd7zXZ\0"):
         return "xz"
+    if head.startswith(b"\x28\xb5\x2f\xfd"):
+        return "zstd"
     from .tar import is_tar
 
     if len(head) == 512 and is_tar(head):
@@ -306,13 +310,82 @@ def recognize(fh) -> str | None:
     return None
 
 
+SFX_SCAN = 4 << 20   # how far into a program to look for a 7z or RAR archive appended to it
+
+
+def _valid_7z(fh, at: int) -> bool:
+    fh.seek(at)
+    head = fh.read(32)
+    return len(head) == 32 and zlib.crc32(head[12:32]) == struct.unpack_from("<I", head, 8)[0]
+
+
+def _valid_rar(fh, at: int) -> bool:
+    """A RAR signature followed by a main header whose CRC checks out (an SFX module may carry the bare
+    signature as a constant)."""
+    fh.seek(at)
+    head = fh.read(64)
+    if head.startswith(b"Rar!\x1a\x07\x01\x00"):
+        from .rar import _vint
+
+        try:
+            size, body = _vint(head, 12)
+        except ArchiveError:
+            return False
+        fh.seek(at + 12)
+        block = fh.read(body - 12 + size)
+        return zlib.crc32(block) == struct.unpack_from("<I", head, 8)[0]
+    if head.startswith(b"Rar!\x1a\x07\x00") and len(head) >= 14:
+        crc, kind, _, size = struct.unpack_from("<HBHH", head, 7)
+        if kind != 0x73 or size < 7:
+            return False
+        fh.seek(at + 9)
+        return zlib.crc32(fh.read(size - 2)) & 0xFFFF == crc
+    return False
+
+
+def locate(fh) -> tuple[str, int] | None:
+    """(format, offset) of the archive in `fh`: at the start, or appended to a Windows or ELF program (a
+    self-extracting 7z or RAR; a self-extracting zip is found from its end, at offset 0)."""
+    kind = recognize(fh)
+    if kind is not None:
+        return kind, 0
+    try:
+        fh.seek(0)
+        if not fh.read(4).startswith((b"MZ", b"\x7fELF")):
+            return None
+        fh.seek(0)
+        data = fh.read(SFX_SCAN)
+    except Exception:
+        return None
+    found = []
+    for signature, name, valid in ((b"7z\xbc\xaf\x27\x1c", "7z", _valid_7z), (b"Rar!\x1a\x07", "rar", _valid_rar)):
+        at = data.find(signature, 1)
+        while at >= 0:
+            if valid(fh, at):
+                found.append((at, name))
+                break
+            at = data.find(signature, at + 1)
+    if not found:
+        return None
+    at, name = min(found)
+    return name, at
+
+
 def open_archive(fh, kind: str | None = None, name_hint: str | None = None) -> ArchiveFS:
     with damage():
         return _open_archive(fh, kind, name_hint)
 
 
 def _open_archive(fh, kind: str | None, name_hint: str | None) -> ArchiveFS:
-    kind = kind or recognize(fh)
+    if kind is None:
+        found = locate(fh)
+        if found is not None and found[1]:   # appended to a program: read it from where it starts
+            from ..disk import SubFile
+
+            fh.seek(0, io.SEEK_END)
+            end = fh.tell()
+            return _open_archive(SubFile(fh, found[1], end - found[1]), found[0], name_hint)
+        kind = found[0] if found else None
     if kind is None:
         raise ArchiveError("not a recognized archive")
     if kind == "zip":
@@ -323,7 +396,7 @@ def _open_archive(fh, kind: str | None, name_hint: str | None) -> ArchiveFS:
         from .tar import TarFS
 
         return TarFS(fh)
-    if kind in ("gzip", "bzip2", "xz"):
+    if kind in ("gzip", "bzip2", "xz", "zstd"):
         from .stream import FACTORIES
         from .tar import SingleFS, TarFS, is_tar
 

@@ -117,6 +117,47 @@ class CabFS(ArchiveFS):
             fh.seek(at)
         return out
 
+    def verify(self, member: Member):
+        """(all good, text) for the checksums of the data blocks the member's bytes come from; None if none recorded."""
+        folder = member.info.get("_folder")
+        if folder is None or folder >= len(self.folders):
+            return None
+        sums = self._block_sums(folder)
+        start, end = member.info["_offset"], member.info["_offset"] + member.size
+        position, used = 0, []
+        for (_, _, unpacked), verdict in zip(self._blocks(folder), sums):
+            if position < end and position + unpacked > start or (member.size == 0 and position == start):
+                used.append(verdict)
+            position += unpacked
+        recorded = [v for v in used if v is not None]
+        if not recorded:
+            return None
+        bad = recorded.count(False)
+        if bad:
+            return False, f"{bad} of {len(used)} data block(s) fail their checksum"
+        return True, f"{len(recorded)} data block checksum(s) match"
+
+    def _block_sums(self, folder: int) -> list:
+        """Per data block of the folder: True/False for its checksum, None when the cabinet left it zero."""
+        cached = getattr(self, "_sums", {}).get(folder)
+        if cached is not None:
+            return cached
+        start, count, _ = self.folders[folder]
+        out, at = [], start
+        for _ in range(count):
+            self.fh.seek(at)
+            head = self.fh.read(8 + self.reserve_data)
+            stored, packed, unpacked = struct.unpack_from("<IHH", head)
+            data = self.fh.read(packed)
+            if stored == 0:
+                out.append(None)
+            else:
+                out.append(checksum(head[4:8], checksum(data, 0)) == stored)
+            at += 8 + self.reserve_data + packed
+        self._sums = getattr(self, "_sums", {})
+        self._sums[folder] = out
+        return out
+
     def _folder_stream(self, folder: int):
         stream = self._streams.get(folder)
         if stream is None:
@@ -153,6 +194,29 @@ class CabFS(ArchiveFS):
             member.runs = runs
             return RunStream(self.fh, runs, member.size)
         return RunStream(stream, [(member.info["_offset"], member.size)], member.size)
+
+
+def checksum(data: bytes, seed: int) -> int:
+    """The CFDATA checksum ([MS-CAB] 2.6): 32-bit little-endian words XORed, then the 1-3 bytes left over."""
+    words = len(data) // 4
+    value = seed
+    if words:
+        import array
+
+        a = array.array("I", data[:words * 4])
+        if a.itemsize != 4:
+            a = array.array("L", data[:words * 4])
+        if __import__("sys").byteorder == "big":
+            a.byteswap()
+        from functools import reduce
+        from operator import xor
+
+        value ^= reduce(xor, a, 0)
+    rest = data[words * 4:]
+    tail = 0
+    for b in rest:
+        tail = (tail << 8) | b
+    return (value ^ tail) & 0xFFFFFFFF
 
 
 def _cstring(block: bytes, at: int) -> tuple[str, int]:

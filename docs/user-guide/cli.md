@@ -337,12 +337,17 @@ a solid archive holds many files; the whole tar of a tar.gz).
 
 | Format | Read here | Through bsdtar or 7-Zip (when installed) | Listed only |
 |---|---|---|---|
-| zip, Zip64, self-extracting | stored, deflate, bzip2, LZMA, xz | Deflate64, PPMd, Zstandard | encrypted members (ZipCrypto, AES); members on other parts of a split zip |
-| tar (ustar, GNU, pax), plain or in gzip, bzip2, xz | everything, sparse members included | | |
-| .gz, .bz2, .xz holding one file | everything; concatenated streams | | |
-| 7z | LZMA, LZMA2, Deflate, BZip2, Copy; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters | BCJ2, PPMd, Zstandard, ARM64, RISC-V | AES-encrypted members; an encrypted file list is refused |
+| zip, Zip64, self-extracting | stored, deflate, bzip2, LZMA, xz, Zstandard | Deflate64, PPMd | encrypted members (ZipCrypto, AES); members on other parts of a split zip |
+| tar (ustar, GNU, pax), plain or in gzip, bzip2, xz, Zstandard | everything, sparse members included (Zstandard: with Python 3.14 or the `zstandard` package, `pip install "CloudDiskExplorer[zstd]"`) | | |
+| .gz, .bz2, .xz, .zst holding one file | everything; concatenated streams | | |
+| 7z, self-extracting | LZMA, LZMA2, Deflate, BZip2, Copy, Zstandard; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters | BCJ2, PPMd, ARM64, RISC-V | AES-encrypted members; an encrypted file list is refused |
 | cab | none, MSZIP, LZX | | Quantum; files continuing in another cabinet |
-| RAR 4, RAR 5 | stored members | compressed members | encrypted members and headers; files continuing in another volume |
+| RAR 4, RAR 5, self-extracting | stored members | compressed members | encrypted members and headers; files continuing in another volume |
+
+A self-extracting 7z or RAR (an archive appended to a Windows or Linux program) is found in the first 4 MiB of
+the program; `info` says how many bytes of program come before it. Only a signature whose header passes its
+CRC counts, since self-extractor programs often contain the signature themselves. `check-archive` reads every
+member and checks it against the archive's CRC-32s and checksums ([check-archive](#check-archive)).
 
 `stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a
 solid block, encryption, Unix mode and owner, the system that made it, comments, and notes about its name:
@@ -1033,6 +1038,40 @@ stderr shows `targets NAMES: N files, SIZE` before copying. The manifest's `comm
 `collect` followed by the target names. As with `cp`, failed files are reported and skipped, and
 the command exits 1 if any failed. An unknown `-t` target stops with
 `unknown target 'NAME'; available: ...`.
+
+### check-archive
+
+Read every member of an archive and check it against what the archive recorded about it. Members are read
+in full (and, from a remote source, downloaded).
+
+```
+cdexp check-archive [-v LABEL] [--json | --csv] [--all] DISK
+```
+
+| Format | Checked against | When it cannot be checked |
+|---|---|---|
+| zip, 7z, RAR | the CRC-32 stored for each member, over the member as read (decompressed) | encrypted members; members on other parts of a split set |
+| cab | the checksum of each data block the member's bytes come from | the cabinet left the checksums zero (MS-CAB allows it) |
+| gzip, bzip2, xz, Zstandard | the stream's own checks as it is decompressed (gzip's CRC-32 and size; bzip2's block and stream CRCs; xz's per-block check; Zstandard's frame checksum when the writer added one). A tar inside is checked as one stream, row `(gzip stream)` | |
+| tar | nothing: tar keeps a checksum of each header (checked when listing), none of the data | every member: `unchecked` |
+
+zip also compares each member's local header (the copy before its data) with its central directory entry: a
+name, method, CRC-32 or size that differs is a `warning`. Archive tools read one or the other, so an edited
+archive can show one name in a listing and extract another. Problems met while listing (a listing that
+stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`.
+
+The report lists the members that are not `ok` (`--all`: every member) after a count by status. `--json`
+and `--csv` give one row per member: `status` (ok, bad, warning, unchecked), `path`, `method`, `size`,
+`stored_crc`, `read_crc`, `detail`. The command exits with status 1 when any member is `bad`.
+
+A copy of the test fixture `basic.zip` whose first member's name was changed in its local header only:
+
+```sh
+cdexp check-archive tampered-basic.zip
+# zip archive
+# 6 checked: 5 ok, 0 bad, 1 warning, 0 unchecked
+# [warning] /readme.txt: the local header differs from the central directory: name 'README.TXT'
+```
 
 ### check-volume
 

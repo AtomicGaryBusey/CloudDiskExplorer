@@ -245,12 +245,14 @@ def image_format(disk) -> str | None:
     describe = getattr(disk, "describe", None)
     if callable(describe):
         return describe()
-    from .archive import FORMAT_NAMES, recognize
+    from .archive import FORMAT_NAMES, locate
 
-    kind = recognize(disk)
-    if kind is None:
+    found = locate(disk)
+    if found is None:
         return None
-    return f"{kind}-compressed data" if kind in ("gzip", "bzip2", "xz") else f"{FORMAT_NAMES[kind]} archive"
+    kind, at = found
+    what = f"{kind}-compressed data" if kind in ("gzip", "bzip2", "xz", "zstd") else f"{FORMAT_NAMES[kind]} archive"
+    return what + (f", self-extracting ({at} bytes of program before it)" if at else "")
 
 
 def _local_identity(source: str) -> str:
@@ -1476,6 +1478,20 @@ def cmd_check_volume(args):
     session.close()
 
 
+def cmd_check_archive(args):
+    """Read every member of an archive and check it against its stored CRC-32 or checksums (cdexp/archive/check.py)."""
+    from . import ops
+
+    session = Session(args)
+    fmt = "json" if args.json else "csv" if args.csv else "txt"
+    result = ops.run_check_archive(session, args, log)
+    _emit(result, fmt)
+    session.close()
+    counts = result.summary["counts"]
+    if counts.get("bad"):
+        raise SystemExit(f"check-archive: {counts['bad']} member(s) failed their check")
+
+
 def cmd_check_times(args):
     """Cross-check NTFS timestamps against $I30, $UsnJrnl and $LogFile (see cdexp/timecheck.py)."""
     from . import ops
@@ -2367,6 +2383,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--summary", action="store_true",
                    help="totals instead of records: changes by reason, deletions and renames by directory, "
                         "the busiest minutes for deletion, rule matches")
+
+    p = disk_command("check-archive", cmd_check_archive,
+                     "archives: read every member and check it against its stored CRC-32 (zip, 7z, RAR), the "
+                     "checksums of its data blocks (cab) or the stream's own checks (gzip, bzip2, xz); zip local "
+                     "headers are compared with the central directory. Exits 1 if any member fails")
+    p.add_argument("--json", action="store_true", help="print the report as JSON")
+    p.add_argument("--csv", action="store_true", help="print one CSV row per member")
+    p.add_argument("--all", action="store_true", help="list members that check out too (by default only the others)")
 
     p = disk_command("check-volume", cmd_check_volume,
                      "NTFS: check the volume's structures: $MFTMirr against $MFT, the boot sector against its "

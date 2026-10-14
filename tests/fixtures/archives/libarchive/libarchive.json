@@ -100,6 +100,15 @@
  "7zip_malformed.7z": {
   "error": "the 7z header lies past the end of the file (111 > 52): a truncated archive, or the first part of a split one"
  },
+ "7zip_sfx_modified_pe.exe": {
+  "entries": {
+   "/test.txt.txt": {
+    "kind": "file",
+    "sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3"
+   }
+  },
+  "summary": "7z archive (version 0.4; LZMA2:12)"
+ },
  "cab_3.cab": {
   "entries": {
    "/dir1": {
@@ -256,6 +265,15 @@
   },
   "summary": "RAR 5 archive"
  },
+ "rar5_sfx.exe": {
+  "entries": {
+   "/test.txt.txt": {
+    "kind": "file",
+    "sha256": "a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3"
+   }
+  },
+  "summary": "RAR 5 archive"
+ },
  "rar5_stored.rar": {
   "entries": {
    "/helloworld.txt": {
@@ -341,6 +359,29 @@
  },
  "rar_encryption_header.rar": {
   "error": "the RAR headers are encrypted (file names too); they are not decrypted"
+ },
+ "rar_sfx.exe": {
+  "entries": {
+   "/test.txt": {
+    "kind": "file",
+    "sha256": "2d45c5f87d1b6cef59a1d67a0ddeea9c75a7df81e5b64d30ecff39199b411bd9"
+   },
+   "/testdir": {
+    "kind": "dir"
+   },
+   "/testdir/test.txt": {
+    "kind": "file",
+    "sha256": "2d45c5f87d1b6cef59a1d67a0ddeea9c75a7df81e5b64d30ecff39199b411bd9"
+   },
+   "/testemptydir": {
+    "kind": "dir"
+   },
+   "/testshortcut.lnk": {
+    "kind": "file",
+    "sha256": "08b633f146f22534956b11bbc92e85f3f975e2820ecb892f958db5ae7bd7cf1f"
+   }
+  },
+  "summary": "RAR 4 archive"
  },
  "rar_unicode.rar": {
   "entries": {

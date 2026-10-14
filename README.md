@@ -37,7 +37,7 @@ fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first
 | UDF | (directory walk, own reader: file entries and identifiers) | includes deleted identifiers; one more volume beside the ISO trees |
 | HFS+ | (catalog walk, through libfshfs) | |
 | APFS | (file-system tree walk, through dissect.apfs) | one volume per APFS volume in the container |
-| Archives (zip, tar, tar.gz/.bz2/.xz, 7z, cab, RAR) | the archive's own file list (zip, 7z: at the end; cab: at the start; tar, RAR: a header per member) | one volume; stored members read straight from their bytes |
+| Archives (zip, tar, tar.gz/.bz2/.xz/.zst, 7z, cab, RAR) | the archive's own file list (zip, 7z: at the end; cab: at the start; tar, RAR: a header per member) | one volume; stored members read straight from their bytes |
 
 Volumes inside LVM (linear logical volumes), BitLocker and LUKS get the same planners. The file systems of
 optical and Apple images sit inside a container that is read the same way: raw CD sectors (BIN, MDF, NRG,
@@ -205,11 +205,14 @@ cdexp ls triage.zip /                         # zip, Zip64, self-extracting
 cdexp cat logs.tar.gz /var/log/auth.log       # tar plain or in gzip, bzip2 or xz; also .gz/.bz2/.xz files
 cdexp stat loot.7z /docs/plan.xlsx            # compression, packed size, CRC-32, solid block, owner, ...
 cdexp cp update.cab / -r -o out/               # cab: none, MSZIP, LZX; hashes in the manifest
+cdexp check-archive triage.zip                # every member against its stored CRC-32 or checksums
 ```
 
-Decompressed here: zip stored, deflate, bzip2, LZMA and xz; gzip, bzip2 and xz around tar; 7z LZMA, LZMA2,
+Self-extracting 7z and RAR files (an archive appended to a program) are found inside the program. `.tar.zst`
+and Zstandard members need Python 3.14 or `pip install "CloudDiskExplorer[zstd]"`. Decompressed here: zip
+stored, deflate, bzip2, LZMA, xz and Zstandard; gzip, bzip2, xz and Zstandard around tar; 7z LZMA, LZMA2,
 Deflate, BZip2 and Copy with the BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64 and Delta filters; cab MSZIP and
-LZX. RAR compression, 7z BCJ2, PPMd and Zstandard and a few rarer methods are read through libarchive's
+LZX. RAR compression, 7z BCJ2 and PPMd and a few rarer methods are read through libarchive's
 `bsdtar` or 7-Zip when one is installed. Encrypted members are listed with what protects them, not
 decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
 is stored twice the earlier copies are named `NAME;1`, `NAME;2`, ... Details:
@@ -376,7 +379,8 @@ listed here.
 | [lzfse](https://pypi.org/project/lzfse/) (Python bindings of Apple's LZFSE, BSD-3-Clause) | Optional (`[apple]`): LZFSE-compressed DMG chunks | MIT |
 | [pycdlib](https://github.com/clalancette/pycdlib) by Chris Lalancette | ISO 9660, Joliet and Rock Ridge trees of optical images (`cdexp/optical.py`); UDF is read by our own reader | LGPL-2.1 |
 | Python's standard library: [zlib](https://zlib.net) by Jean-loup Gailly and Mark Adler, [bzip2](https://sourceware.org/bzip2/) by Julian Seward, [liblzma](https://tukaani.org/xz/) (XZ Utils) by Lasse Collin and the Tukaani project, and the `tarfile` module | Decompressing archive members (deflate, gzip, bzip2, LZMA, LZMA2, xz, and liblzma's branch and Delta filters) and parsing tar headers (`cdexp/archive/`) | zlib, bzip2-1.0.6, 0BSD (liblzma), PSF-2.0 |
-| [libarchive](https://www.libarchive.org)'s `bsdtar` by Tim Kientzle and contributors; [7-Zip](https://www.7-zip.org) by Igor Pavlov | Optional, run as separate programs when installed: archive members in methods not decompressed here (RAR compression, 7z BCJ2, PPMd, Zstandard; `cdexp/archive/external.py`) | BSD-2-Clause; LGPL-2.1 with the unRAR restriction |
+| [python-zstandard](https://github.com/indygreg/python-zstandard) by Gregory Szorc, with [Zstandard](https://facebook.github.io/zstd/) by Meta | Optional (`[zstd]`, before Python 3.14): Zstandard-compressed tars, files and archive members | BSD-3-Clause |
+| [libarchive](https://www.libarchive.org)'s `bsdtar` by Tim Kientzle and contributors; [7-Zip](https://www.7-zip.org) by Igor Pavlov | Optional, run as separate programs when installed: archive members in methods not decompressed here (RAR compression, 7z BCJ2 and PPMd; `cdexp/archive/external.py`) | BSD-2-Clause; LGPL-2.1 with the unRAR restriction |
 | [Google Cloud CLI](https://cloud.google.com/sdk) | Optional: the `gcp` commands run `gcloud`, including its IAP tunnel | Apache-2.0 |
 | [AWS SDK for Python (Boto3)](https://github.com/boto/boto3), with [botocore](https://github.com/boto/botocore), [s3transfer](https://github.com/boto/s3transfer), [AWS CRT](https://github.com/awslabs/aws-crt-python) and [jmespath](https://github.com/jmespath/jmespath.py) | Optional (`[aws]`): the `aws` commands and reading EBS snapshots through the EBS direct APIs | Apache-2.0 (jmespath: MIT) |
 
@@ -403,7 +407,7 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   alignment rules as **libmspack** (Stuart Caie, LGPL-2.1) implements them (consulted only, no code taken);
   RARLAB's [RAR 5.0 archive format](https://www.rarlab.com/technote.htm) description and the RAR 4 layout as
   documented with RAR (headers only: RAR decompression is not implemented here).
-- **libarchive**'s test archives (BSD-2-Clause): 25 of them are kept, unchanged, in
+- **libarchive**'s test archives (BSD-2-Clause): 28 of them are kept, unchanged, in
   [tests/fixtures/archives/libarchive/](tests/fixtures/archives/libarchive/README.md) to test the readers on
   RAR and LZX archives no free tool here can make.
 

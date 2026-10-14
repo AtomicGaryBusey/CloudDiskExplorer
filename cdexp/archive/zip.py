@@ -18,7 +18,7 @@ import stat
 import struct
 
 from . import ArchiveError, ArchiveFS, Member, dos_time, filetime
-from .stream import Decompressed, bzip2, deflate, lzma1_filter, lzma_raw, xz
+from .stream import Decompressed, bzip2, deflate, lzma1_filter, lzma_raw, xz, zstd
 
 EOCD = b"PK\x05\x06"
 METHODS = {0: "stored", 1: "shrunk", 6: "imploded", 8: "deflate", 9: "Deflate64", 12: "bzip2", 14: "LZMA",
@@ -138,7 +138,7 @@ class ZipFS(ArchiveFS):
             info = m.info
             info.update(method=METHODS.get(method, f"method {method}"), packed=packed, crc32=crc,
                         host=HOSTS.get(host, f"system {host}"), offset=offset + self.shift)
-            info["_method"], info["_disk"], info["_flags"] = method, disk, flags
+            info["_method"], info["_disk"], info["_flags"], info["_raw_name"] = method, disk, flags, raw
             if how:
                 info["note"] = how
             if comment:
@@ -190,6 +190,18 @@ class ZipFS(ArchiveFS):
         if head[:4] != b"PK\x03\x04":
             raise ArchiveError(f"no local header at offset {offset} for {member.stored!r}")
         nlen, elen = struct.unpack_from("<HH", head, 26)
+        flags, method, _, _, crc, packed, size = struct.unpack_from("<HHHHIII", head, 6)
+        local_name = self.fh.read(nlen)
+        differences = []
+        if local_name != member.info["_raw_name"]:
+            differences.append(f"name {local_name.decode('utf-8', 'backslashreplace')!r}")
+        if method != member.info["_method"]:
+            differences.append(f"method {method}")
+        if not flags & 0x08 and packed != 0xFFFFFFFF:   # without a data descriptor the local sizes are real
+            if (crc, packed, size) != (member.info["crc32"], member.info["packed"] & 0xFFFFFFFF, member.size & 0xFFFFFFFF):
+                differences.append("CRC-32 or sizes")
+        if differences:
+            member.info["local_mismatch"] = "the local header differs from the central directory: " + ", ".join(differences)
         return offset + 30 + nlen + elen
 
     def _open(self, member: Member):
@@ -202,7 +214,7 @@ class ZipFS(ArchiveFS):
         if method == 0:
             member.runs = [(start, min(packed, member.size))]
             return RunStream(self.fh, member.runs, member.size)
-        factory = {8: deflate, 12: bzip2, 95: xz}.get(method)
+        factory = {8: deflate, 12: bzip2, 93: zstd, 95: xz}.get(method)
         if factory is not None:
             member.runs = [(start, packed)]   # the compressed bytes: fetched in one go (prefetch_size)
             stream = Decompressed(self.fh, start, packed, factory, size=member.size)

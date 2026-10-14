@@ -247,12 +247,16 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     archive = None
     if not partitions and not found_trees:
         # An archive (zip, tar, tar.gz, 7z, cab, rar, a .gz/.bz2/.xz file): one volume, its file list.
-        from .archive import FORMAT_NAMES, recognize as recognize_archive
+        from .archive import FORMAT_NAMES, locate
 
-        archive = recognize_archive(SubFile(disk, 0, usable))
-        if archive:
-            vol = Volume("0", 0, usable, f"{FORMAT_NAMES[archive]} archive" if archive not in ("gzip", "bzip2", "xz")
-                         else f"{archive}-compressed data", SubFile(disk, 0, usable))
+        found = locate(SubFile(disk, 0, usable))
+        if found:
+            archive, at = found
+            what = f"{FORMAT_NAMES[archive]} archive" if archive not in ("gzip", "bzip2", "xz", "zstd") \
+                else f"{archive}-compressed data"
+            if at:
+                what += f" (self-extracting: {at} bytes of program before it)"
+            vol = Volume("0", at, usable - at, what, SubFile(disk, at, usable - at))
             vol.tree = f"archive:{archive}"
             result.append(vol)
     if not partitions and not found_trees and not archive:

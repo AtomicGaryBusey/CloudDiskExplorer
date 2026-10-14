@@ -41,3 +41,6 @@ read with bsdtar 3.7.7 or 7-Zip 26.04.
 | rar5_unicode.rar | RAR 5 UTF-8 names outside the Basic Multilingual Plane, a symbolic link |
 | rar5_win32.rar | RAR 5 written on Windows: attributes, times |
 | rar5_multiarchive.part01.rar | the first volume of a set: a member that continues in the next one |
+| 7zip_sfx_modified_pe.exe | a 7z archive appended to a Windows program (self-extracting) |
+| rar_sfx.exe | a RAR 4 archive appended to a Windows program |
+| rar5_sfx.exe | a RAR 5 archive appended to a Windows program |

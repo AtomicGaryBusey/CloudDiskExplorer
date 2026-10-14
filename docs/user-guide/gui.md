@@ -482,6 +482,7 @@ cancelled). The volume must be indexed.
 | Menu item | CLI | Saved as |
 |---|---|---|
 | Check volume… (NTFS, ReFS; on ReFS with an option to check every integrity stream) | `check-volume` | text, JSON |
+| Check archive… (archives: every member against its CRC-32 or checksums; zip local headers) | `check-archive --all` | text, JSON, CSV |
 | Check timestamps… (NTFS) | `check-times`, with `--only`, `--history` and `--also` | text, JSON |
 | Change journal… (NTFS, ReFS) | `journal`, with every filter, `--rules` and `--summary` | CSV, JSON, bodyfile (text and JSON with `--summary`) |
 | Metadata log… (ReFS) | `mlog` | CSV, JSON, bodyfile |

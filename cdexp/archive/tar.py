@@ -199,7 +199,7 @@ class SingleFS(ArchiveFS):
             self._gzip_header()
         if not self.name:
             hint = name_hint or source_name(fh) or "contents"
-            for ext in {"gzip": (".gz", ".z"), "bzip2": (".bz2",), "xz": (".xz",)}[kind]:
+            for ext in {"gzip": (".gz", ".z"), "bzip2": (".bz2",), "xz": (".xz",), "zstd": (".zst", ".zstd")}[kind]:
                 if hint.lower().endswith(ext) and len(hint) > len(ext):
                     hint = hint[:-len(ext)]
                     break

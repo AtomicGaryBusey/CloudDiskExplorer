@@ -29,9 +29,11 @@ batches; a compressed zip member's bytes are fetched in one go before it is deco
 Decompressed by Cloud Disk Explorer itself, with Python's zlib, bz2 and lzma modules (zlib, bzip2 and
 liblzma underneath) and its own code:
 
-- zip: stored, deflate, bzip2, LZMA (method 14), xz (95).
-- tar inside gzip, bzip2 or xz; GNU and pax sparse members (holes read as zeros).
-- 7z: LZMA, LZMA2, Deflate, BZip2 and Copy, followed by the branch filters for x86 (BCJ), ARM, ARM Thumb,
+- zip: stored, deflate, bzip2, LZMA (method 14), Zstandard (93), xz (95).
+- tar inside gzip, bzip2, xz or Zstandard; GNU and pax sparse members (holes read as zeros). Zstandard uses
+  Python 3.14's `compression.zstd` or the `zstandard` package (fed 4 KiB at a time, so a frame that expands
+  enormously cannot fill memory first).
+- 7z: LZMA, LZMA2, Deflate, BZip2, Copy and Zstandard (7-Zip ZS), followed by the branch filters for x86 (BCJ), ARM, ARM Thumb,
   PowerPC, SPARC and IA-64, and by Delta. liblzma runs those filters only in front of LZMA or LZMA2, so the
   output of Deflate, BZip2, Copy and LZMA1 is passed to liblzma as LZMA2 "uncompressed" chunks; the LZMA2
   end marker then makes the filters give up the bytes they hold back (LZMA1 has no end marker in 7z, so its
@@ -43,8 +45,8 @@ liblzma underneath) and its own code:
 
 Read through an external program, when one is installed: libarchive's `bsdtar` first, then 7-Zip (`7zz` or
 `7z`). This covers RAR compression (RARLAB's unrar licence forbids using its code to re-create the RAR
-compressor, and no other free decoder is packaged for Python), 7z BCJ2, PPMd, Zstandard and the ARM64 and
-RISC-V filters (Python's lzma module does not expose them), and zip Deflate64, PPMd and Zstandard. The
+compressor, and no other free decoder is packaged for Python), 7z BCJ2, PPMd and the ARM64 and
+RISC-V filters (Python's lzma module does not expose them), and zip Deflate64 and PPMd. The
 whole archive is passed to the program (through a pipe for zip and RAR, as a temporary copy for 7z, which
 must be seekable) and the one member is written to a temporary file. A program that does not finish within
 a deadline (30 seconds, or 2 MiB/s of archive if longer) is stopped: libarchive's own test suite has a RAR
@@ -56,6 +58,26 @@ cannot be listed at all), RAR encryption (likewise for encrypted RAR headers).
 
 Not read across parts: split zips, multi-volume RAR sets and cabinet sets. Members wholly inside the part
 given are read; those that continue into another part are listed with the reason.
+
+## Self-extracting archives
+
+A self-extracting zip is a program with a zip appended: its central directory, found from the end, gives every
+offset (shifted by the program's length). A self-extracting 7z or RAR has the archive after the program, with
+offsets from the archive's own start. When a file starts as a Windows (`MZ`) or ELF program and is not otherwise
+an archive, its first 4 MiB are searched for the 7z and RAR signatures, and a hit counts only if the header there
+passes its CRC (the 7z start header; the RAR 4 main header; the RAR 5 header): self-extractor programs carry the
+signature themselves, as a constant, and libarchive's samples were made with real ones. The archive is then read
+from that offset, and `info` and the GUI say how much program comes first.
+
+## Checking members
+
+`check-archive` (Check archive in the GUI) reads every member and checks it against what the archive
+recorded: the CRC-32 of zip, 7z and RAR members, the checksum of each cabinet data block, and the checks built
+into gzip, bzip2, xz and Zstandard streams (for a tar inside one, the whole stream). For zip it also compares
+each member's local header with its central directory entry, since tools read one or the other and an edited
+archive can show one name and extract another. tar has no checksum of the data. Tested on deliberately damaged
+copies of the fixtures: a flipped byte in deflate data, in stored 7z data, in a cabinet block and in a gzip
+stream, and a name changed in a zip local header only.
 
 ## Names, duplicates and hostile archives
 
@@ -103,7 +125,8 @@ disk image in a zip without compression (`zip -0`) keeps it fast to read.
   drive-letter paths, a code page 437 name, a UTF-8 name without its flag, a self-extracting stub in front,
   an encrypted member, Zip64 records.
 - libarchive's test archives: 67 7z, 7 cab and 22 RAR files, compared with bsdtar 3.7.7 and with the CRC-32
-  each 7z and RAR archive stores; 25 are kept in `tests/fixtures/archives/libarchive/` (see its README).
+  each 7z and RAR archive stores; 25 are kept in `tests/fixtures/archives/libarchive/` (see its README), with
+  three self-extracting samples (a 7z in a Windows program, RAR 4 and RAR 5 in Windows programs).
 - Not yet tested on: Windows-made LZX cabinets of real size (no LZX cabinet larger than a few hundred bytes
   was at hand; LZX is checked on libarchive's three), RAR archives with Windows NTFS streams and ACLs, zip
   archives over 4 GiB written by real tools, tar files from Solaris or AIX.

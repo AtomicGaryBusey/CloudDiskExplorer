@@ -2,9 +2,11 @@
 
     .venv/bin/python tests/fixtures/make-archives.py
 
-Needs 7zz (7-Zip 23 or later) and docker (gcab for cabinets, GNU tar for a sparse member). Python writes the zip
-and tar files itself, with fixed times, owners and contents, so they come out the same on every run; 7-Zip and
-gcab take times from the files, which are set first. archives.json lists, per archive, every member path with its
+Needs the zstandard package, 7zz (7-Zip 23 or later) and docker (gcab for cabinets, GNU tar for a sparse member). Python writes the zip,
+tar and compressed files itself, with fixed times, owners and contents, so they come out the same on every run.
+7-Zip, gcab and GNU tar take times from the files (set first, except creation times) and 7-Zip salts its
+encryption at random, so their archives differ from run to run in those bytes only; the committed ones are kept
+unless they need to change. archives.json lists, per archive, every member path with its
 kind, size, SHA-256 and link target, as the readers are expected to see them.
 """
 
@@ -218,6 +220,15 @@ def make_tars():
         g.write(FILES["docs/notes.txt"])
     (OUT / "notes.txt.gz").write_bytes(buf.getvalue())
     expect("notes.txt.gz", {"/notes.txt": {"kind": "file", "sha256": sha(FILES["docs/notes.txt"])}})
+    import zstandard
+
+    zc = zstandard.ZstdCompressor(level=10, write_checksum=True, write_content_size=False)
+    (OUT / "pax.tar.zst").write_bytes(zc.compress(pax))
+    (OUT / "concat.tar.zst").write_bytes(zc.compress(pax[:half]) + zc.compress(pax[half:]))   # two frames
+    for n in ("pax.tar.zst", "concat.tar.zst"):
+        expect(n, tar_expect())
+    (OUT / "notes.txt.zst").write_bytes(zc.compress(FILES["docs/notes.txt"]))
+    expect("notes.txt.zst", {"/notes.txt": {"kind": "file", "sha256": sha(FILES["docs/notes.txt"])}})
     (OUT / "random.bin.xz").write_bytes(lzma.compress(FILES["bin/random.bin"]))
     expect("random.bin.xz", {"/random.bin": {"kind": "file", "sha256": sha(FILES["bin/random.bin"])}})
 

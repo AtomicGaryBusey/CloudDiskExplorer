@@ -222,9 +222,67 @@ def lzma2_filter(props: bytes) -> dict:
     return {"id": lzma.FILTER_LZMA2, "dict_size": max(4096, size)}
 
 
+class _Zstd:
+    """A Zstandard frame: Python 3.14's compression.zstd when present, else the `zstandard` package. Input is fed
+    4 KiB at a time, so a frame that expands enormously cannot fill memory before the output is taken."""
+    copyable = False
+
+    def __init__(self):
+        try:
+            from compression import zstd   # Python 3.14
+
+            self.std = _Std(zstd.ZstdDecompressor())
+            return
+        except ImportError:
+            self.std = None
+        try:
+            import zstandard
+        except ImportError:
+            raise ArchiveError("Zstandard data needs Python 3.14, or the zstandard package "
+                               "(pip install \"CloudDiskExplorer[zstd]\")") from None
+        self.obj = zstandard.ZstdDecompressor().decompressobj()
+        self.pending = b""
+        self.buffer = b""
+
+    def decompress(self, data: bytes, limit: int) -> bytes:
+        if self.std is not None:
+            return self.std.decompress(data, limit)
+        self.pending += data
+        try:
+            while len(self.buffer) < limit and self.pending and not self.obj.eof:
+                piece, self.pending = self.pending[:4096], self.pending[4096:]
+                self.buffer += self.obj.decompress(piece)
+        except Exception as exc:   # zstandard.ZstdError
+            raise ArchiveError(f"corrupt compressed data: {exc}") from None
+        out, self.buffer = self.buffer[:limit], self.buffer[limit:]
+        return out
+
+    @property
+    def eof(self):
+        if self.std is not None:
+            return self.std.eof
+        return self.obj.eof and not self.buffer
+
+    @property
+    def needs_input(self):
+        if self.std is not None:
+            return self.std.needs_input
+        return not self.buffer and not self.pending and not self.obj.eof
+
+    @property
+    def unused_data(self):
+        if self.std is not None:
+            return self.std.unused_data
+        return self.obj.unused_data + self.pending
+
+
+def zstd():
+    return _Zstd()
+
+
 # Members that may follow one another (concatenated gzip, bzip2 and xz streams): their first bytes.
-NEXT_MEMBER = {"gzip": b"\x1f\x8b", "bzip2": b"BZh", "xz": b"\xfd7zXZ\x00"}
-FACTORIES = {"gzip": gzip_member, "bzip2": bzip2, "xz": xz}
+NEXT_MEMBER = {"gzip": b"\x1f\x8b", "bzip2": b"BZh", "xz": b"\xfd7zXZ\x00", "zstd": b"\x28\xb5\x2f\xfd"}
+FACTORIES = {"gzip": gzip_member, "bzip2": bzip2, "xz": xz, "zstd": zstd}
 
 
 class _State:
