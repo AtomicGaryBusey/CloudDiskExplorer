@@ -17,3 +17,6 @@ spike/*.sh
 node_modules/
 *.tsbuildinfo
 spike/*.md
+
+# uv lockfile: installs use `uv pip install`, not `uv sync`
+uv.lock
