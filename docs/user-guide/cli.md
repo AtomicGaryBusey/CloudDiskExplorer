@@ -119,7 +119,9 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 3. A string that starts with `http://` or `https://`: used as the URL. Any server that answers `HEAD`
    with a `Content-Length` and honours `Range` requests works, not only Azure blobs (for example a
    distribution's ISO on its download server).
-4. An existing local path: a raw disk image (including a floppy dump such as `.img`, `.ima` or `.vfd`), a VHD
+4. An existing local path: a raw disk image (including a floppy dump such as `.img`, `.ima` or `.vfd`, an
+   ImageDisk `.imd` or Teledisk `.td0` file, and DOS 1.x floppies without a BIOS parameter block; see
+   [Floppy images](#floppy-images)), a VHD
    (fixed, dynamic or differencing), a VHDX (see [VHD and VHDX](#vhd-and-vhdx)), or an
    optical or Apple image (ISO, UDF, BIN, MDF, IMG, NRG, DMG; see
    [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)), or an archive (zip, tar,
@@ -369,6 +371,26 @@ When the archive stores one path several times, the last copy (the one an extrac
 and earlier copies are `NAME;1`, `NAME;2`, ... Directories that have no entry of their own are made up from
 the paths below them. Times are what the archive records: the MS-DOS time of zip and cab members has no
 time zone and is shown as UTC; zip's NTFS extra field and pax records give full precision.
+
+### Floppy images
+
+A raw floppy dump (`.img`, `.ima`, `.vfd`, `.flp`) is read as a whole-disk FAT volume. Two container formats from
+floppy archiving are read as the sectors inside them:
+
+| Format | Read |
+|---|---|
+| ImageDisk (`.imd`, Dave Dunfield) | every sector record: normal, compressed (one byte repeated), deleted data, data error, unavailable; variable sector sizes; cylinder and head maps |
+| Teledisk (`.td0`, Sydex) | raw, repeated-pattern and run-length sectors; Teledisk 2.x "advanced compression" (LZHUF). Not Teledisk 1.x's own compression |
+
+`info` gives the container's geometry and what imaging recorded about the original disk: sectors not in the
+image (read as zeros), sectors marked deleted, sectors read with data errors, duplicates. A DOS 1.x floppy
+(160 KB or 320 KB, also 180 KB and 360 KB) has no BIOS parameter block in its boot sector; its geometry follows
+from its size and the media byte that starts the FAT, and `info` says so.
+
+```sh
+cdexp info old-backup.td0
+# image:    Teledisk image (version 2.1, advanced compression; 80 cylinders, 2 heads, 9 sectors of 512 bytes)
+```
 
 ### Split sets
 

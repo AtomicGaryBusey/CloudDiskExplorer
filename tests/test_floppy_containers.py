@@ -1,0 +1,95 @@
+"""Floppy container formats (cdexp/floppy.py): ImageDisk, Teledisk (with advanced compression) and DOS 1.x floppies.
+
+Fixtures from tests/fixtures/make-floppy-containers.py (floppies.json: the SHA-256 of each image's sectors): the
+ImageDisk and plain Teledisk files are written by libdsk, an implementation independent of ours; the compressed
+Teledisk file is checked against libdsk's reader when it is made.
+"""
+
+import hashlib
+import io
+import json
+import struct
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, files, index
+from cdexp.disk import get_volume
+from cdexp.floppy import FloppyError, _td_crc, lzhuf_decode, read_imd, read_td0
+
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+
+HERE = Path(__file__).parent / "fixtures" / "floppies"
+MANIFEST = json.loads((HERE / "floppies.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("name", ["f720.imd", "f1440.imd", "f720.td0", "f720-lzhuf.td0", "f720-marked.imd"])
+def test_sectors_match(name):
+    data = (HERE / name).read_bytes()
+    image, what = (read_imd if name.endswith(".imd") else read_td0)(data)
+    assert hashlib.sha256(image).hexdigest() == MANIFEST[name], name
+    assert "80 cylinders, 2 heads" in what
+    if name == "f720-marked.imd":
+        assert "1 sector(s) not in the image, read as zeros; 1 marked deleted; 1 recorded with data errors" in what
+    if name == "f720-lzhuf.td0":
+        assert "advanced compression" in what
+
+
+def test_cli_reads_inside_containers(capsys):
+    for name in ("f720.imd", "f720-lzhuf.td0"):
+        cli.main(["info", str(HERE / name)])
+        out = capsys.readouterr().out
+        assert ("ImageDisk image" in out or "Teledisk image" in out) and "fat" in out
+        cli.main(["cat", str(HERE / name), "/README.TXT"])
+        assert capsys.readouterr().out == "hello from a floppy\r\n"
+
+
+def test_dos1_floppy_without_a_parameter_block(tmp_path, capsys):
+    cli.main(["info", str(HERE / "dos1-160k.img")])
+    assert "DOS 1.x floppy: no BIOS parameter block" in capsys.readouterr().out
+    disk = cli.open_any(str(HERE / "dos1-160k.img"))
+    volume = get_volume(disk, "0")
+    db = tmp_path / "dos1.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    for path, digest in MANIFEST["dos1-160k.img"].items():
+        out = io.BytesIO()
+        files.extract(volume, disk, idx.lookup(path), out)
+        assert hashlib.sha256(out.getvalue()).hexdigest() == digest, path
+
+
+def test_over_http(range_server, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    url = range_server(HERE / "f720-lzhuf.td0")
+    disk = cli.open_any(url)
+    assert "Teledisk image" in disk.describe()
+    assert get_volume(disk, "0").fs_type == "fat"
+
+
+def test_damaged_and_unsupported():
+    data = (HERE / "f720.imd").read_bytes()
+    with pytest.raises(FloppyError, match="cut short"):
+        read_imd(data[:5000])
+    td = bytearray((HERE / "f720-lzhuf.td0").read_bytes())
+    td[4] = 15   # Teledisk 1.5: its advanced compression is another algorithm
+    struct.pack_into("<H", td, 10, _td_crc(bytes(td[:10])))
+    with pytest.raises(FloppyError, match="LZW"):
+        read_td0(bytes(td))
+    td[10] ^= 0xFF   # a header that fails its CRC is not taken for Teledisk
+    with pytest.raises(FloppyError, match="not a Teledisk image"):
+        read_td0(bytes(td))
+
+
+def test_lzhuf_matches_and_literals():
+    plain = (HERE / "f720.td0").read_bytes()[12:]
+    assert lzhuf_decode((HERE / "f720-lzhuf.td0").read_bytes()[12:])[:len(plain)] == plain
+
+
+def test_gui_browses_an_imagedisk_file(env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "imd", "url": str(HERE / "f1440.imd")}, expect=201)
+    info = server.json("GET", "/api/disks/imd")
+    assert info["image"].startswith("ImageDisk image") and info["volumes"][0]["fs_type"] == "fat"
+    job = server.json("POST", "/api/disks/imd/volumes/0/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    names = {row["name"] for row in server.json("GET", vol_url("imd", "0", "ls", path="/"))}
+    assert {"README.TXT", "DOCS"} <= names

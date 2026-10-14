@@ -155,6 +155,16 @@ def detect_filesystem(fh, tree: str | None = None):
             return name, parser(fh)
         except Exception:
             continue
+    from .floppy import bpbless_fat
+
+    try:   # a DOS 1.x floppy: FAT12 with no BIOS parameter block, geometry from its size and media byte
+        patched = bpbless_fat(fh)
+        if patched is not None:
+            fs = fat.FATFS(patched)
+            fh.cdexp_note = "DOS 1.x floppy: no BIOS parameter block; geometry from the size and the FAT's media byte"
+            return "fat", fs
+    except Exception:
+        pass
     from .apple import AppleError, HfsFS, is_hfs
 
     try:
@@ -298,6 +308,9 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             reason = getattr(vol.fh, "cdexp_unreadable", None)
             if reason:
                 vol.description += f" (not readable yet: {reason})"
+            note = getattr(vol.fh, "cdexp_note", None)
+            if note:
+                vol.description += f" ({note})"
     return result
 
 

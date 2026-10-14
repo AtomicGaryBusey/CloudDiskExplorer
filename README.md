@@ -171,6 +171,10 @@ volume (`0:apfs0`, ...). Install with `pip install "CloudDiskExplorer[apple]"`. 
 a 201 MiB compressed DMG over HTTP fetched 3.1 MiB. Not yet: encrypted DMGs and APFS volumes (refused
 with a reason), sparse images and bundles, multi-segment DMGs.
 
+Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, advanced compression included) files, and
+DOS 1.x floppies that have no BIOS parameter block; `info` reports sectors the imaging could not read or found
+deleted or damaged.
+
 Virtual hard disks: a fixed VHD is a raw disk with a footer; dynamic and differencing VHDs and every kind
 of VHDX (fixed, dynamic, differencing; 512-byte or 4 KiB sectors) are read through their block allocation
 tables, so only the blocks a read touches are fetched. A differencing disk's parent is found from the
@@ -410,6 +414,10 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   alignment rules as **libmspack** (Stuart Caie, LGPL-2.1) implements them (consulted only, no code taken);
   RARLAB's [RAR 5.0 archive format](https://www.rarlab.com/technote.htm) description and the RAR 4 layout as
   documented with RAR (headers only: RAR decompression is not implemented here).
+- Floppy containers (`cdexp/floppy.py`, written from these): Dave Dunfield's ImageDisk format description (shipped
+  with ImageDisk) and his Teledisk notes; the LZHUF algorithm of **Haruyasu Yoshizaki and Haruhiko Okumura**
+  (Teledisk 2.x advanced compression). The test images are written by **libdsk** (John Elliott, LGPL-2.0), run
+  only to make fixtures.
 - **libarchive**'s test archives (BSD-2-Clause): 28 of them, and three RAR volume sets, are kept, unchanged, in
   [tests/fixtures/archives/libarchive/](tests/fixtures/archives/libarchive/README.md) to test the readers on
   RAR and LZX archives no free tool here can make.

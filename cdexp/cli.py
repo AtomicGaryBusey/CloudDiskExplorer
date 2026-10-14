@@ -166,7 +166,9 @@ def open_any(source: str):
                     disk.close()
                     raise SystemExit(f"DMG: {exc}")
         if inner is None:
-            return disk
+            inner = _open_floppy(disk)
+            if inner is disk:
+                return disk
         container = inner.describe
         inner.describe = lambda: f"{container()}; {disk.describe()}"   # say where it came from too
         return inner
@@ -212,7 +214,19 @@ def open_any(source: str):
         except udif.UdifError as exc:
             disk.close()
             raise SystemExit(f"DMG: {exc}")
-    return disk
+    return _open_floppy(disk)
+
+
+def _open_floppy(disk):
+    """The sectors inside an ImageDisk (.imd) or Teledisk (.td0) floppy image, or `disk` itself."""
+    from . import floppy
+
+    try:
+        inner = floppy.open_container(disk)
+    except floppy.FloppyError as exc:
+        disk.close()
+        raise SystemExit(f"floppy image: {exc}")
+    return inner if inner is not None else disk
 
 
 def _open_parts(sources: list[str]):
