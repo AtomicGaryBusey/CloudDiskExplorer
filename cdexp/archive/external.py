@@ -67,7 +67,7 @@ def extract(fs, member):
 
 def _extract_7zip(fs, member, name: str):
     exe = shutil.which("7zz") or shutil.which("7z")
-    if exe is None or any(c in name for c in "*?"):
+    if exe is None or any(c in name for c in "*?") or name.startswith("-"):
         raise ArchiveError("7-Zip is not installed")
     out, errors = tempfile.TemporaryFile(), tempfile.TemporaryFile()
     with tempfile.NamedTemporaryFile(suffix="." + {"cab": "cab", "rar": "rar", "zip": "zip"}.get(fs.kind, "7z")) as copy:
@@ -91,6 +91,8 @@ def _extract_7zip(fs, member, name: str):
 
 
 def _extract(fs, member, name: str):
+    if name.startswith("-"):
+        raise ArchiveError("the member name looks like a command-line option; not passed to bsdtar")
     exe = shutil.which("bsdtar")
     method = member.info.get("method", "this method")
     out = tempfile.TemporaryFile()
@@ -102,12 +104,12 @@ def _extract(fs, member, name: str):
             _feed(fs.fh, copy)
             copy.flush()
             try:
-                code = subprocess.run([exe, "-xOf", copy.name, _pattern(name)], stdout=out, stderr=errors,
+                code = subprocess.run([exe, "-xOf", copy.name, "--", _pattern(name)], stdout=out, stderr=errors,
                                       timeout=_deadline(fs)).returncode
             except subprocess.TimeoutExpired:
                 raise ArchiveError("bsdtar did not finish in time (a damaged or crafted archive?)") from None
         else:
-            proc = subprocess.Popen([exe, "-xOf", "-", _pattern(name)], stdin=subprocess.PIPE,
+            proc = subprocess.Popen([exe, "-xOf", "-", "--", _pattern(name)], stdin=subprocess.PIPE,
                                     stdout=out, stderr=errors)
             failed = []
 

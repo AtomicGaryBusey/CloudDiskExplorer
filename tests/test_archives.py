@@ -322,3 +322,15 @@ def test_zip64_records():
     shifted = open_archive(io.BytesIO(_zip64(body, prefix=b"MZ" + bytes(510))))
     (member,) = shifted.members()
     assert shifted.shift == 512 and shifted.open(member).read() == body
+
+
+def test_member_names_never_become_options(monkeypatch):
+    from cdexp.archive import Member, external
+
+    calls = []
+    monkeypatch.setattr(external.subprocess, "run", lambda argv, **kw: calls.append(argv) or SystemExit)
+    member = Member(stored="--options=x", kind="file", size=1, ref=1, info={"method": "test"})
+    fs = open_archive(open(HERE / "basic.zip", "rb"))
+    with pytest.raises(ArchiveError):
+        external.extract(fs, member)
+    assert not any("--options=x" in argv for argv in calls)
