@@ -55,7 +55,12 @@ liblzma underneath) and its own code:
   then handed to bsdtar or 7-Zip if installed (whether they read these was not checked: no samples): RAR 7's
   algorithm version 1, RAR 1.5-2.6 compression,
   RarVM programs other than the standard ones, and filters inside PPMd data (libarchive refuses those too). Speed
-  in pure Python: a few MB/s for LZ, about 120 KB/s for PPMd. Checked against libarchive's 73 RAR test archives
+  in pure Python: a few MB/s for LZ; for PPMd about 430 KB/s on text with an 8 MiB model and 250 KB/s when a
+  1 MiB model keeps filling and restarting (measured on the development Mac with CPython 3.13; the first version ran at
+  250 and 140). The model's arena is read and written with `struct`, a context's four fields in one call, and
+  the escape path's scans are C-level (slices, `accumulate`, `bisect`). The RAR test archives are too small to
+  fill a model, so `ppmd-h-restarts.bin` (a stream from a benchmark encoder driving the same model, decoded
+  identically by the first version) keeps the restart and sub-allocator paths tested. Checked against libarchive's 73 RAR test archives
   (every member's CRC-32; 64 members byte for byte against bsdtar 3.7.7, the rest are in volume sets, encrypted,
   or beyond what bsdtar reads), its crafted archives and 400 randomly damaged ones (each fails with an error).
 

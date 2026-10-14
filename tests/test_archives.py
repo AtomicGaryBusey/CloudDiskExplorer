@@ -746,3 +746,24 @@ def test_rar_damage_is_reported():
     member = next(m for m in fs.entries() if m.path == "/LibarchiveAddingTest.html")
     with pytest.raises(ArchiveError, match="cannot decompress|CRC-32"):
         fs.open(member).read()
+
+
+def test_ppmd_model_restarts():
+    """PPMd var.H with a 1 MiB model over 200 KB of text: the model fills and restarts 3 times, and the
+    sub-allocator's glue pass runs 28 times; RAR's own test archives are too small to reach those paths.
+    ppmd-h-restarts.bin was made by a benchmark encoder driving rardec's model (RAR's carryless range coder),
+    and the decoder of commit 92b5923, checked against real RAR archives, decodes it to the same text."""
+    from cdexp.archive.rardec import Ppmd7
+
+    class Feed:
+        def __init__(self, data):
+            self.data, self.i = data + bytes(8), 0
+
+        def byte(self):
+            self.i += 1
+            return self.data[self.i - 1]
+
+    model = Ppmd7(1 << 20, 6, 0)
+    model.init_range(Feed((HERE / "ppmd-h-restarts.bin").read_bytes()))
+    out = bytes(model.decode_symbol() for _ in range(200000))
+    assert hashlib.sha256(out).hexdigest() == "b793ff9c725506e19a9d7c340b24c4a38370e7557cbe85c8257582fd27375285"

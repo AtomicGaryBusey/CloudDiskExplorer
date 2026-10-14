@@ -40,6 +40,9 @@ and a member that does not decode raises RarDataError rather than returning a gu
 
 from __future__ import annotations
 
+from bisect import bisect_right
+from itertools import accumulate
+from struct import Struct
 from typing import Iterator
 
 
@@ -1083,7 +1086,18 @@ def _ppmd_tables():
 U2I, I2U, NS2BS, NS2INDX, HB2FLAG = _ppmd_tables()
 
 
+_H, _I = Struct("<H"), Struct("<I")
+U16, P16 = _H.unpack_from, _H.pack_into   # fields of the arena (u16, u32 little-endian); unpack gives a 1-tuple
+U32, P32 = _I.unpack_from, _I.pack_into
+CTX = Struct("<HHII").unpack_from          # a context's NumStats, SummFreq, Stats, Suffix in one call
+
+
 class Ppmd7:
+    """Contexts (12 bytes): NumStats u16, SummFreq u16, Stats u32, Suffix u32; a context with one state keeps it
+    at +2 in place of SummFreq and Stats. States (6 bytes): Symbol, Freq, Successor u32. Fields are read and
+    written with struct's unpack_from/pack_into, inline in the hot paths (about three times faster than
+    assembling them from bytes in Python)."""
+
     def __init__(self, size: int, max_order: int, init_esc: int):
         if size < UNIT:
             raise RarDataError("PPMd memory too small")
@@ -1096,31 +1110,14 @@ class Ppmd7:
         self.hi_bits = 0
         self.restart()
 
-    # memory accessors
-    def u16(self, a):
-        m = self.mem
-        return m[a] | m[a + 1] << 8
-
-    def w16(self, a, v):
-        m = self.mem
-        m[a] = v & 0xFF
-        m[a + 1] = (v >> 8) & 0xFF
-
-    def u32(self, a):
-        m = self.mem
-        return m[a] | m[a + 1] << 8 | m[a + 2] << 16 | m[a + 3] << 24
-
-    def w32(self, a, v):
-        self.mem[a:a + 4] = (v & M32).to_bytes(4, "little")
-
     # sub-allocator
     def insert(self, node, indx):
-        self.w32(node, self.free[indx])
+        P32(self.mem, node, self.free[indx])
         self.free[indx] = node
 
     def remove(self, indx):
         node = self.free[indx]
-        self.free[indx] = self.u32(node)
+        self.free[indx] = U32(self.mem, node)[0]
         return node
 
     def split(self, ptr, old, new):
@@ -1134,7 +1131,7 @@ class Ppmd7:
         self.insert(ptr, i)
 
     def glue(self):
-        u16, w16, u32, w32 = self.u16, self.w16, self.u32, self.w32
+        m = self.mem
         head = self.align + self.size
         n = head
         self.glue_count = 255
@@ -1144,34 +1141,35 @@ class Ppmd7:
             self.free[i] = 0
             while nxt:
                 node = nxt
-                w32(node + 4, n)      # node->Next = n
-                w32(n + 8, nxt)       # NODE(n)->Prev = next
+                P32(m, node + 4, n)       # node->Next = n
+                P32(m, n + 8, nxt)        # NODE(n)->Prev = next
                 n = nxt
-                nxt = u32(node)
-                w16(node, 0)          # Stamp
-                w16(node + 2, nu)     # NU
-        w16(head, 1)
-        w32(head + 4, n)
-        w32(n + 8, head)
+                nxt = U32(m, node)[0]
+                P16(m, node, 0)           # Stamp
+                P16(m, node + 2, nu)      # NU
+        P16(m, head, 1)
+        P32(m, head + 4, n)
+        P32(m, n + 8, head)
         if self.lo != self.hi:
-            w16(self.lo, 1)
+            P16(m, self.lo, 1)
         while n != head:
             node = n
-            nu = u16(node + 2)
+            nu = U16(m, node + 2)[0]
             while True:
                 node2 = node + nu * UNIT
-                nu += u16(node2 + 2)
-                if u16(node2) != 0 or nu >= 0x10000:
+                nu += U16(m, node2 + 2)[0]
+                if U16(m, node2)[0] != 0 or nu >= 0x10000:
                     break
-                w32(u32(node2 + 8) + 4, u32(node2 + 4))   # NODE(node2->Prev)->Next = node2->Next
-                w32(u32(node2 + 4) + 8, u32(node2 + 8))   # NODE(node2->Next)->Prev = node2->Prev
-                w16(node + 2, nu)
-            n = u32(node + 4)
-        n = u32(head + 4)
+                prev2, next2 = U32(m, node2 + 8)[0], U32(m, node2 + 4)[0]
+                P32(m, prev2 + 4, next2)   # NODE(node2->Prev)->Next = node2->Next
+                P32(m, next2 + 8, prev2)   # NODE(node2->Next)->Prev = node2->Prev
+                P16(m, node + 2, nu)
+            n = U32(m, node + 4)[0]
+        n = U32(m, head + 4)[0]
         while n != head:
             node = n
-            nxt = u32(node + 4)
-            nu = u16(node + 2)
+            nxt = U32(m, node + 4)[0]
+            nu = U16(m, node + 2)[0]
             while nu > 128:
                 self.insert(node, PPMD_NUM_INDEXES - 1)
                 nu -= 128
@@ -1229,6 +1227,7 @@ class Ppmd7:
 
     # model
     def restart(self):
+        m = self.mem
         self.free = [0] * PPMD_NUM_INDEXES
         self.text = self.align
         self.hi = self.text + self.size
@@ -1239,52 +1238,51 @@ class Ppmd7:
         self.prev_success = 0
         self.hi -= UNIT
         c = self.min_ctx = self.max_ctx = self.hi
-        self.w32(c + 8, 0)
-        self.w16(c, 256)
-        self.w16(c + 2, 257)
+        P32(m, c + 8, 0)
+        P16(m, c, 256)
+        P16(m, c + 2, 257)
         self.found = self.lo
         self.lo += 128 * UNIT
-        self.w32(c + 4, self.found)
-        m = self.mem
-        for i in range(256):
-            s = self.found + i * 6
-            m[s:s + 6] = bytes((i, 1, 0, 0, 0, 0))
+        P32(m, c + 4, self.found)
+        m[self.found:self.found + 256 * 6] = b"".join(bytes((i, 1, 0, 0, 0, 0)) for i in range(256))
         self.bin = [[(BIN_SCALE - INIT_BIN_ESC[k] // (i + 2)) & 0xFFFF for k in range(8)] * 8 for i in range(128)]
         self.see = [[[((5 * i + 10) << 3) & 0xFFFF, 3, 4] for _ in range(16)] for i in range(25)]
 
     def create_successors(self, skip: bool):
-        mem, u32, u16 = self.mem, self.u32, self.u16
+        m = self.mem
         c = self.min_ctx
-        up_branch = u32(self.found + 2)
-        sym = mem[self.found]
-        ps = []
-        if not skip:
-            ps.append(self.found)
-        while u32(c + 8):
-            c = u32(c + 8)
-            if u16(c) != 1:
-                s = u32(c + 4)
-                while mem[s] != sym:
+        fs = self.found
+        up_branch = U32(m, fs + 2)[0]
+        sym = m[fs]
+        ps = [] if skip else [fs]
+        while True:
+            suffix = U32(m, c + 8)[0]
+            if not suffix:
+                break
+            c = suffix
+            if U16(m, c)[0] != 1:
+                s = U32(m, c + 4)[0]
+                while m[s] != sym:
                     s += 6
             else:
                 s = c + 2
-            successor = u32(s + 2)
+            successor = U32(m, s + 2)[0]
             if successor != up_branch:
                 c = successor
                 if not ps:
                     return c
                 break
             ps.append(s)
-        up_sym = mem[up_branch]
+        up_sym = m[up_branch]
         up_succ = up_branch + 1
-        if u16(c) == 1:
-            up_freq = mem[c + 3]
+        if U16(m, c)[0] == 1:
+            up_freq = m[c + 3]
         else:
-            s = u32(c + 4)
-            while mem[s] != up_sym:
+            s = U32(m, c + 4)[0]
+            while m[s] != up_sym:
                 s += 6
-            cf = mem[s + 1] - 1
-            s0 = u16(c + 2) - u16(c) - cf
+            cf = m[s + 1] - 1
+            s0 = U16(m, c + 2)[0] - U16(m, c)[0] - cf
             if 2 * cf <= s0:
                 up_freq = 1 + (1 if 5 * cf > s0 else 0)
             else:
@@ -1300,46 +1298,47 @@ class Ppmd7:
                 c1 = self.alloc_rare(0)
                 if not c1:
                     return 0
-            self.w16(c1, 1)
-            mem[c1 + 2] = up_sym
-            mem[c1 + 3] = up_freq
-            self.w32(c1 + 4, up_succ)
-            self.w32(c1 + 8, c)
-            self.w32(ps.pop() + 2, c1)
+            P16(m, c1, 1)
+            m[c1 + 2] = up_sym
+            m[c1 + 3] = up_freq
+            P32(m, c1 + 4, up_succ)
+            P32(m, c1 + 8, c)
+            P32(m, ps.pop() + 2, c1)
             c = c1
         return c
 
     def update_model(self):
-        mem, u16, u32, w16, w32 = self.mem, self.u16, self.u32, self.w16, self.w32
+        m = self.mem
         fs = self.found
-        f_sym, f_freq = mem[fs], mem[fs + 1]
-        f_succ = u32(fs + 2)
-        if f_freq < MAX_FREQ // 4 and u32(self.min_ctx + 8):
-            c = u32(self.min_ctx + 8)
-            if u16(c) == 1:
-                s = c + 2
-                if mem[s + 1] < 32:
-                    mem[s + 1] += 1
-            else:
-                s = u32(c + 4)
-                if mem[s] != f_sym:
-                    s += 6
-                    while mem[s] != f_sym:
+        f_sym, f_freq = m[fs], m[fs + 1]
+        f_succ = U32(m, fs + 2)[0]
+        min_ctx = self.min_ctx
+        if f_freq < MAX_FREQ // 4:
+            c = U32(m, min_ctx + 8)[0]
+            if c:
+                if U16(m, c)[0] == 1:
+                    if m[c + 3] < 32:
+                        m[c + 3] += 1
+                else:
+                    s = U32(m, c + 4)[0]
+                    if m[s] != f_sym:
                         s += 6
-                    if mem[s + 1] >= mem[s - 5]:
-                        mem[s - 6:s + 6] = mem[s:s + 6] + mem[s - 6:s]
-                        s -= 6
-                if mem[s + 1] < MAX_FREQ - 9:
-                    mem[s + 1] += 2
-                    w16(c + 2, u16(c + 2) + 2)
+                        while m[s] != f_sym:
+                            s += 6
+                        if m[s + 1] >= m[s - 5]:
+                            m[s - 6:s + 6] = m[s:s + 6] + m[s - 6:s]
+                            s -= 6
+                    if m[s + 1] < MAX_FREQ - 9:
+                        m[s + 1] += 2
+                        P16(m, c + 2, (U16(m, c + 2)[0] + 2) & 0xFFFF)
         if self.order_fall == 0:
             self.min_ctx = self.max_ctx = self.create_successors(True)
             if not self.min_ctx:
                 self.restart()
                 return
-            w32(self.found + 2, self.min_ctx)
+            P32(m, self.found + 2, self.min_ctx)
             return
-        mem[self.text] = f_sym
+        m[self.text] = f_sym
         self.text += 1
         successor = self.text
         if self.text >= self.units_start:
@@ -1355,16 +1354,17 @@ class Ppmd7:
             self.order_fall -= 1
             if self.order_fall == 0:
                 successor = f_succ
-                if self.max_ctx != self.min_ctx:
+                if self.max_ctx != min_ctx:
                     self.text -= 1
         else:
-            w32(self.found + 2, successor)
-            f_succ = self.min_ctx
-        ns = u16(self.min_ctx)
-        s0 = u16(self.min_ctx + 2) - ns - (mem[self.found + 1] - 1)
+            P32(m, self.found + 2, successor)
+            f_succ = min_ctx
+        ns = U16(m, min_ctx)[0]
+        found_freq = m[self.found + 1]
+        s0 = U16(m, min_ctx + 2)[0] - ns - (found_freq - 1)
         c = self.max_ctx
-        while c != self.min_ctx:
-            ns1 = u16(c)
+        while c != min_ctx:
+            ns1, sf, stats, suffix = CTX(m, c)
             if ns1 != 1:
                 if (ns1 & 1) == 0:
                     old_nu = ns1 >> 1
@@ -1374,89 +1374,86 @@ class Ppmd7:
                         if not ptr:
                             self.restart()
                             return
-                        old = u32(c + 4)
-                        mem[ptr:ptr + old_nu * UNIT] = mem[old:old + old_nu * UNIT]
-                        self.insert(old, i)
-                        w32(c + 4, ptr)
-                sf = u16(c + 2)
-                sf += (1 if 2 * ns1 < ns else 0) + 2 * (1 if (4 * ns1 <= ns) and (sf <= 8 * ns1) else 0)
-                w16(c + 2, sf)
+                        m[ptr:ptr + old_nu * UNIT] = m[stats:stats + old_nu * UNIT]
+                        self.insert(stats, i)
+                        P32(m, c + 4, ptr)
+                        stats = ptr
+                sf += (1 if 2 * ns1 < ns else 0) + (2 if (4 * ns1 <= ns) and (sf <= 8 * ns1) else 0)
             else:
                 s = self.alloc(0)
                 if not s:
                     self.restart()
                     return
-                mem[s:s + 6] = mem[c + 2:c + 8]
-                w32(c + 4, s)
-                fr = mem[s + 1]
+                m[s:s + 6] = m[c + 2:c + 8]
+                P32(m, c + 4, s)
+                stats = s
+                fr = m[s + 1]
                 fr = (fr << 1) & 0xFF if fr < MAX_FREQ // 4 - 1 else MAX_FREQ - 4
-                mem[s + 1] = fr
-                w16(c + 2, fr + self.init_esc + (1 if ns > 3 else 0))
-            sf = u16(c + 2)
-            cf = 2 * mem[self.found + 1] * (sf + 6)
+                m[s + 1] = fr
+                sf = fr + self.init_esc + (1 if ns > 3 else 0)
+            sf &= 0xFFFF
+            cf = 2 * found_freq * (sf + 6)
             sfs = s0 + sf
             if cf < 6 * sfs:
                 cf = 1 + (1 if cf > sfs else 0) + (1 if cf >= 4 * sfs else 0)
-                w16(c + 2, sf + 3)
+                sf += 3
             else:
                 cf = 4 + (1 if cf >= 9 * sfs else 0) + (1 if cf >= 12 * sfs else 0) + (1 if cf >= 15 * sfs else 0)
-                w16(c + 2, sf + cf)
-            s = u32(c + 4) + ns1 * 6
-            w32(s + 2, successor)
-            mem[s] = f_sym
-            mem[s + 1] = cf & 0xFF
-            w16(c, ns1 + 1)
-            c = u32(c + 8)
+                sf += cf
+            P16(m, c + 2, sf & 0xFFFF)
+            s = stats + ns1 * 6
+            P32(m, s + 2, successor)
+            m[s] = f_sym
+            m[s + 1] = cf & 0xFF
+            P16(m, c, ns1 + 1)
+            c = suffix
         self.max_ctx = self.min_ctx = f_succ
 
     def rescale(self):
-        mem, u16 = self.mem, self.u16
+        m = self.mem
         ctx = self.min_ctx
-        stats = self.u32(ctx + 4)
+        stats = U32(m, ctx + 4)[0]
         s = self.found
-        tmp = bytes(mem[s:s + 6])
-        while s != stats:
-            mem[s:s + 6] = mem[s - 6:s]
-            s -= 6
-        mem[s:s + 6] = tmp
-        esc = u16(ctx + 2) - mem[s + 1]
-        fr = mem[s + 1] + 4
+        if s != stats:   # the found state moves to the front; those before it move up one
+            tmp = bytes(m[s:s + 6])
+            m[stats + 6:s + 6] = m[stats:s]
+            m[stats:stats + 6] = tmp
+            s = stats
+        esc = U16(m, ctx + 2)[0] - m[s + 1]
         adder = 1 if self.order_fall != 0 else 0
-        fr = ((fr + adder) >> 1) & 0xFF
-        mem[s + 1] = fr
+        fr = ((m[s + 1] + 4 + adder) >> 1) & 0xFF
+        m[s + 1] = fr
         total = fr
-        i = u16(ctx) - 1
+        i = U16(m, ctx)[0] - 1
         while True:
             s += 6
-            esc -= mem[s + 1]
-            fr = ((mem[s + 1] + adder) >> 1) & 0xFF
-            mem[s + 1] = fr
+            esc -= m[s + 1]
+            fr = ((m[s + 1] + adder) >> 1) & 0xFF
+            m[s + 1] = fr
             total += fr
-            if fr > mem[s - 5]:
-                s1 = s
-                tmp = bytes(mem[s1:s1 + 6])
-                while True:
-                    mem[s1:s1 + 6] = mem[s1 - 6:s1]
+            if fr > m[s - 5]:   # insertion: up past every state with a lower frequency
+                s1 = s - 6
+                while s1 != stats and fr > m[s1 - 5]:
                     s1 -= 6
-                    if s1 == stats or tmp[1] <= mem[s1 - 5]:
-                        break
-                mem[s1:s1 + 6] = tmp
+                tmp = bytes(m[s:s + 6])
+                m[s1 + 6:s + 6] = m[s1:s]
+                m[s1:s1 + 6] = tmp
             i -= 1
             if i == 0:
                 break
-        if mem[s + 1] == 0:
-            num_stats = u16(ctx)
+        if m[s + 1] == 0:
+            num_stats = U16(m, ctx)[0]
             i = 0
             while True:
                 i += 1
                 s -= 6
-                if mem[s + 1] != 0:
+                if m[s + 1] != 0:
                     break
             esc += i
             ns = num_stats - i
-            self.w16(ctx, ns)
+            P16(m, ctx, ns)
             if ns == 1:
-                tmp = bytearray(mem[stats:stats + 6])
+                tmp = bytearray(m[stats:stats + 6])
                 while True:
                     tmp[1] = tmp[1] - (tmp[1] >> 1)
                     esc >>= 1
@@ -1464,24 +1461,24 @@ class Ppmd7:
                         break
                 self.insert(stats, U2I[((num_stats + 1) >> 1) - 1])
                 self.found = ctx + 2
-                mem[ctx + 2:ctx + 8] = tmp
+                m[ctx + 2:ctx + 8] = tmp
                 return
             n0, n1 = (num_stats + 1) >> 1, (ns + 1) >> 1
             if n0 != n1:
-                self.w32(ctx + 4, self.shrink(stats, n0, n1))
-        self.w16(ctx + 2, total + esc - (esc >> 1))
-        self.found = self.u32(ctx + 4)
+                P32(m, ctx + 4, self.shrink(stats, n0, n1))
+        P16(m, ctx + 2, (total + esc - (esc >> 1)) & 0xFFFF)
+        self.found = U32(m, ctx + 4)[0]
 
     def make_esc_freq(self, num_masked):
-        ctx = self.min_ctx
-        ns = self.u16(ctx)
+        m = self.mem
+        ns, summ, _, suffix = CTX(m, self.min_ctx)
         non_masked = ns - num_masked
         if ns != 256:
-            suffix_ns = self.u16(self.u32(ctx + 8))
+            suffix_ns = U16(m, suffix)[0]
             see = self.see[NS2INDX[non_masked - 1]][
                 (1 if non_masked < ((suffix_ns - ns) & M32) else 0)
-                + 2 * (1 if self.u16(ctx + 2) < 11 * ns else 0)
-                + 4 * (1 if num_masked > non_masked else 0)
+                + (2 if summ < 11 * ns else 0)
+                + (4 if num_masked > non_masked else 0)
                 + self.hi_bits]
             r = see[0] >> see[1]
             see[0] = (see[0] - r) & 0xFFFF
@@ -1489,13 +1486,13 @@ class Ppmd7:
         return self.dummy_see, 1
 
     def next_context(self):
-        c = self.u32(self.found + 2)
+        c = U32(self.mem, self.found + 2)[0]
         if self.order_fall == 0 and c > self.text:
             self.min_ctx = self.max_ctx = c
         else:
             self.update_model()
 
-    # RAR's range decoder
+    # RAR's range decoder (PpmdRAR_RangeDec: Subbotin's carryless coder, bottom 0x8000)
     def init_range(self, br):
         self.br = br
         self.low = 0
@@ -1504,95 +1501,89 @@ class Ppmd7:
         for _ in range(4):
             code = ((code << 8) | br.byte()) & M32
         self.code = code
-        self.bottom = 0x8000
         if code == M32:
             raise RarDataError("bad PPMd stream")
 
-    def threshold(self, total):
-        self.range = self.range // total
-        return ((self.code - self.low) & M32) // self.range
-
     def decode(self, start, size):
-        self.low = (self.low + start * self.range) & M32
-        self.range = (self.range * size) & M32
-        low, rng, code, bottom, br = self.low, self.range, self.code, self.bottom, self.br
+        """Range_Decode_RAR, then Range_Normalize."""
+        low = (self.low + start * self.range) & M32
+        rng = (self.range * size) & M32
+        code = self.code
         while True:
             if (low ^ ((low + rng) & M32)) >= TOP:
-                if rng >= bottom:
+                if rng >= 0x8000:
                     break
-                rng = (-low) & M32 & (bottom - 1)
-            code = ((code << 8) | br.byte()) & M32
+                rng = (-low) & 0x7FFF
+            code = ((code << 8) | self.br.byte()) & M32
             rng = (rng << 8) & M32
             low = (low << 8) & M32
         self.low, self.range, self.code = low, rng, code
 
     def decode_symbol(self) -> int:
-        mem, u16, u32 = self.mem, self.u16, self.u32
+        m = self.mem
         ctx = self.min_ctx
-        ns = u16(ctx)
+        ns, summ, s, suffix = CTX(m, ctx)
         if ns != 1:
-            s = u32(ctx + 4)
-            summ = u16(ctx + 2)
-            count = self.threshold(summ)
-            hi = mem[s + 1]
+            self.range //= summ
+            count = ((self.code - self.low) & M32) // self.range
+            hi = m[s + 1]
             if count < hi:
                 self.decode(0, hi)
                 self.found = s
-                sym = mem[s]
+                sym = m[s]
                 # Update1_0
-                self.prev_success = 1 if 2 * mem[s + 1] > summ else 0
+                self.prev_success = 1 if 2 * hi > summ else 0
                 self.run_length += self.prev_success
-                self.w16(ctx + 2, summ + 4)
-                f = mem[s + 1] + 4
-                mem[s + 1] = f & 0xFF
+                P16(m, ctx + 2, (summ + 4) & 0xFFFF)
+                f = hi + 4
+                m[s + 1] = f & 0xFF
                 if f > MAX_FREQ:
                     self.rescale()
                 self.next_context()
                 return sym
             self.prev_success = 0
-            for _ in range(ns - 1):
-                s += 6
-                hi += mem[s + 1]
-                if hi > count:
-                    self.decode(hi - mem[s + 1], mem[s + 1])
+            cum = list(accumulate(m[s + 1:s + 6 * ns:6]))   # running totals of the states' frequencies
+            j = bisect_right(cum, count)
+            if j < ns:
+                s += 6 * j
+                f = m[s + 1]
+                self.decode(cum[j] - f, f)
+                self.found = s
+                sym = m[s]
+                # Update1
+                f += 4
+                m[s + 1] = f & 0xFF
+                P16(m, ctx + 2, (summ + 4) & 0xFFFF)
+                if f > m[s - 5]:
+                    m[s - 6:s + 6] = m[s:s + 6] + m[s - 6:s]
+                    s -= 6
                     self.found = s
-                    sym = mem[s]
-                    # Update1
-                    f = mem[s + 1] + 4
-                    mem[s + 1] = f & 0xFF
-                    self.w16(ctx + 2, u16(ctx + 2) + 4)
-                    if f > mem[s - 5]:
-                        mem[s - 6:s + 6] = mem[s:s + 6] + mem[s - 6:s]
-                        s -= 6
-                        self.found = s
-                        if mem[s + 1] > MAX_FREQ:
-                            self.rescale()
-                    self.next_context()
-                    return sym
+                    if m[s + 1] > MAX_FREQ:
+                        self.rescale()
+                self.next_context()
+                return sym
+            hi = cum[-1]
             if count >= summ:
                 return -2
-            self.hi_bits = HB2FLAG[mem[self.found]]
+            self.hi_bits = HB2FLAG[m[self.found]]
             self.decode(hi, summ - hi)
-            masked = set()
-            for _ in range(ns):
-                masked.add(mem[s])
-                s -= 6
+            stats = U32(m, ctx + 4)[0]
+            masked = set(m[stats:stats + 6 * ns:6])
         else:
             one = ctx + 2
-            suffix = u32(ctx + 8)
-            self.hi_bits = HB2FLAG[mem[self.found]]
-            row = self.bin[mem[one + 1] - 1]
-            col = (self.prev_success + NS2BS[u16(suffix) - 1] + self.hi_bits + 2 * HB2FLAG[mem[one]]
+            self.hi_bits = HB2FLAG[m[self.found]]
+            row = self.bin[m[one + 1] - 1]
+            col = (self.prev_success + NS2BS[U16(m, suffix)[0] - 1] + self.hi_bits + 2 * HB2FLAG[m[one]]
                    + ((self.run_length >> 26) & 0x20))
             prob = row[col]
-            value = self.threshold(BIN_SCALE)
-            if value < prob:
+            self.range //= BIN_SCALE
+            if ((self.code - self.low) & M32) // self.range < prob:
                 self.decode(0, prob)
                 row[col] = (prob + (1 << 7) - ((prob + (1 << 5)) >> 7)) & 0xFFFF
                 self.found = one
-                sym = mem[one]
-                f = mem[one + 1]
-                mem[one + 1] = f + (1 if f < 128 else 0)
+                sym = m[one]
+                f = m[one + 1]
+                m[one + 1] = f + (1 if f < 128 else 0)
                 self.prev_success = 1
                 self.run_length += 1
                 self.next_context()
@@ -1601,41 +1592,38 @@ class Ppmd7:
             prob = (prob - ((prob + (1 << 5)) >> 7)) & 0xFFFF
             row[col] = prob
             self.init_esc = EXP_ESCAPE[prob >> 10]
-            masked = {mem[one]}
+            masked = {m[one]}
             self.prev_success = 0
+        num_masked, _, _, suffix = CTX(m, self.min_ctx)
         while True:
-            num_masked = u16(self.min_ctx)
             while True:
                 self.order_fall += 1
-                suffix = u32(self.min_ctx + 8)
                 if not suffix:
                     return -1
-                self.min_ctx = suffix
-                if u16(suffix) != num_masked:
+                ctx = self.min_ctx = suffix
+                ns, _, stats, suffix = CTX(m, ctx)
+                if ns != num_masked:
                     break
-            ctx = self.min_ctx
-            s = u32(ctx + 4)
-            ps = []
-            hi = 0
-            want = u16(ctx) - num_masked
-            found = 0
-            append = ps.append
-            while found != want:
-                if mem[s] not in masked:
-                    hi += mem[s + 1]
-                    append(s)
-                    found += 1
-                s += 6
+            # the frequencies of the states, with the masked symbols' zeroed (a child's symbols are all in its
+            # suffix: each masked symbol is in this context once); a zero adds nothing, so the running totals and
+            # the search below see only the unmasked states, in order, as the C loop does
+            syms = m[stats:stats + 6 * ns:6]
+            freqs = m[stats + 1:stats + 6 * ns:6]
+            for c in masked:
+                k = syms.find(c)
+                if k >= 0:
+                    freqs[k] = 0
+            hi = sum(freqs)
             see, freq_sum = self.make_esc_freq(num_masked)
             freq_sum += hi
-            count = self.threshold(freq_sum)
+            self.range //= freq_sum
+            count = ((self.code - self.low) & M32) // self.range
             if count < hi:
-                acc = 0
-                for s in ps:
-                    acc += mem[s + 1]
-                    if acc > count:
-                        break
-                self.decode(acc - mem[s + 1], mem[s + 1])
+                cum = list(accumulate(freqs))
+                j = bisect_right(cum, count)
+                s = stats + 6 * j
+                f = m[s + 1]
+                self.decode(cum[j] - f, f)
                 if see[1] < 7:
                     see[2] = (see[2] - 1) & 0xFF
                     if see[2] == 0:
@@ -1643,11 +1631,11 @@ class Ppmd7:
                         see[2] = (3 << see[1]) & 0xFF
                         see[1] += 1
                 self.found = s
-                sym = mem[s]
+                sym = m[s]
                 # Update2
-                self.w16(ctx + 2, u16(ctx + 2) + 4)
-                f = mem[s + 1] + 4
-                mem[s + 1] = f & 0xFF
+                P16(m, ctx + 2, (U16(m, ctx + 2)[0] + 4) & 0xFFFF)
+                f += 4
+                m[s + 1] = f & 0xFF
                 if f > MAX_FREQ:
                     self.rescale()
                 self.run_length = self.init_rl
@@ -1657,5 +1645,5 @@ class Ppmd7:
                 return -2
             self.decode(hi, freq_sum - hi)
             see[0] = (see[0] + freq_sum) & 0xFFFF
-            for s in ps:
-                masked.add(mem[s])
+            masked.update(syms)
+            num_masked = ns
