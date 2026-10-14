@@ -131,21 +131,28 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   rename, move or delete by forefst's rules plus two of our own (a reverse-index insert is ReFS 3.4's create; a
   directory's removed, unreturned name is its delete, since 3.7+ does not log the table's destruction). On all
   four volumes every manifest action and every journal create is found.
-- **Phase 4 is complete.** Phase 5 (2026-10-13): VHDX, Storage Spaces mirrors and EFS done; LZ4/ZSTD blocked (below). Then ReFS 1.x.
+- **Phase 4 is complete.** Phase 5 (2026-10-13): VHDX, Storage Spaces mirrors and EFS done; LZ4/ZSTD not reproducible on Windows (below). Then ReFS 1.x.
 - **Phase 5, containers** (2026-10-13): VHDX and dynamic/differencing VHD (our own readers, `cdexp/vhdx.py`,
   `cdexp/vhd.py`) and Storage Spaces mirror spaces are done; see the changelog and
   [findings/storage-spaces.md](../findings/storage-spaces.md).
-- **Phase 5, compression: not reproduced yet.** On a Windows Server 2025 Datacenter VM (ReFS 3.14, B2s, 2 GiB
-  VHD-backed volumes, 4 KiB clusters, `tests/azure/seed-refs-compress.ps1`), nothing got compressed:
-  `refsutil compression X: /c /f LZ4|ZSTD /cs N` only records the parameters ("Volume compression is
-  currently stopped", 0% compressed); `Enable-ReFSDedup -Type Compress` plus `Start-ReFSDedupJob` runs one
-  minute and scans nothing (`-FullRun` and `-MinimumLastModifiedTimeHours` are refused for `Compress`: "Block
-  dedup parameters are invalid for volume compression"); with `-Type DedupAndCompress` the job scans and
-  deduplicates files written after dedup was enabled, but reports 0 compressible and 0 compressed clusters,
-  with explicit `-CompressionFormat LZ4 -CompressionChunkSize 65536` too, and a file written afterwards keeps
-  its full cluster count. Why "compressible" stays 0 is not known (candidates not tested: 64 KiB clusters,
-  larger or Storage Spaces-backed volumes, the Azure Edition image, data that has aged). Without a volume
-  holding compressed extents there is nothing to decode yet.
+- **Phase 5, compression: not reproduced; stopped (2026-10-13/14).** Nothing Windows Server 2025 was asked to
+  do compressed any data, so there are no compressed extents to decode. Tried, each reporting 0
+  "compressible" and 0 compressed clusters (`VolumeTotalAllocatedCompressibleClusters`,
+  `VolumeTotalCompressedClusters` in the ReFS dedup service's job record):
+  - `refsutil compression X: /c /f LZ4|ZSTD /cs N`: only records the parameters ("compression is currently
+    stopped");
+  - `Enable-ReFSDedup -Type Compress` and a job: scans nothing (`-FullRun` and `-MinimumLastModifiedTimeHours`
+    are refused for this type: "Block dedup parameters are invalid for volume compression");
+  - `-Type DedupAndCompress`, dedup enabled before the files were written (change tracking starts at enable; files
+    written before it are never scanned) and a full job: scans every file (and deduplicates), compresses nothing;
+  - the same on 4 KiB and 64 KiB clusters, LZ4 and ZSTD, `-CompressionChunkSize 65536`, `-CompressionTuning 0` and
+    `100` (`tests/azure/probe-refs-compression.ps1`);
+  - a tiered volume (Storage Spaces on VHDX members marked SSD and HDD, ReFS on top) on the guess that only
+    capacity-tier data is "compressible": the slow tier never filled (rotation rate 0) and the volume ran out
+    of space at 78.6% fast-tier fill (`tests/azure/probe-refs-tiered.ps1`). Tier rotation may need Storage Spaces
+    Direct; not tried.
+  One other report of the same zeros on Server 2025 (May 2024) had no answer. Left open until a volume with
+  compressed data turns up.
 - **Phase 5, EFS: done.** `cipher /e` works on ReFS 3.14 (Server 2025), although Microsoft's NTFS/ReFS
   feature table lists EFS as NTFS-only. The key blobs are in an attribute row of type 0x100 named `$EFS` (a
   12-byte header, +0x04 length, +0x08 offset, then the NTFS-style EFS metadata); the ciphertext is the data
