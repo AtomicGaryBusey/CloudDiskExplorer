@@ -382,6 +382,11 @@ floppy archiving are read as the sectors inside them:
 |---|---|
 | ImageDisk (`.imd`, Dave Dunfield) | every sector record: normal, compressed (one byte repeated), deleted data, data error, unavailable; variable sector sizes; cylinder and head maps |
 | Teledisk (`.td0`, Sydex) | raw, repeated-pattern and run-length sectors; "advanced compression" of Teledisk 2.x (LZHUF) and 1.x (its LZW variant), both checked on files Teledisk 2.15 and 1.05 made |
+| Magic Shadow Archiver (`.msa`, Atari ST) | raw and run-length coded tracks; checked against Hatari's hmsa |
+
+An Atari ST disk (`.st`, or inside an `.msa`) is FAT12 with a 68000 boot sector, which FAT readers refuse; cdexp
+reads it, and `info` says whether its boot sector is executable (its words sum to 0x1234: where boot programs, and
+boot-sector viruses, lived).
 
 `info` gives the container's geometry and what imaging recorded about the original disk: sectors not in the
 image (read as zeros), sectors marked deleted, sectors read with data errors, duplicates. A DOS 1.x floppy
@@ -397,8 +402,8 @@ Two home computers' disks are read as file trees (volume 0), recognised by their
 
 | Format | Read |
 |---|---|
-| Amiga (`.adf`, 880 KB and 1.76 MB) | OFS and FFS (international names, directory cache), directories, files across extension blocks, soft and hard links, protection bits and comments, dates; header checksums checked |
-| Commodore 1541 (`.d64`, 35 or 40 tracks, with or without error bytes) | the directory, SEQ, PRG and USR files, disk name and ID; scratched files are listed as deleted and read through their surviving sector chain; sectors the error bytes record as unreadable are counted in `info`. REL files are read as their raw data chain |
+| Amiga (`.adf`, 880 KB and 1.76 MB; `.hdf` hard-disk files, bare or with a Rigid Disk Block, each partition a volume) | OFS and FFS (international names, directory cache), directories, files across extension blocks, soft and hard links, protection bits and comments, dates; header checksums checked |
+| Commodore 1541, 1571 and 1581 (`.d64` 35 or 40 tracks, `.d71`, `.d81`; with or without error bytes) | the directory, SEQ, PRG and USR files, disk name and ID; scratched files are listed as deleted and read through their surviving sector chain; sectors the error bytes record as unreadable are counted in `info`. REL files are read as their raw data chain |
 
 ```sh
 cdexp tree game-disk.d64

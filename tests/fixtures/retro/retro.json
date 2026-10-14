@@ -13,5 +13,29 @@
   "/PROG": "0898a09efffa42b4636ed0f88e68e945dd0bd06ab444807b9aa7ebdb1aa62e92",
   "/BIG DATA": "5f707b057486e95de7dc0e7775cd0b3862755eada8cad0a10e98bad9c6135bce",
   "/GONE": "8d8468c9b796a8b33684f971dd384e5cd6922f5bef177056a4328f7a8419a943"
+ },
+ "test.d71": {
+  "/HUGE": "5485c40e3435b6a578f70ab0562bf27965796899bc3e63a17ab338a739a13f80"
+ },
+ "test.d81": {
+  "/README": "99a45b1ffa4cc2de2556d820e5a1e6c5aac3fbfd629ba5f84266c5d6cc28a5ab",
+  "/BIG DATA": "5f707b057486e95de7dc0e7775cd0b3862755eada8cad0a10e98bad9c6135bce",
+  "/PROG": "0898a09efffa42b4636ed0f88e68e945dd0bd06ab444807b9aa7ebdb1aa62e92"
+ },
+ "plain.hdf": {
+  "0:/data/big.bin": "5f707b057486e95de7dc0e7775cd0b3862755eada8cad0a10e98bad9c6135bce",
+  "0:/small.txt": "8d8468c9b796a8b33684f971dd384e5cd6922f5bef177056a4328f7a8419a943"
+ },
+ "rdb.hdf": {
+  "0:/small.txt": "8d8468c9b796a8b33684f971dd384e5cd6922f5bef177056a4328f7a8419a943",
+  "1:/sub/big.bin": "5f707b057486e95de7dc0e7775cd0b3862755eada8cad0a10e98bad9c6135bce"
+ },
+ "atari.st": {
+  "0:/README.TXT": "99a45b1ffa4cc2de2556d820e5a1e6c5aac3fbfd629ba5f84266c5d6cc28a5ab",
+  "0:/SMALL.TXT": "8d8468c9b796a8b33684f971dd384e5cd6922f5bef177056a4328f7a8419a943"
+ },
+ "atari.msa": {
+  "0:/README.TXT": "99a45b1ffa4cc2de2556d820e5a1e6c5aac3fbfd629ba5f84266c5d6cc28a5ab",
+  "0:/SMALL.TXT": "8d8468c9b796a8b33684f971dd384e5cd6922f5bef177056a4328f7a8419a943"
  }
 }

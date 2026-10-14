@@ -165,6 +165,16 @@ def detect_filesystem(fh, tree: str | None = None):
             return "fat", fs
     except Exception:
         pass
+    from .floppy import atari_fat
+
+    try:   # an Atari ST disk: FAT12 with a 68000 boot sector
+        found = atari_fat(fh)
+        if found is not None:
+            fs = fat.FATFS(found[0])
+            fh.cdexp_note = found[1]
+            return "fat", fs
+    except Exception:
+        pass
     from .apple import AppleError, HfsFS, is_hfs
 
     try:
@@ -256,6 +266,17 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         result.append(vol)
     archive = None
     if not partitions and not found_trees:
+        # An Amiga hard disk with a Rigid Disk Block: its partitions, each an AmigaDOS volume
+        from .archive.retro import rdb_partitions
+
+        for n, part in enumerate(rdb_partitions(SubFile(disk, 0, usable))):
+            dostype = part["dostype"][:3].decode("latin-1", "replace") + f"\\{part['dostype'][3]}"
+            vol = Volume(str(n), part["offset"], part["size"], f"Amiga partition {part['name']} ({dostype})",
+                         SubFile(disk, part["offset"], part["size"]))
+            vol.tree = "archive:adf"
+            result.append(vol)
+            archive = "rdb"
+    if not partitions and not found_trees and not archive:
         # An archive (zip, tar, tar.gz, 7z, cab, rar, a .gz/.bz2/.xz file): one volume, its file list.
         from .archive import FORMAT_NAMES, locate
 

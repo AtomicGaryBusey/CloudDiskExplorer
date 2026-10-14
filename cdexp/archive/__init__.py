@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from .stream import ArchiveError, Decompressed
 
 FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "zstd": "Zstandard", "7z": "7z",
-                "cab": "cabinet (cab)", "rar": "RAR", "adf": "Amiga disk (ADF)", "d64": "Commodore 1541 disk (D64)"}
+                "cab": "cabinet (cab)", "rar": "RAR", "adf": "AmigaDOS volume (ADF, HDF)", "d64": "Commodore disk (D64, D71, D81)"}
 
 
 @dataclass

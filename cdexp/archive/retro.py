@@ -29,6 +29,9 @@ from . import ArchiveError, ArchiveFS, Member
 AMIGA_EPOCH = 252460800       # 1978-01-01 in seconds since 1970
 ADF_SIZES = {901120: 1760, 1802240: 3520}
 D64_SIZES = {174848: (35, False), 175531: (35, True), 196608: (40, False), 197376: (40, True)}
+# 1571 (.d71: two 1541 sides, 70 tracks) and 1581 (.d81: 80 tracks of 40 sectors), with or without error bytes
+CBM_SIZES = {**{n: ("d64", t, e) for n, (t, e) in D64_SIZES.items()},
+             349696: ("d71", 70, False), 351062: ("d71", 70, True), 819200: ("d81", 80, False), 822400: ("d81", 80, True)}
 ST_ROOT, ST_DIR, ST_FILE, ST_SOFTLINK, ST_LINKDIR, ST_LINKFILE = 1, 2, -3, 3, 4, -4
 
 
@@ -39,16 +42,24 @@ def _size(fh) -> int:
 
 # -- Amiga --------------------------------------------------------------------------------------------------
 
+def _root_block(blocks: int, reserved: int = 2) -> int:
+    """Where AmigaDOS puts the root block: the middle of the volume, counting its reserved (boot) blocks."""
+    return (blocks - 1 + reserved) // 2
+
+
 def is_adf(fh) -> bool:
+    """An AmigaDOS volume at the start of `fh`: a floppy (.adf) or a hard-disk file without partitions (.hdf), any
+    size; its boot block says DOS and its root block is where AmigaDOS puts it, with a valid checksum."""
     try:
-        blocks = ADF_SIZES.get(_size(fh))
-        if blocks is None:
+        size = _size(fh)
+        if size % 512 or not 1760 * 512 <= size <= 1 << 40:
             return False
+        blocks = size // 512
         fh.seek(0)
         boot = fh.read(4)
         if boot[:3] != b"DOS" or boot[3] > 7:
             return False
-        fh.seek(blocks // 2 * 512)
+        fh.seek(_root_block(blocks) * 512)
         root = fh.read(512)
         return (struct.unpack_from(">i", root, 0)[0] == 2 and struct.unpack_from(">i", root, 508)[0] == ST_ROOT
                 and _checksum_ok(root))
@@ -65,16 +76,17 @@ class AmigaFS(ArchiveFS):
 
     def __init__(self, fh):
         super().__init__(fh)
-        self.blocks = ADF_SIZES.get(_size(fh))
-        if self.blocks is None:
-            raise ArchiveError("not an ADF image (880 KB or 1.76 MB)")
+        size = _size(fh)
+        if size % 512 or size < 1760 * 512:
+            raise ArchiveError("not an AmigaDOS volume")
+        self.blocks = size // 512
         fh.seek(0)
         boot = fh.read(4)
         if boot[:3] != b"DOS":
             raise ArchiveError("not an AmigaDOS disk (no DOS boot block)")
         self.flags = boot[3]
         self.ffs = bool(self.flags & 1)
-        self.root = self.blocks // 2
+        self.root = _root_block(self.blocks)
         root = self._block(self.root)
         self.label = _bcpl(root, 0x1B0, 30)
         self.created = _amiga_time(root, 0x1A4)
@@ -82,7 +94,8 @@ class AmigaFS(ArchiveFS):
     def summary(self) -> str:
         kind = ("FFS" if self.ffs else "OFS") + (", directory cache and international names" if self.flags & 4 else
                                                  ", international names" if self.flags & 2 else "")
-        return f"Amiga disk ({kind}; {self.blocks * 512 // 1024} KB)"
+        what = "Amiga disk" if self.blocks in ADF_SIZES.values() else "AmigaDOS volume"
+        return f"{what} ({kind}; {self.blocks * 512 // 1024} KB)"
 
     def _block(self, n: int) -> bytes:
         if not 0 <= n < self.blocks:
@@ -198,29 +211,43 @@ def _protection(bits: int) -> str:
 
 # -- Commodore 1541 -------------------------------------------------------------------------------------------
 
-def _sectors(track: int) -> int:
+def _sectors(track: int, kind: str = "d64") -> int:
+    if kind == "d81":
+        return 40
+    if kind == "d71" and track > 35:
+        track -= 35          # the second side repeats the first's zones
     return 21 if track <= 17 else 19 if track <= 24 else 18 if track <= 30 else 17
 
 
-def _offset(track: int, sector: int, tracks: int) -> int:
-    if not 1 <= track <= tracks or not 0 <= sector < _sectors(track):
+def _offset(track: int, sector: int, tracks: int, kind: str = "d64") -> int:
+    if not 1 <= track <= tracks or not 0 <= sector < _sectors(track, kind):
         raise ArchiveError(f"track {track} sector {sector} is not on the disk")
-    return (sum(_sectors(t) for t in range(1, track)) + sector) * 256
+    return (sum(_sectors(t, kind) for t in range(1, track)) + sector) * 256
+
+
+def cbm_kind(fh) -> str | None:
+    """"d64", "d71" or "d81" when `fh` is such a disk image: by its size, then its header (or BAM) sector."""
+    try:
+        spec = CBM_SIZES.get(_size(fh))
+        if spec is None:
+            return None
+        kind, tracks, _ = spec
+        if kind == "d81":   # the header at track 40 sector 0 links to the directory (40/3) and says DOS "D"
+            fh.seek(_offset(40, 0, tracks, kind))
+            header = fh.read(256)
+            return kind if header[0] == 40 and header[1] == 3 and header[2] == 0x44 else None
+        fh.seek(_offset(18, 0, tracks, kind))
+        bam = fh.read(256)
+        fh.seek(_offset(18, 1, tracks, kind))
+        directory = fh.read(256)
+        # the BAM links to the directory (track 18) and says DOS format "A"; the directory chain stays on track 18
+        return kind if bam[0] == 18 and bam[1] < 19 and bam[2] == 0x41 and directory[0] in (0, 18) else None
+    except Exception:
+        return None
 
 
 def is_d64(fh) -> bool:
-    try:
-        spec = D64_SIZES.get(_size(fh))
-        if spec is None:
-            return False
-        fh.seek(_offset(18, 0, spec[0]))
-        bam = fh.read(256)
-        fh.seek(_offset(18, 1, spec[0]))
-        directory = fh.read(256)
-        # the BAM links to the directory (track 18) and says DOS format "A"; the directory chain stays on track 18
-        return bam[0] == 18 and bam[1] < 19 and bam[2] == 0x41 and directory[0] in (0, 18)
-    except Exception:
-        return False
+    return cbm_kind(fh) is not None
 
 
 def petscii(raw: bytes) -> str:
@@ -228,7 +255,7 @@ def petscii(raw: bytes) -> str:
     return "".join(chr(b) if 0x20 <= b < 0x60 else f"\\x{b:02X}" for b in raw)
 
 
-TYPES = {0: "DEL", 1: "SEQ", 2: "PRG", 3: "USR", 4: "REL"}
+TYPES = {0: "DEL", 1: "SEQ", 2: "PRG", 3: "USR", 4: "REL", 5: "CBM"}
 
 
 class CbmFS(ArchiveFS):
@@ -236,28 +263,34 @@ class CbmFS(ArchiveFS):
 
     def __init__(self, fh):
         super().__init__(fh)
-        spec = D64_SIZES.get(_size(fh))
+        spec = CBM_SIZES.get(_size(fh))
         if spec is None:
-            raise ArchiveError("not a D64 image")
-        self.tracks, self.has_errors = spec
-        bam = self._sector(18, 0)
-        self.label = petscii(bam[0x90:0xA0])
-        self.disk_id = petscii(bam[0xA2:0xA4])
+            raise ArchiveError("not a D64, D71 or D81 image")
+        self.disk, self.tracks, self.has_errors = spec
+        if self.disk == "d81":
+            header = self._sector(40, 0)
+            self.label, self.disk_id = petscii(header[0x04:0x14]), petscii(header[0x16:0x18])
+            self.directory = (header[0], header[1])
+        else:
+            bam = self._sector(18, 0)
+            self.label, self.disk_id = petscii(bam[0x90:0xA0]), petscii(bam[0xA2:0xA4])
+            self.directory = (18, 1)
         self.errors = {}
         if self.has_errors:
-            total = sum(_sectors(t) for t in range(1, self.tracks + 1))
+            total = sum(_sectors(t, self.disk) for t in range(1, self.tracks + 1))
             fh.seek(total * 256)
             codes = fh.read(total)
             self.errors = {i: c for i, c in enumerate(codes) if c not in (0, 1)}
 
     def summary(self) -> str:
-        text = f"Commodore 1541 disk ({self.tracks} tracks; ID {self.disk_id!r})"
+        drive = {"d64": "1541", "d71": "1571", "d81": "1581"}[self.disk]
+        text = f"Commodore {drive} disk ({self.tracks} tracks; ID {self.disk_id!r})"
         if self.errors:
             text += f"; {len(self.errors)} sector(s) recorded with read errors"
         return text
 
     def _sector(self, track: int, sector: int) -> bytes:
-        self.fh.seek(_offset(track, sector, self.tracks))
+        self.fh.seek(_offset(track, sector, self.tracks, self.disk))
         data = self.fh.read(256)
         if len(data) != 256:
             raise ArchiveError(f"track {track} sector {sector} is cut short")
@@ -277,7 +310,7 @@ class CbmFS(ArchiveFS):
     def _scan(self) -> list[Member]:
         out = []
         n = 0
-        for _t, _s, data in self._chain(18, 1, 64):
+        for _t, _s, data in self._chain(*self.directory, 64 if self.disk != "d81" else 40):
             for k in range(8):
                 entry = data[k * 32:k * 32 + 32]
                 kind = entry[2]
@@ -322,3 +355,44 @@ class CbmFS(ArchiveFS):
     def details(self, member: Member):
         return [(k, str(v)) for k, v in (("type", member.info.get("type")), ("blocks", member.info.get("blocks")))
                 if v is not None] + super().details(member)
+
+
+# -- Amiga hard-disk partitions (Rigid Disk Block) -------------------------------------------------------------
+#
+# A hard disk (.hdf) usually starts with a Rigid Disk Block ("RDSK", in one of the first 16 blocks; its block
+# checksum makes the longwords sum to zero): the partition list at +0x1C, each partition a "PART" block (next at
+# +0x10, the drive name as a BCPL string at +0x24, the DosEnvec from +0x80: surfaces at +0x8C, blocks per track at
+# +0x94, reserved blocks at +0x98, low and high cylinders at +0xA4/+0xA8, DOS type at +0xC0).
+
+def rdb_partitions(fh) -> list[dict]:
+    """The partitions of an Amiga hard disk with a Rigid Disk Block, or [] when there is none."""
+    try:
+        size = _size(fh)
+        for n in range(16):
+            fh.seek(n * 512)
+            block = fh.read(512)
+            if block[:4] == b"RDSK":
+                break
+        else:
+            return []
+        longs = struct.unpack_from(">I", block, 4)[0]
+        if not 64 <= longs <= 128 or sum(struct.unpack(f">{longs}I", block[:longs * 4])) & 0xFFFFFFFF:
+            return []
+        out, part, seen = [], struct.unpack_from(">I", block, 0x1C)[0], set()
+        while part != 0xFFFFFFFF and part not in seen and len(out) < 64:
+            seen.add(part)
+            fh.seek(part * 512)
+            p = fh.read(512)
+            if p[:4] != b"PART":
+                break
+            surfaces, per_track, reserved = struct.unpack_from(">I", p, 0x8C)[0], *struct.unpack_from(">II", p, 0x94)
+            low, high = struct.unpack_from(">II", p, 0xA4)
+            per_cylinder = surfaces * per_track
+            start, length = low * per_cylinder * 512, (high - low + 1) * per_cylinder * 512
+            if per_cylinder and high >= low and start + length <= size:
+                out.append({"name": _bcpl(p, 0x24, 31), "offset": start, "size": length, "reserved": reserved,
+                            "dostype": p[0xC0:0xC4]})
+            part = struct.unpack_from(">I", p, 0x10)[0]
+        return out
+    except Exception:
+        return []

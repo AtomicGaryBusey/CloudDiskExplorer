@@ -497,15 +497,73 @@ def open_container(disk):
         head = disk.read(4096)
     except Exception:
         return None
-    kind = "imd" if is_imd(head) else "td0" if is_td0(head[:12]) else None
+    kind = "imd" if is_imd(head) else "td0" if is_td0(head[:12]) else "msa" if is_msa(head) else None
     if kind is None:
         return None
     if disk.size > MAX_FILE:
         raise FloppyError(f"a {kind} file of {disk.size} bytes is too large to be a floppy image")
     disk.seek(0)
     data = disk.read(disk.size)
-    image, what = read_imd(data) if kind == "imd" else read_td0(data)
+    image, what = read_imd(data) if kind == "imd" else read_td0(data) if kind == "td0" else read_msa(data)
     return FloppyDisk(image, what, disk)
+
+
+# -- Magic Shadow Archiver (.msa, Atari ST) ---------------------------------------------------------------------
+#
+# A 10-byte big-endian header (0x0E0F, sectors per track, sides - 1, first and last track), then each track of each
+# side: a 16-bit length and the track's bytes, stored as they are when the length is a whole track, otherwise
+# run-length coded (0xE5, the byte, a 16-bit count; any other byte stands for itself). Checked against Hatari's hmsa.
+
+def is_msa(head: bytes) -> bool:
+    if len(head) < 10 or head[:2] != b"\x0e\x0f":
+        return False
+    spt, sides, first, last = struct.unpack_from(">HHHH", head, 2)
+    return 1 <= spt <= 21 and sides in (0, 1) and first <= last <= 85
+
+
+def read_msa(data: bytes) -> tuple[bytes, str]:
+    if not is_msa(data[:10]):   # its own check too: the sizes below come from this header
+        raise FloppyError("not an MSA image (or its header names an impossible geometry)")
+    spt, sides, first, last = struct.unpack_from(">HHHH", data, 2)
+    if (last + 1) * (sides + 1) * spt * 512 > MAX_IMAGE:
+        raise FloppyError(f"the MSA header declares more than {MAX_IMAGE >> 20} MiB: not a floppy")
+    sides += 1
+    track_size = spt * 512
+    out = bytearray(first * sides * track_size)   # tracks before the first are not in the file: zeros
+    pos = 10
+    packed_tracks = 0
+    for _track in range(first, last + 1):
+        for _side in range(sides):
+            if pos + 2 > len(data):
+                raise FloppyError("MSA file cut short")
+            length, = struct.unpack_from(">H", data, pos)
+            pos += 2
+            chunk = data[pos:pos + length]
+            pos += length
+            if len(chunk) < length:
+                raise FloppyError("MSA file cut short")
+            if length == track_size:
+                out += chunk
+                continue
+            packed_tracks += 1
+            track = bytearray()
+            i = 0
+            while i < len(chunk) and len(track) < track_size:
+                if chunk[i] == 0xE5:
+                    if i + 4 > len(chunk):
+                        raise FloppyError("MSA run cut short")
+                    value, count = chunk[i + 1], struct.unpack_from(">H", chunk, i + 2)[0]
+                    track += bytes([value]) * min(count, track_size - len(track))
+                    i += 4
+                else:
+                    track.append(chunk[i])
+                    i += 1
+            if len(track) != track_size:
+                raise FloppyError("an MSA track does not decode to a whole track")
+            out += track
+    what = (f"MSA image (Magic Shadow Archiver, Atari ST; {last - first + 1} tracks from {first}, {sides} side(s), "
+            f"{spt} sectors of 512 bytes; {packed_tracks} tracks run-length coded)")
+    return bytes(out), what
 
 
 # -- DOS 1.x floppies (no BIOS parameter block) -----------------------------------------------------------------
@@ -570,3 +628,31 @@ def bpbless_fat(fh):
         boot[0:3] = b"\xeb\x3c\x90"
     boot[510:512] = b"\x55\xaa"
     return _PatchedBoot(fh, bytes(boot))
+
+
+def atari_fat(fh):
+    """An Atari ST disk (`.st`, or the sectors of an `.msa`): FAT12 with a standard BIOS parameter block, but a 68000
+    boot sector (a BRA instruction, no 0x55AA), which FAT readers refuse. Returns (a stream whose first sector has an
+    x86 jump and 0x55AA, a note) or None. The note says whether the boot sector is executable: its big-endian words
+    sum to 0x1234 (where Atari boot-sector programs, and boot-sector viruses, lived)."""
+    fh.seek(0, io.SEEK_END)
+    size = fh.tell()
+    fh.seek(0)
+    boot = bytearray(fh.read(512))
+    if len(boot) < 512 or boot[510:512] == b"\x55\xaa" or boot[0] in (0xEB, 0xE9):
+        return None
+    sector, spc, reserved, fats, roots, total, media, spf, spt, heads = struct.unpack_from("<HBHBHHBHHH", boot, 11)
+    if sector != 512 or spc not in (1, 2, 4, 8) or not 1 <= reserved <= 4 or fats not in (1, 2) \
+            or not 16 <= roots <= 512 or media < 0xF0 or not 1 <= spf <= 12 or not 1 <= heads <= 2 \
+            or not 8 <= spt <= 21 or total * 512 > size or total * 512 < size - 512 * spt * heads * 4:
+        return None
+    fh.seek(reserved * 512)
+    if fh.read(3)[1:3] != b"\xff\xff":
+        return None
+    executable = sum(struct.unpack(">256H", bytes(boot))) & 0xFFFF == 0x1234
+    serial = boot[8:11].hex()
+    boot[0:3] = b"\xeb\x3c\x90"
+    boot[510:512] = b"\x55\xaa"
+    note = (f"Atari ST disk (68000 boot sector, serial {serial}; "
+            + ("its boot sector is executable: checksum 0x1234" if executable else "boot sector not executable") + ")")
+    return _PatchedBoot(fh, bytes(boot)), note

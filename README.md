@@ -177,8 +177,9 @@ a 201 MiB compressed DMG over HTTP fetched 3.1 MiB. Not yet: encrypted DMGs and 
 with a reason), sparse images and bundles, multi-segment DMGs.
 
 Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files,
-DOS 1.x floppies that have no BIOS parameter block, and Amiga (`.adf`: OFS and FFS) and Commodore 1541 (`.d64`, scratched
-files listed as deleted) disks; `info` reports sectors the imaging could not read or found
+DOS 1.x floppies that have no BIOS parameter block, Atari ST disks (`.st`, `.msa`), Amiga disks and hard-disk files
+(`.adf`, `.hdf`: OFS and FFS, RDB partitions) and Commodore 1541/1571/1581 disks (`.d64`, `.d71`, `.d81`; scratched
+files listed as deleted); `info` reports sectors the imaging could not read or found
 deleted or damaged.
 
 Virtual hard disks: a fixed VHD is a raw disk with a footer; dynamic and differencing VHDs and every kind

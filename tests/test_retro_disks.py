@@ -27,12 +27,28 @@ def images(tmp_path_factory):
 
 
 @pytest.mark.parametrize("name", sorted(MANIFEST))
-def test_every_file_matches(images, name):
-    fs = open_archive(open(images / name, "rb"))
-    got = {m.path: m for m in fs.entries()}
-    assert set(MANIFEST[name]) <= set(got), sorted(got)
-    for path, digest in MANIFEST[name].items():
-        assert hashlib.sha256(fs.open(got[path]).read()).hexdigest() == digest, path
+def test_every_file_matches(images, name, tmp_path):
+    """Each file against the manifest: "/path" read from the image as a whole, "LABEL:/path" from that volume (an
+    RDB partition, or a FAT volume) through the index, as cdexp cat does."""
+    import io
+
+    from cdexp import files, index
+
+    for key, digest in MANIFEST[name].items():
+        if ":" in key:
+            label, path = key.split(":", 1)
+            disk = cli.open_any(str(images / name))
+            volume = get_volume(disk, label)
+            db = tmp_path / f"{label}.db"
+            if not db.exists():
+                index.build_index(volume, disk, db, log=lambda *_: None)
+            out = io.BytesIO()
+            files.extract(volume, disk, index.open_index(db).lookup(path), out)
+            data = out.getvalue()
+        else:
+            fs = open_archive(open(images / name, "rb"))
+            data = fs.open(fs.lookup(key)).read()
+        assert hashlib.sha256(data).hexdigest() == digest, (name, key)
 
 
 def test_details(images):
@@ -81,3 +97,32 @@ def test_cli_and_gui(images, env, server, capsys):  # noqa: F811
     assert server.wait_job(job["id"])["status"] == "done"
     names = {row["name"] for row in server.json("GET", vol_url("amiga", "0", "ls", path="/"))}
     assert names == {"big.bin", "Ünïcode"}
+
+
+def test_more_disks(images):
+    d71 = open_archive(open(images / "test.d71", "rb"))
+    assert d71.summary() == "Commodore 1571 disk (70 tracks; ID '71')"
+    huge = d71.lookup("/HUGE")
+    tracks = {t for t, _s, _d in d71._chain(*huge.info["_start"], 2000)}
+    assert max(tracks) > 35   # the file continues on the disk's second side
+    d81 = open_archive(open(images / "test.d81", "rb"))
+    assert d81.summary() == "Commodore 1581 disk (80 tracks; ID '81')" and d81.label == "CDEXP 1581"
+    rdb = cli.open_any(str(images / "rdb.hdf"))
+    from cdexp.disk import volumes
+
+    vols = volumes(rdb)
+    assert [v.description for v in vols] == ["Amiga partition DH0 (DOS\\3)", "Amiga partition DH1 (DOS\\3)"]
+    assert get_volume(rdb, "1").fs.label == "Data"
+    st = volumes(cli.open_any(str(images / "atari.st")))[0]
+    assert st.fs_type == "fat" and "Atari ST disk (68000 boot sector" in st.description
+    msa = cli.open_any(str(images / "atari.msa"))
+    assert msa.describe().startswith("MSA image (Magic Shadow Archiver, Atari ST; 80 tracks from 0, 2 side(s)")
+    assert msa.read(737280) == (images / "atari.st").read_bytes()   # hmsa's file decodes to the disk it came from
+
+
+def test_msa_header_is_checked():
+    """A crafted MSA header (54,793 sectors a track, first track 64,000) is refused before anything is allocated."""
+    from cdexp.floppy import FloppyError, read_msa
+
+    with pytest.raises(FloppyError, match="not an MSA image"):
+        read_msa(b"\x0e\x0f\xd6\x09\x00\x01\xfa\x00\x00\x4f" + bytes(64))
