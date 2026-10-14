@@ -242,13 +242,14 @@ def _check_v3(fs, log):
     version = bytes([store.boot.major, store.boot.minor])
 
     def baseline(cluster, data):
-        # Seen on the 3.4, 3.7 and 3.14 test volumes, with nothing pointing at them: metadata log records of type 1
-        # (the log's data records are type 2) just before its space, and at cluster 35 a record that starts at byte
-        # 128 with the volume's ReFS version and a time.
+        # Seen on the 3.4, 3.7 and 3.14 test volumes, with nothing pointing at them: two copies of a metadata log
+        # record of type 1 (the log's data records are type 2), identical but for two generation counters one apart
+        # (written alternately, probably the log's restart area), and at cluster 35 the volume information as
+        # formatting wrote it (check.py, _volume_information).
         if data[:4] == b"MLog" and struct.unpack_from("<I", data, 0xA8)[0] == 1:
-            return "metadata log records of type 1"
+            return "in the metadata log's two control records (type 1, written alternately)"
         if cluster == 35 and not any(data[:128]) and data[128:130] == version:
-            return "record of the ReFS version at cluster 35"
+            return "in the volume information as formatting wrote it (cluster 35)"
         return None
 
     return _report(fs, store.cluster, allocated, referenced, reserved, "cluster", baseline)

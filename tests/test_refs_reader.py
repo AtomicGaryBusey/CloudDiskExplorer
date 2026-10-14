@@ -525,3 +525,37 @@ def test_allocation_finds_unreferenced_data_and_free_clusters_in_use(volume):
                        for f in findings), findings
             return
     pytest.fail("no allocator row with a bitmap covers a referenced cluster")
+
+
+FORMATTED = {"2019": ("3.4", "2026-10-13T07:56:16.981355Z"), "2022": ("3.7", "2026-10-13T07:59:27.364495Z"),
+             "2025": ("3.14", "2026-10-13T07:26:55.939683Z")}
+
+
+def test_volume_information(volume):
+    """The volume information (object 0x500 and copy 0x501, row 0x520): two versions, flags and the two times that
+    bracket the format (each test volume's manifest noted the format 0.8-2.5 s after the second)."""
+    from cdexp.refs.check import run
+
+    name, path, _ = volume
+    coverage, _ = run(refs_fs.RefsFS(cli.open_any(str(path)), PARTITION))
+    version, start = FORMATTED[name]
+    line = coverage["volume information"]
+    assert line.startswith(f"ReFS {version} and {version}") and f"formatted between {start}" in line
+    assert "copy (object 0x501) is identical" in line and "cluster 35 agrees" in line
+    # one byte of the table's version changed: the copies differ, and the versions disagree
+    with open(path, "rb") as fh:
+        fh.seek(PARTITION)
+        data = fh.read(64 << 20)
+    from datetime import datetime, timezone
+
+    when = datetime.strptime(start, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
+    ticks = round((when - datetime(1601, 1, 1, tzinfo=timezone.utc)).total_seconds() * 1_000_000) * 10
+    probe = struct.pack("<Q", ticks)[1:]   # the FILETIME's sub-microsecond digit is not in the text: skip that byte
+    places = [i - 1 for i in range(len(data)) if data.startswith(probe, i) and (i - 1) // 4096 != 35]
+    seen = set()
+    for at in places:   # the table's two copies: one change in each
+        _, findings = run(refs_fs.RefsFS(_OneByteFlipped(path, PARTITION + at - 0x10 + 3), PARTITION))
+        details = [f["detail"] for f in findings if f["check"] == "volume information"]
+        assert any("and its copy (0x501) differ" in d for d in details), findings
+        seen.update("changed" if "version changed after formatting" in d else "differ" for d in details)
+    assert seen == {"changed", "differ"}, seen   # object 0x500's version changed: reported as an upgrade

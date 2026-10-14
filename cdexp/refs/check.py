@@ -151,6 +151,7 @@ def run(fs: RefsFS, integrity: bool = False, log=lambda *_: None) -> tuple[dict,
                                          f"{len(fs.data_checksums_bad)} bad")
     else:
         coverage["integrity streams"] = "not checked (--integrity)"
+    _volume_information(fs, coverage, findings)
     _allocation(fs, coverage, findings, log)
     return coverage, findings
 
@@ -276,6 +277,7 @@ def run_v1(fs, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list
                                          f"{len(fs.data_checksums_bad)} bad (CRC-64 per 16 KiB)")
     else:
         coverage["integrity streams"] = "not checked (--integrity)"
+    _volume_information_v1(fs, coverage, findings)
     _allocation(fs, coverage, findings, log)
     return coverage, findings
 
@@ -319,3 +321,106 @@ def _allocation(fs, coverage, findings, log) -> None:
         return
     coverage.update(more)
     findings.extend(found)
+
+
+# -- the volume information: versions and the time of formatting --------------------------------------------
+#
+# Worked out on the test volumes. ReFS 3.x: the volume-information object (0x500, copy 0x501) has a row keyed 0x520
+# whose value holds, at +0x80, two ReFS versions (major, minor, major, minor), u32 flags at +0x84, and two FILETIMEs
+# at +0x90 and +0xA0. On every test volume both versions equal the boot record's, and the two times fall within a
+# second of each other, 0.8 to 2.5 seconds before the seeding script noted that Format-Volume had returned: the
+# volume was formatted between them. Cluster 35, which nothing references, holds the same record as formatting
+# wrote it (the version once, then 0, flags with 0x4 more, the same times). ReFS 1.2: the same record (the version
+# once, flags 0x184, the two times) is the data of object 0x500's row 0x540.
+#
+# Which of the two versions is the one the volume was formatted with is not known (no upgraded volume was
+# available): when they differ, both are reported.
+
+def _filetime_text(value: int) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    if not value:
+        return "-"
+    when = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=value // 10)
+    return when.strftime("%Y-%m-%dT%H:%M:%S.") + f"{when.microsecond:06d}Z"
+
+
+def _record(value: bytes, at: int = 0x80) -> dict:
+    v = struct.unpack_from("<BBBBIQQQQ", value, at)
+    return {"versions": ((v[0], v[1]), (v[2], v[3])), "flags": v[4], "times": (v[6], v[8])}
+
+
+def _volume_information(fs, coverage, findings) -> None:
+    store = fs.store
+    rows = {}
+    try:
+        objects = store.objects()
+        for oid in (0x500, 0x501):
+            if oid in objects:
+                for key, value in store.walk(objects[oid].root):
+                    if bytes(key)[:8] == struct.pack("<Q", 0x520) and len(value) >= 0xA8:
+                        rows[oid] = bytes(value)
+    except RefsError as exc:
+        coverage["volume information"] = f"unreadable: {exc}"
+        return
+    if 0x500 not in rows:
+        coverage["volume information"] = "no volume-information row (object 0x500, key 0x520) found"
+        return
+    info = _record(rows[0x500])
+    (a, b), (c, d) = info["versions"]
+    boot = (store.boot.major, store.boot.minor)
+    start, end = info["times"]
+    text = (f"ReFS {a}.{b} and {c}.{d}, flags {info['flags']:#x}; formatted between {_filetime_text(start)} and "
+            f"{_filetime_text(end)} (UTC)")
+    if 0x501 in rows:
+        text += "; the copy (object 0x501) is " + ("identical" if rows[0x501] == rows[0x500] else "DIFFERENT")
+        if rows[0x501] != rows[0x500]:
+            findings.append({"check": "volume information", "severity": "inconsistent",
+                             "detail": "the volume information (object 0x500) and its copy (0x501) differ"})
+    if (a, b) != (c, d) or (c, d) != boot:
+        findings.append({"check": "volume information", "severity": "note",
+                         "detail": f"the volume information names ReFS {a}.{b} and {c}.{d}, the boot record "
+                                   f"{boot[0]}.{boot[1]}: the version changed after formatting (Windows upgrades a "
+                                   f"ReFS volume when a newer version mounts it)"})
+    try:
+        page = store.read_clusters(35) if store.cluster == 4096 else b""
+    except RefsError:
+        page = b""
+    if len(page) >= 0xC0 and page[0x80:0x82] == bytes((a, b)) and not any(page[:0x80]):
+        early = _record(page)
+        same = early["times"] == info["times"]
+        text += "; formatting's own copy at cluster 35 " + ("agrees" if same else "has other times")
+        if not same:
+            findings.append({"check": "volume information", "severity": "note",
+                             "detail": f"cluster 35 (the volume information as formatting wrote it) has the times "
+                                       f"{_filetime_text(early['times'][0])} and {_filetime_text(early['times'][1])}, "
+                                       f"the table {_filetime_text(start)} and {_filetime_text(end)}"})
+    coverage["volume information"] = text
+
+
+def _volume_information_v1(fs, coverage, findings) -> None:
+    from .allocation import _runs_in
+    from .v1 import BLOCK
+
+    store = fs.store
+    try:
+        objects = store.objects()
+        value = next((bytes(v) for k, v in store.walk(objects[0x500].root)
+                      if bytes(k)[:8] == struct.pack("<Q", 0x540)), None) if 0x500 in objects else None
+    except RefsError as exc:
+        coverage["volume information"] = f"unreadable: {exc}"
+        return
+    blocks = sorted(_runs_in(value or b"", store.size // BLOCK))
+    if not blocks:
+        coverage["volume information"] = "no volume-information data (object 0x500, row 0x540) found"
+        return
+    page = store.read_clusters(blocks[0])
+    info = _record(page)
+    (a, b), _ = info["versions"]
+    start, end = info["times"]
+    coverage["volume information"] = (f"ReFS {a}.{b}, flags {info['flags']:#x}; formatted between "
+                                      f"{_filetime_text(start)} and {_filetime_text(end)} (UTC)")
+    if (a, b) != (store.boot.major, store.boot.minor):
+        findings.append({"check": "volume information", "severity": "note",
+                         "detail": f"the volume information names ReFS {a}.{b}, the boot record "
+                                   f"{store.boot.major}.{store.boot.minor}"})

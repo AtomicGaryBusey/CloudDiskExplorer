@@ -159,6 +159,15 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   metadata page on the 2019 volume. Unexplained but on every clean 3.x volume, with no pointer to them: a record
   at cluster 35 that starts at byte 128 with the ReFS version and a time, and two clusters of type-1 MLog records
   before the log's space; reported as a baseline, not as findings.
+- **The two unexplained structures, explained (2026-10-15).** Cluster 35 is the volume information as formatting
+  wrote it. The live record is in the volume-information object (0x500, copy 0x501), row 0x520: two ReFS versions,
+  flags, and two FILETIMEs that bracket the format (on every test volume, 1.2 included, the seeding script noted
+  the format 0.8 to 2.5 seconds after the second). On 1.2 the same record is object 0x500's row 0x540 data.
+  `check-volume` now reports when the volume was formatted, compares the copies, and notes when the versions
+  disagree (an in-place upgrade; which of the two versions is the original is not known, no upgraded volume was
+  available). The two type-1 MLog clusters are two copies of one record, identical but for two generation counters
+  one apart, written alternately: probably the log's restart area (as NTFS keeps two restart pages); not decoded
+  further. Both stay in the allocation baseline, now named.
 - **ReFS 1.2 has no metadata log (2026-10-15).** libfsrefs lists the log information object (0x9) for format
   version 3 only, and its version 1 checkpoint has no field like version 3's "oldest log record". To check rather
   than assume, every block of the Server 2012 R2 volume (126,976 blocks of 16 KiB, after thousands of creates,
