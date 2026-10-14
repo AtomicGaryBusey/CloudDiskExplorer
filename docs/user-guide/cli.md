@@ -390,7 +390,21 @@ from its size and the media byte that starts the FAT, and `info` says so.
 
 ```sh
 cdexp info old-backup.td0
-# image:    Teledisk image (version 2.1, advanced compression; 80 cylinders, 2 heads, 9 sectors of 512 bytes)
+# image:    Teledisk image (format 2.1, advanced compression; 80 cylinders, 2 heads, 9 sectors of 512 bytes)
+```
+
+Two home computers' disks are read as file trees (volume 0), recognised by their exact sizes and structures:
+
+| Format | Read |
+|---|---|
+| Amiga (`.adf`, 880 KB and 1.76 MB) | OFS and FFS (international names, directory cache), directories, files across extension blocks, soft and hard links, protection bits and comments, dates; header checksums checked |
+| Commodore 1541 (`.d64`, 35 or 40 tracks, with or without error bytes) | the directory, SEQ, PRG and USR files, disk name and ID; scratched files are listed as deleted and read through their surviving sector chain; sectors the error bytes record as unreadable are counted in `info`. REL files are read as their raw data chain |
+
+```sh
+cdexp tree game-disk.d64
+# /
+# ├── GONE (deleted)
+# └── README
 ```
 
 ### Split sets

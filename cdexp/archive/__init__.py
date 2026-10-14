@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from .stream import ArchiveError, Decompressed
 
 FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "zstd": "Zstandard", "7z": "7z",
-                "cab": "cabinet (cab)", "rar": "RAR"}
+                "cab": "cabinet (cab)", "rar": "RAR", "adf": "Amiga disk (ADF)", "d64": "Commodore 1541 disk (D64)"}
 
 
 @dataclass
@@ -313,6 +313,12 @@ def recognize(fh) -> str | None:
 
     if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) or find_end(fh) is not None:
         return "zip"
+    from .retro import is_adf, is_d64   # no magic at the start: their exact sizes and structures decide
+
+    if is_adf(fh):
+        return "adf"
+    if is_d64(fh):
+        return "d64"
     return None
 
 
@@ -431,6 +437,14 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
         from .rar import RarFS
 
         return RarFS(fh, password=password)
+    if kind == "adf":
+        from .retro import AmigaFS
+
+        return AmigaFS(fh)
+    if kind == "d64":
+        from .retro import CbmFS
+
+        return CbmFS(fh)
     raise ArchiveError(f"unknown archive kind {kind}")
 
 

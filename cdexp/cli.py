@@ -289,7 +289,8 @@ def image_format(disk) -> str | None:
     if found is None:
         return container
     kind, at = found
-    what = f"{kind}-compressed data" if kind in ("gzip", "bzip2", "xz", "zstd") else f"{FORMAT_NAMES[kind]} archive"
+    what = f"{kind}-compressed data" if kind in ("gzip", "bzip2", "xz", "zstd") else \
+        FORMAT_NAMES[kind] if kind in ("adf", "d64") else f"{FORMAT_NAMES[kind]} archive"
     what += f", self-extracting ({at} bytes of program before it)" if at else ""
     return f"{what}; {container}" if container else what
 

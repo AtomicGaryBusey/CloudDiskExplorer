@@ -176,8 +176,9 @@ volume (`0:apfs0`, ...). Install with `pip install "CloudDiskExplorer[apple]"`. 
 a 201 MiB compressed DMG over HTTP fetched 3.1 MiB. Not yet: encrypted DMGs and APFS volumes (refused
 with a reason), sparse images and bundles, multi-segment DMGs.
 
-Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files, and
-DOS 1.x floppies that have no BIOS parameter block; `info` reports sectors the imaging could not read or found
+Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files,
+DOS 1.x floppies that have no BIOS parameter block, and Amiga (`.adf`: OFS and FFS) and Commodore 1541 (`.d64`, scratched
+files listed as deleted) disks; `info` reports sectors the imaging could not read or found
 deleted or damaged.
 
 Virtual hard disks: a fixed VHD is a raw disk with a footer; dynamic and differencing VHDs and every kind
@@ -428,6 +429,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   with ImageDisk) and his Teledisk notes; the LZHUF algorithm of **Haruyasu Yoshizaki and Haruhiko Okumura**
   (Teledisk 2.x advanced compression). The test images are written by **libdsk** (John Elliott, LGPL-2.0), run
   only to make fixtures.
+- Amiga and Commodore disks (`cdexp/archive/retro.py`) follow the layouts documented in **Laurent Clevy**'s "The ADF
+  disk format" FAQ and **Peter Schepers**' D64.TXT; the test images are made by **amitools**' xdftool (Christian
+  Vogelgsang, GPL-2.0) and **VICE**'s c1541 (the VICE team, GPL-2.0), run only to make fixtures.
 - Teledisk 1.x compression (LZW) follows the description in **Dan Gordon**'s
   [retrocompressor](https://github.com/dfgordon/retrocompressor) (MIT); its test files made by Teledisk 1.05 and
   2.15 are kept in `tests/fixtures/floppies/teledisk-real/` with that licence.

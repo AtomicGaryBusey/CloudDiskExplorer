@@ -262,8 +262,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         found = locate(SubFile(disk, 0, usable))
         if found:
             archive, at = found
-            what = f"{FORMAT_NAMES[archive]} archive" if archive not in ("gzip", "bzip2", "xz", "zstd") \
-                else f"{archive}-compressed data"
+            what = f"{FORMAT_NAMES[archive]} archive" if archive not in ("gzip", "bzip2", "xz", "zstd", "adf", "d64") \
+                else FORMAT_NAMES[archive] if archive in ("adf", "d64") else f"{archive}-compressed data"
             if at:
                 what += f" (self-extracting: {at} bytes of program before it)"
             vol = Volume("0", at, usable - at, what, SubFile(disk, at, usable - at))
