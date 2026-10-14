@@ -1,0 +1,301 @@
+"""ReFS 1.x (Windows Server 2012 R2 and Windows 8.1: ReFS 1.2): our own reader, on the same Entry/Stream model as
+the 3.x reader (fs.py), so the index, cat/cp, the GUI and the rest work unchanged.
+
+Worked out on a volume Windows Server 2012 R2 made (tests/fixtures/refs-2012r2.vhd.xz, tests/azure/refs1x/),
+against Joachim Metz's libfsrefs format notes (GFDL; "Resilient File System (ReFS)", 2012-2023), which name most
+structures; where they differ from the volume, the volume wins (noted below):
+
+- Metadata blocks are 16 KiB whatever the cluster size (64 KiB on 1.x), numbered in 16 KiB units from the start
+  of the volume. Each starts with a 48-byte header whose first u64 is the block's own number.
+- Every metadata block is checked: CRC-64/NVME (the 3.x algorithm; libfsrefs calls it ECMA-182) of the whole
+  block, stored in the 24-byte reference that points at it (block number, checksum descriptor, 8-byte value).
+  The superblock and the checkpoints check themselves: the same CRC with their own 24-byte self reference zeroed.
+- Block 30 is the superblock: checkpoint block numbers at the offset in +0x50 (count at +0x54). Each checkpoint:
+  version at +0x34, sequence at +0x40, the number of tree references at +0x58 and their offsets after it; the
+  newer sequence wins. 1.2 has six trees (3.x: thirteen); the first is the object table.
+- B+ tree nodes: at +0x30 the offset (from there) of the node header; in the header the level at +0x0C, the
+  key-index start, row count and end at +0x10/+0x14/+0x18 (3.x: end at +0x20). Rows as on 3.x. An index node's
+  values are block references.
+- A directory's rows: 0x10 (its own record), 0x30 names: type 2 a directory (object ID at +0, times at +0x10,
+  attributes at +0x40), type 1 a file whose record is the value itself, an embedded node with times at +0x28,
+  attributes at +0x48, the file ID (directory, ordinal) at +0x50/+0x58, size at +0x68. Hard links do not exist.
+- A record's attribute rows use the 3.4 layout (type at key+0x08, name from key+0x0C): named streams inline in
+  chunks of at most 4,072 bytes (handled as on 3.4); the data (type 0x80) is an embedded node whose header data
+  (at the offset in +0x04) holds the allocated size, size and valid length at +0x0C/+0x14/+0x1C, and whose rows
+  are runs: (file offset, length, volume position, ?) in 16 KiB units.
+
+Not read yet on 1.x: deleted entries in node slack, the metadata log, integrity-stream checksums of data, EFS
+(which ReFS 1.x does not support). See docs/design/refs-plan.md (phase 6).
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass
+
+from ..names import escape_lone_surrogates
+from .fs import ROOT, Entry, Extent, RefsFS, Stream, win32_attributes
+from .minstore import RefsError, Stats, crc64_nvme
+
+BLOCK = 16384
+SUPERBLOCK = 30
+WRITTEN = 0x10
+
+
+@dataclass
+class Ref1:
+    block: int
+    checksum_type: int
+    checksum: bytes
+
+    @classmethod
+    def parse(cls, data: bytes, offset: int = 0) -> "Ref1":
+        block, _z, kind, digest_offset, digest_length = struct.unpack_from("<QHBBH", data, offset)
+        start = offset + 8 + digest_offset
+        return cls(block, kind, bytes(data[start:start + min(digest_length, 8)]))
+
+
+@dataclass
+class Boot1:
+    major: int
+    minor: int
+    serial: int
+    clusters: int
+    cluster_size: int
+
+
+@dataclass
+class Object1:
+    root: Ref1
+
+
+@dataclass
+class Checkpoint1:
+    block: int
+    sequence: int
+    roots: list
+    checksum_ok: bool
+    log_lsn: int = 0
+
+
+def parse_rows1(buf: bytes, base: int) -> tuple[int, list[tuple[int, bytes, bytes]]]:
+    """A 1.x B+ tree node at base (a block: 0x30; embedded in a row's value: 0): (level, [(flags, key, value)])."""
+    if base + 4 > len(buf):
+        raise RefsError("B+ tree node outside its buffer")
+    header = base + struct.unpack_from("<I", buf, base)[0]
+    if header + 0x20 > len(buf):
+        raise RefsError("B+ tree node header outside its buffer")
+    level = buf[header + 0x0C]
+    start, count, end = struct.unpack_from("<III", buf, header + 0x10)
+    if end < start or (end - start) // 4 != count or header + end > len(buf):
+        raise RefsError("B+ tree node with an inconsistent key index")
+    rows = []
+    for i in range(count):
+        row = header + struct.unpack_from("<H", buf, header + start + 4 * i)[0]
+        if row + 14 > len(buf):
+            raise RefsError("B+ tree row outside its node")
+        size, key_offset, key_length, flags, value_offset, value_length = struct.unpack_from("<IHHHHH", buf, row)
+        if row + size > len(buf) or key_offset + key_length > size or value_offset + value_length > size:
+            raise RefsError("B+ tree row outside its node")
+        rows.append((flags, bytes(buf[row + key_offset:row + key_offset + key_length]),
+                     bytes(buf[row + value_offset:row + value_offset + value_length])))
+    return level, rows
+
+
+class Store1:
+    """The metadata of one ReFS 1.x volume: blocks, checksums, the checkpoint and the object table."""
+
+    def __init__(self, fh, offset: int = 0):
+        self.fh, self.offset = fh, offset
+        self.stats = Stats()
+        fh.seek(offset)
+        boot = fh.read(512)
+        sectors, bytes_per_sector, sectors_per_cluster = struct.unpack_from("<QII", boot, 0x18)
+        cluster_size = bytes_per_sector * sectors_per_cluster
+        self.boot = Boot1(boot[0x28], boot[0x29], struct.unpack_from("<Q", boot, 0x38)[0],
+                          sectors * bytes_per_sector // cluster_size, cluster_size)
+        self.cluster = BLOCK                     # the unit of block numbers and of file runs
+        self.size = sectors * bytes_per_sector
+        self.checkpoint = self._choose_checkpoint()
+        self._objects: dict[int, Object1] | None = None
+
+    # -- blocks ------------------------------------------------------------------------------------------------
+
+    def read(self, offset: int, length: int) -> bytes:
+        self.fh.seek(self.offset + offset)
+        data = self.fh.read(length)
+        if len(data) < length:
+            raise RefsError(f"short read at volume byte {offset}")
+        return data
+
+    def read_clusters(self, block: int, count: int = 1) -> bytes:
+        return self.read(block * BLOCK, count * BLOCK)
+
+    @staticmethod
+    def translate(block: int) -> int:
+        return block
+
+    def read_page(self, ref: Ref1) -> bytes:
+        page = self.read_clusters(ref.block)
+        self.stats.pages += 1
+        if struct.unpack_from("<Q", page, 0)[0] != ref.block:
+            raise RefsError(f"metadata block {ref.block} does not carry its own number")
+        if ref.checksum_type == 2 and len(ref.checksum) == 8:
+            if struct.pack("<Q", crc64_nvme(page)) == ref.checksum:
+                self.stats.checksums_ok += 1
+            else:
+                self.stats.checksums_bad.append((0, ref.block))
+                raise RefsError(f"metadata block {ref.block} fails its checksum")
+        else:
+            self.stats.checksums_unchecked += 1
+        return page
+
+    def _self_checked(self, block: int, self_ref_field: int) -> tuple[bytes, bool]:
+        """A superblock or checkpoint and whether its own checksum holds; self_ref_field is where the block keeps
+        the offset of its self reference (+0x58 in the superblock, +0x38 in a checkpoint)."""
+        page = self.read_clusters(block)
+        self_ref_at, = struct.unpack_from("<I", page, self_ref_field)
+        if self_ref_at + 24 > len(page):
+            raise RefsError(f"block {block}: its self reference is outside it")
+        ref = Ref1.parse(page, self_ref_at)
+        zeroed = bytearray(page)
+        zeroed[self_ref_at:self_ref_at + 24] = bytes(24)
+        return page, ref.checksum_type == 2 and struct.pack("<Q", crc64_nvme(bytes(zeroed))) == ref.checksum
+
+    def _choose_checkpoint(self) -> Checkpoint1:
+        superblock = self.read_clusters(SUPERBLOCK)
+        if struct.unpack_from("<Q", superblock, 0)[0] != SUPERBLOCK:
+            raise RefsError("no ReFS 1.x superblock at block 30")
+        offset, count, self_at = struct.unpack_from("<III", superblock, 0x50)
+        found = []
+        for block in struct.unpack_from(f"<{min(count, 4)}Q", superblock, offset):
+            try:
+                page, ok = self._self_checked(block, 0x38)
+            except (RefsError, struct.error):
+                continue
+            sequence, = struct.unpack_from("<Q", page, 0x40)
+            n, = struct.unpack_from("<I", page, 0x58)
+            roots = [Ref1.parse(page, o) for o in struct.unpack_from(f"<{min(n, 16)}I", page, 0x5C)]
+            found.append(Checkpoint1(block, sequence, roots, ok))
+        if not found:
+            raise RefsError("neither checkpoint is readable")
+        good = [c for c in found if c.checksum_ok] or found
+        return max(good, key=lambda c: c.sequence)
+
+    # -- trees ---------------------------------------------------------------------------------------------------
+
+    def walk(self, ref: Ref1, depth: int = 0):
+        """The (key, value) rows of a tree's leaves, in order."""
+        if depth > 12:
+            raise RefsError("B+ tree deeper than 12 levels (a loop?)")
+        level, rows = parse_rows1(self.read_page(ref), 0x30)
+        for _flags, key, value in rows:
+            if level:
+                yield from self.walk(Ref1.parse(value), depth + 1)
+            else:
+                yield key, value
+
+    def objects(self) -> dict[int, Object1]:
+        if self._objects is None:
+            self._objects = {}
+            for key, value in self.walk(self.checkpoint.roots[0]):
+                oid, = struct.unpack_from("<Q", key, 8)
+                self._objects[oid] = Object1(Ref1.parse(value))
+        return self._objects
+
+    @staticmethod
+    def shared() -> set:
+        return set()            # block reference counts: not decoded on 1.x
+
+
+class Refs1FS(RefsFS):
+    """A ReFS 1.x volume, browsed like a 3.x one."""
+
+    v1 = True
+
+    def __init__(self, fh, offset: int = 0):
+        self.store = Store1(fh, offset)
+        self.cluster = BLOCK
+        self._dirs: dict[int, list] = {}
+        self.data_checksums_ok = 0
+        self.data_checksums_bad: list[int] = []
+
+    def describe(self) -> str:
+        bad = len(self.store.stats.checksums_bad)
+        return (f"ReFS {self.version}, {self.store.boot.cluster_size // 1024} KiB clusters, serial "
+                f"{self.store.boot.serial:016x}" + (f"; {bad} metadata block(s) failed their checksum" if bad else ""))
+
+    def _entry(self, oid: int, key: bytes, value: bytes, deleted: bool = False) -> Entry | None:
+        if len(key) < 4 or struct.unpack_from("<H", key)[0] != 0x30:
+            return None
+        kind, = struct.unpack_from("<H", key, 2)
+        name = escape_lone_surrogates(key[4:].decode("utf-16-le", "surrogatepass"))
+        if kind == 2 and len(value) >= 0x48:                # a directory: its object ID, times, attributes
+            child, = struct.unpack_from("<Q", value, 0)
+            c, m, ch, a = struct.unpack_from("<4Q", value, 0x10)
+            attributes, = struct.unpack_from("<I", value, 0x40)
+            return Entry(name, True, (child, 0), c, m, ch, a, win32_attributes(attributes) | 0x10, 0, None, False,
+                         deleted)
+        if kind == 1 and len(value) >= 0x78:                # a file: the value is its record
+            c, m, ch, a = struct.unpack_from("<4Q", value, 0x28)
+            attributes, = struct.unpack_from("<I", value, 0x48)
+            home, ordinal = struct.unpack_from("<QQ", value, 0x50)
+            size, = struct.unpack_from("<Q", value, 0x68)
+            return Entry(name, False, (home or oid, ordinal), c, m, ch, a, win32_attributes(attributes), size, value,
+                         False, deleted)
+        return None
+
+    def attributes(self, record: bytes) -> list[tuple[bytes, bytes]]:
+        level, rows = parse_rows1(record, 0)
+        if level == 0:
+            return [(k, v) for _f, k, v in rows]
+        out = []
+        for _flags, _key, value in rows:
+            out.extend(self.store.walk(Ref1.parse(value)))
+        return out
+
+    def streams(self, entry: Entry) -> list[Stream]:
+        if entry.record is None:
+            return []
+        out, chunks = [], {}
+        for key, value in self.attributes(entry.record):
+            if len(key) < 12:
+                continue
+            kind, = struct.unpack_from("<H", key, 8)
+            if kind == 0x80 and not key[12:].strip(b"\x00"):
+                out.insert(0, self._data(value, entry))
+            elif kind == 0xB0:
+                name = escape_lone_surrogates(key[12:].decode("utf-16-le", "surrogatepass"))
+                chunks.setdefault(name, []).append((struct.unpack_from("<I", key, 4)[0], value))
+        out.extend(self._named_streams(chunks, {}))
+        return out
+
+    def _data(self, value: bytes, entry: Entry) -> Stream:
+        """The data attribute: an embedded node with sizes in its header data and runs as its rows."""
+        header = struct.unpack_from("<H", value, 4)[0]
+        allocated, size, valid = struct.unpack_from("<QQQ", value, header + 0x0C)
+        if size != entry.size and not entry.deleted:
+            raise RefsError(f"data of {entry.name!r}: its attribute says {size} bytes, its entry {entry.size}")
+        level, rows = parse_rows1(value, 0)
+        if level:
+            leaves = []
+            for _f, _k, v in rows:
+                leaves.extend(self.store.walk(Ref1.parse(v)))
+        else:
+            leaves = [(k, v) for _f, k, v in rows]
+        extents = []
+        for _key, run in leaves:
+            if len(run) < 24:
+                continue
+            vcn, length, position = struct.unpack_from("<QQQ", run, 0)
+            extents.append(Extent(vcn, position, length, WRITTEN if position else 0x20))
+        return Stream("", size, min(valid, size), extents=sorted(extents, key=lambda e: e.vcn))
+
+    def deleted(self, oid: int, live_ids: set | None = None) -> list[Entry]:
+        return []               # node slack of 1.x directories: not read yet
+
+    def efs_metadata(self, entry: Entry) -> bytes | None:
+        return None             # ReFS 1.x does not support EFS
+
+
+__all__ = ["Refs1FS", "Store1", "parse_rows1", "ROOT"]

@@ -32,6 +32,7 @@ fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first
 | FAT | (directory walk) | |
 | exFAT | (directory walk, own reader) | includes deleted entry sets |
 | ReFS 3.4-3.14 | the object table, then every directory table level by level (own reader) | every metadata page's checksum is recomputed and reported |
+| ReFS 1.2 | (directory walk, own reader) | every metadata block's checksum is checked |
 | ISO 9660, Joliet, Rock Ridge | (all directory records, read by pycdlib when the image opens) | one volume per tree; the trees can name files differently |
 | UDF | (directory walk, own reader: file entries and identifiers) | includes deleted identifiers; one more volume beside the ISO trees |
 | HFS+ | (catalog walk, through libfshfs) | |
@@ -280,7 +281,9 @@ the volume (see `cdexp/fvefix.py`).
   folders, named streams (`file:stream`), hard links, sparse and block-cloned files, the four times, and the file
   ID Windows reports; checked file by file against what Windows itself saw. Deleted files are recovered from
   node slack and old copy-on-write pages (`index-slack --old-pages`), and `journal` and `mlog` read the change
-  journal and the metadata log as timelines ([plan](docs/design/refs-plan.md)).
+  journal and the metadata log as timelines ([plan](docs/design/refs-plan.md)). **ReFS 1.2** (Windows Server
+  2012 R2, Windows 8.1) is browsed too: files, folders, named streams, links, sparse files, times and IDs, checked
+  against a volume Server 2012 R2 made; the log, node slack, the journal and `check-volume` are 3.x only so far.
 - **Windows Storage Spaces** (simple and mirror) are reassembled from their member disks, VHDs or VHDXs:
   `cdexp add db 'spaces:DATA1+DATA2#SpaceName'`. A mirror reads with a member missing, and `check-disk`
   reports where its copies differ. Parity spaces are recognized, not read yet.
@@ -383,7 +386,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   [Reverse engineering of ReFS](https://doi.org/10.1016/j.diin.2019.07.004) (Digital Investigation, 2019);
   **Seonho Lee et al.**, [Forensic analysis of ReFS journaling](https://doi.org/10.1016/j.fsidi.2021.301136)
   (DFRWS APAC 2021); Erik Larsson's [refsprogs](https://github.com/unsound/refsprogs) and Joachim Metz's
-  [libfsrefs](https://github.com/libyal/libfsrefs) as references.
+  [libfsrefs](https://github.com/libyal/libfsrefs) as references; libfsrefs' ReFS format document (GFDL) named most
+  ReFS 1.x structures the 1.x reader (`cdexp/refs/v1.py`) reads.
 
 - **[paulmey/inspect-azure-vhd](https://github.com/paulmey/inspect-azure-vhd)** (ext only) and
   **[libguestfs](https://libguestfs.org)** with **[nbdkit](https://gitlab.com/nbdkit/nbdkit)** are the

@@ -631,7 +631,9 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     from .refs.minstore import RefsError
 
     fs: RefsFS = volume.fs
-    _prefetch_refs(volume, disk, fs, log)
+    v1 = getattr(fs, "v1", False)                   # ReFS 1.x (refs/v1.py): no 3.x prefetch or node-slack scan
+    if not v1:
+        _prefetch_refs(volume, disk, fs, log)
 
     def ns(filetime):
         return (filetime - 116444736000000000) * 100 if filetime else None
@@ -688,7 +690,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     from .refs.history import scan
 
     deleted = 0
-    for hit in scan(fs).hits:
+    for hit in ([] if v1 else scan(fs).hits):
         if hit.status != "deleted":
             continue
         e = hit.entry

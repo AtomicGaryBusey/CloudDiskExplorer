@@ -1,0 +1,127 @@
+"""The ReFS 1.x reader (cdexp/refs/v1.py) against a volume Windows Server 2012 R2 made.
+
+tests/fixtures/refs-2012r2.vhd.xz: a 2 GiB fixed VHD with ReFS 1.2 (64 KiB clusters) built by tests/azure/seed-refs.ps1
+in a Server 2012 R2 guest (tests/azure/refs1x/); refs-2012r2.json.xz is Windows' manifest of every entry. ReFS 1.2
+refused hard links, block cloning and a 200 KiB named stream (the manifest's notes say so).
+"""
+
+import hashlib
+import json
+import lzma
+
+import pytest
+
+from cdexp import cli
+from cdexp.disk import SubFile, get_volume, volumes
+from cdexp.refs.fs import ROOT
+from cdexp.refs.v1 import Refs1FS
+
+from test_floppy import FIXTURES
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+
+PARTITION = 33619968   # after a 32 MiB Microsoft reserved partition (Windows 2012 R2's diskpart layout)
+
+
+@pytest.fixture(scope="module")
+def image(tmp_path_factory):
+    out = tmp_path_factory.mktemp("refs1x") / "refs-2012r2.vhd"
+    zero = bytes(1 << 20)
+    with lzma.open(FIXTURES / "refs-2012r2.vhd.xz") as src, open(out, "wb") as dst:
+        while block := src.read(1 << 20):
+            if block == zero[:len(block)]:
+                dst.seek(len(block), 1)
+            else:
+                dst.write(block)
+        dst.truncate()
+    return out
+
+
+@pytest.fixture(scope="module")
+def manifest():
+    return json.loads(lzma.decompress((FIXTURES / "refs-2012r2.json.xz").read_bytes()).decode("utf-8-sig"))
+
+
+@pytest.fixture(scope="module")
+def fs(image):
+    f = open(image, "rb")
+    return Refs1FS(SubFile(f, PARTITION, image.stat().st_size - PARTITION - 512))
+
+
+def test_metadata(fs, manifest):
+    store = fs.store
+    assert (store.boot.major, store.boot.minor, store.boot.cluster_size) == (1, 2, 65536)
+    assert store.checkpoint.checksum_ok and store.checkpoint.sequence == 277     # the newer of two (276, 277)
+    assert len(store.checkpoint.roots) == 6
+    objects = store.objects()
+    assert {0x500, 0x520, 0x530, 0x600} <= set(objects) and len([o for o in objects if o >= 0x701]) == 19
+    assert manifest["root_id"] == f"{0:016x}{ROOT:016x}"
+    assert fs.describe() == "ReFS 1.2, 64 KiB clusters, serial a0943dd6943db020"
+
+
+def test_every_entry_matches_windows(fs, manifest):
+    got = {}
+    stack = [("", ROOT)]
+    while stack:
+        prefix, oid = stack.pop()
+        for e in fs.list(oid):
+            path = f"{prefix}/{e.name}"
+            if path == "/System Volume Information":
+                continue
+            got[path] = e
+            if e.is_dir and not e.attributes & 0x400:
+                stack.append((path, e.file_id[0]))
+    want = {e["path"]: e for e in manifest["entries"]}
+    assert set(got) == set(want) and len(got) == 2040
+    for path, w in want.items():
+        e = got[path]
+        assert f"{e.file_id[1]:016x}{e.file_id[0]:016x}" == w["id"], path
+        assert (e.created, e.modified, e.changed, e.accessed, e.attributes) == \
+            (w["created"], w["modified"], w["changed"], w["accessed"], w["attributes"]), path
+        if w["kind"] != "file":
+            continue
+        assert e.size == w["size"], path
+        streams = {s.name: s for s in fs.streams(e)}
+        data = fs.read(streams[""]) if "" in streams else b""
+        assert hashlib.sha256(data).hexdigest() == w["sha256"], path
+        for name, s in (w.get("streams") or {}).items():
+            assert hashlib.sha256(fs.read(streams[name])).hexdigest() == s["sha256"], f"{path}:{name}"
+    assert not fs.store.stats.checksums_bad and fs.store.stats.checksums_ok >= 190
+
+
+def test_index_links_and_cli(image, manifest, capsys, tmp_path):
+    disk = cli.open_any(str(image))
+    vol = next(v for v in volumes(disk) if v.fs_type == "refs")
+    assert vol.fs.describe().startswith("ReFS 1.2") and vol.offset == PARTITION
+    cli.main(["ls", str(image), "/links"])
+    assert set(capsys.readouterr().out.split()) == {"junction", "relative.txt", "to-readme.txt"}
+    from cdexp import index
+
+    volume = get_volume(disk, vol.label)
+    db = tmp_path / "index.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    junction = idx.lookup("/links/junction")
+    assert (junction["kind"], junction["link"]) == ("junction", next(
+        e["target"] for e in manifest["entries"] if e["path"] == "/links/junction"))
+    # Windows' manifest has no target for the two file symlinks (the seed's PowerShell 4 fallback did not capture
+    # them); what is read is what seed-refs.ps1 gave mklink, a relative target kept as written.
+    assert idx.lookup("/links/to-readme.txt")["link"] == "R:\\docs\\readme.txt"
+    assert idx.lookup("/links/relative.txt")["link"] == "..\\docs\\one.bin"
+    cli.main(["cat", str(image), "/docs/readme.txt:small"])
+    assert capsys.readouterr().out == "s" * 98 + "\r\n"
+
+
+@pytest.mark.parametrize("command", ["mlog", "index-slack", "check-volume", "journal"])
+def test_commands_that_need_3x_refuse_clearly(image, command):
+    with pytest.raises(SystemExit, match=f"{command}: not supported on ReFS 1.2 yet"):
+        cli.main([command, str(image)])
+
+
+def test_gui_browses_refs_1x(image, env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "r12", "url": str(image)}, expect=201)
+    vol = next(v for v in server.json("GET", "/api/disks/r12")["volumes"] if v["fs_type"] == "refs")
+    assert vol["description"].startswith("ReFS 1.2, 64 KiB clusters")
+    job = server.json("POST", f"/api/disks/r12/volumes/{vol['label']}/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    names = {row["name"] for row in server.json("GET", vol_url("r12", vol["label"], "ls", path="/docs"))}
+    assert {"readme.txt", "backdated.txt", "one.bin"} <= names

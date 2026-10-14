@@ -50,20 +50,29 @@ def recognize(fh) -> RefsVolume | None:
     return RefsVolume(major, minor, bytes_per_sector, bytes_per_sector * sectors_per_cluster, sectors, serial)
 
 
+def require_3x(fs, command: str) -> None:
+    """Stop a command that reads ReFS 3.x structures (the log, node slack, the change journal, check-volume) on a
+    ReFS 1.x volume, which the 1.x reader (v1.py) browses but these commands do not read yet."""
+    if getattr(fs, "v1", False):
+        raise SystemExit(f"{command}: not supported on ReFS {fs.version} yet (ReFS 1.x volumes can be browsed, "
+                         "listed and exported)")
+
+
 def open_refs(fh):
     """A browsable RefsFS, or (if its metadata cannot be read) the boot record's facts with the reason; None if
     the volume is not ReFS."""
     found = recognize(fh)
     if found is None:
         return None
-    if found.major != 3:
-        found.reason = f"ReFS {found.version} is not supported yet (3.x only)"
+    if found.major not in (1, 3):
+        found.reason = f"ReFS {found.version} is not supported yet (1.x and 3.x are)"
         return found
     from .fs import RefsFS
     from .minstore import RefsError
+    from .v1 import Refs1FS
 
     try:
-        fs = RefsFS(fh)
+        fs = Refs1FS(fh) if found.major == 1 else RefsFS(fh)
         fs.list()                      # the root directory must read, or nothing will
         return fs
     except (RefsError, OSError, ValueError, IndexError, KeyError) as exc:

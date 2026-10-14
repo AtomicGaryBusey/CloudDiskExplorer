@@ -203,8 +203,9 @@ Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in th
 9660 (with Joliet and Rock Ridge), UDF and APFS on the volumes described above. A volume that is
 recognized but cannot be read says why in `info`, for example
 `UDF tree of the optical image (not readable yet: *UDF Sparable Partition partitions are not supported yet)`
-or `APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS 3.4 to 3.14 is
-browsed with Cloud Disk Explorer's own reader (`refs 3.14` in `info`); a ReFS volume whose metadata cannot be
+or `APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 are
+browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog`, `index-slack`,
+`journal` and `check-volume` say they are not supported yet); a ReFS volume whose metadata cannot be
 read is listed with the reason, for example `ReFS 3.7, 64 KiB clusters, serial ...: metadata unreadable (...)`,
 and can still be exported raw. Encrypted
 volumes are BitLocker (including Azure Disk Encryption on Windows) and LUKS (including Azure Disk
