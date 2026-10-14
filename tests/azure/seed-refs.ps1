@@ -1,7 +1,8 @@
 # Build DIR\refs-TAG.vhd: a ReFS volume made by this Windows version, filled with the features the reader must
 # handle (docs/design/refs-plan.md, phase 1), and DIR\refs-TAG.json: a manifest of what is on it and of what was
 # deleted, renamed, moved and overwritten. Runs as SYSTEM via `az vm run-command invoke` on Windows Server
-# 2019 (ReFS 3.4), 2022 (3.7) or 2025 (3.14). ASCII only: Windows PowerShell 5.1 reads scripts as ANSI.
+# 2019 (ReFS 3.4), 2022 (3.7) or 2025 (3.14), and 2012 R2 (ReFS 1.2; 64 KiB clusters only, PowerShell 4: no
+# PowerShell 5 syntax here). ASCII only: Windows PowerShell reads scripts as ANSI.
 #
 #   az vm run-command invoke -g RG -n VM --command-id RunPowerShellScript --scripts @tests/azure/seed-refs.ps1 \
 #     --parameters "Dir=C:\fixtures" "Tag=2019" "ClusterKB=4"
@@ -214,14 +215,22 @@ Try-Feature "alternate data stream (100 B)" {
 }
 Try-Feature "alternate data stream (64 KiB)" { [RefsSeed]::WriteStream("${root}docs\readme.txt:mid", (StreamBytes 64KB)) }
 Try-Feature "alternate data stream (200 KiB)" { [RefsSeed]::WriteStream("${root}docs\readme.txt:big", (StreamBytes 200KB)) }
-Try-Feature "hard link" { New-Item -ItemType HardLink -Path "${root}docs\hardlink.txt" -Target "${root}docs\readme.txt" | Out-Null }
+# Links through mklink: New-Item -ItemType HardLink/SymbolicLink/Junction needs PowerShell 5 (not on Server 2012 R2).
+Try-Feature "hard link" {
+    cmd /c mklink /H "${root}docs\hardlink.txt" "${root}docs\readme.txt" | Out-Null
+    if (-not (Test-Path -LiteralPath "${root}docs\hardlink.txt")) { throw "mklink /H failed" }
+}
 Try-Feature "symbolic links" {
-    New-Item -ItemType SymbolicLink -Path "${root}links\to-readme.txt" -Target "${root}docs\readme.txt" | Out-Null
-    # New-Item resolves a relative target against the current directory; mklink stores it as written.
+    cmd /c mklink "${root}links\to-readme.txt" "${root}docs\readme.txt" | Out-Null
+    if (-not (Test-Path -LiteralPath "${root}links\to-readme.txt")) { throw "mklink failed" }
+    # mklink stores a relative target as written.
     cmd /c mklink "${root}links\relative.txt" "..\docs\one.bin" | Out-Null
     if (-not (Test-Path -LiteralPath "${root}links\relative.txt")) { throw "mklink failed" }
 }
-Try-Feature "junction" { New-Item -ItemType Junction -Path "${root}links\junction" -Target "${root}docs" | Out-Null }
+Try-Feature "junction" {
+    cmd /c mklink /J "${root}links\junction" "${root}docs" | Out-Null
+    if (-not (Test-Path -LiteralPath "${root}links\junction")) { throw "mklink /J failed" }
+}
 Step "features done"
 for ($i = 0; $i -lt 2000; $i++) {
     [IO.File]::WriteAllText(("${root}many\file-{0:d4}.txt" -f $i), "file $i`r`n")
@@ -234,9 +243,9 @@ for ($i = 1; $i -le 12; $i++) { $deep = "$deep\level$i"; New-Item -ItemType Dire
 Try-Feature "API-set times" {
     $p = "${root}docs\backdated.txt"
     [IO.File]::WriteAllText($p, "times set through the API`r`n")
-    [IO.File]::SetCreationTimeUtc($p, [DateTime]::new(2001, 2, 3, 4, 5, 6, [DateTimeKind]::Utc))
-    [IO.File]::SetLastWriteTimeUtc($p, [DateTime]::new(2002, 3, 4, 5, 6, 7, [DateTimeKind]::Utc))
-    [IO.File]::SetLastAccessTimeUtc($p, [DateTime]::new(2003, 4, 5, 6, 7, 8, [DateTimeKind]::Utc))
+    [IO.File]::SetCreationTimeUtc($p, (New-Object DateTime 2001, 2, 3, 4, 5, 6, ([DateTimeKind]::Utc)))
+    [IO.File]::SetLastWriteTimeUtc($p, (New-Object DateTime 2002, 3, 4, 5, 6, 7, ([DateTimeKind]::Utc)))
+    [IO.File]::SetLastAccessTimeUtc($p, (New-Object DateTime 2003, 4, 5, 6, 7, 8, ([DateTimeKind]::Utc)))
 }
 [IO.File]::WriteAllText("${root}docs\hidden-readonly.txt", "hidden and read-only`r`n")
 (Get-Item -LiteralPath "${root}docs\hidden-readonly.txt").Attributes = "Hidden, ReadOnly"
