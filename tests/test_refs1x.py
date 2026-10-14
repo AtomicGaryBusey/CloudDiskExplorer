@@ -179,3 +179,36 @@ def test_gui_browses_refs_1x(image, env, server):  # noqa: F811
     assert server.wait_job(job["id"])["status"] == "done"
     names = {row["name"] for row in server.json("GET", vol_url("r12", vol["label"], "ls", path="/docs"))}
     assert {"readme.txt", "backdated.txt", "one.bin"} <= names
+
+
+def test_integrity_stream_checksums(image, fs, tmp_path, capsys):
+    """ReFS 1.2 integrity streams: a CRC-64/NVME per 16 KiB unit after the run (data/integrity.bin, 256 KiB)."""
+    entry = fs.lookup("/data/integrity.bin")
+    stream = {s.name: s for s in fs.streams(entry)}[""]
+    (extent,) = stream.extents
+    assert extent.length == 16 and len(extent.digests) == 16
+    before = fs.data_checksums_ok
+    data = fs.read(stream)
+    assert fs.data_checksums_ok - before == 16 and not fs.data_checksums_bad
+    assert data.startswith(b"integrity block 0\n")
+    cli.main(["check-volume", "--integrity", str(image)])
+    out = capsys.readouterr().out
+    assert "integrity streams: 1 stream(s), 16 16 KiB units ok, 0 bad" in out and "0 finding(s)" in out
+    # one byte changed in the file's ninth 16 KiB: that unit fails, and the finding names the file
+    cli.main(["check-volume", "--integrity", str(_tampered(image, tmp_path, extent.vlcn + 8, "data.vhd"))])
+    out = capsys.readouterr().out
+    assert "/data/integrity.bin: 1 cluster(s) fail their checksum" in out and "15 16 KiB units ok, 1 bad" in out
+
+
+def test_gui_integrity_check_matches_the_cli(image, env, server):  # noqa: F811
+    from test_gui_parity import _cli, _saved
+
+    server.json("POST", "/api/disks", {"name": "r12", "url": str(image)}, expect=201)
+    job = server.json("POST", "/api/disks/r12/volumes/1/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    job = server.json("POST", "/api/disks/r12/volumes/1/analysis/check-volume", {"integrity": True}, expect=202)["job"]
+    job = server.wait_job(job["id"], timeout=120)
+    assert job["status"] == "done", job["message"]
+    saved = _saved(server, job, "json")
+    assert b"16 16 KiB units ok, 0 bad" in saved
+    assert saved == _cli(["check-volume", "-v", "1", str(image), "--integrity", "--json"])

@@ -268,6 +268,37 @@ def run_v1(fs, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list
                                   f"{records} file records; {store.stats.pages - before} blocks read; checksums "
                                   f"{store.stats.checksums_ok - ok_before} ok, {len(bad_blocks)} bad block(s); "
                                   f"{unreadable} unreadable")
-    coverage["integrity streams"] = ("not checked: integrity-stream data checksums are not decoded on ReFS 1.x yet"
-                                     if integrity else "not checked (--integrity; not decoded on ReFS 1.x yet)")
+    if integrity:
+        log("reading every integrity stream")
+        files = _integrity(fs, finding)
+        coverage["integrity streams"] = (f"{files} stream(s), {fs.data_checksums_ok} 16 KiB units ok, "
+                                         f"{len(fs.data_checksums_bad)} bad (CRC-64 per 16 KiB)")
+    else:
+        coverage["integrity streams"] = "not checked (--integrity)"
     return coverage, findings
+
+
+def _integrity(fs, finding) -> int:
+    """Read every stream that has per-cluster checksums; a cluster that fails is a finding. Returns the count."""
+    files = 0
+
+    def walk(oid, path, depth=0):
+        nonlocal files
+        if depth > 64:
+            return
+        for e in fs.list(oid):
+            p = f"{path}/{e.name}"
+            if e.is_dir:
+                if not e.attributes & 0x400:
+                    walk(e.file_id[0], p, depth + 1)
+                continue
+            for s in fs.streams(e):
+                if any(x.digests for x in s.extents):
+                    files += 1
+                    bad_before = len(fs.data_checksums_bad)
+                    fs.read(s)
+                    if len(fs.data_checksums_bad) > bad_before:
+                        finding("integrity", f"{p}{':' + s.name if s.name else ''}: "
+                                             f"{len(fs.data_checksums_bad) - bad_before} cluster(s) fail their checksum")
+    walk(0x600, "")
+    return files

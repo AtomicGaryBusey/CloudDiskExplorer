@@ -22,11 +22,14 @@ structures; where they differ from the volume, the volume wins (noted below):
 - A record's attribute rows use the 3.4 layout (type at key+0x08, name from key+0x0C): named streams inline in
   chunks of at most 4,072 bytes (handled as on 3.4); the data (type 0x80) is an embedded node whose header data
   (at the offset in +0x04) holds the allocated size, size and valid length at +0x0C/+0x14/+0x1C, and whose rows
-  are runs: (file offset, length, volume position, ?) in 16 KiB units.
+  are runs: (file offset, length, volume position) in 16 KiB units, then a checksum descriptor (u16 1 when
+  checksums follow, u8 type, u8 size of one, u32 bytes that follow). Without integrity it is 0, 0, 8, 0; on an
+  integrity stream type 2 (CRC-64/NVME, the metadata algorithm), 8 bytes, one per 16 KiB unit, which follow.
+  Measured on integrity.bin of the Server 2012 R2 volume (256 KiB: 16 values, each the CRC-64 of its 16 KiB).
 
 Deleted entries (node slack and old copies of directory blocks), the change journal and check-volume work as on 3.x.
-Not read yet on 1.x: the metadata log (a different format: no "MLog" records), integrity-stream checksums of data,
-block reference counts, EFS (which ReFS 1.x does not support). See docs/design/refs-plan.md (phase 6).
+Not read yet on 1.x: the metadata log (a different format: no "MLog" records), block reference counts, EFS (which
+ReFS 1.x does not support). See docs/design/refs-plan.md (phase 6).
 """
 
 from __future__ import annotations
@@ -334,7 +337,7 @@ class Refs1FS(RefsFS):
             if len(run) < 24:
                 continue
             vcn, length, position = struct.unpack_from("<QQQ", run, 0)
-            extents.append(Extent(vcn, position, length, WRITTEN if position else 0x20))
+            extents.append(Extent(vcn, position, length, WRITTEN if position else 0x20, _digests1(run, length)))
         return Stream("", size, min(valid, size), extents=sorted(extents, key=lambda e: e.vcn))
 
     # -- deleted-entry recovery (history.py, RefsFS.deleted) -------------------------------------------------------
@@ -392,3 +395,14 @@ class Refs1FS(RefsFS):
 
 
 __all__ = ["Refs1FS", "Store1", "parse_rows1", "ROOT"]
+
+
+def _digests1(run: bytes, length: int) -> tuple[bytes, ...]:
+    """The per-16 KiB checksums after a 1.x run (integrity streams): CRC-64 values when the descriptor says type 2,
+    8 bytes each, as many as the run has units. Anything else: none (the data is read without a check)."""
+    if len(run) < 32:
+        return ()
+    present, kind, size, total = struct.unpack_from("<HBBI", run, 24)
+    if not present or kind != 2 or size != 8 or total != 8 * length or len(run) < 32 + total:
+        return ()
+    return tuple(run[32 + 8 * i:40 + 8 * i] for i in range(length))

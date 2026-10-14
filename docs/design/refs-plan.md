@@ -142,7 +142,9 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   the directory in the low 64 bits of the 128-bit IDs, the reverse of 3.x) and `check-volume` (boot record and
   backup, three superblock copies, both checkpoints, every block's CRC-64; a bad block is a finding, as on 3.x).
   Not yet on 1.x: the metadata log (no "MLog" records; libfsrefs' log information object 0x9 is not in the object
-  table: a different, undocumented format), integrity-stream data checksums, block reference counts. ReFS 1.1
+  table: a different, undocumented format), block reference counts. Integrity-stream data checksums were added
+  later the same day: after each run, a descriptor and one CRC-64/NVME per 16 KiB unit (checked on reads and by
+  `check-volume --integrity`; a changed byte is reported). ReFS 1.1
   (Server 2012, Windows 8) is untested: no 2012 image is available to make one.
 - **Phase 5, containers** (2026-10-13): VHDX and dynamic/differencing VHD (our own readers, `cdexp/vhdx.py`,
   `cdexp/vhd.py`) and Storage Spaces mirror spaces are done; see the changelog and
