@@ -314,6 +314,7 @@ class Decompressed(io.RawIOBase):
         self._ahead = Prefetcher(fh)
         self._starts = {start}   # input offsets where a stream begins
         self.trailing = 0   # bytes after the last stream that are not another stream
+        self.weak_password = False   # decrypted with a password checked only weakly (ZipCrypto)
 
     # -- io.RawIOBase -------------------------------------------------------------------------------------
 
@@ -358,13 +359,19 @@ class Decompressed(io.RawIOBase):
             n = max(0, min(n, self._size - self.pos))
         if n == 0:
             return b""
-        state = self._state_at(self.pos)
         parts, got = [], 0
-        while got < n and not state.done:
-            data = self._produce(state, n - got)
-            if data:
-                parts.append(data)
-                got += len(data)
+        try:
+            state = self._state_at(self.pos)
+            while got < n and not state.done:
+                data = self._produce(state, n - got)
+                if data:
+                    parts.append(data)
+                    got += len(data)
+        except ArchiveError as exc:
+            if self.weak_password and str(exc).startswith("corrupt compressed data"):
+                # ZipCrypto checks a password against one byte: 1 wrong password in 256 gets this far
+                raise ArchiveError(f"wrong password, or damaged ({exc})") from None
+            raise
         self.pos += got
         return b"".join(parts)
 

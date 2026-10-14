@@ -98,8 +98,7 @@ def test_libarchive_corpus(name):
             assert member.kind == expect["kind"] and member.link == expect.get("link"), path
             if "sha256" not in expect and "error" not in expect:
                 continue
-            method = member.info.get("_method")
-            through_tool = (name.startswith("rar") and method not in (0, None)) or "BCJ2" in member.info.get("method", "")
+            through_tool = "BCJ2" in member.info.get("method", "")
             if through_tool and not EXTERNAL:
                 continue
             try:
@@ -352,9 +351,8 @@ def test_check_archive(tmp_path, capsys):
         cli.main(["check-archive", str(HERE / name)])
         out = capsys.readouterr().out
         assert " 0 bad, 0 warning" in out, (name, out)
-    for name in ("libarchive/rar5_win32.rar", "libarchive/cab_3.cab"):
-        if name.endswith(".rar") and not EXTERNAL:
-            continue
+    for name in ("libarchive/rar5_win32.rar", "libarchive/cab_3.cab", "libarchive/rar_compress_best.rar",
+                 "libarchive/rar5_solid.rar"):
         cli.main(["check-archive", str(HERE / name)])
         assert " 0 bad" in capsys.readouterr().out
 
@@ -524,8 +522,6 @@ def test_rar_volume_sets(first, monkeypatch, tmp_path):
             continue
         member = got[path]
         assert len(member.info["_segments"]) == expect["pieces"]
-        if member.info["_method"] and not EXTERNAL:
-            continue
         data = fs.open(member).read()
         assert hashlib.sha256(data).hexdigest() == expect["sha256"] and zlib.crc32(data) == member.info["crc32"], path
 
@@ -647,26 +643,18 @@ def test_rar_decryption(name):
                 open_archive(fh)
             with pytest.raises(ArchiveError, match="wrong password"):
                 open_archive(fh, password="nope")
-    if not EXTERNAL:
-        pytest.skip("RAR decompression goes through bsdtar")
     fs = open_archive(open(path, "rb"), password=["password", "password2"])
     got = {m.path: m for m in fs.entries()}
     assert set(got) == {"/a.txt", "/b.txt", "/c.txt", "/d.txt"}
-    for path_, member in got.items():
+    # in any order: a solid archive's later members are decoded through the earlier ones
+    for path_, member in sorted(got.items(), reverse=True):
         letter = path_[1]
-        if "rar4_solid" in name and letter != "a":
-            # bsdtar 3.7.7 reads a RAR 4 solid archive's first member only; the message says so
-            with pytest.raises(ArchiveError, match="RAR 4 solid"):
-                fs.open(member)
-            continue
         assert fs.open(member).read() == f"This is from {letter}.txt".encode(), (name, path_)
     rows = {r["path"]: r["status"] for r in check(fs)}
-    assert rows["/a.txt"] == "ok" and (rows["/b.txt"] == "ok" or "rar4_solid" in name)
+    assert set(rows.values()) == {"ok"}, rows
 
 
 def test_rar_unlock_with_two_passwords(tmp_path, capsys, monkeypatch):
-    if not EXTERNAL:
-        pytest.skip("RAR decompression goes through bsdtar")
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     pw = tmp_path / "pw.txt"
@@ -726,8 +714,6 @@ def test_real_lzx_cabinet_over_https(tmp_path, monkeypatch):
 
 
 def test_gui_unlocks_a_rar_with_encrypted_headers(env, server):  # noqa: F811
-    if not EXTERNAL:
-        pytest.skip("RAR decompression goes through bsdtar")
     server.json("POST", "/api/disks", {"name": "rarh", "url": str(HERE / "libarchive" / "rar5_encrypted_filenames.rar")},
                 expect=201)
     vol = server.json("GET", "/api/disks/rarh")["volumes"][0]
@@ -739,3 +725,24 @@ def test_gui_unlocks_a_rar_with_encrypted_headers(env, server):  # noqa: F811
     assert done["status"] == "done", done.get("message")
     names = {row["name"] for row in server.json("GET", vol_url("rarh", "0", "ls", path="/"))}
     assert names == {"a.txt", "b.txt", "c.txt", "d.txt"}
+
+
+def test_rar_without_external_tools(monkeypatch):
+    """RAR compression is decoded here (rardec.py): with no bsdtar or 7-Zip on PATH, PPMd, the RarVM E8 filter,
+    the RAR 5 ARM filter and solid archives read in any order all come out matching their CRC-32s."""
+    monkeypatch.setenv("PATH", "/nonexistent")
+    for name in ("rar_compress_best.rar", "rar_filter.rar", "rar5_arm.rar", "rar5_solid.rar", "rar4_solid_encrypted.rar"):
+        fs = open_archive(open(HERE / "libarchive" / name, "rb"), password="password")
+        files = [m for m in fs.entries() if m.kind == "file"]
+        for member in reversed(files):   # the last member of a solid archive first: decoded through the others
+            data = fs.open(member).read()
+            assert len(data) == member.size and zlib.crc32(data) == member.info["crc32"], (name, member.path)
+
+
+def test_rar_damage_is_reported():
+    data = bytearray((HERE / "libarchive" / "rar_compress_best.rar").read_bytes())
+    data[3000] ^= 0x40   # inside the PPMd data of the first member
+    fs = open_archive(io.BytesIO(bytes(data)))
+    member = next(m for m in fs.entries() if m.path == "/LibarchiveAddingTest.html")
+    with pytest.raises(ArchiveError, match="cannot decompress|CRC-32"):
+        fs.open(member).read()

@@ -347,7 +347,7 @@ a solid archive holds many files; the whole tar of a tar.gz).
 | .gz, .bz2, .xz, .zst holding one file | everything; concatenated streams | | |
 | 7z, self-extracting, split | LZMA, LZMA2, Deflate, BZip2, Copy, Zstandard; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters; AES-256 with a password ([unlock](#unlock)), the file list too | BCJ2, PPMd, ARM64, RISC-V | |
 | cab, sets | none, MSZIP, LZX | | Quantum; files continuing in a cabinet that is not there |
-| RAR 4, RAR 5, self-extracting, volume sets | stored members; AES (RAR 3/4, RAR 5) with a password, headers too | compressed members (decrypted first) | members after the first of a RAR 4 solid archive (bsdtar 3.7.7); encrypted members of volume sets; files continuing in a volume that is not there |
+| RAR 4, RAR 5, self-extracting, volume sets | stored and compressed members (RAR 5 LZ and filters; RAR 2.9-4.x LZ, PPMd and the standard filters), solid archives in any order; AES (RAR 3/4, RAR 5) with a password, headers too | RAR 7 compression, RAR 1.5-2.6 compression, non-standard RarVM filters (handed over; not checked, no samples) | files continuing in a volume that is not there |
 
 A self-extracting 7z or RAR (an archive appended to a Windows or Linux program) is found in the first 4 MiB of
 the program; `info` says how many bytes of program come before it. Only a signature whose header passes its
@@ -1584,9 +1584,9 @@ cdexp unlock -v 0 --password-file case42.pw tests/fixtures/archives/encrypted-na
 cdexp cat tests/fixtures/archives/encrypted-names.7z /readme.txt
 ```
 
-A compressed RAR member is decrypted into a plain copy of the archive, which bsdtar decompresses: bsdtar 3.7.7
-reads RAR 4 solid archives up to their first member only, so later members of a solid RAR 4 archive are not read
-(the reason is given). PKWARE's strong encryption (zip flag bit 6) is not decrypted.
+A compressed RAR member is decrypted and decompressed here. In a solid archive, a member is decoded through the
+members before it, so reading a late member of a large solid archive takes as long as reading those too.
+PKWARE's strong encryption (zip flag bit 6) is not decrypted.
 
 | Option | Applies to | Meaning |
 |---|---|---|

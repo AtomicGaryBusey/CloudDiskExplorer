@@ -225,8 +225,9 @@ GUI's Archive password dialog. Cabinet sets are joined like split archives. `.ta
 and Zstandard members need Python 3.14 or `pip install "CloudDiskExplorer[zstd]"`. Decompressed here: zip
 stored, deflate, bzip2, LZMA, xz and Zstandard; gzip, bzip2, xz and Zstandard around tar; 7z LZMA, LZMA2,
 Deflate, BZip2 and Copy with the BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64 and Delta filters; cab MSZIP and
-LZX. RAR compression, 7z BCJ2 and PPMd and a few rarer methods are read through libarchive's
-`bsdtar` or 7-Zip when one is installed. PKWARE strong encryption is listed, not decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
+LZX; RAR 5 and RAR 2.9-4.x compression (LZ, PPMd, filters), solid archives included. 7z BCJ2 and PPMd and a
+few rarer methods are read through libarchive's `bsdtar` or 7-Zip when one is installed; RAR 7 and RAR 1.5-2.6
+compression are handed to them too (no such archive was available to check whether they read it). PKWARE strong encryption is listed, not decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
 is stored twice the earlier copies are named `NAME;1`, `NAME;2`, ... Details:
 [docs/design/archives.md](docs/design/archives.md).
 
@@ -392,7 +393,7 @@ listed here.
 | [pycdlib](https://github.com/clalancette/pycdlib) by Chris Lalancette | ISO 9660, Joliet and Rock Ridge trees of optical images (`cdexp/optical.py`); UDF is read by our own reader | LGPL-2.1 |
 | Python's standard library: [zlib](https://zlib.net) by Jean-loup Gailly and Mark Adler, [bzip2](https://sourceware.org/bzip2/) by Julian Seward, [liblzma](https://tukaani.org/xz/) (XZ Utils) by Lasse Collin and the Tukaani project, and the `tarfile` module | Decompressing archive members (deflate, gzip, bzip2, LZMA, LZMA2, xz, and liblzma's branch and Delta filters) and parsing tar headers (`cdexp/archive/`) | zlib, bzip2-1.0.6, 0BSD (liblzma), PSF-2.0 |
 | [python-zstandard](https://github.com/indygreg/python-zstandard) by Gregory Szorc, with [Zstandard](https://facebook.github.io/zstd/) by Meta | Optional (`[zstd]`, before Python 3.14): Zstandard-compressed tars, files and archive members | BSD-3-Clause |
-| [libarchive](https://www.libarchive.org)'s `bsdtar` by Tim Kientzle and contributors; [7-Zip](https://www.7-zip.org) by Igor Pavlov | Optional, run as separate programs when installed: archive members in methods not decompressed here (RAR compression, 7z BCJ2 and PPMd; `cdexp/archive/external.py`) | BSD-2-Clause; LGPL-2.1 with the unRAR restriction |
+| [libarchive](https://www.libarchive.org)'s `bsdtar` by Tim Kientzle and contributors; [7-Zip](https://www.7-zip.org) by Igor Pavlov | Optional, run as separate programs when installed: archive members in methods not decompressed here (7z BCJ2 and PPMd, and RAR methods `rardec.py` lacks; `cdexp/archive/external.py`) | BSD-2-Clause; LGPL-2.1 with the unRAR restriction |
 | [Google Cloud CLI](https://cloud.google.com/sdk) | Optional: the `gcp` commands run `gcloud`, including its IAP tunnel | Apache-2.0 |
 | [AWS SDK for Python (Boto3)](https://github.com/boto/boto3), with [botocore](https://github.com/boto/botocore), [s3transfer](https://github.com/boto/s3transfer), [AWS CRT](https://github.com/awslabs/aws-crt-python) and [jmespath](https://github.com/jmespath/jmespath.py) | Optional (`[aws]`): the `aws` commands and reading EBS snapshots through the EBS direct APIs | Apache-2.0 (jmespath: MIT) |
 
@@ -418,12 +419,16 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   [\[MS-PATCH\]](https://learn.microsoft.com/openspecs/windows_protocols/ms-patch/), with the frame and
   alignment rules as **libmspack** (Stuart Caie, LGPL-2.1) implements them (consulted only, no code taken);
   RARLAB's [RAR 5.0 archive format](https://www.rarlab.com/technote.htm) description and the RAR 4 layout as
-  documented with RAR (headers only: RAR decompression is not implemented here).
+  documented with RAR (headers).
+- RAR decompression (`cdexp/archive/rardec.py`) is a Python port of **libarchive**'s RAR decoders
+  (BSD-2-Clause): the RAR 5 reader by **Grzegorz Antoniak** and the RAR 2.9-4.x reader by **Tim Kientzle** and
+  **Andres Mejia**, with their copyright and licence notices kept in the file; and of PPMd variant H as in
+  libarchive's `archive_ppmd7.c` by **Igor Pavlov** (public domain), after **Dmitry Shkarin**'s PPMd var.H.
 - Floppy containers (`cdexp/floppy.py`, written from these): Dave Dunfield's ImageDisk format description (shipped
   with ImageDisk) and his Teledisk notes; the LZHUF algorithm of **Haruyasu Yoshizaki and Haruhiko Okumura**
   (Teledisk 2.x advanced compression). The test images are written by **libdsk** (John Elliott, LGPL-2.0), run
   only to make fixtures.
-- **libarchive**'s test archives (BSD-2-Clause): 28 of them, and three RAR volume sets, are kept, unchanged, in
+- **libarchive**'s test archives (BSD-2-Clause): 42 of them, and three RAR volume sets, are kept, unchanged, in
   [tests/fixtures/archives/libarchive/](tests/fixtures/archives/libarchive/README.md) to test the readers on
   RAR and LZX archives no free tool here can make.
 

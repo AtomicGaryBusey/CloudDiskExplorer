@@ -15,7 +15,7 @@ local file, and reads only what it needs. Code: `cdexp/archive/`, `cdexp/inner.p
 | .gz, .bz2, .xz (not a tar) | one member | decompress up to the offset | the whole file, once, to learn the size |
 | 7z | header at the end (usually compressed itself) | decompress its "folder" up to the member; a solid archive puts many files in one folder | two or three reads |
 | cab | header, folders and files at the start | decompress its folder up to the member (MSZIP, LZX) | one or two reads |
-| RAR 4 and 5 | a header before each member | stored members directly; compressed ones through bsdtar or 7-Zip | one header per member |
+| RAR 4 and 5 | a header before each member | stored members directly; compressed ones by `rardec.py` (a port of libarchive's decoders) | one header per member |
 
 `stream.Decompressed` gives any compressed stream a seekable face. For zlib streams (gzip and deflate) it
 keeps a copy of the decompressor every 16 MiB of output on the first pass, so a later read restarts at most
@@ -42,10 +42,25 @@ liblzma underneath) and its own code:
   (window 2^15 to 2^21, Intel E8 translation, uncompressed blocks, matches that run on into the next
   block). The LZX decoder is our own, written from [MS-PATCH] with the frame and alignment rules libmspack
   follows.
+- RAR: `cdexp/archive/rardec.py`, a Python port of libarchive 3.7.7's own RAR decoders (BSD-2-Clause: Grzegorz
+  Antoniak's RAR 5 reader; Tim Kientzle's and Andres Mejia's RAR 2.9-4.x reader) and of PPMd variant H from
+  libarchive's `archive_ppmd7.c` (Igor Pavlov, public domain, after Dmitry Shkarin's PPMd var.H). libarchive's
+  decoders are written independently of RARLAB's unrar source, whose licence forbids using it to re-create the
+  RAR compressor; nothing here comes from unrar. Covered: RAR 5 (LZ with the Delta, E8, E8E9 and ARM filters,
+  dictionaries up to 4 GiB as far as the data reaches), and RAR 2.9-4.x (LZ, PPMd variant H, and the standard
+  RarVM filters E8, E8E9, Delta, RGB and Audio, recognised by their program's CRC-32 as libarchive does). The
+  window is a linear buffer trimmed behind the output; in a solid archive the decoder of the previous member is
+  kept, so reading members in order decodes each once, and a member out of order is decoded through the ones
+  before it. Every member is checked against its CRC-32 (or its CRC-32 MAC when encrypted). Not covered, and
+  then handed to bsdtar or 7-Zip if installed (whether they read these was not checked: no samples): RAR 7's
+  algorithm version 1, RAR 1.5-2.6 compression,
+  RarVM programs other than the standard ones, and filters inside PPMd data (libarchive refuses those too). Speed
+  in pure Python: a few MB/s for LZ, about 120 KB/s for PPMd. Checked against libarchive's 73 RAR test archives
+  (every member's CRC-32; 64 members byte for byte against bsdtar 3.7.7, the rest are in volume sets, encrypted,
+  or beyond what bsdtar reads), its crafted archives and 400 randomly damaged ones (each fails with an error).
 
 Read through an external program, when one is installed: libarchive's `bsdtar` first, then 7-Zip (`7zz` or
-`7z`). This covers RAR compression (RARLAB's unrar licence forbids using its code to re-create the RAR
-compressor, and no other free decoder is packaged for Python), 7z BCJ2, PPMd and the ARM64 and
+`7z`). This covers the RAR methods `rardec.py` does not decode (above), 7z BCJ2, PPMd and the ARM64 and
 RISC-V filters (Python's lzma module does not expose them), and zip Deflate64 and PPMd. The
 whole archive is passed to the program (through a pipe for zip and RAR, as a temporary copy for 7z, which
 must be seekable) and the one member is written to a temporary file. A program that does not finish within
@@ -62,12 +77,12 @@ encrypted file list. The password is never taken on the command line; it is save
 RAR is decrypted too: RAR 5 (PBKDF2-HMAC-SHA256 key, password check value, CRC-32s made into MACs when flag
 0x02 says so) and RAR 3/4 (RAR's SHA-1 key derivation over 2^18 rounds, including its altered SHA-1 for passwords
 long enough to fill a block; no password check, so the CRC-32 decides), headers included. A stored member is
-decrypted here. A compressed one cannot be: RAR decompression is external, and bsdtar decrypts nothing. So a
-plain copy of the archive is written: every member decrypted (its AES padding cut off, by walking the RAR 5
-compressed blocks to the last one) and its encryption record removed, headers rewritten with new CRCs; bsdtar
-decompresses that. bsdtar 3.7.7 reads RAR 4 solid archives up to their first member only; it writes that member
-and then fails, which is accepted when the member's CRC-32 matches. Not decrypted: encrypted members of RAR volume
-sets, PKWARE strong encryption. Several passwords can be given; each member takes the first that fits (zip and
+decrypted here, and a compressed one is decrypted on the way into `rardec.py`. A member of a volume set is
+decrypted piece by piece, each piece with the salt and IV of its own volume's header, which is how RAR writes
+them; no encrypted volume set is among the test archives, so that path is not yet checked on a real one. Only
+for a method `rardec.py` does not decode is a plain copy of the archive written for bsdtar (every member
+decrypted, its encryption record removed, headers rewritten with new CRCs). Not decrypted: PKWARE strong
+encryption. Several passwords can be given; each member takes the first that fits (zip and
 RAR 5 by their password checks, RAR 3/4 by the CRC-32).
 
 ## Split sets

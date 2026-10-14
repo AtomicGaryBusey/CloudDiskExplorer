@@ -11,8 +11,10 @@ compressor), and 7z archives with less common coder chains.
 targets, and the errors it reports). Those contents were checked when recorded: against the CRC-32 that 7z and
 RAR store for each member, and against extraction with bsdtar 3.7.7 (`cab_lzx_16bit.cab` gives
 "ABABABABABABABAB", as libarchive's own test expects; bsdtar 3.7.7 predates libarchive's fix for its large
-pre-tree). Members that Cloud Disk Explorer reads through an external program (RAR compression, 7z BCJ2) were
-read with bsdtar 3.7.7 or 7-Zip 26.04.
+pre-tree). Members that Cloud Disk Explorer reads through an external program (7z BCJ2) were read with bsdtar
+3.7.7 or 7-Zip 26.04. RAR members are decompressed by Cloud Disk Explorer's own decoder (a port of libarchive's);
+the five RAR archives added on 2026-10-14 for it were recorded from that decoder, checked against each member's
+CRC-32 and, for every member bsdtar 3.7.7 extracts by name, byte for byte against bsdtar.
 
 | File | What it tests |
 |---|---|
@@ -34,7 +36,11 @@ read with bsdtar 3.7.7 or 7-Zip 26.04.
 | rar_windows.rar | RAR 4 written on Windows: attributes, a shortcut file |
 | rar_encryption_header.rar | RAR 4 with encrypted headers (cannot be listed) |
 | rar5_stored.rar | RAR 5, one stored member (read straight from its bytes) |
-| rar5_compressed.rar | RAR 5, compressed (read through bsdtar or 7-Zip) |
+| rar5_compressed.rar | RAR 5, compressed |
+| rar_compress_best.rar | RAR 4 "best": PPMd variant H |
+| rar_filter.rar | RAR 4 with the RarVM E8 filter (a Windows program) |
+| rar5_arm.rar | RAR 5 with the ARM filter (an ARM Linux program) |
+| rar5_solid.rar, rar5_multiple_files_solid.rar | RAR 5 solid archives |
 | rar5_symlink.rar | RAR 5 symbolic links to a file and to a directory |
 | rar5_hardlink.rar | RAR 5 hard link |
 | rar5_owner.rar | RAR 5 Unix owner and group records |

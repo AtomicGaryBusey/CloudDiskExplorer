@@ -283,6 +283,7 @@ class ZipFS(ArchiveFS):
                 member.runs = [(start, packed)]   # the compressed bytes: fetched in one go (prefetch_size)
             stream = Decompressed(source, start, packed, factory, size=member.size)
             stream.prefetch_size = member.runs[0][1]
+            stream.weak_password = source is not self.fh and "_aes" not in member.info
             return stream
         if method == 14:
             source.seek(start)

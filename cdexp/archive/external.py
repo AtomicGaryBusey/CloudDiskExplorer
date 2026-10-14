@@ -1,7 +1,7 @@
 """Members in compression methods not decompressed here, through libarchive's bsdtar or 7-Zip when installed.
 
 bsdtar (BSD-2-Clause; part of macOS and Windows 10 and later, and packaged for Linux distributions) reads
-Deflate64, PPMd and Zstandard zip members, RAR 4 and RAR 5 compression, 7z BCJ2 and PPMd, and more. The
+Deflate64, PPMd and Zstandard zip members, 7z BCJ2 and PPMd, and more. The
 archive is passed to it whole (streamed through a pipe, or as a temporary copy for 7z, which bsdtar must seek
 in), and it writes the one member to a temporary file. So this reads, and for a remote archive downloads, the
 archive up to that member at least. When bsdtar cannot read the member (newer filters such as ARM64 and RISC-V,

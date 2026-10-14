@@ -2,17 +2,17 @@
 format description; RAR 4 from the technote that came with RAR and unrar's documented layout).
 
 Each member's header comes just before its data, so listing reads one header per member (the page cache makes
-neighbouring small members cheap). Stored members (method 0, "store") are read straight from their bytes. RAR
-compression is proprietary to RARLAB, whose unrar licence forbids using its code to re-create the compressor,
-so it is not decompressed here: compressed members go through libarchive's bsdtar (its own, independently
-written RAR decoder) when it is installed.
+neighbouring small members cheap). Stored members (method 0, "store") are read straight from their bytes.
+Compressed members are decompressed by rardec.py, a port of libarchive's own RAR decoders (written independently
+of RARLAB's unrar, whose licence forbids using its code to re-create the compressor). In a solid archive a member
+is decoded through the members before it, with the decoder kept between reads. What rardec.py does not decode
+(RAR 7 compression, RAR 1.5-2.6, non-standard RarVM programs) goes through libarchive's bsdtar or 7-Zip.
 
 Encryption, with the password from `cdexp unlock` (key derivation and AES in crypto.py): RAR 5 (AES-256, keys from
 PBKDF2-HMAC-SHA256, a password check value, checksums optionally made into MACs) and RAR 3/4 (AES-128, keys from
 RAR's SHA-1 derivation, no password check: the CRC-32 tells). Encrypted headers are decrypted to list the files.
-A stored member is decrypted here; a compressed one is decrypted into a plain copy of the archive (every member,
-in order, so solid archives decompress), which bsdtar then decompresses. Encrypted members of volume sets are not
-decrypted.
+Member data is decrypted on the way into the decoder, piece by piece for a member split across volumes (each
+volume's header has its own salt and IV).
 """
 
 from __future__ import annotations
@@ -350,6 +350,7 @@ class RarFS(ArchiveFS):
             if m.info.get("_from_prev"):
                 head = open_by_name.get(m.stored)
                 if head is not None:
+                    head.info.setdefault("_pieces", [_crypt_of(head)]).append(_crypt_of(m))
                     head.info["_segments"] += m.info["_segments"]
                     head.info["packed"] += m.info["packed"]
                     if m.info.get("crc32") is not None:   # the last piece's header has the whole file's CRC-32
@@ -409,6 +410,7 @@ class RarFS(ArchiveFS):
         m.info.update(method=METHODS5.get(method, f"method {method}") + (f" (RAR {comp & 0x3F} format)" if method else ""),
                       packed=data_size, offset=data_at, host={0: "Windows", 1: "Unix"}.get(host, f"system {host}"))
         m.info["_method"] = method
+        m.info["_comp"] = comp
         if crc is not None:
             m.info["crc32"] = crc
         if comp & 0x40:
@@ -528,6 +530,7 @@ class RarFS(ArchiveFS):
         m.info.update(method=METHODS4.get(method, f"method {method:#x}"), packed=packed, crc32=crc, offset=data_at,
                       host=HOSTS4.get(host, f"system {host}"))
         m.info["_method"] = 0 if method == 0x30 else method
+        m.info["_unpver"], m.info["_dict"] = version, 0x10000 << ((flags >> 5) & 7)
         if version:
             m.info["note"] = f"needs RAR {version // 10}.{version % 10} to extract"
         if flags & 0x0004:
@@ -602,9 +605,131 @@ class RarFS(ArchiveFS):
         if member.info["_method"] == 0:
             member.runs = list(member.info["_segments"])
             return RunStream(self.fh, member.runs, member.size)
-        from .external import extract
+        try:
+            return self._unpack(member, None)
+        except _Unsupported:
+            from .external import extract
 
-        return extract(self, member)
+            return extract(self, member)
+
+    # -- compressed members: rardec.py (a port of libarchive's decoders) -----------------------------------
+
+    def _chain(self, member: Member) -> list[Member]:
+        """The members whose data the target's decompression starts from: in a solid archive, every member back
+        to the last one that starts a new dictionary; otherwise the member alone."""
+        stream = [m for m in self.members() if m.kind != "dir" and m.info.get("_method") and "_segments" in m.info
+                  and not m.hardlink]
+        try:
+            at = next(i for i, m in enumerate(stream) if m is member)
+        except StopIteration:
+            return [member]
+        start = at
+        while start > 0 and "solid" in stream[start].info:
+            start -= 1
+        return stream[start:at + 1]
+
+    def _reader(self, member: Member, password: str | None):
+        """read(n) over the member's compressed data, across volumes, decrypted when it is encrypted."""
+        segments = list(member.info["_segments"])
+        pieces = member.info.get("_pieces") or [_crypt_of(member)] * len(segments)
+        state = {"i": -1, "buf": b"", "at": 0, "left": 0}
+
+        def next_segment():
+            state["i"] += 1
+            if state["i"] >= len(segments):
+                return False
+            offset, length = segments[state["i"]]
+            if password is not None and member.info.get("encrypted"):
+                self.fh.seek(offset)
+                state["buf"] = self._decrypt_piece(self.fh.read(length), pieces[state["i"]], password)
+                state["left"] = 0
+            else:
+                state["buf"], state["at"], state["left"] = b"", offset, length
+            return True
+
+        def read(n: int) -> bytes:
+            out = []
+            while n > 0:
+                if state["buf"]:
+                    piece, state["buf"] = state["buf"][:n], state["buf"][n:]
+                elif state["left"]:
+                    self.fh.seek(state["at"])
+                    piece = self.fh.read(min(n, state["left"]))
+                    if not piece:
+                        break
+                    state["at"] += len(piece)
+                    state["left"] -= len(piece)
+                elif not next_segment():
+                    break
+                else:
+                    continue
+                out.append(piece)
+                n -= len(piece)
+            return b"".join(out)
+
+        return read
+
+    def _unpack(self, member: Member, password: str | None):
+        """Decompress the member (and, in a solid archive, the members before it in its chain) into a temporary
+        file; the decoder is kept, so reading a solid archive's members in order decodes each once."""
+        import tempfile
+        import zlib
+
+        from .rardec import Rar4, Rar5, RarDataError
+
+        chain = self._chain(member)
+        for m in chain:
+            why = _unsupported(self.version, m)
+            if why:
+                raise _Unsupported(why)
+        kept = getattr(self, "_decoder", None)
+        if kept and kept["start"] is chain[0] and kept["password"] == password and kept["done"] in chain[:-1]:
+            decoder, todo = kept["decoder"], chain[chain.index(kept["done"]) + 1:]
+        else:
+            decoder, todo = (Rar5() if self.version == 5 else Rar4()), chain
+        self._decoder = None
+        out = None
+        for m in todo:
+            target = m is member
+            sink = tempfile.TemporaryFile() if target else None
+            crc, size = 0, 0
+            try:
+                for chunk in decoder.member(self._reader(m, password), m.size, _dict_size(self.version, m),
+                                            m is not chain[0]):
+                    crc = zlib.crc32(chunk, crc)
+                    size += len(chunk)
+                    if sink is not None:
+                        sink.write(chunk)
+            except RarDataError as exc:
+                if sink is not None:
+                    sink.close()
+                if "not supported" in str(exc):
+                    raise _Unsupported(str(exc)) from None
+                where = "" if target else f" (in {m.stored}, which comes before it in the solid archive)"
+                raise ArchiveError(f"cannot decompress{where}: {exc}") from None
+            if size != m.size:
+                raise ArchiveError(f"decompressed to {size} bytes, not {m.size}")
+            if self._check_fails(m, password, crc):
+                if sink is not None:
+                    sink.close()
+                where = "" if target else f" ({m.stored}, before it in the solid archive)"
+                raise ArchiveError(f"the decompressed data fails its CRC-32{where}")
+            if target:
+                sink.seek(0)
+                out = sink
+        self._decoder = {"decoder": decoder, "start": chain[0], "password": password, "done": member}
+        return out
+
+    def _check_fails(self, member: Member, password: str | None, crc: int) -> bool:
+        if member.info.get("_mac_crc") is not None:
+            if password is None:
+                return False
+            from .crypto import rar5_mac_crc
+
+            crypt = member.info["_crypt5"]
+            return rar5_mac_crc(self._rar5(password, crypt["salt"], crypt["count"])[1], crc) != member.info["_mac_crc"]
+        stored = member.info.get("crc32")
+        return stored is not None and crc != stored
 
     # -- encrypted members ---------------------------------------------------------------------------------
 
@@ -639,6 +764,18 @@ class RarFS(ArchiveFS):
         key, iv = self._rar3(password, raw[salt_at:salt_at + 8])
         return cbc_decrypt(key, iv, data)
 
+    def _decrypt_piece(self, data: bytes, crypt: dict, password: str) -> bytes:
+        from .crypto import cbc_decrypt
+
+        if crypt.get("_crypt5") is not None:
+            c = crypt["_crypt5"]
+            return cbc_decrypt(self._rar5(password, c["salt"], c["count"])[0], c["iv"], data)
+        raw, salt_at = crypt["_raw"]
+        if salt_at is None:
+            raise ArchiveError("an encrypted RAR 2 member (its old cipher is not supported)")
+        key, iv = self._rar3(password, raw[salt_at:salt_at + 8])
+        return cbc_decrypt(key, iv, data)
+
     def _crc_matches(self, member: Member, password: str, data: bytes) -> bool | None:
         import zlib
 
@@ -652,16 +789,23 @@ class RarFS(ArchiveFS):
         return None if stored is None else crc == stored
 
     def _open_encrypted(self, member: Member):
-        if self.volumes:
-            raise ArchiveError("encrypted members of a RAR volume set are not decrypted yet")
         problem = None
         for password in self._candidates(member):
             if member.info["_method"] == 0:
-                data = self._decrypt(member, password)[:member.size]
+                data = self._reader(member, password)(member.size)
                 if self._crc_matches(member, password, data) is False:
                     problem = "the decrypted data fails its CRC-32"
                     continue
                 return io.BytesIO(data)
+            try:
+                return self._unpack(member, password)
+            except _Unsupported:
+                pass
+            except ArchiveError as exc:
+                problem = str(exc)
+                continue
+            if self.volumes:
+                raise ArchiveError("this member of an encrypted RAR volume set needs a decoder cdexp does not have")
             from .external import extract
 
             plain = self._plain_copy(password)
@@ -841,3 +985,28 @@ def _vint_bytes(value: int) -> bytes:
         out.append(b | (0x80 if value else 0))
         if not value:
             return bytes(out)
+
+
+class _Unsupported(Exception):
+    """What rardec.py does not decode (the member then goes to bsdtar or 7-Zip, when installed)."""
+
+
+def _crypt_of(member: Member) -> dict:
+    return {"_crypt5": member.info.get("_crypt5"), "_raw": member.info.get("_raw")}
+
+
+def _dict_size(version: int, member: Member) -> int:
+    if version == 5:
+        comp = member.info["_comp"]
+        return 0x20000 << ((comp >> 10) & 15)
+    return member.info["_dict"]
+
+
+def _unsupported(version: int, member: Member) -> str | None:
+    if version == 5:
+        if member.info["_comp"] & 0x3F:
+            return f"RAR 7 compression (algorithm version {member.info['_comp'] & 0x3F})"
+        return None
+    if member.info.get("_unpver") not in (29, 36):
+        return f"RAR {member.info.get('_unpver', 0) // 10}.{member.info.get('_unpver', 0) % 10} compression"
+    return None
