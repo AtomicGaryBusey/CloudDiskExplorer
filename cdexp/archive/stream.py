@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import bz2
 import io
+import os
 import lzma
 import zlib
 
@@ -441,3 +442,151 @@ class Decompressed(io.RawIOBase):
         state.done = True
         if self._size is None:
             self._size = state.out
+
+
+# -- gzip with a saved index (indexed_gzip, optional) -------------------------------------------------------
+#
+# Python's zlib cannot save its state, and resuming a deflate stream needs the bit position of a block, which it
+# does not report; so the in-memory checkpoints above are lost when the archive is reopened, and a member late in
+# a large .tar.gz means decompressing everything before it again. indexed_gzip (Paul McCarthy, zlib licence; the
+# zran algorithm of zlib's examples) keeps seek points with their 32 KiB windows and can save them: the index is
+# written beside the disk's other cached data after the first full pass, and read back on reopening.
+
+GZIP_INDEX_MIN = 32 << 20     # smaller archives decompress quickly enough without one
+GZIP_SPACING = 16 << 20
+
+
+def indexed_gzip_available() -> bool:
+    try:
+        import indexed_gzip  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _index_dir(fh):
+    """Where the disk under `fh` keeps cached data: its cache directory, or for a local file the one the CLI uses."""
+    root, offset = root_of(fh)
+    directory = getattr(root, "cache_path", None)
+    path = getattr(root, "path", None) or getattr(root, "name", None)   # a local file: its path
+    if directory is None and isinstance(path, str) and os.path.exists(path):
+        import hashlib
+        from pathlib import Path
+
+        from .. import cli
+
+        st = os.stat(path)   # the CLI's rule for a local image's cache folder (cli._local_identity)
+        key = hashlib.sha256(f"{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:24]
+        directory = Path(cli.CACHE) / f"local-{key}"
+    return directory, offset
+
+
+class IndexedGzip(io.RawIOBase):
+    """A gzip stream (one or several members) read through indexed_gzip, its index saved and reused."""
+
+    def __init__(self, fh):
+        import indexed_gzip
+
+        self.fh = fh
+        fh.seek(0, io.SEEK_END)
+        self.packed = fh.tell()
+        fh.seek(0)
+        self.gz = indexed_gzip.IndexedGzipFile(fileobj=fh, spacing=GZIP_SPACING, drop_handles=False)
+        directory, offset = _index_dir(fh)
+        self.index_path = (directory / f"gzip-index-{offset}-{self.packed}.idx") if directory is not None else None
+        self.reused = False
+        if self.index_path is not None and self.index_path.exists():
+            try:
+                self.gz.import_index(str(self.index_path))
+                self.reused = True
+            except Exception:   # an index from another version, or damaged: build a new one
+                self.gz = indexed_gzip.IndexedGzipFile(fileobj=fh, spacing=GZIP_SPACING, drop_handles=False)
+        self._size = None
+        self._plain = None      # the ordinary decompressor, for what indexed_gzip does not report
+        self.pos = 0
+        self._saved_points = self._points() if self.reused else 0
+
+    @property
+    def size(self) -> int:
+        if self._size is None:
+            try:
+                self.gz.build_full_index()
+                self._size = self.gz.seek(0, io.SEEK_END)
+            except Exception as exc:
+                raise ArchiveError(f"corrupt compressed data: {exc}") from None
+            self._save()
+        return self._size
+
+    def listed(self) -> None:
+        """The tar listing is done: complete the index (the little after the tar's end) and save it."""
+        self.size
+        self._save()
+
+    def _points(self) -> int:
+        try:
+            return int(self.gz.raw.npoints)   # the BufferedReader's raw file holds the index
+        except Exception:
+            return 0
+
+    def _save(self, at_least: int = 1) -> None:
+        """Save the index when it has grown by `at_least` seek points since it was last saved or read in: a
+        partial index is valid (reading past it extends it), so progress is kept as it is made."""
+        if self.index_path is None or self._points() - self._saved_points < at_least:
+            return
+        try:
+            self.index_path.parent.mkdir(parents=True, exist_ok=True)
+            self.gz.export_index(str(self.index_path))
+            self._saved_points = self._points()
+        except Exception:
+            pass   # an index that cannot be saved costs only time
+
+    def _decompressed(self):
+        if self._plain is None:
+            self._plain = Decompressed(self.fh, 0, None, FACTORIES["gzip"], multi="gzip")
+        return self._plain
+
+    @property
+    def members(self) -> int:
+        stream = self._decompressed()
+        stream.size   # counted as the stream is decompressed: to the end, so all of them
+        return stream.members
+
+    @property
+    def trailing(self) -> int:
+        stream = self._decompressed()
+        stream.size   # decompressing to the end finds bytes after the last member
+        return stream.trailing
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        return self.pos
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = max(0, self.size - self.pos)
+        if n == 0:
+            return b""
+        try:
+            self.gz.seek(self.pos)
+            data = self.gz.read(n)
+        except Exception as exc:
+            raise ArchiveError(f"corrupt compressed data: {exc}") from None
+        self.pos += len(data)
+        if len(data) < n and self._size is None:   # the end of the stream: the index now covers all of it
+            self._size = self.pos
+        self._save(at_least=1 if len(data) < n else 8)   # every 8 new points (128 MiB), and at the end
+        return data
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)

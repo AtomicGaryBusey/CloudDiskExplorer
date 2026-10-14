@@ -209,7 +209,8 @@ volume, `0`, holding the archive's file tree. Listing a zip or 7z reads only its
 cabinet's at the start; a tar or RAR is listed header by header. A member stored without compression is
 read straight from its bytes; compressed ones are decompressed from the start of their stream (a 7z
 "folder", which in a solid archive holds many files; a whole tar.gz, with decompressor states kept every
-16 MiB so later reads restart close by).
+16 MiB so later reads restart close by; with `pip install "CloudDiskExplorer[gzip]"`, a .tar.gz or .gz of 32 MiB or
+more keeps its seek points in the cache, so reopening it does not decompress it again).
 
 ```sh
 cdexp ls triage.zip /                         # zip, Zip64, self-extracting
@@ -394,6 +395,7 @@ listed here.
 | [lzfse](https://pypi.org/project/lzfse/) (Python bindings of Apple's LZFSE, BSD-3-Clause) | Optional (`[apple]`): LZFSE-compressed DMG chunks | MIT |
 | [pycdlib](https://github.com/clalancette/pycdlib) by Chris Lalancette | ISO 9660, Joliet and Rock Ridge trees of optical images (`cdexp/optical.py`); UDF is read by our own reader | LGPL-2.1 |
 | Python's standard library: [zlib](https://zlib.net) by Jean-loup Gailly and Mark Adler, [bzip2](https://sourceware.org/bzip2/) by Julian Seward, [liblzma](https://tukaani.org/xz/) (XZ Utils) by Lasse Collin and the Tukaani project, and the `tarfile` module | Decompressing archive members (deflate, gzip, bzip2, LZMA, LZMA2, xz, and liblzma's branch and Delta filters) and parsing tar headers (`cdexp/archive/`) | zlib, bzip2-1.0.6, 0BSD (liblzma), PSF-2.0 |
+| [indexed_gzip](https://github.com/pauldmccarthy/indexed_gzip) by Paul McCarthy, with zlib's zran | Optional (`[gzip]`): seek points of large gzip files saved in the cache, so a reopened .tar.gz is not decompressed again | zlib |
 | [python-zstandard](https://github.com/indygreg/python-zstandard) by Gregory Szorc, with [Zstandard](https://facebook.github.io/zstd/) by Meta | Optional (`[zstd]`, before Python 3.14): Zstandard-compressed tars, files and archive members | BSD-3-Clause |
 | [libarchive](https://www.libarchive.org)'s `bsdtar` by Tim Kientzle and contributors; [7-Zip](https://www.7-zip.org) by Igor Pavlov | Optional, run as separate programs when installed: archive members in methods not decompressed here (7z BCJ2 and PPMd, and RAR methods `rardec.py` lacks; `cdexp/archive/external.py`) | BSD-2-Clause; LGPL-2.1 with the unRAR restriction |
 | [Google Cloud CLI](https://cloud.google.com/sdk) | Optional: the `gcp` commands run `gcloud`, including its IAP tunnel | Apache-2.0 |

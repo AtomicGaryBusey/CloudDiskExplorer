@@ -833,3 +833,56 @@ def test_quantum_cabinets():
                     fs.open(m).read()
                 except ArchiveError:
                     pass
+
+
+@pytest.fixture
+def small_gzip_index(monkeypatch, tmp_path):
+    """Use the indexed gzip stream for the small fixtures too, with the cache in tmp_path."""
+    pytest.importorskip("indexed_gzip")
+    from cdexp.archive import stream
+
+    monkeypatch.setattr(stream, "GZIP_INDEX_MIN", 0)
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    return tmp_path / "cache"
+
+
+def test_gzip_index_is_saved_and_reused(small_gzip_index, tmp_path):
+    from cdexp.archive.stream import IndexedGzip
+
+    path = tmp_path / "copy.tar.gz"
+    path.write_bytes((HERE / "pax.tar.gz").read_bytes())
+    want = {}
+    fs = open_archive(open(path, "rb"))
+    assert isinstance(fs.fh, IndexedGzip) and not fs.fh.reused
+    for m in fs.entries():
+        if m.kind == "file":
+            want[m.path] = fs.open(m).read()
+    assert list(small_gzip_index.rglob("gzip-index-*.idx")), "no index saved after the listing"
+    again = open_archive(open(path, "rb"))
+    assert again.fh.reused
+    assert {m.path: again.open(m).read() for m in again.entries() if m.kind == "file"} == want
+    # the same contents as the ordinary decompressor gives
+    plain = open_archive(io.BytesIO(path.read_bytes()))
+    assert {m.path: plain.open(m).read() for m in plain.entries() if m.kind == "file"} == want
+
+
+def test_gzip_index_concatenated_and_damaged(small_gzip_index, tmp_path):
+    fs = open_archive(open(HERE / "concat.tar.gz", "rb"))
+    assert fs.fh.members == 2
+    bad = bytearray((HERE / "pax.tar.gz").read_bytes())
+    bad[len(bad) // 2] ^= 0xFF
+    path = tmp_path / "bad.tar.gz"
+    path.write_bytes(bytes(bad))
+    with pytest.raises(ArchiveError):
+        damaged = open_archive(open(path, "rb"))
+        for m in damaged.entries():
+            damaged.open(m).read()
+
+
+def test_gzip_index_over_http(small_gzip_index, range_server, monkeypatch):
+    url = range_server(HERE / "pax.tar.gz")
+    first = get_volume(cli.open_any(url), "0").fs
+    names = {m.path: first.open(m).read() for m in first.entries() if m.kind == "file"}
+    assert list(small_gzip_index.rglob("gzip-index-*.idx")), "the index is kept in the remote disk's cache"
+    again = get_volume(cli.open_any(url), "0").fs
+    assert again.fh.reused and {m.path: again.open(m).read() for m in again.entries() if m.kind == "file"} == names

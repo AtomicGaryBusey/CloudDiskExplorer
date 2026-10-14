@@ -42,6 +42,14 @@ liblzma underneath) and its own code:
   (window 2^15 to 2^21, Intel E8 translation, uncompressed blocks, matches that run on into the next
   block). The LZX decoder is our own, written from [MS-PATCH] with the frame and alignment rules libmspack
   follows.
+- gzip, with `indexed_gzip` installed (`[gzip]`) and an archive of 32 MiB or more: Python's zlib cannot save its
+  state, and resuming deflate needs a block's bit position, which it does not report, so the in-memory
+  checkpoints are lost on reopening. `stream.IndexedGzip` reads through indexed_gzip (zran's seek points every
+  16 MiB, each with its 32 KiB window) and saves the index in the disk's cache folder as it grows (every 8 points,
+  at the end of the stream, and when a tar listing finishes; a partial index is valid, reading past it extends
+  it). Measured on a 455 MiB .tar.gz (224 MB): `cat` of its last member after reopening, 1.16 s without the
+  index, 0.29 s with it (most of that Python's start-up); the index was 928 KiB. The member count and trailing
+  bytes still come from the ordinary decompressor, which runs only when they are asked for (`check-archive`).
 - cab Quantum: our own decoder, written from Matthew Russotto's research as libmspack's qtmd.c (Stuart Caie,
   LGPL-2.1) describes and implements it, consulted only: an adaptive arithmetic coder over nine frequency models,
   32 KiB frames, position slots; a 0xFF appended after each block, as libmspack does, to find the end of a frame.

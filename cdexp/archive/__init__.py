@@ -419,7 +419,13 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
         from .stream import FACTORIES
         from .tar import SingleFS, TarFS, is_tar
 
-        stream = Decompressed(fh, 0, None, FACTORIES[kind], multi=kind)
+        from .stream import GZIP_INDEX_MIN, IndexedGzip, indexed_gzip_available
+
+        fh.seek(0, io.SEEK_END)
+        if kind == "gzip" and fh.tell() >= GZIP_INDEX_MIN and indexed_gzip_available():
+            stream = IndexedGzip(fh)   # its seek points are saved, so reopening does not decompress it all again
+        else:
+            stream = Decompressed(fh, 0, None, FACTORIES[kind], multi=kind)
         stream.seek(0)
         head = stream.read(512)
         if len(head) == 512 and is_tar(head):

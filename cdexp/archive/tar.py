@@ -134,6 +134,9 @@ class TarFS(ArchiveFS):
             if m.hardlink:   # its contents are the target's
                 target = by_name.get(m.link.rstrip("/"))
                 m.size = target.size if target is not None else 0
+        listed = getattr(self.fh, "listed", None)   # an indexed gzip stream saves its index now
+        if listed is not None:
+            listed()
         return out
 
     def _check_end(self, offset: int) -> None:
