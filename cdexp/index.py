@@ -185,7 +185,8 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     index = Index(path)
     index._reset()
     builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat,
-                "iso9660": _build_optical, "udf": _build_optical, "hfs": _build_optical, "apfs": _build_optical}
+                "iso9660": _build_optical, "udf": _build_optical, "hfs": _build_optical, "apfs": _build_optical,
+                "archive": _build_optical}
     if volume.fs_type == "refs":
         from .refs import RefsUnsupported, RefsVolume
 
@@ -713,7 +714,8 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
 def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     """A file system listed by its reader's entries(): optical.py (one tree of an ISO 9660/UDF image; `ref`
     is the position in the walk, `attributes` the ISO 9660 flags or UDF characteristics) and apple.py
-    (HFS+ catalog IDs or APFS inode numbers as `ref`, the POSIX mode as `attributes`)."""
+    (HFS+ catalog IDs or APFS inode numbers as `ref`, the POSIX mode as `attributes`) and archive/ (a header
+    offset or position in the archive's list as `ref`, Windows attributes where the archive records them)."""
     fs = volume.fs
     log(f"reading the {fs.describe()}")
     entries = fs.entries()
@@ -724,8 +726,13 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
                      e.mtime, e.ctime, e.atime, None, None, e.link, None, e.attributes))
     index._insert(rows)
     log(f"indexed {len(entries)} entries")
-    return {"names": len(entries), "tree": getattr(fs, "tree", volume.fs_type),
+    info = {"names": len(entries), "tree": getattr(fs, "tree", volume.fs_type),
             "trees": ",".join(getattr(fs, "trees", [volume.fs_type]))}
+    for problem in getattr(fs, "problems", []):   # archives: a listing that stopped early, and similar
+        log(f"note: {problem}")
+    if getattr(fs, "problems", None):
+        info["problems"] = json.dumps(fs.problems)
+    return info
 
 
 # -- generic directory walk ------------------------------------------------------------------

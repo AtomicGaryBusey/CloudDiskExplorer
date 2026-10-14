@@ -87,7 +87,7 @@ export function AddDiskDialog({
               <Field
                 label="SAS URL"
                 required
-                hint="Paste the URL, or enter @/path/to/file.sas to read it from a file (so a renewed SAS is picked up), or the path of a local image (raw, VHD, VHDX, ISO, DMG, ...). A differencing VHD or VHDX finds its parent beside it; otherwise enter chain:CHILD+PARENT. The URL is stored with 0600 permissions and is never shown again."
+                hint="Paste the URL, or enter @/path/to/file.sas to read it from a file (so a renewed SAS is picked up), or the path of a local image or archive (raw, VHD, VHDX, ISO, DMG, zip, tar.gz, 7z, cab, rar, ...). A differencing VHD or VHDX finds its parent beside it; otherwise enter chain:CHILD+PARENT. For a disk image inside an archive or another disk, enter inner:SOURCE#/path/to/image. The URL is stored with 0600 permissions and is never shown again."
               >
                 <Input
                   type="password"

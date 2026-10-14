@@ -1,0 +1,275 @@
+"""tar archives (POSIX ustar and pax, GNU and old V7 tar), plain or inside gzip, bzip2 or xz; and single compressed
+files (a .gz, .bz2 or .xz that is not a tar).
+
+Headers are parsed by Python's tarfile module (long names, pax records, GNU and pax sparse maps); member data
+is read here, from its place in the tar stream. In an uncompressed tar that is the archive's own bytes; in a
+compressed one it is the decompressed stream (see stream.Decompressed). Listing a compressed tar reads, and
+decompresses, the whole archive once. A member's `ref` is the offset of its first header block in the tar stream,
+so one member can be opened without listing the others.
+
+Times: modified from the header; accessed, changed and created from pax records when present (GNU tar --posix,
+bsdtar), with their fractions of a second.
+"""
+
+from __future__ import annotations
+
+import io
+import tarfile
+
+from . import ArchiveError, ArchiveFS, Member, source_name
+
+KINDS = {tarfile.DIRTYPE: "dir", tarfile.SYMTYPE: "symlink", tarfile.LNKTYPE: "file"}
+TYPE_NAMES = {tarfile.CHRTYPE: "character device", tarfile.BLKTYPE: "block device", tarfile.FIFOTYPE: "FIFO",
+              tarfile.CONTTYPE: "contiguous file"}
+
+
+def is_tar(block: bytes) -> bool:
+    """A tar header: a name, and a checksum that matches (unsigned or signed, as old tars wrote it)."""
+    if len(block) < 512 or block[0] == 0:
+        return False
+    stored = block[148:156].replace(b"\0", b" ").strip()
+    try:
+        value = int(stored, 8)
+    except ValueError:
+        return False
+    plain = block[:148] + b" " * 8 + block[156:512]
+    unsigned = sum(plain)
+    signed = sum((b - 256) if b > 127 else b for b in plain)
+    return value in (unsigned, signed)
+
+
+def _ns(value) -> int | None:
+    """A tar or pax time (seconds, maybe with a fraction, maybe text) as ns."""
+    if value is None:
+        return None
+    try:
+        text = str(value)
+        whole, _, fraction = text.partition(".")
+        ns = int(whole) * 1_000_000_000
+        if fraction:
+            digits = (fraction + "000000000")[:9]
+            ns += -int(digits) if text.startswith("-") else int(digits)
+        return ns
+    except ValueError:
+        try:
+            return int(float(value) * 1_000_000_000)
+        except (TypeError, ValueError):
+            return None
+
+
+class TarFS(ArchiveFS):
+    kind = "tar"
+
+    def __init__(self, stream, wrapper: str | None = None, outer=None):
+        super().__init__(stream, wrapper)
+        self.outer = outer      # the compressed file, when `stream` decompresses it
+        try:
+            stream.seek(0)
+            self.tar = tarfile.TarFile(fileobj=stream, mode="r")
+        except (tarfile.TarError, ArchiveError) as exc:
+            raise ArchiveError(f"not a readable tar: {exc}") from None
+
+    def summary(self) -> str:
+        return "tar archive" + (f" ({self.wrapper}-compressed)" if self.wrapper else "")
+
+    def describe(self) -> str:
+        text = super().describe()
+        stream = self.fh
+        if self.wrapper and self._members is not None:
+            members = getattr(stream, "members", 1)
+            if members > 1:
+                text += f", {members} concatenated {self.wrapper} streams"
+        return text
+
+    def _member(self, info: tarfile.TarInfo) -> Member:
+        kind = KINDS.get(info.type, "file" if info.isreg() else "other")
+        m = Member(stored=info.name + ("/" if info.isdir() else ""), kind=kind,
+                   size=info.size if kind == "file" and not info.islnk() else 0, ref=info.offset)
+        pax = info.pax_headers or {}
+        m.mtime = _ns(pax.get("mtime", info.mtime))
+        m.atime = _ns(pax.get("atime"))
+        m.ctime = _ns(pax.get("ctime"))
+        m.btime = _ns(pax.get("LIBARCHIVE.creationtime"))
+        m.mode = info.mode | {"dir": 0o040000, "symlink": 0o120000}.get(kind, 0o100000 if kind == "file" else 0)
+        m.info["mode"] = m.mode
+        owner = info.uname or str(info.uid)
+        group = info.gname or str(info.gid)
+        m.info["owner"] = f"{owner} ({info.uid}):{group} ({info.gid})"
+        m.info["stream_offset" if self.wrapper else "offset"] = info.offset_data
+        if info.issym():
+            m.link = info.linkname
+        elif info.islnk():
+            m.link, m.hardlink = info.linkname, True
+        if info.type in TYPE_NAMES:
+            m.info["note"] = TYPE_NAMES[info.type] + (f" {info.devmajor},{info.devminor}" if info.ischr() or info.isblk() else "")
+        if info.sparse:
+            m.info["method"] = f"sparse ({len(info.sparse)} data runs)"
+            m.runs = [(info.offset_data + sum(n for _, n in info.sparse[:i]), n) for i, (_, n) in enumerate(info.sparse)]
+            m.info["_sparse"] = info.sparse
+        attrs = pax.get("SCHILY.fflags") or pax.get("LIBARCHIVE.xattr.user.DOSATTRIB")
+        if attrs:
+            m.info["comment"] = f"flags {attrs}"
+        return m
+
+    def _scan(self) -> list[Member]:
+        out = []
+        tar = self.tar
+        tar.fileobj.seek(0)
+        tar.offset = 0
+        tar.members = []
+        tar.firstmember = None
+        while True:
+            try:
+                info = tar.next()
+            except (tarfile.TarError, ArchiveError, EOFError) as exc:
+                self.problems.append(f"listing stopped at tar offset {tar.offset}: {exc}")
+                break
+            if info is None:
+                break
+            out.append(self._member(info))
+        tar.members = []   # not kept twice
+        self._check_end(tar.offset)
+        by_name = {m.stored.rstrip("/"): m for m in out if not m.hardlink}
+        for m in out:
+            if m.hardlink:   # its contents are the target's
+                target = by_name.get(m.link.rstrip("/"))
+                m.size = target.size if target is not None else 0
+        return out
+
+    def _check_end(self, offset: int) -> None:
+        """Say so when the listing ended at something other than the end-of-archive zero blocks."""
+        try:
+            self.fh.seek(offset)
+            block = self.fh.read(512)
+        except ArchiveError as exc:
+            self.problems.append(f"the tar stream is damaged after offset {offset}: {exc}")
+            return
+        if block and block.strip(b"\0"):
+            self.problems.append(f"listing stopped at tar offset {offset}: not a valid header there")
+
+    def _member_at(self, ref: int) -> Member | None:
+        tar = self.tar
+        try:
+            tar.fileobj.seek(ref)
+            tar.offset = ref
+            tar.firstmember = None
+            info = tar.next()
+        except (tarfile.TarError, ArchiveError, EOFError):
+            return None
+        finally:
+            tar.members = []
+        if info is None or info.offset != ref:
+            return None
+        return self._member(info)
+
+    def _open(self, member: Member):
+        from ..optical import RunStream
+
+        sparse = member.info.get("_sparse")
+        start = member.info.get("offset", member.info.get("stream_offset"))
+        if sparse:
+            runs, position, packed = [], 0, start
+            for offset, length in sparse:
+                if offset > position:
+                    runs.append((None, offset - position))
+                runs.append((packed, length))
+                packed += length
+                position = offset + length
+            if member.size > position:
+                runs.append((None, member.size - position))
+            return RunStream(self.fh, runs, member.size)
+        member.runs = [(start, member.size)]
+        return RunStream(self.fh, member.runs, member.size)
+
+    def volume_runs(self, member: Member) -> list[tuple[int, int]]:
+        # in a compressed tar the runs are places in the decompressed stream, not the volume
+        return [] if self.wrapper else super().volume_runs(member)
+
+
+class SingleFS(ArchiveFS):
+    """A .gz, .bz2 or .xz file holding one file (not a tar): one member, named from the gzip header or the source."""
+
+    def __init__(self, fh, stream, kind: str, name_hint: str | None = None):
+        super().__init__(fh, kind)
+        self.kind = kind
+        self.stream = stream
+        self.name = None
+        self.header_mtime = None
+        if kind == "gzip":
+            self._gzip_header()
+        if not self.name:
+            hint = name_hint or source_name(fh) or "contents"
+            for ext in {"gzip": (".gz", ".z"), "bzip2": (".bz2",), "xz": (".xz",)}[kind]:
+                if hint.lower().endswith(ext) and len(hint) > len(ext):
+                    hint = hint[:-len(ext)]
+                    break
+            else:
+                hint = "contents"
+            self.name = hint
+
+    def _gzip_header(self) -> None:
+        self.fh.seek(0)
+        head = self.fh.read(1024)
+        flags = head[3]
+        mtime = int.from_bytes(head[4:8], "little")
+        self.header_mtime = mtime * 1_000_000_000 if mtime else None
+        at = 10
+        if flags & 4:   # FEXTRA
+            at += 2 + int.from_bytes(head[at:at + 2], "little")
+        if flags & 8:   # FNAME, ISO 8859-1
+            end = head.find(b"\0", at)
+            if end > at:
+                self.name = head[at:end].decode("latin-1").replace("/", "_")
+                at = end + 1
+        if flags & 16:  # FCOMMENT
+            end = head.find(b"\0", at)
+            if end > at:
+                self.comment = head[at:end].decode("latin-1")
+
+    def summary(self) -> str:
+        return f"{self.kind}-compressed file"
+
+    def _scan(self) -> list[Member]:
+        m = Member(stored=self.name, kind="file", size=self.stream.size, ref=1, mtime=self.header_mtime)
+        m.info["method"] = self.kind
+        self.fh.seek(0, io.SEEK_END)
+        m.info["packed"] = self.fh.tell()
+        if self.comment:
+            m.info["comment"] = self.comment
+        if self.stream.members > 1:
+            m.info["note"] = f"{self.stream.members} concatenated {self.kind} streams"
+        if self.stream.trailing:
+            self.problems.append(f"{self.stream.trailing} bytes after the compressed data")
+        return [m]
+
+    def _open(self, member: Member):
+        self.stream.seek(0)
+        return _View(self.stream)
+
+
+class _View(io.RawIOBase):
+    """Its own position over a shared Decompressed stream (several readers of one member)."""
+
+    def __init__(self, stream):
+        self.stream, self.pos = stream, 0
+        self.size = stream.size
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        self.stream.seek(self.pos)
+        data = self.stream.read(len(buffer))
+        buffer[:len(data)] = data
+        self.pos += len(data)
+        return len(data)

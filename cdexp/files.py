@@ -121,6 +121,19 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         return _open_refs(fs, entry, stream)
     if stream:
         raise ValueError("alternate data streams exist only on NTFS and ReFS")
+    if volume.fs_type == "archive":
+        from .archive import ArchiveError
+
+        if entry["ref"] is None:
+            return io.BytesIO(b""), [], 1   # a directory implied by the paths below it
+        try:
+            member = fs.entry(entry["ref"])
+            fh = fs.open(member)
+        except ArchiveError as exc:
+            raise ContentsUnavailable(str(exc)) from None
+        # Prefetch ranges, in bytes from the start of the volume: data stored there unchanged, or a member's
+        # compressed bytes when they are contiguous (fh.prefetch_size: stream() fetches them in one go).
+        return fh, fs.volume_runs(member), 1
     if volume.fs_type in ("iso9660", "udf", "hfs", "apfs"):
         from .apple import AppleError
         from .optical import OpticalError, SECTOR

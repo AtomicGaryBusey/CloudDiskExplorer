@@ -37,6 +37,7 @@ fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first
 | UDF | (directory walk, own reader: file entries and identifiers) | includes deleted identifiers; one more volume beside the ISO trees |
 | HFS+ | (catalog walk, through libfshfs) | |
 | APFS | (file-system tree walk, through dissect.apfs) | one volume per APFS volume in the container |
+| Archives (zip, tar, tar.gz/.bz2/.xz, 7z, cab, RAR) | the archive's own file list (zip, 7z: at the end; cab: at the start; tar, RAR: a header per member) | one volume; stored members read straight from their bytes |
 
 Volumes inside LVM (linear logical volumes), BitLocker and LUKS get the same planners. The file systems of
 optical and Apple images sit inside a container that is read the same way: raw CD sectors (BIN, MDF, NRG,
@@ -190,6 +191,39 @@ partitions (rewritable DVD-RW/CD-RW) and UDF named streams. Tested on the Ubuntu
 files against its `md5sum.txt`) and the Windows Server 2025 evaluation ISO, both read over HTTP from their
 publishers; see [docs/design/optical-and-apple-images.md](docs/design/optical-and-apple-images.md).
 
+## Archives (zip, tar, 7z, cab, RAR)
+
+Archives open like disk images, from a blob, any HTTPS URL with range requests, or a local file: one
+volume, `0`, holding the archive's file tree. Listing a zip or 7z reads only its file list at the end, a
+cabinet's at the start; a tar or RAR is listed header by header. A member stored without compression is
+read straight from its bytes; compressed ones are decompressed from the start of their stream (a 7z
+"folder", which in a solid archive holds many files; a whole tar.gz, with decompressor states kept every
+16 MiB so later reads restart close by).
+
+```sh
+cdexp ls triage.zip /                         # zip, Zip64, self-extracting
+cdexp cat logs.tar.gz /var/log/auth.log       # tar plain or in gzip, bzip2 or xz; also .gz/.bz2/.xz files
+cdexp stat loot.7z /docs/plan.xlsx            # compression, packed size, CRC-32, solid block, owner, ...
+cdexp cp update.cab / -r -o out/               # cab: none, MSZIP, LZX; hashes in the manifest
+```
+
+Decompressed here: zip stored, deflate, bzip2, LZMA and xz; gzip, bzip2 and xz around tar; 7z LZMA, LZMA2,
+Deflate, BZip2 and Copy with the BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64 and Delta filters; cab MSZIP and
+LZX. RAR compression, 7z BCJ2, PPMd and Zstandard and a few rarer methods are read through libarchive's
+`bsdtar` or 7-Zip when one is installed. Encrypted members are listed with what protects them, not
+decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
+is stored twice the earlier copies are named `NAME;1`, `NAME;2`, ... Details:
+[docs/design/archives.md](docs/design/archives.md).
+
+A disk image inside an archive, or an archive inside a disk, opens with
+`inner:SOURCE#[VOLUME:]PATH`: the file is found through the outer volume's index and read the way `cat`
+reads it, then opened like any image (VHD, VHDX and DMG unwrapped, archives browsed):
+
+```sh
+cdexp info 'inner:evidence.zip#/images/web01.vhdx'
+cdexp ls 'inner:web01#1:/Users/bob/Downloads/loot.7z' /
+```
+
 To get an Azure SAS URL by hand:
 
 ```sh
@@ -319,7 +353,7 @@ Windows volumes default to `windows` + `azure-windows`; Linux volumes to `linux`
   XFS unwritten extents) reads as zeros, as the OS shows it, never as a deleted file's leftovers. EFS-encrypted files are exported as whole
   ciphertext blocks with their `$EFS` key blobs, and flagged in the manifest.
 
-Any command also accepts a local raw or fixed-VHD image path instead of a saved name.
+Any command also accepts a local image or archive path instead of a saved name.
 
 ## Credits and acknowledgements
 
@@ -341,6 +375,8 @@ listed here.
 | [libfshfs](https://github.com/libyal/libfshfs) by Joachim Metz | Optional (`[apple]`): HFS+ volumes | LGPL-3.0 |
 | [lzfse](https://pypi.org/project/lzfse/) (Python bindings of Apple's LZFSE, BSD-3-Clause) | Optional (`[apple]`): LZFSE-compressed DMG chunks | MIT |
 | [pycdlib](https://github.com/clalancette/pycdlib) by Chris Lalancette | ISO 9660, Joliet and Rock Ridge trees of optical images (`cdexp/optical.py`); UDF is read by our own reader | LGPL-2.1 |
+| Python's standard library: [zlib](https://zlib.net) by Jean-loup Gailly and Mark Adler, [bzip2](https://sourceware.org/bzip2/) by Julian Seward, [liblzma](https://tukaani.org/xz/) (XZ Utils) by Lasse Collin and the Tukaani project, and the `tarfile` module | Decompressing archive members (deflate, gzip, bzip2, LZMA, LZMA2, xz, and liblzma's branch and Delta filters) and parsing tar headers (`cdexp/archive/`) | zlib, bzip2-1.0.6, 0BSD (liblzma), PSF-2.0 |
+| [libarchive](https://www.libarchive.org)'s `bsdtar` by Tim Kientzle and contributors; [7-Zip](https://www.7-zip.org) by Igor Pavlov | Optional, run as separate programs when installed: archive members in methods not decompressed here (RAR compression, 7z BCJ2, PPMd, Zstandard; `cdexp/archive/external.py`) | BSD-2-Clause; LGPL-2.1 with the unRAR restriction |
 | [Google Cloud CLI](https://cloud.google.com/sdk) | Optional: the `gcp` commands run `gcloud`, including its IAP tunnel | Apache-2.0 |
 | [AWS SDK for Python (Boto3)](https://github.com/boto/boto3), with [botocore](https://github.com/boto/botocore), [s3transfer](https://github.com/boto/s3transfer), [AWS CRT](https://github.com/awslabs/aws-crt-python) and [jmespath](https://github.com/jmespath/jmespath.py) | Optional (`[aws]`): the `aws` commands and reading EBS snapshots through the EBS direct APIs | Apache-2.0 (jmespath: MIT) |
 
@@ -359,6 +395,17 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - ECMA-130 (raw CD sectors: sync, header, EDC, P/Q parity); CDEmu libmirage's MDS notes (GPL, consulted only).
 - ECMA-119 (ISO 9660), the Joliet specification, IEEE P1282 Rock Ridge / SUSP, ECMA-167 3rd edition and the
   OSTA UDF 2.60 specification (`cdexp/udf.py`, written from these).
+- Archives (`cdexp/archive/`, written from these): PKWARE's [.ZIP Application Note](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT)
+  6.3.10 and Info-ZIP's extra field notes; POSIX.1-2001 pax and the GNU tar format documentation (headers
+  through Python's `tarfile`); `7zFormat.txt` from Igor Pavlov's LZMA SDK (public domain); Microsoft's
+  [\[MS-CAB\]](https://learn.microsoft.com/openspecs/windows_protocols/ms-cab/) and the LZX description in
+  [\[MS-PATCH\]](https://learn.microsoft.com/openspecs/windows_protocols/ms-patch/), with the frame and
+  alignment rules as **libmspack** (Stuart Caie, LGPL-2.1) implements them (consulted only, no code taken);
+  RARLAB's [RAR 5.0 archive format](https://www.rarlab.com/technote.htm) description and the RAR 4 layout as
+  documented with RAR (headers only: RAR decompression is not implemented here).
+- **libarchive**'s test archives (BSD-2-Clause): 25 of them are kept, unchanged, in
+  [tests/fixtures/archives/libarchive/](tests/fixtures/archives/libarchive/README.md) to test the readers on
+  RAR and LZX archives no free tool here can make.
 
 - **Microsoft**: the [VHD format](https://learn.microsoft.com/windows/win32/vstor/about-vhd) (fixed
   VHD footer), the Blob service [Get Page Ranges](https://learn.microsoft.com/rest/api/storageservices/get-page-ranges)

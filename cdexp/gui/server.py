@@ -174,6 +174,13 @@ class App:
             if len(parts) < 2 or not all(parts) or any(c.isspace() for c in url):
                 raise ApiError(400, "chain:CHILD+PARENT[+...]: a differencing VHD or VHDX chain, child first; saved "
                                     "names, URLs or paths", "bad_url")
+        elif url.startswith("inner:"):
+            from ..inner import split
+
+            try:
+                split(url)
+            except ValueError as exc:
+                raise ApiError(400, str(exc), "bad_url") from None
         elif url.startswith("spaces:"):
             body = url[len("spaces:"):]
             if not body or any(c.isspace() for c in body):
@@ -409,6 +416,10 @@ class App:
                     if found is not None:
                         shared, total = volume.fs.sharing(found)
                         result["refs"] = {"shared_clusters": shared, "clusters": total}
+                elif volume.fs_type == "archive":
+                    from ..archive import details_for
+
+                    result["archive"] = details_for(volume.fs, row)
         except Exception:
             pass
         return result

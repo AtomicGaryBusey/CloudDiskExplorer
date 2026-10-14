@@ -122,7 +122,8 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 4. An existing local path: a raw disk image (including a floppy dump such as `.img`, `.ima` or `.vfd`), a VHD
    (fixed, dynamic or differencing), a VHDX (see [VHD and VHDX](#vhd-and-vhdx)), or an
    optical or Apple image (ISO, UDF, BIN, MDF, IMG, NRG, DMG; see
-   [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)).
+   [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)), or an archive (zip, tar,
+   tar.gz/.bz2/.xz, a .gz/.bz2/.xz file, 7z, cab, RAR; see [Archives](#archives)). URLs can point at any of these too.
 5. `spaces:DISK1+DISK2[+...]#NAME`: the Windows Storage Spaces virtual disk `NAME`, reassembled
    from the member disks `DISK1`, `DISK2`, ... Each member is itself a `DISK` argument, usually a
    saved name (or a VHD or VHDX). Simple and mirror spaces are supported; `#NAME,copy=N` reads one copy of a
@@ -137,6 +138,9 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 9. `gcp://PROJECT/ZONE/VM/DEVICE?snapshot=ID`: a Google Cloud snapshot served by a reader VM. Only
    [`gcp open`](#gcp-open) creates these, because it holds the reader's token; `add` accepts them but
    cannot make one work by itself.
+10. `inner:SOURCE#[VOLUME:]PATH`: the file at `PATH` inside another `DISK` argument, opened as a disk: a disk
+    image in an archive, or an archive or image on a file system. `VOLUME` picks the outer volume (default:
+    `auto`). See [A file inside another source](#a-file-inside-another-source).
 
 #### VHD and VHDX
 
@@ -322,6 +326,59 @@ APFS volumes, sparse images and bundles, multi-segment DMGs.
 
 Volume labels that contain `:` or `/` are fine on the command line. Index file names replace both
 characters with `_` (for example `index-lvm_rootvg_rootlv.sqlite`).
+
+### Archives
+
+An archive opens as one volume, `0`, holding its file tree; every command works on it as on a file system
+(`ls`, `tree`, `find`, `cat`, `stat`, `cp`, `timeline`, the GUI). Only the archive's file list is read to list it:
+the end of a zip or 7z, the start of a cab, one header per member of a tar or RAR. A stored member is read
+straight from its bytes; a compressed one is decompressed from the start of its stream (a 7z folder, which in
+a solid archive holds many files; the whole tar of a tar.gz).
+
+| Format | Read here | Through bsdtar or 7-Zip (when installed) | Listed only |
+|---|---|---|---|
+| zip, Zip64, self-extracting | stored, deflate, bzip2, LZMA, xz | Deflate64, PPMd, Zstandard | encrypted members (ZipCrypto, AES); members on other parts of a split zip |
+| tar (ustar, GNU, pax), plain or in gzip, bzip2, xz | everything, sparse members included | | |
+| .gz, .bz2, .xz holding one file | everything; concatenated streams | | |
+| 7z | LZMA, LZMA2, Deflate, BZip2, Copy; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters | BCJ2, PPMd, Zstandard, ARM64, RISC-V | AES-encrypted members; an encrypted file list is refused |
+| cab | none, MSZIP, LZX | | Quantum; files continuing in another cabinet |
+| RAR 4, RAR 5 | stored members | compressed members | encrypted members and headers; files continuing in another volume |
+
+`stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a
+solid block, encryption, Unix mode and owner, the system that made it, comments, and notes about its name:
+
+```sh
+cdexp stat tests/fixtures/archives/solid.7z /docs/notes.txt
+#   ...
+#   compression  LZMA2:15
+#   packed size  16881
+#   CRC-32       cdf56d07
+#   solid        one of 5 files in a solid block (42825 bytes unpacked)
+```
+
+Names are kept as stored. A `..` component is shown as `\x2E\x2E` and never climbs out of the tree; a
+leading `/` or drive letter is dropped from the path and shown as a note (`stored with an absolute path`).
+When the archive stores one path several times, the last copy (the one an extraction keeps) has the name
+and earlier copies are `NAME;1`, `NAME;2`, ... Directories that have no entry of their own are made up from
+the paths below them. Times are what the archive records: the MS-DOS time of zip and cab members has no
+time zone and is shown as UTC; zip's NTFS extra field and pax records give full precision.
+
+### A file inside another source
+
+`inner:SOURCE#[VOLUME:]PATH` opens one file of another source as a disk. `SOURCE` is any `DISK` argument;
+`VOLUME` is one of its volumes (`auto`, the largest with a file system, when left out); `PATH` is the file.
+The file is found through that volume's index (built first if needed) and read as `cat` reads it. What it
+holds is then opened like any image: a VHD, VHDX or DMG is unwrapped, an archive is browsed as volume `0`.
+
+```sh
+cdexp info 'inner:evidence.zip#/images/web01.vhdx'         # a VHDX in a zip
+cdexp ls 'inner:web01#1:/Users/bob/Downloads/loot.7z' /    # a 7z on volume 1 of a saved disk
+cdexp add web01-in-zip 'inner:https://acct.blob.core.windows.net/case/evidence.zip?sv=...#/images/web01.vhdx'
+```
+
+A file stored unchanged in the outer source (a stored member, any file of a file system) is read straight
+from its bytes, in batches. Inside a compressed member every read decompresses: a deflated disk image is
+slow to browse (each jump backwards restarts up to 16 MiB back). Stored zips (`zip -0`) are fast.
 
 ### Path syntax
 

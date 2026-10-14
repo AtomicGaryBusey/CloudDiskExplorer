@@ -100,7 +100,16 @@ def read_footer(disk) -> VhdFooter | None:
 def detect_filesystem(fh, tree: str | None = None):
     """Return (fs_type, fs) for the first parser that accepts the volume, or (None, None).
 
-    `tree` selects one directory tree of an optical image (see optical.py)."""
+    `tree` selects one directory tree of an optical image (see optical.py), or names an archive format
+    ("archive:zip", ...; see archive/)."""
+    if tree is not None and tree.startswith("archive:"):
+        from .archive import ArchiveError, open_archive
+
+        try:
+            return "archive", open_archive(fh, tree[8:])
+        except (ArchiveError, OSError) as exc:
+            fh.cdexp_unreadable = str(exc)
+            return None, None
     if tree is not None and tree.startswith("apfs:"):
         from .apple import AppleError, ApfsFS
 
@@ -235,7 +244,18 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         vol = Volume(label, 0, usable, f"{TREE_NAMES[tree]} tree of the optical image", SubFile(disk, 0, usable))
         vol.tree = tree
         result.append(vol)
+    archive = None
     if not partitions and not found_trees:
+        # An archive (zip, tar, tar.gz, 7z, cab, rar, a .gz/.bz2/.xz file): one volume, its file list.
+        from .archive import FORMAT_NAMES, recognize as recognize_archive
+
+        archive = recognize_archive(SubFile(disk, 0, usable))
+        if archive:
+            vol = Volume("0", 0, usable, f"{FORMAT_NAMES[archive]} archive" if archive not in ("gzip", "bzip2", "xz")
+                         else f"{archive}-compressed data", SubFile(disk, 0, usable))
+            vol.tree = f"archive:{archive}"
+            result.append(vol)
+    if not partitions and not found_trees and not archive:
         # A raw CD image (BIN, MDF: 2352-byte sectors) holds its file system in the sectors' data bytes.
         from .rawcd import CookedStream, detect as detect_raw, nrg_tracks
 

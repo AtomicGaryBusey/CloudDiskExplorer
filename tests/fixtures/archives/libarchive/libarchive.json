@@ -1,0 +1,395 @@
+{
+ "7zip_bcj2_lzma2_1.7z": {
+  "entries": {
+   "/x86exe": {
+    "kind": "file",
+    "sha256": "9f24006793ce80bfb91dd66d8f65a3241cfc2c24155ec9073856cd450ae46088"
+   }
+  },
+  "summary": "7z archive (version 0.3; LZMA2:16 + BCJ2)"
+ },
+ "7zip_bcj_lzma1.7z": {
+  "entries": {
+   "/x86exe": {
+    "kind": "file",
+    "sha256": "9f24006793ce80bfb91dd66d8f65a3241cfc2c24155ec9073856cd450ae46088"
+   }
+  },
+  "summary": "7z archive (version 0.3; LZMA:16 + BCJ)"
+ },
+ "7zip_deflate_delta.7z": {
+  "entries": {
+   "/delta_payload.bin": {
+    "kind": "file",
+    "sha256": "129b3cb031885bce9928abf287aaf615084a88f24b1e2e7cd1e1e799c0059e72"
+   }
+  },
+  "summary": "7z archive (version 0.4; Deflate + Delta)"
+ },
+ "7zip_empty_file.7z": {
+  "entries": {
+   "/empty": {
+    "kind": "file",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   }
+  },
+  "summary": "7z archive (version 0.3)"
+ },
+ "7zip_encryption_partially.7z": {
+  "entries": {
+   "/bar_encrypted.txt": {
+    "error": "encrypted (AES-256 (7z)); not decrypted",
+    "kind": "file"
+   },
+   "/bar_unencrypted.txt": {
+    "kind": "file",
+    "sha256": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+   }
+  },
+  "summary": "7z archive (version 0.3; AES-256 + LZMA:16, LZMA:16)"
+ },
+ "7zip_lzma1_arm.7z": {
+  "entries": {
+   "/hw-gnueabihf": {
+    "kind": "file",
+    "sha256": "8321749cc0aa87a7e11a95498fe8aa9ddec414edfcd19124d91ac173112127b0"
+   }
+  },
+  "summary": "7z archive (version 0.4; LZMA:13 + ARM)"
+ },
+ "7zip_lzma1_lzma2.7z": {
+  "entries": {
+   "/dir1": {
+    "kind": "dir"
+   },
+   "/dir1/file1": {
+    "kind": "file",
+    "sha256": "7b31bcdcae082acfb825a0ad6fb2ec89bb513e929d2141b0ca4cc76507d72d5c"
+   },
+   "/dir1/zfile1": {
+    "kind": "file",
+    "sha256": "7b31bcdcae082acfb825a0ad6fb2ec89bb513e929d2141b0ca4cc76507d72d5c"
+   },
+   "/file2": {
+    "kind": "file",
+    "sha256": "78c4e21e16557ab594f826fe2911f89ec3087c740d4bcf764a109fa82f6ed678"
+   },
+   "/file3": {
+    "kind": "file",
+    "sha256": "c9f108c61708205bf1c78db452afa20db16bea6957cdc4b51505af2174c17c03"
+   },
+   "/file4": {
+    "kind": "file",
+    "sha256": "afa58556544ba9ae93a29f01ed195792bb7de81a01f0fe5ec16b5080026d01c6"
+   },
+   "/zfile2": {
+    "kind": "file",
+    "sha256": "78c4e21e16557ab594f826fe2911f89ec3087c740d4bcf764a109fa82f6ed678"
+   },
+   "/zfile3": {
+    "kind": "file",
+    "sha256": "c9f108c61708205bf1c78db452afa20db16bea6957cdc4b51505af2174c17c03"
+   },
+   "/zfile4": {
+    "kind": "file",
+    "sha256": "afa58556544ba9ae93a29f01ed195792bb7de81a01f0fe5ec16b5080026d01c6"
+   }
+  },
+  "summary": "7z archive (version 0.3, solid; LZMA2:16, LZMA:16)"
+ },
+ "7zip_malformed.7z": {
+  "error": "the 7z header lies past the end of the file (111 > 52): a truncated archive, or the first part of a split one"
+ },
+ "cab_3.cab": {
+  "entries": {
+   "/dir1": {
+    "kind": "dir"
+   },
+   "/dir1/file1": {
+    "kind": "file",
+    "sha256": "d0c504f06bbd64d183524eb35e5482ee5d966d456b905a24147165b2904d301b"
+   },
+   "/dir2": {
+    "kind": "dir"
+   },
+   "/dir2/file2": {
+    "kind": "file",
+    "sha256": "60f47caf717b06cf21b3bbb7775e49269a1b5cd6b94bba62da29a2ecb048ccf2"
+   },
+   "/empty": {
+    "kind": "file",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "/zero": {
+    "kind": "file",
+    "sha256": "8ec8d677b0280efeddd04d0b25d8b80fa50a9825382fa93a17d61c4ca002b1ad"
+   }
+  },
+  "summary": "cabinet (version 1.3; LZX:18)"
+ },
+ "cab_lzx_16bit.cab": {
+  "entries": {
+   "/lzx16.bin": {
+    "kind": "file",
+    "sha256": "a76be11a5fcfa5302de6937a2cc5b16148a9f87530fd826ef497755c3035b37f"
+   }
+  },
+  "summary": "cabinet (version 1.3; LZX:15)"
+ },
+ "cab_lzx_e8.cab": {
+  "entries": {
+   "/e8.bin": {
+    "kind": "file",
+    "sha256": "f8a84fa33d8787ba02086c341b1fc231be10585c93f0f73ad1fb17e6bea2a128"
+   }
+  },
+  "summary": "cabinet (version 1.3; LZX:15)"
+ },
+ "cab_lzx_oob.cab": {
+  "entries": {
+   "/L": {
+    "error": "cabinet data ends early",
+    "kind": "file"
+   }
+  },
+  "summary": "cabinet (version 0.228; LZX:16)"
+ },
+ "cab_multi.p1.cab": {
+  "entries": {
+   "/ones": {
+    "error": "continues into the next cabinet",
+    "kind": "file"
+   }
+  },
+  "summary": "cabinet (version 1.3; none), cabinet 1 of a set"
+ },
+ "rar.rar": {
+  "entries": {
+   "/test.txt": {
+    "kind": "file",
+    "sha256": "5a5f16e01faf8adf92eb4499a2d3e93010c4b41dbb7f698f4a8466d9f58e6dd2"
+   },
+   "/testdir": {
+    "kind": "dir"
+   },
+   "/testdir/test.txt": {
+    "kind": "file",
+    "sha256": "5a5f16e01faf8adf92eb4499a2d3e93010c4b41dbb7f698f4a8466d9f58e6dd2"
+   },
+   "/testemptydir": {
+    "kind": "dir"
+   },
+   "/testlink": {
+    "kind": "symlink",
+    "link": "test.txt"
+   }
+  },
+  "summary": "RAR 4 archive"
+ },
+ "rar5_compressed.rar": {
+  "entries": {
+   "/test.bin": {
+    "kind": "file",
+    "sha256": "588870a2dade35c2650fbb7898c9a9c7f21fce7c281198604e8d0c9737f2c375"
+   }
+  },
+  "summary": "RAR 5 archive"
+ },
+ "rar5_hardlink.rar": {
+  "entries": {
+   "/file.txt": {
+    "kind": "file",
+    "sha256": "a883dafc480d466ee04e0d6da986bd78eb1fdd2178d04693723da3a8f95d42f4"
+   },
+   "/hardlink.txt": {
+    "kind": "file",
+    "link": "file.txt",
+    "sha256": "a883dafc480d466ee04e0d6da986bd78eb1fdd2178d04693723da3a8f95d42f4"
+   }
+  },
+  "summary": "RAR 5 archive"
+ },
+ "rar5_multiarchive.part01.rar": {
+  "entries": {
+   "/home": {
+    "kind": "dir"
+   },
+   "/home/antek": {
+    "kind": "dir"
+   },
+   "/home/antek/temp": {
+    "kind": "dir"
+   },
+   "/home/antek/temp/build": {
+    "kind": "dir"
+   },
+   "/home/antek/temp/build/unrar5": {
+    "kind": "dir"
+   },
+   "/home/antek/temp/build/unrar5/libarchive": {
+    "kind": "dir"
+   },
+   "/home/antek/temp/build/unrar5/libarchive/bin": {
+    "kind": "dir"
+   },
+   "/home/antek/temp/build/unrar5/libarchive/bin/bsdcat_test": {
+    "error": "continues into the next volume",
+    "kind": "file"
+   }
+  },
+  "summary": "RAR 5 archive (one volume of a set)"
+ },
+ "rar5_owner.rar": {
+  "entries": {
+   "/nobody.txt": {
+    "kind": "file",
+    "sha256": "5b503791b99ba19bba0a35fb9e1ba735a4ce20bd59b9bf3e1b624722d3fb4f9d"
+   },
+   "/numeric.txt": {
+    "kind": "file",
+    "sha256": "c41c64ef407bf222968822b03205813b0d987ae05c06b7c1a765957ed5e02661"
+   },
+   "/root.txt": {
+    "kind": "file",
+    "sha256": "a883dafc480d466ee04e0d6da986bd78eb1fdd2178d04693723da3a8f95d42f4"
+   }
+  },
+  "summary": "RAR 5 archive"
+ },
+ "rar5_stored.rar": {
+  "entries": {
+   "/helloworld.txt": {
+    "kind": "file",
+    "sha256": "fef9ad8cf601b43f76c6320075f62267c6e5c0a526d750a70b80c919a4a0aad8"
+   }
+  },
+  "summary": "RAR 5 archive"
+ },
+ "rar5_symlink.rar": {
+  "entries": {
+   "/dir": {
+    "kind": "dir"
+   },
+   "/dirlink": {
+    "kind": "symlink",
+    "link": "dir"
+   },
+   "/file.txt": {
+    "kind": "file",
+    "sha256": "a883dafc480d466ee04e0d6da986bd78eb1fdd2178d04693723da3a8f95d42f4"
+   },
+   "/symlink.txt": {
+    "kind": "symlink",
+    "link": "file.txt"
+   }
+  },
+  "summary": "RAR 5 archive"
+ },
+ "rar5_unicode.rar": {
+  "entries": {
+   "/Ⓗⓐⓡⓓ Ⓛⓘⓝⓚ.txt": {
+    "kind": "file",
+    "link": "👋🌎.txt",
+    "sha256": "315f5bdb76d078c43b8ac0064e4a0164612b1fce77c869345bfc94c75894edd3"
+   },
+   "/𝒮𝓎𝓂𝒷𝑜𝓁𝒾𝒸 𝐿𝒾𝓃𝓀.txt": {
+    "kind": "symlink",
+    "link": "👋🌎.txt"
+   },
+   "/👋🌎.txt": {
+    "kind": "file",
+    "sha256": "315f5bdb76d078c43b8ac0064e4a0164612b1fce77c869345bfc94c75894edd3"
+   }
+  },
+  "summary": "RAR 5 archive"
+ },
+ "rar5_win32.rar": {
+  "entries": {
+   "/test.bin": {
+    "kind": "file",
+    "sha256": "588870a2dade35c2650fbb7898c9a9c7f21fce7c281198604e8d0c9737f2c375"
+   },
+   "/test1.bin": {
+    "kind": "file",
+    "sha256": "7d89f86f9f69d744ffff3fc043e15bf89fc3ffc134ffcbb31d164a99bb8b67b0"
+   },
+   "/test2.bin": {
+    "kind": "file",
+    "sha256": "f81e6fceeeab366306b23466bf6bb3aac2875e0906dc20a8652be0696ceb15a2"
+   },
+   "/test3.bin": {
+    "kind": "file",
+    "sha256": "5e621f2b6ce8fed758c3df8221f994eda55d1e432c7cc4349c34a30ec2e1c43d"
+   },
+   "/test4.bin": {
+    "kind": "file",
+    "sha256": "2627f40180217252956edb9a426e8d3e344adaf89019d3bccbe04f6c3416dcdd"
+   },
+   "/test5.bin": {
+    "kind": "file",
+    "sha256": "b0622b648b174abd9c5f3965155bbcc82c642f997ab8949add0a8632bf94e636"
+   },
+   "/test6.bin": {
+    "kind": "file",
+    "sha256": "0b79ce23670b7c2e5a0d4b62f0de7b0c745522be9ed6a9ec70da6991c2f010f2"
+   },
+   "/testdir": {
+    "kind": "dir"
+   }
+  },
+  "summary": "RAR 5 archive"
+ },
+ "rar_encryption_header.rar": {
+  "error": "the RAR headers are encrypted (file names too); they are not decrypted"
+ },
+ "rar_unicode.rar": {
+  "entries": {
+   "/abcdefghijklmnopqrsテスト.txt": {
+    "kind": "file",
+    "sha256": "84674f2bcd7325f909505e1532c6a07fdd33d441168618f5aa24f8346f6bec6e"
+   },
+   "/表だよ": {
+    "kind": "dir"
+   },
+   "/表だよ/ファイル": {
+    "kind": "symlink",
+    "link": "漢字長いファイル名long-filename-in-漢字.txt"
+   },
+   "/表だよ/新しいフォルダ": {
+    "kind": "dir"
+   },
+   "/表だよ/新しいフォルダ/新規テキスト ドキュメント.txt": {
+    "kind": "file",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "/表だよ/漢字長いファイル名long-filename-in-漢字.txt": {
+    "kind": "file",
+    "sha256": "7faabe854be71defacd1fd3b0403f2c54f446dd60a46db60b7d823cf988a6deb"
+   }
+  },
+  "summary": "RAR 4 archive"
+ },
+ "rar_windows.rar": {
+  "entries": {
+   "/test.txt": {
+    "kind": "file",
+    "sha256": "2d45c5f87d1b6cef59a1d67a0ddeea9c75a7df81e5b64d30ecff39199b411bd9"
+   },
+   "/testdir": {
+    "kind": "dir"
+   },
+   "/testdir/test.txt": {
+    "kind": "file",
+    "sha256": "2d45c5f87d1b6cef59a1d67a0ddeea9c75a7df81e5b64d30ecff39199b411bd9"
+   },
+   "/testemptydir": {
+    "kind": "dir"
+   },
+   "/testshortcut.lnk": {
+    "kind": "file",
+    "sha256": "08b633f146f22534956b11bbc92e85f3f975e2820ecb892f958db5ae7bd7cf1f"
+   }
+  },
+  "summary": "RAR 4 archive"
+ }
+}

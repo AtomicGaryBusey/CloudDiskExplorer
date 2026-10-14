@@ -1,0 +1,109 @@
+# Archives over range reads
+
+Evidence often arrives packed: a triage collection zipped by a responder, a `tar.gz` of `/var/log`, a 7z or
+RAR file found in a user's profile, a Windows update cabinet, or a whole disk image inside a zip. Cloud
+Disk Explorer opens these the way it opens disk images, from a blob, any HTTPS URL with range requests, or a
+local file, and reads only what it needs. Code: `cdexp/archive/`, `cdexp/inner.py`.
+
+## How each format suits range reads
+
+| Format | Where the file list is | Reading one member | Listing a remote archive |
+|---|---|---|---|
+| zip | central directory at the end | its own bytes: stored ones directly, others decompressed alone | one read near the end (the end record and the directory) |
+| tar | a header before each member | its own bytes, directly | one header per member; the page cache fetches 1 MiB at a time, so many small members share a read |
+| tar.gz, tar.bz2, tar.xz | inside the compressed stream | decompress up to the member | the whole archive, once |
+| .gz, .bz2, .xz (not a tar) | one member | decompress up to the offset | the whole file, once, to learn the size |
+| 7z | header at the end (usually compressed itself) | decompress its "folder" up to the member; a solid archive puts many files in one folder | two or three reads |
+| cab | header, folders and files at the start | decompress its folder up to the member (MSZIP, LZX) | one or two reads |
+| RAR 4 and 5 | a header before each member | stored members directly; compressed ones through bsdtar or 7-Zip | one header per member |
+
+`stream.Decompressed` gives any compressed stream a seekable face. For zlib streams (gzip and deflate) it
+keeps a copy of the decompressor every 16 MiB of output on the first pass, so a later read restarts at most
+16 MiB before the wanted offset; bzip2 and LZMA decompressors cannot be copied, so a read behind the current
+position starts again from the beginning. Concatenated gzip, bzip2 and xz streams (pigz, pbzip2, `cat a.gz
+b.gz`) are read on, and counted. When the source is remote, compressed input is fetched ahead in 32 MiB
+batches; a compressed zip member's bytes are fetched in one go before it is decompressed.
+
+## What is decompressed here, and what is not
+
+Decompressed by Cloud Disk Explorer itself, with Python's zlib, bz2 and lzma modules (zlib, bzip2 and
+liblzma underneath) and its own code:
+
+- zip: stored, deflate, bzip2, LZMA (method 14), xz (95).
+- tar inside gzip, bzip2 or xz; GNU and pax sparse members (holes read as zeros).
+- 7z: LZMA, LZMA2, Deflate, BZip2 and Copy, followed by the branch filters for x86 (BCJ), ARM, ARM Thumb,
+  PowerPC, SPARC and IA-64, and by Delta. liblzma runs those filters only in front of LZMA or LZMA2, so the
+  output of Deflate, BZip2, Copy and LZMA1 is passed to liblzma as LZMA2 "uncompressed" chunks; the LZMA2
+  end marker then makes the filters give up the bytes they hold back (LZMA1 has no end marker in 7z, so its
+  end is known only from the folder's size).
+- cab: none, MSZIP (each 32 KiB block a deflate stream primed with the previous block's output) and LZX
+  (window 2^15 to 2^21, Intel E8 translation, uncompressed blocks, matches that run on into the next
+  block). The LZX decoder is our own, written from [MS-PATCH] with the frame and alignment rules libmspack
+  follows.
+
+Read through an external program, when one is installed: libarchive's `bsdtar` first, then 7-Zip (`7zz` or
+`7z`). This covers RAR compression (RARLAB's unrar licence forbids using its code to re-create the RAR
+compressor, and no other free decoder is packaged for Python), 7z BCJ2, PPMd, Zstandard and the ARM64 and
+RISC-V filters (Python's lzma module does not expose them), and zip Deflate64, PPMd and Zstandard. The
+whole archive is passed to the program (through a pipe for zip and RAR, as a temporary copy for 7z, which
+must be seekable) and the one member is written to a temporary file. A program that does not finish within
+a deadline (30 seconds, or 2 MiB/s of archive if longer) is stopped: libarchive's own test suite has a RAR
+file that sends bsdtar 3.7.7 into a loop. What neither program reads (Zstandard plus SPARC in 7z, Quantum in
+cabinets) is listed with the reason.
+
+Not decrypted, but listed with what protects them: zip ZipCrypto and AES, 7z AES (an encrypted 7z file list
+cannot be listed at all), RAR encryption (likewise for encrypted RAR headers).
+
+Not read across parts: split zips, multi-volume RAR sets and cabinet sets. Members wholly inside the part
+given are read; those that continue into another part are listed with the reason.
+
+## Names, duplicates and hostile archives
+
+Member names are evidence. They are kept as stored and shown with the same escapes as file system names: a
+`..` component becomes `\x2E\x2E` (shown as a name, never followed), a leading `/` or a drive letter is
+dropped from the path and kept as a note, bytes that are not valid in the name's encoding are shown as
+`\xNN`. Zip names are UTF-8 when flagged or when they decode as UTF-8 (macOS Archive Utility does not set
+the flag), otherwise code page 437; RAR 4 names use its own Unicode encoding when present; cabinet names are
+UTF-8 when flagged, otherwise taken as Windows-1252 (the writer's ANSI code page is not recorded).
+
+When an archive stores the same path more than once, the last copy (the one an extraction keeps) has the
+name and earlier copies are named `NAME;1`, `NAME;2`, ... A file whose path a directory also has is renamed
+the same way. Directories with no entry of their own are made up from the paths below them, and say so.
+
+Counts and sizes read from an archive are checked before they are used: a 7z header that claims more items
+than it has bytes, a RAR 5 header over the 2 MiB the format allows, or a 7z header past the end of the file
+is refused with a reason. Errors a damaged archive causes in the readers are reported as such, never as a
+crash. 105 malformed archives from libarchive's and libmspack's test suites (10 7z, 59 cab, 35 RAR, one
+compressed RAR) were run through the readers, every member read: each gives a listing or a reason, none
+crashes, and the one that sends bsdtar into a loop is stopped at the 30-second deadline (two are kept in
+`tests/fixtures/archives/libarchive/`).
+
+## A disk image inside an archive, or an archive inside a disk
+
+`inner:SOURCE#[VOLUME:]PATH` opens one file of another source as a disk. The file is found through the
+volume's index and read the way `cat` reads it, so the outer source can be an archive (a VHDX in a zip) or
+any file system Cloud Disk Explorer reads (a zip, ISO or VHDX on an NTFS volume of a cloud disk). Containers
+inside are unwrapped as usual (VHD, VHDX, DMG), and an archive inside is browsed as volume 0:
+
+```sh
+cdexp info 'inner:evidence.zip#/images/web01.vhdx'          # VHDX, dynamic, ...; /images/web01.vhdx in volume 0 of evidence.zip
+cdexp ls 'inner:vm-disk#1:/Users/bob/Downloads/loot.7z' /   # a 7z on volume 1 of a saved cloud disk
+```
+
+Where the file's bytes lie unchanged in the outer source (a stored member, any file of a file system),
+reads go straight to them and are fetched in batches. Inside a compressed member every read is a
+decompression; random access into a deflated disk image restarts up to 16 MiB back and is slow. Storing a
+disk image in a zip without compression (`zip -0`) keeps it fast to read.
+
+## Tested on
+
+- Archives made for the tests (`tests/fixtures/make-archives.py`): Python's own zip and tar writers (fixed
+  times and owners), 7-Zip 26.04 (solid, non-solid, Deflate, Copy, BCJ + LZMA, PPMd, encrypted), gcab (MSZIP,
+  stored), GNU tar (a sparse member); and odd layouts written by hand: duplicate names, `..`, absolute and
+  drive-letter paths, a code page 437 name, a UTF-8 name without its flag, a self-extracting stub in front,
+  an encrypted member, Zip64 records.
+- libarchive's test archives: 67 7z, 7 cab and 22 RAR files, compared with bsdtar 3.7.7 and with the CRC-32
+  each 7z and RAR archive stores; 25 are kept in `tests/fixtures/archives/libarchive/` (see its README).
+- Not yet tested on: Windows-made LZX cabinets of real size (no LZX cabinet larger than a few hundred bytes
+  was at hand; LZX is checked on libarchive's three), RAR archives with Windows NTFS streams and ACLs, zip
+  archives over 4 GiB written by real tools, tar files from Solaris or AIX.

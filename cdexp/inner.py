@@ -1,0 +1,100 @@
+"""A file inside another source, read as a disk: "inner:SOURCE#[VOLUME:]PATH".
+
+SOURCE is anything cdexp opens (a saved name, URL, image path, or another prefixed source); VOLUME picks one of
+its volumes ("auto" when left out: the largest with a file system); PATH is the file. The file is found through
+the volume's index, as `cat` finds it, and read the same way, so it can sit in an archive (a VHD inside a zip in
+a blob) or in any file system cdexp reads (a zip, a VHDX or an ISO on an NTFS volume). What it holds is then
+opened like any image: a VHD, VHDX or DMG container is unwrapped, and an archive is browsed as volume 0.
+
+Reads go to the file's own bytes where they lie unchanged in the outer source (a stored archive member, an
+unfragmented or fragmented file of a file system): those are fetched in large batches. A compressed member is
+decompressed on the way, which makes random reads slow (stream.Decompressed restarts from its nearest saved
+state, up to 16 MiB back, for a zlib stream; from the member's start for others).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+
+
+def split(source: str) -> tuple[str, str, str]:
+    """(outer source, volume label, path) of an inner: source."""
+    body = source[len("inner:"):]
+    outer, sep, selector = body.rpartition("#")
+    if not sep or not outer or not selector:
+        raise ValueError("inner:SOURCE#[VOLUME:]PATH, for example inner:evidence.zip#/disk.vhd")
+    label, path = "auto", selector
+    if not selector.startswith("/"):
+        at = selector.find(":/")
+        if at <= 0:
+            raise ValueError(f"inner: the path {selector!r} must start with / (or VOLUME:/)")
+        label, path = selector[:at], selector[at + 1:]
+    return outer, label, path
+
+
+class InnerDisk(io.RawIOBase):
+    """One file of an opened volume, as a seekable disk object with the methods cdexp's readers expect."""
+
+    def __init__(self, fh, size: int, parent, volume, runs, unit: int, selector: str, what: str, close=None):
+        self.fh, self.size, self.parent, self.volume = fh, size, parent, volume
+        self.runs, self.unit = runs, unit
+        self.what = what
+        self.pos = 0
+        self._close = close
+        self.name = selector.rsplit("/", 1)[-1]
+        base = getattr(parent, "cache_path", None)
+        self.cache_path = None
+        if base is not None:
+            self.cache_path = base / f"inner-{hashlib.sha256(selector.encode()).hexdigest()[:16]}"
+            self.cache_path.mkdir(parents=True, exist_ok=True)
+        self.allocated = None
+
+    @property
+    def stats(self):
+        return getattr(self.parent, "stats", None)
+
+    def describe(self) -> str:
+        return self.what
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), max(0, self.size - self.pos))
+        if want <= 0:
+            return 0
+        self.fh.seek(self.pos)
+        data = self.fh.read(want)
+        buffer[:len(data)] = data
+        self.pos += len(data)
+        return len(data)
+
+    def prefetch_ranges(self, ranges, progress=None) -> int:
+        """Map ranges of this file to the outer source's bytes and fetch those (when the file is stored there)."""
+        if not self.runs or not getattr(self.volume, "is_contiguous", False):
+            return 0
+        from .files import _disk_ranges
+
+        mapped = []
+        for start, length in ranges:
+            mapped.extend(_disk_ranges(self.volume, self.runs, self.unit, start, start + length))
+        if not mapped:
+            return 0
+        return self.parent.prefetch_ranges(mapped, progress=progress)
+
+    def close(self):
+        if self._close is not None:
+            self._close()
+            self._close = None
+        super().close()

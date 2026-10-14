@@ -1,0 +1,378 @@
+"""Seekable views of compressed data, and the archive helpers that read through them.
+
+`Decompressed` makes a compressed stream (gzip, bzip2, xz, a raw deflate or LZMA stream inside a zip or 7z
+archive) readable at any offset. It decompresses forward from the nearest known state: for zlib streams
+(gzip, deflate) a copy of the decompressor is kept every 16 MiB of output on the first pass, so a later read
+restarts close by; bzip2 and LZMA decompressors cannot be copied, so a read behind the current position starts
+again from the beginning. Compressed input is fetched ahead in large batches when the archive is remote.
+"""
+
+from __future__ import annotations
+
+import bz2
+import io
+import lzma
+import zlib
+
+CHECKPOINT = 16 << 20   # output bytes between kept zlib states
+CHUNK = 256 << 10       # compressed bytes fed at a time
+AHEAD = 32 << 20        # compressed bytes fetched ahead from a remote archive
+
+
+class ArchiveError(Exception):
+    pass
+
+
+def root_of(fh):
+    """The disk object under a chain of SubFile windows, and the offset of `fh` in it."""
+    from ..disk import SubFile
+
+    offset = 0
+    while isinstance(fh, SubFile):
+        offset += fh.offset
+        fh = fh.parent
+    return fh, offset
+
+
+class Prefetcher:
+    """Fetches compressed input ahead in large batches when the disk under `fh` is remote."""
+
+    def __init__(self, fh):
+        root, self.base = root_of(fh)
+        self.prefetch = getattr(root, "prefetch_ranges", None)
+        self.until = 0
+
+    def need(self, offset: int, end: int | None) -> None:
+        if self.prefetch is None or offset < self.until:
+            return
+        stop = offset + AHEAD if end is None else min(end, offset + AHEAD)
+        if stop > offset:
+            try:
+                self.prefetch([(self.base + offset, stop - offset)])
+            except Exception:
+                pass  # a plain read follows anyway
+            self.until = stop
+
+
+# -- decompressor adapters: decompress(data, max) -> bytes, plus eof / needs_input / unused_data ---------
+
+class _Zlib:
+    copyable = True
+
+    def __init__(self, wbits: int, zdict: bytes | None = None, obj=None):
+        self.wbits = wbits
+        self.obj = obj or (zlib.decompressobj(wbits, zdict=zdict) if zdict else zlib.decompressobj(wbits))
+        self.tail = b""
+        self.needs_input = True
+
+    def decompress(self, data: bytes, limit: int) -> bytes:
+        try:
+            out = self.obj.decompress(self.tail + data, limit)
+        except zlib.error as exc:
+            raise ArchiveError(f"corrupt compressed data: {exc}") from None
+        self.tail = self.obj.unconsumed_tail
+        self.needs_input = not self.tail and len(out) < limit
+        return out
+
+    @property
+    def eof(self):
+        return self.obj.eof
+
+    @property
+    def unused_data(self):
+        return self.obj.unused_data
+
+    def copy(self):
+        clone = _Zlib(self.wbits, obj=self.obj.copy())
+        clone.tail, clone.needs_input = self.tail, self.needs_input
+        return clone
+
+
+class _Std:
+    """bz2 and lzma decompressor objects (they buffer input themselves; they cannot be copied)."""
+    copyable = False
+
+    def __init__(self, obj):
+        self.obj = obj
+
+    def decompress(self, data: bytes, limit: int) -> bytes:
+        try:
+            return self.obj.decompress(data, limit)
+        except (OSError, EOFError, lzma.LZMAError, ValueError) as exc:
+            raise ArchiveError(f"corrupt compressed data: {exc}") from None
+
+    @property
+    def eof(self):
+        return self.obj.eof
+
+    @property
+    def needs_input(self):
+        return self.obj.needs_input
+
+    @property
+    def unused_data(self):
+        return self.obj.unused_data
+
+
+class _Copy:
+    """Stored data (7z's Copy coder) as a decompressor, so filters can follow it."""
+    copyable = False
+
+    def __init__(self):
+        self.buffer = b""
+        self.eof = False
+        self.unused_data = b""
+
+    def decompress(self, data: bytes, limit: int) -> bytes:
+        self.buffer += data
+        out, self.buffer = self.buffer[:limit], self.buffer[limit:]
+        return out
+
+    @property
+    def needs_input(self):
+        return not self.buffer
+
+
+class Filtered:
+    """`inner`'s output run through liblzma's branch converters (BCJ for x86, ARM, ...) or Delta.
+
+    liblzma applies those filters only in front of LZMA or LZMA2, so the output is passed through as LZMA2
+    "uncompressed" chunks. Where the output ends (the inner stream's end, or `size` bytes for LZMA1, which has no
+    end marker here), the LZMA2 end marker lets the filters give up the last bytes they hold back."""
+    copyable = False
+
+    def __init__(self, inner, filters: list, size: int | None = None):
+        self.inner, self.size = inner, size
+        self.outer = lzma.LZMADecompressor(lzma.FORMAT_RAW,
+                                           filters=filters + [{"id": lzma.FILTER_LZMA2, "dict_size": 1 << 20}])
+        self.total = 0
+        self.first = True
+        self.ended = False
+
+    def decompress(self, data: bytes, limit: int) -> bytes:
+        feed = b""
+        if self.outer.needs_input and not self.ended:
+            raw = self.inner.decompress(data, max(limit, 1 << 16))
+            if self.size is not None:
+                raw = raw[:max(0, self.size - self.total)]
+            self.total += len(raw)
+            chunks = []
+            for i in range(0, len(raw), 1 << 16):
+                piece = raw[i:i + (1 << 16)]
+                chunks.append(bytes([1 if self.first else 2]) + (len(piece) - 1).to_bytes(2, "big") + piece)
+                self.first = False
+            if self.inner.eof or (self.size is not None and self.total >= self.size):
+                chunks.append(b"\0")
+                self.ended = True
+            feed = b"".join(chunks)
+        try:
+            return self.outer.decompress(feed, limit)
+        except (lzma.LZMAError, EOFError) as exc:
+            raise ArchiveError(f"corrupt filtered data: {exc}") from None
+
+    @property
+    def needs_input(self):
+        return self.outer.needs_input and not self.ended and self.inner.needs_input
+
+    @property
+    def eof(self):
+        return self.outer.eof
+
+    @property
+    def unused_data(self):
+        return b""
+
+
+def deflate():
+    return _Zlib(-15)
+
+
+def gzip_member():
+    return _Zlib(31)  # gzip header and trailer, with the CRC-32 and size checked
+
+
+def bzip2():
+    return _Std(bz2.BZ2Decompressor())
+
+
+def xz():
+    return _Std(lzma.LZMADecompressor(lzma.FORMAT_XZ))
+
+
+def lzma_raw(filters):
+    return lambda: _Std(lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=filters))
+
+
+def lzma1_filter(props: bytes) -> dict:
+    """The LZMA1 filter from its 5 property bytes (lc/lp/pb, dictionary size)."""
+    if len(props) < 5:
+        raise ArchiveError("short LZMA properties")
+    d = props[0]
+    lc, rest = d % 9, d // 9
+    lp, pb = rest % 5, rest // 5
+    return {"id": lzma.FILTER_LZMA1, "lc": lc, "lp": lp, "pb": pb,
+            "dict_size": max(4096, int.from_bytes(props[1:5], "little"))}
+
+
+def lzma2_filter(props: bytes) -> dict:
+    p = props[0] if props else 0
+    if p > 40:
+        raise ArchiveError(f"bad LZMA2 dictionary property {p}")
+    size = 0xFFFFFFFF if p == 40 else (2 | (p & 1)) << (p // 2 + 11)
+    return {"id": lzma.FILTER_LZMA2, "dict_size": max(4096, size)}
+
+
+# Members that may follow one another (concatenated gzip, bzip2 and xz streams): their first bytes.
+NEXT_MEMBER = {"gzip": b"\x1f\x8b", "bzip2": b"BZh", "xz": b"\xfd7zXZ\x00"}
+FACTORIES = {"gzip": gzip_member, "bzip2": bzip2, "xz": xz}
+
+
+class _State:
+    __slots__ = ("out", "inp", "dec", "done")
+
+    def __init__(self, out, inp, dec):
+        self.out, self.inp, self.dec, self.done = out, inp, dec, False
+
+
+class Decompressed(io.RawIOBase):
+    """A seekable, read-only view of compressed data that starts at `start` in `fh`.
+
+    `packed` limits the compressed input (None: to the end of `fh`). `size` is the decompressed size when known;
+    otherwise it is found by decompressing to the end the first time it is asked for. `multi` names a format whose
+    streams may be concatenated ("gzip", "bzip2", "xz"): decompression then goes on into the next one.
+    """
+
+    def __init__(self, fh, start: int, packed: int | None, factory, size: int | None = None, multi: str | None = None):
+        self.fh, self.start = fh, start
+        if packed is None:
+            fh.seek(0, io.SEEK_END)
+            packed = fh.tell() - start
+        self.end = start + packed
+        self.factory, self.multi = factory, multi
+        self._size = size
+        self.pos = 0
+        self._points: list[tuple[int, int, object]] = [(0, start, None)]   # (output offset, input offset, state)
+        self._live: _State | None = None
+        self._ahead = Prefetcher(fh)
+        self._starts = {start}   # input offsets where a stream begins
+        self.trailing = 0   # bytes after the last stream that are not another stream
+
+    # -- io.RawIOBase -------------------------------------------------------------------------------------
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        if whence == io.SEEK_SET:
+            self.pos = offset
+        elif whence == io.SEEK_CUR:
+            self.pos += offset
+        else:
+            self.pos = self.size + offset
+        if self.pos < 0:
+            raise ValueError("negative seek position")
+        return self.pos
+
+    @property
+    def members(self) -> int:
+        """Concatenated streams seen so far."""
+        return len(self._starts)
+
+    @property
+    def size(self) -> int:
+        if self._size is None:
+            state = self._state_at(None)
+            while not state.done:
+                self._produce(state, 1 << 20)
+            self._size = state.out
+        return self._size
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = max(0, self.size - self.pos)
+        if self._size is not None:
+            n = max(0, min(n, self._size - self.pos))
+        if n == 0:
+            return b""
+        state = self._state_at(self.pos)
+        parts, got = [], 0
+        while got < n and not state.done:
+            data = self._produce(state, n - got)
+            if data:
+                parts.append(data)
+                got += len(data)
+        self.pos += got
+        return b"".join(parts)
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+    # -- decompression -------------------------------------------------------------------------------------
+
+    def _state_at(self, target: int | None) -> _State:
+        """A decompressor positioned at output offset `target` (None: the furthest one known)."""
+        live = self._live
+        if target is None:
+            target = max(self._points[-1][0], live.out if live else 0)
+        best = max((p for p in self._points if p[0] <= target), key=lambda p: p[0])
+        if live is None or live.out > target or (best[0] > live.out and best[2] is not None):
+            out, inp, saved = best
+            dec = saved.copy() if saved is not None else self.factory()
+            live = self._live = _State(out, inp, dec)
+        while live.out < target and not live.done:
+            self._produce(live, min(target - live.out, 1 << 20))
+        return live
+
+    def _produce(self, state: _State, limit: int) -> bytes:
+        dec = state.dec
+        data = b""
+        if dec.needs_input:
+            if state.inp >= self.end:
+                if not dec.eof:
+                    raise ArchiveError(f"compressed data ends early (at output offset {state.out})")
+                state.done = True
+                return b""
+            self._ahead.need(state.inp, self.end)
+            self.fh.seek(state.inp)
+            data = self.fh.read(min(CHUNK, self.end - state.inp))
+            if not data:
+                raise ArchiveError(f"compressed data cut short at input offset {state.inp}")
+            state.inp += len(data)
+        out = dec.decompress(data, limit)
+        state.out += len(out)
+        if dec.eof:
+            self._next_member(state)
+        elif dec.copyable and state.out >= self._points[-1][0] + CHECKPOINT:
+            self._points.append((state.out, state.inp, dec.copy()))
+        return out
+
+    def _next_member(self, state: _State) -> None:
+        """After the end of one stream: the next concatenated one, or the end."""
+        rest = state.dec.unused_data
+        state.inp -= len(rest)   # the input not used by the stream that ended
+        if self.multi:
+            self.fh.seek(state.inp)
+            head = self.fh.read(16) if state.inp < self.end else b""
+            if self.multi == "xz":   # stream padding: zero bytes, a multiple of four
+                skip = len(head) - len(head.lstrip(b"\0"))
+                if skip and skip == len(head):
+                    skip = 0
+                if skip % 4 == 0 and head[skip:].startswith(NEXT_MEMBER["xz"]):
+                    state.inp += skip
+                    head = head[skip:]
+            if head.startswith(NEXT_MEMBER[self.multi]):
+                state.dec = self.factory()
+                self._starts.add(state.inp)
+                return
+            self.trailing = self.end - state.inp
+        state.done = True
+        if self._size is None:
+            self._size = state.out

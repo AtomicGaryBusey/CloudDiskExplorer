@@ -248,7 +248,11 @@ On a disk tab, the pane shows the disk's source, size, VHD type, written size an
    - `@/path/to/file.sas`, the path of a file that holds the URL (Cloud Disk Explorer re-reads the file, so a
      renewed SAS written to it is picked up),
    - the path of a local image: raw, fixed VHD, ISO/UDF, a raw CD image (BIN, MDF, NRG, CloneCD IMG)
-     or a DMG,
+     or a DMG, or of an archive (zip, tar, tar.gz, 7z, cab, RAR, ...): an archive is one volume, and the
+     Properties pane shows what it records about each member under **Archive** (compression, packed size,
+     CRC-32, encryption, ...),
+   - `inner:SOURCE#[VOLUME:]PATH`, a file inside another source opened as a disk (a VHDX in a zip, a 7z on a
+     disk's NTFS volume; see the CLI guide's [A file inside another source](cli.md#a-file-inside-another-source)),
    - `ebs://SNAPSHOT?region=REGION&profile=PROFILE`, an EBS snapshot (read with your AWS CLI sign-in),
    - `optical:DATA+DESCRIPTOR[#TRACK]`, a raw CD image and its CUE sheet, MDS or CCD (each a saved name,
      URL or path; see [Optical and Apple disk images](#optical-and-apple-disk-images)).

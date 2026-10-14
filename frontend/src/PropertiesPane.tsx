@@ -81,7 +81,8 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
   const entry: Entry = details && details.ref === listed.ref ? { ...listed, ...details } : listed;
   const ntfs = volumeInfo?.fs_type === "ntfs";
   const refs = volumeInfo?.fs_type === "refs";
-  const refLabel = ntfs ? "MFT record (segment)" : refs ? "File ID (directory:file)" : "Inode";
+  const archived = volumeInfo?.fs_type === "archive";
+  const refLabel = ntfs ? "MFT record (segment)" : refs ? "File ID (directory:file)" : archived ? "Archive reference" : "Inode";
   // ReFS: the index packs the 128-bit file ID as (directory object ID << 32) | ordinal; @N uses that number.
   const refText = (ref: number) => (refs ? `0x${Math.floor(ref / 2 ** 32).toString(16)}:0x${(ref % 2 ** 32).toString(16)}  (@${ref})` : String(ref));
   const streams = Object.entries(entry.streams ?? {});
@@ -155,6 +156,20 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           name="Shared clusters"
           value={`${formatCount(entry.refs.shared_clusters)} of ${formatCount(entry.refs.clusters)}: other files point at the same clusters (block clone or deduplication)`}
         />
+      )}
+      {entry.archive && entry.archive.length > 0 && (
+        <>
+          <div className="prop-section">Archive</div>
+          {entry.archive.map(([label, value]) => (
+            <Prop
+              key={label}
+              name={label.charAt(0).toUpperCase() + label.slice(1)}
+              value={value}
+              mono={label === "CRC-32" || label === "stored name" || label === "mode"}
+              warn={label === "encrypted" ? "Encrypted: listed, not decrypted" : undefined}
+            />
+          ))}
+        </>
       )}
       {entry.valid_data_length !== null && entry.valid_data_length !== undefined && (
         <Prop

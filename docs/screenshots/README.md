@@ -48,3 +48,5 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `33-aws-snapshot-and-open.png` | Open… on an EBS volume: as on Azure, the box that allows a snapshot (a write to the AWS account) must be ticked |
 | `42-refs12-disk-overview.png` | A ReFS 1.2 volume made by Windows Server 2012 R2 (from `tests/fixtures/refs-2012r2.vhd.xz`, demo name) in the disk overview: ReFS 1.2, 64 KiB clusters, indexed |
 | `43-refs12-browsing.png` | Browsing it: the API-backdated file, a Unicode/emoji name, the renamed file, and `readme.txt`'s properties with its 1.x file ID and named streams |
+| `44-archive-overview.png` | A 7z triage archive (demo names) as a disk: format "7z archive", one volume of type archive, indexed |
+| `45-archive-browsing.png` | Browsing inside it: a member's properties with the **Archive** section (LZMA2 compression, packed size, CRC-32, its place in a solid block, Unix mode) |

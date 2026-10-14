@@ -1,0 +1,369 @@
+"""Archives as browsable volumes: zip, tar (plain, gzip, bzip2, xz), single gzip/bzip2/xz files, 7z, cab, rar.
+
+An archive in a blob (or a local file) opens like a disk image: one volume, "0", whose tree is the archive's
+file list. Listing reads only the archive's own index where it has one (zip, 7z, cab: at the end or the
+start) and the member headers otherwise (tar, rar), through the same range reads and page cache as disk
+images. A member stored without compression is read straight from its bytes; a compressed one is
+decompressed from the start of its stream (zip, cab, non-solid rar: the member; 7z: its "folder", which in a
+solid archive holds many files; tar.gz: the whole tar, with zlib states kept every 16 MiB so later reads
+restart close by).
+
+Member names come from the evidence and may be hostile. They are kept as stored where possible: "/" (and
+"\\" for formats written on Windows) separate components, empty and "." components are dropped, a ".."
+component is shown as "\\x2E\\x2E" (it never climbs out of the tree), and a leading "/" or drive letter is
+kept as a note in the member's details. When the same path is stored more than once, the last copy (the one an
+extraction keeps) has the name and earlier copies are named "NAME;1", "NAME;2", ... in archive order.
+Directories that have no entry of their own are made up from the paths below them.
+"""
+
+from __future__ import annotations
+
+import io
+import stat
+import struct
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from .stream import ArchiveError, Decompressed
+
+FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "7z": "7z",
+                "cab": "cabinet (cab)", "rar": "RAR"}
+
+
+@dataclass
+class Member:
+    stored: str                    # the name as the archive stores it (decoded)
+    kind: str                      # file | dir | symlink | other
+    size: int
+    ref: int                       # stable key: a header offset or a position in the archive's index
+    mtime: int | None = None       # ns since 1970
+    atime: int | None = None
+    ctime: int | None = None       # metadata change (tar, RAR 5 Unix) or None
+    btime: int | None = None       # creation (zip NTFS extra, 7z, RAR)
+    link: str | None = None        # symlink target, or the member a hard link names
+    hardlink: bool = False
+    attributes: int | None = None  # Windows/DOS attributes, when the archive records them
+    mode: int | None = None        # Unix mode, when the archive records it
+    backslash: bool = False        # "\\" separates components too
+    info: dict = field(default_factory=dict)   # what `stat` shows: method, packed size, CRC, owner, ...
+    # set by ArchiveFS.entries()
+    path: str = ""
+    name: str = ""
+    deleted: bool = False
+    runs: list = field(default_factory=list)
+
+
+class damage:
+    """Turns what a damaged or crafted archive makes the readers trip over into an ArchiveError."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, exc, tb):
+        if kind is not None and kind is not ArchiveError and issubclass(
+                kind, (struct.error, IndexError, KeyError, ValueError, OverflowError, EOFError, UnicodeError,
+                       StopIteration, ZeroDivisionError, MemoryError)):
+            raise ArchiveError(f"damaged archive ({kind.__name__}: {exc})") from exc
+        return False
+
+
+def dos_time(date: int, time: int) -> int | None:
+    """An MS-DOS date and time (local time of the machine that wrote it, no zone) as ns, taken as UTC."""
+    try:
+        return int(datetime(1980 + (date >> 9), (date >> 5) & 15, date & 31, time >> 11, (time >> 5) & 63,
+                            (time & 31) * 2, tzinfo=timezone.utc).timestamp()) * 1_000_000_000
+    except ValueError:
+        return None
+
+
+def filetime(value: int) -> int | None:
+    return (value - 116444736000000000) * 100 if value else None
+
+
+def mode_text(mode: int) -> str:
+    return stat.filemode(mode)
+
+
+def _visible(name: str) -> str:
+    """Names decoded with surrogateescape (bytes that are not UTF-8) shown as \\xNN, as for ext."""
+    if any("\udc80" <= c <= "\udcff" for c in name):
+        return name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+    return name
+
+
+def split_name(stored: str, backslash: bool) -> tuple[list[str], str | None]:
+    """Path components of a stored name, and a note when it was absolute or had a drive letter."""
+    name = stored.replace("\\", "/") if backslash else stored
+    note = None
+    if name.startswith("/"):
+        note = "stored with an absolute path"
+    elif len(name) >= 2 and name[1] == ":" and name[0].isalpha():
+        note = f"stored with drive {name[:2]}"
+        name = name[2:]
+    parts = []
+    for part in name.split("/"):
+        if part in ("", "."):
+            continue
+        parts.append("\\x2E\\x2E" if part == ".." else _visible(part))
+    return parts, note
+
+
+class ArchiveFS:
+    """One archive's file list. Subclasses list members (`_scan`) and open them (`_open`)."""
+
+    kind = "archive"
+    fs_type = "archive"
+
+    def __init__(self, fh, wrapper: str | None = None):
+        self.fh = fh
+        self.wrapper = wrapper          # "gzip", "bzip2", "xz" around a tar
+        self._members: list[Member] | None = None
+        self._entries: list[Member] | None = None
+        self._by_ref: dict[int, Member] = {}
+        self.problems: list[str] = []   # what stopped the listing early, and similar
+        self.comment: str | None = None
+        self.label = ""
+
+    # -- what subclasses provide ---------------------------------------------------------------------
+
+    def _scan(self) -> list[Member]:
+        raise NotImplementedError
+
+    def _open(self, member: Member):
+        raise NotImplementedError
+
+    def _member_at(self, ref: int) -> Member | None:
+        """One member from its ref without listing them all (tar, rar); None to use the full list."""
+        return None
+
+    def summary(self) -> str:
+        return FORMAT_NAMES.get(self.kind, self.kind) + " archive"
+
+    # -- the listing -------------------------------------------------------------------------------------
+
+    def members(self) -> list[Member]:
+        if self._members is None:
+            with damage():
+                self._members = self._scan()
+            self._by_ref = {m.ref: m for m in self._members}
+        return self._members
+
+    def entries(self) -> list[Member]:
+        """The tree: every member with its path, plus directories implied by paths below them."""
+        if self._entries is not None:
+            return self._entries
+        placed: dict[str, list[Member]] = {}
+        order: list[str] = []
+        for member in self.members():
+            parts, note = split_name(member.stored, member.backslash)
+            if note:
+                member.info.setdefault("note", note)
+            if not parts:
+                if member.kind != "dir":
+                    member.info.setdefault("note", "stored with an empty name")
+                    parts = ["\\x00"]
+                else:
+                    continue   # "./": the archive root itself
+            path = "/" + "/".join(parts)
+            member.path, member.name = path, parts[-1]
+            if path not in placed:
+                placed[path] = []
+                order.append(path)
+            placed[path].append(member)
+        out: list[Member] = []
+        dirs = {p for p, ms in placed.items() if any(m.kind == "dir" for m in ms)}
+        implied: set[str] = set()
+        for path in order:
+            parent = path.rsplit("/", 1)[0]
+            while parent and parent not in dirs and parent not in implied:
+                implied.add(parent)
+                parent = parent.rsplit("/", 1)[0]
+        for path in sorted(implied):
+            name = path.rsplit("/", 1)[1]
+            placed.setdefault(path, [])
+            out.append(Member(stored="", kind="dir", size=0, ref=None, path=path, name=name,
+                              info={"note": "no entry of its own in the archive (implied by the paths below it)"}))
+        for path in order:
+            ms = placed[path]
+            directories = [m for m in ms if m.kind == "dir"]
+            others = [m for m in ms if m.kind != "dir"]
+            if directories:
+                keep = directories[-1]
+                if len(directories) > 1:
+                    keep.info["copies"] = f"{len(directories)} entries for this directory; the last one is shown"
+                out.append(keep)
+            is_dir = bool(directories) or path in implied
+            for n, member in enumerate(others, 1):
+                if is_dir or n < len(others):   # earlier copies, or a file where a directory is too
+                    member.name = f"{member.name};{n}"
+                    member.path = f"{path};{n}"
+                    member.info["copies"] = (f"copy {n} of {len(others)} stored with this path" if not is_dir else
+                                             "a directory has the same path")
+                elif len(others) > 1:
+                    member.info["copies"] = f"the last of {len(others)} stored with this path (the one extraction keeps)"
+                out.append(member)
+        self._entries = out
+        return out
+
+    # -- reading -----------------------------------------------------------------------------------------
+
+    def entry(self, ref: int) -> Member:
+        with damage():
+            found = self._by_ref.get(ref) if self._members is not None else self._member_at(ref)
+        if found is None:
+            self.members()
+            found = self._by_ref.get(ref)
+        if found is None:
+            raise ArchiveError(f"no member {ref} in the archive")
+        return found
+
+    def lookup(self, path: str) -> Member | None:
+        """A member by its path in the tree (no index needed)."""
+        path = "/" + path.strip("/")
+        for member in self.entries():
+            if member.path == path:
+                return member
+        return None
+
+    def open(self, member: Member):
+        if member.kind == "dir":
+            return io.BytesIO(b"")
+        if member.hardlink and member.link is not None:
+            target = next((m for m in self.members() if m.stored.rstrip("/") == member.link.rstrip("/")
+                           and not m.hardlink and m.ref != member.ref), None)
+            if target is None:
+                raise ArchiveError(f"hard link to {member.link!r}, which is not in the archive")
+            return self.open(target)
+        if member.info.get("encrypted"):
+            raise ArchiveError(f"encrypted ({member.info['encrypted']}); not decrypted")
+        with damage():
+            return self._open(member)
+
+    def volume_runs(self, member: Member) -> list[tuple[int, int]]:
+        """(offset, length) ranges of the volume holding the member's bytes, after `open`: the data itself when
+        stored, or its compressed bytes; [] when they are not the volume's own bytes."""
+        return [(o, n) for o, n in member.runs if o is not None]
+
+    def details(self, member: Member) -> list[tuple[str, str]]:
+        """Archive facts about one member, for `stat` and the GUI."""
+        out = []
+        if member.stored:
+            parts, _ = split_name(member.stored, member.backslash)
+            if member.stored.rstrip("/") != "/".join(parts) or member.stored.startswith("/"):
+                out.append(("stored name", repr(member.stored)))
+        for key, label in (("method", "compression"), ("packed", "packed size"), ("crc32", "CRC-32"),
+                           ("encrypted", "encrypted"), ("solid", "solid"), ("mode", "mode"), ("owner", "owner"),
+                           ("host", "made on"), ("comment", "comment"), ("note", "note"), ("copies", "copies"),
+                           ("offset", "data offset"), ("stream_offset", "data offset in the decompressed tar"),
+                           ("split", "split")):
+            if member.info.get(key) not in (None, ""):
+                value = member.info[key]
+                if key == "crc32":
+                    value = f"{value:08x}"
+                elif key == "mode":
+                    value = f"{mode_text(value)} ({value & 0o7777:04o})"
+                out.append((label, str(value)))
+        if member.hardlink:
+            out.append(("hard link to", member.link))
+        return out
+
+    def describe(self) -> str:
+        text = self.summary()
+        if self._members is not None:
+            text += f", {len(self._members)} member{'' if len(self._members) == 1 else 's'}"
+        if self.label:
+            text += f", label {self.label!r}"
+        return text
+
+
+def recognize(fh) -> str | None:
+    """The archive format of the data at the start of `fh`, from its signature; None if none."""
+    try:
+        fh.seek(0)
+        head = fh.read(512)
+    except Exception:
+        return None
+    if head.startswith(b"7z\xbc\xaf\x27\x1c"):
+        return "7z"
+    if head.startswith(b"MSCF\0\0\0\0"):
+        return "cab"
+    if head.startswith((b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")):
+        return "rar"
+    if head.startswith(b"\x1f\x8b\x08"):
+        return "gzip"
+    if head.startswith(b"BZh") and head[3:4].isdigit() and head[4:10] in (b"1AY&SY", b"\x17rE8P\x90"):
+        return "bzip2"
+    if head.startswith(b"\xfd7zXZ\0"):
+        return "xz"
+    from .tar import is_tar
+
+    if len(head) == 512 and is_tar(head):
+        return "tar"
+    from .zip import find_end
+
+    if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) or find_end(fh) is not None:
+        return "zip"
+    return None
+
+
+def open_archive(fh, kind: str | None = None, name_hint: str | None = None) -> ArchiveFS:
+    with damage():
+        return _open_archive(fh, kind, name_hint)
+
+
+def _open_archive(fh, kind: str | None, name_hint: str | None) -> ArchiveFS:
+    kind = kind or recognize(fh)
+    if kind is None:
+        raise ArchiveError("not a recognized archive")
+    if kind == "zip":
+        from .zip import ZipFS
+
+        return ZipFS(fh)
+    if kind == "tar":
+        from .tar import TarFS
+
+        return TarFS(fh)
+    if kind in ("gzip", "bzip2", "xz"):
+        from .stream import FACTORIES
+        from .tar import SingleFS, TarFS, is_tar
+
+        stream = Decompressed(fh, 0, None, FACTORIES[kind], multi=kind)
+        stream.seek(0)
+        head = stream.read(512)
+        if len(head) == 512 and is_tar(head):
+            return TarFS(stream, wrapper=kind, outer=fh)
+        return SingleFS(fh, stream, kind, name_hint)
+    if kind == "7z":
+        from .sevenzip import SevenZipFS
+
+        return SevenZipFS(fh)
+    if kind == "cab":
+        from .cab import CabFS
+
+        return CabFS(fh)
+    if kind == "rar":
+        from .rar import RarFS
+
+        return RarFS(fh)
+    raise ArchiveError(f"unknown archive kind {kind}")
+
+
+def source_name(fh) -> str | None:
+    """The file name of the source under a volume (a local path or a URL's last component), if known."""
+    from .stream import root_of
+
+    root, _ = root_of(fh)
+    for attr in ("path", "url", "name"):
+        value = getattr(root, attr, None)
+        if isinstance(value, str) and value:
+            value = value.split("?", 1)[0].rstrip("/")
+            return value.rsplit("/", 1)[-1] or None
+    return None
+
+
+def details_for(fs: ArchiveFS, row) -> list[tuple[str, str]]:
+    """`cdexp stat`'s archive lines for an index row (the GUI shows the same)."""
+    if row["ref"] is None:
+        member = fs.lookup(row["path"]) if row["path"] != "/" else None
+        return fs.details(member) if member is not None else []
+    return fs.details(fs.entry(row["ref"]))
