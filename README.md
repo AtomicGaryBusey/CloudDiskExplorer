@@ -20,7 +20,7 @@ disk can be read on demand.
 
 Reading a filesystem one pointer at a time over the network costs one round trip per pointer.
 That's thousands of round trips for a Windows directory tree. Cloud Disk Explorer instead fetches the
-core metadata of NTFS, ext, XFS and ReFS in a few large parallel batches, then builds a local index. The other
+core metadata of NTFS, ext, XFS, ReFS, ISO 9660 and HFS+ in a few large parallel batches, then builds a local index. The other
 file systems are walked directory by directory; every read still goes through the page cache, which
 fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first read:
 
@@ -33,9 +33,9 @@ fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first
 | exFAT | (directory walk, own reader) | includes deleted entry sets |
 | ReFS 3.4-3.14 | the object table, then every directory table level by level (own reader) | every metadata page's checksum is recomputed and reported |
 | ReFS 1.2 | (directory walk, own reader) | every metadata block's checksum is checked |
-| ISO 9660, Joliet, Rock Ridge | (all directory records, read by pycdlib when the image opens) | one volume per tree; the trees can name files differently |
+| ISO 9660, Joliet, Rock Ridge | every directory listed by the path tables (two batches), then pycdlib reads them | one volume per tree; the trees can name files differently |
 | UDF | (directory walk, own reader: file entries and identifiers) | includes deleted identifiers; one more volume beside the ISO trees |
-| HFS+ | (catalog walk, through libfshfs) | |
+| HFS+ | the catalog, extents overflow and attributes files (one batch; in a DMG, the chunks behind them) | then the catalog walk through libfshfs |
 | APFS | (file-system tree walk, through dissect.apfs) | one volume per APFS volume in the container |
 | Archives (zip, tar, tar.gz/.bz2/.xz/.zst, 7z, cab, RAR) | the archive's own file list (zip, 7z: at the end; cab: at the start; tar, RAR: a header per member) | one volume; stored members read straight from their bytes |
 

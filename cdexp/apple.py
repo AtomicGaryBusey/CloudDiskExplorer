@@ -113,6 +113,12 @@ class HfsFS:
             raise AppleError('HFS+ needs libfshfs (pip install "CloudDiskExplorer[apple]")') from None
         self.fh = fh
         self.volume = pyfshfs.volume()
+        try:   # the catalog and its companions in one parallel batch, before libfshfs walks them (planners.py)
+            from .planners import hfs_metadata
+
+            hfs_metadata(fh)
+        except Exception:
+            pass
         fh.seek(0)
         try:
             self.volume.open_file_object(fh)

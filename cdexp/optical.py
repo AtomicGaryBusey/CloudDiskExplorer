@@ -157,6 +157,12 @@ class OpticalFS:
             raise OpticalError("reading ISO and UDF images needs pycdlib (pip install pycdlib)") from None
         self.fh = fh
         self.iso = pycdlib.PyCdlib()
+        try:   # every directory in two parallel batches, before pycdlib reads them one by one (planners.py)
+            from .planners import iso_directories
+
+            iso_directories(fh)
+        except Exception:
+            pass
         fh.seek(0)
         try:
             self.iso.open_fp(fh)

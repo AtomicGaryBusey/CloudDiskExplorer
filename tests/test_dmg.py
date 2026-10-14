@@ -101,3 +101,14 @@ def test_lzfse_bomb_is_refused_before_decompressing():
     assert udif._decompress(udif.LZFSE, lzfse.compress(b"x" * 5000), 5000) == b"x" * 5000
     with pytest.raises(udif.UdifError, match="larger than any"):
         udif._decompress(udif.ZLIB, b"", 128 << 20)
+
+
+def test_hfs_planner_reads_the_catalog_extents():
+    """The volume header's catalog, extents overflow and attributes extents: what the planner fetches in one batch."""
+    from cdexp import cli
+    from cdexp.disk import get_volume
+    from cdexp.planners import hfs_metadata
+
+    disk = cli.open_any(str(FIXTURES / "dmg-hfs-zlib.dmg"))
+    volume = get_volume(disk, "auto")
+    assert volume.fs_type == "hfs" and hfs_metadata(volume.fh) > 0

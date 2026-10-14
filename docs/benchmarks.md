@@ -83,6 +83,27 @@ same home connection (about 6-7 MiB/s).
 | Windows Server 2025 ISO (5.6 GiB) over HTTP: UDF index and structural checks | 6.8 MiB fetched | same |
 | A 201 MiB compressed DMG over HTTP: index and one small file | 6 requests, 3.1 MiB | same |
 
+## Optical and Apple images over HTTPS: prefetch planners (2026-10-14)
+
+Index of one tree of large public images, read over HTTPS from their publishers' servers from the home connection,
+cold cache each time (a new cache folder per run), by `cdexp index URL -v LABEL`. "Warm" deletes only the index:
+the page cache keeps every byte, so it measures the parsing alone. Round trip: the median of five 4 KiB range
+requests to that server.
+
+| Image (tree) | Entries | Round trip | Cold, before | Cold, with planner | Warm |
+|---|---|---|---|---|---|
+| LibreOffice 26.8.1 for macOS, DMG with HFS+ in LZFSE chunks, 299 MB (HFS+) | 18,549 | 0.19 s | 16.3 s, 55 requests, 35.4 MiB | **7.2 s**, 60 requests, 13.1 MiB | 0.7 s |
+| Ubuntu 24.04.5 live server ISO, 4.1 GB (Rock Ridge) | 1,195 | 0.47 s | 4.9 s, 8 requests, 4.5 MiB | **2.4 s**, 7 requests, 3.9 MiB | 0.6 s |
+| Debian 13.7 DVD-1 ISO, 4.0 GB (Rock Ridge) | 9,460 | 0.59 s | 7.4 s, 19 requests, 12.8 MiB | 7.5 s, 11 requests, 12.8 MiB | 1.1 s |
+| Windows Server 2025 evaluation ISO, 6.0 GB (UDF; no planner) | 1,167 | 0.09 s | 1.1 s, 7 requests, 4.9 MiB | 1.3 s | |
+
+Cold indexing was almost all waiting: sequential round trips while pycdlib read directories one by one and
+libfshfs walked the catalog. The planners (`cdexp/planners.py`) fetch that metadata in parallel batches first.
+The DMG gains most, and downloads less: only the chunks holding the catalog are fetched, where reading node by node
+pulled 1 MiB of read-ahead each time. The Debian DVD's directories are 12.8 MiB; a single 12 MiB range from that
+server takes 3.9 s, so its index is now bound by the transfer, not by round trips. UDF images already read in a
+few requests (the Windows ISO: 7), so UDF has no planner.
+
 ## Reproducing
 
 ```sh

@@ -128,3 +128,25 @@ def test_cli_and_gui(env, images, server, capfdbinary):  # noqa: F811
         assert "rocket \U0001F680.txt" in names
         response, raw = server.request("GET", vol_url("disc", label, "download", path="/random.bin"))
         assert response.status == 200 and hashlib.sha256(raw).digest() == hashlib.sha256(RANDOM).digest()
+
+
+def test_iso_planner_finds_every_directory(images):
+    """The path tables list every directory: the planner's count is the number of directories in the tree (the
+    root included) for each of the primary and Joliet descriptors, which keep separate copies of every directory."""
+    from cdexp.planners import iso_directories
+
+    with open(images["xorriso"], "rb") as fh:
+        found = iso_directories(fh)
+    disk = LocalDisk(str(images["xorriso"]))
+    tree = [e for e in get_volume(disk, "0").fs.entries() if e.kind == "dir"]
+    assert found == 2 * (len(tree) + 1)
+
+
+def test_iso_planner_batches_remote_reads(images, range_server, tmp_path):
+    """Over HTTP, opening the image costs a few requests whatever the number of directories."""
+    from cdexp.blob import RemoteDisk
+
+    url = range_server(images["xorriso"])
+    disk = RemoteDisk(url, cache_dir=tmp_path / "cache")
+    get_volume(disk, "0").fs.entries()
+    assert len(range_server.handler.requests_seen) <= 8

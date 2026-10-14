@@ -153,3 +153,18 @@ reference only (no code copied).
 - libyal by Joachim Metz: [libfshfs](https://github.com/libyal/libfshfs), [libfsapfs](https://github.com/libyal/libfsapfs),
   [libmodi](https://github.com/libyal/libmodi) (and its format documentation), [libodraw](https://github.com/libyal/libodraw).
 - [CDEmu / libmirage](https://github.com/cdemu/cdemu) (GPL-2.0): optical image formats, as a reference.
+
+## Prefetch planners (2026-10-14)
+
+Measured first ([benchmarks](../benchmarks.md#optical-and-apple-images-over-https-prefetch-planners-2026-10-14)):
+cold indexing of large remote images was 3 to 20 times slower than warm, nearly all of it round trips. Two
+planners (`cdexp/planners.py`) now fetch the metadata in parallel before the readers walk it:
+
+- ISO 9660 and Joliet: the path table of each descriptor lists every directory's first sector. One batch fetches
+  those sectors; a second fetches the rest of every directory longer than one sector (its length is in its "."
+  record). Runs before pycdlib opens the image.
+- HFS+: the volume header's extents of the catalog, extents overflow and attributes files, in one batch (in a DMG,
+  mapped to the compressed chunks behind them). Runs before libfshfs opens the volume.
+
+Not planned, after measuring: UDF (a 6 GB Windows ISO indexes in 7 requests). Not measured: APFS (no large public
+APFS image was at hand); its B-tree nodes are known level by level only, so a planner would batch per level.

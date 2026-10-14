@@ -76,20 +76,12 @@ Each row says what is done; the rest was not researched or tested yet.
 
 ## Batched prefetch planners for optical and Apple file systems
 
-Requested by the owner (2026-10-13). NTFS, ext and XFS fetch their core metadata in a few large parallel
-batches before indexing ([design/metadata-prefetch.md](docs/design/metadata-prefetch.md)); the file systems
-added on 2026-10-13 are walked directory by directory through the 1 MiB read-ahead cache. Planners would
-mostly help large remote images (DVD and Blu-ray ISOs, DMGs of full Mac disks). Not measured yet: first
-measure how many requests an index of a large remote image takes, then plan.
-
-| File system | What a planner could batch |
-|---|---|
-| ISO 9660 / Joliet / Rock Ridge | The path table lists every directory's extent: fetch all directory extents in one batch before pycdlib parses them (pycdlib reads them one by one at open) |
-| UDF | Directory file entries level by level (as the XFS planner does), then their directory data; on UDF 2.50+ the metadata file's extents in one batch |
-| HFS+ | The catalog file's extents (from the volume header) in one batch before the walk; libfshfs then reads them from the cache |
-| APFS | The object map and file-system tree nodes level by level; the B-tree node addresses are known only level by level, so batches per level |
-| DMG (container) | Map each planned range to the compressed chunks behind it in one batch (UdifDisk.prefetch_ranges already does this; the planners above would feed it) |
-| Raw CD (container) | Same: planned ranges map to raw sectors (CookedDisk.prefetch_ranges already maps them) |
+Requested by the owner (2026-10-13). **Measured and done for ISO 9660/Joliet and HFS+ (2026-10-14)**: cold indexing
+of large public images over HTTPS was mostly round trips; planners cut LibreOffice's DMG from 16.3 s to 7.2 s and
+Ubuntu's server ISO from 4.9 s to 2.4 s ([benchmarks](docs/benchmarks.md#optical-and-apple-images-over-https-prefetch-planners-2026-10-14)).
+Not needed for UDF (a 6 GB Windows ISO indexes in 7 requests). Still open: APFS (measure on a large APFS image
+first; B-tree nodes are known level by level, so batches per level), and Rock Ridge continuation areas (CE), which
+pycdlib still reads one by one (none of the measured images needed many).
 
 ## Research
 
