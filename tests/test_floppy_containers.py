@@ -93,3 +93,15 @@ def test_gui_browses_an_imagedisk_file(env, server):  # noqa: F811
     assert server.wait_job(job["id"])["status"] == "done"
     names = {row["name"] for row in server.json("GET", vol_url("imd", "0", "ls", path="/"))}
     assert {"README.TXT", "DOCS"} <= names
+
+
+def test_hostile_containers_are_bounded_and_escaped():
+    # an ImageDisk header line with a terminal escape: shown escaped
+    data = (HERE / "f720.imd").read_bytes()
+    _, what = read_imd(b"IMD \x1b[2Jevil" + data[data.index(b":"):])
+    assert "\x1b" not in what and "\\x1b[2Jevil" in what
+    # a track declaring 255 sectors of 64 KiB each, many times: refused before memory is spent
+    track = bytes([0, 0, 0, 255, 0xFF]) + bytes(range(255)) + struct.pack("<255H", *([65535] * 255)) + b"\x02\x00" * 255
+    tracks = b"".join(bytes([0, c]) + track[2:] for c in range(10))
+    with pytest.raises(FloppyError, match="not a floppy"):
+        read_imd(b"IMD 1.18: test\r\n\x1a" + tracks)

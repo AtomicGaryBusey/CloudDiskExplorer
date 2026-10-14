@@ -28,6 +28,14 @@ class FloppyError(Exception):
     pass
 
 
+MAX_IMAGE = 64 << 20   # sectors and decompressed data a floppy container may hold (real ones: under 3 MiB)
+
+
+def _visible(text: str) -> str:
+    """Text from the image shown safely: control characters (terminal escapes) as \\xNN."""
+    return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in text)
+
+
 class FloppyDisk(io.RawIOBase):
     """The sectors of a floppy container, as one raw image in memory (floppies are at most a few MiB)."""
 
@@ -84,6 +92,9 @@ class _Tracks:
         self.missing = self.deleted = self.errors = self.duplicates = 0
 
     def add(self, cylinder: int, head: int, sector: int, size: int, data: bytes | None, deleted=False, error=False):
+        self.total = getattr(self, "total", 0) + size
+        if self.total > MAX_IMAGE:
+            raise FloppyError(f"the image declares more than {MAX_IMAGE >> 20} MiB of sectors: not a floppy")
         track = self.tracks.setdefault((cylinder, head), {})
         if sector in track:
             self.duplicates += 1
@@ -184,10 +195,10 @@ def read_imd(data: bytes) -> tuple[bytes, str]:
                        deleted=kind in (3, 4, 7, 8), error=kind in (5, 6, 7, 8))
         del mode, cylinders, heads
     image = tracks.image()
-    what = f"ImageDisk image ({first.strip()}; {tracks.geometry()}"
+    what = f"ImageDisk image ({_visible(first.strip())}; {tracks.geometry()}"
     notes = tracks.notes()
     comment = comment.strip()
-    what += (f"; {notes}" if notes else "") + (f"; comment {comment[:120]!r}" if comment else "") + ")"
+    what += (f"; {notes}" if notes else "") + (f"; comment '{_visible(comment[:120])}'" if comment else "") + ")"
     return image, what
 
 
@@ -269,7 +280,7 @@ def read_td0(data: bytes) -> tuple[bytes, str]:
     what = (f"Teledisk image (version {version // 10}.{version % 10}"
             + (", advanced compression" if signature == b"td" else "") + f"; {tracks.geometry()}")
     notes = tracks.notes()
-    what += (f"; {notes}" if notes else "") + (f"; comment {comment[:120]!r}" if comment else "") + ")"
+    what += (f"; {notes}" if notes else "") + (f"; comment '{_visible(comment[:120])}'" if comment else "") + ")"
     del sides
     return image, what
 
@@ -407,6 +418,8 @@ def lzhuf_decode(data: bytes) -> bytes:
         if used() > total_bits:
             break
         if c < 256:
+            if len(out) > MAX_IMAGE:
+                raise FloppyError(f"advanced compression expands past {MAX_IMAGE >> 20} MiB: not a floppy")
             out.append(c)
             text[r] = c
             r = (r + 1) & (N - 1)
@@ -417,6 +430,8 @@ def lzhuf_decode(data: bytes) -> bytes:
                 i = (i << 1) | bits(1)
             position = high | (i & 0x3F)
             start = (r - position - 1) & (N - 1)
+            if len(out) > MAX_IMAGE:
+                raise FloppyError(f"advanced compression expands past {MAX_IMAGE >> 20} MiB: not a floppy")
             for k in range(c - 255 + THRESHOLD):
                 b = text[(start + k) & (N - 1)]
                 out.append(b)
