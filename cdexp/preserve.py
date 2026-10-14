@@ -1,0 +1,376 @@
+"""Preserve a disk as evidence: a server-side copy into a storage container the investigator controls.
+
+`cdexp azure preserve NAME --to ACCOUNT/CONTAINER[/BLOB]` asks Azure Storage to copy the source (a snapshot or a
+blob opened with `azure open`, or any SAS URL saved under NAME) into the destination with Copy Blob: the bytes go
+from Azure to Azure, never through this computer. Then it checks the copy and records what was done:
+
+- the copy finished (status, bytes, the copy ID and completion time Azure reports);
+- its written ranges are those of the source (page blobs; merged runs compared);
+- sampled ranges (the first and last MiB and up to 16 written ranges) hash the same in both;
+- cdexp finds the same volumes (partition table, file systems, sizes) in both;
+- with --sha256, the SHA-256 of the whole copy (unwritten ranges hashed as zeros without being downloaded); with
+  --compare, of the source too, and the two must match.
+
+The chain-of-custody record (JSON) is saved locally (mode 0600) and uploaded beside the copy as BLOB.custody.json;
+the copy carries cdexp metadata (source, time, SHA-256 when computed). Optionally the container is put under a
+legal hold or an unlocked time-based retention policy. cdexp never locks a policy: locking cannot be undone, and
+is left to the investigator.
+
+Authentication is the signed-in Azure AD identity (`az login`): a storage token for the data plane (it needs
+Storage Blob Data Contributor on the destination, which also allows the short read-only SAS used to verify), `az` for the management plane (legal hold, retention). No storage account key is used, and the source SAS
+URL is never put on a command line.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import random
+import socket
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote, urlsplit
+
+import requests
+
+API_VERSION = "2023-11-03"
+SAMPLE = 1 << 20
+SAMPLES = 16
+
+
+class PreserveError(RuntimeError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def blob_url(account: str, container: str, blob: str) -> str:
+    return f"https://{account}.blob.core.windows.net/{quote(container)}/{quote(blob)}"
+
+
+def storage_token() -> str:
+    """An Azure AD token for Azure Storage, from `az` (it arrives on az's output, never on a command line)."""
+    from .azure import az
+
+    token = az("account", "get-access-token", "--resource", "https://storage.azure.com/", "--query", "accessToken")
+    if not isinstance(token, str) or not token:
+        raise PreserveError("az returned no storage token; sign in with `az login`")
+    return token
+
+
+class Storage:
+    """The few Blob service calls preserve needs, with a bearer token."""
+
+    def __init__(self, token: str):
+        self.session = requests.Session()
+        self.token = token
+
+    def call(self, method: str, url: str, headers: dict | None = None, data: bytes | None = None,
+             expect=(200, 201, 202), allow=()):
+        sent = {"Authorization": f"Bearer {self.token}", "x-ms-version": API_VERSION, "x-ms-date": _http_date()}
+        sent.update(headers or {})
+        for attempt in range(4):
+            try:
+                response = self.session.request(method, url, headers=sent, data=data, timeout=60)
+            except requests.RequestException as exc:
+                if attempt == 3:
+                    raise PreserveError(f"{method} {_plain(url)}: {type(exc).__name__}") from None
+                time.sleep(2 ** attempt)
+                continue
+            if response.status_code in expect or response.status_code in allow:
+                return response
+            if response.status_code >= 500 and attempt < 3:
+                time.sleep(2 ** attempt)
+                continue
+            code = response.headers.get("x-ms-error-code", "")
+            hint = ""
+            if code in ("AuthorizationPermissionMismatch", "AuthorizationFailure"):
+                hint = " (your sign-in needs Storage Blob Data Contributor on the destination)"
+            elif code == "CannotVerifyCopySource":
+                hint = " (Azure could not read the source: has its SAS expired? `cdexp azure renew` renews it)"
+            raise PreserveError(f"{method} {_plain(url)}: HTTP {response.status_code} {code}{hint}")
+        raise PreserveError(f"{method} {_plain(url)} failed")
+
+    def container_exists(self, account: str, container: str) -> bool:
+        url = f"https://{account}.blob.core.windows.net/{quote(container)}?restype=container"
+        return self.call("HEAD", url, expect=(200,), allow=(404,)).status_code == 200
+
+    def create_container(self, account: str, container: str) -> None:
+        self.call("PUT", f"https://{account}.blob.core.windows.net/{quote(container)}?restype=container",
+                  expect=(201,))
+
+    def properties(self, url: str) -> dict | None:
+        response = self.call("HEAD", url, expect=(200,), allow=(404,))
+        if response.status_code == 404:
+            return None
+        return {k.lower(): v for k, v in response.headers.items()}
+
+    def start_copy(self, url: str, source: str, metadata: dict) -> dict:
+        headers = {"x-ms-copy-source": source, "If-None-Match": "*"}   # never overwrite an existing blob
+        headers.update({f"x-ms-meta-{k}": v for k, v in metadata.items()})
+        response = self.call("PUT", url, headers=headers, expect=(202,))
+        return {"copy_id": response.headers.get("x-ms-copy-id"), "status": response.headers.get("x-ms-copy-status")}
+
+    def put_block_blob(self, url: str, data: bytes, content_type: str) -> None:
+        self.call("PUT", url, headers={"x-ms-blob-type": "BlockBlob", "Content-Type": content_type,
+                                       "If-None-Match": "*"}, data=data, expect=(201,))
+
+
+def _http_date() -> str:
+    from email.utils import formatdate
+
+    return formatdate(usegmt=True)
+
+
+def _plain(url: str) -> str:
+    """A URL without its query (a SAS is never shown)."""
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}{parts.path}"
+
+
+def _merged(ranges) -> list[tuple[int, int]]:
+    out: list[list[int]] = []
+    for start, end in sorted(ranges or []):
+        if out and start <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], end)
+        else:
+            out.append([start, end])
+    return [(a, b) for a, b in out]
+
+
+def _read(disk, offset: int, length: int) -> bytes:
+    disk.seek(offset)
+    return disk.read(length)
+
+
+def sha256_of(disk, log=None, label: str = "copy", chunk: int = 8 << 20, workers: int = 8) -> str:
+    """SHA-256 of a whole remote disk, read straight from its URL in parallel ranged GETs (not through cdexp's
+    page cache, which would keep a second copy of the disk on this computer). Ranges a page blob reports as
+    unwritten are hashed as zeros without a request."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    allocated = getattr(disk, "allocated", None)
+    written = _merged(allocated) if allocated is not None else [(0, disk.size)]
+    pieces: list[tuple[int, int, bool]] = []   # offset, length, fetch
+    position = 0
+    for start, end in written + [(disk.size, disk.size)]:
+        while position < start:
+            n = min(chunk, start - position)
+            pieces.append((position, n, False))
+            position += n
+        while position < end:
+            n = min(chunk, end - position)
+            pieces.append((position, n, True))
+            position += n
+    local = threading.local()
+
+    def fetch(piece):
+        offset, length, wanted = piece
+        if not wanted:
+            return bytes(length)
+        session = getattr(local, "session", None)
+        if session is None:
+            session = local.session = requests.Session()
+        for attempt in range(4):
+            try:
+                response = session.get(disk.url, headers={"Range": f"bytes={offset}-{offset + length - 1}",
+                                                          "x-ms-version": API_VERSION}, timeout=120)
+                if response.status_code == 206 and len(response.content) == length:
+                    return response.content
+                problem = f"HTTP {response.status_code}, {len(response.content)} bytes"
+            except requests.RequestException as exc:
+                problem = type(exc).__name__
+            if attempt == 3:
+                raise PreserveError(f"reading the {label} at {offset}: {problem}")
+            time.sleep(2 ** attempt)
+
+    digest, done, last_log = hashlib.sha256(), 0, time.monotonic()
+    started = last_log
+    with ThreadPoolExecutor(workers) as pool:
+        for i in range(0, len(pieces), workers * 4):   # a bounded window keeps memory to about 32 chunks
+            for data in pool.map(fetch, pieces[i:i + workers * 4]):
+                digest.update(data)
+                done += len(data)
+            if log and time.monotonic() - last_log > 10:
+                rate = done / max(1e-6, time.monotonic() - started) / 1e6
+                log(f"  hashing the {label}: {done * 100 // max(1, disk.size)}% ({rate:.1f} MB/s, zeros included)")
+                last_log = time.monotonic()
+    return digest.hexdigest()
+
+
+def compare(source, copy, log, samples: int = SAMPLES) -> dict:
+    """What can be checked cheaply: sizes, written ranges, sampled hashes, the volumes cdexp finds."""
+    from .disk import volumes
+
+    result: dict = {"size_matches": source.size == copy.size}
+    src_ranges = _merged(getattr(source, "allocated", None)) if getattr(source, "allocated", None) is not None else None
+    dst_ranges = _merged(getattr(copy, "allocated", None)) if getattr(copy, "allocated", None) is not None else None
+    if src_ranges is not None and dst_ranges is not None:
+        result["written_ranges"] = {"source": len(src_ranges), "copy": len(dst_ranges),
+                                    "source_bytes": sum(b - a for a, b in src_ranges),
+                                    "copy_bytes": sum(b - a for a, b in dst_ranges),
+                                    "match": src_ranges == dst_ranges}
+    picks = [(0, min(SAMPLE, source.size))]
+    if source.size > SAMPLE:
+        picks.append((source.size - SAMPLE, SAMPLE))
+    pool = [(a, min(b - a, SAMPLE)) for a, b in (src_ranges or [])] or \
+        [(o, min(SAMPLE, source.size - o)) for o in range(0, source.size, max(SAMPLE, source.size // 64))]
+    rng = random.Random(source.size)   # reproducible picks for the same source
+    picks += rng.sample(pool, min(samples, len(pool)))
+    picks = sorted(set(picks))
+    mismatched = []
+    for offset, length in picks:
+        a = hashlib.sha256(_read(source, offset, length)).hexdigest()
+        b = hashlib.sha256(_read(copy, offset, length)).hexdigest()
+        if a != b:
+            mismatched.append(offset)
+    result["samples"] = {"count": len(picks), "bytes": sum(n for _, n in picks), "mismatched_offsets": mismatched}
+    log(f"  {len(picks)} sampled ranges: {'all match' if not mismatched else f'{len(mismatched)} differ'}")
+
+    def layout(disk):
+        return [{"label": v.label, "offset": v.offset, "size": v.size, "fs": v.fs_type} for v in volumes(disk)]
+
+    try:
+        src_layout, dst_layout = layout(source), layout(copy)
+        result["volumes"] = {"source": src_layout, "match": src_layout == dst_layout}
+    except Exception as exc:   # a layout cdexp cannot read is a note, not a failed preservation
+        result["volumes"] = {"error": f"{type(exc).__name__}: {exc}"}
+    result["ok"] = (result["size_matches"] and not mismatched
+                    and result.get("written_ranges", {}).get("match", True)
+                    and result.get("volumes", {}).get("match", True))
+    return result
+
+
+def wait_for_copy(store: Storage, url: str, log, poll: float = 5.0, timeout: float | None = None) -> dict:
+    started, last = time.monotonic(), ""
+    while True:
+        props = store.properties(url)
+        if props is None:
+            raise PreserveError("the destination blob disappeared while copying")
+        status = props.get("x-ms-copy-status", "")
+        progress = props.get("x-ms-copy-progress", "")
+        if status == "success":
+            return props
+        if status in ("failed", "aborted"):
+            raise PreserveError(f"the copy {status}: {props.get('x-ms-copy-status-description', '')}")
+        if progress != last:
+            done, _, total = progress.partition("/")
+            if done and total and total != "0":
+                log(f"  copying: {int(done) * 100 // int(total)}% ({int(done) >> 20} of {int(total) >> 20} MiB)")
+            last = progress
+        if timeout is not None and time.monotonic() - started > timeout:
+            raise PreserveError("the copy is still running; rerun with --resume to wait for it and verify")
+        time.sleep(poll)
+
+
+def examiner() -> str:
+    from .azure import AzureError, az
+
+    try:
+        return az("account", "show", "--query", "user.name") or "unknown"
+    except AzureError:
+        return "unknown"
+
+
+def preserve(name: str, source_url: str, source_info: dict, account: str, container: str, blob: str, *, log,
+             create_container: bool = False, resume: bool = False, sha256: bool = False, compare_full: bool = False,
+             legal_hold: str | None = None, retention_days: int | None = None, subscription: str | None = None,
+             custody_dir: Path, read_url=None, tool_version: str = "",
+             command: str = "") -> dict:
+    """Copy, verify and record. `read_url(account, container, blob)` returns a short read-only SAS for the copy."""
+    from .blob import RemoteDisk, redact
+
+    record: dict = {"tool": "Cloud Disk Explorer", "version": tool_version, "command": command,
+                    "examiner": examiner(), "host": socket.gethostname(), "started": _now(),
+                    "source": {"name": name, "url": redact(source_url), **source_info}}
+    store = Storage(storage_token())
+    if not store.container_exists(account, container):
+        if not create_container:
+            raise PreserveError(f"no container {container!r} in {account} (or no access to it); --create-container "
+                                f"makes it")
+        log(f"creating container {account}/{container}")
+        store.create_container(account, container)
+    url = blob_url(account, container, blob)
+    record["destination"] = {"account": account, "container": container, "blob": blob, "url": url}
+    log(f"reading the source ({redact(source_url)})")
+    source = RemoteDisk(source_url)   # not through the page cache: hashing would keep a whole second copy
+    record["source"].update(size=source.size, etag=source.etag, last_modified=source.last_modified,
+                            blob_type=source.blob_type)
+    existing = store.properties(url)
+    if existing is not None and not resume:
+        raise PreserveError(f"{account}/{container}/{blob} already exists; choose another name, or --resume to "
+                            f"wait for and verify a copy started earlier")
+    if existing is None:
+        metadata = {"cdexpsource": name, "cdexppreserved": record["started"]}
+        log(f"starting the server-side copy to {account}/{container}/{blob}")
+        started = store.start_copy(url, source_url, metadata)
+        record["destination"]["copy_id"] = started["copy_id"]
+    else:
+        log("waiting for the copy started earlier")
+        record["destination"]["copy_id"] = existing.get("x-ms-copy-id")
+        record["destination"]["resumed"] = "the copy was started by an earlier run; this run waited for it and verified"
+    props = wait_for_copy(store, url, log)
+    record["destination"].update(copy_status=props.get("x-ms-copy-status"),
+                                 copy_completed=props.get("x-ms-copy-completion-time"),
+                                 copy_source=_plain(props.get("x-ms-copy-source", "")) or None,
+                                 size=int(props.get("content-length", 0)), etag=props.get("etag", "").strip('"'),
+                                 blob_type=props.get("x-ms-blob-type"))
+    log("copy finished; verifying")
+    copy = RemoteDisk(read_url(account, container, blob))
+    verification = compare(source, copy, log)
+    if sha256 or compare_full:
+        log("hashing the copy")
+        verification["sha256"] = sha256_of(copy, log, "copy")
+        if compare_full:
+            log("hashing the source")
+            verification["source_sha256"] = sha256_of(source, log, "source")
+            verification["full_match"] = verification["source_sha256"] == verification["sha256"]
+            verification["ok"] = verification["ok"] and verification["full_match"]
+    record["verification"] = verification
+    if verification.get("sha256"):
+        meta = {"x-ms-meta-cdexpsource": name, "x-ms-meta-cdexppreserved": record["started"],
+                "x-ms-meta-cdexpsha256": verification["sha256"]}
+        store.call("PUT", url + "?comp=metadata", headers=meta, expect=(200,))
+    if verification["ok"]:
+        record["protection"] = protect(account, container, legal_hold, retention_days, subscription, log)
+    elif legal_hold or retention_days:
+        record["protection"] = {"skipped": "the copy did not verify"}
+    record["finished"] = _now()
+    text = json.dumps(record, indent=2) + "\n"
+    custody_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    local = custody_dir / f"{account}_{container}_{blob.replace('/', '_')}.custody.json"
+    fd = os.open(local, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    store.put_block_blob(url + ".custody.json", text.encode(), "application/json")
+    record["custody_file"] = str(local)
+    log(f"chain-of-custody record: {local} and {account}/{container}/{blob}.custody.json")
+    if not verification["ok"]:
+        raise PreserveError(f"the copy does not verify (see {local})")
+    return record
+
+
+def protect(account: str, container: str, legal_hold: str | None, retention_days: int | None,
+            subscription: str | None, log) -> dict:
+    """A legal hold and/or an unlocked time-based retention policy on the container (management plane)."""
+    from .azure import az
+
+    done: dict = {}
+    sub = {"subscription": subscription} if subscription else {}
+    if legal_hold:
+        az("storage", "container", "legal-hold", "set", "--account-name", account, "--container-name", container,
+           "--tags", legal_hold, **sub)
+        done["legal_hold"] = legal_hold
+        log(f"legal hold {legal_hold!r} set on {account}/{container}")
+    if retention_days:
+        az("storage", "container", "immutability-policy", "create", "--account-name", account,
+           "--container-name", container, "--period", str(retention_days), **sub)
+        done["retention_days"] = retention_days
+        done["retention_state"] = "unlocked (lock it yourself in the portal or with az when ready; locking is final)"
+        log(f"time-based retention of {retention_days} days (unlocked) on {account}/{container}")
+    return done

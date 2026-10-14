@@ -521,6 +521,35 @@ class App:
         job = self.jobs.start("azure", f"Open {target.strip().rsplit('/', 1)[-1]} as {name}", work, disk=name)
         return {"job": job.to_json()}
 
+    def azure_preserve(self, name: str, body: dict) -> dict:
+        """`cdexp azure preserve` as a job: the copy runs server-side, then the checks; minutes for a large disk."""
+        if name not in cli._load_sources():
+            raise ApiError(404, f"no saved disk {name!r}", "not_found")
+        to = body.get("to")
+        if not isinstance(to, str) or not re.fullmatch(r"[a-z0-9]{3,24}/[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?(/[^\x00-\x1f]{1,1024})?", to):
+            raise ApiError(400, "to must be ACCOUNT/CONTAINER[/BLOB] (Azure account and container naming)", "bad_request")
+        hold = body.get("legal_hold")
+        if hold is not None and (not isinstance(hold, str) or not re.fullmatch(r"[A-Za-z0-9]{3,23}", hold)):
+            raise ApiError(400, "legal_hold must be 3 to 23 letters and digits", "bad_request")
+        days = body.get("retention_days")
+        if days is not None and (not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 146000):
+            raise ApiError(400, "retention_days must be 1 to 146000", "bad_request")
+        flags = {k: body.get(k) is True for k in ("create_container", "sha256", "compare", "resume")}
+
+        def work(job):
+            record = _azure_call(lambda: cli.azure_preserve(
+                name, to, lambda message: job.update(str(message).strip(), None), legal_hold=hold,
+                retention_days=days, create_container=flags["create_container"], sha256=flags["sha256"],
+                compare_full=flags["compare"], resume=flags["resume"]))
+            job.meta["custody"] = record["custody_file"]
+            d = record["destination"]
+            return (f"Preserved {name} as {d['account']}/{d['container']}/{d['blob']}, verified"
+                    + (f"; SHA-256 {record['verification']['sha256']}" if record["verification"].get("sha256") else "")
+                    + f"; custody record {record['custody_file']}")
+
+        job = self.jobs.start("azure", f"Preserve {name} to {to}", work, disk=name)
+        return {"job": job.to_json()}
+
     def aws_open(self, body):
         """`cdexp aws open` as a job: snapshotting a volume takes minutes."""
         target, name = body.get("target"), body.get("name")
@@ -941,6 +970,8 @@ class Handler(BaseHTTPRequestHandler):
                 held = app.held_key(blob["account"]) if blob and opened.get("signed_with") == "secondary key" else None
                 return self._json(200, _azure_call(lambda: {"expires": cli.azure_renew(
                     name, _duration(body.get("duration", "4h")), lambda *_: None, key=held)["expires"]}))
+            case ("POST", "azure", "opened", name, "preserve"):
+                return self._json(202, app.azure_preserve(name, self._body()))
             case ("POST", "azure", "opened", name, "close"):
                 body = self._body()
                 entry = cli._azure_state().get(name)

@@ -90,6 +90,7 @@ tools.
 | [`azure disks`](#azure-disks) | List managed disks and snapshots | no |
 | [`azure open`](#azure-open) | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it | no |
 | [`azure renew`](#azure-renew) | Grant a new SAS for a name opened with `azure open` | no |
+| [`azure preserve`](#azure-preserve) | Copy a saved disk server-side into a storage container you control, verify it, and record the chain of custody | no |
 | [`azure close`](#azure-close) | Revoke the SAS, and optionally delete a snapshot that Cloud Disk Explorer created | no |
 | [`aws accounts`](#aws-accounts) | Show the AWS account and identity you are signed in as | no |
 | [`aws disks`](#aws-disks) | List EBS volumes and your snapshots in a region | no |
@@ -1776,6 +1777,65 @@ cdexp azure renew [--duration DURATION] NAME
 
 `--duration` works as in `azure open` (default `4h`). Commands that read the name pick up the new
 URL automatically. Writes to Azure: a new access grant.
+
+### azure preserve
+
+Copy a disk, inside Azure, into a storage container that you control. Then check the copy and record what
+was done.
+
+```
+cdexp azure preserve NAME --to ACCOUNT/CONTAINER[/BLOB] [--create-container] [--sha256] [--compare]
+                     [--legal-hold TAG] [--retention-days N] [--resume] [--subscription SUB] [--custody-dir DIR]
+```
+
+NAME is a disk that Azure can read: a snapshot or blob opened with `azure open`, or a saved HTTPS SAS URL.
+Azure Storage copies it with [Copy Blob](https://learn.microsoft.com/rest/api/storageservices/copy-blob):
+the data goes from Azure to Azure and does not come through your computer. The copy is a page blob, so the
+ranges that were never written stay unwritten and cost nothing.
+
+| Option | Meaning |
+|---|---|
+| `--to ACCOUNT/CONTAINER[/BLOB]` | The destination. BLOB defaults to `NAME-<UTC time>.vhd`. An existing blob is never overwritten |
+| `--create-container` | Create the container if it does not exist |
+| `--sha256` | Also calculate the SHA-256 of the whole copy. This downloads its written data; unwritten ranges are hashed as zeros without a request |
+| `--compare` | Also calculate the SHA-256 of the source, and require the two to match (downloads both) |
+| `--legal-hold TAG` | Put the container under a [legal hold](https://learn.microsoft.com/azure/storage/blobs/immutable-legal-hold-overview) with this tag (3 to 23 letters and digits) |
+| `--retention-days N` | Add an unlocked [time-based retention policy](https://learn.microsoft.com/azure/storage/blobs/immutable-time-based-retention-policy-overview) of N days to the container |
+| `--resume` | Wait for, and verify, a copy started earlier to the same BLOB (if the command was interrupted) |
+| `--subscription SUB` | The destination account's subscription (default: found by the account name) |
+| `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |
+
+The checks, always:
+
+- Azure reports the copy as complete, with the number of bytes.
+- The copy has the same written ranges as the source (page blobs).
+- Sampled ranges have the same SHA-256 in both: the first and last MiB and up to 16 written ranges.
+- Cloud Disk Explorer finds the same partitions and file systems in both.
+
+If a check fails, the command stops with an error, and does not apply the legal hold or retention.
+
+The chain-of-custody record is a JSON file. It has the tool version, the command, the signed-in Azure
+identity, this computer's name, the start and end times, the source (snapshot ID or blob, size, ETag; the SAS
+is not in it), the destination (copy ID, completion time, ETag), the check results, and the hashes. It is
+saved with mode 0600 and uploaded beside the copy as `BLOB.custody.json`. The copy gets metadata
+`cdexpsource`, `cdexppreserved` and, with `--sha256`, `cdexpsha256`.
+
+```
+$ cdexp azure preserve web01 --to contosoevidence/case42 --create-container --sha256 --legal-hold case42
+preserved web01 as contosoevidence/case42/web01-20261014T081500Z.vhd: verified
+sha256    5d1f0c...e94b
+custody   /home/analyst/.config/clouddiskexplorer/custody/contosoevidence_case42_web01-20261014T081500Z.vhd.custody.json
+```
+
+Access: the command uses your `az login` identity, not a storage account key. On the destination account it
+needs Storage Blob Data Contributor (which also allows the short read-only user delegation SAS that it uses to
+read the copy back). The legal hold and retention policy need management rights on the storage account
+(for example Storage Account Contributor). Cloud Disk Explorer never locks a retention policy: a locked policy
+cannot be removed or shortened, so lock it yourself, in the portal or with `az`, when you are ready.
+
+Writes to Azure: the container (with `--create-container`), the copy and its custody record, and the legal
+hold or retention policy. The copy is stored, and billed, in the destination account. The source does not
+change.
 
 ### azure close
 

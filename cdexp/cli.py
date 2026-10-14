@@ -1882,6 +1882,57 @@ def azure_renew(name: str, duration: str, log, key: str | None = None, fetch_key
 
 
 @_azure
+def cmd_azure_preserve(args):
+    record = azure_preserve(args.name, args.to, log, subscription=args.subscription,
+                            create_container=args.create_container, resume=args.resume, sha256=args.sha256,
+                            compare_full=args.compare, legal_hold=args.legal_hold, retention_days=args.retention_days,
+                            custody_dir=Path(args.custody_dir).expanduser() if args.custody_dir else None)
+    v = record["verification"]
+    print(f"preserved {args.name} as {record['destination']['account']}/{record['destination']['container']}/"
+          f"{record['destination']['blob']}: {'verified' if v['ok'] else 'NOT verified'}")
+    if v.get("sha256"):
+        print(f"sha256    {v['sha256']}")
+    print(f"custody   {record['custody_file']}")
+
+
+def azure_preserve(name: str, to: str, log, subscription: str | None = None, create_container: bool = False,
+                   resume: bool = False, sha256: bool = False, compare_full: bool = False,
+                   legal_hold: str | None = None, retention_days: int | None = None,
+                   custody_dir: Path | None = None) -> dict:
+    """`azure preserve`: a server-side copy of a saved disk into ACCOUNT/CONTAINER[/BLOB], verified and recorded
+    (see preserve.py)."""
+    from . import __version__, azure, preserve
+
+    source = resolve_source(name)
+    if not source.startswith("https://"):
+        raise SystemExit("preserve copies a disk Azure can read: a snapshot or blob opened with `azure open`, or a "
+                         "saved HTTPS SAS URL")
+    parts = to.split("/", 2)
+    if len(parts) < 2 or not all(parts[:2]):
+        raise SystemExit("--to ACCOUNT/CONTAINER[/BLOB]")
+    account, container = parts[0], parts[1]
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    blob = parts[2] if len(parts) == 3 and parts[2] else f"{name}-{stamp}.vhd"
+    if retention_days is not None and not 1 <= retention_days <= 146000:
+        raise SystemExit("--retention-days is 1 to 146000")
+    subscription, _ = _storage_subscription(account, subscription)
+    entry = _azure_state().get(name, {})
+    info = {k: entry[k] for k in ("snapshot", "blob") if k in entry}
+    command = f"cdexp azure preserve {name} --to {to}" + (" --sha256" if sha256 else "") + \
+        (" --compare" if compare_full else "") + (f" --legal-hold {legal_hold}" if legal_hold else "") + \
+        (f" --retention-days {retention_days}" if retention_days else "")
+    try:
+        return preserve.preserve(
+            name, source, info, account, container, blob, log=log, create_container=create_container, resume=resume,
+            sha256=sha256, compare_full=compare_full, legal_hold=legal_hold, retention_days=retention_days,
+            subscription=subscription, custody_dir=custody_dir or CONFIG / "custody",
+            read_url=lambda a, c, b: azure.blob_read_url(subscription, a, c, b, 3600), tool_version=__version__,
+            command=command)
+    except preserve.PreserveError as exc:
+        raise SystemExit(f"preserve: {exc}")
+
+
+@_azure
 def cmd_azure_close(args):
     azure_close(args.name, args.delete_snapshot, log)
 
@@ -2554,6 +2605,25 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--duration", default="4h")
     secondary_key_options(p)
     p.set_defaults(func=cmd_azure_renew)
+    p = azure_sub.add_parser("preserve", help="copy a saved disk server-side into a storage container you control, "
+                                              "verify the copy and write a chain-of-custody record")
+    p.add_argument("name", help="a disk opened with `azure open` (snapshot or blob), or a saved HTTPS SAS URL")
+    p.add_argument("--to", required=True, metavar="ACCOUNT/CONTAINER[/BLOB]",
+                   help="the destination (BLOB defaults to NAME-<UTC time>.vhd); your sign-in needs Storage Blob "
+                        "Data Contributor there")
+    p.add_argument("--subscription", help="the destination account's subscription (default: found by name)")
+    p.add_argument("--create-container", action="store_true", help="create the container if it does not exist")
+    p.add_argument("--sha256", action="store_true",
+                   help="also hash the whole copy (downloads its written data; unwritten ranges are hashed as zeros)")
+    p.add_argument("--compare", action="store_true", help="hash the source too and require the two to match")
+    p.add_argument("--legal-hold", metavar="TAG", help="put the container under a legal hold with this tag")
+    p.add_argument("--retention-days", type=int, metavar="N",
+                   help="add an unlocked time-based retention policy of N days to the container")
+    p.add_argument("--resume", action="store_true", help="wait for and verify a copy started earlier to the same BLOB")
+    p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
+                                                        "(default: the config folder's custody/)")
+    p.set_defaults(func=cmd_azure_preserve)
+
     p = azure_sub.add_parser("close", help="revoke the SAS (and optionally delete a snapshot cdexp created)")
     p.add_argument("name", help="a name saved by `azure open`")
     p.add_argument("--delete-snapshot", action="store_true",

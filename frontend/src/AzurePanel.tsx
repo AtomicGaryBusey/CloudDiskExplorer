@@ -18,12 +18,13 @@ import {
   Spinner,
   Tooltip,
 } from "@fluentui/react-components";
-import { ArrowClockwise20Regular, Delete16Regular, Open16Regular, ArrowSync16Regular } from "@fluentui/react-icons";
+import { ArrowClockwise20Regular, Delete16Regular, Open16Regular, ArrowSync16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
 import { api, type AzureOpened, type AzureResource, type AzureSubscription, type Job } from "./api";
 
 type Dialogs =
   | { kind: "open"; resource: AzureResource }
   | { kind: "renew"; name: string }
+  | { kind: "preserve"; name: string }
   | { kind: "close"; name: string; opened: AzureOpened }
   | null;
 
@@ -138,6 +139,9 @@ export function AzurePanel({
                   <Button size="small" icon={<ArrowSync16Regular />} onClick={() => setDialog({ kind: "renew", name })}>
                     Renew…
                   </Button>
+                  <Button size="small" icon={<ShieldCheckmark16Regular />} onClick={() => setDialog({ kind: "preserve", name })}>
+                    Preserve…
+                  </Button>
                   <Button size="small" icon={<Delete16Regular />} onClick={() => setDialog({ kind: "close", name, opened: o })}>
                     Close…
                   </Button>
@@ -197,6 +201,17 @@ export function AzurePanel({
             setDialog(null);
             onStarted(job);
             notify(`Opening ${dialog.resource.name}; see Activities`, "info");
+          }}
+        />
+      )}
+      {dialog?.kind === "preserve" && (
+        <PreserveDialog
+          name={dialog.name}
+          onClose={() => setDialog(null)}
+          onStarted={(job) => {
+            setDialog(null);
+            onStarted(job);
+            notify(`Preserving ${dialog.name}; see Activities`, "info");
           }}
         />
       )}
@@ -312,6 +327,85 @@ function OpenDialog({
                 icon={busy ? <Spinner size="tiny" /> : undefined}
               >
                 {isDisk ? "Snapshot and open" : "Open"}
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </form>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+function PreserveDialog({ name, onClose, onStarted }: { name: string; onClose: () => void; onStarted: (job: Job) => void }) {
+  const [to, setTo] = useState("");
+  const [create, setCreate] = useState(false);
+  const [sha, setSha] = useState(false);
+  const [compare, setCompare] = useState(false);
+  const [hold, setHold] = useState("");
+  const [days, setDays] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onStarted(
+        await api.azurePreserve(name, {
+          to: to.trim(),
+          ...(create ? { create_container: true } : {}),
+          ...(sha || compare ? { sha256: true } : {}),
+          ...(compare ? { compare: true } : {}),
+          ...(hold.trim() ? { legal_hold: hold.trim() } : {}),
+          ...(days.trim() ? { retention_days: Number(days.trim()) } : {}),
+        }),
+      );
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && !busy && onClose()} modalType="modal">
+      <DialogSurface style={{ maxWidth: 560 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <DialogBody>
+            <DialogTitle>Preserve {name}</DialogTitle>
+            <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <span>
+                Copies the disk inside Azure, server to server, into a storage container you control
+                (<span className="mono">cdexp azure preserve</span>), then checks the copy and writes a chain-of-custody
+                record beside it and in the config folder. Your sign-in needs Storage Blob Data Contributor on the
+                destination. The copy is stored, and billed, in that account.
+              </span>
+              <Field label="Destination (ACCOUNT/CONTAINER[/BLOB])" hint="BLOB defaults to the disk name and the time.">
+                <Input className="mono" value={to} onChange={(_, d) => setTo(d.value)} placeholder="evidencestore/case42" />
+              </Field>
+              <Checkbox checked={create} onChange={(_, d) => setCreate(!!d.checked)} label="Create the container if it does not exist" />
+              <Checkbox checked={sha} onChange={(_, d) => setSha(!!d.checked)} label="SHA-256 of the whole copy (downloads its written data)" />
+              <Checkbox checked={compare} onChange={(_, d) => setCompare(!!d.checked)} label="Also hash the source and require a match (downloads it too)" />
+              <Field label="Legal hold tag (optional)" hint="3 to 23 letters and digits; the container then refuses changes and deletions until the hold is cleared.">
+                <Input className="mono" value={hold} onChange={(_, d) => setHold(d.value)} />
+              </Field>
+              <Field label="Retention in days (optional)" hint="An unlocked time-based retention policy on the container. Cloud Disk Explorer never locks it: locking is final.">
+                <Input className="mono" value={days} onChange={(_, d) => setDays(d.value.replace(/[^0-9]/g, ""))} />
+              </Field>
+              {error && (
+                <MessageBar intent="error">
+                  <MessageBarBody>{error}</MessageBarBody>
+                </MessageBar>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={onClose} disabled={busy}>
+                Cancel
+              </Button>
+              <Button appearance="primary" type="submit" disabled={busy || !/^[^/]+\/[^/]+/.test(to.trim())}>
+                Preserve
               </Button>
             </DialogActions>
           </DialogBody>

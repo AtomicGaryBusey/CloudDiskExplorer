@@ -10,6 +10,7 @@ evidence with Cloud Disk Explorer.
 | Browsing, indexing, extracting, collecting | HTTP `HEAD` and `GET` only, through a read-only SAS. Nothing can be written |
 | `cdexp azure open --snapshot` | Creates a new snapshot. The source disk isn't modified |
 | `cdexp azure open`, `renew` | Grants read access on a snapshot (its state becomes `ActiveSAS`) |
+| `cdexp azure preserve` | Reads the source (Azure copies it server-side with Copy Blob; the checks read it with `GET`). Writes only to the destination container you name: the copy, its custody record, and an optional legal hold or retention policy |
 | `cdexp azure close` | Revokes access. With `--delete-snapshot`, deletes a snapshot that Cloud Disk Explorer created, and nothing else |
 | Reading an EBS snapshot (`ebs://`) | `ListSnapshotBlocks` and `GetSnapshotBlock` only; each block's SHA-256 from AWS is checked |
 | `cdexp aws open VOLUME --snapshot` | Creates a snapshot of the volume, tagged `CreatedBy=CloudDiskExplorer`. The volume isn't modified |

@@ -77,6 +77,7 @@ With the Azure CLI signed in (`az login`), Cloud Disk Explorer can do it for you
 cdexp azure disks                                  # disks and snapshots, with encryption warnings
 cdexp azure open web01-os --snapshot --name web01  # snapshot the disk, grant a 4h read-only SAS
 cdexp azure renew web01                            # extend access
+cdexp azure preserve web01 --to contosoevidence/case42 --sha256  # server-side evidence copy, verified
 cdexp azure close web01 --delete-snapshot          # revoke, and delete the snapshot cdexp made
 ```
 
@@ -84,6 +85,10 @@ Cloud Disk Explorer never reads a disk directly. A snapshot leaves the source di
 export SAS on a disk prevents its VM from starting. `--snapshot` is required before Cloud Disk Explorer
 creates anything in your subscription, and `close --delete-snapshot` only deletes snapshots that
 Cloud Disk Explorer created. SAS URLs are stored in `~/.config/clouddiskexplorer/sas/` with mode 0600.
+
+`azure preserve` copies a snapshot, inside Azure, into a storage container you control (optionally under a
+legal hold or retention policy), checks the copy against the source, and writes a chain-of-custody record
+beside it. See [cli.md](docs/user-guide/cli.md#azure-preserve).
 
 ## Amazon EBS snapshots
 

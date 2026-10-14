@@ -52,3 +52,4 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `45-archive-browsing.png` | Browsing inside it: a member's properties with the **Archive** section (LZMA2 compression, packed size, CRC-32, its place in a solid block, Unix mode) |
 | `46-check-archive.png` | Check archive on a zip (demo name) whose first member was renamed in its local header only: a warning for that member, the others checked against their CRC-32s |
 | `47-archive-password.png` | A 7z whose file list is encrypted (demo name): the volume is locked; the Archive password dialog refuses a wrong password with the check that failed |
+| `48-azure-preserve.png` | Azure view → **Preserve…** on an opened snapshot (demo names): the destination container, SHA-256 of the copy, an optional legal hold and retention (`cdexp azure preserve`) |

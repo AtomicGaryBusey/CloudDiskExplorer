@@ -521,6 +521,10 @@ your `az login`:
 - **Opened**: the names opened this way, with their expiry, **Renew…** (`azure renew`) and
   **Close…** (`azure close`: revokes the SAS and removes the name). **Also delete the snapshot** is
   offered only for snapshots Cloud Disk Explorer created.
+- **Preserve…** (`azure preserve`), on each opened name: the destination (`ACCOUNT/CONTAINER[/BLOB]`) and
+  the same options as the command: create the container, SHA-256 of the copy, compare with the source, a
+  legal hold tag and retention days. It runs as an activity. When it finishes, the activity gives the copy,
+  its SHA-256 and the path of the chain-of-custody record.
 
 ## AWS view
 

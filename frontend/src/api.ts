@@ -547,6 +547,10 @@ export const api = {
     (await call<{ job: Job }>("POST", "/api/azure/open", body)).data.job,
   azureRenew: async (name: string, duration: string) =>
     (await call<{ expires: number }>("POST", `/api/azure/opened/${enc(name)}/renew`, { duration })).data,
+  azurePreserve: async (
+    name: string,
+    body: { to: string; create_container?: boolean; sha256?: boolean; compare?: boolean; legal_hold?: string; retention_days?: number; resume?: boolean },
+  ) => (await call<{ job: Job }>("POST", `/api/azure/opened/${enc(name)}/preserve`, body)).data.job,
   azureClose: async (name: string, deleteSnapshot: boolean) =>
     (await call<{ closed: string }>("POST", `/api/azure/opened/${enc(name)}/close`, { delete_snapshot: deleteSnapshot }))
       .data,
