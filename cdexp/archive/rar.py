@@ -92,12 +92,16 @@ class RarFS(ArchiveFS):
         self.solid = False
         self.volume = False
         self.locked = False
-        self._first = None   # the main header is read with the listing; read it now for the summary
+        from ..parts import boundaries_of
+
+        self.volumes = boundaries_of(fh)   # a volume set given as its parts, end to end
         self._read_main()
 
     def summary(self) -> str:
         text = f"RAR {self.version} archive"
-        notes = [n for n, on in (("solid", self.solid), ("one volume of a set", self.volume), ("locked", self.locked)) if on]
+        whole = bool(self.volumes)
+        notes = [n for n, on in (("solid", self.solid), (f"{len(self.volumes)} volumes" if whole else "one volume of a set",
+                                                         self.volume), ("locked", self.locked)) if on]
         return text + (f" ({', '.join(notes)})" if notes else "")
 
     # -- headers -------------------------------------------------------------------------------------------
@@ -164,19 +168,27 @@ class RarFS(ArchiveFS):
         return kind, flags, data, at + size, add
 
     def _blocks(self):
-        at = self.start
-        while True:
-            block = self._header_at(at)
-            if block is None:
-                return
-            yield at, block
-            kind, flags, _, data_at, data_size = block
-            if (self.version == 5 and kind == 5) or (self.version == 4 and kind == 0x7B):
-                return
-            nxt = data_at + data_size
-            if nxt <= at:
-                raise ArchiveError(f"RAR block at {at} does not move forward")
-            at = nxt
+        """Every block, volume after volume (each volume starts with its own signature and main header)."""
+        signature, sig_len = (RAR5, 8) if self.version == 5 else (RAR4, 7)
+        for n, (vstart, vsize) in enumerate(self.volumes or [(0, self.total)]):
+            if n:
+                self.fh.seek(vstart)
+                if not self.fh.read(sig_len).startswith(signature):
+                    self.problems.append(f"part {n + 1} is not a RAR {self.version} volume")
+                    return
+            at, end = vstart + sig_len, vstart + vsize
+            while at < end:
+                block = self._header_at(at)
+                if block is None:
+                    break
+                yield at, block
+                kind, flags, _, data_at, data_size = block
+                if (self.version == 5 and kind == 5) or (self.version == 4 and kind == 0x7B):
+                    break
+                nxt = data_at + data_size
+                if nxt <= at:
+                    raise ArchiveError(f"RAR block at {at} does not move forward")
+                at = nxt
 
     def _scan(self) -> list[Member]:
         out = []
@@ -189,13 +201,44 @@ class RarFS(ArchiveFS):
                     out.append(self._file4(at, block))
         except ArchiveError as exc:
             self.problems.append(f"listing stopped: {exc}")
+        out = self._join_volumes(out)
         by_name = {m.stored: m for m in out if not m.hardlink}
         for m in out:
             if m.hardlink and m.link in by_name:
                 m.size = by_name[m.link].size
         return out
 
+    def _join_volumes(self, found: list[Member]) -> list[Member]:
+        """A file split across volumes has a header in each, flagged as continuing; one member, its pieces in order."""
+        out, open_by_name = [], {}
+        for m in found:
+            if m.info.get("_from_prev"):
+                head = open_by_name.get(m.stored)
+                if head is not None:
+                    head.info["_segments"] += m.info["_segments"]
+                    head.info["packed"] += m.info["packed"]
+                    if m.info.get("crc32") is not None:   # the last piece's header has the whole file's CRC-32
+                        head.info["crc32"] = m.info["crc32"]
+                    head.info["_to_next"] = m.info.get("_to_next")
+                    if not head.info["_to_next"]:
+                        del open_by_name[m.stored]
+                    continue
+            out.append(m)
+            if m.info.get("_to_next"):
+                open_by_name[m.stored] = m
+        for m in out:
+            pieces = len(m.info["_segments"])
+            if pieces > 1:
+                m.info["volumes"] = f"in {pieces} volumes"
+            if m.info.get("_from_prev"):
+                m.info["split"] = "continues from a volume that is not here"
+            elif m.info.get("_to_next"):
+                m.info["split"] = "continues into a volume that is not here"
+        return out
+
     def _member_at(self, ref: int) -> Member | None:
+        if self.volumes:
+            return None   # a member may be in pieces: the listing joins them
         try:
             block = self._header_at(ref)
         except ArchiveError:
@@ -237,9 +280,8 @@ class RarFS(ArchiveFS):
             m.info["solid"] = "uses the dictionary of the members before it (solid)"
         if file_flags & 0x08:
             m.info["note"] = "unpacked size unknown"
-        if header_flags & 0x18:
-            m.info["split"] = {0x08: "continues from the previous volume", 0x10: "continues into the next volume",
-                               0x18: "continues from the previous volume into the next"}[header_flags & 0x18]
+        m.info["_from_prev"], m.info["_to_next"] = bool(header_flags & 0x08), bool(header_flags & 0x10)
+        m.info["_segments"] = [(data_at, data_size)]
         if host == 0:
             m.attributes = attrs
         else:
@@ -348,9 +390,8 @@ class RarFS(ArchiveFS):
             m.info["encrypted"] = "RAR 3/4 (AES-128)" if version >= 29 else "RAR 2 (old cipher)"
         if flags & 0x0010:
             m.info["solid"] = "uses the dictionary of the members before it (solid)"
-        if flags & 0x03:
-            m.info["split"] = {1: "continues from the previous volume", 2: "continues into the next volume",
-                               3: "continues from the previous volume into the next"}[flags & 3]
+        m.info["_from_prev"], m.info["_to_next"] = bool(flags & 0x01), bool(flags & 0x02)
+        m.info["_segments"] = [(data_at, packed)]
         if host == 3:
             m.mode = attrs
             m.info["mode"] = attrs
@@ -412,7 +453,7 @@ class RarFS(ArchiveFS):
         if member.kind == "symlink":
             return io.BytesIO((member.link or "").encode("utf-8", "surrogateescape"))
         if member.info["_method"] == 0:
-            member.runs = [(member.info["offset"], member.size)]
+            member.runs = list(member.info["_segments"])
             return RunStream(self.fh, member.runs, member.size)
         from .external import extract
 

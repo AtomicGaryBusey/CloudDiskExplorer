@@ -62,7 +62,7 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
         stored = member.info.get("crc32")
         if stored is not None:
             row["stored_crc"] = f"{stored:08x}"
-        if member.info.get("encrypted"):
+        if member.info.get("encrypted") and not (fs.password and getattr(fs, "decrypts", False)):
             yield {**row, "status": "unchecked", "detail": f"encrypted ({member.info['encrypted']})"}
             continue
         if member.info.get("split"):
@@ -72,7 +72,11 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             stream = fs.open(member)
             crc, total = _crc_of(stream, member.size)
         except ArchiveError as exc:
-            yield {**row, "status": "bad", "detail": f"unreadable: {exc}"}
+            if "wrong password" in str(exc):
+                yield {**row, "status": "unchecked", "detail": str(exc)}
+            else:
+                hint = " (a wrong password, or damaged data)" if member.info.get("encrypted") else ""
+                yield {**row, "status": "bad", "detail": f"unreadable: {exc}{hint}"}
             continue
         row["read_crc"] = f"{crc:08x}"
         notes = []
@@ -81,7 +85,9 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             notes.append(f"{total} of {member.size} bytes")
         if stored is not None and crc != stored:
             row["status"] = "bad"
-            notes.append("the CRC-32 does not match")
+            notes.append("the CRC-32 does not match" + (" (or the password is wrong)" if member.info.get("encrypted") else ""))
+        elif member.info.get("encrypted") and stored is not None:
+            notes.append("decrypted with the saved password")
         elif stored is None and member.size == 0 and total == 0:
             notes.append("empty")
         elif stored is None:

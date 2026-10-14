@@ -407,6 +407,12 @@ Then choose a **Key source**:
   server.
 - Passwords and passphrases are typed into a password field.
 
+An archive whose file list is encrypted (a 7z made with "encrypt file names") shows "Archive, locked"; one with
+encrypted members is browsable, its description counts the encrypted members, and **Password…** in the disk
+overview gives the password. Both open the **Archive password** dialog: one password field, checked on an
+encrypted member (or the file list) as `cdexp unlock --password-file` checks it, then saved with 0600
+permissions. A wrong password is refused with the check that failed.
+
 Cloud Disk Explorer verifies the key exactly as `cdexp unlock` does: it unlocks the volume and looks for a
 filesystem inside. It saves the key (mode 0600, in the same key file the CLI uses) only if the key
 works, then shows `Unlocked DISK / LABEL: ext inside. Key saved.` and refreshes the disk. A wrong

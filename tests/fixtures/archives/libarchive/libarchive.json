@@ -38,7 +38,7 @@
  "7zip_encryption_partially.7z": {
   "entries": {
    "/bar_encrypted.txt": {
-    "error": "encrypted (AES-256 (7z)); not decrypted",
+    "error": "encrypted (AES-256 (7z))",
     "kind": "file"
    },
    "/bar_unencrypted.txt": {
@@ -242,7 +242,7 @@
     "kind": "dir"
    },
    "/home/antek/temp/build/unrar5/libarchive/bin/bsdcat_test": {
-    "error": "continues into the next volume",
+    "error": "continues into a volume that is not here",
     "kind": "file"
    }
   },

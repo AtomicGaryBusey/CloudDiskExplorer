@@ -87,7 +87,7 @@ export function AddDiskDialog({
               <Field
                 label="SAS URL"
                 required
-                hint="Paste the URL, or enter @/path/to/file.sas to read it from a file (so a renewed SAS is picked up), or the path of a local image or archive (raw, VHD, VHDX, ISO, DMG, zip, tar.gz, 7z, cab, rar, ...). A differencing VHD or VHDX finds its parent beside it; otherwise enter chain:CHILD+PARENT. For a disk image inside an archive or another disk, enter inner:SOURCE#/path/to/image. The URL is stored with 0600 permissions and is never shown again."
+                hint="Paste the URL, or enter @/path/to/file.sas to read it from a file (so a renewed SAS is picked up), or the path of a local image or archive (raw, VHD, VHDX, ISO, DMG, zip, tar.gz, 7z, cab, rar, ...). A differencing VHD or VHDX finds its parent beside it; otherwise enter chain:CHILD+PARENT. For a disk image inside an archive or another disk, enter inner:SOURCE#/path/to/image. A split archive or image (X.001, X.z01 and X.zip, X.part1.rar) is found from its first part, or enter parts:FIRST+SECOND+.... The URL is stored with 0600 permissions and is never shown again."
               >
                 <Input
                   type="password"
@@ -264,7 +264,7 @@ export function UnlockDialog({
 
   useEffect(() => {
     if (request) {
-      setMethod("keyvault");
+      setMethod(request.volume.encryption === "archive" ? "secret" : "keyvault");
       setSecret("");
       setFile(null);
       setSnapshot("");
@@ -277,9 +277,10 @@ export function UnlockDialog({
 
   if (!request) return null;
   const bitlocker = request.volume.encryption === "bitlocker";
+  const archive = request.volume.encryption === "archive";
   const what = bitlocker ? "BitLocker" : "LUKS";
   const fileLabel = bitlocker ? "BEK file" : "Key file";
-  const secretLabel = bitlocker ? "Recovery password" : "Passphrase";
+  const secretLabel = bitlocker ? "Recovery password" : archive ? "Password" : "Passphrase";
   const fileTooBig = !!file && file.size > MAX_KEY_FILE;
   const ready =
     method === "keyvault" ? true : method === "file" ? !!file && file.size > 0 && !fileTooBig : secret.length > 0;
@@ -305,9 +306,9 @@ export function UnlockDialog({
         const data = await fileToBase64(file!);
         body = bitlocker ? { bek_base64: data } : { keyfile_base64: data };
       } else {
-        body = bitlocker ? { recovery_password: secret.trim() } : { passphrase: secret };
+        body = bitlocker ? { recovery_password: secret.trim() } : archive ? { password: secret } : { passphrase: secret };
       }
-      if (!bitlocker && header.trim()) body = { ...body, header: header.trim() };
+      if (!bitlocker && !archive && header.trim()) body = { ...body, header: header.trim() };
       const result = await api.unlock(request.disk, request.volume.label, body);
       setSecret("");
       setFile(null);
@@ -332,14 +333,24 @@ export function UnlockDialog({
           }}
         >
           <DialogBody>
-            <DialogTitle>Unlock {what} volume</DialogTitle>
+            <DialogTitle>{archive ? "Archive password" : `Unlock ${what} volume`}</DialogTitle>
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              {archive ? (
+                <span>
+                  Volume <b className="mono">{request.volume.label}</b> on {request.disk} is a password-protected archive
+                  (zip ZipCrypto or AES, or 7z AES). Cloud Disk Explorer checks the password on an encrypted member (or the
+                  encrypted file list), then saves it with 0600 permissions, as{" "}
+                  <span className="mono">cdexp unlock --password-file</span> does. Decryption happens on this computer.
+                </span>
+              ) : (
               <span>
                 Volume <b className="mono">{request.volume.label}</b> on {request.disk} (
                 {formatBytes(request.volume.size)}) is {what}-encrypted. Cloud Disk Explorer checks that the key opens it, then saves
                 the key with 0600 permissions, as <span className="mono">cdexp unlock</span> does. Decryption happens on
                 this computer; only ciphertext is downloaded.
               </span>
+              )}
+              {!archive && (
               <Field label="Key source">
                 <RadioGroup value={method} onChange={(_, d) => setMethod(d.value as UnlockMethod)} disabled={busy}>
                   <Radio value="keyvault" label="Azure Key Vault (Azure Disk Encryption)" />
@@ -347,6 +358,7 @@ export function UnlockDialog({
                   <Radio value="secret" label={secretLabel} />
                 </RadioGroup>
               </Field>
+              )}
               {method === "keyvault" && (
                 <Field
                   label="Snapshot"
@@ -415,7 +427,7 @@ export function UnlockDialog({
                   />
                 </Field>
               )}
-              {!bitlocker && (
+              {!bitlocker && !archive && (
                 <Field
                   label="Detached header (optional, --header)"
                   hint="LABEL:PATH of a LUKS header kept in a file on another volume of this disk, e.g. 1:/luks/osluksheader. Usually found automatically."

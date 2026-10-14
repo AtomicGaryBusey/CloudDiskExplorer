@@ -10,6 +10,7 @@ or its own bugs), 7-Zip's command-line program (7zz or 7z) is tried next, on a t
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -45,6 +46,16 @@ def _feed(fh, sink) -> None:
         sink.write(block)
 
 
+def _feed_range(fh, start: int, size: int, sink) -> None:
+    fh.seek(start)
+    while size > 0:
+        block = fh.read(min(COPY, size))
+        if not block:
+            break
+        sink.write(block)
+        size -= len(block)
+
+
 def extract(fs, member):
     """The member's contents in a temporary file. libarchive shows "\\" in names written on Windows as "/" in some
     formats and not in others, so both spellings are tried."""
@@ -52,6 +63,8 @@ def extract(fs, member):
     if member.backslash and "\\" in member.stored:
         names.insert(0, member.stored.replace("\\", "/"))
     tools = [t for t in (_extract, _extract_7zip) if t is not _extract or shutil.which("bsdtar")]
+    # A RAR volume set reaches bsdtar as one stream, its volumes end to end (libarchive reads sets that way);
+    # 7-Zip, next, is given the volumes as separate files.
     first = None
     for tool in tools:
         for name in names:
@@ -70,11 +83,21 @@ def _extract_7zip(fs, member, name: str):
     if exe is None or any(c in name for c in "*?") or name.startswith("-"):
         raise ArchiveError("7-Zip is not installed")
     out, errors = tempfile.TemporaryFile(), tempfile.TemporaryFile()
-    with tempfile.NamedTemporaryFile(suffix="." + {"cab": "cab", "rar": "rar", "zip": "zip"}.get(fs.kind, "7z")) as copy:
-        _feed(fs.fh, copy)
-        copy.flush()
+    with tempfile.TemporaryDirectory() as work:
+        volumes = getattr(fs, "volumes", None)
+        if volumes:   # each volume as its own file, named as 7-Zip expects a set
+            width = len(str(len(volumes)))
+            names = [os.path.join(work, f"set.part{n:0{width}d}.rar") for n in range(1, len(volumes) + 1)]
+            for path, (start, size) in zip(names, volumes):
+                with open(path, "wb") as part:
+                    _feed_range(fs.fh, start, size, part)
+            first = names[0]
+        else:
+            first = os.path.join(work, "archive." + {"cab": "cab", "rar": "rar", "zip": "zip"}.get(fs.kind, "7z"))
+            with open(first, "wb") as copy:
+                _feed(fs.fh, copy)
         try:
-            code = subprocess.run([exe, "e", "-so", "-bd", "-y", "-p", copy.name, "--", name], stdout=out,
+            code = subprocess.run([exe, "e", "-so", "-bd", "-y", "-p", first, "--", name], stdout=out,
                                   stderr=errors, stdin=subprocess.DEVNULL, timeout=_deadline(fs)).returncode
         except subprocess.TimeoutExpired:
             raise ArchiveError("7-Zip did not finish in time (a damaged or crafted archive?)") from None

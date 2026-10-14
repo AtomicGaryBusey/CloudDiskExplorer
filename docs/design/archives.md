@@ -53,11 +53,26 @@ a deadline (30 seconds, or 2 MiB/s of archive if longer) is stopped: libarchive'
 file that sends bsdtar 3.7.7 into a loop. What neither program reads (Zstandard plus SPARC in 7z, Quantum in
 cabinets) is listed with the reason.
 
-Not decrypted, but listed with what protects them: zip ZipCrypto and AES, 7z AES (an encrypted 7z file list
-cannot be listed at all), RAR encryption (likewise for encrypted RAR headers).
+Decrypted with a password the investigator supplies (`cdexp unlock`, `cdexp/archive/crypto.py`): zip
+ZipCrypto (the 12-byte header's check byte tests the password; the key state is kept every 1 MiB so reads can
+jump), WinZip AES AE-1 and AE-2 (PBKDF2-HMAC-SHA1, AES in counter mode with WinZip's little-endian counter,
+the 2-byte password check, and for AE-2, which stores no CRC-32, the HMAC-SHA1 checked by `check-archive`), and
+7z AES-256 (SHA-256 key stretching over 2^N rounds, AES-CBC, any block decrypted on its own), including an
+encrypted file list. The password is never taken on the command line; it is saved 0600 with the volume keys.
+Listed, not decrypted: RAR encryption (RAR decompression is external, and neither bsdtar nor this 7-Zip build
+takes a password here; encrypted RAR headers cannot be listed), PKWARE strong encryption.
 
-Not read across parts: split zips, multi-volume RAR sets and cabinet sets. Members wholly inside the part
-given are read; those that continue into another part are listed with the reason.
+## Split sets
+
+`cdexp/parts.py` finds a set from its first part, beside it (a local folder, or the same URL with the same SAS
+query), or takes `parts:A+B+...`, and joins the parts end to end (`ConcatDisk`, which remembers where each part
+starts and sends prefetches to the right part). A byte split (`.001`) needs nothing more: 7z, zip or a raw or VHD
+image is read from the joined bytes. A split zip (`.z01`...`.zip`) records, for each member and for the central
+directory, the part it starts on and the offset in that part; the zip reader adds the part's start. RAR
+volumes each begin with their own signature and main header: the RAR reader walks them in turn, and a file split
+across volumes (flagged "continues in the next" and "continues from the previous") becomes one member with its
+pieces in order; the last piece's header holds the whole file's CRC-32. bsdtar reads a set's compressed members
+from the volumes joined into one stream, as libarchive reads sets. Not joined yet: cabinet sets.
 
 ## Self-extracting archives
 
@@ -127,6 +142,11 @@ disk image in a zip without compression (`zip -0`) keeps it fast to read.
 - libarchive's test archives: 67 7z, 7 cab and 22 RAR files, compared with bsdtar 3.7.7 and with the CRC-32
   each 7z and RAR archive stores; 25 are kept in `tests/fixtures/archives/libarchive/` (see its README), with
   three self-extracting samples (a 7z in a Windows program, RAR 4 and RAR 5 in Windows programs).
+- Split sets: a 7z in four `.001` parts and an Info-ZIP split zip in four parts (`tests/fixtures/archives/split/`),
+  found from their first part locally and over HTTP and given as `parts:`; libarchive's RAR 4 and RAR 5 volume
+  sets (stored, compressed and solid; every member checked against its CRC-32); a raw image in three `.001` parts.
+- Decryption: zips made by Info-ZIP (ZipCrypto) and 7-Zip (WinZip AES-256, and an AE-2 copy), the 7z fixtures
+  with encrypted data and an encrypted file list; wrong passwords refused by the check each format has.
 - Not yet tested on: Windows-made LZX cabinets of real size (no LZX cabinet larger than a few hundred bytes
   was at hand; LZX is checked on libarchive's three), RAR archives with Windows NTFS streams and ACLs, zip
   archives over 4 GiB written by real tools, tar files from Solaris or AIX.

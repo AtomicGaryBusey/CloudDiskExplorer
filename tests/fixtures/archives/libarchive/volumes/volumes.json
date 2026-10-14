@@ -1,0 +1,154 @@
+{
+ "rar5_multiarchive_solid.part01.rar": {
+  "entries": {
+   "/cebula.txt": {
+    "kind": "file",
+    "pieces": 1,
+    "sha256": "1e98540238b2b13d1a22f4f4fa8e2eb6c66e24d46115ffdfafd3f3f981b212e7"
+   },
+   "/elf-Linux-ARMv7-ls": {
+    "kind": "file",
+    "pieces": 4,
+    "sha256": "e68c62b49184ed764f324fb4722481d60e1bf321b722238d95247f391960605c"
+   },
+   "/test.bin": {
+    "kind": "file",
+    "pieces": 1,
+    "sha256": "588870a2dade35c2650fbb7898c9a9c7f21fce7c281198604e8d0c9737f2c375"
+   },
+   "/test1.bin": {
+    "kind": "file",
+    "pieces": 1,
+    "sha256": "7d89f86f9f69d744ffff3fc043e15bf89fc3ffc134ffcbb31d164a99bb8b67b0"
+   },
+   "/test2.bin": {
+    "kind": "file",
+    "pieces": 1,
+    "sha256": "f81e6fceeeab366306b23466bf6bb3aac2875e0906dc20a8652be0696ceb15a2"
+   },
+   "/test3.bin": {
+    "kind": "file",
+    "pieces": 1,
+    "sha256": "5e621f2b6ce8fed758c3df8221f994eda55d1e432c7cc4349c34a30ec2e1c43d"
+   },
+   "/test4.bin": {
+    "kind": "file",
+    "pieces": 1,
+    "sha256": "2627f40180217252956edb9a426e8d3e344adaf89019d3bccbe04f6c3416dcdd"
+   },
+   "/test5.bin": {
+    "kind": "file",
+    "pieces": 1,
+    "sha256": "b0622b648b174abd9c5f3965155bbcc82c642f997ab8949add0a8632bf94e636"
+   },
+   "/test6.bin": {
+    "kind": "file",
+    "pieces": 1,
+    "sha256": "0b79ce23670b7c2e5a0d4b62f0de7b0c745522be9ed6a9ec70da6991c2f010f2"
+   }
+  },
+  "parts": 4,
+  "summary": "RAR 5 archive (solid, 4 volumes)"
+ },
+ "rar_multivolume.part0001.rar": {
+  "entries": {
+   "/LibarchiveAddingTest.html": {
+    "kind": "file",
+    "pieces": 2,
+    "sha256": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad"
+   },
+   "/ppmd_lzss_conversion_test.txt": {
+    "kind": "file",
+    "pieces": 3,
+    "sha256": "a0b8a5130c56577e61620f3f51ae29478a4c5251f1ed575cec73455fc9b485ea"
+   },
+   "/testdir": {
+    "kind": "dir"
+   },
+   "/testdir/LibarchiveAddingTest.html": {
+    "kind": "file",
+    "pieces": 1,
+    "sha256": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad"
+   },
+   "/testdir/test.txt": {
+    "kind": "file",
+    "pieces": 1,
+    "sha256": "5a5f16e01faf8adf92eb4499a2d3e93010c4b41dbb7f698f4a8466d9f58e6dd2"
+   },
+   "/testemptydir": {
+    "kind": "dir"
+   },
+   "/testlink": {
+    "kind": "symlink"
+   }
+  },
+  "parts": 4,
+  "summary": "RAR 4 archive (4 volumes)"
+ },
+ "rar_multivolume_uncompressed_files.part01.rar": {
+  "entries": {
+   "/LibarchiveAddingTest.html": {
+    "kind": "file",
+    "pieces": 3,
+    "sha256": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad"
+   },
+   "/LibarchiveAddingTest2.html": {
+    "kind": "file",
+    "pieces": 2,
+    "sha256": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad"
+   },
+   "/testdir": {
+    "kind": "dir"
+   },
+   "/testdir/LibarchiveAddingTest.html": {
+    "kind": "file",
+    "pieces": 3,
+    "sha256": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad"
+   },
+   "/testdir/LibarchiveAddingTest2.html": {
+    "kind": "file",
+    "pieces": 2,
+    "sha256": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad"
+   },
+   "/testdir/testemptysubdir": {
+    "kind": "dir"
+   },
+   "/testdir/testsubdir": {
+    "kind": "dir"
+   },
+   "/testdir/testsubdir/LibarchiveAddingTest.html": {
+    "kind": "file",
+    "pieces": 2,
+    "sha256": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad"
+   },
+   "/testdir/testsubdir/LibarchiveAddingTest2.html": {
+    "kind": "file",
+    "pieces": 3,
+    "sha256": "ee16390e87152d7dec632ae2b37566da6135966e46b5166e6f40a1c827fa61ad"
+   },
+   "/testdir/testsymlink5": {
+    "kind": "symlink"
+   },
+   "/testdir/testsymlink6": {
+    "kind": "symlink"
+   },
+   "/testemptydir": {
+    "kind": "dir"
+   },
+   "/testsymlink": {
+    "kind": "symlink"
+   },
+   "/testsymlink2": {
+    "kind": "symlink"
+   },
+   "/testsymlink3": {
+    "kind": "symlink"
+   },
+   "/testsymlink4": {
+    "kind": "symlink"
+   }
+  },
+  "parts": 10,
+  "summary": "RAR 4 archive (10 volumes)"
+ }
+}

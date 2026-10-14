@@ -117,8 +117,8 @@ export interface VolumeInfo {
   description: string;
   offset: number | null;
   indexed: boolean;
-  /** "bitlocker" or "luks" for an encrypted volume, else null. */
-  encryption: "bitlocker" | "luks" | null;
+  /** "bitlocker" or "luks" for an encrypted volume, "archive" for a password-protected archive, else null. */
+  encryption: "bitlocker" | "luks" | "archive" | null;
   /** A key is saved for this volume (by Unlock… or `cdexp unlock`). */
   key_saved: boolean;
   /** Encrypted, and no saved key unlocks it: it cannot be opened or indexed until unlocked. */
@@ -135,14 +135,15 @@ export type UnlockBody =
   | { bek_base64: string }
   | { passphrase: string }
   | { keyfile_base64: string }
-  | { keyvault: true; snapshot?: string; vault?: string };
+  | { keyvault: true; snapshot?: string; vault?: string }
+  | { password: string };
 
 /** An unlock body plus, for LUKS, a detached header on another volume (`unlock --header LABEL:PATH`). */
 export type UnlockRequestBody = UnlockBody & { header?: string };
 
 export interface UnlockResult {
   unlocked: true;
-  encryption: "bitlocker" | "luks";
+  encryption: "bitlocker" | "luks" | "archive";
   fs_type: string | null;
 }
 

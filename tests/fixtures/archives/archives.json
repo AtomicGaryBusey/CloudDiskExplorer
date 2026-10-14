@@ -818,6 +818,26 @@
    "size": 3145731
   }
  },
+ "split/set.7z.001": {
+  "/big.bin": {
+   "kind": "file",
+   "sha256": "c1acd94a406761675b8f944b5ecdb2569c48cb962c46aede4ea65d275c3c7ac5"
+  },
+  "/readme.txt": {
+   "kind": "file",
+   "sha256": "ea0463d12bc36581369e010a3546c36c2b2c70e79b77b3acf15fdd9c13cf3bfb"
+  }
+ },
+ "split/set.zip": {
+  "/big.bin": {
+   "kind": "file",
+   "sha256": "c1acd94a406761675b8f944b5ecdb2569c48cb962c46aede4ea65d275c3c7ac5"
+  },
+  "/readme.txt": {
+   "kind": "file",
+   "sha256": "ea0463d12bc36581369e010a3546c36c2b2c70e79b77b3acf15fdd9c13cf3bfb"
+  }
+ },
  "stored.cab": {
   "/bin": {
    "kind": "dir"

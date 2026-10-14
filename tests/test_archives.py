@@ -7,6 +7,8 @@ tests/fixtures/archives/libarchive/ (libarchive's own test archives; libarchive.
 
 import gzip
 import hashlib
+import http.server
+import threading
 import io
 import json
 import random
@@ -22,6 +24,7 @@ import pytest
 
 from cdexp import cli, files, index
 from cdexp.archive import ArchiveError, open_archive, recognize
+from cdexp.archive.check import check
 from cdexp.archive.stream import CHECKPOINT, Decompressed, gzip_member
 from cdexp.blob import LocalDisk, RemoteDisk
 from cdexp.disk import get_volume, volumes
@@ -36,9 +39,9 @@ WHEN = 1714979289
 
 
 def _indexed(path: Path, tmp_path: Path):
-    disk = LocalDisk(str(path))
+    disk = cli.open_any(str(path))   # as the CLI opens it: split sets are found from their first part
     volume = get_volume(disk, "0")
-    db = tmp_path / f"{path.name}.db"
+    db = tmp_path / f"{path.name.replace('/', '_')}.db"
     index.build_index(volume, disk, db, log=lambda *_: None)
     return disk, volume, index.open_index(db)
 
@@ -427,3 +430,204 @@ def test_zstandard(capsys, monkeypatch):
     monkeypatch.setattr(builtins, "__import__", no_zstd)
     with pytest.raises(ArchiveError, match="zstandard package"):
         open_archive(open(HERE / "notes.txt.zst", "rb")).entries()
+
+
+class _Folder(http.server.BaseHTTPRequestHandler):
+    """Serves every file of a folder with Range support; the query string is ignored (as a SAS would be checked)."""
+    root: Path = None
+
+    def log_message(self, *args):
+        pass
+
+    def _path(self):
+        return self.root / self.path.split("?", 1)[0].lstrip("/")
+
+    def do_HEAD(self):
+        p = self._path()
+        if not p.is_file():
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(p.stat().st_size))
+        self.send_header("ETag", f'"{p.stat().st_mtime_ns}"')
+        self.end_headers()
+
+    def do_GET(self):
+        p = self._path()
+        m = re.match(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
+        data = p.read_bytes()[int(m[1]):int(m[2]) + 1]
+        self.send_response(206)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def _contents_of(source: str, path: str, tmp_path: Path) -> bytes:
+    disk = cli.open_any(source)
+    volume = get_volume(disk, "auto")
+    db = tmp_path / f"{hashlib.sha256(source.encode()).hexdigest()[:8]}.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    return _contents(volume, disk, index.open_index(db).lookup(path))
+
+
+def test_split_sets(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    split = HERE / "split"
+    big = MANIFEST["split/set.zip"]["/big.bin"]["sha256"]
+    # found from any first part, or given as parts:
+    for source in (str(split / "set.7z.001"), str(split / "set.zip"), str(split / "set.z01"),
+                   "parts:" + "+".join(str(split / f"set.7z.00{n}") for n in range(1, 5))):
+        assert hashlib.sha256(_contents_of(source, "/big.bin", tmp_path)).hexdigest() == big, source
+    fs = get_volume(cli.open_any(str(split / "set.zip")), "0").fs
+    assert fs.summary() == "zip archive, split into 4 parts"
+    # the last part of a split zip alone: what it holds is read, the rest is listed with the reason
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    shutil.copy(split / "set.zip", alone / "set.zip")
+    fs = open_archive(open(alone / "set.zip", "rb"))
+    by_path = {m.path: m for m in fs.entries()}
+    assert "only the members stored in it" in fs.problems[0]
+    assert "which is not here" in by_path["/big.bin"].info["split"]
+    assert fs.open(by_path["/readme.txt"]).read() == b"hello archive\n"
+    # RAR volumes, old naming (X.rar, X.r00, ...): found from X.rar
+    sets = HERE / "libarchive" / "volumes"
+    old = tmp_path / "old"
+    old.mkdir()
+    for n in range(4):
+        shutil.copy(sets / f"rar_multivolume.part000{n + 1}.rar", old / ("evidence.rar" if n == 0 else f"evidence.r{n - 1:02d}"))
+    fs = get_volume(cli.open_any(str(old / "evidence.rar")), "0").fs
+    assert fs.summary() == "RAR 4 archive (4 volumes)"
+    # a raw disk image in three .001 parts
+    floppy = gzip.decompress((HERE.parent / "floppy-1440.img.gz").read_bytes())
+    third = len(floppy) // 3
+    for n, piece in enumerate((floppy[:third], floppy[third:2 * third], floppy[2 * third:]), 1):
+        (tmp_path / f"floppy.img.00{n}").write_bytes(piece)
+    disk = cli.open_any(str(tmp_path / "floppy.img.001"))
+    assert disk.size == len(floppy) and "split into 3 parts" in disk.describe()
+    assert get_volume(disk, "0").fs_type == "fat"
+
+
+@pytest.mark.parametrize("first", ["rar5_multiarchive_solid.part01.rar", "rar_multivolume.part0001.rar",
+                                   "rar_multivolume_uncompressed_files.part01.rar"])
+def test_rar_volume_sets(first, monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    want = json.loads((HERE / "libarchive" / "volumes" / "volumes.json").read_text())[first]
+    disk = cli.open_any(str(HERE / "libarchive" / "volumes" / first))
+    assert len(disk.disks) == want["parts"]
+    fs = get_volume(disk, "0").fs
+    assert fs.summary() == want["summary"]
+    got = {m.path: m for m in fs.entries()}
+    assert set(got) == set(want["entries"])
+    for path, expect in want["entries"].items():
+        if "sha256" not in expect:
+            continue
+        member = got[path]
+        assert len(member.info["_segments"]) == expect["pieces"]
+        if member.info["_method"] and not EXTERNAL:
+            continue
+        data = fs.open(member).read()
+        assert hashlib.sha256(data).hexdigest() == expect["sha256"] and zlib.crc32(data) == member.info["crc32"], path
+
+
+def test_split_set_over_http(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    handler = type("H", (_Folder,), {"root": HERE / "split"})
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/set.7z.001?sv=test&sig=SECRET"
+        data = _contents_of(url, "/big.bin", tmp_path)
+        assert hashlib.sha256(data).hexdigest() == MANIFEST["split/set.7z.001"]["/big.bin"]["sha256"]
+    finally:
+        server.shutdown()
+
+
+def test_gui_split_sets(env, server):  # noqa: F811
+    split = HERE / "split"
+    server.json("POST", "/api/disks", {"name": "first", "url": str(split / "set.7z.001")}, expect=201)
+    server.json("POST", "/api/disks", {"name": "listed",
+                                       "url": "parts:" + "+".join(str(split / f"set.7z.00{n}") for n in range(1, 5))},
+                expect=201)
+    for name in ("first", "listed"):
+        info = server.json("GET", f"/api/disks/{name}")
+        assert "split into 4 parts" in info["image"] and info["volumes"][0]["fs_type"] == "archive"
+    server.json("POST", "/api/disks", {"name": "bad", "url": "parts:only-one"}, expect=400)
+
+
+def _encrypted_zips(tmp_path) -> dict:
+    """zip archives encrypted with the password 'infected': ZipCrypto (Info-ZIP) and WinZip AES (7-Zip); and an AE-2
+    copy (no CRC-32: the HMAC is the check), made by editing the AE-1 one."""
+    if not (shutil.which("zip") and shutil.which("7zz")):
+        pytest.skip("needs zip and 7zz to make encrypted zips")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "readme.txt").write_bytes(b"hello archive\n")
+    (src / "notes.txt").write_bytes(b"".join(b"line %04d\n" % i for i in range(3000)))
+    out = {}
+    subprocess.run(["zip", "-q", "-P", "infected", str(tmp_path / "zipcrypto.zip"), "readme.txt", "notes.txt"],
+                   cwd=src, check=True)
+    subprocess.run(["7zz", "a", "-bso0", "-tzip", "-mem=AES256", "-pinfected", str(tmp_path / "aes.zip"),
+                    "readme.txt", "notes.txt"], cwd=src, check=True, capture_output=True)
+    data = bytearray((tmp_path / "aes.zip").read_bytes())
+    at = 0
+    while (at := data.find(b"\x01\x99\x07\x00\x01\x00AE", at)) >= 0:   # AE-1 -> AE-2: version 2, CRC-32 zeroed
+        data[at + 4] = 2
+        at += 1
+    for signature, crc_at in ((b"PK\x03\x04", 14), (b"PK\x01\x02", 16)):
+        at = 0
+        while (at := data.find(signature, at)) >= 0:
+            data[at + crc_at:at + crc_at + 4] = bytes(4)
+            at += 4
+    (tmp_path / "ae2.zip").write_bytes(bytes(data))
+    for name in ("zipcrypto.zip", "aes.zip", "ae2.zip"):
+        out[name] = tmp_path / name
+    return out
+
+
+def test_decryption(tmp_path):
+    notes = b"".join(b"line %04d\n" % i for i in range(3000))
+    for name, path in _encrypted_zips(tmp_path).items():
+        with pytest.raises(ArchiveError, match="unlock the volume with its password"):
+            fs = open_archive(open(path, "rb"))
+            fs.open(fs.lookup("/notes.txt"))
+        with pytest.raises(ArchiveError, match="wrong password"):
+            fs = open_archive(open(path, "rb"), password="wrong")
+            fs.open(fs.lookup("/notes.txt")).read()
+        fs = open_archive(open(path, "rb"), password="infected")
+        assert fs.open(fs.lookup("/notes.txt")).read() == notes, name
+        rows = {r["path"]: r for r in check(fs)}
+        assert rows["/notes.txt"]["status"] == "ok", (name, rows)
+        if name == "ae2.zip":
+            assert "authentication code matches" in rows["/notes.txt"]["detail"]
+    for name in ("encrypted.7z", "encrypted-names.7z"):
+        fs = open_archive(open(HERE / name, "rb"), password="infected")
+        assert fs.open(fs.lookup("/readme.txt")).read() == b"hello archive\n"
+    with pytest.raises(ArchiveError, match="wrong password"):
+        open_archive(open(HERE / "encrypted-names.7z", "rb"), password="wrong")
+
+
+def test_unlock_archive_cli_and_gui(tmp_path, monkeypatch, capsys, env, server):  # noqa: F811
+    pw = tmp_path / "pw.txt"
+    pw.write_text("infected\n")
+    cli.main(["add", "sealed", str(HERE / "encrypted-names.7z")])
+    with pytest.raises(SystemExit):
+        cli.main(["ls", "sealed", "/"])
+    monkeypatch.setattr("sys.stdin", io.StringIO("wrong\n"))
+    with pytest.raises(SystemExit, match="does not unlock"):
+        cli.main(["unlock", "sealed", "-v", "0", "--password-stdin"])
+    cli.main(["unlock", "sealed", "-v", "0", "--password-file", str(pw)])
+    cli.main(["cat", "sealed", "/readme.txt"])
+    assert capsys.readouterr().out == "hello archive\n"
+    # the GUI: locked until the password is given in the Unlock dialog
+    server.json("POST", "/api/disks", {"name": "gui-sealed", "url": str(HERE / "encrypted-names.7z")}, expect=201)
+    vol = server.json("GET", "/api/disks/gui-sealed")["volumes"][0]
+    assert vol["encryption"] == "archive" and vol["locked"]
+    server.json("POST", "/api/disks/gui-sealed/volumes/0/unlock", {"password": "wrong"}, expect=422)
+    server.json("POST", "/api/disks/gui-sealed/volumes/0/unlock", {"password": "infected"}, expect=200)
+    vol = server.json("GET", "/api/disks/gui-sealed")["volumes"][0]
+    assert not vol["locked"] and vol["fs_type"] == "archive"
+    # encrypted members, readable listing: browsable, flagged, a password unlocks the members
+    server.json("POST", "/api/disks", {"name": "gui-members", "url": str(HERE / "encrypted.7z")}, expect=201)
+    vol = server.json("GET", "/api/disks/gui-members")["volumes"][0]
+    assert vol["encryption"] == "archive" and not vol["locked"] and "1 encrypted member" in vol["description"]

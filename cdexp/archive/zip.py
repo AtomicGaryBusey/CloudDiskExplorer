@@ -60,9 +60,14 @@ def find_end(fh) -> tuple[int, bytes] | None:
 
 class ZipFS(ArchiveFS):
     kind = "zip"
+    decrypts = True   # ZipCrypto and WinZip AES, with the password from `cdexp unlock`
 
     def __init__(self, fh):
         super().__init__(fh)
+        from ..parts import boundaries_of
+
+        bounds = boundaries_of(fh)   # a split zip given as its parts, end to end
+        self.disk_starts = [start for start, _ in bounds] if bounds else None
         end = find_end(fh)
         if end is None:
             raise ArchiveError("no zip central directory (end record not found): a truncated or damaged zip")
@@ -75,7 +80,9 @@ class ZipFS(ArchiveFS):
             locator = fh.read(20)
             if locator[:4] != b"PK\x06\x07":
                 raise ArchiveError("Zip64 values without a Zip64 locator")
-            z64, = struct.unpack_from("<Q", locator, 8)
+            z64_disk, z64 = struct.unpack_from("<IQ", locator, 4)
+            if self.disk_starts and z64_disk < len(self.disk_starts):
+                z64 += self.disk_starts[z64_disk]
             fh.seek(z64)
             head = fh.read(56)
             if head[:4] != b"PK\x06\x06":
@@ -90,15 +97,29 @@ class ZipFS(ArchiveFS):
             directory_end = self.end_offset - 20 - 56
         else:
             directory_end = self.end_offset
-        # Data in front of the archive (a self-extracting program): every stored offset is off by this much.
-        self.shift = directory_end - self.cd_size - cd_offset
-        self.cd_offset = cd_offset + self.shift
-        self.split = disk != 0 or cd_disk != 0
+        self.parts = disk + 1
+        if (disk or cd_disk) and self.disk_starts and len(self.disk_starts) == disk + 1:
+            # every part is here: offsets count from the start of the part they name
+            self.shift = 0
+            self.cd_offset = self.disk_starts[cd_disk] + cd_offset
+            self.split = False
+        else:
+            self.disk_starts = None
+            # Data in front of the archive (a self-extracting program): every stored offset is off by this much.
+            self.shift = directory_end - self.cd_size - cd_offset
+            self.cd_offset = cd_offset + self.shift
+            self.split = disk != 0 or cd_disk != 0
         if self.split:
-            self.problems.append(f"the last part (disk {disk}) of a split archive: members on other parts cannot be read")
+            if cd_disk != disk:
+                raise ArchiveError(f"the last part of a {disk + 1}-part split zip, whose central directory starts on "
+                                   f"part {cd_disk + 1}: give all the parts, or put them beside it")
+            self.problems.append(f"the last of the {disk + 1} parts of a split zip: only the members stored in it can be "
+                                 f"read (give all the parts, or put them beside it)")
 
     def summary(self) -> str:
         text = "zip archive" + (" (Zip64)" if self.zip64 else "")
+        if self.disk_starts:
+            text += f", split into {self.parts} parts"
         if self.shift > 0:
             text += f", {self.shift} bytes before it (self-extracting?)"
         return text
@@ -111,6 +132,7 @@ class ZipFS(ArchiveFS):
         while at + 46 <= len(data) and data[at:at + 4] == b"PK\x01\x02":
             (made, _need, flags, method, time, date, crc, packed, size, nlen, elen, clen, disk, _iattr, eattr,
              offset) = struct.unpack_from("<HHHHHHIIIHHHHHII", data, at + 4)
+            central = (crc, packed, size)   # as stored (before Zip64), to compare with the local header
             raw = data[at + 46:at + 46 + nlen]
             extra = data[at + 46 + nlen:at + 46 + nlen + elen]
             comment = data[at + 46 + nlen + elen:at + 46 + nlen + elen + clen]
@@ -136,9 +158,12 @@ class ZipFS(ArchiveFS):
             host = made >> 8
             m = Member(stored=name, kind="file", size=size, ref=ref, backslash=host in (0, 6, 10, 11, 14))
             info = m.info
+            where = self.disk_starts[disk] + offset if self.disk_starts and disk < len(self.disk_starts) else offset + self.shift
             info.update(method=METHODS.get(method, f"method {method}"), packed=packed, crc32=crc,
-                        host=HOSTS.get(host, f"system {host}"), offset=offset + self.shift)
+                        host=HOSTS.get(host, f"system {host}"), offset=where)
             info["_method"], info["_disk"], info["_flags"], info["_raw_name"] = method, disk, flags, raw
+            info["_dostime"] = time
+            info["_central"] = central
             if how:
                 info["note"] = how
             if comment:
@@ -146,12 +171,17 @@ class ZipFS(ArchiveFS):
             if flags & 1:
                 strength = ""
                 if method == 99 and 0x9901 in fields and len(fields[0x9901]) >= 7:
-                    strength = {1: "-128", 2: "-192", 3: "-256"}.get(fields[0x9901][4], "")
-                    info["method"] = METHODS.get(struct.unpack_from("<H", fields[0x9901], 5)[0], "unknown method")
+                    version, = struct.unpack_from("<H", fields[0x9901], 0)
+                    bits, inner = fields[0x9901][4], struct.unpack_from("<H", fields[0x9901], 5)[0]
+                    strength = {1: "-128", 2: "-192", 3: "-256"}.get(bits, "")
+                    info["method"] = METHODS.get(inner, "unknown method")
+                    info["_aes"] = (bits, inner, version)
+                    if version == 2:   # AE-2 leaves the CRC-32 zero; the HMAC is the check
+                        info["crc32"] = None
                 info["encrypted"] = f"AES{strength}" if method == 99 else \
                     ("strong encryption" if flags & 0x40 else "ZipCrypto (traditional PKWARE)")
-            if disk != 0:
-                info["split"] = f"on part {disk} of a split archive"
+            if self.split and disk != self.parts - 1:
+                info["split"] = f"on part {disk + 1} of the split zip, which is not here"
             if host == 3 or (host == 19):
                 m.mode = eattr >> 16 or None
                 if m.mode:
@@ -176,7 +206,7 @@ class ZipFS(ArchiveFS):
         if len(out) != self.count and not self.split:
             self.problems.append(f"the end record counts {self.count} members; the directory holds {len(out)}")
         for m in out:
-            if m.kind == "symlink" and not m.info.get("encrypted") and m.size < 4096:
+            if m.kind == "symlink" and (not m.info.get("encrypted") or self.password) and m.size < 4096:
                 try:
                     m.link = self._open(m).read(m.size).decode("utf-8", "surrogateescape")
                 except Exception:
@@ -198,38 +228,89 @@ class ZipFS(ArchiveFS):
         if method != member.info["_method"]:
             differences.append(f"method {method}")
         if not flags & 0x08 and packed != 0xFFFFFFFF:   # without a data descriptor the local sizes are real
-            if (crc, packed, size) != (member.info["crc32"], member.info["packed"] & 0xFFFFFFFF, member.size & 0xFFFFFFFF):
+            if (crc, packed, size) != member.info["_central"]:
                 differences.append("CRC-32 or sizes")
         if differences:
             member.info["local_mismatch"] = "the local header differs from the central directory: " + ", ".join(differences)
         return offset + 30 + nlen + elen
 
+    def _decrypted(self, member: Member, start: int):
+        """(plaintext stream, the compression method under the encryption) of an encrypted member."""
+        from .crypto import WinZipAesStream, ZipCryptoStream
+
+        info = member.info
+        last = None
+        for password in _password_bytes(self.password):
+            try:
+                if "_aes" in info:
+                    strength, inner, _ = info["_aes"]
+                    return WinZipAesStream(self.fh, start, info["packed"], password, strength), inner
+                if info["_flags"] & 0x40:
+                    raise ArchiveError("PKWARE strong encryption is not decrypted")
+                check = (info["_dostime"] >> 8) & 0xFF if info["_flags"] & 0x08 else (info["crc32"] >> 24) & 0xFF
+                return ZipCryptoStream(self.fh, start, info["packed"], password, check), info["_method"]
+            except ArchiveError as exc:
+                last = exc
+        raise last
+
+    def verify(self, member: Member):
+        """WinZip AES (AE-2 keeps no CRC-32): the HMAC-SHA1 over the encrypted data."""
+        if "_aes" not in member.info or self.password is None:
+            return None
+        stream, _ = self._decrypted(member, self._data_offset(member))
+        return (True, "the WinZip AES authentication code matches") if stream.authentic() else \
+            (False, "the WinZip AES authentication code does not match (altered, or a wrong password)")
+
     def _open(self, member: Member):
         from ..optical import RunStream
 
-        if member.info.get("_disk"):
+        if member.info.get("split"):
             raise ArchiveError(member.info["split"])
         method, packed = member.info["_method"], member.info["packed"]
         start = self._data_offset(member)
+        source = self.fh
+        if member.info.get("encrypted"):
+            source, method = self._decrypted(member, start)
+            member.runs = [(start, packed)]
+            start, packed = 0, source.size
         if method == 0:
-            member.runs = [(start, min(packed, member.size))]
-            return RunStream(self.fh, member.runs, member.size)
+            if source is self.fh:
+                member.runs = [(start, min(packed, member.size))]
+            return RunStream(source, [(start, min(packed, member.size))], member.size)
         factory = {8: deflate, 12: bzip2, 93: zstd, 95: xz}.get(method)
         if factory is not None:
-            member.runs = [(start, packed)]   # the compressed bytes: fetched in one go (prefetch_size)
-            stream = Decompressed(self.fh, start, packed, factory, size=member.size)
-            stream.prefetch_size = packed
+            if source is self.fh:
+                member.runs = [(start, packed)]   # the compressed bytes: fetched in one go (prefetch_size)
+            stream = Decompressed(source, start, packed, factory, size=member.size)
+            stream.prefetch_size = member.runs[0][1]
             return stream
         if method == 14:
-            self.fh.seek(start)
-            head = self.fh.read(4)
+            source.seek(start)
+            head = source.read(4)
             props_size, = struct.unpack_from("<H", head, 2)
-            props = self.fh.read(props_size)
+            props = source.read(props_size)
             skip = 4 + props_size
-            return Decompressed(self.fh, start + skip, packed - skip, lzma_raw([lzma1_filter(props)]), size=member.size)
+            return Decompressed(source, start + skip, packed - skip, lzma_raw([lzma1_filter(props)]), size=member.size)
+        if source is not self.fh:
+            raise ArchiveError(f"{member.info.get('method')} under encryption is not decompressed by cdexp itself")
         from .external import extract
 
         return extract(self, member)
+
+
+def _password_bytes(password: str | None):
+    """The password as zip tools encode it: UTF-8 (Info-ZIP, 7-Zip), else the DOS code page (Windows Explorer)."""
+    if password is None:
+        raise ArchiveError("encrypted: unlock the volume with its password")
+    seen = []
+    for encoding in ("utf-8", "cp437", "cp1252"):
+        try:
+            encoded = password.encode(encoding)
+        except UnicodeEncodeError:
+            continue
+        if encoded not in seen:
+            seen.append(encoded)
+            yield encoded
 
 
 def _extras(extra: bytes) -> dict[int, bytes]:

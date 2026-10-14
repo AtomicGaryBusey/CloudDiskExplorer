@@ -519,6 +519,14 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
             else:
                 return f"{vol.encryption}:locked"
         vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
+        password = keys.get(vol.label, {}).get("password")
+        if password is not None and (vol.tree or "").startswith("archive:"):
+            from .archive import ArchiveError, open_archive
+
+            try:   # the password from `cdexp unlock`: an encrypted file list, or encrypted members
+                vol.fs_type, vol.fs = "archive", open_archive(vol.fh, vol.tree[len("archive:"):], password=password)
+            except ArchiveError as exc:
+                vol.fh.cdexp_unreadable = str(exc)
         kind = vol.fs_type
         return f"{vol.encryption}:{kind}" if vol.encryption else kind
 

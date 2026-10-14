@@ -27,7 +27,7 @@ from ..disk import read_detached_header, UnlockError, detect_encryption, detect_
 from ..index import SCHEMA, Index
 
 
-_ENCRYPTION_NAMES = {"bitlocker": "BitLocker", "luks": "LUKS"}
+_ENCRYPTION_NAMES = {"bitlocker": "BitLocker", "luks": "LUKS", "archive": "password-protected archive"}
 
 
 class ApiError(Exception):
@@ -385,6 +385,62 @@ class DiskState:
             raise ApiError(429, f"too many failed unlock attempts for volume {label}; try again in {wait} s",
                            "rate_limited", retry_after=wait)
 
+    def unlock_archive(self, label: str, password: str) -> dict:
+        """Check an archive's password as `cdexp unlock --password-file` does, then save it (0600)."""
+        from ..archive import ArchiveError, check_password, open_archive
+
+        with self.unlock_lock:
+            self._check_rate(label)
+            view = DiskView(self.disk)
+            vol = next((v for v in volumes(view, detect=False) if v.label == label), None)
+            if vol is None:
+                raise ApiError(404, f"no volume {label!r}", "no_volume")
+            if not (vol.tree or "").startswith("archive:"):
+                raise ApiError(409, f"volume {label} is not an archive", "not_encrypted")
+            try:
+                fs = open_archive(vol.fh, vol.tree[len("archive:"):], password=password)
+                check_password(fs)
+            except ArchiveError as exc:
+                self._failures.setdefault(label, []).append(time.monotonic())
+                # the reason never contains the password: it names the check that failed
+                raise ApiError(422, f"the password does not unlock this archive: {exc}", "bad_key") from None
+            self._failures.pop(label, None)
+            from .. import cli
+
+            cli.save_key(self.name, label, {"password": password})
+        self.invalidate(label)
+        return {"unlocked": True, "encryption": "archive", "fs_type": "archive"}
+
+    def _archive_state(self, vol, keys: dict):
+        """(encryption, locked, fs_type, description) of an archive volume: "archive" when it is password-protected
+        (an encrypted file list: locked until a password is saved; encrypted members: browsable, members readable once a
+        password is saved), else None."""
+        from ..archive import ArchiveError, open_archive
+
+        password = keys.get(vol.label, {}).get("password")
+        reason = getattr(vol.fh, "cdexp_unreadable", "") or ""
+        if vol.fs is None:
+            if "encrypted" not in reason:
+                return None, False, None, vol.description
+            if password is not None:
+                try:
+                    fs = open_archive(vol.fh, vol.tree[len("archive:"):], password=password)
+                    return "archive", False, "archive", f"{fs.describe()} (opened with the saved password)"
+                except ArchiveError:
+                    pass
+            return ("archive", True, None, f"the file list is encrypted, locked: unlock it here or run "
+                                           f"`cdexp unlock {self.name} -v {vol.label}`")
+        if getattr(vol.fs, "kind", None) not in ("zip", "7z", "rar"):
+            return None, False, "archive", vol.description
+        try:
+            encrypted = sum(1 for m in vol.fs.members() if m.info.get("encrypted"))
+        except ArchiveError:
+            encrypted = 0
+        if not encrypted:
+            return None, False, "archive", vol.description
+        note = " (password saved)" if password is not None else ""
+        return "archive", False, "archive", f"{vol.description} · {encrypted} encrypted member(s){note}"
+
     def unlock_volume(self, label: str, get_key, header: str | None = None) -> dict:
         """Verify a key as `cdexp unlock` does (unlock, detect the filesystem inside, save the key).
 
@@ -461,6 +517,12 @@ class DiskState:
                 known = self._known()
                 all_vols = volumes(view)
                 for vol in all_vols:
+                    if (vol.tree or "").startswith("archive:"):
+                        encryption, locked, fs_type, description = self._archive_state(vol, keys)
+                        vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
+                                     "description": description, "offset": vol.offset, "encryption": encryption,
+                                     "key_saved": vol.label in keys, "locked": locked})
+                        continue
                     encryption = encryption_of(vol, all_vols, keys.get(vol.label))[0] if not vol.fs_type else None
                     fs_type, description, locked = vol.fs_type, vol.description, False
                     if fs_type == "refs":  # recognized, not browsable yet

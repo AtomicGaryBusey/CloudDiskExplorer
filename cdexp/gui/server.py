@@ -174,6 +174,11 @@ class App:
             if len(parts) < 2 or not all(parts) or any(c.isspace() for c in url):
                 raise ApiError(400, "chain:CHILD+PARENT[+...]: a differencing VHD or VHDX chain, child first; saved "
                                     "names, URLs or paths", "bad_url")
+        elif url.startswith("parts:"):
+            pieces = url[len("parts:"):].split("+")
+            if len(pieces) < 2 or not all(pieces):
+                raise ApiError(400, "parts:FIRST+SECOND[+...]: the parts of a split archive or image, in order; saved "
+                                    "names, URLs or paths", "bad_url")
         elif url.startswith("inner:"):
             from ..inner import split
 
@@ -249,6 +254,12 @@ class App:
         Key material is never echoed: every error message here is fixed text.
         """
         self.volume(name, label, allow_locked=True)  # 404 for unknown disks and volumes
+        if "password" in body:   # an archive's password (zip, 7z), as `cdexp unlock --password-file`
+            password = body["password"]
+            if set(body) != {"password"} or not isinstance(password, str) or not password or len(password) > MAX_KEY_TEXT:
+                raise ApiError(400, f"password must be a non-empty string of at most {MAX_KEY_TEXT} characters, "
+                                    f"given alone", "bad_request")
+            return self.library.disk(name).unlock_archive(label, password)
         methods = [m for m in ("recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault")
                    if m in body]
         extra = set(body) - {"recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault",

@@ -2,7 +2,7 @@
 
     .venv/bin/python tests/fixtures/make-archives.py
 
-Needs the zstandard package, 7zz (7-Zip 23 or later) and docker (gcab for cabinets, GNU tar for a sparse member). Python writes the zip,
+Needs the zstandard package, 7zz (7-Zip 23 or later), Info-ZIP zip (for a split zip) and docker (gcab for cabinets, GNU tar for a sparse member). Python writes the zip,
 tar and compressed files itself, with fixed times, owners and contents, so they come out the same on every run.
 7-Zip, gcab and GNU tar take times from the files (set first, except creation times) and 7-Zip salts its
 encryption at random, so their archives differ from run to run in those bytes only; the committed ones are kept
@@ -250,6 +250,21 @@ def make_external(work: Path):
     subprocess.run(["7zz", "a", "-bso0", "-bsp0", "-mmt1", "-pinfected", str(OUT / "encrypted.7z"), "readme.txt"],
                    cwd=src, check=True)
     expect("encrypted.7z", {"/readme.txt": {"kind": "file", "encrypted": True}})
+    # split sets: a 7z in 20 KiB parts (a byte split), and an Info-ZIP split zip (offsets per part)
+    split, payload = OUT / "split", work / "splitsrc"
+    split.mkdir(exist_ok=True)
+    payload.mkdir()
+    big = random.Random(43).randbytes(200 * 1024)
+    (payload / "big.bin").write_bytes(big)
+    (payload / "readme.txt").write_bytes(FILES["readme.txt"])
+    for p in ("big.bin", "readme.txt"):
+        os.utime(payload / p, (WHEN, WHEN))
+    subprocess.run(["7zz", "a", "-bso0", "-bsp0", "-mmt1", "-v64k", str(split / "set.7z"), "big.bin", "readme.txt"],
+                   cwd=payload, check=True)
+    subprocess.run(["zip", "-q", "-X", "-s", "64k", str(split / "set.zip"), "big.bin", "readme.txt"], cwd=payload, check=True)
+    two = {"/big.bin": {"kind": "file", "sha256": sha(big)}, "/readme.txt": {"kind": "file", "sha256": sha(FILES["readme.txt"])}}
+    expect("split/set.7z.001", two)
+    expect("split/set.zip", two)
     docker = ["docker", "run", "--rm", "-v", f"{work}:/w", "-w", "/w/src", "cdexp-cab"]
     subprocess.run(["docker", "build", "-q", "-t", "cdexp-cab", "-"], check=True, capture_output=True,
                    input=b"FROM debian:bookworm\nRUN apt-get update -qq && apt-get install -y -qq gcab tar >/dev/null "
@@ -278,6 +293,7 @@ def main():
     for old in OUT.iterdir():
         if old.is_file() and old.parent == OUT and old.name != "README.md":
             old.unlink()
+    shutil.rmtree(OUT / "split", ignore_errors=True)
     make_zips()
     make_tars()
     with tempfile.TemporaryDirectory() as work:

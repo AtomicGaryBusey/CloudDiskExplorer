@@ -141,6 +141,8 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 10. `inner:SOURCE#[VOLUME:]PATH`: the file at `PATH` inside another `DISK` argument, opened as a disk: a disk
     image in an archive, or an archive or image on a file system. `VOLUME` picks the outer volume (default:
     `auto`). See [A file inside another source](#a-file-inside-another-source).
+11. `parts:FIRST+SECOND[+...]`: a split archive or image, its parts in order, each a `DISK` argument. Rarely
+    needed: a set is found from its first part (see [Split sets](#split-sets)).
 
 #### VHD and VHDX
 
@@ -337,12 +339,12 @@ a solid archive holds many files; the whole tar of a tar.gz).
 
 | Format | Read here | Through bsdtar or 7-Zip (when installed) | Listed only |
 |---|---|---|---|
-| zip, Zip64, self-extracting | stored, deflate, bzip2, LZMA, xz, Zstandard | Deflate64, PPMd | encrypted members (ZipCrypto, AES); members on other parts of a split zip |
+| zip, Zip64, self-extracting, split | stored, deflate, bzip2, LZMA, xz, Zstandard; ZipCrypto and WinZip AES with a password ([unlock](#unlock)) | Deflate64, PPMd | PKWARE strong encryption; members on parts that are not there |
 | tar (ustar, GNU, pax), plain or in gzip, bzip2, xz, Zstandard | everything, sparse members included (Zstandard: with Python 3.14 or the `zstandard` package, `pip install "CloudDiskExplorer[zstd]"`) | | |
 | .gz, .bz2, .xz, .zst holding one file | everything; concatenated streams | | |
-| 7z, self-extracting | LZMA, LZMA2, Deflate, BZip2, Copy, Zstandard; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters | BCJ2, PPMd, ARM64, RISC-V | AES-encrypted members; an encrypted file list is refused |
+| 7z, self-extracting, split | LZMA, LZMA2, Deflate, BZip2, Copy, Zstandard; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters; AES-256 with a password ([unlock](#unlock)), the file list too | BCJ2, PPMd, ARM64, RISC-V | |
 | cab | none, MSZIP, LZX | | Quantum; files continuing in another cabinet |
-| RAR 4, RAR 5, self-extracting | stored members | compressed members | encrypted members and headers; files continuing in another volume |
+| RAR 4, RAR 5, self-extracting, volume sets | stored members | compressed members | encrypted members and headers; files continuing in a volume that is not there |
 
 A self-extracting 7z or RAR (an archive appended to a Windows or Linux program) is found in the first 4 MiB of
 the program; `info` says how many bytes of program come before it. Only a signature whose header passes its
@@ -367,6 +369,23 @@ When the archive stores one path several times, the last copy (the one an extrac
 and earlier copies are `NAME;1`, `NAME;2`, ... Directories that have no entry of their own are made up from
 the paths below them. Times are what the archive records: the MS-DOS time of zip and cab members has no
 time zone and is shown as UTC; zip's NTFS extra field and pax records give full precision.
+
+### Split sets
+
+Archives and images split into several files are read as one. A set is found from its first part, beside it (in
+the same folder, or at the same URL with the same SAS query), or given as `parts:FIRST+SECOND+...`:
+
+| Parts | Made by | Read as |
+|---|---|---|
+| `X.001`, `X.002`, ... | 7-Zip `-v`, `split`, dd/FTK split images | the parts end to end: a 7z, zip, VHD or raw image inside |
+| `X.z01`, `X.z02`, ..., `X.zip` (name `X.zip` or `X.z01`) | Info-ZIP `zip -s`, WinZip | a split zip: its offsets count from the start of the part they name |
+| `X.part1.rar`, `X.part2.rar`, ... | RAR volumes | each volume's headers read in turn; a file split across volumes is one member, its pieces joined (its CRC-32 is in the last piece) |
+| `X.rar`, `X.r00`, `X.r01`, ... | RAR volumes, old naming | as above |
+
+The last part of a split zip read alone lists every member and reads those stored in it; the others say they
+are on a part that is not there. Compressed RAR members of a volume set are read through bsdtar (given the
+volumes end to end, as libarchive reads sets) or 7-Zip. Cabinet sets (`cab` files continuing in the next) are
+not joined yet.
 
 ### A file inside another source
 
@@ -1514,14 +1533,33 @@ to stderr.
 
 ### unlock
 
-Verify a key for a BitLocker or LUKS volume and save it, so other commands (and the GUI) can read
-the volume.
+Verify a key for a BitLocker or LUKS volume, or the password of an archive, and save it, so other commands (and
+the GUI) can read the volume.
 
 ```
 cdexp unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase PASSPHRASE
                        | --keyfile FILE | --keyvault [--snapshot SNAPSHOT] | --vault VAULT)
                        [--header LABEL:PATH] DISK
+cdexp unlock -v 0 [--password-file FILE | --password-stdin] ARCHIVE
 ```
+
+For an archive (zip encrypted with ZipCrypto or WinZip AES, or 7z encrypted with AES-256, its file list too),
+the password is read from the first line of `FILE`, from standard input, or typed at a prompt; it is never taken
+as an argument, where other users and the shell history would see it. Cloud Disk Explorer checks it by
+decrypting the smallest encrypted member (and its CRC-32, when small enough to read whole), or the encrypted
+file list, then saves it with mode 0600 like the other keys. Every command then reads the encrypted members:
+
+With the test fixture whose file list is encrypted (password `infected`, kept in a 0600 file):
+
+```sh
+cdexp unlock -v 0 --password-file case42.pw tests/fixtures/archives/encrypted-names.7z
+# password checked: /readme.txt decrypts and matches its CRC-32
+# password saved to ~/.config/clouddiskexplorer/keys/....json (mode 0600)
+cdexp cat tests/fixtures/archives/encrypted-names.7z /readme.txt
+```
+
+RAR encryption is not decrypted (RAR compression is read through bsdtar or 7-Zip, which take no password here),
+nor is PKWARE's strong encryption (flag bit 6).
 
 | Option | Applies to | Meaning |
 |---|---|---|
@@ -1533,6 +1571,8 @@ cdexp unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase 
 | `--keyvault` | both | Fetch the Azure Disk Encryption secret for the snapshot from Key Vault, using `az` |
 | `--snapshot SNAPSHOT` | `--keyvault` | Snapshot name or resource ID. Default: the snapshot recorded by `azure open` for this `DISK` name. |
 | `--vault VAULT` | both | Try every Azure Disk Encryption secret in the Key Vault `VAULT` until one unlocks the volume. For volumes whose snapshot carries no encryption settings. |
+| `--password-file FILE` | archives | The archive's password: the first line of `FILE` |
+| `--password-stdin` | archives | The archive's password: one line from standard input. Without either option the password is asked for at a prompt |
 | `--header LABEL:PATH` | LUKS | A detached LUKS header: the file `PATH` on volume `LABEL` of the same disk. Found automatically for Azure Disk Encryption, so you normally leave it out. With `--header`, the volume is treated as LUKS. |
 
 If several key options are given, the first in the order above is used.

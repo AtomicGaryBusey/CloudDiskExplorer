@@ -97,7 +97,7 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
                   {locked && <LockClosed16Regular className="icon-locked" aria-label="Locked" />} {v.label}
                 </td>
                 <td style={{ padding: "6px 12px 6px 0" }}>
-                  {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : "LUKS"}, locked` : fsLabel(v.fs_type)}
+                  {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : v.encryption === "archive" ? "Archive" : "LUKS"}, locked` : fsLabel(v.fs_type)}
                 </td>
                 <td style={{ padding: "6px 12px 6px 0", textAlign: "right" }}>{formatBytes(v.size)}</td>
                 <td style={{ padding: "6px 12px 6px 0" }}>{v.description}</td>
@@ -112,6 +112,11 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
                   ) : (
                     <Button size="small" icon={<Open16Regular />} disabled={!openable} onClick={() => onOpenVolume(v.label)}>
                       Open
+                    </Button>
+                  )}
+                  {!locked && v.encryption === "archive" && !v.key_saved && (
+                    <Button size="small" icon={<LockOpen16Regular />} onClick={() => onUnlock(v)}>
+                      Password…
                     </Button>
                   )}
                   {openable && !v.indexed && !job && (

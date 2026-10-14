@@ -268,9 +268,13 @@ def _streams(r: _Reader) -> Streams:
 
 class SevenZipFS(ArchiveFS):
     kind = "7z"
+    decrypts = True   # AES-256, with the password from `cdexp unlock`
 
-    def __init__(self, fh):
+    def __init__(self, fh, password: str | None = None):
         super().__init__(fh)
+        self.password = password
+        self.header_encrypted = False   # the file list itself is encrypted
+        self._keys: dict[bytes, tuple[bytes, bytes]] = {}
         fh.seek(0)
         start = fh.read(32)
         if len(start) < 32 or not start.startswith(SIGNATURE):
@@ -307,11 +311,21 @@ class SevenZipFS(ArchiveFS):
             if not packed.folders:
                 raise ArchiveError("7z encoded header without a folder")
             folder = packed.folders[0]
-            if any(c.id == AES for c in folder.coders):
-                raise ArchiveError("the file list is encrypted (7z header encryption); it is not decrypted")
-            stream = self._folder_stream(packed, 0)
-            data = stream.read(folder.size)
+            encrypted = any(c.id == AES for c in folder.coders)
+            self.header_encrypted = self.header_encrypted or encrypted
+            if encrypted and self.password is None:
+                raise ArchiveError("the file list is encrypted (7z header encryption): unlock the volume with its "
+                                   "password (cdexp unlock -v VOLUME --password-file FILE)")
+            try:
+                stream = self._folder_stream(packed, 0)
+                data = stream.read(folder.size)
+            except ArchiveError:
+                if encrypted:
+                    raise ArchiveError("wrong password: the encrypted file list does not decrypt") from None
+                raise
             if folder.crc is not None and zlib.crc32(data) != folder.crc:
+                if encrypted:
+                    raise ArchiveError("wrong password: the encrypted file list does not decrypt")
                 self.problems.append("the decoded 7z header fails its CRC")
         raise ArchiveError("7z header nested too deeply")
 
@@ -417,7 +431,7 @@ class SevenZipFS(ArchiveFS):
                 m.kind = "symlink"
             out.append(m)
         for m in out:
-            if m.kind == "symlink" and m.size < 4096 and not m.info.get("encrypted"):
+            if m.kind == "symlink" and m.size < 4096 and (not m.info.get("encrypted") or self.password):
                 try:
                     m.link = self._open(m).read(m.size).decode("utf-8", "surrogateescape")
                 except ArchiveError:
@@ -432,13 +446,29 @@ class SevenZipFS(ArchiveFS):
         start = self._pack_offset(streams, folder)
         packed = streams.pack_sizes[folder.first_pack] if folder.first_pack < len(streams.pack_sizes) else None
         chain = folder.chain()
-        base, after = chain[-1], [c for c in chain[:-1] if c.id != COPY]
+        source = self.fh
+        if chain[-1].id == AES:   # decrypted first: the coders above it read the plaintext
+            if self.password is None:
+                raise ArchiveError("encrypted (AES-256, 7z): unlock the volume with its password")
+            from .crypto import CbcStream, seven_zip_key
+
+            props = chain[-1].props
+            if props not in self._keys:
+                self._keys[props] = seven_zip_key(props, self.password)
+            source = CbcStream(self.fh, start, packed, *self._keys[props])
+            start, packed = 0, source.size
+            chain = chain[:-1]
+            if not chain:   # encrypted, not compressed (7-Zip does this for small encrypted file lists)
+                from ..optical import RunStream
+
+                return RunStream(source, [(0, folder.size)], folder.size)
         if any(c.id == AES for c in chain):
-            raise ArchiveError("encrypted (AES-256, 7z); not decrypted")
+            raise ArchiveError("7z AES in the middle of a coder chain is not supported")
+        base, after = chain[-1], [c for c in chain[:-1] if c.id != COPY]
         if base.id == COPY and not after:
             from ..optical import RunStream
 
-            return RunStream(self.fh, [(start, folder.size)], folder.size)
+            return RunStream(source, [(start, folder.size)], folder.size)
         filters = []
         for coder in after:
             if coder.id == DELTA:
@@ -452,7 +482,7 @@ class SevenZipFS(ArchiveFS):
                 raise ArchiveError(f"coders {folder.method()} are not decompressed by cdexp itself")
         size = folder.size
         if base.id == LZMA2:   # LZMA2 ends with a marker: liblzma runs the whole chain itself
-            return Decompressed(self.fh, start, packed, lzma_raw(filters + [lzma2_filter(base.props)]), size=size)
+            return Decompressed(source, start, packed, lzma_raw(filters + [lzma2_filter(base.props)]), size=size)
         if base.id == LZMA:
             inner = lzma_raw([lzma1_filter(base.props)])
         elif base.id == DEFLATE:
@@ -466,8 +496,8 @@ class SevenZipFS(ArchiveFS):
         else:
             raise ArchiveError(f"coders {folder.method()} are not decompressed by cdexp itself")
         if not filters:
-            return Decompressed(self.fh, start, packed, inner, size=size)
-        return Decompressed(self.fh, start, packed, lambda: Filtered(inner(), filters, size), size=size)
+            return Decompressed(source, start, packed, inner, size=size)
+        return Decompressed(source, start, packed, lambda: Filtered(inner(), filters, size), size=size)
 
     def _open(self, member: Member):
         from ..optical import RunStream
@@ -486,7 +516,7 @@ class SevenZipFS(ArchiveFS):
                     return extract(self, member)
                 raise
         offset = member.info["_offset"]
-        if isinstance(stream, RunStream):
+        if isinstance(stream, RunStream) and stream.fh is self.fh:
             member.runs = [(stream.runs[0][0] + offset, member.size)]
             return RunStream(self.fh, member.runs, member.size)
         return RunStream(stream, [(offset, member.size)], member.size)

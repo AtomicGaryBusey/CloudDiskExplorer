@@ -138,7 +138,7 @@ def resolve_source(name: str) -> str:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return Path(value[1:]).read_text(encoding="utf-8").strip() if value.startswith("@") else value
-    if name.startswith(("http://", "https://", "ebs://", "gcp://", "spaces:", "optical:", "chain:", "inner:")) \
+    if name.startswith(("http://", "https://", "ebs://", "gcp://", "spaces:", "optical:", "chain:", "inner:", "parts:")) \
             or Path(name).exists():
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
@@ -186,7 +186,13 @@ def open_any(source: str):
             raise SystemExit(f"storage spaces: {exc}")
     if source.startswith("chain:"):  # a differencing chain given explicitly: chain:CHILD+PARENT[+...]
         return _open_chain([resolve_source(part) for part in source[6:].split("+")])
-    disk = open_source(source, cache_dir=CACHE)
+    if source.startswith("parts:"):  # a split set given explicitly: parts:FIRST+SECOND[+...]
+        disk = _open_parts([resolve_source(part) for part in source[6:].split("+")])
+    else:
+        from .parts import discover
+
+        found = discover(source) if not source.startswith(("ebs://", "gcp://")) else None
+        disk = _open_parts(found) if found else open_source(source, cache_dir=CACHE)
     from . import udif
 
     try:  # a VHDX or a dynamic/differencing VHD: the disk is inside, in blocks (partly in parents, if differencing)
@@ -207,6 +213,25 @@ def open_any(source: str):
             disk.close()
             raise SystemExit(f"DMG: {exc}")
     return disk
+
+
+def _open_parts(sources: list[str]):
+    """The parts of a split set joined end to end (see parts.py)."""
+    from .parts import ConcatDisk
+
+    if len(sources) < 2:
+        raise SystemExit("parts: needs two or more parts, in order")
+    disks = []
+    try:
+        for part in sources:
+            disks.append(open_source(part, cache_dir=CACHE))
+    except Exception:
+        for disk in disks:
+            disk.close()
+        raise
+    log(f"split set: {len(disks)} parts")
+    return ConcatDisk(disks, [redact(p) if p.startswith(("http://", "https://")) else p for p in sources],
+                      cache_root=CACHE)
 
 
 def _open_inner(source: str):
@@ -243,16 +268,16 @@ def _open_inner(source: str):
 def image_format(disk) -> str | None:
     """What a container image (VHDX, DMG) or an archive says about itself; None for raw images and fixed VHDs."""
     describe = getattr(disk, "describe", None)
-    if callable(describe):
-        return describe()
+    container = describe() if callable(describe) else None
     from .archive import FORMAT_NAMES, locate
 
-    found = locate(disk)
+    found = locate(disk) if container is None or hasattr(disk, "boundaries") else None
     if found is None:
-        return None
+        return container
     kind, at = found
     what = f"{kind}-compressed data" if kind in ("gzip", "bzip2", "xz", "zstd") else f"{FORMAT_NAMES[kind]} archive"
-    return what + (f", self-extracting ({at} bytes of program before it)" if at else "")
+    what += f", self-extracting ({at} bytes of program before it)" if at else ""
+    return f"{what}; {container}" if container else what
 
 
 def _local_identity(source: str) -> str:
@@ -262,7 +287,7 @@ def _local_identity(source: str) -> str:
     if source.startswith("inner:"):   # the outer source's identity, plus the file inside it
         outer, _, selector = source[len("inner:"):].rpartition("#")
         return f"inner:{_local_identity(outer)}#{selector}"
-    for prefix in ("chain:", "spaces:", "optical:"):
+    for prefix in ("chain:", "spaces:", "optical:", "parts:"):
         if source.startswith(prefix):
             body, _, selector = source[len(prefix):].partition("#")
             parts = body.split("+")
@@ -597,7 +622,7 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
-    elif not url.startswith(("http://", "https://", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:")):
+    elif not url.startswith(("http://", "https://", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:")):
         url = str(Path(url).expanduser().resolve())
     sources = _load_sources()
     sources[args.name] = url
@@ -611,7 +636,7 @@ def _describe(value: str) -> str:
     if value.startswith("inner:"):
         outer, _, selector = value[len("inner:"):].rpartition("#")
         return f"inner:{_describe(outer)}#{selector}"
-    for prefix in ("chain:", "optical:", "spaces:"):  # chains of names, paths and URLs: redact each URL
+    for prefix in ("chain:", "optical:", "spaces:", "parts:"):  # chains of names, paths and URLs: redact each URL
         if value.startswith(prefix):
             return prefix + "+".join(_describe(part) for part in value[len(prefix):].split("+"))
     return redact(value) if value.startswith(("http://", "https://")) else value
@@ -1185,14 +1210,48 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     log(str(session.disk.stats))
     return len(targets) - copied
 
+def _read_password(args) -> str:
+    """An archive password: from a file (its first line), from standard input, or typed at a prompt. Never taken
+    as a command-line argument, which other users and shell histories can see."""
+    if args.password_file:
+        text = Path(args.password_file).expanduser().read_text(encoding="utf-8")
+        return text.splitlines()[0] if text else ""
+    if args.password_stdin:
+        return sys.stdin.readline().rstrip("\r\n")
+    if not sys.stdin.isatty():
+        raise SystemExit("give the archive password with --password-file FILE or --password-stdin")
+    import getpass
+
+    return getpass.getpass("archive password: ")
+
+
+def _unlock_archive(args, disk, vol) -> None:
+    from .archive import ArchiveError, check_password, open_archive
+
+    password = _read_password(args)
+    try:
+        fs = open_archive(vol.fh, vol.tree[len("archive:"):], password=password)
+        checked = check_password(fs)
+    except ArchiveError as exc:
+        raise SystemExit(f"the password does not unlock this archive: {exc}")
+    path = save_key(args.disk, args.volume, {"password": password})
+    log(f"password checked: {checked}")
+    log(f"password saved to {path} (mode 0600)")
+    disk.close()
+
+
 def cmd_unlock(args):
-    """Verify and save a key for an encrypted volume (BitLocker or LUKS)."""
+    """Verify and save a key for an encrypted volume (BitLocker or LUKS), or the password of an archive."""
     source = resolve_source(args.disk)
     disk = open_any(source)
     vols = {v.label: v for v in volumes(disk, detect=False)}
     vol = vols.get(args.volume)
     if vol is None:
         raise SystemExit(f"no volume {args.volume!r}; available: {', '.join(vols)}")
+    if (vol.tree or "").startswith("archive:"):
+        return _unlock_archive(args, disk, vol)
+    if args.password_file or args.password_stdin:
+        raise SystemExit("--password-file and --password-stdin are for archives; this volume is not one")
     vol.encryption = detect_encryption(vol.fh)
     header_ref = None
     if vol.encryption == "bitlocker":
@@ -2232,7 +2291,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     def disk_command(name, func, help, volume=True):
         p = sub.add_parser(name, help=help)
-        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
         if volume:
             p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
         p.set_defaults(func=func)
@@ -2310,12 +2369,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--no-streams", action="store_true",
                    help="NTFS: skip alternate data streams (exported by default as NAME[STREAM])")
 
-    p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume")
-    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+    p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume, or an archive's password")
+    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
     p.add_argument("-v", "--volume", required=True, help="volume label from `info`")
     p.add_argument("--bek", help="BitLocker external key file (.BEK)")
     p.add_argument("--recovery-password", help="BitLocker 48-digit recovery password")
     p.add_argument("--passphrase", help="LUKS passphrase")
+    p.add_argument("--password-file", metavar="FILE",
+                   help="archives (zip, 7z): a file whose first line is the password (without these two options, "
+                        "the password is asked for at a prompt)")
+    p.add_argument("--password-stdin", action="store_true", help="archives: read the password from standard input")
     p.add_argument("--keyfile", help="LUKS key file")
     p.add_argument("--keyvault", action="store_true", help="fetch the Azure Disk Encryption key from Key Vault")
     p.add_argument("--snapshot", help="with --keyvault: snapshot name or ID (default: from `azure open`)")
@@ -2325,7 +2388,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_unlock)
 
     p = sub.add_parser("collect", help="collect a built-in artifact set (Windows/Linux triage, Azure agent)")
-    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
     p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
     p.add_argument("-o", "--output", help="output directory")
     p.add_argument("-t", "--target", action="append", help="target name (repeatable; default by filesystem)")

@@ -208,13 +208,15 @@ cdexp cp update.cab / -r -o out/               # cab: none, MSZIP, LZX; hashes i
 cdexp check-archive triage.zip                # every member against its stored CRC-32 or checksums
 ```
 
-Self-extracting 7z and RAR files (an archive appended to a program) are found inside the program. `.tar.zst`
+Self-extracting 7z and RAR files (an archive appended to a program) are found inside the program, and split
+sets (`X.001`, `X.z01`…`X.zip`, `X.part1.rar`, `X.rar`+`X.r00`) are read as one from their first part.
+Encrypted zip (ZipCrypto, WinZip AES) and 7z (AES-256, file lists too) members are decrypted once the password
+is given with `cdexp unlock -v 0 --password-file FILE` or the GUI's Archive password dialog. `.tar.zst`
 and Zstandard members need Python 3.14 or `pip install "CloudDiskExplorer[zstd]"`. Decompressed here: zip
 stored, deflate, bzip2, LZMA, xz and Zstandard; gzip, bzip2, xz and Zstandard around tar; 7z LZMA, LZMA2,
 Deflate, BZip2 and Copy with the BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64 and Delta filters; cab MSZIP and
 LZX. RAR compression, 7z BCJ2 and PPMd and a few rarer methods are read through libarchive's
-`bsdtar` or 7-Zip when one is installed. Encrypted members are listed with what protects them, not
-decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
+`bsdtar` or 7-Zip when one is installed. RAR and PKWARE strong encryption are listed, not decrypted. Member names are kept as stored: `..` is shown as `\x2E\x2E`, never followed, and when one path
 is stored twice the earlier copies are named `NAME;1`, `NAME;2`, ... Details:
 [docs/design/archives.md](docs/design/archives.md).
 
@@ -407,7 +409,7 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   alignment rules as **libmspack** (Stuart Caie, LGPL-2.1) implements them (consulted only, no code taken);
   RARLAB's [RAR 5.0 archive format](https://www.rarlab.com/technote.htm) description and the RAR 4 layout as
   documented with RAR (headers only: RAR decompression is not implemented here).
-- **libarchive**'s test archives (BSD-2-Clause): 28 of them are kept, unchanged, in
+- **libarchive**'s test archives (BSD-2-Clause): 28 of them, and three RAR volume sets, are kept, unchanged, in
   [tests/fixtures/archives/libarchive/](tests/fixtures/archives/libarchive/README.md) to test the readers on
   RAR and LZX archives no free tool here can make.
 

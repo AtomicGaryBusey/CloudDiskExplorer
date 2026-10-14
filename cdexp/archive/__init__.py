@@ -125,6 +125,7 @@ class ArchiveFS:
         self.problems: list[str] = []   # what stopped the listing early, and similar
         self.comment: str | None = None
         self.label = ""
+        self.password: str | None = None   # from `cdexp unlock`: decrypts encrypted members
 
     # -- what subclasses provide ---------------------------------------------------------------------
 
@@ -236,8 +237,11 @@ class ArchiveFS:
             if target is None:
                 raise ArchiveError(f"hard link to {member.link!r}, which is not in the archive")
             return self.open(target)
-        if member.info.get("encrypted"):
-            raise ArchiveError(f"encrypted ({member.info['encrypted']}); not decrypted")
+        if member.info.get("encrypted") and (self.password is None or not getattr(self, "decrypts", False)):
+            if not getattr(self, "decrypts", False):
+                raise ArchiveError(f"encrypted ({member.info['encrypted']}); not decrypted by cdexp")
+            raise ArchiveError(f"encrypted ({member.info['encrypted']}): unlock the volume with its password "
+                               f"(cdexp unlock -v VOLUME --password-file FILE)")
         with damage():
             return self._open(member)
 
@@ -257,6 +261,7 @@ class ArchiveFS:
                            ("encrypted", "encrypted"), ("solid", "solid"), ("mode", "mode"), ("owner", "owner"),
                            ("host", "made on"), ("comment", "comment"), ("note", "note"), ("copies", "copies"),
                            ("offset", "data offset"), ("stream_offset", "data offset in the decompressed tar"),
+                           ("volumes", "stored"),
                            ("split", "split")):
             if member.info.get(key) not in (None, ""):
                 value = member.info[key]
@@ -371,12 +376,14 @@ def locate(fh) -> tuple[str, int] | None:
     return name, at
 
 
-def open_archive(fh, kind: str | None = None, name_hint: str | None = None) -> ArchiveFS:
+def open_archive(fh, kind: str | None = None, name_hint: str | None = None, password: str | None = None) -> ArchiveFS:
     with damage():
-        return _open_archive(fh, kind, name_hint)
+        fs = _open_archive(fh, kind, name_hint, password)
+    fs.password = password
+    return fs
 
 
-def _open_archive(fh, kind: str | None, name_hint: str | None) -> ArchiveFS:
+def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | None = None) -> ArchiveFS:
     if kind is None:
         found = locate(fh)
         if found is not None and found[1]:   # appended to a program: read it from where it starts
@@ -384,7 +391,7 @@ def _open_archive(fh, kind: str | None, name_hint: str | None) -> ArchiveFS:
 
             fh.seek(0, io.SEEK_END)
             end = fh.tell()
-            return _open_archive(SubFile(fh, found[1], end - found[1]), found[0], name_hint)
+            return _open_archive(SubFile(fh, found[1], end - found[1]), found[0], name_hint, password)
         kind = found[0] if found else None
     if kind is None:
         raise ArchiveError("not a recognized archive")
@@ -409,7 +416,7 @@ def _open_archive(fh, kind: str | None, name_hint: str | None) -> ArchiveFS:
     if kind == "7z":
         from .sevenzip import SevenZipFS
 
-        return SevenZipFS(fh)
+        return SevenZipFS(fh, password=password)
     if kind == "cab":
         from .cab import CabFS
 
@@ -440,3 +447,22 @@ def details_for(fs: ArchiveFS, row) -> list[tuple[str, str]]:
         member = fs.lookup(row["path"]) if row["path"] != "/" else None
         return fs.details(member) if member is not None else []
     return fs.details(fs.entry(row["ref"]))
+
+
+def check_password(fs: ArchiveFS) -> str:
+    """Check fs.password against the archive: decrypt the start of the first encrypted member (and, for a small one,
+    its CRC-32). Returns what was checked; raises ArchiveError when the password is wrong or nothing is encrypted."""
+    if not getattr(fs, "decrypts", False):
+        raise ArchiveError(f"cdexp does not decrypt {FORMAT_NAMES.get(fs.kind, fs.kind)} archives")
+    members = [m for m in fs.entries() if m.info.get("encrypted") and m.kind == "file" and m.ref is not None]
+    if not members:
+        if getattr(fs, "header_encrypted", False):
+            return "the encrypted file list decrypts"
+        raise ArchiveError("nothing in this archive is encrypted")
+    member = min(members, key=lambda m: m.size)
+    with damage():
+        data = fs.open(member).read(min(member.size, 1 << 20))
+    crc = member.info.get("crc32")
+    if len(data) == member.size and crc is not None and zlib.crc32(data) != crc:
+        raise ArchiveError(f"wrong password: {member.path} decrypts to data that fails its CRC-32")
+    return f"{member.path} decrypts" + (" and matches its CRC-32" if len(data) == member.size and crc is not None else "")
