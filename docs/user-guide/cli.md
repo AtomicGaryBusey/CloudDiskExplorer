@@ -381,7 +381,7 @@ floppy archiving are read as the sectors inside them:
 | Format | Read |
 |---|---|
 | ImageDisk (`.imd`, Dave Dunfield) | every sector record: normal, compressed (one byte repeated), deleted data, data error, unavailable; variable sector sizes; cylinder and head maps |
-| Teledisk (`.td0`, Sydex) | raw, repeated-pattern and run-length sectors; Teledisk 2.x "advanced compression" (LZHUF). Not Teledisk 1.x's own compression |
+| Teledisk (`.td0`, Sydex) | raw, repeated-pattern and run-length sectors; "advanced compression" of Teledisk 2.x (LZHUF) and 1.x (its LZW variant), both checked on files Teledisk 2.15 and 1.05 made |
 
 `info` gives the container's geometry and what imaging recorded about the original disk: sectors not in the
 image (read as zeros), sectors marked deleted, sectors read with data errors, duplicates. A DOS 1.x floppy

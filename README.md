@@ -176,7 +176,7 @@ volume (`0:apfs0`, ...). Install with `pip install "CloudDiskExplorer[apple]"`. 
 a 201 MiB compressed DMG over HTTP fetched 3.1 MiB. Not yet: encrypted DMGs and APFS volumes (refused
 with a reason), sparse images and bundles, multi-segment DMGs.
 
-Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, advanced compression included) files, and
+Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files, and
 DOS 1.x floppies that have no BIOS parameter block; `info` reports sectors the imaging could not read or found
 deleted or damaged.
 
@@ -428,6 +428,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   with ImageDisk) and his Teledisk notes; the LZHUF algorithm of **Haruyasu Yoshizaki and Haruhiko Okumura**
   (Teledisk 2.x advanced compression). The test images are written by **libdsk** (John Elliott, LGPL-2.0), run
   only to make fixtures.
+- Teledisk 1.x compression (LZW) follows the description in **Dan Gordon**'s
+  [retrocompressor](https://github.com/dfgordon/retrocompressor) (MIT); its test files made by Teledisk 1.05 and
+  2.15 are kept in `tests/fixtures/floppies/teledisk-real/` with that licence.
 - **libarchive**'s test archives (BSD-2-Clause): 42 of them, and three RAR volume sets, are kept, unchanged, in
   [tests/fixtures/archives/libarchive/](tests/fixtures/archives/libarchive/README.md) to test the readers on
   RAR and LZX archives no free tool here can make.

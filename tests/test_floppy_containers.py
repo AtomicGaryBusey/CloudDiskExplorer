@@ -71,9 +71,9 @@ def test_damaged_and_unsupported():
     with pytest.raises(FloppyError, match="cut short"):
         read_imd(data[:5000])
     td = bytearray((HERE / "f720-lzhuf.td0").read_bytes())
-    td[4] = 15   # Teledisk 1.5: its advanced compression is another algorithm
+    td[4] = 15   # a 1.x version byte: the data is then read as 1.x LZW, which LZHUF data is not
     struct.pack_into("<H", td, 10, _td_crc(bytes(td[:10])))
-    with pytest.raises(FloppyError, match="LZW"):
+    with pytest.raises(FloppyError, match="Teledisk 1.x compressed data"):
         read_td0(bytes(td))
     td[10] ^= 0xFF   # a header that fails its CRC is not taken for Teledisk
     with pytest.raises(FloppyError, match="not a Teledisk image"):
@@ -105,3 +105,17 @@ def test_hostile_containers_are_bounded_and_escaped():
     tracks = b"".join(bytes([0, c]) + track[2:] for c in range(10))
     with pytest.raises(FloppyError, match="not a floppy"):
         read_imd(b"IMD 1.18: test\r\n\x1a" + tracks)
+
+
+def test_images_made_by_teledisk():
+    """Teledisk 1.05 and 2.15's own files (tests/fixtures/floppies/teledisk-real): 1.x LZW and 2.x LZHUF decode to
+    exactly the uncompressed images the same programs wrote, and all four hold the same disk."""
+    real = HERE / "teledisk-real"
+    images = {}
+    for name in ("td105.adv.td0", "td105.norm.td0", "td215.adv.td0", "td215.norm.td0"):
+        images[name], what = read_td0((real / name).read_bytes())
+        assert "41 cylinders, 2 heads, 9 sectors of 512 bytes" in what
+        assert ("format 1.1" if name.startswith("td105") else "format 2.1") in what
+    assert len(set(images.values())) == 1
+    from cdexp.floppy import lzw1x_decode
+    assert lzw1x_decode((real / "td105.adv.td0").read_bytes()[12:]) == (real / "td105.norm.td0").read_bytes()[12:]

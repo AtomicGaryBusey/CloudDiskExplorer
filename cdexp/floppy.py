@@ -7,7 +7,13 @@
 - Teledisk (`.td0`, Sydex): a 12-byte header ("TD", or "td" when the rest of the file is compressed with
   "advanced compression": LZSS with adaptive Huffman coding, Okumura and Yoshizaki's LZHUF), an optional comment
   block, then tracks of sectors, each sector's data raw, as a repeated 2-byte pattern, or run-length coded.
-  Teledisk 1.x's own compression (an LZW variant) is not read.
+  Teledisk 1.x (version byte below 20) compresses with LZW instead ("old advanced" compression, as libdsk calls
+  it): the body after the header is one little-endian bit stream of blocks, each a 16-bit field (a quarter of
+  the block's bit count, three times its number of codes) and that many 12-bit codes; the table starts afresh
+  in each block (0-255 literal bytes, entries from 256, none added for the block's first code, frozen once code
+  4095 exists); no clear or end codes; the data ends with the input. Described by Dan Gordon's retrocompressor
+  (MIT; its lzw module and td0.rs), checked here against a Teledisk 1.05 image and the uncompressed image of the
+  same disk made by the same program.
 
 Sectors are laid out as a raw dump has them: tracks in cylinder then head order, sectors by their sector number.
 Sectors the image does not hold (unreadable on the original disk) read as zeros; `describe()` counts them, and
@@ -245,10 +251,7 @@ def read_td0(data: bytes) -> tuple[bytes, str]:
     signature, version, stepping, sides = data[:2], data[4], data[7], data[9]
     body = data[12:]
     if signature == b"td":
-        if version < 20:
-            raise FloppyError(f"Teledisk {version // 10}.{version % 10} advanced compression (its LZW variant) is "
-                              f"not read; Teledisk 2.x's is")
-        body = lzhuf_decode(body)
+        body = lzw1x_decode(body) if version < 20 else lzhuf_decode(body)
     pos = 0
     comment = ""
     if stepping & 0x80:
@@ -277,7 +280,7 @@ def read_td0(data: bytes) -> tuple[bytes, str]:
             tracks.add(cylinder, head & 0x0F, sector, size, content, deleted=bool(flags & 0x04),
                        error=bool(flags & 0x02))
     image = tracks.image()
-    what = (f"Teledisk image (version {version // 10}.{version % 10}"
+    what = (f"Teledisk image (format {version // 10}.{version % 10}"   # Teledisk 1.05 writes 1.1, 2.15 writes 2.1
             + (", advanced compression" if signature == b"td" else "") + f"; {tracks.geometry()}")
     notes = tracks.notes()
     what += (f"; {notes}" if notes else "") + (f"; comment '{_visible(comment[:120])}'" if comment else "") + ")"
@@ -384,6 +387,47 @@ class HuffModel:
             c = prnt[c]
             if c == 0:
                 return
+
+
+def lzw1x_decode(data: bytes) -> bytes:
+    """Teledisk 1.x "old advanced" compression (see the module docstring): blocks of 12-bit LZW codes."""
+    bits_total = len(data) * 8
+    value = int.from_bytes(data, "little")
+    pos = 0
+    out = bytearray()
+
+    def take(n: int) -> int:
+        nonlocal pos
+        v = (value >> pos) & ((1 << n) - 1)
+        pos += n
+        return v
+
+    while bits_total - pos >= 16:
+        size = take(16)
+        if size == 0:
+            break
+        if size % 3 or size // 3 > 4096:
+            raise FloppyError("Teledisk 1.x compressed data: a bad block size")
+        codes = size // 3
+        if bits_total - pos < codes * 12:
+            raise FloppyError("Teledisk 1.x compressed data cut short")
+        table: list[bytes] = [bytes([i]) for i in range(256)]
+        previous = None
+        for _ in range(codes):
+            code = take(12)
+            if code < len(table):
+                current = table[code]
+            elif code == len(table) and previous is not None:
+                current = previous + previous[:1]
+            else:
+                raise FloppyError("Teledisk 1.x compressed data: a code not yet defined")
+            if previous is not None and len(table) < 4096:
+                table.append(previous + current[:1])
+            out += current
+            previous = current
+            if len(out) > MAX_IMAGE:
+                raise FloppyError(f"old advanced compression expands past {MAX_IMAGE >> 20} MiB: not a floppy")
+    return bytes(out)
 
 
 def lzhuf_decode(data: bytes) -> bytes:
