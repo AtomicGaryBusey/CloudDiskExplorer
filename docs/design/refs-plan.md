@@ -74,7 +74,7 @@ GPL-3.0 notices kept. Built to the dissect pattern, it could later be offered to
 | 4 | **Forensics** | Deleted entries from node slack and copy-on-write copies (like `index-slack`); the older checkpoint as a second view of the volume (like `@vss`); the USN journal through `journal`; an MLog timeline of file operations; shared (cloned or deduplicated) clusters marked; a `check-volume` for ReFS (boot record and superblock backups, both checkpoints, checksum failures) | 1-2 weeks |
 | 5 | **Containers and codecs** | VHDX (dissect.hypervisor already reads it) for Dev Drives and Hyper-V hosts; Storage Spaces mirror layouts (S2D; today only simple spaces); LZ4/ZSTD decompression (3.9+); EFS ciphertext export as on NTFS | 1-2 weeks |
 
-ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless a case needs it.
+ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 1.2.
 
 ## Progress
 
@@ -131,7 +131,15 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; it is left out unless 
   rename, move or delete by forefst's rules plus two of our own (a reverse-index insert is ReFS 3.4's create; a
   directory's removed, unreturned name is its delete, since 3.7+ does not log the table's destruction). On all
   four volumes every manifest action and every journal create is found.
-- **Phase 4 is complete.** Phase 5 (2026-10-13): VHDX, Storage Spaces mirrors and EFS done; LZ4/ZSTD not reproducible on Windows (below). Then ReFS 1.x.
+- **Phase 4 is complete.** Phase 5 (2026-10-13): VHDX, Storage Spaces mirrors and EFS done; LZ4/ZSTD not reproducible on Windows (below).
+- **Phase 6, ReFS 1.2 browsing: done (2026-10-14).** `cdexp/refs/v1.py`, from libfsrefs' format document checked
+  against a Server 2012 R2 volume (`tests/fixtures/refs-2012r2.vhd.xz`, made in a nested Hyper-V guest because no
+  cloud offers 2012 images: `tests/azure/refs1x/`). Corrections to libfsrefs found on the volume: the CRC-64 is the
+  same CRC-64/NVME as 3.x (it says ECMA-182), computed over the whole 16 KiB block (the superblock and checkpoints
+  over themselves with their 24-byte self reference zeroed); a node header's key-index end is at +0x18; data runs
+  are in 16 KiB units. Every entry, ID, time, attribute, size, file and stream hash matches Windows. Not yet on 1.x:
+  node slack, the metadata log, the change journal, `check-volume`, integrity-stream data checksums. ReFS 1.1
+  (Server 2012, Windows 8) is untested: no 2012 image is available to make one.
 - **Phase 5, containers** (2026-10-13): VHDX and dynamic/differencing VHD (our own readers, `cdexp/vhdx.py`,
   `cdexp/vhd.py`) and Storage Spaces mirror spaces are done; see the changelog and
   [findings/storage-spaces.md](../findings/storage-spaces.md).

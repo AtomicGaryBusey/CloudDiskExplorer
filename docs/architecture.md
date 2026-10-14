@@ -277,7 +277,9 @@ Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded f
 `dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`, then HFS+ (`H+`,
 `HX` or `BD` at byte 1024, through `apple.HfsFS`), and returns the first that accepts the volume as
 `(fs_type, fs)`: `ntfs`, `ext`, `xfs`, `fat`, `exfat` or `hfs`. Any exception from a parser means "not
-this filesystem". Last comes ReFS: `refs.open_refs` returns a browsable `refs.fs.RefsFS` (`fs_type`
+this filesystem". Last comes ReFS: `refs.open_refs` returns a browsable `refs.fs.RefsFS` for 3.x or
+`refs.v1.Refs1FS` for 1.x (16 KiB metadata blocks, 1.x node and record layouts; a subclass of `RefsFS`, so the
+index and export paths are shared; `refs.require_3x` stops the commands that read 3.x-only structures) (`fs_type`
 `refs`), or, when the boot record says ReFS but the metadata cannot be read, `refs.RefsVolume` with the
 reason (indexing it raises `RefsUnsupported`). `index._build_refs` walks the directory tables into the
 index; `ref` packs the 128-bit file ID as `(directory object ID << 32) | ordinal`. `files.open_entry` reads
