@@ -323,18 +323,19 @@ def _allocation(fs, coverage, findings, log) -> None:
     findings.extend(found)
 
 
-# -- the volume information: versions and the time of formatting --------------------------------------------
+# -- the volume information: versions, creation and last mount ---------------------------------------------
 #
-# Worked out on the test volumes. ReFS 3.x: the volume-information object (0x500, copy 0x501) has a row keyed 0x520
-# whose value holds, at +0x80, two ReFS versions (major, minor, major, minor), u32 flags at +0x84, and two FILETIMEs
-# at +0x90 and +0xA0. On every test volume both versions equal the boot record's, and the two times fall within a
-# second of each other, 0.8 to 2.5 seconds before the seeding script noted that Format-Volume had returned: the
-# volume was formatted between them. Cluster 35, which nothing references, holds the same record as formatting
-# wrote it (the version once, then 0, flags with 0x4 more, the same times). ReFS 1.2: the same record (the version
-# once, flags 0x184, the two times) is the data of object 0x500's row 0x540.
-#
-# Which of the two versions is the one the volume was formatted with is not known (no upgraded volume was
-# available): when they differ, both are reported.
+# The volume-information object (0x500; on 3.x a copy, 0x501) has a row keyed 0x520 whose value holds, at +0x80, the
+# ReFS version the volume was created with and the version it was last mounted with (major, minor, major, minor),
+# u32 flags at +0x84, the creation time (FILETIME) at +0x90 and the time of the last mount at +0xA0. Published by
+# Nordvik, Georges, Toolan and Axelsson, "Reverse engineering of ReFS" (Digital Investigation 30, 2019, Table 9:
+# created at +0x90, last mounted at +0xA0, with an example volume last mounted 86 minutes after its creation), and
+# by Prade, Gross and Dewald (FAU CS-2019-05, Table 4.21: the version at creation at +0x80, at the last mount at
+# +0x82; its labels for the two times are the other way round). Row 0x540 names the cluster that holds the record as
+# formatting wrote it (Prade et al., Table 4.22): on 3.x that is cluster 35, on 1.x the row holds a data run to it.
+# On our test volumes, never mounted again after formatting, the two times are under a second apart and both
+# versions equal the boot record's; the five snapshots of Willi Ballenthin's 2012 ReFS 1.1 images (one session,
+# no remount) keep the same two times. We have not watched the mount time change ourselves.
 
 def _filetime_text(value: int) -> str:
     from datetime import datetime, timedelta, timezone
@@ -347,7 +348,32 @@ def _filetime_text(value: int) -> str:
 
 def _record(value: bytes, at: int = 0x80) -> dict:
     v = struct.unpack_from("<BBBBIQQQQ", value, at)
-    return {"versions": ((v[0], v[1]), (v[2], v[3])), "flags": v[4], "times": (v[6], v[8])}
+    return {"versions": ((v[0], v[1]), (v[2], v[3])), "flags": v[4], "created": v[6], "mounted": v[8]}
+
+
+def _describe_record(info: dict) -> str:
+    (a, b), (c, d) = info["versions"]
+    return (f"created as ReFS {a}.{b} at {_filetime_text(info['created'])}, last mounted as ReFS {c}.{d} at "
+            f"{_filetime_text(info['mounted'])} (UTC), flags {info['flags']:#x}")
+
+
+def _compare_versions(info: dict, boot: tuple[int, int], findings: list) -> None:
+    created, mounted = info["versions"]
+    if created != mounted or mounted != boot:
+        findings.append({"check": "volume information", "severity": "note",
+                         "detail": f"the volume was created as ReFS {created[0]}.{created[1]} and last mounted as "
+                                   f"{mounted[0]}.{mounted[1]}; the boot record says {boot[0]}.{boot[1]}: a newer "
+                                   f"Windows upgraded it, or the record was changed"})
+
+
+def _compare_with_formatting_copy(info: dict, early: dict, where: str, findings: list) -> str:
+    """The record as formatting wrote it: the creation time must agree (the mount time moves on)."""
+    if early["created"] == info["created"]:
+        return f"; formatting's own copy ({where}) has the same creation time"
+    findings.append({"check": "volume information", "severity": "note",
+                     "detail": f"the record as formatting wrote it ({where}) gives the creation time "
+                               f"{_filetime_text(early['created'])}, the table {_filetime_text(info['created'])}"})
+    return f"; formatting's own copy ({where}) has another creation time"
 
 
 def _volume_information(fs, coverage, findings) -> None:
@@ -367,34 +393,20 @@ def _volume_information(fs, coverage, findings) -> None:
         coverage["volume information"] = "no volume-information row (object 0x500, key 0x520) found"
         return
     info = _record(rows[0x500])
-    (a, b), (c, d) = info["versions"]
-    boot = (store.boot.major, store.boot.minor)
-    start, end = info["times"]
-    text = (f"ReFS {a}.{b} and {c}.{d}, flags {info['flags']:#x}; formatted between {_filetime_text(start)} and "
-            f"{_filetime_text(end)} (UTC)")
+    text = _describe_record(info)
     if 0x501 in rows:
         text += "; the copy (object 0x501) is " + ("identical" if rows[0x501] == rows[0x500] else "DIFFERENT")
         if rows[0x501] != rows[0x500]:
             findings.append({"check": "volume information", "severity": "inconsistent",
                              "detail": "the volume information (object 0x500) and its copy (0x501) differ"})
-    if (a, b) != (c, d) or (c, d) != boot:
-        findings.append({"check": "volume information", "severity": "note",
-                         "detail": f"the volume information names ReFS {a}.{b} and {c}.{d}, the boot record "
-                                   f"{boot[0]}.{boot[1]}: the version changed after formatting (Windows upgrades a "
-                                   f"ReFS volume when a newer version mounts it)"})
+    _compare_versions(info, (store.boot.major, store.boot.minor), findings)
     try:
         page = store.read_clusters(35) if store.cluster == 4096 else b""
     except RefsError:
         page = b""
+    (a, b), _ = info["versions"]
     if len(page) >= 0xC0 and page[0x80:0x82] == bytes((a, b)) and not any(page[:0x80]):
-        early = _record(page)
-        same = early["times"] == info["times"]
-        text += "; formatting's own copy at cluster 35 " + ("agrees" if same else "has other times")
-        if not same:
-            findings.append({"check": "volume information", "severity": "note",
-                             "detail": f"cluster 35 (the volume information as formatting wrote it) has the times "
-                                       f"{_filetime_text(early['times'][0])} and {_filetime_text(early['times'][1])}, "
-                                       f"the table {_filetime_text(start)} and {_filetime_text(end)}"})
+        text += _compare_with_formatting_copy(info, _record(page), "cluster 35", findings)
     coverage["volume information"] = text
 
 
@@ -403,24 +415,29 @@ def _volume_information_v1(fs, coverage, findings) -> None:
     from .v1 import BLOCK
 
     store = fs.store
+    live = copy_run = None
     try:
         objects = store.objects()
-        value = next((bytes(v) for k, v in store.walk(objects[0x500].root)
-                      if bytes(k)[:8] == struct.pack("<Q", 0x540)), None) if 0x500 in objects else None
+        if 0x500 in objects:
+            for key, value in store.walk(objects[0x500].root):
+                if bytes(key)[:8] == struct.pack("<Q", 0x520) and len(value) >= 0xA8:
+                    live = bytes(value)
+                elif bytes(key)[:8] == struct.pack("<Q", 0x540):
+                    copy_run = bytes(value)
     except RefsError as exc:
         coverage["volume information"] = f"unreadable: {exc}"
         return
-    blocks = sorted(_runs_in(value or b"", store.size // BLOCK))
-    if not blocks:
-        coverage["volume information"] = "no volume-information data (object 0x500, row 0x540) found"
+    if live is None:
+        coverage["volume information"] = "no volume-information row (object 0x500, key 0x520) found"
         return
-    page = store.read_clusters(blocks[0])
-    info = _record(page)
-    (a, b), _ = info["versions"]
-    start, end = info["times"]
-    coverage["volume information"] = (f"ReFS {a}.{b}, flags {info['flags']:#x}; formatted between "
-                                      f"{_filetime_text(start)} and {_filetime_text(end)} (UTC)")
-    if (a, b) != (store.boot.major, store.boot.minor):
-        findings.append({"check": "volume information", "severity": "note",
-                         "detail": f"the volume information names ReFS {a}.{b}, the boot record "
-                                   f"{store.boot.major}.{store.boot.minor}"})
+    info = _record(live)
+    text = _describe_record(info)
+    _compare_versions(info, (store.boot.major, store.boot.minor), findings)
+    blocks = sorted(_runs_in(copy_run or b"", store.size // BLOCK))
+    if blocks:
+        try:
+            text += _compare_with_formatting_copy(info, _record(store.read_clusters(blocks[0])),
+                                                  f"block {blocks[0]}, named by row 0x540", findings)
+        except RefsError:
+            text += f"; formatting's own copy (block {blocks[0]}) is unreadable"
+    coverage["volume information"] = text

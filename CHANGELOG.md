@@ -18,6 +18,14 @@ measured and validated.
 - Local `spaces:` sources get an index path keyed on every member file (before, the whole source string was passed to `os.stat`, so indexing a space of local files failed).
 
 ### ReFS
+- ReFS 1.1 (Windows 8, Server 2012) reads with the 1.x reader: checked on Willi Ballenthin's 2012 sample images
+  (every block's checksum, and a 74.5 MB file against kernel.org's SHA-256).
+- `check-volume`'s volume information, corrected after a survey of the published ReFS 1.x work
+  (`docs/findings/refs-1x-2x-prior-work.md`): it gives the creation time and the time of the last mount, and the
+  versions at creation and at the last mount (Nordvik et al. 2019, Prade et al. 2019), not two times around the
+  format; on 1.x it reads the live record (row 0x520), not formatting's copy (row 0x540), and compares the two.
+- ReFS 2.0 and the other preview versions (7.2-22.2) are refused with a note that they are 2014-2015 Windows
+  preview formats.
 - ReFS 1.2 (Windows Server 2012 R2, Windows 8.1) is browsable: our own 1.x reader (`cdexp/refs/v1.py`) checks every metadata block's CRC-64 and reads files, folders, named streams, symbolic links and junctions, sparse files, the four times and the file IDs; on a volume Server 2012 R2 made every one of 2,040 entries and every file and stream hash matches Windows' manifest. Deleted entries (node slack in the index, `index-slack --old-pages` recovering every deleted file byte for byte), the change journal (1.x puts the directory in the low half of its 128-bit IDs, the reverse of 3.x) and `check-volume` (boot record, three superblock copies, checkpoints, every block's CRC-64) work on 1.x too. ReFS 1.x has no metadata log: every block of the Server 2012 R2 fixture was accounted for without one (ReFS plan, phase 6), so `mlog` on 1.x says so and points to `journal` (CLI and GUI). A metadata block whose checksum fails is now recorded and reported on 1.x, as on 3.x, instead of making its directory unreadable. ReFS file IDs are labelled directory:file in `stat` and the GUI (no longer "as Windows reports it": Windows' order differs between 1.x and 3.x). The fixture was made by installing Server 2012 R2 in a nested Hyper-V guest in Azure (`tests/azure/refs1x/`), since no cloud offers the image any more.
 - ReFS 1.x integrity streams: each run's checksum descriptor holds one CRC-64 per 16 KiB unit; reads check them as on 3.x, and `check-volume --integrity` reads every integrity stream on 1.x.
 - ReFS `check-volume` compares what the allocators mark in use with every cluster the volume references (1.x and 3.x; layouts in `cdexp/refs/allocation.py`): allocated clusters nothing points at are a note, referenced clusters marked free are inconsistent. It also reports when the volume was formatted (from the volume information, whose copies are checked against each other) and notes an in-place version upgrade. Row counts and sizes from the volume are cut to the volume's size.

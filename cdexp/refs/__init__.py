@@ -3,8 +3,14 @@
 The volume boot record starts with Microsoft's FILE_SYSTEM_RECOGNITION_STRUCTURE: "ReFS" at byte 3, "FSRS"
 at 0x10, then (named by Nordvik et al. 2019 and Prade et al. 2020 from experiments) the sector count at 0x18,
 bytes per sector at 0x20, sectors per cluster at 0x24, the version at 0x28 (major) and 0x29 (minor), and
-the volume serial number at 0x38. Windows upgrades the on-disk version whenever it mounts a volume, so the
-version is that of the newest Windows that mounted it.
+the volume serial number at 0x38. A newer Windows upgrades a 3.x volume when it mounts it writable (the
+"Windows ReFS versions" tables by 0xbadfca11 and XenoPanther), so on 3.x the version is that of the newest
+Windows that wrote to it. For 1.x the reports differ: those tables list no automatic upgrade, while Georges
+(MSc thesis, NTNU, 2018) and Nordvik et al. (2019) saw a 1.2 volume become 3.2 after a Windows update. The
+volume information records both the version at creation and at the last mount (check.py).
+
+Major version 2 (2.0) and the preview versions 7.2 to 22.2 were written only by 2014-2015 preview builds of
+Windows 10 and Windows Server 2016; released Windows does not mount them. They are recognized and refused.
 """
 
 from __future__ import annotations
@@ -69,7 +75,8 @@ def open_refs(fh):
     if found is None:
         return None
     if found.major not in (1, 3):
-        found.reason = f"ReFS {found.version} is not supported yet (1.x and 3.x are)"
+        preview = " (a 2014-2015 Windows preview format)" if found.major in (2, 7, 9, 11, 12, 22) else ""
+        found.reason = f"ReFS {found.version}{preview} is not supported yet (1.x and 3.x are)"
         return found
     from .fs import RefsFS
     from .minstore import RefsError

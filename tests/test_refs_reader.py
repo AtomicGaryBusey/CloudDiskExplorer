@@ -532,16 +532,17 @@ FORMATTED = {"2019": ("3.4", "2026-10-13T07:56:16.981355Z"), "2022": ("3.7", "20
 
 
 def test_volume_information(volume):
-    """The volume information (object 0x500 and copy 0x501, row 0x520): two versions, flags and the two times that
-    bracket the format (each test volume's manifest noted the format 0.8-2.5 s after the second)."""
+    """The volume information (object 0x500 and copy 0x501, row 0x520): the versions at creation and at the last
+    mount, flags, the creation time and the time of the last mount (Nordvik et al. 2019, Table 9). The test volumes
+    were never mounted again: each manifest noted the format 0.8-2.5 s after the last-mount time."""
     from cdexp.refs.check import run
 
     name, path, _ = volume
     coverage, _ = run(refs_fs.RefsFS(cli.open_any(str(path)), PARTITION))
     version, start = FORMATTED[name]
     line = coverage["volume information"]
-    assert line.startswith(f"ReFS {version} and {version}") and f"formatted between {start}" in line
-    assert "copy (object 0x501) is identical" in line and "cluster 35 agrees" in line
+    assert line.startswith(f"created as ReFS {version} at {start}, last mounted as ReFS {version} at ")
+    assert "copy (object 0x501) is identical" in line and "copy (cluster 35) has the same creation time" in line
     # one byte of the table's version changed: the copies differ, and the versions disagree
     with open(path, "rb") as fh:
         fh.seek(PARTITION)
@@ -557,5 +558,5 @@ def test_volume_information(volume):
         _, findings = run(refs_fs.RefsFS(_OneByteFlipped(path, PARTITION + at - 0x10 + 3), PARTITION))
         details = [f["detail"] for f in findings if f["check"] == "volume information"]
         assert any("and its copy (0x501) differ" in d for d in details), findings
-        seen.update("changed" if "version changed after formatting" in d else "differ" for d in details)
+        seen.update("changed" if "a newer Windows upgraded it" in d else "differ" for d in details)
     assert seen == {"changed", "differ"}, seen   # object 0x500's version changed: reported as an upgrade

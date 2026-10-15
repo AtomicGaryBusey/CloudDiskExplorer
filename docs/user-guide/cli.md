@@ -223,7 +223,7 @@ Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in th
 9660 (with Joliet and Rock Ridge), UDF and APFS on the volumes described above. A volume that is
 recognized but cannot be read says why in `info`, for example
 `UDF tree of the optical image (not readable yet: *UDF Sparable Partition partitions are not supported yet)`
-or `APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 are
+or `APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (and 1.1, checked on Willi Ballenthin's 2012 sample images) are
 browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
 journal is read by `journal`); a ReFS volume whose metadata cannot be
 read is listed with the reason, for example `ReFS 3.7, 64 KiB clusters, serial ...: metadata unreadable (...)`,
@@ -1224,7 +1224,7 @@ them (`cdexp/refs/check.py`). Each passed on all the test volumes (Windows Serve
 | `tables` | The two copies of the container table, or of the object table, list different keys |
 | `pages` | A metadata page of any table fails its checksum (CRC-64/NVME or SHA-256), or a table is unreadable |
 | `integrity` | With `--integrity`: a cluster of an integrity stream fails its checksum. This reads the data of every such file, so it is off by default |
-| `volume information` | The volume information's two copies differ, or the ReFS versions it names differ from each other or from the boot record (the version changed after formatting: Windows upgrades a ReFS volume a newer version mounts). Its coverage line gives when the volume was formatted |
+| `volume information` | The volume information's two copies differ; the version it was created with, the version it was last mounted with and the boot record's disagree (a newer Windows upgraded it); or the record as formatting wrote it gives another creation time. Its coverage line gives the creation time and the time of the last mount (the layout published by Nordvik et al. 2019 and Prade et al. 2019; see [prior work](../findings/refs-1x-2x-prior-work.md)) |
 | `allocation` | The allocators mark a cluster in use that holds data but that nothing on the volume points at (a note), or mark a cluster free that a table or a file uses (inconsistent). It reads the metadata and only the few clusters that are allocated with nothing pointing at them |
 
 The `allocation` coverage line accounts for every allocated cluster (on ReFS 1.x, every 16 KiB block):

@@ -135,17 +135,20 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
 - **Phase 4 is complete.** Phase 5 (2026-10-13): VHDX, Storage Spaces mirrors and EFS done; LZ4/ZSTD not reproducible on Windows (below).
 - **Phase 6, ReFS 1.2 browsing: done (2026-10-14).** `cdexp/refs/v1.py`, from libfsrefs' format document checked
   against a Server 2012 R2 volume (`tests/fixtures/refs-2012r2.vhd.xz`, made in a nested Hyper-V guest because no
-  cloud offers 2012 images: `tests/azure/refs1x/`). Corrections to libfsrefs found on the volume: the CRC-64 is the
+  cloud offers 2012 images: `tests/azure/refs1x/`). Found on the volume where libfsrefs differs: the CRC-64 is the
   same CRC-64/NVME as 3.x (it says ECMA-182), computed over the whole 16 KiB block (the superblock and checkpoints
   over themselves with their 24-byte self reference zeroed); a node header's key-index end is at +0x18; data runs
-  are in 16 KiB units. Every entry, ID, time, attribute, size, file and stream hash matches Windows. Then (2026-10-14) node slack
+  are in 16 KiB units. The last two, and much else of the 1.2 layout, had been published by Nordvik et al. (2019)
+  and Georges (2018), which we had not read for 1.x: see
+  [findings/refs-1x-2x-prior-work.md](../findings/refs-1x-2x-prior-work.md). Every entry, ID, time, attribute, size, file and stream hash matches Windows. Then (2026-10-14) node slack
   and `--old-pages` (all five deleted files back byte for byte), the change journal (version 3 records, but with
   the directory in the low 64 bits of the 128-bit IDs, the reverse of 3.x) and `check-volume` (boot record and
   backup, three superblock copies, both checkpoints, every block's CRC-64; a bad block is a finding, as on 3.x).
   Not yet on 1.x: block reference counts. Integrity-stream data checksums were added later the same day: after
   each run, a descriptor and one CRC-64/NVME per 16 KiB unit (checked on reads and by `check-volume --integrity`;
-  a changed byte is reported). ReFS 1.1 (Server 2012, Windows 8) is untested: no 2012 image is available to make
-  one.
+  a changed byte is reported). ReFS 1.1 (Server 2012, Windows 8) was checked later on Willi Ballenthin's 2012 sample
+  images (Windows 8 beta build 8250): every block's checksum holds, and a 74.5 MB file reads back with the SHA-256
+  kernel.org publishes for it.
 - **Allocation check (2026-10-14).** `check-volume` compares the allocators with every referenced cluster
   (`cdexp/refs/allocation.py`, which describes the layouts). 3.x: the medium, container and small allocators
   (roots 1, 2, 12) keep a row per range with a u16 free count and a bitmap (set bits = count minus free on every
@@ -155,21 +158,26 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   container-table row (used = size: full; and a third count = size: the metadata log's reserved space), while
   3.7 and later leave those counts unset and the log's space is found by its MLog records. The older checkpoint's
   pages stay allocated until the next checkpoint (on the Dev Drive volume three of them were already free). 1.x:
-  checkpoint tree 2 allocates 64 KiB clusters, tree 3 allocates 16 KiB blocks in the metadata areas. On all six
+  checkpoint tree 2 allocates 64 KiB clusters, tree 3 allocates 16 KiB blocks in the metadata areas (the medium
+  and small allocators, as Nordvik et al. 2019 and Georges 2018 had described). On all six
   test volumes nothing in use is marked free; the only allocated data nothing points at is an earlier copy of a
   metadata page on the 2019 volume. Unexplained but on every clean 3.x volume, with no pointer to them: a record
   at cluster 35 that starts at byte 128 with the ReFS version and a time, and two clusters of type-1 MLog records
   before the log's space; reported as a baseline, not as findings.
-- **The two unexplained structures, explained (2026-10-14).** Cluster 35 is the volume information as formatting
-  wrote it. The live record is in the volume-information object (0x500, copy 0x501), row 0x520: two ReFS versions,
-  flags, and two FILETIMEs that bracket the format (on every test volume, 1.2 included, the seeding script noted
-  the format 0.8 to 2.5 seconds after the second). On 1.2 the same record is object 0x500's row 0x540 data.
-  `check-volume` now reports when the volume was formatted, compares the copies, and notes when the versions
-  disagree (an in-place upgrade; which of the two versions is the original is not known, no upgraded volume was
-  available). The two type-1 MLog clusters are two copies of one record, identical but for two generation counters
-  one apart, written alternately: probably the log's restart area (as NTFS keeps two restart pages); not decoded
-  further. Both stay in the allocation baseline, now named.
-- **ReFS 1.2 has no metadata log (2026-10-14).** libfsrefs lists the log information object (0x9) for format
+- **The two unexplained structures, explained (2026-10-14; corrected the same day).** Cluster 35 is the volume
+  information as formatting wrote it; row 0x540 of the volume-information object (0x500) names it (Prade et al.,
+  FAU CS-2019-05, Table 4.22). The live record is object 0x500's row 0x520 (copy 0x501): the version the volume
+  was created with and the version it was last mounted with, flags, the creation time and the time of the last
+  mount (Nordvik et al. 2019, Table 9; Prade et al., Table 4.21). On 1.x the same holds: row 0x520 is the live
+  record and row 0x540 a data run to formatting's copy. We first read the two times as a bracket around the
+  format and, on 1.2, read formatting's copy: our test volumes were never mounted again, so the last mount falls
+  within a second of the creation and both readings fit. The survey of prior work showed the error; `check-volume`
+  now reports the creation time and the last mount, compares the creation time with formatting's copy, and notes
+  when the two versions and the boot record disagree. The two type-1 MLog clusters are two copies of one record,
+  identical but for two generation counters one apart, written alternately: probably the log's restart area (as
+  NTFS keeps two restart pages); not decoded further. Both stay in the allocation baseline, now named.
+- **ReFS 1.2 has no metadata log (2026-10-14).** Microsoft presents the redo log as a "ReFS v2" (3.x) feature
+  (J.R. Tipton, SNIA SDC 2015); this is the on-disk check. libfsrefs lists the log information object (0x9) for format
   version 3 only, and its version 1 checkpoint has no field like version 3's "oldest log record". To check rather
   than assume, every block of the Server 2012 R2 volume (126,976 blocks of 16 KiB, after thousands of creates,
   deletes and renames) was accounted for:
@@ -254,6 +262,14 @@ Phase 6: **ReFS 1.x** (Server 2012 and 2012 R2), using libfsrefs' format documen
 - forefst by Baptiste Bonnet: <https://github.com/xbqt/forefst>, documentation <https://xbpt.gitlab.io/forefst/>.
 - refsprogs by Erik Larsson: <https://github.com/unsound/refsprogs>.
 - libfsrefs by Joachim Metz: <https://github.com/libyal/libfsrefs>.
+- ReFS 1.x and 2.x prior work, surveyed and checked against our reader in
+  [findings/refs-1x-2x-prior-work.md](../findings/refs-1x-2x-prior-work.md): Willi Ballenthin's 2012-2013 notes and
+  sample images; Paul K. Green's 2013 Staffordshire report (lost); Henry Georges, *Resilient Filesystem* (MSc
+  thesis, NTNU, 2018, hdl:11250/2502565); Nordvik's ReFS images (Mendeley Data, doi:10.17632/938fjzx8rc.1);
+  Microsoft's Building Windows 8 post (S. Verma, 2012), SNIA SDC talks (A. Herron 2013, J.R. Tipton 2015) and
+  patents US8224780B2, US9575678B2 and US9594798B2; [MS-FSA]/[MS-FSCC] product-behavior notes; the ReFS.bt 010
+  Editor template (K. Germanov), pyrefs, FsRover and wxtla; for 2.0, the *Windows ReFS versions* tables
+  (0xbadfca11, XenoPanther), D. Van Hoye (2016) and refsprogs commit 3b70199d (E. Larsson, 2025).
 - Microsoft: [ReFS overview](https://learn.microsoft.com/windows-server/storage/refs/refs-overview),
   [Resilient File System (ReFS) (Windows 8 cookbook)](https://learn.microsoft.com/en-us/windows/win32/w8cookbook/resilient-file-system--refs-).
 - [Wikipedia: ReFS](https://en.wikipedia.org/wiki/ReFS) (version table; partly unverified);

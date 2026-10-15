@@ -483,7 +483,15 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   **Seonho Lee et al.**, [Forensic analysis of ReFS journaling](https://doi.org/10.1016/j.fsidi.2021.301136)
   (DFRWS APAC 2021); Erik Larsson's [refsprogs](https://github.com/unsound/refsprogs) and Joachim Metz's
   [libfsrefs](https://github.com/libyal/libfsrefs) as references; libfsrefs' ReFS format document (GFDL) named most
-  ReFS 1.x structures the 1.x reader (`cdexp/refs/v1.py`) reads.
+  ReFS 1.x structures the 1.x reader (`cdexp/refs/v1.py`) reads. For ReFS 1.x, much was published before us:
+  **Willi Ballenthin**'s 2012-2013 notes (the first public 1.x analysis) and sample images, on which the 1.x reader
+  was checked against ReFS 1.1; **Paul K. Green**'s 2013 Staffordshire report; **Henry Georges**, *Resilient
+  Filesystem* (MSc thesis, NTNU, 2018); and the 1.2 half of Nordvik et al. (2019), which gives the node layout,
+  data runs, allocators, the volume information's creation and last-mount times, and deleted-file traces. Also
+  Microsoft's [MS-FSA]/[MS-FSCC] notes on ReFS file IDs, Konstantin Germanov's ReFS.bt 010 Editor template, and,
+  for the 2014-2015 preview format 2.0, the *Windows ReFS versions* tables (0xbadfca11, XenoPanther) and Didier
+  Van Hoye's 2016 post. What each source covers, and what we corrected after reading them:
+  [findings/refs-1x-2x-prior-work.md](docs/findings/refs-1x-2x-prior-work.md).
 
 - **[paulmey/inspect-azure-vhd](https://github.com/paulmey/inspect-azure-vhd)** (ext only) and
   **[libguestfs](https://libguestfs.org)** with **[nbdkit](https://gitlab.com/nbdkit/nbdkit)** are the

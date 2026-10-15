@@ -14,7 +14,9 @@ container-table row (root 7): u64 size at +0x18, used at +0x20 and a third count
 = 0: a full container (every cluster allocated). Used = size and third = size: the metadata log's reserved
 space (the MLog records are in the first such container on every test volume; the rest is unused).
 
-ReFS 1.2 (Server 2012 R2). Checkpoint tree 2 allocates 64 KiB clusters: rows of 4,096 16 KiB blocks (first block,
+ReFS 1.2 (Server 2012 R2). The checkpoint's trees 1-3 are the large, medium and small allocators ($Allocator_Lrg,
+_Med and _Sml in Nordvik et al. 2019 and Georges 2018, who described them first). Checkpoint tree 2 allocates
+64 KiB clusters: rows of 4,096 16 KiB blocks (first block,
 count), a u16 free count, and a bitmap of one bit per cluster at the end of the value, set when allocated.
 Checkpoint tree 3 allocates 16 KiB blocks inside the metadata areas (the start of the volume, around the two
 checkpoints, the end): first block, count, a u32 free count at +0x1C, and a bitmap at the offset in +0x30 (its

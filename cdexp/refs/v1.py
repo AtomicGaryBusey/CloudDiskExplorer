@@ -1,9 +1,16 @@
-"""ReFS 1.x (Windows Server 2012 R2 and Windows 8.1: ReFS 1.2): our own reader, on the same Entry/Stream model as
-the 3.x reader (fs.py), so the index, cat/cp, the GUI and the rest work unchanged.
+"""ReFS 1.x (Windows Server 2012 R2 and Windows 8.1: ReFS 1.2; Windows Server 2012 and Windows 8: 1.1): our own
+reader, on the same Entry/Stream model as the 3.x reader (fs.py), so the index, cat/cp, the GUI and the rest work
+unchanged.
 
 Worked out on a volume Windows Server 2012 R2 made (tests/fixtures/refs-2012r2.vhd.xz, tests/azure/refs1x/),
 against Joachim Metz's libfsrefs format notes (GFDL; "Resilient File System (ReFS)", 2012-2023), which name most
-structures; where they differ from the volume, the volume wins (noted below):
+structures; where they differ from the volume, the volume wins (noted below). Much of the 1.2 layout was published
+before: by Willi Ballenthin (2012-2013, the first public 1.x notes), Henry Georges (MSc thesis, NTNU, 2018) and
+Nordvik, Georges, Toolan and Axelsson, "Reverse engineering of ReFS" (Digital Investigation 30, 2019), which
+gives the node header's end offset at +0x18, data runs counted in 16 KiB entry blocks, the allocators and
+deleted records in node slack and old blocks (docs/findings/refs-1x-2x-prior-work.md). ReFS 1.1 was checked on
+Ballenthin's 2012 images (Windows 8 beta build 8250): every block's checksum holds and a 74.5 MB file reads
+back with the SHA-256 kernel.org publishes for it.
 
 - Metadata blocks are 16 KiB whatever the cluster size (64 KiB on 1.x), numbered in 16 KiB units from the start
   of the volume. Each starts with a 48-byte header whose first u64 is the block's own number.

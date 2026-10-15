@@ -254,5 +254,25 @@ def test_allocator_rows_are_bounded():
 
 def test_volume_information(image, capsys):
     cli.main(["check-volume", str(image)])
-    assert ("volume information: ReFS 1.2, flags 0x184; formatted between 2026-10-14T02:39:31.246472Z and "
-            "2026-10-14T02:39:31.644845Z (UTC)") in capsys.readouterr().out
+    # the live record is row 0x520 (as in the SweetScape ReFS.bt template and Georges' tool); row 0x540 names the
+    # block holding the record as formatting wrote it (flags 0x184 there, 0x180 here)
+    assert ("volume information: created as ReFS 1.2 at 2026-10-14T02:39:31.246472Z, last mounted as ReFS 1.2 at "
+            "2026-10-14T02:39:31.644845Z (UTC), flags 0x180; formatting's own copy (block 204, named by row 0x540) "
+            "has the same creation time") in capsys.readouterr().out
+
+
+def test_preview_versions_are_named_and_refused(image):
+    """On-disk 2.0 and the other preview majors (7.2-22.2) came only from 2014-2015 preview builds: refused, and
+    said to be one ("Windows ReFS versions" tables by 0xbadfca11 and XenoPanther)."""
+    import io
+
+    from cdexp import refs
+
+    with open(image, "rb") as fh:
+        fh.seek(PARTITION)
+        boot = bytearray(fh.read(1 << 20))
+    for (major, minor), preview in (((2, 0), True), ((22, 2), True), ((4, 1), False)):
+        boot[0x28:0x2A] = bytes((major, minor))
+        found = refs.open_refs(io.BytesIO(bytes(boot)))
+        assert found.reason.startswith(f"ReFS {major}.{minor}") and "not supported yet" in found.reason
+        assert ("preview format" in found.reason) is preview
