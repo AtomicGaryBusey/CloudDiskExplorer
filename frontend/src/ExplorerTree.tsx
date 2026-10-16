@@ -123,6 +123,7 @@ const folderId = (d: string, v: string, p: string) => `f${SEP}${d}${SEP}${v}${SE
 const nodeId = (...parts: string[]) => parts.join(SEP);
 
 const BROWSE_KEY = "cdexp-tree-browse";
+const TREE_MAX_FOLDERS = 50000; // subfolders of one folder shown in the tree; the folder view lists any number
 const lc = (s: string | null | undefined) => (s ?? "").toLowerCase();
 const shortGuid = (id: string) => (id.length > 9 ? `${id.slice(0, 8)}…` : id);
 const byName = <T,>(key: (x: T) => string) => (a: T, b: T) =>
@@ -291,6 +292,7 @@ export function ExplorerTree(props: Props) {
   const { disks, diskInfo, activeLocation } = props;
   const [openItems, setOpenItems] = useState<Set<string>>(new Set(["azure", "local", "web", "unplaced", "other"]));
   const [folders, setFolders] = useState<Record<string, FolderState>>({});
+  const [folderMore, setFolderMore] = useState<Record<string, boolean>>({});
   const [browseAll, setBrowseAll] = useState(() => localStorage.getItem(BROWSE_KEY) !== "added");
   const [tenants, setTenants] = useState<Loadable<AzureTenant[]> | undefined>(undefined);
   const [subData, setSubData] = useState<Record<string, Loadable<SubData>>>({});
@@ -325,9 +327,18 @@ export function ExplorerTree(props: Props) {
     const id = folderId(disk, volume, path);
     setFolders((f) => ({ ...f, [id]: "loading" }));
     try {
-      // Folders come first, so the first page holds them all unless one folder has thousands of subfolders.
-      const { entries } = await api.ls(disk, volume, path, false);
-      setFolders((f) => ({ ...f, [id]: entries.filter((r) => r.kind === "dir") }));
+      // Folders come first in a listing: read pages until one holds a file (or there are no more), so a folder
+      // with more than one page of subfolders shows them all, up to TREE_MAX_FOLDERS.
+      const dirs: Entry[] = [];
+      let more = true;
+      while (more && dirs.length < TREE_MAX_FOLDERS) {
+        const page = await api.ls(disk, volume, path, false, dirs.length);
+        const pageDirs = page.entries.filter((r) => r.kind === "dir");
+        dirs.push(...pageDirs);
+        more = page.more && pageDirs.length === page.entries.length && page.entries.length > 0;
+      }
+      setFolderMore((m) => ({ ...m, [id]: more }));
+      setFolders((f) => ({ ...f, [id]: dirs }));
     } catch (e) {
       setFolders((f) => ({ ...f, [id]: { error: errorText(e) } }));
     }
@@ -528,7 +539,16 @@ export function ExplorerTree(props: Props) {
       );
     }
     if (!state.length) return null;
-    return state.map((entry) => {
+    const moreHint = folderMore[folderId(disk, volume, path)] ? (
+      <TreeItem itemType="leaf" value={`${folderId(disk, volume, path)}${SEP}more`}>
+        <TreeItemLayout iconBefore={<Warning16Regular />} onClick={() => props.onOpenFolder(disk, volume, path)}>
+          <span className="tree-hint">
+            More than {TREE_MAX_FOLDERS.toLocaleString()} subfolders: open this folder to list them all
+          </span>
+        </TreeItemLayout>
+      </TreeItem>
+    ) : null;
+    const items = state.map((entry) => {
       const id = folderId(disk, volume, entry.path);
       const open = openItems.has(id);
       return (
@@ -556,6 +576,7 @@ export function ExplorerTree(props: Props) {
         </TreeItem>
       );
     });
+    return moreHint ? [...items, moreHint] : items;
   };
 
   const renderVolume = (disk: string, v: VolumeInfo) => {
@@ -664,6 +685,11 @@ export function ExplorerTree(props: Props) {
               <MenuItem icon={<DataUsage16Regular />} onClick={() => props.onAnalyze(d.name, null, "check-disk")}>
                 Check disk…
               </MenuItem>
+              {typeof state === "object" && "evidence" in state && (state.evidence ?? []).length > 0 && (
+                <MenuItem icon={<DataUsage16Regular />} onClick={() => props.onAnalyze(d.name, null, "check-image")}>
+                  Check image…
+                </MenuItem>
+              )}
               <MenuItem icon={<DataUsage16Regular />} onClick={() => props.onAnalyze(d.name, null, "pageranges")}>
                 Page ranges…
               </MenuItem>

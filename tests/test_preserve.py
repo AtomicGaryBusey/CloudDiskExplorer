@@ -144,3 +144,30 @@ def test_gui_preserve_validates(env, server, floppy):  # noqa: F811
                  {"to": "acct/evidence", "retention_days": 0}, {"to": "acct/evidence", "retention_days": True}):
         server.json("POST", "/api/azure/opened/local/preserve", body, expect=400)
     server.json("POST", "/api/azure/opened/nothere/preserve", {"to": "acct/evidence"}, expect=404)
+
+
+def test_compare_samples_are_unpredictable_and_recorded():
+    """The picks cannot be worked out in advance (they once came from the size alone); the seed and offsets are
+    recorded so a check can be repeated exactly."""
+    import io
+    import random
+
+    class Zeros(io.RawIOBase):
+        size, pos, allocated = 256 << 20, 0, None
+
+        def seek(self, offset, whence=0):
+            self.pos = offset
+            return offset
+
+        def read(self, n=-1):
+            n = max(0, min(n, self.size - self.pos))
+            self.pos += n
+            return bytes(n)
+
+    first = preserve.compare(Zeros(), Zeros(), log=lambda *_: None)["samples"]
+    second = preserve.compare(Zeros(), Zeros(), log=lambda *_: None)["samples"]
+    assert first["offsets"] != second["offsets"] and first["seed"] != second["seed"]
+    size, sample = Zeros.size, preserve.SAMPLE
+    pool = [(o, min(sample, size - o)) for o in range(0, size, max(sample, size // 64))]
+    again = sorted({(0, sample), (size - sample, sample), *random.Random(first["seed"]).sample(pool, preserve.SAMPLES)})
+    assert [o for o, _ in again] == first["offsets"]

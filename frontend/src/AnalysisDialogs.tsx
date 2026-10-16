@@ -56,6 +56,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   diff: "Compare volumes",
   pageranges: "Page ranges",
   "check-disk": "Check disk",
+  "check-image": "Check image",
 };
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
@@ -257,6 +258,8 @@ export function AnalysisDialog({
         };
       case "check-disk":
         return useFolder ? { extract: folder.trim(), ...(allRegions ? { extract_all: true } : {}) } : {};
+      case "check-image":
+        return {};
       case "check-times": {
         const b: Record<string, unknown> = { path: path.trim() || "/" };
         if (only.length) b.only = only;
@@ -653,6 +656,13 @@ export function AnalysisDialog({
                     </>
                   )}
                 </>
+              )}
+
+              {kind === "check-image" && (
+                <span>
+                  Reads every chunk of the EnCase image, checks each one's checksum, and compares the MD5 and SHA-1 of
+                  the media with the ones stored when the image was made. This reads the whole image.
+                </span>
               )}
 
               {kind === "pageranges" && (

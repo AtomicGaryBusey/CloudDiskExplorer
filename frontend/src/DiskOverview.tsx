@@ -1,4 +1,5 @@
 import { Button, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
+import { Fragment } from "react";
 import { DataUsage16Regular, DatabaseSearch20Regular, LockClosed16Regular, LockOpen16Regular, Open16Regular } from "@fluentui/react-icons";
 import { isLocked, type Job, type VolumeInfo } from "./api";
 import type { DiskState } from "./ExplorerTree";
@@ -14,9 +15,10 @@ interface Props {
   onRetry: () => void;
   onPageRanges: () => void;
   onCheckDisk: () => void;
+  onCheckImage: () => void;
 }
 
-export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, onUnlock, onRetry, onPageRanges, onCheckDisk }: Props) {
+export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, onUnlock, onRetry, onPageRanges, onCheckDisk, onCheckImage }: Props) {
   if (state === undefined || state === "loading")
     return (
       <div className="empty-state">
@@ -53,7 +55,23 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
           {formatBytes(state.size)} ({formatCount(state.size)} bytes)
         </dd>
         <dt>Format</dt>
-        <dd>{state.image ?? (state.vhd ? `${state.vhd.type} VHD` : "raw image (no VHD footer)")}</dd>
+        <dd>{state.image ? printable(state.image) : state.vhd ? `${state.vhd.type} VHD` : "raw image (no VHD footer)"}</dd>
+        {(state.evidence ?? []).map((e) => (
+          <Fragment key={e.key}>
+            <dt>{printable(e.key[0].toUpperCase() + e.key.slice(1))}</dt>
+            <dd className={/MD5|SHA-1|GUID/.test(e.key) ? "mono" : undefined}>{printable(e.value)}</dd>
+          </Fragment>
+        ))}
+        {(state.evidence ?? []).length > 0 && (
+          <>
+            <dt>Image check</dt>
+            <dd>
+              <Button size="small" icon={<DataUsage16Regular />} onClick={onCheckImage}>
+                Check image…
+              </Button>
+            </dd>
+          </>
+        )}
         {state.written_bytes !== null && (
           <>
             <dt>Written</dt>

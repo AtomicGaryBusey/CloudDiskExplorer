@@ -289,14 +289,37 @@ def _resolve_nonresident_eas(volume: Volume, disk, parsed: dict, log) -> None:
             pass
 
 
+def _mft_prefetch_ranges(volume: Volume, fs, mft) -> list[tuple[int, int]]:
+    """Disk ranges of $MFT to fetch before parsing it: its data runs, cut to the $DATA attribute's size and to the
+    volume. The runs come from the evidence; a crafted record could otherwise name runs worth the whole disk (or
+    more), which would all be downloaded before a single record is read."""
+    try:
+        size = mft.open().size
+    except Exception:
+        size = None
+    left = min(size if size is not None else volume.size, volume.size)
+    ranges = []
+    for lcn, count in mft.dataruns():
+        if left <= 0:
+            break
+        if lcn is None:
+            left -= count * fs.cluster_size
+            continue
+        start = lcn * fs.cluster_size
+        length = min(count * fs.cluster_size, left, max(0, volume.size - start))
+        if length > 0:
+            ranges.append((volume.offset + start, length))
+        left -= count * fs.cluster_size
+    return ranges
+
+
 def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     from .mftfast import FILE_NAME_DOS, parse_mft
 
     fs = volume.fs
     mft = fs.mft.get(0)
     if volume.is_contiguous:
-        ranges = [(volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
-                  for lcn, count in mft.dataruns() if lcn is not None]
+        ranges = _mft_prefetch_ranges(volume, fs, mft)
         total = sum(length for _, length in ranges)
         log(f"prefetching $MFT ({total / 2**20:.0f} MiB)")
         disk.prefetch_ranges(ranges, _progress(log, "$MFT"))

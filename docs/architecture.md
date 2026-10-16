@@ -44,7 +44,7 @@ them.
 The same block layer serves the other sources: an EBS snapshot read block by block through the EBS direct
 APIs (`ebs.py`), and a Google Cloud snapshot served by a short-lived reader VM through an IAP tunnel
 (`gcp.py`, `gcp_reader.py`). Above it, container layers turn other image formats into a disk or a volume:
-Apple disk images (`udif.py`), raw CD images (`rawcd.py`), and optical file systems (`optical.py` with
+Apple disk images (`udif.py`), EnCase images (`ewf.py`), raw CD images (`rawcd.py`), and optical file systems (`optical.py` with
 pycdlib for ISO 9660, Joliet and Rock Ridge; `udf.py`, our own UDF reader). HFS+ and APFS inside DMGs are
 read by `apple.py` through libfshfs and dissect.apfs.
 
@@ -58,6 +58,9 @@ flowchart TD
     RD --> DMG{"DMG? (udif.py)"}
     LD --> DMG
     DMG -- yes --> UD["UdifDisk<br/>chunks decompressed on demand"] --> VOL
+    RD --> E01{"E01? (ewf.py)"}
+    LD --> E01
+    E01 -- yes --> EW["EwfDisk<br/>segments, chunk tables,<br/>chunks checked on read"] --> VOL
     RD --> VHX{"VHDX / dynamic VHD?<br/>(vhdx.py, vhd.py)"}
     LD --> VHX
     VHX -- yes --> VD["VhdxDisk / VhdDisk<br/>BAT, parents, log replay"] --> VOL
@@ -105,6 +108,7 @@ flowchart TD
 | `cdexp/vhdx.py` | VHDX ([MS-VHDX]): headers, region table, metadata, BAT with sector bitmaps, parent locators and the DataWriteGuid check, log replay into an in-memory overlay | `VhdxDisk`, `is_vhdx`, `VhdxError` |
 | `cdexp/vhd.py` | Dynamic and differencing VHDs: footer and dynamic header, BAT, per-sector bitmaps, parent locators and the unique-ID check | `VhdDisk`, `sparse_type`, `VhdError` |
 | `cdexp/udif.py` | Apple disk images (UDIF): the `koly` trailer and `blkx` chunk tables; chunks fetched and decompressed on demand (raw, ADC, zlib, bzip2, LZFSE, LZMA), output capped at each chunk's declared size | `UdifDisk`, `is_udif`, `encrypted_reason`, `adc_decompress`, `UdifError` |
+| `cdexp/ewf.py` | EnCase images (EWF-E01): segment files found beside the first (`.E02`, ...) and checked (segment number, set GUID, the last ends the set); section descriptors, media records, chunk tables (with the `table2` fallback) and `error2` checked against their Adler-32; chunks read, checked and decompressed on demand, a damaged one an `EwfReadError` (an `OSError`); the case details (header, header2) and stored hashes (hash, digest); L01 and EWF2 refused by name | `EwfDisk`, `Evidence`, `is_ewf`, `refusal`, `discover`, `segment_names`, `parse_header`, `EwfError`, `EwfReadError` |
 | `cdexp/apple.py` | HFS+ (libfshfs) and APFS (dissect.apfs, one volume per APFS volume in a container) | `HfsFS`, `ApfsFS`, `apfs_volumes`, `is_hfs`, `is_apfs_container` |
 | `cdexp/names.py` | Names that are not valid Unicode: lone UTF-16 surrogates shown and stored as `\uD83D`; `/` and NUL in a name shown as `\x2f` and `\x00` on every file system; dissect.cstruct's UTF-16 decoding patched to `surrogatepass` | `escape_lone_surrogates`, `unescape_lone_surrogates`, `escape_component`, `decode_utf16`, `patch_wchar` |
 | `cdexp/seeking.py` | The new position of a seek, refusing a negative one with `OSError(EINVAL)` as a real file does; every seekable stream in cdexp uses it (a test checks) | `position` |
@@ -126,7 +130,7 @@ module's docstring says more):
 |---|---|
 | Sources and containers | `inner.py` (a file inside another source, as a disk), `parts.py` (split sets read as one disk), `floppy.py` (ImageDisk and Teledisk containers; DOS 1.x and Atari ST FAT floppies), `spaces.py` (Storage Spaces virtual disks), `planners.py` (batched prefetch for the optical and Apple file systems) |
 | NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `extfix.py`, `fatfix.py`, `vssfix.py`, `partfix.py` (runtime patches for dissect bugs, and bounds where dissect trusts the image), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
-| Analyses | `ops.py` (shared by the CLI and the GUI), `allocation.py`, `extendcheck.py`, `volcheck.py` (`check-volume`), `diskcheck.py` (`check-disk`), `timecheck.py`, `timestamps.py`, `history.py` (`check-times`), `indexslack.py` (`$I30` slack), `journal.py` (the change journal; rules in `rules/`) |
+| Analyses | `ops.py` (shared by the CLI and the GUI), `allocation.py`, `extendcheck.py`, `volcheck.py` (`check-volume`), `diskcheck.py` (`check-disk`; `check-image` is `ops.run_check_image`), `timecheck.py`, `timestamps.py`, `history.py` (`check-times`), `indexslack.py` (`$I30` slack), `journal.py` (the change journal; rules in `rules/`) |
 | Cloud evidence | `preserve.py` (`azure preserve`: a server-side copy into a container the investigator names; the checks and the custody record that `aws preserve` and `gcp preserve` reuse) |
 | Archives (`cdexp/archive/`) | `__init__.py` (recognition, `open_archive`), `zip.py`, `tar.py`, `sevenzip.py`, `cab.py`, `rar.py` and `rardec.py`, `retro.py` (Amiga ADF and RDB, Commodore disks), `stream.py` (seekable decompression), `crypto.py` (password decryption), `external.py` (bsdtar or 7-Zip for methods not decompressed here), `check.py` (`check-archive`) |
 | ReFS (`cdexp/refs/`) | `__init__.py` (recognition, `open_refs`), `minstore.py` (3.x metadata layer), `fs.py` (3.x files and directories), `v1.py` (1.x reader), `history.py` (deleted and renamed entries), `mlog.py` (the redo log), `check.py` and `allocation.py` (`check-volume`) |
@@ -168,6 +172,13 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
   locator is not followed, a local parent must be a regular file, and a chain stops at 64 disks
   (`MAX_CHAIN`) or at a disk already in it; a differencing VHDX without `parent_linkage` is refused. A VHDX whose header names a log is replayed into an in-memory overlay.
   The logical sector size of a VHDX (512 or 4096) is passed to the partition parser (`disk.sector_size`).
+- A source that starts with `EVF\x09\x0d\x0a\xff\x00` is an EnCase image (`_open_ewf`): the other segment files
+  are found beside it (`ewf.discover`, through `parts.sibling`: the same folder, or the same URL with the same
+  query; the probes go through the audit log), opened with `open_source`, and wrapped in `ewf.EwfDisk`, which
+  checks the set and reads chunks on demand. This check comes right after split-set discovery and before the
+  VHDX, VHD and DMG checks. Inside `inner:`, only a one-segment E01 can be read. `ewf.refusal` names L01 and
+  EWF2 images, which are refused. The image's `evidence` (case details, stored hashes, unread sectors) feeds
+  `cli.evidence_lines` (`info`, the GUI's layout) and `ops.run_check_image` (`check-image`).
 - Any source whose last 512 bytes are a UDIF `koly` trailer is wrapped in `udif.UdifDisk` (an Apple disk
   image); an encrypted DMG (`encrcdsa`, `AEA1`) is refused with the reason.
 - An ImageDisk (`.imd`) or Teledisk (`.td0`) floppy image is read as the sector image inside it
@@ -358,7 +369,7 @@ are made, never the resulting index (`tests/test_filesystems.py` checks this for
 
 | Builder | Filesystem | Steps |
 |---|---|---|
-| `_build_ntfs` | NTFS | If contiguous, prefetch every `$MFT` data run with `disk.prefetch_ranges`. Read the `$MFT` stream through dissect and parse it with `mftfast.parse_mft`. Resolve each record's path from its first non-DOS `$FILE_NAME`, checking that the parent record exists, is a directory and has the expected sequence number; otherwise the entry goes under `/$Orphan`. Insert one row per non-DOS name (so hard links get one row each). Records not in use are marked deleted. |
+| `_build_ntfs` | NTFS | If contiguous, prefetch `$MFT`'s data runs with `disk.prefetch_ranges`, cut to the `$DATA` attribute's size and to the volume (`_mft_prefetch_ranges`), so a crafted record cannot name runs worth the whole disk. Read the `$MFT` stream through dissect and parse it with `mftfast.parse_mft`. Resolve each record's path from its first non-DOS `$FILE_NAME`, checking that the parent record exists, is a directory and has the expected sequence number; otherwise the entry goes under `/$Orphan`. Insert one row per non-DOS name (so hard links get one row each). Records not in use are marked deleted. |
 | `_build_ext` | ext2/3/4 | If contiguous, `_ext_prefetch` fetches the used part of every inode table (from the group descriptors, skipping uninitialized groups; ext2 and ext3 descriptors have no unused-inode count, so their whole table), then the blocks of every directory inode. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
 | `_build_xfs` | XFS | If contiguous, `_xfs_prefetch` fetches, in batches across all allocation groups: every AGI header, then each level of every inode B+tree, then the inode chunks that hold allocated inodes, then the blocks of every extent-format directory. It parses the AGI and B+tree blocks itself with `struct`. A planner error is logged and the build falls back to the plain walk. Then walk the tree with dissect. |
 | `_build_exfat` | exFAT | Walk the directories with `cdexp/exfat.py`, including deleted entry sets; `ref` is the byte offset of each entry's File directory entry. Directories are tracked by first cluster against loops. |
@@ -482,6 +493,8 @@ number of failed files, and both commands exit 1 if it is not zero.
 `str.isprintable()` rejects) before anything is printed; `_unescape` reverses it. `log` escapes every stderr
 line whole, `_out` every stdout listing line (keeping tabs), and `_emit` passes analysis output through
 `_terminal` (which keeps line breaks and tabs) when stdout is a terminal; files and pipes get it unchanged.
+`main` first calls `_route_library_output`, which sends the libraries' log messages (WARNING and above) and
+Python warnings through `log`, scrubbed of tokens, so a name dissect quotes from the evidence is escaped too.
 
 `cmd_unlock` detects the encryption (including a detached header through `find_detached_header`,
 or `--header`), builds the key, unlocks with `resolve_key`, saves the key with `save_key` (mode
@@ -541,7 +554,12 @@ flowchart LR
   volume's label (`state.index_is_complete`).
 - `ls` returns one page of a folder (`LS_LIMIT`, 10,000 entries, with `offset`), and says in
   `X-Cdexp-Truncated` whether more follow; `find` merges the name and stream queries in path order and stops
-  reading after `FIND_LIMIT` + 1 results.
+  reading after `FIND_LIMIT` + 1 results. The Explorer tree (`ExplorerTree.tsx`) reads every page of a folder
+  until a page holds a file (folders are listed first), so it shows up to 50,000 subfolders
+  (`TREE_MAX_FOLDERS`), then a line that opens the folder view.
+- `DiskState.layout` includes `evidence` (`cli.evidence_lines`: an EnCase image's case details, stored
+  hashes and unread sectors; empty for other sources). `check-image`, like `check-disk` and `pageranges`, is a
+  disk-level analysis (`ops.run_check_image` on a `DiskView`).
 - Downloads and saved results are sent without a length (`Handler._stream`): chunked to an HTTP/1.1 client,
   whose body is complete only with its final chunk. An error after the first bytes resets the connection
   (`_abort`), so the browser marks the download failed. Only `GET` and `HEAD` of the two download routes
@@ -571,6 +589,9 @@ through this computer), checks the copy, and uploads a chain-of-custody record b
 the signed-in identity (`az login`), never a storage account key. `cli.aws_preserve` (CopySnapshot in the
 same account, an optional governance-mode lock) and `cli.gcp_preserve` (a temporary disk and a snapshot in an
 evidence project) reuse its `verify`, `sha256_by_reading` and `save_custody`; their custody records stay local.
+`preserve.compare` hashes sampled ranges of both sides; it picks them with a seed from `secrets`, drawn for each
+run, and records the seed and the offsets in the result, so the picks cannot be known in advance and can be
+repeated.
 
 `aws.py` uses boto3 with the AWS CLI's credential chain (`--profile`, `aws login`, SSO, environment);
 nothing is stored. `cli.aws_open` snapshots a volume only with `--snapshot` (tagged

@@ -18,6 +18,7 @@ unlock or index in one is available in the other. See [cli.md](cli.md) for the c
 - [Exporting files](#exporting-files)
 - [Encrypted volumes](#encrypted-volumes)
 - [Optical and Apple disk images](#optical-and-apple-disk-images)
+- [EnCase images](#encase-images)
 - [Analyzing a volume](#analyzing-a-volume)
 - [Azure view](#azure-view)
 - [AWS view](#aws-view)
@@ -150,7 +151,8 @@ and below each disk, as before: volumes → the filesystem root → folders.
 ![Snapshot and open](../screenshots/30-snapshot-and-open-dark.png)
 
 - Click a **disk** to open its overview tab. The overview shows the source (the URL without its
-  SAS token), size, format (VHD type or raw image), written size, and a table of volumes with their
+  SAS token), size, format (VHD type or raw image; for an EnCase image also what it records about the
+  acquisition, see [EnCase images](#encase-images)), written size, and a table of volumes with their
   filesystem, size, description and index state, and **Open**, **Build index** or **Unlock…**
   buttons.
 - Expand a disk to see its **volumes**. Each shows its label (`Volume 0`, `lvm:VG/LV`, or for optical
@@ -165,11 +167,13 @@ and below each disk, as before: volumes → the filesystem root → folders.
 
 ![A ReFS volume](../screenshots/41-refs-browsing.png)
 - Click a volume to open it in a tab. Expand an indexed volume to see its folders. Folders load as
-  you expand them. The tree shows live folders only; deleted ones appear in the grid.
+  you expand them. The tree shows live folders only; deleted ones appear in the grid. A folder with
+  many subfolders shows them all, up to 50,000; past that, a last line says so and opens the folder,
+  whose view lists any number.
 - A locked encrypted volume shows a lock icon. Clicking it opens **Unlock…** (see
   [Encrypted volumes](#encrypted-volumes)).
 - The `...` menu on each item has more actions: **Open overview**, **Refresh**, **Check disk…**,
-  **Page ranges…** and **Remove from list** for disks; **Open in new tab**, **Build index** or
+  **Check image…** (EnCase images), **Page ranges…** and **Remove from list** for disks; **Open in new tab**, **Build index** or
   **Rebuild index**, and **Analyze** for volumes (**Unlock…** instead, for a locked volume); **Open in new tab** for folders.
   Middle-click a folder to open it in a new tab.
 - **Refresh** on a disk re-reads the disk's source URL and volume list. If the source URL changed
@@ -493,6 +497,25 @@ with range support); only the parts you browse are read.
 Details, verification and what is not supported yet: [cli.md](cli.md) and
 [design/optical-and-apple-images.md](../design/optical-and-apple-images.md).
 
+## EnCase images
+
+![An EnCase image's overview](../screenshots/52-ewf-overview.png)
+
+An EnCase image (`.E01`) opens like any other disk, local or remote; add its first segment file, and the
+others (`.E02`, ...) are found beside it. The disk overview shows, after **Format**, one row for each fact the
+image records about its acquisition: the case and evidence number, examiner, notes and times, the media, the number of
+segment files, the set GUID, the stored MD5 and SHA-1, and any sectors the acquisition could not read.
+Every chunk is checked as it is read; a damaged one is an error for the file that needs it.
+
+**Check image…** (the overview's **Image check** row, and the disk's `...` menu) runs `cdexp check-image` in the background:
+it reads every chunk, checks it, and compares the media's MD5 and SHA-1 with the stored ones. Its results tab
+says `matches` or `DIFFERS` for each hash and lists damaged chunks and unread sectors. It reads the whole
+image.
+
+![Check image on an EnCase image](../screenshots/53-ewf-check-image.png)
+
+Details: [cli.md](cli.md#encase-images-e01) and [`check-image`](cli.md#check-image).
+
 ## Analyzing a volume
 
 ![The check-volume results](../screenshots/22-check-volume-results.png)
@@ -515,6 +538,7 @@ cancelled). The volume must be indexed.
 | Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only` | text, JSON |
 | Page ranges… (the disk's `...` menu, and the disk overview) | `pageranges` | text |
 | Check disk… (the disk's `...` menu, and the disk overview) | `check-disk` | text, JSON |
+| Check image… (EnCase images; the disk's `...` menu, and the disk overview): every chunk checked, and the MD5 and SHA-1 against the stored ones. Reads the whole image | `check-image` | text, JSON |
 
 When an analysis finishes, its results open in a tab: the coverage and counts the CLI prints, notes,
 and the rows in pages of 500. **Save as** writes the results in each of the command's formats, and

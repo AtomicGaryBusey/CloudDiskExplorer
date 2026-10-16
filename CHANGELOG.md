@@ -5,6 +5,25 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### EnCase images
+- EnCase images (EWF-E01) open like any disk image, locally or from a URL (`cdexp/ewf.py`, written from Joachim
+  Metz's EWF documentation in libewf). The other segment files (`.E02`, ...) are found beside the first, locally
+  or at the same URL with the same query; the requests that look for them are in the audit log. Each segment's
+  number and the set's GUID are checked, and the last segment must end the set.
+- Every section descriptor, chunk table, media record and stored chunk is checked against its Adler-32;
+  compressed chunks are zlib streams with their own check. A damaged chunk is an error for reads of it, never
+  different bytes. A damaged chunk table is read from its `table2` copy, and the image says so. Sectors the
+  acquisition could not read (`error2`, zeros in the image) are reported.
+- `info` and the GUI's disk overview show what the image records: case and evidence number, examiner, notes,
+  acquisition time, media, segment files, set GUID, the stored MD5 and SHA-1, sectors not read.
+- `check-image` (and **Check image…** in the GUI) reads every chunk, checks it, and compares the media's MD5 and
+  SHA-1 with the stored ones; it exits with status 1 when the image does not verify.
+- An E01 of one segment file opens inside another source too (`inner:evidence.zip#/case.E01`).
+- Logical evidence files (L01) and EWF2 (`.Ex01`, `.Lx01`) are refused by name.
+- Checked on Nordvik et al.'s four published E01 images (Mendeley Data, CC BY 4.0; 20 GiB in all): each read with
+  its MD5 and SHA-1 matching the stored ones. Test images made with libewf's `ewfacquire` and checked with
+  `ewfverify` are in `tests/fixtures/ewf/` (`tests/test_ewf.py`).
+
 ### Security review fixes
 A review of how hostile evidence, other local users and cloud accounts could attack Cloud Disk Explorer. See
 [SECURITY.md](SECURITY.md) for the limits in full. Changes you will notice:
@@ -61,7 +80,8 @@ A review of how hostile evidence, other local users and cloud accounts could att
   `check-disk` read regions in chunks. `check-disk` names only the sectors a marker starts (a GRUB core.img, a
   VhdePref list), not the rest of the run.
 - NTFS: stream names that differ only in case each open their own data; an extension record is merged into its
-  base only if the base lists it; an Interix link needs the SYSTEM attribute, and a real one is exported as its stored bytes (the target is never
+  base only if the base lists it; the `$MFT` prefetch is cut to `$MFT`'s own size and to the volume, so a
+  crafted record cannot make it download runs worth the whole disk; an Interix link needs the SYSTEM attribute, and a real one is exported as its stored bytes (the target is never
   followed); a stream name with a lone surrogate
   can be exported.
 - UDF: loops are detected by byte position, directory data is read up to 256 MiB, the VAT up to 4 bytes per
@@ -106,10 +126,18 @@ A review of how hostile evidence, other local users and cloud accounts could att
   that is not a copy. Custody records are never overwritten; a resumed run's goes beside the first
   (`BLOB.custody.TIME.json`).
 - Saved keys apply only while the name stands for the same evidence.
+- The sampled comparison of `azure`, `aws` and `gcp preserve` picks its ranges with a random seed drawn for each
+  run (before, the picks followed from the disk's size, so anyone could work them out). The seed and the offsets
+  are in the result and the custody record, so the same check can be repeated.
 
 #### Output and the GUI
 - Everything on stderr, the cloud listings, `info`, `stat`, `sources`, `unlock` and analysis output to a
   terminal are escaped.
+- The libraries' own log messages and Python warnings (dissect logs what it cannot parse, often with a name from
+  the evidence) go through the same escaping and scrubbing as every other stderr line; before, Python printed
+  them raw.
+- The GUI's Explorer tree lists every subfolder of a folder, up to 50,000 (reading each page of the listing), then
+  a line that points to the folder view; before, it showed only the subfolders on the first page.
 - `diff` reports every live entry when several share a path ("N entries share this path").
 - GUI: names, link targets, stream names, owners and labels are escaped by the CLI's rule (Python's
   `str.isprintable()`); copy buttons copy the escaped text, with a separate **raw** button; a download that fails

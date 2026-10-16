@@ -1232,3 +1232,28 @@ def test_exported_zeros_are_holes_and_the_bytes_and_hashes_are_unchanged(tmp_pat
     piped = io.BytesIO()                                # not a file: every byte is written
     files_mod.extract(None, None, entry, piped)
     assert piped.getvalue() == data
+
+
+def test_mft_prefetch_is_cut_to_the_attribute_and_the_volume():
+    """A crafted $MFT record can name data runs worth terabytes: the planner fetches no more than $MFT's own size,
+    and nothing past the volume."""
+    from cdexp import index as index_mod
+
+    class Mft:
+        def __init__(self, size, runs):
+            self._size, self._runs = size, runs
+
+        def open(self):
+            return SimpleNamespace(size=self._size)
+
+        def dataruns(self):
+            return self._runs
+
+    volume = SimpleNamespace(offset=1 << 20, size=64 << 20)
+    fs = SimpleNamespace(cluster_size=4096)
+    hostile = Mft(1 << 20, [(16, 1 << 40), (32, 1 << 40)])     # 1 MiB of $MFT, runs that claim 8 PiB
+    assert index_mod._mft_prefetch_ranges(volume, fs, hostile) == [((1 << 20) + 16 * 4096, 1 << 20)]
+    past_end = Mft(32 << 20, [(16000, 1000), (100, 10)])        # the first run starts near the volume's end
+    ranges = index_mod._mft_prefetch_ranges(volume, fs, past_end)
+    assert all(start + length <= (1 << 20) + (64 << 20) for start, length in ranges)
+    assert ranges[-1] == ((1 << 20) + 100 * 4096, 10 * 4096)

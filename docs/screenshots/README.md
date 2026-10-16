@@ -56,3 +56,5 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `49-c64-disk-scratched-file.png` | A Commodore 1541 disk image (demo name) browsed in the GUI: a scratched file listed as deleted, with its file type and how it was recovered |
 | `50-aws-preserve.png` | AWS view: Preserve… on an opened EBS snapshot: copy region, KMS key, a governance lock (never compliance), hashing and comparing (`cdexp aws preserve`) |
 | `51-gcp-preserve.png` | Google Cloud view: Preserve… on an opened snapshot: the evidence project, the copy's name and storage location, reading it through a reader VM to hash and compare (`cdexp gcp preserve`) |
+| `52-ewf-overview.png` | An EnCase image in two segment files (`app01.E01`, `app01.E02`; demo case details) as a disk: what the image records about its acquisition (case and evidence number, examiner, times, the stored MD5 and SHA-1, the set GUID) and **Check image…** |
+| `53-ewf-check-image.png` | Check image on it: every chunk checked and the media's MD5 and SHA-1 recomputed; both match the ones stored at acquisition (`cdexp check-image`) |

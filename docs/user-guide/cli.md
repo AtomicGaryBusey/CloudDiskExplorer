@@ -86,6 +86,7 @@ tools.
 | [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
+| [`check-image`](#check-image) | EnCase (E01) images: check every chunk, and the MD5 and SHA-1 against the ones stored at acquisition | no |
 | [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation | yes |
 | [`check-archive`](#check-archive) | Read every member of an archive and check it against the archive's CRC-32s and checksums | no |
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
@@ -138,7 +139,8 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
    [Floppy images](#floppy-images)), a VHD
    (fixed, dynamic or differencing), a VHDX (see [VHD and VHDX](#vhd-and-vhdx)), or an
    optical or Apple image (ISO, UDF, BIN, MDF, IMG, NRG, DMG; see
-   [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)), or an archive (zip, tar,
+   [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)), an EnCase image (`.E01`, with
+   its `.E02`, ... beside it; see [EnCase images (E01)](#encase-images-e01)), or an archive (zip, tar,
    tar.gz/.bz2/.xz, a .gz/.bz2/.xz file, 7z, cab, RAR; see [Archives](#archives)). URLs can point at any of these too.
 5. `spaces:DISK1+DISK2[+...]#NAME`: the Windows Storage Spaces virtual disk `NAME`, reassembled
    from the member disks `DISK1`, `DISK2`, ... Each member is itself a `DISK` argument, usually a
@@ -438,6 +440,33 @@ cdexp tree game-disk.d64
 # ├── GONE (deleted)
 # └── README
 ```
+
+### EnCase images (E01)
+
+An EnCase image (EWF-E01, the format of EnCase, FTK Imager, linen and libewf's `ewfacquire`) is opened as the disk
+inside it. The image is a set of segment files: `case.E01`, `case.E02`, ..., `case.E99`, then `case.EAA`, ...
+Give the first one; the others are found beside it (in the same folder, or at the same URL with the same SAS
+query), up to the first name that is missing. Each must carry the next segment number and, when the writer
+records one, the set's GUID, and the last must end the set: a missing, extra or foreign segment stops the
+command with the reason (`E01: the last segment given (case.E01) is not the end of the set: segment 2 is
+missing`).
+
+```sh
+cdexp info case.E01                     # case details, stored hashes; .E02 ... found beside it
+cdexp ls case.E01 -v 1 /Users
+cdexp check-image case.E01              # every chunk, and the MD5 and SHA-1 against the stored ones
+```
+
+Only the chunks a read touches are fetched (32 KiB of media each, usually). Every chunk is checked as it is
+read: a stored chunk against its Adler-32, a compressed one by zlib's own check. A chunk that fails is an
+error for whatever reads it (`cat` stops, `cp` and `collect` report that file and go on), never different
+bytes. A damaged chunk table is read from its `table2` copy, and `info` says so. Sectors the acquisition
+could not read are zeros in the image; `info` counts them and `check-image` lists them.
+
+An E01 of one segment file can also be opened inside another source with `inner:` (for example
+`inner:evidence.zip#/case.E01`); a set of several segments cannot. Logical evidence files (`.L01`) and EWF2
+images (`.Ex01`, `.Lx01`) are refused by name (`E01: a logical evidence file (L01): it holds files, not a
+disk; not supported yet`).
 
 ### Split sets
 
@@ -755,7 +784,8 @@ volumes:
 |---|---|
 | `source` | The URL without its query string, or the local path |
 | `size` | Size of the blob or file in bytes, including any VHD footer |
-| `image` | What a container image or an archive says about itself, printed instead of `vhd`: a VHDX, a dynamic or differencing VHD, a DMG, a floppy container (ImageDisk, Teledisk, MSA), an Amiga or Commodore disk, or an archive (for example `VHD, dynamic, 2.00 GiB, 2048 KiB blocks` or `7z archive`) |
+| `image` | What a container image or an archive says about itself, printed instead of `vhd`: a VHDX, a dynamic or differencing VHD, a DMG, an EnCase image, a floppy container (ImageDisk, Teledisk, MSA), an Amiga or Commodore disk, or an archive (for example `VHD, dynamic, 2.00 GiB, 2048 KiB blocks` or `7z archive`) |
+| (indented, under `image`) | For an EnCase image, what it records about its acquisition, one fact per line (see below) |
 | `vhd` | For a fixed VHD, its footer's disk type and size; for a raw image, `no footer (raw image)` |
 | `written` | Only for Azure page blobs: bytes in written page ranges, and the number of ranges |
 | `cache` | Only for remote disks: the cache directory |
@@ -771,6 +801,33 @@ offset on the disk; LVM volumes other than linear single-segment ones have none.
 
 `(key saved)` means a key is saved for the volume label; `info` does not check that it still
 works. `info` probes every volume. The network statistics line goes to stderr.
+
+For an EnCase image, the `image` line is followed by what the image records (values illustrative):
+
+```
+image:    EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case42'; evidence number '7'; examiner 'Contoso IR'; acquired 2026-10-15 09:12:30 UTC)
+  description:      app01 system disk
+  case number:      case42
+  evidence number:  7
+  examiner:         Contoso IR
+  notes:            seized at the office
+  acquired:         2026-10-15 09:12:30 UTC
+  media:            fixed disk, 2880 sectors of 512 bytes
+  segment files:    2
+  set GUID:         6f1c2b3a-...
+  stored MD5:       2977cd96072cf82fe994b925482c9bac
+  stored SHA-1:     38113675d5e34de71ab260834409bd7d8deba018
+```
+
+| Line | Meaning |
+|---|---|
+| `description`, `case number`, `evidence number`, `examiner`, `notes`, `model`, `serial number`, `device label`, `acquired with`, `acquired on`, `acquired`, `system time` | The case details the image's header records, those present. `acquired` and `system time` are shown in UTC when the image stores POSIX times; when it stores a date and time without a zone (EnCase's older `header` section), they are the acquiring computer's local time, and say so |
+| `media` | The media type and its sectors |
+| `segment files` | How many segment files were read |
+| `set GUID` | The GUID every segment of the set carries (FTK Imager writes none) |
+| `stored MD5`, `stored SHA-1` | The hashes computed at acquisition, or `none`. `info` does not check them; [`check-image`](#check-image) does |
+| `not read` | Sectors the acquisition could not read, and in how many ranges (zeros in the image) |
+| `tables` | Chunk tables that failed their checksum; their `table2` copy is used |
 
 ### pageranges
 
@@ -1538,6 +1595,50 @@ unexplained: 0 region(s), 0 bytes
 On seven test disks, one region was unexplained: a random-looking sector just past the only partition of
 an Azure Disk Encryption Linux data disk.
 
+### check-image
+
+Check an EnCase (E01) image whole: read every chunk, check its checksum, and compare the MD5 and SHA-1 of
+the media with the ones stored when the image was made.
+
+```
+cdexp check-image [--json] DISK
+```
+
+This reads the whole image (from a URL, every segment file is downloaded). Other
+sources stop with `check-image checks EnCase (E01) images; this source is not one`. The report gives the
+image, its segment files and media, the case details, the number of chunks checked and damaged, the MD5
+and SHA-1 computed from the chunks, and for each whether it `matches`, `DIFFERS (stored ...)` or is `not
+stored in the image`. Then the findings, each with its offset and length on the disk, marked `!`:
+
+| Finding | Meaning |
+|---|---|
+| `damaged chunk: ...` | The chunk failed its Adler-32 or zlib check, or could not be read. It is hashed as zeros, so the hashes will not match either |
+| `sectors N-M could not be read when the image was made (stored as zeros)` | The acquisition's error list (`error2`) |
+| `the MD5 (SHA-1) of the media differs from the one stored at acquisition` | The image is not the one that was hashed when it was made |
+| `N chunk table(s) failed their checksum; their table2 copy was used` | The data read through the copies; the tables themselves are damaged |
+
+```
+$ cdexp check-image case.E01
+image: EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case42'; ...)
+segments: 2
+media: 1474560 bytes, 2880 sectors of 512 bytes, 45 chunks of 32768 bytes
+case number: case42
+...
+chunks checked: 45
+damaged chunks: 0
+md5: 2977cd96072cf82fe994b925482c9bac
+md5 check: matches
+sha1: 38113675d5e34de71ab260834409bd7d8deba018
+sha1 check: matches
+verified: True
+```
+
+`verified` is `True` only when no chunk is damaged, no table needed its copy, no stored hash differs, and
+the image stores at least one hash to compare. Otherwise, after the report, the command stops with
+`check-image: the image did not verify (see above)` and exit status 1. Sectors not read at acquisition are
+reported but do not fail the check: the stored hashes were computed with those zeros. `--json` prints the
+same report as one JSON object, its findings in a `findings` list.
+
 ### check-times
 
 Cross-check NTFS timestamps against three records that NTFS keeps in step with the MFT. A tool that
@@ -1947,7 +2048,9 @@ The checks, always:
 
 - Azure reports the copy as complete, with the number of bytes.
 - The copy has the same written ranges as the source (page blobs).
-- Sampled ranges have the same SHA-256 in both: the first and last MiB and up to 16 written ranges.
+- Sampled ranges have the same SHA-256 in both: the first and last MiB and up to 16 written ranges, picked
+  with a random seed drawn for this run (so nobody can know in advance where the samples will look). The
+  seed and the offsets are in the custody record, so the check can be repeated exactly.
 - Cloud Disk Explorer finds the same partitions and file systems in both.
 
 If a check fails, the command stops with an error, and does not apply the legal hold or retention.
@@ -2095,7 +2198,8 @@ always, read through the EBS direct APIs:
 
 - The copy and the source have the same size.
 - The copy lists the same written blocks as the source.
-- Sampled ranges have the same SHA-256 in both: the first and last MiB and up to 16 written ranges.
+- Sampled ranges have the same SHA-256 in both: the first and last MiB and up to 16 written ranges, picked
+  with a random seed drawn for this run. The seed and the offsets are in the custody record.
 - Cloud Disk Explorer finds the same partitions and file systems in both.
 
 If a check fails, the command stops with an error, and does not lock the copy.
@@ -2244,7 +2348,8 @@ Without `--resume`, these checks do not read the content. With `--sha256`, the c
 `gcp open` does: a reader this machine started in the same project and zone is reused), hashed, and
 closed. With `--compare`, the source is read too, through NAME's reader, which must still be running (and NAME
 must still be saved as that reader's source, not re-added for another); the copy and the source must then have the same sampled ranges, the same partitions and file systems, and the
-same SHA-256. If a check fails, the command stops with an error.
+same SHA-256. The samples are picked with a random seed drawn for the run, as in `azure preserve`; the seed and
+the offsets are in the custody record. If a check fails, the command stops with an error.
 
 Google Cloud has no snapshot lock. Protect the copy with the evidence project's IAM, for example by
 letting few people delete snapshots there.
@@ -2321,7 +2426,7 @@ with the manifest.
 | Status | When |
 |---|---|
 | `0` | Success. Also when the output pipe is closed early (for example `cdexp cat ... \| head`). |
-| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied. |
+| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...`, `E01: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied, and `check-image` when the image does not verify. |
 | `2` | Invalid command-line arguments (argparse usage error). Also any other error, including network and HTTP errors from the storage service. See below. |
 | `130` | Interrupted with Ctrl+C. |
 
@@ -2471,8 +2576,8 @@ identity, which the first `HEAD` request provides, so requests made before it ex
 once it is created. If that first `HEAD` fails (for example HTTP 403 with an expired SAS), there is
 no cache directory: the attempts are appended to `$CDEXP_CACHE/unopened-requests.jsonl` instead,
 with an extra `url` key holding the URL without its query string. Requests that look for the further
-parts of a split set or cabinet set beside a remote source are logged the same way, in each part's own
-log (or `unopened-requests.jsonl` when the part is not there).
+parts of a split set, a cabinet set or an EnCase image's segment files beside a remote source are logged
+the same way, in each part's own log (or `unopened-requests.jsonl` when the part is not there).
 
 ## Known issues
 

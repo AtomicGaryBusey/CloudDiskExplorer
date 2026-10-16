@@ -210,6 +210,20 @@ cdexp info vm.vhdx                                    # parents beside it are fo
 cdexp add vm 'chain:checkpoint.avhdx+vm.vhdx'         # or give the chain, child first
 ```
 
+EnCase images (EWF-E01, `.E01`): the disk inside is read chunk by chunk, so only the chunks a read touches are
+fetched. The other segment files (`.E02`, ...) are found beside the first, locally or at the same URL with the same
+SAS query; each must carry the right segment number and, when recorded, the set's GUID. Every chunk is checked against its
+Adler-32 as it is read, and a damaged chunk is an error, never different bytes. `info` and the GUI show the case
+details, the stored MD5 and SHA-1, and the sectors the acquisition could not read; `check-image` reads every chunk
+and compares the MD5 and SHA-1 with the stored ones. Checked on Nordvik et al.'s four published E01 images (20 GiB
+in all): the MD5 and SHA-1 of each matched the stored ones. Not yet: logical evidence files (L01) and EWF2
+(`.Ex01`), which are refused by name.
+
+```sh
+cdexp info case.E01                                   # the case details, and .E02 ... found beside it
+cdexp check-image case.E01                            # every chunk checked; MD5 and SHA-1 against the stored ones
+```
+
 UDF is read by Cloud Disk Explorer's own reader (UDF 1.02-2.60: embedded, fragmented and sparse files,
 deleted entries, metadata partitions, and the virtual partitions of burned CD-R/DVD-R/BD-R discs); ISO
 9660, Joliet and Rock Ridge by [pycdlib](https://github.com/clalancette/pycdlib). Not yet: sparable
@@ -251,7 +265,7 @@ is stored twice the earlier copies are named `NAME;1`, `NAME;2`, ... Details:
 
 A disk image inside an archive, or an archive inside a disk, opens with
 `inner:SOURCE#[VOLUME:]PATH`: the file is found through the outer volume's index and read the way `cat`
-reads it, then opened like any image (VHD, VHDX and DMG unwrapped, archives browsed):
+reads it, then opened like any image (VHD, VHDX, DMG and a one-segment E01 unwrapped, archives browsed):
 
 ```sh
 cdexp info 'inner:evidence.zip#/images/web01.vhdx'
@@ -307,7 +321,8 @@ NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat
 - a Properties pane with every timestamp and the MFT reference;
 - an Activities pane for index builds, exports and analyses;
 - an Analyze menu with every analysis of the command line (check-volume, check-times, journal,
-  index-slack, mlog, check-archive, timeline, collect, diff; check-disk from a disk's **Check disk…**),
+  index-slack, mlog, check-archive, timeline, collect, diff; check-disk from a disk's **Check disk…**, and
+  check-image from **Check image…** on an EnCase image),
   whose results can be saved byte for byte as the CLI prints them, and an Azure view for `azure disks`,
   `open`, `renew`, `preserve` and `close` (AWS and Google Cloud views likewise, with `preserve`).
 
@@ -430,6 +445,11 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   `cdexp/vhd.py`), both published by Microsoft for implementers.
 - Apple's UDIF layout (koly trailer, blkx/mish chunk tables) as documented by libyal's libmodi
   ("Mac OS disk image formats") and Apple's `hdiutil(1)`; Apple Data Compression (ADC).
+- EnCase images (`cdexp/ewf.py`, written from it): **Joachim Metz**'s "Expert Witness Compression Format (EWF)"
+  documentation in [libewf](https://github.com/libyal/libewf) (GFDL 1.3). The test images in `tests/fixtures/ewf/`
+  were made with libewf's `ewfacquire` and checked with its `ewfverify` (LGPL-3.0), run only to make and check
+  fixtures. **Rune Nordvik et al.**'s ReFS images (Mendeley Data, doi:10.17632/938fjzx8rc.1, CC BY 4.0), which are
+  E01 files, were the reader's check against images made elsewhere; they are not in the repository.
 - ECMA-130 (raw CD sectors: sync, header, EDC, P/Q parity); CDEmu libmirage's MDS notes (GPL, consulted only).
 - ECMA-119 (ISO 9660), the Joliet specification, IEEE P1282 Rock Ridge / SUSP, ECMA-167 3rd edition and the
   OSTA UDF 2.60 specification (`cdexp/udf.py`, written from these).

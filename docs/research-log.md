@@ -473,7 +473,33 @@ and its line, and timestamped progress, which is how the crash was traced (Windo
   the two sector pointers set to 1 and 2), `check-disk` labels 110 sectors as GRUB and reports 4 KiB hidden
   after them as unexplained. GRUB's bytes are not committed (GPL-3.0; the tests build their own).
 
-## 26. Open questions
+## 26. EnCase images, checked against images made elsewhere
+
+Until now, an E01 had to be converted with libewf's `ewfexport` before Cloud Disk Explorer could read it.
+`cdexp/ewf.py` reads it directly. It was written from Joachim Metz's EWF documentation in libewf, so a reader
+that agreed only with that document would prove little. Two checks against images we did not write:
+
+- **Test images from `ewfacquire`** (2026-10-15). libewf 20140817's `ewfacquire` imaged the 1.44 MB floppy
+  fixture four times: as EnCase 6 with best compression, as FTK Imager and EnCase 6 uncompressed in two
+  segment files each, and as linen 6 with 4 KiB sectors and 256 KiB chunks. `ewfverify` passes on all four, and
+  our reader gives the floppy back byte for byte from each, with the stored MD5 (and SHA-1, where the format
+  stores one: FTK Imager's has no digest section). The commands are in `tests/fixtures/ewf/README.md`. One
+  detail the formats differ on: FTK Imager's segment files carry no set GUID, so for them the set check rests
+  on the segment numbers alone.
+- **Nordvik et al.'s published images** (Mendeley Data, doi:10.17632/938fjzx8rc.1, CC BY 4.0), 2026-10-15. All
+  four E01 files, 20 GiB of media in all, read whole through `ewf.EwfDisk` (the reader `check-image` uses), at
+  about 300 MB/s: the MD5 and SHA-1 of every byte matched the ones `ewfacquire` stored in each image
+  (`refs-v1_2.E01` 8 GiB, MD5 58ca97d7…; `refs-v1_2-3.E01` 4 GiB, bb661842…; `refs-v3_2.E01` 4 GiB,
+  8449edba…; `refs-v3_2-3-fat32.E01` 4 GiB, d5718b44…). Earlier we had read their ReFS volumes from `ewfexport`'s raw copies
+  ([findings](findings/refs-1x-2x-prior-work.md#nordvik-et-als-images-mendeley-data-cc-by-40)). The images are
+  not in the repository.
+
+Damaged and hostile images (a flipped byte in a chunk, a descriptor or a table; sections that point back at
+themselves; a volume that claims more sectors than the tables list; tables that claim more entries than they
+hold) are made by the tests from copies of the
+fixtures, and each ends in an error, not different bytes.
+
+## 27. Open questions
 
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.

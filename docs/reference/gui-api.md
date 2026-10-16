@@ -203,7 +203,7 @@ A background index build or export.
 | `cancellable` | boolean | `true` for exports and analyses. Index builds and `azure`, `aws` and `gcp` jobs cannot be cancelled. |
 | `analysis` | string | Analyses (and `collect` exports): the kind, as in the URL |
 | `result` | object | Finished analyses: `{"rows": N, "formats": [...]}` |
-| `disk`, `volume` | string, string or null | The disk name and volume label (`null` for disk-level analyses: `pageranges`, `check-disk`) |
+| `disk`, `volume` | string, string or null | The disk name and volume label (`null` for disk-level analyses: `pageranges`, `check-disk`, `check-image`) |
 | `output` | string | Exports only: the output folder |
 | `custody` | string | Finished `azure preserve`, `aws preserve` and `gcp preserve` jobs: the path of the chain-of-custody record |
 | `errors` | array of strings | Exports only, once the export has finished (not after cancellation or an unexpected error): up to 100 per-file error messages |
@@ -230,7 +230,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/disks/{disk}/volumes/{label}/download`](#get-apidisksdiskvolumeslabeldownload) | 200 | Download a file or stream |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/export`](#post-apidisksdiskvolumeslabelexport) | 202 | Start an export |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/analysis/{kind}`](#analyses) | 202 | Start an analysis: `check-volume`, `check-times`, `journal`, `index-slack`, `mlog`, `timeline`, `collect`, `diff`, `check-archive` |
-| `POST` | [`/api/disks/{disk}/analysis/{kind}`](#analyses) | 202 | Disk-level analyses: `pageranges` (written ranges), `check-disk` (space outside the partitions) |
+| `POST` | [`/api/disks/{disk}/analysis/{kind}`](#analyses) | 202 | Disk-level analyses: `pageranges` (written ranges), `check-disk` (space outside the partitions), `check-image` (an EnCase image's chunks and stored hashes) |
 | `POST` | [`/api/disks/{disk}/locate`](#the-explorer-tree-where-each-disk-lives) | 200 | Find where a blob SAS URL lives in Azure (`locate`) |
 | `POST` | [`/api/disks/{disk}/place`](#the-explorer-tree-where-each-disk-lives) | 200 | Say which Azure disk or snapshot an unplaced SAS URL is (`place`) |
 | `GET` | [`/api/collect-targets`](#get-apicollect-targets) | 200 | The built-in `collect` targets |
@@ -373,6 +373,7 @@ Response `200`:
   "size": 136367309312,
   "vhd": {"type": "fixed", "size": 136367308800},
   "image": "fixed VHD, 127 GiB",
+  "evidence": [],
   "written_bytes": 15247757312,
   "page_ranges": 5021,
   "volumes": [
@@ -389,6 +390,7 @@ Response `200`:
 |---|---|
 | `size` | Blob or file size in bytes; for a DMG, the size of the disk inside; for an `optical:` source, the size of its track's data (or of the disc's address space, for a later-session track) |
 | `image` | What the image is, as `cdexp info` says on its `image:` line (a container format, an archive, a floppy container, ...) |
+| `evidence` | For an EnCase (E01) image, what it records about its acquisition, as `cdexp info` prints it under `image:`: a list of `{"key", "value"}` in order, for example `{"key": "case number", "value": "case42"}`, `{"key": "stored MD5", "value": "..."}`. Keys: the case details present (`description`, `case number`, `evidence number`, `examiner`, `notes`, `model`, `serial number`, `device label`, `acquired with`, `acquired on`, `acquired`, `system time`), then `media`, `segment files`, `set GUID` (when recorded), `stored MD5` and `stored SHA-1` (`none` when not stored), `not read` (sectors the acquisition could not read) and `tables` (tables read from their `table2` copy) when they apply. Values are escaped. An empty list for every other source |
 | `vhd` | VHD footer `{type, size}` (`type` is `fixed`, `dynamic`, `differencing` or `unknown`), or `null` for a raw image |
 | `written_bytes`, `page_ranges` | Total bytes and number of written ranges: Azure page blobs (Get Page Ranges) and EBS snapshots (the blocks `ListSnapshotBlocks` lists), else `null` |
 | `volumes[].label` | Volume label, as in `cdexp info`. Shadow copies of readable NTFS volumes appear as extra volumes `LABEL@vssN` (with `offset` `null`); encode `@` in URLs as is or as `%40`. Optical images have one volume per directory tree (`0`, `0:rockridge`, `0:joliet`, `0:iso9660`; `iso`, `iso:joliet`, ... next to a hybrid ISO's partitions), APFS containers one per APFS volume (`LABEL:apfsN`); encode `:` as `%3A`. |
@@ -722,13 +724,15 @@ same options, and save their results in the same formats, byte for byte.
 | `aws accounts`, `disks`, `open`, `preserve`, `close` | AWS view | `/api/aws/...` |
 | `gcp projects`, `disks`, `open`, `preserve`, `close`, `cleanup` | Google Cloud view | `/api/gcp/...` |
 | `check-disk` | Check disk… | analysis `check-disk` (disk-level) |
+| `check-image` | Check image… (EnCase images) | analysis `check-image` (disk-level) |
 | `about` | About (title bar) | `GET /api/info` (`about`) |
 | `gui`, `--version` | — (the GUI itself; the title bar shows the version) | `GET /api/info` |
 
 ### Analyses
 
 `POST /api/disks/{disk}/volumes/{label}/analysis/{kind}` with a JSON body of options (all optional
-unless marked), or `POST /api/disks/{disk}/analysis/pageranges` with `{}`. Response `202`:
+unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the disk-level kinds
+(`pageranges`, `check-disk`, `check-image`). Response `202`:
 `{"job": Job}`. The job's `kind` is `analysis` (or `export` for `collect` with an `output`), its
 `analysis` field names the kind, and when it is `done`, `result` gives `{"rows": N, "formats": [...]}`.
 
@@ -744,10 +748,15 @@ unless marked), or `POST /api/disks/{disk}/analysis/pageranges` with `{}`. Respo
 | `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list | changes | `txt`, `json` |
 | `pageranges` | — | ranges | `txt` |
 | `check-disk` (disk-level, like `pageranges`) | `extract`: absolute folder, `extract_all`: bool | regions | `txt`, `json` |
+| `check-image` (disk-level; EnCase images) | — | findings (damaged chunks, unread sectors, a hash that differs, repaired tables); the summary has the computed `md5` and `sha1`, `md5 check` and `sha1 check` (`matches`, `DIFFERS (stored ...)` or `not stored in the image`) and `verified` | `txt`, `json` |
 | `check-archive` | (none; archive volumes only) | members | `txt`, `json`, `csv` |
 
 Invalid options, or a kind run on a volume it does not apply to (for example `mlog` on NTFS): `400 bad_request` with the CLI's own message. A failure while running (for example
 a volume without a change journal) ends the job with `status` `error` and the CLI's message.
+A disk-level kind (`check-disk`, `check-image`) asked of a volume: `404 no_route`. `check-image` on a disk that
+is not an EnCase image ends the job with `status` `error` (`check-image checks EnCase (E01) images; this source
+is not one`). An image that does not verify is still a `done` job: its summary says `"verified": false` (the
+CLI exits with status 1 instead).
 
 ### GET /api/jobs/{id}/result
 

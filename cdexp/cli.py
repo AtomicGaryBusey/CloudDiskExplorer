@@ -7,10 +7,12 @@ import base64
 import csv
 import hashlib
 import json
+import logging
 import os
 import re
 import sys
 import time
+import warnings
 from stat import S_ISREG
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
@@ -44,6 +46,26 @@ def log(message: str) -> None:
     sequence, carriage return or line break from a disk reaches the terminal, even from a call site that
     forgot to escape its own values."""
     print(_printable(str(message)), file=sys.stderr, flush=True)
+
+
+class _EscapedLog(logging.Handler):
+    """Where the libraries' own log messages and Python warnings go (dissect logs what it could not parse, often
+    with a name or string from the evidence): through log(), escaped and scrubbed like every other stderr line.
+    Without it Python's last-resort handler prints them raw."""
+
+    def emit(self, record):
+        try:
+            log(f"{record.levelname.lower()}: {record.name}: {scrub(record.getMessage())}")
+        except Exception:
+            self.handleError(record)
+
+
+def _route_library_output() -> None:
+    root = logging.getLogger()
+    if not any(isinstance(h, _EscapedLog) for h in root.handlers):
+        root.addHandler(_EscapedLog(logging.WARNING))
+    warnings.showwarning = lambda message, category, filename, lineno, file=None, line=None: \
+        log(f"warning: {category.__name__}: {scrub(str(message))}")
 
 
 def _out(message: str = "") -> None:
@@ -210,9 +232,11 @@ def open_any(source: str):
             disk.close()
             raise SystemExit(f"inner: {exc}")
         if inner is None:
-            from . import udif
+            from . import ewf, udif
 
-            if udif.is_udif(disk):
+            if ewf.is_ewf(disk):
+                inner = _open_ewf(source, disk, nested=True)
+            elif udif.is_udif(disk):
                 try:
                     inner = udif.UdifDisk(disk)
                 except udif.UdifError as exc:
@@ -248,6 +272,10 @@ def open_any(source: str):
 
         found = discover(source, cache_dir=CACHE) if not source.startswith(("ebs://", "gcp://")) else None
         disk = _open_parts(found) if found else open_source(source, cache_dir=CACHE)
+        from . import ewf
+
+        if not found and ewf.is_ewf(disk):   # an EnCase image: the disk is inside its segment files
+            return _open_ewf(source, disk)
     from . import udif
 
     try:  # a VHDX or a dynamic/differencing VHD: the disk is inside, in blocks (partly in parents, if differencing)
@@ -268,6 +296,29 @@ def open_any(source: str):
             disk.close()
             raise SystemExit(f"DMG: {exc}")
     return _open_floppy(disk)
+
+
+def _open_ewf(source: str, first, nested: bool = False):
+    """The disk inside an EWF-E01 set whose first segment is open as `first`; the other segments are found beside
+    it (X.E02, ...). Inside another source (`nested`), only a set of one segment file can be read."""
+    from . import ewf
+
+    reason = ewf.refusal(first)
+    if reason:
+        first.close()
+        raise SystemExit(f"E01: {reason}")
+    names = [source] + ([] if nested else ewf.discover(source, cache_dir=CACHE))
+    segments = [first]
+    try:
+        for name in names[1:]:
+            segments.append(open_source(name, cache_dir=CACHE))
+        if len(segments) > 1:
+            log(f"EnCase image: {len(segments)} segment files")
+        return ewf.EwfDisk(segments, [redact(n) if n.startswith(("http://", "https://")) else n for n in names])
+    except (ewf.EwfError, OSError) as exc:
+        for segment in segments:
+            segment.close()
+        raise SystemExit(f"E01: {exc}")
 
 
 def _open_floppy(disk):
@@ -330,6 +381,32 @@ def _open_inner(source: str):
         session._index = None
     return inner.InnerDisk(fh, row["size"] or 0, session.disk, session.volume, runs, unit,
                            f"{session.volume.label}:{row['path']}", what, close=session.disk.close)
+
+
+def evidence_lines(disk) -> list[tuple[str, str]]:
+    """What an EnCase image records about its acquisition, for `info` and the GUI: case details, segment files,
+    the stored hashes, and the sectors that could not be read. Empty for other sources."""
+    evidence = getattr(disk, "evidence", None)
+    if evidence is None:
+        return []
+    from .ewf import MEDIA_TYPES
+
+    media = evidence.media
+    lines = [(key, value) for key, value in evidence.details.items()]
+    lines.append(("media", f"{MEDIA_TYPES.get(media.media_type, hex(media.media_type))}, "
+                           f"{media.sector_count} sectors of {media.bytes_per_sector} bytes"))
+    lines.append(("segment files", str(evidence.segments)))
+    if media.guid:
+        lines.append(("set GUID", media.guid))
+    lines.append(("stored MD5", evidence.md5 or "none"))
+    lines.append(("stored SHA-1", evidence.sha1 or "none"))
+    if evidence.errors:
+        count = sum(n for _, n in evidence.errors)
+        lines.append(("not read", f"{count} sectors in {len(evidence.errors)} range(s) could not be read when "
+                                  "the image was made (zeros here)"))
+    if evidence.table_repairs:
+        lines.append(("tables", f"{evidence.table_repairs} damaged chunk table(s); their table2 copy is used"))
+    return [(k, _printable(v)) for k, v in lines]
 
 
 def image_format(disk) -> str | None:
@@ -915,6 +992,8 @@ def cmd_info(args):
     footer = read_footer(disk)
     if image:
         _out(f"image:    {image}")
+        for key, value in evidence_lines(disk):
+            _out(f"  {key + ':':<17} {value}")
     elif footer:
         _out(f"vhd:      {footer.disk_type} VHD, {footer.current_size / 2**30:.2f} GiB")
     else:
@@ -1700,6 +1779,18 @@ def cmd_check_volume(args):
     session = Session(args)
     _emit(ops.run_check_volume(session, args, log), "json" if args.json else "txt")
     session.close()
+
+
+def cmd_check_image(args):
+    """Check an EnCase (E01) image whole: every chunk's checksum, and its MD5 and SHA-1 against the stored ones."""
+    from . import ops
+
+    session = Session(args, need_volume=False)
+    result = ops.run_check_image(session.disk, args, log)
+    _emit(result, "json" if args.json else "txt")
+    session.close()
+    if not result.summary["verified"]:
+        raise SystemExit("check-image: the image did not verify (see above)")
 
 
 def cmd_check_archive(args):
@@ -2935,6 +3026,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--extract-all", action="store_true", help="with --extract: every region with data, not only "
                                                                "the unexplained ones")
 
+    p = disk_command("check-image", cmd_check_image,
+                     "EnCase (E01) images: read every chunk, check its checksum, and compare the media's MD5 and "
+                     "SHA-1 with the ones stored when the image was made (reads the whole image)", volume=False)
+    p.add_argument("--json", action="store_true", help="print the report as JSON")
+
     p = disk_command("check-times", cmd_check_times,
                      "NTFS: cross-check timestamps against $I30, $UsnJrnl and $LogFile (finds direct MFT writes "
                      "such as SetMace; reads about as much as indexing)")
@@ -3114,6 +3210,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 def main(argv=None, prog: str = "cdexp"):
     # Caches, indexes, audit logs, keys and extracted evidence are private to this user.
     os.umask(0o077)
+    _route_library_output()
     migrate_legacy_dirs()
     parser = build_parser(prog)
     args, extras = parser.parse_known_args(argv)

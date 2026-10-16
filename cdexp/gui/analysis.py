@@ -32,6 +32,7 @@ KINDS = {
     "check-volume": (("ntfs", "refs"), {"extract_bad": None, "extract_slack": None, "extract_unowned": None,
                                         "ram_slack": False, "integrity": False, "json": False}),
     "check-disk": (None, {"extract": None, "extract_all": False, "json": False}),
+    "check-image": (None, {"json": False}),
     "check-archive": (("archive",), {"all": True, "json": False, "csv": False}),
     "check-times": (NTFS, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
@@ -206,7 +207,7 @@ class Analyses:
     def start(self, name: str, label: str | None, kind: str, body: dict) -> dict:
         app = self.app
         if label is None:
-            if kind not in ("pageranges", "check-disk"):
+            if kind not in ("pageranges", "check-disk", "check-image"):
                 raise ApiError(404, "no such analysis", "no_route")
             app.disk_info(name)  # 404 for unknown disks
             disk_state = app.library.disk(name)
@@ -214,9 +215,12 @@ class Analyses:
                 return self._run(f"Page ranges of {name}", "pageranges", name, None,
                                  lambda job, log: ops.run_pageranges(DiskView(disk_state.disk)))
             opts = self._options(kind, body)
+            if kind == "check-image":
+                return self._run(f"Check image {name}", "check-image", name, None,
+                                 lambda job, log: ops.run_check_image(DiskView(disk_state.disk), opts, log))
             return self._run(f"Check disk {name}", "check-disk", name, None,
                              lambda job, log: ops.run_check_disk(DiskView(disk_state.disk), opts, log))
-        if kind not in KINDS or kind == "check-disk":  # check-disk is disk-level
+        if kind not in KINDS or kind in ("check-disk", "check-image"):  # disk-level
             raise ApiError(404, f"no analysis {kind!r} for a volume", "no_route")
         state = app.volume(name, label)
         allowed, _ = KINDS[kind]

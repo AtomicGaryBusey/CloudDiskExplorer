@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import random
+import secrets
 import socket
 import threading
 import time
@@ -292,8 +293,11 @@ def compare(source, copy, log, samples: int = SAMPLES) -> dict:
         picks.append((source.size - SAMPLE, SAMPLE))
     pool = [(a, min(b - a, SAMPLE)) for a, b in (src_ranges or [])] or \
         [(o, min(SAMPLE, source.size - o)) for o in range(0, source.size, max(SAMPLE, source.size // 64))]
-    rng = random.Random(source.size)   # reproducible picks for the same source
-    picks += rng.sample(pool, min(samples, len(pool)))
+    # Unpredictable picks: with a seed anyone could work out (the size, as before), whoever can write to the copy
+    # could change it only where no sample looks. The seed and offsets go into the result (the custody record),
+    # so the check can be repeated exactly.
+    seed = secrets.randbits(64)
+    picks += random.Random(seed).sample(pool, min(samples, len(pool)))
     picks = sorted(set(picks))
     mismatched = []
     for offset, length in picks:
@@ -301,7 +305,8 @@ def compare(source, copy, log, samples: int = SAMPLES) -> dict:
         b = hashlib.sha256(_read(copy, offset, length)).hexdigest()
         if a != b:
             mismatched.append(offset)
-    result["samples"] = {"count": len(picks), "bytes": sum(n for _, n in picks), "mismatched_offsets": mismatched}
+    result["samples"] = {"count": len(picks), "bytes": sum(n for _, n in picks), "mismatched_offsets": mismatched,
+                         "seed": seed, "offsets": [offset for offset, _ in picks]}
     log(f"  {len(picks)} sampled ranges: {'all match' if not mismatched else f'{len(mismatched)} differ'}")
 
     def layout(disk):

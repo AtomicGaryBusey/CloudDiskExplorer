@@ -59,6 +59,7 @@ maintained release branches yet.
 | Requests to the GUI server | Untrusted until authenticated (other local users, other web pages in the browser) |
 | Output of the `az` CLI, of `gcloud`, and of boto3 calls | Trusted (the investigator's own sign-ins) |
 | Bytes of optical and Apple images (ISO 9660, UDF, raw CD sectors and their CUE/MDS/NRG/CCD descriptors, DMG chunk tables and chunks, HFS+, APFS) | **Untrusted**, like any disk image |
+| Bytes of EnCase (E01) images (section descriptors, case details, chunk tables, chunks) | **Untrusted**, like any disk image |
 | Bytes of VHD and VHDX images (footers, block tables, a VHDX's log, parent locators), ReFS volumes, archives (zip, tar, 7z, cab, RAR, and gzip, bzip2, xz and Zstandard streams), floppy containers (ImageDisk, Teledisk, MSA) and Amiga and Commodore disks | **Untrusted**, like any disk image |
 
 ## Hostile disk images
@@ -82,6 +83,7 @@ code:
 | HFS+ | libfshfs (C, LGPL, "experimental") | Runs native code on hostile input, unlike the rest of Cloud Disk Explorer; it is optional (the `[apple]` extra) |
 | APFS | dissect.apfs | Pure Python, like the other dissect parsers |
 | VHD and VHDX (`vhd.py`, `vhdx.py`) | Ours | Block tables only select which bytes to read, and must lie inside the file; a VHDX log is replayed in memory and the image is never written (a log entry longer than the log is ignored, a zeroed range is kept as a range, not built, and sector bitmaps are read through the replayed log). A differencing disk's parent is looked for only where its relative locator points, beside the child: an absolute locator path is not followed (give the chain as `chain:CHILD+PARENT`), a local parent must be a regular file, and a chain stops at 64 disks or at a disk already in it. A parent whose ID does not match the child is refused, and so is a differencing VHDX whose locator has no `parent_linkage` |
+| EnCase images, EWF-E01 (`ewf.py`) | Ours (pure Python; zlib through Python's standard library) | Every section descriptor, media record (volume, disk, data), chunk table (header and entries), `error2` list and stored chunk is checked against its Adler-32; a compressed chunk is a zlib stream with its own Adler-32, and must end inside its stored bytes and decompress to no more than a chunk. A chunk that fails is an error for reads of it (an `OSError`, so `cp` and `collect` report that file and go on), never different bytes. A damaged table is replaced by its `table2` copy and the repair is reported; when both are damaged, the image is refused. Sizes, counts and offsets the image declares are bounded by the files that hold it: at most 2^20 sections per segment file, chunks of 1 to 32,768 sectors of 512 to 4096 bytes (at most 128 MiB), chunk offsets inside their file, a header or header2 section decompressed to at most 16 MiB, at most 2^24 `error2` ranges; decompressed chunks are cached up to 256 MiB. Segment files (at most 14,971, the last name of the E01 naming) are looked for only beside the first, locally or at the same URL with the same query; each must carry the next segment number and the set's GUID (when the writer records one; FTK Imager does not), and the last must end the set. Logical evidence files (L01) and EWF2 (Ex01, Lx01) are refused by name. The case details are shown escaped |
 | ReFS 1.x and 3.x (`refs/`) | Ours | Every metadata page's or block's checksum is checked and failures reported; a B+ tree or extent tree walk refuses a page reached twice. The allocation check in `check-volume` sizes the volume by the image, not by the boot record, cuts allocator rows, bitmap sizes and data runs taken from the volume to that size, merges overlapping runs, and skips an allocator table whose rows claim the volume more than twice over. `check-volume` reads each directory once and integrity streams 16 MiB at a time. The index does not read deleted files' data; recovery (`index-slack`) skips a deleted file whose size or runs do not fit in the volume, and reads larger files in chunks. Names that hold `/` or NUL are shown as `\x2f` and `\x00`, as on every file system |
 | Archives: zip, tar, 7z, cab (MSZIP, LZX, Quantum), RAR (`archive/`, RAR decompression in `rardec.py`) | Ours (tar headers through Python's `tarfile`; deflate, bzip2, LZMA and xz through Python's zlib, bz2 and lzma) | Member names are kept as stored and never followed (`..` shown escaped); RAR 5 headers over 2 MiB are refused; RAR decoding stops near the member's declared size; RAR 5 keeps no more history in memory than the archive's declared dictionary and the member's declared size (at most 4 GiB, as unrar), and a block's output is passed on every 4 MiB rather than held; at most 8192 filters may wait for their data, and RAR 3/4 table and PPMd model restarts are limited by the output they produce; encrypted RAR members are decrypted 1 MiB at a time; RAR 5 key derivation may cost at most 2^28 PBKDF2 rounds per password per archive, then stops with an error. 7z AES keys are derived once per salt, and at most 2^25 SHA-256 rounds per password per archive (64 keys at 7-Zip's default). The 7z header is read or decoded up to 1 GiB (past 64 MiB, no more than 1024 times its packed size), lists at most 65,536 files plus one per byte of archive, and coders bound in a loop are refused. A tar header record (a GNU long name, a pax header) is read up to 64 MiB, and a negative member size (Python's CVE-2025-8194) is refused. The zip central directory is read 4 MiB at a time, and the end-record search looks for a directory outside the last 64 KiB at most 16 times. The directories implied by member paths may hold 64 M characters of path in all. Over a limit, the archive is an error, not a partial listing. libmspack's crafted Quantum cabinets end in an error, not a crash or hang. Zstandard is decompressed by `compression.zstd` or the `zstandard` package, and large gzip files optionally by `indexed_gzip` (native code) |
 | Archive members in methods not decoded here (`archive/external.py`) | libarchive's `bsdtar` or 7-Zip, run as separate programs when installed | Native code on hostile input. Member names are passed after `--` and escaped so they cannot become options or patterns. A zip member is passed alone, as a one-entry zip made from its central directory entry, and a member whose local header differs from the central directory (encryption or method) is not passed at all. The tools run without the terminal (in a session of their own, reading the archive or nothing as input), so they cannot prompt for a password; each run has a time limit, is stopped once it writes more than the member's size, and its output must match the member's recorded CRC-32. A listing reads symbolic link targets through a tool for at most 16 members, and only from archives of 64 MiB or less |
@@ -129,8 +131,10 @@ code:
 - Prefetch planners only decide what to download. If the ext or XFS planner fails on bad metadata
   (for example an unexpected B+tree block), the build logs it and falls back to the plain walk. The ext
   planner checks the inode counts against the block size and the volume; the XFS planner reads each
-  inode B+tree block once, at most 9 levels deep. A remote disk cuts prefetch ranges to its size and
-  merges them before it fetches a page.
+  inode B+tree block once, at most 9 levels deep. The NTFS planner fetches `$MFT`'s data runs only up to
+  the size of its `$DATA` attribute and only inside the volume (`index._mft_prefetch_ranges`), so a crafted
+  record cannot make it download runs worth the whole disk, or more. A remote disk cuts prefetch ranges to its
+  size and merges them before it fetches a page.
 - dissect's ext, XFS and FAT readers are patched where they trust the image (`extfix.py`, `xfsfix.py`,
   `fatfix.py`): ext4 extent trees at most 5 levels deep with each child one level lower, no block
   visited twice, and ext2/3 block maps built as merged runs (a hole is one run); XFS B+trees with the
@@ -211,9 +215,11 @@ escapes (`cli._printable`). This applies to:
 
 - everything on stderr: every progress, warning and error line is escaped whole (`cli.log`, and the
   top-level error handler, which also removes SAS and reader tokens from it), including notes from the
-  index build and from `cp`,
+  index build and from `cp`. The libraries' own log messages (dissect logs what it could not parse, often
+  with a name or string from the evidence) and Python warnings go through `cli.log` too, scrubbed of tokens
+  (`cli._route_library_output`); Python would otherwise print them raw,
 - `ls`, `tree`, `find`, `stat` (extended attribute names too), `info` (volume labels, LVM and Storage
-  Spaces names), `sources`, `timeline`, `collect --dry-run`, `unlock`,
+  Spaces names, an EnCase image's case details), `sources`, `timeline`, `collect --dry-run`, `unlock`,
 - the `azure`, `aws` and `gcp` listings (names and tags come from the account under investigation),
 - analysis output (`journal`, `mlog`, `index-slack`, `check-archive`, ...) written to a terminal.
 
@@ -395,7 +401,7 @@ try to reach.
 | Other local users reading the token | The token is not on any command line. The browser is opened on a 0600 launch file in a 0700 directory, deleted after 15 seconds and at exit. The token travels in the URL fragment, which is never sent to servers or in `Referer`. |
 | Token leaking through URLs | The token is never accepted in a query string. Downloads use single-use tickets that expire after 60 seconds and are bound to one disk, volume, entry and stream. A `HEAD` request checks a ticket without using it up. Only `GET` and `HEAD` of the two download routes (`/api/disks/D/volumes/V/download` and `/api/jobs/J/result/download`) with a ticket skip the token check. |
 | Downloads that fail part way | A file or result is sent without a length. If reading fails after the first bytes, the body is never finished (HTTP/1.1 chunked, without its last chunk) and the connection is reset, so the browser marks the download failed; nothing is appended to the file. A GUI export that fails part way deletes its partial copy. |
-| Huge folders and searches | A folder is listed 10,000 entries at a time (**Load more** fetches the next page); a search stops reading once it has its limit of results. |
+| Huge folders and searches | A folder is listed 10,000 entries at a time (**Load more** fetches the next page); the Explorer tree shows at most 50,000 subfolders of one folder, then a line that points to the folder view; a search stops reading once it has its limit of results. |
 | Guessing unlock keys | At most 5 failed unlock attempts per volume per minute; then HTTP 429. Keys are never echoed. |
 | Clickjacking, sniffing, referrer leaks | `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer`, strict Content-Security-Policy on pages |
 | SAS tokens in responses | Error scrubbing and a final check of every JSON body |
@@ -463,12 +469,18 @@ Together with `source.json` (URL without query string, size, ETag, Last-Modified
 The audit log is a record kept on the examiner's machine. It is not signed or tamper-evident. If the
 very first `HEAD` fails (for example with an expired SAS URL), there is no cache directory yet; the
 attempts are appended to `unopened-requests.jsonl` in the cache root instead, with the URL without
-its query string. The requests that look for further parts of a split set or cabinet set beside a
-remote source are logged the same way.
+its query string. The requests that look for further parts of a split set, a cabinet set or an EnCase
+image's segment files beside a remote source are logged the same way.
 
 Chain-of-custody records from `azure`, `aws` and `gcp preserve` are written to new files only
 (`O_EXCL`, never through a symbolic link). When the name is taken (a resumed run), the record goes to
 `X.custody.TIME.json` beside the earlier `X.custody.json`, which is never replaced.
+
+The sampled comparison in `azure`, `aws` and `gcp preserve` (the first and last MiB and up to 16 ranges
+picked from the written ranges) draws a new random seed for each run (`secrets`), so someone who can write
+to the copy cannot work out in advance where the samples will look. Before, the picks followed from the
+disk's size. The seed and the offsets are in the custody record, so the same check can be repeated. A
+sample is still a sample: `--compare` hashes both sides whole.
 
 ## Local data at rest
 
@@ -495,7 +507,7 @@ These are known weaknesses in the current version:
 
 - **No global resource limits** on parsing hostile images (see [Parser faults](#parser-faults)), apart
   from the bounds listed there (partition tables, LUKS key derivation, VHD chains and the VHDX log, DMG
-  chunks, UDF depth, extents and sizes, ext, XFS, FAT and exFAT chains and trees, floppy containers and
+  chunks, E01 sections, tables and chunks, UDF depth, extents and sizes, ext, XFS, FAT and exFAT chains and trees, floppy containers and
   MSA at 64 MiB, Teledisk 1.x decoding, ReFS tree walks and the allocation check, WOF chunk tables, the
   archive limits, the time and output limits on external archive tools). A crafted RAR 5 member that
   declares a 4 GiB dictionary and size can still use about 4 GiB of memory, as unrar would.

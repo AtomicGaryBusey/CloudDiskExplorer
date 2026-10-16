@@ -1,0 +1,303 @@
+"""EnCase (EWF-E01) images: cdexp/ewf.py, `info`, `check-image`, and the GUI's evidence facts and Check image.
+
+tests/fixtures/ewf/ holds images ewfacquire (libewf 20140817) made of tests/fixtures/floppy-1440.img, with the
+fictional case details below (tests/fixtures/ewf/README.md has the commands): EnCase 6 with best compression,
+FTK and EnCase 6 uncompressed and split into two segment files, and linen 6 with 4 KiB sectors (6 chunks of 256 KiB). Damaged
+and hostile variants are made here by changing copies of them.
+"""
+
+import gzip
+import hashlib
+import io
+import shutil
+import struct
+import zipfile
+import zlib
+from pathlib import Path
+from urllib.parse import quote
+
+import pytest
+
+from cdexp import cli, ewf
+from cdexp.blob import LocalDisk
+
+from test_gui import env, server  # noqa: F401 (fixtures)
+
+FIX = Path(__file__).parent / "fixtures"
+EWF = FIX / "ewf"
+FLOPPY = gzip.decompress((FIX / "floppy-1440.img.gz").read_bytes())
+MD5 = "2977cd96072cf82fe994b925482c9bac"
+SHA1 = "38113675d5e34de71ab260834409bd7d8deba018"
+ALL = {"encase6-best": ["encase6-best.E01"], "ftk-split": ["ftk-split.E01", "ftk-split.E02"],
+       "encase6-split": ["encase6-split.E01", "encase6-split.E02"], "linen6-4k": ["linen6-4k.E01"]}
+
+
+def _open(names, folder=EWF):
+    paths = [str(folder / n) for n in names]
+    return ewf.EwfDisk([LocalDisk(p) for p in paths], paths)
+
+
+def _sections(path):
+    """(kind, descriptor offset, size) of every section of a segment file."""
+    out, at = [], 13
+    with open(path, "rb") as f:
+        while True:
+            f.seek(at)
+            d = f.read(76)
+            kind = d[:16].split(b"\0")[0].decode()
+            nxt, size = struct.unpack_from("<QQ", d, 16)
+            out.append((kind, at, size))
+            if kind in ("done", "next"):
+                return out
+            at = nxt
+
+
+def _copy(tmp_path, names):
+    for n in names:
+        shutil.copy(EWF / n, tmp_path / n)
+    return tmp_path
+
+
+def _patch(path, offset, data):
+    with open(path, "r+b") as f:
+        f.seek(offset)
+        f.write(data)
+
+
+@pytest.mark.parametrize("name", list(ALL))
+def test_every_fixture_reads_the_floppy_exactly(name):
+    disk = _open(ALL[name])
+    disk.seek(0)
+    assert disk.read() == FLOPPY
+    e = disk.evidence
+    assert e.segments == len(ALL[name]) and e.md5 == MD5
+    assert e.sha1 == (None if name == "ftk-split" else SHA1)   # FTK's format has no digest section
+    assert e.details["case number"] == "case42" and e.details["examiner"] == "Contoso IR"
+    assert e.details["evidence number"] == "7" and e.media.sector_count * e.media.bytes_per_sector == len(FLOPPY)
+    assert "EWF-E01" in disk.describe() and "'case42'" in disk.describe()
+
+
+def test_reads_at_any_offset_and_size():
+    disk = _open(ALL["linen6-4k"])      # 256 KiB chunks: reads that cross chunk boundaries
+    for offset, n in ((0, 1), (262143, 2), (262144 * 5 + 10, 10 ** 6), (len(FLOPPY) - 3, 100)):
+        disk.seek(offset)
+        assert disk.read(n) == FLOPPY[offset:offset + n]
+    with pytest.raises(OSError):
+        disk.seek(-1)
+
+
+def test_cli_finds_the_other_segments_and_shows_the_case(env, capsys):
+    cli.main(["info", str(EWF / "ftk-split.E01")])
+    out = capsys.readouterr().out
+    assert "2 segment files" in out and "case number:      case42" in out and f"stored MD5:       {MD5}" in out
+    cli.main(["ls", str(EWF / "ftk-split.E01"), "/"])
+    assert "README.TXT" in capsys.readouterr().out
+
+
+def test_check_image_verifies_and_reports(env, capsys):
+    cli.main(["check-image", str(EWF / "encase6-best.E01")])
+    out = capsys.readouterr().out
+    assert "md5 check: matches" in out and "sha1 check: matches" in out and "verified: True" in out
+
+
+def test_a_missing_or_foreign_segment_is_refused(env, tmp_path):
+    only_first = _copy(tmp_path / "a", ["ftk-split.E01"]) if (tmp_path / "a").mkdir() is None else None
+    with pytest.raises(SystemExit, match="segment 2 is missing"):
+        cli.main(["info", str(only_first / "ftk-split.E01")])
+    (tmp_path / "b").mkdir()
+    shutil.copy(EWF / "ftk-split.E01", tmp_path / "b" / "ftk-split.E01")
+    shutil.copy(EWF / "ftk-split.E01", tmp_path / "b" / "ftk-split.E02")      # the first segment again
+    with pytest.raises(SystemExit, match="is segment 1 of its set, not 2"):
+        cli.main(["info", str(tmp_path / "b" / "ftk-split.E01")])
+
+
+def test_a_segment_of_another_image_is_refused(tmp_path):
+    folder = _copy(tmp_path, ALL["encase6-split"])       # EnCase sets carry a GUID in every segment (FTK's do not)
+    second = folder / "encase6-split.E02"
+    _, at, _ = next(s for s in _sections(second) if s[0] == "data")
+    raw = bytearray(second.read_bytes()[at + 76:at + 76 + 1052])
+    assert any(raw[64:80])
+    raw[64:80] = bytes(range(1, 17))                     # another set's GUID, checksum made valid again
+    struct.pack_into("<I", raw, 1048, zlib.adler32(bytes(raw[:1048])))
+    _patch(second, at + 76, bytes(raw))
+    with pytest.raises(ewf.EwfError, match="belongs to another image"):
+        _open(ALL["encase6-split"], folder)
+
+
+def test_a_damaged_chunk_is_an_error_and_check_image_fails(env, tmp_path, capsys):
+    folder = _copy(tmp_path, ALL["ftk-split"])           # stored chunks: each ends with an Adler-32
+    disk = _open(ALL["ftk-split"], folder)
+    chunk = disk.chunks[3]
+    disk.close()
+    _patch(folder / "ftk-split.E01", chunk.offset + 100, b"\xff\xfe")
+    disk = _open(ALL["ftk-split"], folder)
+    disk.seek(3 * disk.chunk_size)
+    with pytest.raises(OSError, match="fails its Adler-32"):
+        disk.read(10)
+    disk.seek(0)
+    assert disk.read(1000) == FLOPPY[:1000]             # other chunks still read
+    with pytest.raises(SystemExit, match="did not verify"):
+        cli.main(["check-image", str(folder / "ftk-split.E01")])
+    out = capsys.readouterr().out
+    assert "damaged chunks: 1" in out and "md5 check: DIFFERS" in out
+
+
+def test_a_damaged_compressed_chunk_is_an_error(tmp_path):
+    folder = _copy(tmp_path, ALL["encase6-best"])
+    disk = _open(ALL["encase6-best"], folder)
+    chunk = next(c for c in disk.chunks if c.compressed and c.end - c.offset > 40)
+    index = disk.chunks.index(chunk)
+    disk.close()
+    _patch(folder / "encase6-best.E01", chunk.offset + 20, b"\x00\x00\x00\x00")
+    disk = _open(ALL["encase6-best"], folder)
+    disk.seek(index * disk.chunk_size)
+    with pytest.raises(OSError):
+        disk.read(10)
+
+
+def test_a_damaged_table_is_read_from_its_table2_copy(tmp_path):
+    folder = _copy(tmp_path, ALL["encase6-best"])
+    path = folder / "encase6-best.E01"
+    _, at, _ = next(s for s in _sections(path) if s[0] == "table")
+    _patch(path, at + 76 + 24, b"\x13\x37\x13\x37")      # the first entry: the entries' checksum now fails
+    disk = _open(ALL["encase6-best"], folder)
+    assert disk.evidence.table_repairs == 1
+    disk.seek(0)
+    assert disk.read() == FLOPPY
+
+
+def test_hostile_structures_end_in_errors(tmp_path):
+    folder = _copy(tmp_path, ALL["encase6-best"])
+    path = folder / "encase6-best.E01"
+    original = path.read_bytes()
+    sections = _sections(path)
+
+    _patch(path, 13 + 40, bytes([original[13 + 40] ^ 0xFF]))   # a descriptor whose checksum fails
+    with pytest.raises(ewf.EwfError, match="fails its checksum"):
+        _open(ALL["encase6-best"], folder)
+
+    path.write_bytes(original)                           # a section that points back at itself
+    kind, at, _ = sections[1]
+    raw = bytearray(original[at:at + 76])
+    struct.pack_into("<Q", raw, 16, at)
+    struct.pack_into("<I", raw, 72, zlib.adler32(bytes(raw[:72])))
+    _patch(path, at, bytes(raw))
+    with pytest.raises(ewf.EwfError, match="points outside the file"):
+        _open(ALL["encase6-best"], folder)
+
+    path.write_bytes(original)                           # a volume that claims far more sectors than the tables
+    _, at, _ = next(s for s in sections if s[0] == "volume")
+    raw = bytearray(original[at + 76:at + 76 + 1052])
+    struct.pack_into("<Q", raw, 16, 1 << 40)
+    struct.pack_into("<I", raw, 1048, zlib.adler32(bytes(raw[:1048])))
+    _patch(path, at + 76, bytes(raw))
+    with pytest.raises(ewf.EwfError, match="the media needs"):
+        _open(ALL["encase6-best"], folder)
+
+    path.write_bytes(original)                           # tables that claim more entries than they hold
+    first_table = sections.index(next(s for s in sections if s[0] == "table"))
+    for kind, at, _ in sections[first_table:first_table + 2]:
+        head = bytearray(original[at + 76:at + 76 + 24])
+        struct.pack_into("<I", head, 0, 0xFFFFFF)
+        struct.pack_into("<I", head, 20, zlib.adler32(bytes(head[:20])))
+        _patch(path, at + 76, bytes(head))
+        if kind == "table":                              # the table2 copy still serves
+            disk = _open(ALL["encase6-best"], folder)
+            assert disk.evidence.table_repairs == 1 and disk.read() == FLOPPY
+            disk.close()
+    with pytest.raises(ewf.EwfError, match="and so does its table2 copy"):
+        _open(ALL["encase6-best"], folder)
+
+
+@pytest.mark.parametrize("magic, words", [(ewf.LOGICAL, "logical evidence file"), (ewf.EWF2[0], "EWF2")])
+def test_l01_and_ex01_are_refused_by_name(env, tmp_path, magic, words):
+    path = tmp_path / "x.E01"
+    path.write_bytes(magic + bytes(4096))
+    with pytest.raises(SystemExit, match=words):
+        cli.main(["info", str(path)])
+
+
+def test_segment_names():
+    assert [ewf.segment_extension(n) for n in (1, 99, 100, 125, 126, 775, 776)] == \
+        ["E01", "E99", "EAA", "EAZ", "EBA", "EZZ", "FAA"]
+    assert ewf.segment_names("/x/case.e01")[:2] == ["case.e02", "case.e03"]
+    assert ewf.segment_names("/x/case.E02") is None
+
+
+def test_an_e01_inside_a_zip_reads_through_inner(env, tmp_path, capsys):
+    archive = tmp_path / "evidence.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as z:
+        z.write(EWF / "encase6-best.E01", "encase6-best.E01")
+    cli.main(["ls", f"inner:{archive}#/encase6-best.E01", "/"])
+    assert "README.TXT" in capsys.readouterr().out
+
+
+def test_gui_shows_the_evidence_and_checks_the_image(server):
+    server.json("POST", "/api/disks", {"name": "ev", "url": str(EWF / "ftk-split.E01")}, expect=201)
+    info = server.json("GET", "/api/disks/ev")
+    facts = {e["key"]: e["value"] for e in info["evidence"]}
+    assert facts["case number"] == "case42" and facts["stored MD5"] == MD5 and facts["segment files"] == "2"
+    assert "EWF-E01" in info["image"]
+    job = server.json("POST", "/api/disks/ev/analysis/check-image", {}, expect=202)["job"]
+    job = server.wait_job(job["id"], timeout=60)
+    assert job["status"] == "done", job["message"]
+    page = server.json("GET", f"/api/jobs/{job['id']}/result?offset=0&limit=10")
+    assert page["summary"]["md5 check"] == "matches" and page["summary"]["verified"] is True
+    response, _ = server.request("POST", f"/api/disks/ev/volumes/{quote('0', safe='')}/analysis/check-image", {})
+    assert response.status == 404                        # disk-level only, like check-disk
+
+
+def test_a_split_set_at_a_url_is_found_and_read(env, tmp_path, capsys):
+    """Segments beside the first at the same URL (and query, as for a SAS): found, audited, read by range."""
+    import http.server
+    import re
+    import threading
+    from urllib.parse import urlsplit
+
+    folder = _copy(tmp_path, ALL["encase6-split"])
+
+    class Folder(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def _file(self):
+            path = folder / Path(urlsplit(self.path).path).name
+            return path if path.is_file() else None
+
+        def do_HEAD(self):
+            path = self._file()
+            self.send_response(200 if path else 404)
+            if path:
+                self.send_header("Content-Length", str(path.stat().st_size))
+                self.send_header("ETag", f'"{path.name}"')
+            self.end_headers()
+
+        def do_GET(self):
+            path = self._file()
+            match = re.match(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
+            if not path or not match:
+                self.send_response(404)
+                self.end_headers()
+                return
+            start, end = int(match[1]), int(match[2])
+            with open(path, "rb") as f:
+                f.seek(start)
+                data = f.read(end - start + 1)
+            self.send_response(206)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("ETag", f'"{path.name}"')
+            self.end_headers()
+            self.wfile.write(data)
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Folder)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{httpd.server_port}/case42/encase6-split.E01?sv=test&sig=SECRET"
+        cli.main(["info", url])
+        captured = capsys.readouterr()
+        assert "segment files:    2" in captured.out and "SECRET" not in captured.out + captured.err
+        cli.main(["check-image", url])
+        assert "verified: True" in capsys.readouterr().out
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

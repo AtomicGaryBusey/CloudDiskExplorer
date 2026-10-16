@@ -165,7 +165,7 @@ carry no licence, so they are not in the repository.
 ## Nordvik et al.'s images (Mendeley Data, CC BY 4.0)
 
 We downloaded the four images and checked each against the SHA-256 Mendeley publishes and the MD5 recorded inside
-the E01. We converted them to raw with libewf's `ewfexport`; Cloud Disk Explorer does not read E01 itself. They are
+the E01. We converted them to raw with libewf's `ewfexport`; Cloud Disk Explorer did not read E01 itself then. It does now, and reads all four directly, their MD5 and SHA-1 matching the stored ones ([research log §26](../research-log.md#26-encase-images-checked-against-images-made-elsewhere)). They are
 not in the repository: the largest is 480 MB.
 
 **`refs-v1_2.E01` and `refs-v1_2-3.E01` (ReFS 1.2, 8 GiB and 4 GiB volumes).**

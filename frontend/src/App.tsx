@@ -553,6 +553,7 @@ function Explorer() {
                       onRetry={() => loadDisk(t.disk, true)}
                       onPageRanges={() => requestAnalysis(t.disk, null, "pageranges")}
                       onCheckDisk={() => requestAnalysis(t.disk, null, "check-disk")}
+                      onCheckImage={() => requestAnalysis(t.disk, null, "check-image")}
                     />
                   ) : t.kind === "results" ? (
                     <ResultsView tab={t} job={jobs.find((j) => j.id === t.jobId)} notify={notify} />

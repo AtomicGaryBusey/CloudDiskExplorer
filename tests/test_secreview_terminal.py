@@ -366,3 +366,18 @@ def test_export_manifest_cells_are_guarded_against_formulas(tmp_path):
     row = list(csv_mod.reader(open(tmp_path / "cdexp-manifest.csv", newline="")))[1]
     assert row[2] == "/=cmd|' /C calc'!A0"                  # a path starts with '/': left exact
     assert row[13] == "'=HYPERLINK(\"http://x\")" and row[16] == "'@SUM(1)" and row[3] == "5"
+
+
+def test_library_log_messages_and_warnings_are_escaped(monkeypatch, capsys):
+    """dissect logs what it cannot parse, often with evidence text; Python would print it raw."""
+    import logging
+    import warnings
+
+    monkeypatch.setattr(logging.getLogger(), "handlers", [])
+    monkeypatch.setattr(warnings, "showwarning", warnings.showwarning)
+    cli._route_library_output()
+    logging.getLogger("dissect.ntfs").warning("bad name %s", "evil\x1b]0;pwned\x07.txt")
+    warnings.warn("attribute \x1b[2J at https://x.blob.core.windows.net/c/d?sv=1&sig=SECRET")
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "\x07" not in err and "SECRET" not in err
+    assert "warning: dissect.ntfs: bad name evil\\x1b]0;pwned\\x07.txt" in err

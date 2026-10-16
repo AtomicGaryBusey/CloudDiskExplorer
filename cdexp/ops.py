@@ -990,6 +990,79 @@ def run_collect_dry(session, opts) -> Result:
                   + ([f"warning: {warning}"] if warning else []))
 
 
+# -- check-image -------------------------------------------------------------------------------------
+
+def run_check_image(disk, opts, log) -> Result:
+    """An EnCase (E01) image checked whole: every chunk against its Adler-32, and the media's MD5 and SHA-1, as
+    computed from the chunks, against the ones the acquisition stored (see cdexp/ewf.py)."""
+    import hashlib
+
+    from .ewf import EwfReadError
+
+    image = getattr(disk, "disk", disk)          # the GUI passes a view of the shared disk
+    evidence = getattr(image, "evidence", None)
+    if evidence is None or not hasattr(image, "chunk_data"):
+        raise SystemExit("check-image checks EnCase (E01) images; this source is not one")
+    md5, sha1 = hashlib.md5(), hashlib.sha1()
+    rows, damaged = [], 0
+    total = len(image.chunks)
+    step = max(1, total // 20)
+    sector = evidence.media.bytes_per_sector
+    for i in range(total):
+        if i % step == 0:
+            log(f"checking chunk {i} of {total} ({100 * i // total}%)")
+        try:
+            data = image.chunk_data(i)
+        except EwfReadError as exc:
+            damaged += 1
+            data = bytes(min(image.chunk_size, image.size - i * image.chunk_size))   # hashed as zeros; reported
+            rows.append({"offset": i * image.chunk_size, "length": len(data), "what": f"damaged chunk: {exc}",
+                         "finding": True})
+        md5.update(data)
+        sha1.update(data)
+    for first, count in evidence.errors:
+        rows.append({"offset": first * sector, "length": count * sector, "finding": True,
+                     "what": f"sectors {first}-{first + count - 1} could not be read when the image was made "
+                             "(stored as zeros)"})
+    computed = {"md5": md5.hexdigest(), "sha1": sha1.hexdigest()}
+    verdicts = {}
+    for name in ("md5", "sha1"):
+        stored = getattr(evidence, name)
+        verdicts[name] = ("not stored in the image" if not stored else
+                          "matches" if stored == computed[name] else f"DIFFERS (stored {stored})")
+        if stored and stored != computed[name]:
+            rows.append({"offset": 0, "length": image.size, "finding": True,
+                         "what": f"the {name.upper()} of the media differs from the one stored at acquisition"})
+    if evidence.table_repairs:
+        rows.append({"offset": 0, "length": 0, "finding": True,
+                     "what": f"{evidence.table_repairs} chunk table(s) failed their checksum; their table2 copy "
+                             "was used"})
+    rows.sort(key=lambda r: r["offset"])
+    media = evidence.media
+    summary = {"image": image.describe(), "segments": evidence.segments,
+               "media": f"{image.size} bytes, {media.sector_count} sectors of {sector} bytes, "
+                        f"{total} chunks of {image.chunk_size} bytes",
+               "set GUID": media.guid, **{k: v for k, v in evidence.details.items()},
+               "chunks checked": total, "damaged chunks": damaged,
+               "md5": computed["md5"], "md5 check": verdicts["md5"],
+               "sha1": computed["sha1"], "sha1 check": verdicts["sha1"],
+               "verified": damaged == 0 and not evidence.table_repairs and "DIFFERS" not in str(verdicts)
+                           and bool(evidence.md5 or evidence.sha1)}
+
+    def as_text(rows, summary):
+        for key, value in summary.items():
+            if value not in (None, ""):
+                yield f"{key}: {cli._printable(str(value))}\n"
+        for r in rows:
+            yield f"! {r['offset']:>16} +{r['length']:<12} {cli._printable(r['what'])}\n"
+
+    def as_json(rows, summary):
+        yield json.dumps({**summary, "findings": list(rows)}, indent=2) + "\n"
+
+    return Result("check-image", [("offset", "offset"), ("length", "length"), ("what", "what")], rows,
+                  {"txt": as_text, "json": as_json}, summary)
+
+
 # -- check-disk --------------------------------------------------------------------------------------
 
 def run_check_disk(disk, opts, log) -> Result:
