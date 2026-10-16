@@ -93,9 +93,9 @@ class Table:
 # -- RAR 5 ------------------------------------------------------------------------------------------------------
 
 NC5, DC5, LDC5, RC5, BC5 = 306, 64, 16, 44, 20
-# The history kept in memory: the dictionary, but at most WINDOW_KEEP (RAR 5 dictionaries go up to 4 GiB; WinRAR's
-# default is 32 MiB). A match that reaches further back than what is kept is an error, never zeros.
-WINDOW_KEEP = 256 << 20
+# The history kept in memory: the dictionary, but no more than the member's declared size (for a solid stream, the
+# members' sizes) and at most 4 GiB, as unrar allocates. A match that reaches further back is an error, never zeros.
+MAX_WINDOW = 1 << 32
 OUT_STEP = 4 << 20   # _block returns after about this much output, so output and trimming move on within a block
 MAX_FILTERS = 8192   # filters waiting for their data, per member (libarchive's RAR 5 limit; both formats use it)
 FILTER_DELTA, FILTER_E8, FILTER_E8E9, FILTER_ARM = 0, 1, 2, 3
@@ -120,7 +120,9 @@ class Rar5:
         if not solid:
             self.hist, self.base, self.tables = bytearray(), 0, None
             self.dist, self.last_len = [0, 0, 0, 0], 0
-        self.window = max(self.window, dict_size) if solid else dict_size
+        # a member on its own never reaches back past its own start; a solid stream's history is bounded by what
+        # its members declare, as it is never longer than their output
+        self.window = max(self.window, dict_size) if solid else min(dict_size, max(unpacked, 1))
         start = self.base + len(self.hist)   # absolute position of this member's first byte
         self.member_start, self.filter_end = start, 0
         filters: list[tuple[int, int, int, int]] = []   # (start, length, type, channels), absolute
@@ -198,7 +200,7 @@ class Rar5:
             return written
 
     def _trim(self, written: int):
-        keep = min(max(self.window, 1 << 16), WINDOW_KEEP)
+        keep = min(max(self.window, 1 << 16), MAX_WINDOW)
         cut = min(written, self.base + len(self.hist) - keep) - self.base
         if cut > max(keep // 4, 16 << 20):
             del self.hist[:cut]
@@ -371,8 +373,7 @@ class Rar5:
 def _too_far(d: int):
     """A match before the start of the history kept (the start of the data reads as zeros; once the history has
     been trimmed, what was before it is gone)."""
-    raise RarDataError(f"a match reaches {d} bytes back, past the history kept (the dictionary, at most "
-                       f"{WINDOW_KEEP >> 20} MiB)")
+    raise RarDataError(f"a match reaches {d} bytes back, past the dictionary")
 
 
 def _bits16(p, bitpos: int) -> int:

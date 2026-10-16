@@ -199,7 +199,8 @@ def rar5_block(bw: Bits) -> bytes:
 
 
 def rar5_tables(bw: Bits, lengths: dict[int, int], pre: dict[int, str]):
-    """`pre`: bit-length-code symbol -> its code (the lengths 1 and 2, and 19 for runs of zeros)."""
+    """`pre`: bit-length-code symbol -> its code (the lengths used; 19 for runs of 11+ zeros, 18 for 3-10, 0 for
+    shorter runs)."""
     bc = [0] * 20
     for sym, code in pre.items():
         bc[sym] = len(code)
@@ -216,10 +217,17 @@ def rar5_tables(bw: Bits, lengths: dict[int, int], pre: dict[int, str]):
         run = 0
         while i + run < total and seq[i + run] == 0:
             run += 1
-        n = min(run, 138)
-        assert n >= 11
-        bw.code(pre[19])
-        bw.put(n - 11, 7)
+        if run >= 11:
+            n = min(run, 138)
+            bw.code(pre[19])
+            bw.put(n - 11, 7)
+        elif run >= 3:
+            n = run
+            bw.code(pre[18])
+            bw.put(n - 3, 3)
+        else:
+            n = 1
+            bw.code(pre[0])
         i += n
 
 
@@ -269,14 +277,51 @@ def test_rar5_block_output_does_not_stay_in_memory():
     assert most < 32 << 20
 
 
-def test_rar5_history_is_capped_whatever_the_dictionary(monkeypatch):
-    """rar-02: the history kept is the dictionary, but at most WINDOW_KEEP (a header can declare 4 GiB)."""
-    monkeypatch.setattr(rardec, "WINDOW_KEEP", 1 << 20, raising=False)
+def test_rar5_history_is_bounded_by_the_declared_sizes():
+    """rar-02: with a 4 GiB dictionary declared, the history kept is no more than the member's declared size."""
     stream, size = rar5_repeats(16384)
     r = Rar5()
     total, most = drain(r.member(reader(stream), size, 1 << 32, False), r)
     assert total == size
-    assert most < 32 << 20
+    assert most <= size + 0x1000
+
+
+def rar5_far_match(repeats: int) -> tuple[bytes, int]:
+    """Literals 1 and 0, 4097 + 4097 * `repeats` zeros, then a 5-byte match back to the very first byte."""
+    bw = Bits()
+    far = 2 + 4097 * (1 + repeats)        # the distance back to the first byte
+    v = far - 1
+    dbits = v.bit_length() - 2
+    slot = 2 * (dbits + 1) + ((v >> dbits) & 1)
+    rest = v - ((2 | (slot & 1)) << dbits)
+    # main: 257 '0'; 0 '100', 1 '101', 262 (length 2) '110', 305 (length 4097) '111'. distance: slot 0 '0', the
+    # far slot '1'. low distance bits: 16 codes of 4 bits (the value itself)
+    lengths = {257: 1, 0: 3, 1: 3, 262: 3, 305: 3, 306: 1, 306 + slot: 1}
+    lengths.update({306 + 64 + k: 4 for k in range(16)})
+    rar5_tables(bw, lengths, {0: "000", 1: "001", 3: "010", 4: "011", 18: "100", 19: "101"})
+    bw.code("101"), bw.code("100")         # literals 1, 0
+    bw.code("111"), bw.put(511, 9)         # length 4097
+    bw.code("0")                           # distance 1
+    bw.code("0" * repeats)                 # repeat it
+    bw.code("110")                         # length 2 (+3 for a distance over 0x40000)
+    bw.code("1")
+    bw.put(rest >> 4, dbits - 4)
+    bw.put(rest & 15, 4)
+    return rar5_block(bw), far + 5
+
+
+def test_rar5_match_beyond_256_mib_inside_the_dictionary():
+    """rar-02: a valid match further back than 256 MiB, inside the declared dictionary (WinRAR -md512m), still
+    decodes: the history kept follows the declared sizes, with no lower cap of its own."""
+    stream, size = rar5_far_match(85000)   # about 348 MB of output (a 256 MiB cap would have trimmed)
+    assert size > (256 << 20) * 5 // 4 + 5
+    tail = b""
+    total = 0
+    for chunk in Rar5().member(reader(stream), size, 512 << 20, False):
+        total += len(chunk)
+        tail = (tail + chunk)[-5:]
+    assert total == size
+    assert tail == b"\x01\x00\x00\x00\x00"
 
 
 def test_rar5_filters_past_the_end_are_not_kept():
