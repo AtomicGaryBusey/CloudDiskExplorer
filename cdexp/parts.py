@@ -16,10 +16,12 @@ starts with its own headers, which the readers use.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import os
 import re
+import struct
 from bisect import bisect_right
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -69,24 +71,24 @@ def candidates(source: str) -> list[str] | None:
     return None
 
 
-def _exists(source: str) -> bool:
+def _exists(source: str, cache_dir: Path | None = None) -> bool:
     if source.startswith(("http://", "https://")):
         from .blob import RemoteDisk, RemoteError
 
-        try:
-            RemoteDisk(source).close()
+        try:   # with the cache folder, so the request is in the audit log (or unopened-requests.jsonl if it fails)
+            RemoteDisk(source, cache_dir=cache_dir).close()
             return True
         except (RemoteError, OSError):
             return False
     return os.path.isfile(source)
 
 
-def _head(source: str, n: int) -> bytes:
+def _head(source: str, n: int, cache_dir: Path | None = None) -> bytes:
     if source.startswith(("http://", "https://")):
         from .blob import RemoteDisk, RemoteError
 
         try:
-            disk = RemoteDisk(source)
+            disk = RemoteDisk(source, cache_dir=cache_dir)
         except (RemoteError, OSError):
             return b""
         try:
@@ -101,10 +103,13 @@ def _head(source: str, n: int) -> bytes:
         return b""
 
 
+def _cab_set(head: bytes) -> tuple[int, int]:
+    """(set ID, number in the set) from a cabinet header."""
+    return struct.unpack_from("<HH", head, 32)
+
+
 def _cab_next(head: bytes) -> tuple[bool, str | None]:
     """(has a previous cabinet, the next cabinet's name) from a cabinet header."""
-    import struct
-
     if len(head) < 36 or head[:4] != b"MSCF":
         return False, None
     flags, = struct.unpack_from("<H", head, 30)
@@ -126,26 +131,34 @@ def _cab_next(head: bytes) -> tuple[bool, str | None]:
     return bool(flags & 1), None
 
 
-def cabinet_set(source: str) -> list[str] | None:
-    """A cabinet set from its first cabinet: each header names the next cabinet, found beside it."""
-    has_previous, nxt = _cab_next(_head(source, 4096))
+def cabinet_set(source: str, cache_dir: Path | None = None) -> list[str] | None:
+    """A cabinet set from its first cabinet: each header names the next cabinet, found beside it. The names come from
+    the evidence, so the set stops at a name already in it (a loop) and at a cabinet that is not the next one of the
+    same set (its set ID differs, or its number is not one more)."""
+    head = _head(source, 4096, cache_dir)
+    has_previous, nxt = _cab_next(head)
     if has_previous or not nxt:
         return None
     found = [source]
+    set_id, number = _cab_set(head)
     while nxt and len(found) < MAX_PARTS:
         path = sibling(source, nxt.replace("\\", "/").rsplit("/", 1)[-1])
-        head = _head(path, 4096)
-        if not head.startswith(b"MSCF"):
+        if path in found:
+            break
+        head = _head(path, 4096, cache_dir)
+        if not head.startswith(b"MSCF") or len(head) < 36 or _cab_set(head) != (set_id, number + 1):
             break
         found.append(path)
+        number += 1
         _, nxt = _cab_next(head)
     return found if len(found) > 1 else None
 
 
-def discover(source: str) -> list[str] | None:
-    """The parts of the set `source` begins (two or more), or None when it is a single file."""
+def discover(source: str, cache_dir: Path | None = None) -> list[str] | None:
+    """The parts of the set `source` begins (two or more), or None when it is a single file. `cache_dir` is where
+    requests to remote parts are logged, as for the source itself."""
     if source.lower().split("?", 1)[0].endswith(".cab"):
-        return cabinet_set(source)
+        return cabinet_set(source, cache_dir)
     names = candidates(source)
     if names is None:
         return None
@@ -154,20 +167,30 @@ def discover(source: str) -> list[str] | None:
         found = []
         for candidate in names[:-1]:
             path = sibling(source, candidate)
-            if not _exists(path):
+            if not _exists(path, cache_dir):
                 break
             found.append(path)
         if not found:
             return None
         last = sibling(source, names[-1])
-        return found + [last] if _exists(last) else None
+        return found + [last] if _exists(last, cache_dir) else None
     found = [source]
     for candidate in names[1:]:
         path = sibling(source, candidate)
-        if not _exists(path):
+        if not _exists(path, cache_dir):
             break
         found.append(path)
     return found if len(found) > 1 else None
+
+
+def _local_identity(name: str, disk) -> str:
+    """A local part as the cache knows it: its absolute path, size, modification time and inode, so another case's
+    parts with the same names and sizes (or parts replaced in place) don't reuse this set's index."""
+    try:
+        st = os.stat(name)
+    except OSError:
+        return f"{name}:{disk.size}"
+    return f"{os.path.abspath(name)}:{st.st_size}:{st.st_mtime_ns}:{st.st_ino}"
 
 
 class ConcatDisk(io.RawIOBase):
@@ -187,7 +210,7 @@ class ConcatDisk(io.RawIOBase):
         self.allocated = None
         self.cache_path = None
         roots = [getattr(d, "cache_path", None) for d in disks]
-        identity = "|".join(str(r) if r is not None else f"{n}:{d.size}" for r, n, d in zip(roots, names, disks))
+        identity = "|".join(str(r) if r is not None else _local_identity(n, d) for r, n, d in zip(roots, names, disks))
         base = cache_root or (roots[0].parent if roots[0] is not None else None)
         if base is not None:
             self.cache_path = Path(base) / f"parts-{hashlib.sha256(identity.encode()).hexdigest()[:24]}"
@@ -210,7 +233,10 @@ class ConcatDisk(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        if pos < 0:   # as a real file does: part -1 would be the last part
+            raise OSError(errno.EINVAL, f"negative seek position {pos}")
+        self.pos = pos
         return self.pos
 
     def readinto(self, buffer):

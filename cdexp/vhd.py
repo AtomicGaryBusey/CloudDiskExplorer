@@ -17,10 +17,13 @@ of a URL) or given explicitly as `chain:CHILD+PARENT[+...]`; its footer's unique
 
 from __future__ import annotations
 
+import errno
 import io
 import struct
+import sys
 import threading
 import uuid
+from array import array
 from posixpath import dirname, join, normpath
 from urllib.parse import urlsplit, urlunsplit
 
@@ -32,6 +35,32 @@ UNALLOCATED = 0xFFFFFFFF
 
 class VhdError(Exception):
     pass
+
+
+class VhdReadError(VhdError, OSError):
+    """A read past the end of the VHD file: an OSError too, so file system walkers treat it as one bad block."""
+
+
+LOCATOR_MAX = 32768   # characters of a locator path kept (Windows paths stop at 32,767)
+
+
+def clip(text: str, limit: int = 300) -> str:
+    """Evidence text (a locator path, a nested error) cut short for a message."""
+    return text if len(text) <= limit else text[:limit] + f"... ({len(text) - limit} more characters)"
+
+
+def relative_candidate(source: str, rel: str) -> str | None:
+    """The parent path a locator's relative path names beside `source` (a local file or a URL, keeping its query),
+    or None when it is not relative (an absolute or drive path) or the source has no folder to resolve it in."""
+    rel = rel.replace("\\", "/")
+    if not rel or rel.startswith("/") or (len(rel) > 1 and rel[1] == ":"):
+        return None
+    if source.startswith(("http://", "https://")):
+        parts = urlsplit(source)
+        return urlunsplit(parts._replace(path=normpath(join(dirname(parts.path), rel))))
+    if "://" in source:    # gcp://, ebs://: no folder of sibling files
+        return None
+    return normpath(join(dirname(source), rel))
 
 
 def _checksum_ok(raw: bytes, at: int) -> bool:
@@ -90,8 +119,11 @@ class VhdDisk(io.RawIOBase):
             raise VhdError(f"block size {self.block_size}: not a power of two of whole sectors")
         if entries * self.block_size < self.size:
             raise VhdError("the block table is smaller than the disk")
-        raw = self._read(table_offset, entries * 4)
-        self.bat = struct.unpack(f">{entries}I", raw)
+        if table_offset + entries * 4 > self.file_size:
+            raise VhdError(f"the block table ({entries} entries at byte {table_offset}) runs past the end of the file")
+        self.bat = array("I", self._read(table_offset, entries * 4))   # an array: 4 bytes an entry, not a tuple of ints
+        if sys.byteorder == "little":
+            self.bat.byteswap()
         self.bitmap_size = -(-(self.block_size // SECTOR // 8) // SECTOR) * SECTOR
         self.parent_id = str(uuid.UUID(bytes=header[40:56]))
         self.parent_name = header[64:576].decode("utf-16-be", "replace").split("\0")[0]
@@ -101,7 +133,7 @@ class VhdDisk(io.RawIOBase):
             if code.strip(b"\0") and length and offset + length <= self.file_size:
                 text = self._read(offset, length)
                 encoding = "utf-16-le" if code in (b"W2ru", b"W2ku") else "utf-8"
-                self.locators[code.decode("latin-1")] = text.decode(encoding, "replace").split("\0")[0]
+                self.locators[code.decode("latin-1")] = text.decode(encoding, "replace").split("\0")[0][:LOCATOR_MAX]
         self.parent = parent
         if self.disk_type == DIFFERENCING and parent is None:
             if opener is None:
@@ -124,18 +156,15 @@ class VhdDisk(io.RawIOBase):
             self.fh.seek(offset)
             data = self.fh.read(length)
         if len(data) < length:
-            raise VhdError(f"short read at byte {offset} of the VHD")
+            raise VhdReadError(f"short read at byte {offset} of the VHD")
         return data
 
     def parent_candidates(self) -> list[str]:
         rel = self.locators.get("W2ru")
         if not rel or not self.source:
             return []
-        rel = rel.replace("\\", "/")
-        if self.source.startswith(("http://", "https://")):
-            parts = urlsplit(self.source)
-            return [urlunsplit(parts._replace(path=normpath(join(dirname(parts.path), rel))))]
-        return [normpath(join(dirname(self.source), rel))]
+        candidate = relative_candidate(self.source, rel)
+        return [candidate] if candidate else []
 
     def _open_parent(self, opener):
         errors = []
@@ -143,8 +172,8 @@ class VhdDisk(io.RawIOBase):
             try:
                 return opener(candidate)
             except Exception as exc:  # noqa: BLE001 (any reason a candidate fails is reported)
-                errors.append(f"{candidate}: {exc}")
-        names = ", ".join(f"{k}={v}" for k, v in self.locators.items()) or self.parent_name or "no path"
+                errors.append(f"{clip(candidate)}: {clip(str(exc), 2000)}")
+        names = ", ".join(f"{k}={clip(v)}" for k, v in self.locators.items()) or clip(self.parent_name) or "no path"
         raise VhdError("a differencing VHD whose parent could not be opened (" + ("; ".join(errors) or
                        "no relative path") + f"); it names {names}; give the parent explicitly as chain:CHILD+PARENT")
 
@@ -195,7 +224,10 @@ class VhdDisk(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        if pos < 0:     # as a real file does: block -1 would be the BAT's last entry
+            raise OSError(errno.EINVAL, f"negative seek position {pos}")
+        self.pos = pos
         return self.pos
 
     def readinto(self, buffer):

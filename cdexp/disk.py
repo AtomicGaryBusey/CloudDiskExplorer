@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
+import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,6 +56,8 @@ class SubFile(io.RawIOBase):
 
     def seek(self, offset, whence=io.SEEK_SET):
         base = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self.size}[whence]
+        if base + offset < 0:   # as a real file does; otherwise a read would come from before the window
+            raise OSError(errno.EINVAL, f"negative seek position {base + offset}")
         self._pos = base + offset
         return self._pos
 
@@ -235,6 +239,76 @@ def sector_size(disk) -> int:
     return 4096 if at_4096 == b"EFI PART" and at_512 != b"EFI PART" else 512
 
 
+_VBR_MARKS = (b"MSDOS", b"MSWIN", b"NTFS", b"FAT", b"EXFAT", b"-FVE-FS-", b"SYSLINUX")  # as dissect's MBR check
+_EXTENDED = (0x05, 0x0F, 0x85)
+
+
+def _mbr_fallback(disk, sector: int, exc: Exception) -> tuple[list, str | None]:
+    """When dissect can't read a partition table: the MBR's own entries (and its logical partitions, each EBR read
+    once), with the reason, or ([], None) when sector 0 is not an MBR with plausible entries (a bare file system).
+    """
+    from types import SimpleNamespace
+
+    from .partfix import MAX_EBRS
+
+    noted = getattr(disk, "cdexp_partition_problem", None)   # partfix refused a table dissect recognized
+    try:
+        disk.seek(0)
+        mbr = disk.read(512)
+    except Exception:
+        return [], noted
+    if len(mbr) < 512 or mbr[510:512] != b"\x55\xaa" or any(m in mbr[3:11] for m in _VBR_MARKS):
+        return [], noted
+    if mbr[18:38] == b"Hit Esc for .altboot" or mbr[168:174] == b"\r\nQNX ":
+        return [], noted
+    size = disk.size
+
+    def entries(raw: bytes):
+        out = []
+        for i in range(4):
+            boot, kind = raw[446 + 16 * i], raw[450 + 16 * i]
+            start, count = struct.unpack_from("<II", raw, 454 + 16 * i)
+            if kind == 0:
+                continue
+            if boot not in (0x00, 0x80) or not count:
+                return None
+            out.append((kind, start, count))
+        return out
+
+    primary = entries(mbr)
+    if not primary or any(start * sector >= size for kind, start, _ in primary if kind != 0xEE):
+        return [], noted  # boot code, not a partition table (a partition may run past the end of a truncated image)
+    found = []
+    for kind, start, count in primary:
+        if kind == 0xEE:
+            continue      # a GPT's protective entry: nothing to read in it by itself
+        if kind not in _EXTENDED:
+            found.append(SimpleNamespace(offset=start * sector, size=count * sector, type=kind, name=None))
+            continue
+        ebr, seen = start, set()
+        while ebr and ebr not in seen and len(seen) < MAX_EBRS and ebr * sector < size:
+            seen.add(ebr)
+            try:
+                disk.seek(ebr * sector)
+                raw = disk.read(512)
+            except Exception:
+                break
+            logical = entries(raw) if raw[510:512] == b"\x55\xaa" else None
+            if not logical:
+                break
+            nxt = 0
+            for lkind, lstart, lcount in logical:
+                if lkind in _EXTENDED:
+                    nxt = nxt or start + lstart          # links count from the first EBR
+                elif (ebr + lstart) * sector < size:
+                    found.append(SimpleNamespace(offset=(ebr + lstart) * sector, size=lcount * sector, type=lkind,
+                                                 name=None))
+            ebr = nxt
+    reason = noted or ("an extended partition chain too deep to follow" if isinstance(exc, RecursionError) else
+                       " ".join(str(exc).split())[:200] or type(exc).__name__)
+    return found, reason
+
+
 def volumes(disk, detect: bool = True) -> list[Volume]:
     """List partitions (and LVM logical volumes inside them). A bare filesystem is volume "0"."""
     from dissect.volume.disk import Disk
@@ -242,13 +316,24 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     footer = read_footer(disk)
     usable = footer.current_size if footer and footer.disk_type == "fixed" else disk.size
 
+    from . import partfix
+
+    partfix.patch()  # dissect.volume follows EBR loops and trusts the GPT entry count
     result = []
+    problem = None
+    sector = 512
+    try:
+        disk.cdexp_partition_problem = None
+    except AttributeError:
+        pass
     try:
         sector = sector_size(disk)
         disk.seek(0)  # dissect reads from the current position
         partitions = Disk(disk, sector_size=sector).partitions
-    except Exception:
-        partitions = []
+    except Exception as exc:
+        # A table dissect can't read whole (a BSD slice with no disklabel, a stray 0xEE entry, a looping EBR, a
+        # GPT with an impossible entry array) must not hide the partitions the MBR does list, nor pass silently.
+        partitions, problem = _mbr_fallback(disk, sector, exc)
 
     # An optical image (ISO 9660, UDF): one volume per directory tree, over the whole image. A hybrid ISO
     # (most Linux install media) also has an MBR/GPT whose partitions are listed as well.
@@ -309,10 +394,13 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             vol.tree = tree
             result.append(vol)
         if not raw_trees:
-            result.append(Volume("0", 0, usable, "whole disk", SubFile(disk, 0, usable)))
+            what = f"whole disk (partition table not readable: {problem})" if problem else "whole disk"
+            result.append(Volume("0", 0, usable, what, SubFile(disk, 0, usable)))
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
         desc = f"type={part.type}{name}"
+        if problem:
+            desc += f" (from the MBR's own entries; the partition table is not fully readable: {problem})"
         vol = Volume(str(i), part.offset, part.size, desc, SubFile(disk, part.offset, part.size))
         result.append(vol)
         try:
@@ -392,6 +480,75 @@ class UnlockError(Exception):
     pass
 
 
+# What a LUKS header on hostile evidence may ask for before any key is tried. cryptsetup writes LUKS2 headers of
+# 16 KiB to 4 MiB (a power of two), at most 32 key slots, anti-forensic splits of 4000 stripes of a 32-64 byte key,
+# Argon2 with at most 4 GiB and 4 threads, and PBKDF2 counts it benchmarks to about 2 seconds (a few million).
+LUKS2_HEADER_SIZES = frozenset(16 << 10 << n for n in range(9))
+LUKS_MAX_SLOTS = 32
+LUKS_MAX_SPLIT = 4 << 20        # bytes of key material one key slot may read (key size x stripes)
+LUKS_MAX_PBKDF2 = 1 << 24       # iterations per key slot or digest (the 7z and RAR 5 readers refuse more too)
+LUKS_MAX_ARGON2_KIB = 4 << 20   # 4 GiB, cryptsetup's own maximum
+LUKS_MAX_ARGON2_TIME = 32
+LUKS_MAX_ARGON2_THREADS = 16
+
+
+def check_luks_header(fh) -> None:
+    """Refuse LUKS2 header sizes dissect would use as read lengths without checking: 0 or a few bytes reads the whole
+    rest of the volume into memory, a huge one reads that much."""
+    from dissect.fve.luks.luks import find_luks_headers
+
+    first, second, version = find_luks_headers(fh)
+    if version != 2:
+        return
+
+    def size_at(offset: int) -> int:
+        fh.seek(offset + 8)
+        return int.from_bytes(fh.read(8).ljust(8, b"\0"), "big")
+
+    sizes = []
+    if first is not None:           # dissect reads the second header right after the first one's JSON area
+        sizes.append(size_at(0))
+        if sizes[0] in LUKS2_HEADER_SIZES:
+            sizes.append(size_at(sizes[0]))
+    elif second is not None:
+        sizes.append(size_at(second))
+    fh.seek(0)
+    for size in sizes:
+        if size not in LUKS2_HEADER_SIZES:
+            raise UnlockError(f"the LUKS2 header declares a header size of {size} bytes; cryptsetup writes 16 KiB to "
+                              "4 MiB (a power of two): refused")
+
+
+def check_luks_costs(metadata) -> None:
+    """Refuse key slots and digests whose cost would hang or exhaust the machine before a key is checked: dissect
+    runs each slot's KDF with the header's parameters and reads key size x stripes bytes for it."""
+    slots, digests = metadata.keyslots or {}, metadata.digests or {}
+    if len(slots) > LUKS_MAX_SLOTS or len(digests) > LUKS_MAX_SLOTS:
+        raise UnlockError(f"the LUKS header lists {len(slots)} key slots and {len(digests)} digests (cryptsetup "
+                          f"allows {LUKS_MAX_SLOTS}): refused")
+    for number, slot in slots.items():
+        what = f"LUKS key slot {number}"
+        stripes = getattr(slot.af, "stripes", None) or 1
+        if not isinstance(slot.key_size, int) or not 0 < slot.key_size * stripes <= LUKS_MAX_SPLIT:
+            raise UnlockError(f"{what} declares {slot.key_size} x {stripes} bytes of key material (at most "
+                              f"{LUKS_MAX_SPLIT >> 20} MiB here): refused")
+        kdf = slot.kdf
+        if kdf is None:
+            continue
+        if kdf.type == "pbkdf2" and not 0 < (kdf.iterations or 0) <= LUKS_MAX_PBKDF2:
+            raise UnlockError(f"{what} asks for {kdf.iterations} PBKDF2 iterations (at most 2^24 here): refused")
+        if kdf.type.startswith("argon2") and not (0 < (kdf.memory or 0) <= LUKS_MAX_ARGON2_KIB
+                                                  and 0 < (kdf.time or 0) <= LUKS_MAX_ARGON2_TIME
+                                                  and 0 < (kdf.cpus or 0) <= LUKS_MAX_ARGON2_THREADS):
+            raise UnlockError(f"{what} asks for Argon2 with {kdf.memory} KiB, {kdf.time} passes and {kdf.cpus} "
+                              f"threads (at most 4 GiB, {LUKS_MAX_ARGON2_TIME} passes and {LUKS_MAX_ARGON2_THREADS} "
+                              "threads here): refused")
+    for number, digest in digests.items():
+        if digest.type == "pbkdf2" and not 0 < (digest.iterations or 0) <= LUKS_MAX_PBKDF2:
+            raise UnlockError(f"LUKS digest {number} asks for {digest.iterations} PBKDF2 iterations (at most 2^24 "
+                              "here): refused")
+
+
 def unlock(vol: Volume, key: dict) -> None:
     """Replace the volume's stream with a decrypting one.
 
@@ -427,7 +584,10 @@ def unlock(vol: Volume, key: dict) -> None:
             # A detached header (Azure Disk Encryption on Linux OS disks keeps it in
             # /luks/osluksheader on a separate boot partition) is passed in as bytes.
             header = key.get("header")
-            luks = LUKS(io.BytesIO(header) if header else vol.fh)
+            header_fh = io.BytesIO(header) if header else vol.fh
+            check_luks_header(header_fh)
+            luks = LUKS(header_fh)
+            check_luks_costs(luks.metadata)
             if "passphrase" in key:
                 luks.unlock_with_passphrase(key["passphrase"])
             elif "keyfile" in key:
@@ -457,6 +617,7 @@ def unlock(vol: Volume, key: dict) -> None:
 
 
 ADE_LUKS_HEADER = "/luks/osluksheader"
+MAX_DETACHED_HEADER = 256 << 20   # two 4 MiB LUKS2 metadata areas plus the largest key slot area (128 MiB) fit
 
 
 def find_detached_header(vols: list[Volume]) -> str | None:
@@ -481,7 +642,9 @@ def read_detached_header(vols: list[Volume], ref: str) -> bytes:
             fs_type, fs = detect_filesystem(vol.fh)
             if fs is None:
                 break
-            data = fs.get(path).open().read()
+            data = fs.get(path).open().read(MAX_DETACHED_HEADER + 1)   # the evidence's file: may claim any size
+            if len(data) > MAX_DETACHED_HEADER:
+                raise UnlockError(f"{ref} is larger than {MAX_DETACHED_HEADER >> 20} MiB: not a LUKS header")
             if data[:6] != b"LUKS\xba\xbe":
                 raise UnlockError(f"{ref} is not a LUKS header")
             return data
