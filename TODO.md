@@ -30,6 +30,10 @@ Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
 
 - Several regions and AWS Organizations accounts in one listing.
 - Snapshots shared from another account (KMS key sharing).
+- `aws preserve` into another account: not supported yet; it needs a second account to build and test against.
+- A `collect` artifact set for AWS guests (SSM Agent, EC2Launch / EC2Config, cloud-init), like `azure-windows` and `azure-linux`.
+- Browse S3 buckets for disk images, like `azure blobs`. Until then, a presigned S3 URL should open as an HTTPS
+  source with range reads; that is not tested yet.
 - **Reminder, 2026-10-19:** ask the owner whether to keep the AWS test snapshot `cdexp-multifs` (1 GiB, us-east-2, made by `tests/aws/make-snapshot.py`) or delete it.
 
 ## Google Cloud support
@@ -40,6 +44,11 @@ snapshot (`gcp-snapshot:PROJECT/ID`), so opening the same snapshot again reuses 
 - Measure IAP's own ceiling from a faster link (from home both IAP and a direct connection ran at the
   home link's 6-7 MiB/s, so no direct mode is planned).
 - Export to Cloud Storage (`--via export`) for a stable copy.
+- Test `gcp preserve` into a separate evidence project. A second project is visible; the owner must approve
+  its use first.
+- A `collect` artifact set for Google Cloud guests (guest agent, OS Config agent, startup-script logs).
+- Browse Cloud Storage buckets for disk images, like `azure blobs`. Until then, a signed Cloud Storage URL should
+  open as an HTTPS source with range reads; that is not tested yet.
 - Test resources in the owner's test project: disk `cdexp-test-multifs` and snapshot
   `cdexp-test-multifs-snap` (1 GiB, the multi-filesystem fixture).
 
