@@ -93,6 +93,11 @@ class Table:
 # -- RAR 5 ------------------------------------------------------------------------------------------------------
 
 NC5, DC5, LDC5, RC5, BC5 = 306, 64, 16, 44, 20
+# The history kept in memory: the dictionary, but at most WINDOW_KEEP (RAR 5 dictionaries go up to 4 GiB; WinRAR's
+# default is 32 MiB). A match that reaches further back than what is kept is an error, never zeros.
+WINDOW_KEEP = 256 << 20
+OUT_STEP = 4 << 20   # _block returns after about this much output, so output and trimming move on within a block
+MAX_FILTERS = 8192   # filters waiting for their data, per member (libarchive's RAR 5 limit; both formats use it)
 FILTER_DELTA, FILTER_E8, FILTER_E8E9, FILTER_ARM = 0, 1, 2, 3
 
 
@@ -149,11 +154,15 @@ class Rar5:
                 pos = self._tables(p, size)
             elif self.tables is None:
                 raise RarDataError("a block without Huffman tables comes first")
-            pos = self._block(p, pos, bit_end, filters, end)
-            # emit what the filters allow
-            produced = self.base + len(self.hist)
-            written = yield from self._emit(written, min(produced, end), filters)
-            self._trim(written)
+            while True:
+                pos = self._block(p, pos, bit_end, filters, end)
+                # emit what the filters allow, every OUT_STEP of output: a block of up to 16 MiB can decode to
+                # far more, and the history must stay near the window, not grow to the member's declared size
+                produced = self.base + len(self.hist)
+                written = yield from self._emit(written, min(produced, end), filters)
+                self._trim(written)
+                if pos >= bit_end:
+                    break
         produced = self.base + len(self.hist)
         if produced < end:
             raise RarDataError(f"compressed data ends {end - produced} bytes early")
@@ -189,9 +198,9 @@ class Rar5:
             return written
 
     def _trim(self, written: int):
-        keep = max(self.window, 1 << 16)
+        keep = min(max(self.window, 1 << 16), WINDOW_KEEP)
         cut = min(written, self.base + len(self.hist) - keep) - self.base
-        if cut > max(keep, 16 << 20):
+        if cut > max(keep // 4, 16 << 20):
             del self.hist[:cut]
             self.base += cut
 
@@ -254,6 +263,7 @@ class Rar5:
         last_len = self.last_len
         base = self.base
         limit = end - base + 0x1000   # never produce much more than the member declares
+        stop = min(limit, len(hist) + OUT_STEP)
         ld_dlen, ld_qlen, ld_qnum, ld_quick = ld.dlen, ld.qlen, ld.qnum, ld.quick
         ld_threshold = ld_dlen[ld_quick]
         ld_shift = 16 - ld_quick
@@ -297,11 +307,15 @@ class Rar5:
                             length += 1
                 dist[3], dist[2], dist[1], dist[0] = dist[2], dist[1], dist[0], d
                 last_len = length
+                if base and d > len(hist):
+                    _too_far(d)
                 _copy(hist, d, length)
             elif num == 256:
-                bitpos = self._filter(p, bitpos, filters, base + len(hist))
+                bitpos = self._filter(p, bitpos, filters, base + len(hist), end)
             elif num == 257:
                 if last_len:
+                    if base and dist[0] > len(hist):
+                        _too_far(dist[0])
                     _copy(hist, dist[0], last_len)
             else:
                 idx = num - 258
@@ -312,13 +326,17 @@ class Rar5:
                 slot, bitpos = _decode(p, bitpos, rd)
                 length, bitpos = _length5(p, bitpos, slot)
                 last_len = length
+                if base and d > len(hist):
+                    _too_far(d)
                 _copy(hist, d, length)
-            if len(hist) > limit:
-                raise RarDataError("the data decodes to more than the member's size")
+            if len(hist) > stop:
+                if len(hist) > limit:
+                    raise RarDataError("the data decodes to more than the member's size")
+                break
         self.last_len = last_len
         return bitpos
 
-    def _filter(self, p, bitpos: int, filters, here: int) -> int:
+    def _filter(self, p, bitpos: int, filters, here: int, end: int) -> int:
         def number(bitpos):
             count = (_bits16(p, bitpos) >> 14) + 1
             bitpos += 2
@@ -342,8 +360,19 @@ class Rar5:
         if start < self.filter_end:
             raise RarDataError("filters overlap")
         self.filter_end = start + length
+        if start >= end:   # past the member's end: it never runs, so it is not kept
+            return bitpos
+        if len(filters) >= MAX_FILTERS:
+            raise RarDataError(f"more than {MAX_FILTERS} filters wait for their data")
         filters.append((start, length, kind, channels))
         return bitpos
+
+
+def _too_far(d: int):
+    """A match before the start of the history kept (the start of the data reads as zeros; once the history has
+    been trimmed, what was before it is gone)."""
+    raise RarDataError(f"a match reaches {d} bytes back, past the history kept (the dictionary, at most "
+                       f"{WINDOW_KEEP >> 20} MiB)")
 
 
 def _bits16(p, bitpos: int) -> int:
@@ -454,6 +483,8 @@ OFFSET_BITS = (0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9,
 SHORT_BASES = (0, 4, 8, 16, 32, 64, 128, 192)
 SHORT_BITS = (2, 2, 3, 4, 5, 6, 6, 6)
 VM_MEMORY = 0x40000
+MAX_EMPTY_BLOCKS = 1024   # table blocks per member beyond one for each 256 bytes of output
+MAX_PPMD_ARENAS = 16      # PPMd model memory sizes per member (real archives use one)
 VM_WORK = 0x3C000
 # The standard RarVM filter programs, known by the CRC-32 and length of their byte code (libarchive's fingerprints)
 STD_DELTA, STD_E8, STD_E8E9, STD_RGB, STD_AUDIO = 0x1D0E06077D, 0x35AD576887, 0x393CD7E57E, 0x951C2C5DC8, 0xD8BC85E701
@@ -538,10 +569,17 @@ class Rar4:
         self.filters = filters
         written = start
         self.file_done = False
+        self.arenas = 0
+        blocks = 0
         if self.ppmd is not None and not self.new_table and self.is_ppmd:
             self.ppmd.init_range(br)   # a solid member that continues a PPMd block: the model carries over
         while self.base + len(self.hist) < end and not self.file_done:
             if self.new_table:
+                # a table block (LZ tables, or a PPMd model) costs work and may produce nothing: real streams
+                # start a new one every few KiB at most, so their number is held to the output they give
+                blocks += 1
+                if blocks > MAX_EMPTY_BLOCKS + (self.base + len(self.hist) - start) // 256:
+                    raise RarDataError("far more table blocks than the data they decode to")
                 self._codes()
             if self.is_ppmd:
                 self._ppmd_run(end)
@@ -771,7 +809,14 @@ class Rar4:
             # libarchive sets the model's initial escape estimate from the escape byte when there is one,
             # and otherwise keeps the previous model's (zero for the first)
             previous = self.ppmd.init_esc if self.ppmd is not None else 0
-            self.ppmd = Ppmd7(mem, order, previous if init_esc is None else init_esc)
+            esc = previous if init_esc is None else init_esc
+            if self.ppmd is not None and self.ppmd.size == mem:
+                self.ppmd.reset(order, esc)   # zero-filling a new arena of up to 256 MiB is the costly part
+            else:
+                self.arenas += 1
+                if self.arenas > MAX_PPMD_ARENAS:
+                    raise RarDataError(f"the PPMd model memory size changes more than {MAX_PPMD_ARENAS} times")
+                self.ppmd = Ppmd7(mem, order, esc)
             self.ppmd.init_range(br)
             self.ppmd_valid = True
         else:
@@ -872,6 +917,8 @@ class Rar4:
                 if mask & (1 << k):
                     regs[k] = m.number()
         if prog is None:
+            if len(self.progs) >= MAX_FILTERS:
+                raise RarDataError(f"more than {MAX_FILTERS} filter programs")
             size = m.number()
             if size == 0 or size > 0x10000:
                 raise RarDataError("bad filter program")
@@ -898,6 +945,10 @@ class Rar4:
             raise RarDataError("filter block too large")
         if self.filters and start < self.filters[-1]["start"]:
             raise RarDataError("filters out of order")
+        if start >= self.end:   # past the member's end: it never runs, so it is not kept
+            return
+        if len(self.filters) >= MAX_FILTERS:
+            raise RarDataError(f"more than {MAX_FILTERS} filters wait for their data")
         self.filters.append({"start": start, "length": length, "fingerprint": prog["fingerprint"], "regs": regs})
 
 
@@ -952,7 +1003,9 @@ def _run_filter4(f: dict, data: bytes, pos: int) -> bytes:
             i += 1
         return bytes(out)
     if fp == STD_DELTA:
-        channels = regs[0]
+        # a channel at or past the block's length has no bytes, so more channels than bytes changes nothing (and a
+        # 32-bit count from the stream would otherwise loop about 4 billion times)
+        channels = min(regs[0], length)
         if length > VM_WORK // 2:
             raise RarDataError("bad delta filter block")
         out = bytearray(length)
@@ -994,7 +1047,7 @@ def _run_filter4(f: dict, data: bytes, pos: int) -> bytes:
             dst[i + 2] = (dst[i + 2] + dst[i + 1]) & 0xFF
         return bytes(dst)
     if fp == STD_AUDIO:
-        channels = regs[0]
+        channels = min(regs[0], length)   # as for delta
         if length > VM_WORK // 2:
             raise RarDataError("bad audio filter block")
         dst = bytearray(length)
@@ -1104,6 +1157,11 @@ class Ppmd7:
         self.size = size
         self.align = 4 - (size & 3)
         self.mem = bytearray(self.align + size + UNIT)
+        self.reset(max_order, init_esc)
+
+    def reset(self, max_order: int, init_esc: int):
+        """A new model in the same arena, not zeroed again: libarchive's Ppmd7_Alloc likewise keeps the arena, as
+        it is, when a new model has the same size."""
         self.max_order = max_order
         self.init_esc = init_esc
         self.dummy_see = [0, 7, 64]

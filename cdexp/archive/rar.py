@@ -28,6 +28,11 @@ RAR5 = b"Rar!\x1a\x07\x01\x00"
 HOSTS4 = {0: "MS-DOS", 1: "OS/2", 2: "Windows", 3: "Unix", 4: "Mac OS", 5: "BeOS"}
 METHODS4 = {0x30: "store", 0x31: "fastest", 0x32: "fast", 0x33: "normal", 0x34: "good", 0x35: "best"}
 METHODS5 = {0: "store", 1: "fastest", 2: "fast", 3: "normal", 4: "good", 5: "best"}
+# PBKDF2 rounds one password may cost per archive (a RAR 5 key costs 3 x 2^count rounds, count <= 24): about
+# five derivations at count 24, or thousands at WinRAR's default 15. Real archives reuse one salt; a crafted one
+# with a salt per member would otherwise cost seconds per member.
+KDF_BUDGET = 1 << 28
+DECRYPT_CHUNK = 1 << 20   # encrypted member data is decrypted this much at a time (a multiple of 16)
 
 
 def _vint(data: bytes, at: int) -> tuple[int, int]:
@@ -91,6 +96,7 @@ class RarFS(ArchiveFS):
         self._header_key = None      # RAR 5 encrypted headers: the AES key
         self._header_hp = False      # RAR 4 encrypted headers (-hp): a key per header, from its salt
         self._keys: dict = {}
+        self._kdf_spent: dict = {}   # password -> PBKDF2 rounds spent on it (KDF_BUDGET)
         self._plain: dict = {}       # password -> path of a decrypted copy of the archive (for bsdtar)
         self._main_raw = None
         fh.seek(0)
@@ -154,7 +160,7 @@ class RarFS(ArchiveFS):
 
     def _unlock_headers5(self, body) -> None:
         self._need_password()
-        from .crypto import rar5_check_ok, rar5_keys
+        from .crypto import rar5_check_ok
 
         data, p, _ = body
         _, p = _vint(data, p)        # encryption version (0: AES-256)
@@ -163,7 +169,7 @@ class RarFS(ArchiveFS):
         salt = data[p + 1:p + 17]
         check = data[p + 17:p + 29] if flags & 0x01 else None
         for password in self.passwords:
-            key, _, value = rar5_keys(password, salt, count)
+            key, _, value = self._rar5(password, salt, count)
             if check is not None and not rar5_check_ok(check, value):
                 continue
             self._header_key, self.password = key, password
@@ -297,7 +303,14 @@ class RarFS(ArchiveFS):
 
         k = ("rar5", password, salt, count)
         if k not in self._keys:
+            spent = self._kdf_spent.get(password, 0)
+            cost = 3 << min(count, 31)
+            if spent and spent + cost > KDF_BUDGET:
+                raise ArchiveError(f"RAR 5 key derivation refused: the archive's salts would cost more than "
+                                   f"2^{KDF_BUDGET.bit_length() - 1} PBKDF2 rounds per password (one salt per "
+                                   f"member, each needing its own key: a crafted archive?)")
             self._keys[k] = rar5_keys(password, salt, count)
+            self._kdf_spent[password] = spent + cost
         return self._keys[k]
 
     def _blocks(self):
@@ -630,28 +643,47 @@ class RarFS(ArchiveFS):
 
     def _reader(self, member: Member, password: str | None):
         """read(n) over the member's compressed data, across volumes, decrypted when it is encrypted."""
+        from .crypto import cbc_decrypt
+
         segments = list(member.info["_segments"])
         pieces = member.info.get("_pieces") or [_crypt_of(member)] * len(segments)
-        state = {"i": -1, "buf": b"", "at": 0, "left": 0}
+        # Encrypted data is decrypted a chunk at a time into `buf` (CBC: a chunk's last cipher block is the next
+        # chunk's IV), and `buf` is read from `off` on: never a whole segment in memory, nor a copy per read.
+        state = {"i": -1, "buf": b"", "off": 0, "at": 0, "left": 0, "key": None, "iv": None}
 
         def next_segment():
             state["i"] += 1
             if state["i"] >= len(segments):
                 return False
             offset, length = segments[state["i"]]
+            state.update(buf=b"", off=0, at=offset, left=length, key=None)
             if password is not None and member.info.get("encrypted"):
-                self.fh.seek(offset)
-                state["buf"] = self._decrypt_piece(self.fh.read(length), pieces[state["i"]], password)
-                state["left"] = 0
-            else:
-                state["buf"], state["at"], state["left"] = b"", offset, length
+                state["key"], state["iv"] = self._piece_key(pieces[state["i"]], password)
+                state["left"] = length - length % 16   # whole AES blocks only
+            return True
+
+        def decrypt_more() -> bool:
+            self.fh.seek(state["at"])
+            cipher = self.fh.read(min(DECRYPT_CHUNK, state["left"]))
+            cipher = cipher[:len(cipher) - len(cipher) % 16]
+            if not cipher:
+                return False
+            state["buf"], state["off"] = cbc_decrypt(state["key"], state["iv"], cipher), 0
+            state["iv"] = cipher[-16:]
+            state["at"] += len(cipher)
+            state["left"] -= len(cipher)
             return True
 
         def read(n: int) -> bytes:
             out = []
             while n > 0:
-                if state["buf"]:
-                    piece, state["buf"] = state["buf"][:n], state["buf"][n:]
+                if state["off"] < len(state["buf"]):
+                    piece = state["buf"][state["off"]:state["off"] + n]
+                    state["off"] += len(piece)
+                elif state["left"] and state["key"] is not None:
+                    if not decrypt_more():
+                        break
+                    continue
                 elif state["left"]:
                     self.fh.seek(state["at"])
                     piece = self.fh.read(min(n, state["left"]))
@@ -764,22 +796,18 @@ class RarFS(ArchiveFS):
         key, iv = self._rar3(password, raw[salt_at:salt_at + 8])
         return cbc_decrypt(key, iv, data)
 
-    def _decrypt_piece(self, data: bytes, crypt: dict, password: str) -> bytes:
-        from .crypto import cbc_decrypt
-
+    def _piece_key(self, crypt: dict, password: str) -> tuple[bytes, bytes]:
+        """The AES key and IV of one piece of a member's data."""
         if crypt.get("_crypt5") is not None:
             c = crypt["_crypt5"]
-            return cbc_decrypt(self._rar5(password, c["salt"], c["count"])[0], c["iv"], data)
+            return self._rar5(password, c["salt"], c["count"])[0], c["iv"]
         raw, salt_at = crypt["_raw"]
         if salt_at is None:
             raise ArchiveError("an encrypted RAR 2 member (its old cipher is not supported)")
-        key, iv = self._rar3(password, raw[salt_at:salt_at + 8])
-        return cbc_decrypt(key, iv, data)
+        return self._rar3(password, raw[salt_at:salt_at + 8])
 
-    def _crc_matches(self, member: Member, password: str, data: bytes) -> bool | None:
-        import zlib
-
-        crc = zlib.crc32(data)
+    def _crc_matches(self, member: Member, password: str, crc: int) -> bool | None:
+        """`crc`: the CRC-32 of the member's data."""
         if member.info.get("_mac_crc") is not None:
             from .crypto import rar5_mac_crc
 
@@ -792,11 +820,12 @@ class RarFS(ArchiveFS):
         problem = None
         for password in self._candidates(member):
             if member.info["_method"] == 0:
-                data = self._reader(member, password)(member.size)
-                if self._crc_matches(member, password, data) is False:
+                out, crc = _spool(self._reader(member, password), member.size)
+                if self._crc_matches(member, password, crc) is False:
+                    out.close()
                     problem = "the decrypted data fails its CRC-32"
                     continue
-                return io.BytesIO(data)
+                return out
             try:
                 return self._unpack(member, password)
             except _Unsupported:
@@ -817,9 +846,9 @@ class RarFS(ArchiveFS):
                 problem = str(exc)
                 continue
             if member.info.get("_mac_crc") is not None:
-                data = out.read()
+                crc = _crc_of(out)
                 out.seek(0)
-                if self._crc_matches(member, password, data) is False:
+                if self._crc_matches(member, password, crc) is False:
                     problem = "the decrypted data fails its CRC-32"
                     continue
             return out
@@ -829,9 +858,9 @@ class RarFS(ArchiveFS):
         """RAR 5 checksums made into MACs (encryption flag 0x02): check the CRC-32 that way."""
         if member.info.get("_mac_crc") is None or not self.passwords:
             return None
-        data = self.open(member).read()
+        crc = _crc_of(self.open(member))
         for password in self._candidates(member):
-            if self._crc_matches(member, password, data):
+            if self._crc_matches(member, password, crc):
                 return True, "the CRC-32 (stored as a MAC) matches"
         return False, "the CRC-32 (stored as a MAC) does not match"
 
@@ -989,6 +1018,33 @@ def _vint_bytes(value: int) -> bytes:
 
 class _Unsupported(Exception):
     """What rardec.py does not decode (the member then goes to bsdtar or 7-Zip, when installed)."""
+
+
+def _spool(read, size: int):
+    """The first `size` bytes of `read(n)` in a temporary file (rewound), and their CRC-32."""
+    import tempfile
+    import zlib
+
+    out = tempfile.TemporaryFile()
+    crc = 0
+    while size > 0:
+        chunk = read(min(size, DECRYPT_CHUNK))
+        if not chunk:
+            break
+        crc = zlib.crc32(chunk, crc)
+        out.write(chunk)
+        size -= len(chunk)
+    out.seek(0)
+    return out, crc
+
+
+def _crc_of(stream) -> int:
+    import zlib
+
+    crc = 0
+    while chunk := stream.read(1 << 20):
+        crc = zlib.crc32(chunk, crc)
+    return crc
 
 
 def _crypt_of(member: Member) -> dict:
