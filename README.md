@@ -65,8 +65,9 @@ Other details:
 - Never-written regions of the disk (usually over 90%) are skipped using Azure's Get Page Ranges API; on
   AWS the EBS direct APIs list the written blocks the same way. Google Cloud has no such list, so a
   reader VM serves every block of its disk (see [Google Cloud snapshots](#google-cloud-snapshots)).
-- Every request is recorded in an audit log next to the cache. Reading a disk sends only `HEAD` and `GET`;
-  only `azure preserve` writes, and only to the destination container it is given.
+- Every request is recorded in an audit log next to the cache. Reading a disk sends only `HEAD` and `GET`.
+  The `preserve` commands write evidence copies, and only where they are told: `azure preserve` to the
+  destination container, `aws preserve` to your own AWS account, `gcp preserve` to the evidence project.
 - Extracted files get MD5, SHA-1 and SHA-256 hashes in a CSV manifest.
 - `timeline` writes a Sleuth Kit bodyfile, including NTFS `$FILE_NAME` timestamps (useful for spotting timestomping).
 
@@ -105,6 +106,7 @@ cdexp aws accounts --profile case42                     # who you are signed in 
 cdexp aws disks --profile case42 --region eu-west-1     # volumes and your snapshots, by instance
 cdexp aws open snap-0a1b2c3d4e5f60718 --name app01 --profile case42
 cdexp aws open app01-data --snapshot --name app01-data  # snapshot a volume first (writes to AWS)
+cdexp aws preserve app01 --sha256 --lock-days 365        # evidence copy in your account, verified, locked
 cdexp aws close app01-data --delete-snapshot            # forget it, and delete the snapshot cdexp made
 cdexp add app01 'ebs://snap-0a1b2c3d4e5f60718?region=eu-west-1&profile=case42'   # or by hand
 ```
@@ -114,6 +116,11 @@ snapshots Cloud Disk Explorer creates are tagged `CreatedBy=CloudDiskExplorer`, 
 deleted. Credentials stay with the AWS CLI; Cloud Disk Explorer stores only the snapshot ID, region and
 profile name. The caller needs `ebs:ListSnapshotBlocks` and `ebs:GetSnapshotBlock` (and EC2 describe
 rights to list; `ec2:CreateSnapshot` to snapshot; KMS decrypt rights for encrypted snapshots).
+`aws preserve` copies a snapshot, inside AWS, in the same account (the same or another region), checks the
+copy against the source through the EBS direct APIs, optionally locks it in governance mode (never
+compliance mode), and saves a chain-of-custody record on this computer. The copy is tagged
+`CreatedBy=CloudDiskExplorer-preserve`, so `aws close --delete-snapshot` never deletes it. See
+[cli.md](docs/user-guide/cli.md#aws-preserve).
 Design notes: [docs/design/aws.md](docs/design/aws.md).
 
 ## Google Cloud snapshots
@@ -131,6 +138,7 @@ cdexp gcp open web-eu-1-boot-case42 --name web-eu-1 --project contoso-ir-prod   
 cdexp gcp open web-eu-1-boot --snapshot --name web-eu-1     # snapshot a disk first
 cdexp gcp open web-eu-2-boot-case42 --name web-eu-2         # shares the running reader (about 30 s)
 cdexp gcp open db-1-boot-case42 --name db-1 --spot --hours 2   # a cheaper Spot reader, deleted after 2 hours
+cdexp gcp preserve web-eu-1 --to-project contoso-evidence --compare   # evidence copy, read and compared
 cdexp gcp close web-eu-1                                    # delete the reader VM and its disk
 cdexp gcp cleanup --yes                                     # disks left after a reader hit its time limit
 ```
@@ -145,6 +153,12 @@ Explorer creates is labelled `created-by=clouddiskexplorer`, and `close` deletes
 too with `--delete-snapshot`, when Cloud Disk Explorer took it); the firewall rule that admits IAP to the
 reader's port goes with the last reader. From a home connection the tunnel ran at the link's full speed
 (about 7 MiB/s; a direct connection was no faster).
+
+`gcp preserve` makes a snapshot of an opened snapshot in an evidence project (through a temporary disk,
+deleted afterwards: Google has no snapshot copy), checks Google's record of where it came from, and saves
+a chain-of-custody record on this computer. `--sha256` and `--compare` read the copy (and the source)
+through reader VMs and compare their SHA-256. Google has no snapshot lock: protect the copy with the
+evidence project's permissions. See [cli.md](docs/user-guide/cli.md#gcp-preserve).
 Design and measurements: [docs/design/gcp.md](docs/design/gcp.md).
 
 ## Optical disc images (ISO 9660, UDF)
@@ -295,7 +309,7 @@ NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat
 - an Analyze menu with every analysis of the command line (check-volume, check-times, journal,
   index-slack, mlog, check-archive, timeline, collect, diff; check-disk from a disk's **Check disk…**),
   whose results can be saved byte for byte as the CLI prints them, and an Azure view for `azure disks`,
-  `open`, `renew`, `preserve` and `close`.
+  `open`, `renew`, `preserve` and `close` (AWS and Google Cloud views likewise, with `preserve`).
 
 Everything the command line does, the GUI does too ([parity table](docs/reference/gui-api.md#parity-with-the-command-line)).
 

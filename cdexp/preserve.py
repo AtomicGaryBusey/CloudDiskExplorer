@@ -19,6 +19,10 @@ is left to the investigator.
 Authentication is the signed-in Azure AD identity (`az login`): a storage token for the data plane (it needs
 Storage Blob Data Contributor on the destination, which also allows the short read-only SAS used to verify), `az` for the management plane (legal hold, retention). No storage account key is used, and the source SAS
 URL is never put on a command line.
+
+The AWS and Google Cloud counterparts, `aws preserve` and `gcp preserve`, live in `cli.aws_preserve` (CopySnapshot
+in the same account, an optional governance-mode lock) and `cli.gcp_preserve` (a temporary disk and a snapshot in
+an evidence project). They reuse `verify`, `sha256_by_reading` and `save_custody`; their records stay local.
 """
 
 from __future__ import annotations
@@ -203,6 +207,62 @@ def sha256_of(disk, log=None, label: str = "copy", chunk: int = 8 << 20, workers
     return digest.hexdigest()
 
 
+def sha256_by_reading(disk, log=None, label: str = "copy", chunk: int = 8 << 20) -> str:
+    """SHA-256 of a whole disk read through its own reader (an EBS snapshot through the EBS direct APIs, a Google
+    Cloud snapshot through its reader VM), for disks that are not a plain HTTPS blob. Ranges the disk reports as
+    unwritten (EBS blocks a snapshot does not list) are hashed as zeros without being read."""
+    allocated = getattr(disk, "allocated", None)
+    written = _merged(allocated) if allocated is not None else [(0, disk.size)]
+    digest, done, position = hashlib.sha256(), 0, 0
+    started = last_log = time.monotonic()
+    zeros = bytes(chunk)
+    for start, end in written + [(disk.size, disk.size)]:
+        while position < start:
+            n = min(chunk, start - position)
+            digest.update(zeros[:n])
+            position += n
+            done += n
+        while position < end:
+            n = min(chunk, end - position)
+            data = _read(disk, position, n)
+            if len(data) != n:
+                raise PreserveError(f"reading the {label} at {position}: {len(data)} of {n} bytes")
+            digest.update(data)
+            position += n
+            done += n
+            if log and time.monotonic() - last_log > 10:
+                rate = done / max(1e-6, time.monotonic() - started) / 1e6
+                log(f"  hashing the {label}: {done * 100 // max(1, disk.size)}% ({rate:.1f} MB/s, zeros included)")
+                last_log = time.monotonic()
+    return digest.hexdigest()
+
+
+def verify(source, copy, log, sha256: bool, compare_full: bool, hash_with=None) -> dict:
+    """compare(), then with --sha256 the copy's SHA-256, with --compare the source's too (they must match)."""
+    hash_with = hash_with or sha256_of
+    verification = compare(source, copy, log)
+    if sha256 or compare_full:
+        log("hashing the copy")
+        verification["sha256"] = hash_with(copy, log, "copy")
+        if compare_full:
+            log("hashing the source")
+            verification["source_sha256"] = hash_with(source, log, "source")
+            verification["full_match"] = verification["source_sha256"] == verification["sha256"]
+            verification["ok"] = verification["ok"] and verification["full_match"]
+    return verification
+
+
+def save_custody(record: dict, custody_dir: Path, filename: str) -> Path:
+    """The chain-of-custody record as JSON, readable by its owner only."""
+    text = json.dumps(record, indent=2) + "\n"
+    custody_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    local = custody_dir / filename
+    fd = os.open(local, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    return local
+
+
 def compare(source, copy, log, samples: int = SAMPLES) -> dict:
     """What can be checked cheaply: sizes, written ranges, sampled hashes, the volumes cdexp finds."""
     from .disk import volumes
@@ -322,15 +382,7 @@ def preserve(name: str, source_url: str, source_info: dict, account: str, contai
                                  blob_type=props.get("x-ms-blob-type"))
     log("copy finished; verifying")
     copy = RemoteDisk(read_url(account, container, blob))
-    verification = compare(source, copy, log)
-    if sha256 or compare_full:
-        log("hashing the copy")
-        verification["sha256"] = sha256_of(copy, log, "copy")
-        if compare_full:
-            log("hashing the source")
-            verification["source_sha256"] = sha256_of(source, log, "source")
-            verification["full_match"] = verification["source_sha256"] == verification["sha256"]
-            verification["ok"] = verification["ok"] and verification["full_match"]
+    verification = verify(source, copy, log, sha256, compare_full)
     record["verification"] = verification
     if verification.get("sha256"):
         meta = {"x-ms-meta-cdexpsource": name, "x-ms-meta-cdexppreserved": record["started"],
@@ -341,13 +393,8 @@ def preserve(name: str, source_url: str, source_info: dict, account: str, contai
     elif legal_hold or retention_days:
         record["protection"] = {"skipped": "the copy did not verify"}
     record["finished"] = _now()
-    text = json.dumps(record, indent=2) + "\n"
-    custody_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    local = custody_dir / f"{account}_{container}_{blob.replace('/', '_')}.custody.json"
-    fd = os.open(local, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-    store.put_block_blob(url + ".custody.json", text.encode(), "application/json")
+    local = save_custody(record, custody_dir, f"{account}_{container}_{blob.replace('/', '_')}.custody.json")
+    store.put_block_blob(url + ".custody.json", local.read_bytes(), "application/json")
     record["custody_file"] = str(local)
     log(f"chain-of-custody record: {local} and {account}/{container}/{blob}.custody.json")
     if not verification["ok"]:

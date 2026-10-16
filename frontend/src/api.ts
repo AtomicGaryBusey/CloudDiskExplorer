@@ -551,6 +551,14 @@ export const api = {
     name: string,
     body: { to: string; create_container?: boolean; sha256?: boolean; compare?: boolean; legal_hold?: string; retention_days?: number; resume?: boolean },
   ) => (await call<{ job: Job }>("POST", `/api/azure/opened/${enc(name)}/preserve`, body)).data.job,
+  awsPreserve: async (
+    name: string,
+    body: { to_region?: string; kms_key?: string; lock_days?: number; sha256?: boolean; compare?: boolean; resume?: boolean },
+  ) => (await call<{ job: Job }>("POST", `/api/aws/opened/${enc(name)}/preserve`, body)).data.job,
+  gcpPreserve: async (
+    name: string,
+    body: { to_project: string; snapshot_name?: string; storage_location?: string; sha256?: boolean; compare?: boolean; resume?: boolean },
+  ) => (await call<{ job: Job }>("POST", `/api/gcp/opened/${enc(name)}/preserve`, body)).data.job,
   azureClose: async (name: string, deleteSnapshot: boolean) =>
     (await call<{ closed: string }>("POST", `/api/azure/opened/${enc(name)}/close`, { delete_snapshot: deleteSnapshot }))
       .data,

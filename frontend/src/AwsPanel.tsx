@@ -1,4 +1,4 @@
-// The AWS view: `cdexp aws accounts`, `disks`, `open` and `close`, through the AWS CLI's sign-in (a profile).
+// The AWS view: `cdexp aws accounts`, `disks`, `open`, `preserve` and `close`, through the AWS CLI's sign-in (a profile).
 import { useCallback, useEffect, useState } from "react";
 import {
   Button,
@@ -18,10 +18,10 @@ import {
   Spinner,
   Tooltip,
 } from "@fluentui/react-components";
-import { ArrowClockwise20Regular, Delete16Regular, Open16Regular } from "@fluentui/react-icons";
+import { ArrowClockwise20Regular, Delete16Regular, Open16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
 import { api, type AwsIdentity, type AwsOpened, type AwsResource, type Job } from "./api";
 
-type Dialogs = { kind: "open"; resource: AwsResource } | { kind: "close"; name: string; opened: AwsOpened } | null;
+type Dialogs = { kind: "open"; resource: AwsResource } | { kind: "close"; name: string; opened: AwsOpened } | { kind: "preserve"; name: string; opened: AwsOpened } | null;
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -154,6 +154,9 @@ export function AwsPanel({
                   {o.created_by_cdexp ? " · snapshot made by Cloud Disk Explorer" : ""}
                 </span>
                 <span className="actions">
+                  <Button size="small" icon={<ShieldCheckmark16Regular />} onClick={() => setDialog({ kind: "preserve", name, opened: o })}>
+                    Preserve…
+                  </Button>
                   <Button size="small" icon={<Delete16Regular />} onClick={() => setDialog({ kind: "close", name, opened: o })}>
                     Close…
                   </Button>
@@ -246,6 +249,18 @@ export function AwsPanel({
             setDialog(null);
             onStarted(job);
             notify(`Opening ${dialog.resource.name ?? dialog.resource.id}; see Activities`, "info");
+          }}
+        />
+      )}
+      {dialog?.kind === "preserve" && (
+        <PreserveDialog
+          name={dialog.name}
+          opened={dialog.opened}
+          onClose={() => setDialog(null)}
+          onStarted={(job) => {
+            setDialog(null);
+            onStarted(job);
+            notify(`Preserving ${dialog.name}; see Activities`, "info");
           }}
         />
       )}
@@ -438,6 +453,87 @@ function CloseDialog({
               </Button>
               <Button appearance="primary" type="submit" disabled={busy} icon={busy ? <Spinner size="tiny" /> : undefined}>
                 {deleteSnapshot ? "Close and delete snapshot" : "Close"}
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </form>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+function PreserveDialog({ name, opened, onClose, onStarted }: { name: string; opened: AwsOpened; onClose: () => void; onStarted: (job: Job) => void }) {
+  const [region, setRegion] = useState("");
+  const [kms, setKms] = useState("");
+  const [days, setDays] = useState("");
+  const [sha, setSha] = useState(false);
+  const [compare, setCompare] = useState(false);
+  const [resume, setResume] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onStarted(
+        await api.awsPreserve(name, {
+          ...(region.trim() ? { to_region: region.trim() } : {}),
+          ...(kms.trim() ? { kms_key: kms.trim() } : {}),
+          ...(days.trim() ? { lock_days: Number(days.trim()) } : {}),
+          ...(sha || compare ? { sha256: true } : {}),
+          ...(compare ? { compare: true } : {}),
+          ...(resume ? { resume: true } : {}),
+        }),
+      );
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && !busy && onClose()} modalType="modal">
+      <DialogSurface style={{ maxWidth: 560 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <DialogBody>
+            <DialogTitle>Preserve {name}</DialogTitle>
+            <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <span>
+                Copies {opened.snapshot} inside AWS (CopySnapshot, in the same account), then checks the copy through the
+                EBS direct APIs and writes a chain-of-custody record in the config folder
+                (<span className="mono">cdexp aws preserve</span>). The copy is tagged, and billed, like any snapshot.
+              </span>
+              <Field label="Region for the copy (optional)" hint={`Default: ${opened.region}, the snapshot's own.`}>
+                <Input className="mono" value={region} onChange={(_, d) => setRegion(d.value)} placeholder={opened.region} />
+              </Field>
+              <Field label="KMS key (optional)" hint="Encrypt the copy with this key (ID, ARN or alias).">
+                <Input className="mono" value={kms} onChange={(_, d) => setKms(d.value)} />
+              </Field>
+              <Field
+                label="Lock in governance mode for N days (optional)"
+                hint="Set once the copy verifies. Users with the IAM permission can still remove it; compliance mode, which nobody can undo, is never set."
+              >
+                <Input className="mono" value={days} onChange={(_, d) => setDays(d.value.replace(/[^0-9]/g, ""))} />
+              </Field>
+              <Checkbox checked={sha} onChange={(_, d) => setSha(!!d.checked)} label="SHA-256 of the whole copy (reads its written blocks)" />
+              <Checkbox checked={compare} onChange={(_, d) => setCompare(!!d.checked)} label="Also hash the source and require a match (reads it too)" />
+              <Checkbox checked={resume} onChange={(_, d) => setResume(!!d.checked)} label="Resume: wait for and verify a copy an earlier run started" />
+              {error && (
+                <MessageBar intent="error">
+                  <MessageBarBody>{error}</MessageBarBody>
+                </MessageBar>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={onClose} disabled={busy}>
+                Cancel
+              </Button>
+              <Button appearance="primary" type="submit" disabled={busy}>
+                Preserve
               </Button>
             </DialogActions>
           </DialogBody>

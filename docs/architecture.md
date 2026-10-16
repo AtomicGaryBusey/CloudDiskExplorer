@@ -126,7 +126,7 @@ module's docstring says more):
 | Sources and containers | `inner.py` (a file inside another source, as a disk), `parts.py` (split sets read as one disk), `floppy.py` (ImageDisk and Teledisk containers; DOS 1.x and Atari ST FAT floppies), `spaces.py` (Storage Spaces virtual disks), `planners.py` (batched prefetch for the optical and Apple file systems) |
 | NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `vssfix.py` (runtime patches for dissect bugs), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
 | Analyses | `ops.py` (shared by the CLI and the GUI), `allocation.py`, `extendcheck.py`, `volcheck.py` (`check-volume`), `diskcheck.py` (`check-disk`), `timecheck.py`, `timestamps.py`, `history.py` (`check-times`), `indexslack.py` (`$I30` slack), `journal.py` (the change journal; rules in `rules/`) |
-| Azure evidence | `preserve.py` (`azure preserve`: a server-side copy into a container the investigator names) |
+| Cloud evidence | `preserve.py` (`azure preserve`: a server-side copy into a container the investigator names; the checks and the custody record that `aws preserve` and `gcp preserve` reuse) |
 | Archives (`cdexp/archive/`) | `__init__.py` (recognition, `open_archive`), `zip.py`, `tar.py`, `sevenzip.py`, `cab.py`, `rar.py` and `rardec.py`, `retro.py` (Amiga ADF and RDB, Commodore disks), `stream.py` (seekable decompression), `crypto.py` (password decryption), `external.py` (bsdtar or 7-Zip for methods not decompressed here), `check.py` (`check-archive`) |
 | ReFS (`cdexp/refs/`) | `__init__.py` (recognition, `open_refs`), `minstore.py` (3.x metadata layer), `fs.py` (3.x files and directories), `v1.py` (1.x reader), `history.py` (deleted and renamed entries), `mlog.py` (the redo log), `check.py` and `allocation.py` (`check-volume`) |
 
@@ -515,7 +515,9 @@ See [azure/access-and-snapshots.md](azure/access-and-snapshots.md).
 `preserve.py` (`azure preserve NAME --to ACCOUNT/CONTAINER[/BLOB]`) is the one command that writes data blobs:
 it asks Azure Storage to copy the source with Copy Blob into a container the user names (Azure to Azure, not
 through this computer), checks the copy, and uploads a chain-of-custody record beside it. It authenticates with
-the signed-in identity (`az login`), never a storage account key.
+the signed-in identity (`az login`), never a storage account key. `cli.aws_preserve` (CopySnapshot in the
+same account, an optional governance-mode lock) and `cli.gcp_preserve` (a temporary disk and a snapshot in an
+evidence project) reuse its `verify`, `sha256_by_reading` and `save_custody`; their custody records stay local.
 
 `aws.py` uses boto3 with the AWS CLI's credential chain (`--profile`, `aws login`, SSO, environment);
 nothing is stored. `cli.aws_open` snapshots a volume only with `--snapshot` (tagged

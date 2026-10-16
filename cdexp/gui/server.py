@@ -614,6 +614,62 @@ class App:
         job = self.jobs.start("gcp", f"Close {name}", work, disk=name)
         return {"job": job.to_json()}
 
+    def aws_preserve(self, name: str, body: dict) -> dict:
+        """`cdexp aws preserve` as a job: EBS copies the snapshot, then the checks; minutes to hours."""
+        if name not in cli._aws_state():
+            raise ApiError(404, f"{name!r} was not opened with aws open", "not_found")
+        region, kms, days = body.get("to_region"), body.get("kms_key"), body.get("lock_days")
+        if region is not None and (not isinstance(region, str) or not re.fullmatch(r"[a-z]{2}(-[a-z]+)+-\d", region)):
+            raise ApiError(400, "to_region must be an AWS region such as us-west-2", "bad_request")
+        if kms is not None and (not isinstance(kms, str) or not re.fullmatch(r"[A-Za-z0-9:/_\-]{1,2048}", kms)):
+            raise ApiError(400, "kms_key must be a KMS key ID, ARN or alias", "bad_request")
+        if days is not None and (not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 36500):
+            raise ApiError(400, "lock_days must be 1 to 36500", "bad_request")
+        flags = {k: body.get(k) is True for k in ("sha256", "compare", "resume")}
+
+        def work(job):
+            record = _aws_call(lambda: cli.aws_preserve(
+                name, lambda message: job.update(str(message).strip(), None), to_region=region, kms_key=kms,
+                lock_days=days, sha256=flags["sha256"], compare_full=flags["compare"], resume=flags["resume"]))
+            job.meta["custody"] = record["custody_file"]
+            d = record["destination"]
+            return (f"Preserved {name} as {d['snapshot']} ({d['region']}), verified"
+                    + (f"; SHA-256 {record['verification']['sha256']}" if record["verification"].get("sha256") else "")
+                    + ("; locked in governance mode" if (record.get("protection") or {}).get("lock") else "")
+                    + f"; custody record {record['custody_file']}")
+
+        job = self.jobs.start("aws", f"Preserve {name}" + (f" to {region}" if region else ""), work, disk=name)
+        return {"job": job.to_json()}
+
+    def gcp_preserve(self, name: str, body: dict) -> dict:
+        """`cdexp gcp preserve` as a job: a temporary disk and a snapshot in the evidence project, then the checks."""
+        if name not in cli._gcp_state():
+            raise ApiError(404, f"{name!r} was not opened with gcp open", "not_found")
+        project, snapshot, location = body.get("to_project"), body.get("snapshot_name"), body.get("storage_location")
+        if not isinstance(project, str) or not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project):
+            raise ApiError(400, "to_project must be a Google Cloud project ID", "bad_request")
+        if snapshot is not None and (not isinstance(snapshot, str) or not re.fullmatch(r"[a-z]([-a-z0-9]{0,61}[a-z0-9])?", snapshot)):
+            raise ApiError(400, "snapshot_name: lowercase letters, digits and hyphens, starting with a letter", "bad_request")
+        if location is not None and (not isinstance(location, str) or not re.fullmatch(r"[a-z0-9-]{2,40}", location)):
+            raise ApiError(400, "storage_location must be a region or multi-region such as us or us-central1",
+                           "bad_request")
+        flags = {k: body.get(k) is True for k in ("sha256", "compare", "resume")}
+
+        def work(job):
+            record = _gcp_call(lambda: cli.gcp_preserve(
+                name, project, lambda message: job.update(str(message).strip(), None), snapshot_name=snapshot,
+                storage_location=location, sha256=flags["sha256"], compare_full=flags["compare"],
+                resume=flags["resume"]))
+            job.meta["custody"] = record["custody_file"]
+            d, v = record["destination"], record["verification"]
+            return (f"Preserved {name} as {d['project']}/{d['snapshot']}, verified"
+                    + ("" if v.get("content_checked") else " (provenance and size; not read)")
+                    + (f"; SHA-256 {v['sha256']}" if v.get("sha256") else "")
+                    + f"; custody record {record['custody_file']}")
+
+        job = self.jobs.start("gcp", f"Preserve {name} to {project}", work, disk=name)
+        return {"job": job.to_json()}
+
     def start_export(self, name, label, body):
         state = self.volume(name, label)
         paths = body.get("paths")
@@ -1015,6 +1071,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(202, app.gcp_open(self._body()))
             case ("POST", "gcp", "opened", name, "close"):
                 return self._json(202, app.gcp_close(name, self._body()))
+            case ("POST", "gcp", "opened", name, "preserve"):
+                return self._json(202, app.gcp_preserve(name, self._body()))
             case ("GET", "aws", "profiles"):
                 return self._json(200, {"profiles": _aws_profiles(), "default": os.environ.get("AWS_PROFILE")})
             case ("GET", "aws", "identity"):
@@ -1034,6 +1092,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, cli._aws_state())
             case ("POST", "aws", "open"):
                 return self._json(202, app.aws_open(self._body()))
+            case ("POST", "aws", "opened", name, "preserve"):
+                return self._json(202, app.aws_preserve(name, self._body()))
             case ("POST", "aws", "opened", name, "close"):
                 body = self._body()
                 entry = cli._aws_state().get(name)

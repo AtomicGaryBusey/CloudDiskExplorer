@@ -193,7 +193,7 @@ A background index build or export.
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | string | Sequential ID, unique for the server's lifetime |
-| `kind` | string | `index`, `export` (also `collect` with an output folder), `analysis`, `azure`, `aws` (`aws open`) or `gcp` (`gcp open`, `gcp close`) |
+| `kind` | string | `index`, `export` (also `collect` with an output folder), `analysis`, `azure`, `aws` (`aws open`, `aws preserve`) or `gcp` (`gcp open`, `gcp close`, `gcp preserve`) |
 | `title` | string | Human-readable description |
 | `progress` | number or null | 0.0 to 1.0, or `null` when unknown. `1.0` when done. |
 | `status` | string | `running`, `done`, `error` or `cancelled` |
@@ -204,6 +204,7 @@ A background index build or export.
 | `result` | object | Finished analyses: `{"rows": N, "formats": [...]}` |
 | `disk`, `volume` | string, string or null | The disk name and volume label (`null` for disk-level analyses: `pageranges`, `check-disk`) |
 | `output` | string | Exports only: the output folder |
+| `custody` | string | Finished `azure preserve`, `aws preserve` and `gcp preserve` jobs: the path of the chain-of-custody record |
 | `errors` | array of strings | Exports only, once the export has finished (not after cancellation or an unexpected error): up to 100 per-file error messages |
 
 Index build progress comes from the build's own log lines. `progress` is set while a `N/M chunks`
@@ -249,6 +250,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/gcp/resources`](#google-cloud) | 200 | Disks and snapshots in a project (`gcp disks`) |
 | `GET` | [`/api/gcp/opened`](#google-cloud) | 200 | Names opened with `gcp open` (reader VMs running) |
 | `POST` | [`/api/gcp/open`](#google-cloud) | 202 | Start a reader VM for a snapshot (optionally snapshot a disk first) |
+| `POST` | [`/api/gcp/opened/{name}/preserve`](#google-cloud) | 202 | Make a snapshot of it in an evidence project, check it and record the chain of custody (`gcp preserve`) |
 | `POST` | [`/api/gcp/opened/{name}/close`](#google-cloud) | 202 | Delete the reader VM and its disk; optionally a snapshot Cloud Disk Explorer created |
 | `GET` | [`/api/gcp/leftovers`](#google-cloud) | 200 | Reader disks no VM uses (left at a reader's time limit) |
 | `POST` | [`/api/gcp/cleanup`](#google-cloud) | 200 | Delete them (`gcp cleanup --yes`) |
@@ -257,6 +259,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/aws/resources`](#aws) | 200 | EBS volumes and the account's snapshots in a region (`aws disks`) |
 | `GET` | [`/api/aws/opened`](#aws) | 200 | Names opened with `aws open` |
 | `POST` | [`/api/aws/open`](#aws) | 202 | Save an EBS snapshot (optionally snapshot a volume first) |
+| `POST` | [`/api/aws/opened/{name}/preserve`](#aws) | 202 | Copy it inside the account, verify it, optionally lock it in governance mode, and record the chain of custody (`aws preserve`) |
 | `POST` | [`/api/aws/opened/{name}/close`](#aws) | 200 | Forget it; optionally delete a snapshot Cloud Disk Explorer created |
 | `GET` | [`/api/jobs`](#get-apijobs) | 200 | List jobs |
 | `DELETE` | [`/api/jobs`](#delete-apijobs) | 200 | Clear finished jobs |
@@ -707,8 +710,8 @@ same options, and save their results in the same formats, byte for byte.
 | `timeline` | Timeline… | analysis `timeline` |
 | `check-volume`, `check-times`, `journal`, `index-slack`, `mlog`, `check-archive` | Analyze menu | analyses of the same names |
 | `azure tenants`, `blobs`, `disks`, `open`, `renew`, `preserve`, `close`, `locate`, `place` | Azure view and the Explorer tree | `/api/azure/...`, `POST /api/disks/{disk}/locate`, `place` |
-| `aws accounts`, `disks`, `open`, `close` | AWS view | `/api/aws/...` |
-| `gcp projects`, `disks`, `open`, `close`, `cleanup` | Google Cloud view | `/api/gcp/...` |
+| `aws accounts`, `disks`, `open`, `preserve`, `close` | AWS view | `/api/aws/...` |
+| `gcp projects`, `disks`, `open`, `preserve`, `close`, `cleanup` | Google Cloud view | `/api/gcp/...` |
 | `check-disk` | Check disk… | analysis `check-disk` (disk-level) |
 | `about` | About (title bar) | `GET /api/info` (`about`) |
 | `gui`, `--version` | — (the GUI itself; the title bar shows the version) | `GET /api/info` |
@@ -804,6 +807,12 @@ each must be 1-64 characters of letters, digits, `_`, `.`, `@`, `+` or `-` (`400
   (that writes to the account: a snapshot tagged `CreatedBy=CloudDiskExplorer`), else the job fails with
   the CLI's message. `400 bad_request` without a target, `400 bad_name`, `409 name_taken` when the name
   is already saved.
+- `POST /api/aws/opened/{name}/preserve` `{"to_region": REGION, "kms_key": KEY, "lock_days": 1-36500, "sha256",
+  "compare", "resume": bool}`, all optional (`aws preserve`): `202 {"job"}`, kind `aws`; the finished job
+  carries `custody`, the path of the chain-of-custody record. `to_region` must look like `eu-central-1`,
+  `kms_key` a KMS key ID, ARN or alias, `lock_days` an integer (`400 bad_request` otherwise); `404 not_found`
+  for a name not opened with `aws open`. A check that fails, or an existing copy without `resume`, fails
+  the job with the CLI's message.
 - `POST /api/aws/opened/{name}/close` `{"delete_snapshot": bool}`: `{"closed": name}`. `404 not_found`
   for a name not opened with `aws open`; deleting a snapshot Cloud Disk Explorer did not create is
   refused (`409 not_ours`).
@@ -834,6 +843,13 @@ digits or `-`; `400 bad_request`).
   `cdexp-role=reader`) that no VM uses: left when Google deleted their reader at its time limit.
 - `POST /api/gcp/cleanup` `{"project"}`: deletes them, forgets the names that read them, and deletes the
   IAP firewall rule when no reader is left (`gcp cleanup --yes`); `200 {"deleted": [disk names]}`.
+- `POST /api/gcp/opened/{name}/preserve` `{"to_project": PROJECT, "snapshot_name": NAME, "storage_location":
+  LOCATION, "sha256", "compare", "resume": bool}` (`gcp preserve`): `202 {"job"}`, kind `gcp`; the finished
+  job carries `custody`, the path of the chain-of-custody record. `to_project` is required and must be a
+  project ID; `snapshot_name` must be a lower-case letter, then up to 62 lower-case letters, digits or `-`;
+  `storage_location` a region or multi-region such as `us` (`400 bad_request` otherwise); `404 not_found`
+  for a name not opened with `gcp open`. A check that fails, or an existing snapshot of that name without
+  `resume`, fails the job with the CLI's message.
 - `POST /api/gcp/opened/{name}/close` `{"delete_snapshot": bool}`: `202 {"job": Job}` (kind `gcp`): deletes
   the reader VM and its disk, or only detaches and deletes this disk when the reader serves other names.
   `404 not_found` for a name not opened with `gcp open`; deleting a snapshot Cloud Disk Explorer did not

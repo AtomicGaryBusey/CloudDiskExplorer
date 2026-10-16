@@ -14,9 +14,11 @@ evidence with Cloud Disk Explorer.
 | `cdexp azure close` | Revokes access. With `--delete-snapshot`, deletes a snapshot that Cloud Disk Explorer created, and nothing else |
 | Reading an EBS snapshot (`ebs://`) | `ListSnapshotBlocks` and `GetSnapshotBlock` only; each block's SHA-256 from AWS is checked |
 | `cdexp aws open VOLUME --snapshot` | Creates a snapshot of the volume, tagged `CreatedBy=CloudDiskExplorer`. The volume isn't modified |
+| `cdexp aws preserve` | Reads the source (EBS copies it with CopySnapshot; the checks read it through the EBS direct APIs). Writes a copy in the same account, tagged `CreatedBy=CloudDiskExplorer-preserve`, and with `--lock-days` a governance-mode lock on it. The custody record stays on this computer |
 | `cdexp aws close --delete-snapshot` | Deletes a snapshot Cloud Disk Explorer created (recorded and tagged), and nothing else |
 | `cdexp gcp open` | Makes a **copy**: a new disk from the snapshot, attached read-only to a reader VM. The snapshot and the source disk aren't modified; what is read is that copy |
 | `cdexp gcp open DISK --snapshot` | Also creates a snapshot of the disk, labelled `created-by=clouddiskexplorer` |
+| `cdexp gcp preserve` | Reads the source snapshot (a temporary disk is made from it). Writes, in the evidence project, the temporary disk (deleted) and the copy, labelled `created-by=clouddiskexplorer-preserve`; with `--sha256` or `--compare`, a reader VM for the copy, closed afterwards. Without those flags the content is not read: only status, size and Google's provenance are checked. The custody record stays on this computer |
 | `cdexp gcp close`, `gcp cleanup` | Delete the reader VM and the disk copy (and, with `--delete-snapshot`, a snapshot Cloud Disk Explorer took), nothing else |
 | Optical and Apple images (ISO, BIN/CUE, MDF/MDS, NRG, CloneCD, DMG) | Read only, like any image; a DMG is decompressed in memory, chunk by chunk |
 

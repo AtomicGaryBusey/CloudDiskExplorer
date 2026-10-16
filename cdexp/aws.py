@@ -1,8 +1,10 @@
 """Amazon EC2 and EBS through boto3 (`cdexp aws ...` and the GUI's AWS view).
 
 Credentials come from boto3's usual chain: `--profile` (or AWS_PROFILE), `aws login`, SSO, the environment.
-Cloud Disk Explorer never stores them. Every call here only reads, except `create_snapshot` and
-`delete_snapshot`; snapshots it creates are tagged `CreatedBy=CloudDiskExplorer`, and it deletes no others.
+Cloud Disk Explorer never stores them. Every call here only reads, except `create_snapshot`, `delete_snapshot`
+and, for `aws preserve`, `copy_snapshot`, `tag` and `lock_governance`; snapshots it creates are tagged
+`CreatedBy=CloudDiskExplorer`, and it deletes no others. Preserved copies are tagged
+`CreatedBy=CloudDiskExplorer-preserve` instead, so that `aws close --delete-snapshot` never deletes one.
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 from .ebs import client as _client
 
 TAG_KEY, TAG_VALUE = "CreatedBy", "CloudDiskExplorer"
+PRESERVED = "CloudDiskExplorer-preserve"
 
 
 class AwsError(Exception):
@@ -23,7 +26,7 @@ def _call(func, *args, **kwargs):
         name = type(exc).__name__
         if name == "MissingDependencyException":
             raise AwsError(f"{exc} (pip install \"CloudDiskExplorer[aws]\" includes it)") from None
-        if name in ("NoCredentialsError", "TokenRetrievalError", "UnauthorizedSSOTokenError"):
+        if name in ("NoCredentialsError", "TokenRetrievalError", "UnauthorizedSSOTokenError", "LoginRefreshRequired"):
             raise AwsError("no AWS credentials: sign in with `aws login --profile PROFILE` (or `aws sso login`) "
                            "and pass --profile") from None
         if name == "ProfileNotFound":
@@ -164,3 +167,70 @@ def wait_readable(snapshot_id: str, region: str | None, profile: str | None, log
             log("waiting for the EBS direct APIs to see the snapshot (they lag EC2 by a minute or two)")
             told = True
         time.sleep(10)
+
+
+# -- aws preserve -------------------------------------------------------------------------------------------------
+
+def describe_snapshot(snapshot_id: str, region: str | None, profile: str | None) -> dict:
+    reply = _call(ec2(region, profile).describe_snapshots, SnapshotIds=[snapshot_id])
+    if not reply["Snapshots"]:
+        raise AwsError(f"no snapshot {snapshot_id} in {region}")
+    snapshot = reply["Snapshots"][0]
+    return {"id": snapshot["SnapshotId"], "state": snapshot["State"], "progress": snapshot.get("Progress"),
+            "volume": snapshot.get("VolumeId"), "size_gib": snapshot.get("VolumeSize"),
+            "encrypted": snapshot.get("Encrypted", False), "kms_key": snapshot.get("KmsKeyId"),
+            "owner": snapshot.get("OwnerId"), "started": str(snapshot.get("StartTime", "")),
+            "description": snapshot.get("Description", ""), "tags": _tags(snapshot)}
+
+
+def find_copies(source_id: str, region: str | None, profile: str | None) -> list[dict]:
+    """Copies an earlier `aws preserve` started of `source_id` in `region` (for --resume)."""
+    found = _pages(ec2(region, profile), "describe_snapshots", "Snapshots", OwnerIds=["self"],
+                   Filters=[{"Name": "tag:cdexp-copy-of", "Values": [source_id]},
+                            {"Name": f"tag:{TAG_KEY}", "Values": [PRESERVED]}])
+    return sorted(({"id": s["SnapshotId"], "state": s["State"], "started": str(s.get("StartTime", ""))} for s in found),
+                  key=lambda s: s["started"])
+
+
+def copy_snapshot(source_id: str, source_region: str, region: str, profile: str | None, description: str,
+                  tags: dict, kms_key: str | None = None) -> str:
+    """CopySnapshot into `region` of the same account (the copy is made by EBS, not through this computer)."""
+    kwargs: dict = {"SourceSnapshotId": source_id, "SourceRegion": source_region, "Description": description[:255],
+                    "TagSpecifications": [{"ResourceType": "snapshot",
+                                           "Tags": [{"Key": k, "Value": v} for k, v in tags.items()]}]}
+    if kms_key:
+        kwargs.update(Encrypted=True, KmsKeyId=kms_key)
+    return _call(ec2(region, profile).copy_snapshot, **kwargs)["SnapshotId"]
+
+
+def wait_copied(snapshot_id: str, region: str, profile: str | None, log, poll: float = 15,
+                timeout: float | None = None) -> dict:
+    import time
+
+    started, last = time.monotonic(), None
+    while True:
+        snapshot = describe_snapshot(snapshot_id, region, profile)
+        if snapshot["state"] == "completed":
+            return snapshot
+        if snapshot["state"] == "error":
+            raise AwsError(f"the copy {snapshot_id} failed (state error)")
+        if snapshot["progress"] != last:
+            log(f"  copying: {snapshot['progress'] or '0%'}")
+            last = snapshot["progress"]
+        if timeout is not None and time.monotonic() - started > timeout:
+            raise AwsError(f"the copy {snapshot_id} is still running; rerun with --resume to wait for it and verify")
+        time.sleep(poll)
+
+
+def tag(snapshot_id: str, region: str, profile: str | None, tags: dict) -> None:
+    _call(ec2(region, profile).create_tags, Resources=[snapshot_id],
+          Tags=[{"Key": k, "Value": v} for k, v in tags.items()])
+
+
+def lock_governance(snapshot_id: str, region: str, profile: str | None, days: int) -> dict:
+    """An EBS snapshot lock in governance mode: users with the IAM permission can still remove it. Compliance
+    mode, which nobody can undo once its cooling-off period ends, is never set here."""
+    reply = _call(ec2(region, profile).lock_snapshot, SnapshotId=snapshot_id, LockMode="governance",
+                  LockDuration=days)
+    return {"mode": reply.get("LockMode"), "state": reply.get("LockState"), "days": reply.get("LockDuration"),
+            "expires": str(reply.get("LockExpiresOn", "")), "created": str(reply.get("LockCreatedOn", ""))}

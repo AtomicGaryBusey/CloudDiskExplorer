@@ -32,6 +32,18 @@ record and the snapshot's `CreatedBy=CloudDiskExplorer` tag.
 
 There is no `renew`: nothing is granted, so nothing expires except the sign-in itself.
 
+`aws preserve` (`cli.aws_preserve`) copies a saved snapshot with `CopySnapshot`, in the same account, to the
+same region or `--to-region`. The copy is tagged `CreatedBy=CloudDiskExplorer-preserve` (`aws.PRESERVED`),
+not `CreatedBy=CloudDiskExplorer`, so `aws close --delete-snapshot` never deletes it; its `cdexp-copy-of`
+tag lets `--resume` find it again. Once the copy is `completed` and the EBS direct APIs see it, both
+snapshots are read as `EbsSnapshotDisk`s and checked with `preserve.verify` (size, the written-block lists,
+sampled ranges, volumes; with `--sha256` and `--compare`, `preserve.sha256_by_reading`). `--lock-days`
+sets an EBS snapshot lock in governance mode (`aws.lock_governance`) only after the copy verifies; compliance
+mode is never set. The custody record is saved locally only. Copying to another account is not done: it
+would need a second account to test.
+
+Tested live on 2026-10-16 in the owner's test account (us-east-2): a 1 GiB snapshot copied and verified with `--compare` (copy and source SHA-256 equal, and equal to the test image's) and locked for one day; AWS refused to delete the locked copy, which was then unlocked and deleted.
+
 ## Testing
 
 - Offline: `tests/test_ebs.py` serves `multi-fs.img.gz` through a stub EBS client (paged listing,
@@ -48,3 +60,4 @@ There is no `renew`: nothing is granted, so nothing expires except the sign-in i
 - Snapshots shared from another account (they list with `--owner-ids`; reading needs the KMS key
   shared too).
 - Marketplace AMI snapshots, which the EBS direct APIs refuse.
+- `aws preserve` to another account (see above).

@@ -116,6 +116,21 @@ the name and removed the firewall rule.
 An *idle* timeout was considered and left out: the reader has no service account, so it cannot delete
 itself, and stopping itself would end the VM charge but keep the disk billed.
 
+## Preserving a snapshot (2026-10-16)
+
+Google has no snapshot-to-snapshot copy, so `gcp preserve` (`cli.gcp_preserve`, `gcp.copy_snapshot`) makes a
+temporary disk from the source snapshot in the evidence project (labelled `cdexp-role=preserve-temp`),
+snapshots it, and deletes it. The copy is labelled `created-by=clouddiskexplorer-preserve`
+(`gcp.PRESERVED_LABEL`), not `created-by=clouddiskexplorer`, so `gcp close --delete-snapshot` never deletes
+it. Without reading anything, the checks are the copy's `READY` status, its size, and Google's provenance:
+the temporary disk's `sourceSnapshotId` is the source snapshot's ID, and the copy's `sourceDiskId` is the
+temporary disk's ID. `--sha256` opens the copy through a reader VM (`gcp open`) and hashes it; `--compare`
+also reads the source through NAME's reader and runs `preserve.verify` on the two. Google has no snapshot
+lock: the evidence project's IAM protects the copy.
+
+Tested live on 2026-10-16 in the owner's test project: a 1 GiB snapshot preserved with `--compare`; the
+SHA-256 of the copy and of the source were equal, and equal to the test image's.
+
 ## A real Windows disk (2026-10-12)
 
 A Windows Server 2022 Datacenter VM (10.0.20348, e2-standard-2, 50 GB pd-balanced boot disk, no external

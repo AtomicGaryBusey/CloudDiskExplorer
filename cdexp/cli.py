@@ -2100,6 +2100,100 @@ def aws_close(name: str, delete_snapshot: bool, log) -> None:
     log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
 
 
+@_aws
+def cmd_aws_preserve(args):
+    record = aws_preserve(args.name, log, to_region=args.to_region, kms_key=args.kms_key, lock_days=args.lock_days,
+                          sha256=args.sha256, compare_full=args.compare, resume=args.resume,
+                          custody_dir=Path(args.custody_dir).expanduser() if args.custody_dir else None)
+    v = record["verification"]
+    d = record["destination"]
+    print(f"preserved {args.name} as {d['snapshot']} ({d['region']}): {'verified' if v['ok'] else 'NOT verified'}")
+    if v.get("sha256"):
+        print(f"sha256    {v['sha256']}")
+    print(f"custody   {record['custody_file']}")
+
+
+def _preserve_command(cloud: str, name: str, options: dict) -> str:
+    """The command line a preserve record names (what was asked, without secrets)."""
+    text = f"cdexp {cloud} preserve {name}"
+    for flag, value in options.items():
+        if value is True:
+            text += f" --{flag}"
+        elif value not in (None, False):
+            text += f" --{flag} {value}"
+    return text
+
+
+def aws_preserve(name: str, log, to_region: str | None = None, kms_key: str | None = None,
+                 lock_days: int | None = None, sha256: bool = False, compare_full: bool = False, resume: bool = False,
+                 custody_dir: Path | None = None) -> dict:
+    """`aws preserve`: copy a saved EBS snapshot (CopySnapshot, in the same account; the same or another region),
+    verify the copy through the EBS direct APIs, optionally lock it in governance mode, and record it."""
+    import socket
+
+    from . import __version__, aws, ebs, preserve
+
+    entry = _aws_state().get(name)
+    if entry is None:
+        raise SystemExit(f"{name!r} was not opened with `cdexp aws open`")
+    if lock_days is not None and not 1 <= lock_days <= 36500:
+        raise SystemExit("--lock-days is 1 to 36500")
+    source_id, source_region, profile = entry["snapshot"], entry["region"], entry.get("profile")
+    region = to_region or source_region
+    command = _preserve_command("aws", name, {"to-region": to_region, "kms-key": kms_key, "lock-days": lock_days,
+                                              "sha256": sha256, "compare": compare_full, "resume": resume})
+    try:
+        me = aws.identity(profile, source_region)
+        record: dict = {"tool": "Cloud Disk Explorer", "version": __version__, "command": command,
+                        "examiner": me["arn"], "host": socket.gethostname(), "started": preserve._now(),
+                        "source": {"name": name, "cloud": "aws", "account": me["account"], "region": source_region,
+                                   **aws.describe_snapshot(source_id, source_region, profile)}}
+        record["source"].pop("tags", None)
+        earlier = aws.find_copies(source_id, region, profile)
+        if earlier and not resume:
+            raise SystemExit(f"{source_id} already has a preserved copy in {region} ({earlier[-1]['id']}, "
+                             f"{earlier[-1]['state']}); --resume waits for and verifies it")
+        if earlier:
+            copy_id = earlier[-1]["id"]
+            log(f"waiting for the copy started earlier ({copy_id})")
+            resumed = "the copy was started by an earlier run; this run waited for it and verified"
+        else:
+            tags = {aws.TAG_KEY: aws.PRESERVED, "cdexp-copy-of": source_id, "cdexp-source": name[:255],
+                    "cdexp-preserved": record["started"], "Name": f"cdexp preserve of {source_id}"}
+            log(f"copying {source_id} ({source_region}) to {region}" + (" with your KMS key" if kms_key else ""))
+            copy_id = aws.copy_snapshot(source_id, source_region, region, profile,
+                                        f"Cloud Disk Explorer preserved copy of {source_id} ({name})", tags, kms_key)
+            resumed = None
+        copied = aws.wait_copied(copy_id, region, profile, log)
+        record["destination"] = {"cloud": "aws", "account": me["account"], "region": region, "snapshot": copy_id,
+                                 "state": copied["state"], "encrypted": copied["encrypted"],
+                                 "kms_key": copied["kms_key"], "started": copied["started"]}
+        if resumed:
+            record["destination"]["resumed"] = resumed
+        aws.wait_readable(copy_id, region, profile, log)
+        log("copy finished; verifying through the EBS direct APIs")
+        source = ebs.EbsSnapshotDisk(ebs.make_source(source_id, source_region, profile))
+        copy = ebs.EbsSnapshotDisk(ebs.make_source(copy_id, region, profile))
+        verification = preserve.verify(source, copy, log, sha256, compare_full, hash_with=preserve.sha256_by_reading)
+        record["verification"] = verification
+        if verification.get("sha256"):
+            aws.tag(copy_id, region, profile, {"cdexp-sha256": verification["sha256"]})
+        if verification["ok"] and lock_days:
+            log(f"locking {copy_id} in governance mode for {lock_days} days")
+            record["protection"] = {"lock": aws.lock_governance(copy_id, region, profile, lock_days)}
+        elif lock_days:
+            record["protection"] = {"skipped": "the copy did not verify"}
+    except preserve.PreserveError as exc:
+        raise SystemExit(f"preserve: {exc}")
+    record["finished"] = preserve._now()
+    local = preserve.save_custody(record, custody_dir or CONFIG / "custody", f"aws_{region}_{copy_id}.custody.json")
+    record["custody_file"] = str(local)
+    log(f"chain-of-custody record: {local} (the copy carries the cdexp-* tags)")
+    if not verification["ok"]:
+        raise SystemExit(f"preserve: the copy does not verify (see {local})")
+    return record
+
+
 # -- gcp -------------------------------------------------------------------------------------
 
 def _gcp_state_file() -> Path:
@@ -2347,6 +2441,134 @@ def gcp_close(name: str, delete_snapshot: bool, log) -> None:
     _save_gcp_state(state)
     placement.forget(name)
     log("the local cache is kept; delete it with `rm -r` on the path from `cdexp info` if no longer needed")
+
+
+@_gcp
+def cmd_gcp_preserve(args):
+    record = gcp_preserve(args.name, args.to_project, log, snapshot_name=args.snapshot_name,
+                          storage_location=args.storage_location, sha256=args.sha256, compare_full=args.compare,
+                          resume=args.resume, custody_dir=Path(args.custody_dir).expanduser() if args.custody_dir else None)
+    v = record["verification"]
+    d = record["destination"]
+    print(f"preserved {args.name} as {d['project']}/{d['snapshot']}: {'verified' if v['ok'] else 'NOT verified'}"
+          + ("" if v.get("content_checked") else " (provenance and size only; --sha256 or --compare reads it)"))
+    if v.get("sha256"):
+        print(f"sha256    {v['sha256']}")
+    print(f"custody   {record['custody_file']}")
+
+
+def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = None,
+                 storage_location: str | None = None, sha256: bool = False, compare_full: bool = False,
+                 resume: bool = False, custody_dir: Path | None = None) -> dict:
+    """`gcp preserve`: a snapshot of a saved Google Cloud snapshot made in an evidence project (a temporary disk
+    from it, snapshotted, then deleted), checked and recorded. With --sha256 the copy is read through a reader VM
+    and hashed; with --compare the source is read too (through the reader that `gcp open` started for NAME)."""
+    import socket
+
+    from . import __version__, gcp, preserve
+
+    entry = _gcp_state().get(name)
+    if entry is None:
+        raise SystemExit(f"{name!r} was not opened with `cdexp gcp open`")
+    if not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", to_project or ""):
+        raise SystemExit("--to-project: a Google Cloud project ID")
+    source_project, zone, snapshot = entry["project"], entry["zone"], entry["snapshot"]
+    stamp = time.strftime("%Y%m%d%H%M%S", time.gmtime())
+    copy_name = snapshot_name or f"cdexp-preserved-{gcp._safe(snapshot)[:30]}-{stamp}"
+    if not re.fullmatch(r"[a-z]([-a-z0-9]{0,61}[a-z0-9])?", copy_name):
+        raise SystemExit("--snapshot-name: lowercase letters, digits and hyphens, starting with a letter, at most 63")
+    command = _preserve_command("gcp", name, {"to-project": to_project, "snapshot-name": snapshot_name,
+                                              "storage-location": storage_location, "sha256": sha256,
+                                              "compare": compare_full, "resume": resume})
+    try:
+        account = gcp.gcloud("config", "get-value", "account", json_out=False).strip() or "unknown"
+    except gcp.GcpError:
+        account = "unknown"
+    source_info = gcp.describe("snapshots", snapshot, source_project)
+    record: dict = {"tool": "Cloud Disk Explorer", "version": __version__, "command": command, "examiner": account,
+                    "host": socket.gethostname(), "started": preserve._now(),
+                    "source": {"name": name, "cloud": "gcp", "project": source_project, "snapshot": snapshot,
+                               "id": source_info.get("id"), "created": source_info.get("creationTimestamp"),
+                               "disk_size_gb": source_info.get("diskSizeGb"),
+                               "source_disk": source_info.get("sourceDisk"), "zone": zone}}
+    existing = gcloud_or_none(lambda: gcp.describe("snapshots", copy_name, to_project))
+    if existing and not resume:
+        raise SystemExit(f"snapshot {copy_name} already exists in {to_project}; choose another --snapshot-name, or "
+                         f"--resume to verify it")
+    if existing:
+        labels = existing.get("labels") or {}
+        if labels.get("cdexp-copy-of") != gcp.label_value(snapshot):
+            raise SystemExit(f"{to_project}/{copy_name} is not a preserved copy of {snapshot}")
+        log(f"verifying {to_project}/{copy_name}, made by an earlier run")
+        made = {"snapshot": {"name": copy_name, "id": existing.get("id"), "status": existing.get("status"),
+                             "created": existing.get("creationTimestamp"), "disk_size_gb": existing.get("diskSizeGb"),
+                             "storage_bytes": existing.get("storageBytes"),
+                             "storage_locations": existing.get("storageLocations"),
+                             "source_disk_id": existing.get("sourceDiskId"), "labels": labels},
+                "resumed": "the copy was made by an earlier run; this run verified it"}
+    else:
+        labels = {gcp.LABEL_KEY: gcp.PRESERVED_LABEL.split("=")[1], "cdexp-copy-of": gcp.label_value(snapshot),
+                  "cdexp-source": gcp.label_value(name), "cdexp-preserved": stamp}
+        made = gcp.copy_snapshot(source_project, snapshot, to_project, zone, copy_name, labels, storage_location, log)
+    record["destination"] = {"cloud": "gcp", "project": to_project, "snapshot": copy_name, "copy": made["snapshot"],
+                             **{k: v for k, v in made.items() if k != "snapshot"}}
+    temp = made.get("temporary_disk") or {}
+    copy = made["snapshot"]
+    verification: dict = {
+        "status_ready": copy.get("status") == "READY",
+        "size_matches": str(copy.get("disk_size_gb")) == str(source_info.get("diskSizeGb")),
+    }
+    if temp:   # Google's own record of where the copy came from
+        verification["provenance"] = {
+            "temporary_disk_from_source": str(temp.get("source_snapshot_id")) == str(source_info.get("id")),
+            "copy_from_temporary_disk": str(copy.get("source_disk_id")) == str(temp.get("id")),
+        }
+    verification["ok"] = verification["status_ready"] and verification["size_matches"] and \
+        all((verification.get("provenance") or {}).values())
+    verification["content_checked"] = bool(sha256 or compare_full)
+    if verification["ok"] and (sha256 or compare_full):
+        reader_name = f"{name}-preserve-check-{stamp}"
+        log("opening the copy through a reader VM to read it (this costs VM time; it is closed afterwards)")
+        gcp_open(copy_name, reader_name, False, to_project, zone, log, hours=4)
+        try:
+            copy_disk = gcp.open_reader(resolve_source(reader_name))
+            if compare_full:
+                if not gcp.reader_running(entry["vm"], zone, source_project):
+                    raise SystemExit(f"--compare reads the source through {name}'s reader, which is no longer "
+                                     f"running: `gcp close {name}`, `gcp open` it again, then --resume")
+                source_disk = gcp.open_reader(resolve_source(name))
+                content = preserve.verify(source_disk, copy_disk, log, sha256, compare_full,
+                                          hash_with=preserve.sha256_by_reading)
+            else:
+                log("hashing the copy")
+                content = {"sha256": preserve.sha256_by_reading(copy_disk, log, "copy"), "ok": True}
+        finally:
+            gcp_close(reader_name, False, log)
+        verification.update({k: v for k, v in content.items() if k != "ok"})
+        verification["ok"] = verification["ok"] and content["ok"]
+    record["verification"] = verification
+    if verification.get("sha256"):
+        h = verification["sha256"]
+        gcp.add_labels("snapshots", copy_name, to_project, {"cdexp-sha256-1": h[:32], "cdexp-sha256-2": h[32:]})
+    record["finished"] = preserve._now()
+    local = preserve.save_custody(record, custody_dir or CONFIG / "custody",
+                                  f"gcp_{to_project}_{copy_name}.custody.json")
+    record["custody_file"] = str(local)
+    log(f"chain-of-custody record: {local} (the copy carries the cdexp-* labels)")
+    if not verification["ok"]:
+        raise SystemExit(f"preserve: the copy does not verify (see {local})")
+    return record
+
+
+def gcloud_or_none(call):
+    from .gcp import GcpError
+
+    try:
+        return call()
+    except GcpError as exc:
+        if "not found" in str(exc).lower() or "was not found" in str(exc).lower():
+            return None
+        raise
 
 
 # -- argument parsing ------------------------------------------------------------------------
@@ -2655,6 +2877,22 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--delete-snapshot", action="store_true",
                    help="also delete the snapshot (only one Cloud Disk Explorer created, tagged CreatedBy=CloudDiskExplorer)")
     p.set_defaults(func=cmd_aws_close)
+    p = aws_sub.add_parser("preserve", help="copy a saved EBS snapshot (in your account), verify the copy and write a "
+                                            "chain-of-custody record")
+    p.add_argument("name", help="a name saved by `aws open`")
+    p.add_argument("--to-region", metavar="REGION", help="make the copy in this region (default: the snapshot's own)")
+    p.add_argument("--kms-key", metavar="KEY", help="encrypt the copy with this KMS key (ID, ARN or alias)")
+    p.add_argument("--lock-days", type=int, metavar="N",
+                   help="lock the copy in governance mode for N days once it verifies (users with the IAM "
+                        "permission can still remove the lock; compliance mode is never set)")
+    p.add_argument("--sha256", action="store_true",
+                   help="also hash the whole copy (reads its written blocks; blocks the snapshot does not list are "
+                        "hashed as zeros)")
+    p.add_argument("--compare", action="store_true", help="hash the source too and require the two to match")
+    p.add_argument("--resume", action="store_true", help="wait for and verify a copy an earlier run started")
+    p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
+                                                        "(default: the config folder's custody/)")
+    p.set_defaults(func=cmd_aws_preserve)
     gcp = sub.add_parser("gcp", help="list Google Cloud disks/snapshots and open them through a reader VM "
                                       "(uses your gcloud sign-in)")
     gcp_sub = gcp.add_subparsers(dest="gcp_command", required=True)
@@ -2688,6 +2926,24 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--delete-snapshot", action="store_true",
                    help="also delete the snapshot (only one Cloud Disk Explorer took, labelled created-by=clouddiskexplorer)")
     p.set_defaults(func=cmd_gcp_close)
+    p = gcp_sub.add_parser("preserve", help="make a snapshot of a saved snapshot in an evidence project, check it and "
+                                            "write a chain-of-custody record")
+    p.add_argument("name", help="a name saved by `gcp open`")
+    p.add_argument("--to-project", required=True, metavar="PROJECT",
+                   help="the evidence project to make the copy in (your sign-in needs to create disks and snapshots "
+                        "there, and to use the source snapshot)")
+    p.add_argument("--snapshot-name", metavar="NAME", help="the copy's name (default: cdexp-preserved-SNAPSHOT-TIME)")
+    p.add_argument("--storage-location", metavar="LOCATION",
+                   help="where Google stores the copy (a region or multi-region; default: Google's choice)")
+    p.add_argument("--sha256", action="store_true",
+                   help="also read the copy through a reader VM and hash it (costs VM time; closed afterwards)")
+    p.add_argument("--compare", action="store_true",
+                   help="read the source too (through NAME's reader) and require sampled ranges, volumes and the "
+                        "two hashes to match")
+    p.add_argument("--resume", action="store_true", help="verify a copy an earlier run made (same --snapshot-name)")
+    p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
+                                                        "(default: the config folder's custody/)")
+    p.set_defaults(func=cmd_gcp_preserve)
     from . import gui; gui.register(sub)  # noqa: E702
     return parser
 

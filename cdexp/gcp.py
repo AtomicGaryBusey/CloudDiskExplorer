@@ -316,6 +316,58 @@ def delete_snapshot(snapshot: str, project: str) -> None:
     gcloud("compute", "snapshots", "delete", snapshot, project=project, json_out=False)
 
 
+# -- gcp preserve -------------------------------------------------------------------------------------------------
+
+PRESERVED_LABEL = f"{LABEL_KEY}=clouddiskexplorer-preserve"   # not LABEL: `gcp close --delete-snapshot` refuses it
+
+
+def label_value(text: str) -> str:
+    """A Compute Engine label value: lowercase letters, digits, - and _, at most 63 characters."""
+    return re.sub(r"[^a-z0-9_-]+", "-", text.lower())[:63]
+
+
+def describe(kind: str, name: str, project: str, zone: str | None = None) -> dict:
+    return gcloud("compute", kind, "describe", name, *(["--zone", zone] if zone else []), project=project) or {}
+
+
+def copy_snapshot(source_project: str, snapshot: str, project: str, zone: str, name: str, labels: dict,
+                  storage_location: str | None = None, log=lambda *_: None) -> dict:
+    """A snapshot of `snapshot` (in `source_project`) made in `project`: a temporary disk from it in `zone`, a
+    snapshot of that disk, then the disk deleted. Google has no snapshot-to-snapshot copy. Returns what Google
+    recorded about each step, for the custody record."""
+    temp = f"cdexp-preserve-{_safe(snapshot)[:24]}-{time.strftime('%H%M%S', time.gmtime())}"
+    source = f"projects/{source_project}/global/snapshots/{snapshot}"
+    log(f"creating temporary disk {temp} in {project} ({zone}) from {source}")
+    gcloud("compute", "disks", "create", temp, "--zone", zone, "--source-snapshot", source, "--type", "pd-balanced",
+           "--labels", f"{LABEL},cdexp-role=preserve-temp", project=project)
+    try:
+        disk = describe("disks", temp, project, zone)
+        log(f"snapshotting it as {name}")
+        gcloud("compute", "snapshots", "create", name, "--source-disk", temp, "--source-disk-zone", zone,
+               "--labels", ",".join(f"{k}={v}" for k, v in labels.items()),
+               "--description", f"Cloud Disk Explorer preserved copy of {source}",
+               *(["--storage-location", storage_location] if storage_location else []), project=project)
+    finally:
+        log(f"deleting temporary disk {temp}")
+        try:
+            if _ours("disks", temp, project) is not None:   # checks the label, as every deletion here does
+                gcloud("compute", "disks", "delete", temp, "--zone", zone, project=project, json_out=False)
+        except GcpError as exc:
+            log(f"could not delete temporary disk {temp} in {project} ({zone}): {exc}; delete it yourself")
+    copy = describe("snapshots", name, project)
+    return {"temporary_disk": {"name": temp, "id": disk.get("id"), "source_snapshot": disk.get("sourceSnapshot"),
+                               "source_snapshot_id": disk.get("sourceSnapshotId"), "size_gb": disk.get("sizeGb")},
+            "snapshot": {"name": name, "id": copy.get("id"), "status": copy.get("status"),
+                         "created": copy.get("creationTimestamp"), "disk_size_gb": copy.get("diskSizeGb"),
+                         "storage_bytes": copy.get("storageBytes"), "storage_locations": copy.get("storageLocations"),
+                         "source_disk_id": copy.get("sourceDiskId"), "labels": copy.get("labels")}}
+
+
+def add_labels(kind: str, name: str, project: str, labels: dict) -> None:
+    gcloud("compute", kind, "add-labels", name, "--labels", ",".join(f"{k}={v}" for k, v in labels.items()),
+           project=project, json_out=False)
+
+
 # -- the tunnel -------------------------------------------------------------------------------
 
 def _free_port() -> int:

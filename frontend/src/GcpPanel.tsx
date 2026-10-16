@@ -1,4 +1,4 @@
-// The Google Cloud view: `cdexp gcp projects`, `disks`, `open` and `close`, through gcloud's sign-in. Google
+// The Google Cloud view: `cdexp gcp projects`, `disks`, `open`, `preserve` and `close`, through gcloud's sign-in. Google
 // Cloud has no API that reads snapshot data, so opening starts a reader VM (see docs/design/gcp.md).
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -19,10 +19,10 @@ import {
   Spinner,
   Tooltip,
 } from "@fluentui/react-components";
-import { ArrowClockwise20Regular, Delete16Regular, Open16Regular } from "@fluentui/react-icons";
+import { ArrowClockwise20Regular, Delete16Regular, Open16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
 import { api, type GcpLeftover, type GcpOpened, type GcpProject, type GcpResource, type Job } from "./api";
 
-type Dialogs = { kind: "open"; resource: GcpResource } | { kind: "close"; name: string; opened: GcpOpened } | null;
+type Dialogs = { kind: "open"; resource: GcpResource } | { kind: "close"; name: string; opened: GcpOpened } | { kind: "preserve"; name: string; opened: GcpOpened } | null;
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -145,6 +145,9 @@ export function GcpPanel({
                   {o.created_by_cdexp ? " · snapshot made by Cloud Disk Explorer" : ""}
                 </span>
                 <span className="actions">
+                  <Button size="small" icon={<ShieldCheckmark16Regular />} onClick={() => setDialog({ kind: "preserve", name, opened: o })}>
+                    Preserve…
+                  </Button>
                   <Button size="small" icon={<Delete16Regular />} onClick={() => setDialog({ kind: "close", name, opened: o })}>
                     Close…
                   </Button>
@@ -251,6 +254,18 @@ export function GcpPanel({
             setDialog(null);
             onStarted(job);
             notify(`Opening ${dialog.resource.name}: starting a reader VM; see Activities`, "info");
+          }}
+        />
+      )}
+      {dialog?.kind === "preserve" && (
+        <PreserveDialog
+          name={dialog.name}
+          opened={dialog.opened}
+          onClose={() => setDialog(null)}
+          onStarted={(job) => {
+            setDialog(null);
+            onStarted(job);
+            notify(`Preserving ${dialog.name}; see Activities`, "info");
           }}
         />
       )}
@@ -463,6 +478,85 @@ function CloseDialog({
               </Button>
               <Button appearance="primary" type="submit" disabled={busy} icon={busy ? <Spinner size="tiny" /> : undefined}>
                 {deleteSnapshot ? "Close and delete snapshot" : "Close"}
+              </Button>
+            </DialogActions>
+          </DialogBody>
+        </form>
+      </DialogSurface>
+    </Dialog>
+  );
+}
+
+function PreserveDialog({ name, opened, onClose, onStarted }: { name: string; opened: GcpOpened; onClose: () => void; onStarted: (job: Job) => void }) {
+  const [project, setProject] = useState("");
+  const [snapshot, setSnapshot] = useState("");
+  const [location, setLocation] = useState("");
+  const [sha, setSha] = useState(false);
+  const [compare, setCompare] = useState(false);
+  const [resume, setResume] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onStarted(
+        await api.gcpPreserve(name, {
+          to_project: project.trim(),
+          ...(snapshot.trim() ? { snapshot_name: snapshot.trim() } : {}),
+          ...(location.trim() ? { storage_location: location.trim() } : {}),
+          ...(sha || compare ? { sha256: true } : {}),
+          ...(compare ? { compare: true } : {}),
+          ...(resume ? { resume: true } : {}),
+        }),
+      );
+    } catch (e) {
+      setError(errorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(_, d) => !d.open && !busy && onClose()} modalType="modal">
+      <DialogSurface style={{ maxWidth: 560 }}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
+          <DialogBody>
+            <DialogTitle>Preserve {name}</DialogTitle>
+            <DialogContent style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <span>
+                Makes a snapshot of {opened.snapshot} in an evidence project: a temporary disk from it, a snapshot of that
+                disk, then the disk deleted (Google has no snapshot copy). Then it checks the copy and writes a
+                chain-of-custody record in the config folder (<span className="mono">cdexp gcp preserve</span>). Google
+                has no snapshot lock: protect the copy with the evidence project&apos;s permissions.
+              </span>
+              <Field label="Evidence project" hint="Your sign-in needs to create disks and snapshots there and to use the source snapshot.">
+                <Input className="mono" value={project} onChange={(_, d) => setProject(d.value)} placeholder="contoso-evidence" />
+              </Field>
+              <Field label="Name of the copy (optional)" hint="Default: cdexp-preserved-SNAPSHOT-TIME. Needed again to resume.">
+                <Input className="mono" value={snapshot} onChange={(_, d) => setSnapshot(d.value)} />
+              </Field>
+              <Field label="Storage location (optional)" hint="A region or multi-region, for example us; default: Google's choice.">
+                <Input className="mono" value={location} onChange={(_, d) => setLocation(d.value)} />
+              </Field>
+              <Checkbox checked={sha} onChange={(_, d) => setSha(!!d.checked)} label="SHA-256 of the copy (reads it through a reader VM, closed afterwards; costs VM time)" />
+              <Checkbox checked={compare} onChange={(_, d) => setCompare(!!d.checked)} label="Also read the source through this name's reader and require a match" />
+              <Checkbox checked={resume} onChange={(_, d) => setResume(!!d.checked)} label="Resume: verify a copy an earlier run made (same name)" />
+              {error && (
+                <MessageBar intent="error">
+                  <MessageBarBody>{error}</MessageBarBody>
+                </MessageBar>
+              )}
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={onClose} disabled={busy}>
+                Cancel
+              </Button>
+              <Button appearance="primary" type="submit" disabled={busy || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project.trim())}>
+                Preserve
               </Button>
             </DialogActions>
           </DialogBody>

@@ -106,10 +106,12 @@ tools.
 | [`aws accounts`](#aws-accounts) | Show the AWS account and identity you are signed in as | no |
 | [`aws disks`](#aws-disks) | List EBS volumes and your snapshots in a region | no |
 | [`aws open`](#aws-open) | Save an EBS snapshot under a name (optionally snapshot a volume first) | no |
+| [`aws preserve`](#aws-preserve) | Copy a saved EBS snapshot inside your account (same or another region), verify the copy, optionally lock it in governance mode, and record the chain of custody | no |
 | [`aws close`](#aws-close) | Forget it, and optionally delete a snapshot that Cloud Disk Explorer created | no |
 | [`gcp projects`](#gcp-projects) | List the Google Cloud projects you can see | no |
 | [`gcp disks`](#gcp-disks) | List persistent disks and snapshots in a project | no |
 | [`gcp open`](#gcp-open) | Start a reader VM for a snapshot (optionally snapshot a disk first) and save it | no |
+| [`gcp preserve`](#gcp-preserve) | Make a snapshot of a saved snapshot in an evidence project, check it, and record the chain of custody | no |
 | [`gcp close`](#gcp-close) | Delete the reader VM and its disk, and optionally a snapshot Cloud Disk Explorer took | no |
 | [`gcp cleanup`](#gcp-cleanup) | List or delete reader disks left after Google deleted their reader at its time limit | no |
 | [`gui`](#gui) | Start the local graphical browser | no |
@@ -1932,7 +1934,7 @@ signed in as arn:aws:sts::111122223333:assumed-role/Investigator/analyst
 ```
 
 `aws accounts`, `aws disks` and `aws open` take `--profile` (default: `$AWS_PROFILE`, else boto3's default
-chain) and `--region` (default: the profile's); `aws close` uses the profile and region saved with the name. Credentials stay with the AWS CLI: Cloud Disk Explorer never stores
+chain) and `--region` (default: the profile's); `aws preserve` and `aws close` use the profile and region saved with the name. Credentials stay with the AWS CLI: Cloud Disk Explorer never stores
 them. Errors are reported as `aws: ...`, for example a hint to run `aws login --profile PROFILE` when
 there are no credentials.
 
@@ -1977,6 +1979,70 @@ tree. Writes to AWS: the snapshot (only with `--snapshot`).
 
 The caller needs `ebs:ListSnapshotBlocks` and `ebs:GetSnapshotBlock` (plus EC2 describe rights to
 list, `ec2:CreateSnapshot` to snapshot, and KMS decrypt rights for encrypted snapshots).
+
+### aws preserve
+
+Copy an EBS snapshot, inside your AWS account, as evidence. Then check the copy, optionally lock it, and
+record what was done.
+
+```
+cdexp aws preserve [--to-region REGION] [--kms-key KEY] [--lock-days N] [--sha256] [--compare] [--resume]
+                   [--custody-dir DIR] NAME
+```
+
+NAME is a snapshot opened with `aws open`; the command uses the profile and region saved with it. EBS
+copies the snapshot with
+[CopySnapshot](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CopySnapshot.html): the data
+goes from AWS to AWS and does not come through your computer. The copy is made in the same account. Copying
+to another account is not supported yet (it needs a second account to test).
+
+| Option | Meaning |
+|---|---|
+| `--to-region REGION` | Make the copy in this region (default: the snapshot's own) |
+| `--kms-key KEY` | Encrypt the copy with this KMS key (key ID, ARN or alias) |
+| `--lock-days N` | Once the copy verifies, lock it in [governance mode](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-snapshot-lock.html) for N days (1 to 36500) |
+| `--sha256` | Also calculate the SHA-256 of the whole copy. This reads its written blocks; blocks the snapshot does not list are hashed as zeros without a request |
+| `--compare` | Also calculate the SHA-256 of the source, and require the two to match (reads both) |
+| `--resume` | Wait for, and verify, the copy that an earlier run started (found by its `cdexp-copy-of` tag), if the command was interrupted |
+| `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |
+
+The copy is tagged `CreatedBy=CloudDiskExplorer-preserve` (not `CreatedBy=CloudDiskExplorer`, so
+`aws close --delete-snapshot` never deletes it), `cdexp-copy-of` (the source snapshot ID), `cdexp-source`
+(NAME), `cdexp-preserved` (the start time), `Name`, and, with `--sha256`, `cdexp-sha256`. If the source
+already has such a copy in the destination region, the command stops, unless `--resume` is given.
+
+The command waits until the copy is `completed`, and then until the EBS direct APIs see it. The checks,
+always, read through the EBS direct APIs:
+
+- The copy and the source have the same size.
+- The copy lists the same written blocks as the source.
+- Sampled ranges have the same SHA-256 in both: the first and last MiB and up to 16 written ranges.
+- Cloud Disk Explorer finds the same partitions and file systems in both.
+
+If a check fails, the command stops with an error, and does not lock the copy.
+
+The lock is an EBS snapshot lock in governance mode: users with the IAM permission can still remove it or
+shorten it. Cloud Disk Explorer never sets compliance mode, which nobody can undo after its cooling-off
+period. Set it yourself when you are ready.
+
+The chain-of-custody record is a JSON file. It has the tool version, the command, the signed-in identity
+(its ARN), this computer's name, the start and end times, the source (account, region, snapshot ID, volume,
+size, encryption, start time), the destination (region, snapshot ID, encryption and KMS key), the check
+results, the hashes and the lock. It is saved with mode 0600 on this computer only; it is not uploaded.
+
+```
+$ cdexp aws preserve web01 --to-region eu-central-1 --sha256 --lock-days 365
+preserved web01 as snap-0fedcba9876543210 (eu-central-1): verified
+sha256    5d1f0c...e94b
+custody   /home/analyst/.config/clouddiskexplorer/custody/aws_eu-central-1_snap-0fedcba9876543210.custody.json
+```
+
+Access: besides what `aws open` needs (`ebs:ListSnapshotBlocks` and `ebs:GetSnapshotBlock`, here on the
+source and the copy), the caller needs `ec2:CopySnapshot`, `ec2:CreateTags`, `ec2:DescribeSnapshots`, KMS
+rights for an encrypted source or `--kms-key`, and `ec2:LockSnapshot` for `--lock-days`.
+
+Writes to AWS: the copy, its tags, and the lock (with `--lock-days`). The copy is stored, and billed, like
+any snapshot. The source does not change.
 
 ### aws close
 
@@ -2047,6 +2113,75 @@ connection's own speed.
 
 Writes to the project: the snapshot (only with `--snapshot`), the reader disk, the VM, and the firewall
 rule `cdexp-allow-iap-to-reader` (deleted with the last reader).
+
+### gcp preserve
+
+Make a snapshot of a saved snapshot in an evidence project. Then check it and record what was done.
+
+```
+cdexp gcp preserve --to-project PROJECT [--snapshot-name NAME] [--storage-location LOCATION] [--sha256]
+                   [--compare] [--resume] [--custody-dir DIR] NAME
+```
+
+NAME is a snapshot opened with `gcp open`. Google Cloud has no snapshot-to-snapshot copy, so Cloud Disk
+Explorer makes one in three steps, all inside Google Cloud:
+
+1. A temporary disk is created from the source snapshot in the evidence project, in the reader's zone
+   (labelled `created-by=clouddiskexplorer` and `cdexp-role=preserve-temp`).
+2. That disk is snapshotted as the copy.
+3. The temporary disk is deleted. If the deletion fails, the command says so: delete the disk yourself.
+
+| Option | Meaning |
+|---|---|
+| `--to-project PROJECT` | The evidence project to make the copy in (required) |
+| `--snapshot-name NAME` | The copy's name (default: `cdexp-preserved-SNAPSHOT-TIME`). An existing snapshot is never overwritten |
+| `--storage-location LOCATION` | Where Google stores the copy: a region or multi-region, for example `us` (default: Google's choice) |
+| `--sha256` | Also read the copy through a reader VM and calculate its SHA-256 (costs VM time; the reader is closed afterwards) |
+| `--compare` | Also read the source, through NAME's reader, and require sampled ranges, volumes and the two hashes to match |
+| `--resume` | Verify a copy that an earlier run made (the same `--snapshot-name`), if the command was interrupted |
+| `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |
+
+The copy is labelled `created-by=clouddiskexplorer-preserve` (not `created-by=clouddiskexplorer`, so
+`gcp close --delete-snapshot` never deletes it), `cdexp-copy-of` (the source snapshot), `cdexp-source`
+(NAME), `cdexp-preserved` (the start time), and, when hashed, `cdexp-sha256-1` and `cdexp-sha256-2` (the
+two halves of the SHA-256: a label value holds at most 63 characters).
+
+The checks, always:
+
+- Google reports the copy as `READY`, with the same size as the source.
+- Google's own records show where the copy came from: the temporary disk was made from the source
+  snapshot's ID, and the copy from the temporary disk's ID.
+
+With `--resume`, the temporary disk is gone, so only the status and size are checked. These checks do not
+read the content. With `--sha256`, the copy is opened through a reader VM (as
+`gcp open` does: a reader this machine started in the same project and zone is reused), hashed, and
+closed. With `--compare`, the source is read too, through NAME's reader, which must still be running; the
+copy and the source must then have the same sampled ranges, the same partitions and file systems, and the
+same SHA-256. If a check fails, the command stops with an error.
+
+Google Cloud has no snapshot lock. Protect the copy with the evidence project's IAM, for example by
+letting few people delete snapshots there.
+
+The chain-of-custody record is a JSON file. It has the tool version, the command, the signed-in `gcloud`
+account, this computer's name, the start and end times, the source (project, snapshot, ID, size, source
+disk), the destination (the temporary disk and the copy as Google describes them), the check results and
+the hashes. It is saved with mode 0600 on this computer only; it is not uploaded.
+
+```
+$ cdexp gcp preserve web01 --to-project contoso-evidence --snapshot-name case42-web01 --compare
+preserved web01 as contoso-evidence/case42-web01: verified
+sha256    5d1f0c...e94b
+custody   /home/analyst/.config/clouddiskexplorer/custody/gcp_contoso-evidence_case42-web01.custody.json
+```
+
+Access: your `gcloud` sign-in needs to use the source snapshot, and to create and delete disks and create
+and label snapshots in the evidence project. `--sha256` and `--compare` also need what `gcp open` needs in
+the evidence project.
+
+Writes to Google Cloud: in the evidence project, the temporary disk (deleted) and the copy with its labels.
+With `--sha256` or `--compare`, also a reader VM, its disk and the firewall rule
+`cdexp-allow-iap-to-reader`, removed afterwards as `gcp close` does. The copy is stored, and billed, in the
+evidence project. The source does not change.
 
 ### gcp close
 

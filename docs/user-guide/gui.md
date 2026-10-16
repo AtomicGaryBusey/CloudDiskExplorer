@@ -555,6 +555,11 @@ stores no credentials.
 - **Opened**: the names opened this way, with snapshot, region and profile, and **Close…**
   (`aws close`: removes the name). **Also delete the snapshot** is offered only for snapshots Cloud Disk
   Explorer created.
+- **Preserve…** (`aws preserve`), on each opened name: the region for the copy, a KMS key, governance
+  lock days, SHA-256 of the copy, compare with the source, and resume; everything the command takes
+  except `--custody-dir`. Ticking compare also hashes the copy. It runs as an activity. When it finishes,
+  the activity gives the copy's snapshot ID and region, its SHA-256, whether it was locked, and the path of
+  the chain-of-custody record.
 
 ## Google Cloud view
 
@@ -588,6 +593,12 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
   deletes the reader VM and its disk (or, on a shared reader, detaches and deletes only this disk), and
   the IAP firewall rule when no reader is left. **Also delete the snapshot** is offered only for
   snapshots Cloud Disk Explorer created.
+- **Preserve…** (`gcp preserve`), on each opened name: the evidence project (required), the copy's
+  name, the storage location, SHA-256 of the copy (through a reader VM, closed afterwards), compare with
+  the source (through this name's reader), and resume; everything the command takes except
+  `--custody-dir`. The dialog says that Google has no snapshot lock, so the evidence project's
+  permissions protect the copy. It runs as an activity. When it finishes, the activity gives the copy,
+  whether its content was read, its SHA-256, and the path of the chain-of-custody record.
 - Leftover disks: when Google has deleted a reader VM at its time limit, the disk made from the
   snapshot stays (Google refuses auto-delete on a disk attached read-only) and is still billed. The view
   then shows a warning listing the disks with their zone and size, and **Delete leftover disks

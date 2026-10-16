@@ -363,6 +363,7 @@ One fix has no test here: `cp` and `collect` exiting 1 on failures.
 | `test_mftmirror.py` | `$MFTMirr` compared with `$MFT`, and a broken `$MFT` record 0 read from the mirror (on damaged copies of `ntfs-tricks.img.gz`) |
 | `test_placement.py` | Where each saved disk lives (the GUI's Explorer tree, `cdexp sources --tree`), with `az` stubbed out |
 | `test_preserve.py` | `cdexp azure preserve` without Azure: a fake Blob service that "copies" by serving a file, with the source and copy as real HTTP range servers |
+| `test_preserve_clouds.py` | `aws preserve` and `gcp preserve` offline: a stub EBS service holding the source and the copy, a fake EC2 and a fake gcloud. The copy's calls and tags, the checks and hashes, a governance lock only once the copy verifies, a copy that differs (reported, not locked), `--resume`, argument checks, and the GUI endpoints |
 | `test_refs.py` | ReFS recognized from its boot record; a volume whose metadata cannot be read says why (the reader itself: `test_refs_reader.py`) |
 | `test_rename.py` | Compatibility with installs from before the rename (azvhd to Cloud Disk Explorer / cdexp) |
 | `test_volcheck.py` | `check-volume`: the backup boot sector and clusters `$BadClus` marks bad (on changed copies of `ntfs-tricks.img.gz`) |

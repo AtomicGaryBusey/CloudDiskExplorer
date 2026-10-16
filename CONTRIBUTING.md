@@ -181,11 +181,15 @@ A SAS URL grants read access to the disk to anyone who has it.
   read a Key Vault secret and change nothing.
 - Cloud Disk Explorer never grants access to a disk directly, only to snapshots.
 - Tests must not call Azure; stub `azure.az`.
-- The same rules hold for AWS and Google Cloud: only `aws open --snapshot` and `gcp open` create anything
-  (snapshots, and for Google Cloud a disk copy, a reader VM and an IAP firewall rule), everything created
-  is tagged `CreatedBy=CloudDiskExplorer` or labelled `created-by=clouddiskexplorer`, and deletion checks
-  the tag or label first. Tests stub `aws`/`ebs` clients and `gcp` functions (see `tests/test_ebs.py`,
-  `tests/test_gcp.py`); none reach a cloud, except the opt-in `CDEXP_AWS_SNAPSHOT` test.
+- The same rules hold for AWS and Google Cloud: only `aws open --snapshot`, `aws preserve`, `gcp open` and
+  `gcp preserve` create anything (snapshots, and for Google Cloud a disk copy, a reader VM and an IAP
+  firewall rule), everything created is tagged `CreatedBy=CloudDiskExplorer` or labelled
+  `created-by=clouddiskexplorer`, and deletion checks the tag or label first. Preserved copies are tagged
+  `CreatedBy=CloudDiskExplorer-preserve` or labelled `created-by=clouddiskexplorer-preserve` instead, so
+  `close --delete-snapshot` never deletes one; `aws preserve` locks only in governance mode, never in
+  compliance mode. Tests stub `aws`/`ebs` clients and `gcp` functions (see `tests/test_ebs.py`,
+  `tests/test_gcp.py`, `tests/test_preserve_clouds.py`); none reach a cloud, except the opt-in
+  `CDEXP_AWS_SNAPSHOT` test.
 
 ### The GUI server
 

@@ -54,3 +54,5 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `47-archive-password.png` | A 7z whose file list is encrypted (demo name): the volume is locked; the Archive password dialog refuses a wrong password with the check that failed |
 | `48-azure-preserve.png` | Azure view → **Preserve…** on an opened snapshot (demo names): the destination container, SHA-256 of the copy, an optional legal hold and retention (`cdexp azure preserve`) |
 | `49-c64-disk-scratched-file.png` | A Commodore 1541 disk image (demo name) browsed in the GUI: a scratched file listed as deleted, with its file type and how it was recovered |
+| `50-aws-preserve.png` | AWS view: Preserve… on an opened EBS snapshot: copy region, KMS key, a governance lock (never compliance), hashing and comparing (`cdexp aws preserve`) |
+| `51-gcp-preserve.png` | Google Cloud view: Preserve… on an opened snapshot: the evidence project, the copy's name and storage location, reading it through a reader VM to hash and compare (`cdexp gcp preserve`) |
