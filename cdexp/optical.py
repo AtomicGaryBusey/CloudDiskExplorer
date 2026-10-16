@@ -18,7 +18,7 @@ import io
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from .names import escape_lone_surrogates
+from .names import escape_component, escape_lone_surrogates
 
 TREES = ("udf", "rockridge", "joliet", "iso9660")
 TREE_NAMES = {"udf": "UDF", "rockridge": "Rock Ridge", "joliet": "Joliet", "iso9660": "ISO 9660"}
@@ -239,6 +239,7 @@ class OpticalFS:
                     name = None
             if not name:
                 name = _iso_name(record.file_identifier(), encoding)
+            name = escape_component(name)  # a '/' in a name must not place it in another directory
             child_path = f"{path}{name}" if path == "/" else f"{path}/{name}"
             when = _dr_time(record.date)
             if record.is_dir():
@@ -261,6 +262,7 @@ class OpticalFS:
                 name = escape_lone_surrogates(raw.decode("utf-16-be", "surrogatepass"))
             else:
                 name = raw.decode("latin-1")
+            name = escape_component(name)
             fe = fid.file_entry
             child_path = f"{path}{name}" if path == "/" else f"{path}/{name}"
             times = dict(mtime=_udf_time(fe.mod_time), atime=_udf_time(fe.access_time), ctime=_udf_time(fe.attr_time))

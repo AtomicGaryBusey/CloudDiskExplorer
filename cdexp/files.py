@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import BinaryIO, Iterator
 
 from .disk import Volume
+from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
 
 WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
@@ -18,6 +19,12 @@ READ = 4 << 20
 
 class ContentsUnavailable(Exception):
     """The file's real contents are not readable (stored elsewhere, or in a format not supported)."""
+
+
+class ShortRead(ContentsUnavailable):
+    """The data ended before the file's size: the image is cut short, or the file's runs point past its end.
+
+    Raised at the end of stream(), so a partial copy is never reported (or hashed) as the whole file."""
 
 
 _DEDUP, _CLOUD_MASK = 0x80000013, 0x9000001A
@@ -66,6 +73,29 @@ def _special_ntfs_contents(fs, record, entry):
     return None
 
 
+def _exact_stream(record, stream: str):
+    """The $DATA attributes named exactly `stream`, when dissect's case-insensitive lookup would pick another.
+
+    NTFS compares stream names without case, but a crafted record can hold ":A" and ":a" (or two unnamed $DATA
+    attributes). dissect opens the first case-insensitive match for both, so the second's data would be shown
+    under the first's name. Returns None when the name is unambiguous (the usual case); raises
+    ContentsUnavailable when several attributes have exactly this name."""
+    from dissect.ntfs.util import AttributeCollection
+
+    try:
+        similar = [a for a in record.attributes[DATA_ATTRIBUTE] if a.header.name.lower() == stream.lower()]
+    except Exception:
+        return None
+    exact = [a for a in similar if a.header.name == stream]
+    starts = [a for a in exact if a.header.resident or not a.header.lowest_vcn]
+    if len(starts) > 1:
+        raise ContentsUnavailable(f"MFT record {record.segment} has {len(starts)} $DATA attributes named "
+                                  f"{stream!r}: which one is the stream is ambiguous")
+    if len(exact) == len(similar) or not exact:
+        return None
+    return AttributeCollection(exact)
+
+
 def node_runs(node) -> list:
     """Extents of a dissect inode: `dataruns` is a method in dissect.extfs but a property in dissect.xfs."""
     runs = node.dataruns
@@ -94,11 +124,14 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
             except Exception:
                 runs = []
             return record.open(stream, code), runs, fs.cluster_size
+        if stream and not record.has_stream(stream):
+            stream = unescape_lone_surrogates(stream)  # the index keeps such names as \uD800 text (names.py)
         if not stream:
             special = _special_ntfs_contents(fs, record, entry)
             if special is not None:
                 return special
-        if not stream and not record.has_stream(""):
+        exact = _exact_stream(record, stream)
+        if exact is None and not stream and not record.has_stream(""):
             # Some system files ($Extend/$Quota, $Reparse, ...) hold only index attributes and no
             # unnamed $DATA stream; their contents are empty. Only trust that when cdexp's own MFT
             # parse also found no data: otherwise it is a parser failure and must not look like an
@@ -107,10 +140,10 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
                 raise ContentsUnavailable(f"the $DATA attribute of MFT record {entry['ref']} could not be read")
             return io.BytesIO(b""), [], fs.cluster_size
         try:
-            runs = record.dataruns(stream)
+            runs = exact.dataruns() if exact is not None else record.dataruns(stream)
         except Exception:
             runs = []  # resident or unusual data; read through the parser only
-        fh = record.open(stream)
+        fh = exact.open() if exact is not None else record.open(stream)
         valid = valid_data_length(record, stream)
         if not raw and valid is not None and valid < entry_size(fh, entry, stream):
             # Windows returns zeros past the valid data length; the clusters there hold whatever was
@@ -169,8 +202,56 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         except Exception:
             runs = []
         return node.open(), runs, fs.block_size
+    if volume.fs_type == "fat":
+        return _open_fat(fs, entry)
     node = fs.get(entry["path"])
     return node.open(), [], 1
+
+
+def _open_fat(fs, entry):
+    """A FAT file from its own 8.3 directory entry, whose volume offset is the index ref (index._fat_entries).
+
+    Opening by path would return the first entry of that name, so a second same-named entry (listed with its
+    own size) would show the first one's data."""
+    from dissect.fat.c_fat import c_fat
+    from dissect.util.stream import RunlistStream
+
+    if entry["ref"] is None:
+        raise ContentsUnavailable(f"FAT entry {entry['path']} has no directory entry position; rebuild the index")
+    fs.fh.seek(entry["ref"])
+    raw = fs.fh.read(32)
+    if len(raw) < 32 or raw[0] in (0x00, 0xE5):
+        raise ContentsUnavailable(f"no FAT directory entry at volume offset {entry['ref']}")
+    dirent = c_fat.Dirent(raw)
+    if dirent.DIR_Attr & c_fat.ATTR_DIRECTORY:
+        return io.BytesIO(b""), [], 1
+    cluster = (dirent.DIR_FstClusHI << 16) | dirent.DIR_FstClusLO
+    size = dirent.DIR_FileSize
+    return RunlistStream(fs.data_stream, _fat_runs(fs, cluster, size), size, fs.cluster_size), [], 1
+
+
+def _fat_runs(fs, cluster: int, size: int) -> list[tuple[int, int]]:
+    """Runs ((cluster - 2, count), as dissect.fat gives them) of a FAT file: its first cluster, then the FAT chain,
+    for exactly as many clusters as its size needs (as Windows reads it). A chain that ends early, leaves the data
+    area or comes back to a cluster raises ContentsUnavailable."""
+    needed = -(-size // fs.cluster_size)
+    limit = fs.data_stream.size // fs.cluster_size + 2
+    runs: list[list[int]] = []
+    seen = set()
+    for i in range(needed):
+        if not 2 <= cluster < limit:
+            raise ContentsUnavailable(f"FAT chain leaves the data area at cluster {cluster} after {i} of {needed} "
+                                      f"clusters")
+        if cluster in seen:
+            raise ContentsUnavailable(f"FAT chain loops back to cluster {cluster} after {i} of {needed} clusters")
+        seen.add(cluster)
+        if runs and runs[-1][0] + runs[-1][1] == cluster - 2:
+            runs[-1][1] += 1
+        else:
+            runs.append([cluster - 2, 1])
+        if i + 1 < needed:
+            cluster = fs.fat.get(cluster)
+    return [(start, count) for start, count in runs]
 
 
 def exportable_streams(entry) -> list[str]:
@@ -333,14 +414,14 @@ def _open_refs(fs, entry, stream: str):
     from .refs.minstore import RefsError
 
     try:
-        found = _refs_deleted(fs, entry) if entry["deleted"] else fs.lookup(entry["path"])
+        found = _refs_deleted(fs, entry) if entry["deleted"] else _refs_lookup(fs, entry["path"])
         if found is None:
             raise ContentsUnavailable(f"ReFS entry {entry['path']} not found")
         if found.is_dir:
             if stream:
                 raise ValueError(f"no stream named {stream!r}")
             return io.BytesIO(b""), [], fs.cluster
-        streams = {s.name: s for s in fs.streams(found)}
+        streams = {escape_lone_surrogates(s.name): s for s in fs.streams(found)}
     except RefsError as exc:
         raise ContentsUnavailable(str(exc)) from None
     if stream not in streams:
@@ -355,13 +436,28 @@ def _open_refs(fs, entry, stream: str):
     return RefsStream(fs, s), fs.physical_runs(s) if s.inline is None else [], fs.cluster
 
 
+def _refs_lookup(fs, path: str):
+    """fs.lookup for a path as the index stores it: names holding '/' are escaped there (names.escape_component)."""
+    from .refs.fs import ROOT
+
+    oid, entry = ROOT, None
+    for part in [p for p in path.split("/") if p]:
+        if entry is not None and not entry.is_dir:
+            return None
+        entry = next((e for e in fs.list(oid) if escape_component(e.name).lower() == part.lower()), None)
+        if entry is None:
+            return None
+        oid = entry.file_id[0]
+    return entry
+
+
 def _refs_deleted(fs, entry):
     """A deleted ReFS entry from its directory's node slack, by name and packed file ID."""
     parent = entry["parent_path"] or "/"
-    holder = fs.lookup(parent) if parent != "/" else None
+    holder = _refs_lookup(fs, parent) if parent != "/" else None
     oid = holder.file_id[0] if holder is not None else 0x600
     for e in fs.deleted(oid):
-        if e.name == entry["name"] and fs.pack_id(e.file_id) == entry["ref"]:
+        if escape_component(e.name) == entry["name"] and fs.pack_id(e.file_id) == entry["ref"]:
             return e
     return None
 
@@ -374,7 +470,7 @@ def _exfat_by_path(fs, entry):
     parts = [p for p in entry["path"].split("/") if p]
     for depth, part in enumerate(parts):
         last = depth == len(parts) - 1
-        matches = [e for e in fs.directory(directory) if e.name.lower() == part.lower()
+        matches = [e for e in fs.directory(directory) if escape_component(e.name).lower() == part.lower()
                    and (not last or e.offset == entry["ref"]) and (last or (e.is_dir and not e.deleted))]
         if not matches:
             raise ExfatError(f"exFAT entry {entry['path']} not found")
@@ -419,6 +515,9 @@ def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
             break
         offset += len(data)
         yield data
+    if offset < size:
+        raise ShortRead(f"short read: only {offset} of {size} bytes could be read (the image ends inside this "
+                        f"file's data, or its runs point past the end); the copy is incomplete")
 
 
 def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, progress=None) -> None:
@@ -489,7 +588,7 @@ def efs_tail(volume: Volume, entry) -> bytes:
 
 def _refs_found(volume: Volume, entry):
     fs = volume.fs
-    return _refs_deleted(fs, entry) if entry["deleted"] else fs.lookup(entry["path"])
+    return _refs_deleted(fs, entry) if entry["deleted"] else _refs_lookup(fs, entry["path"])
 
 
 def _refs_efs_tail(volume: Volume, entry, size: int, end: int) -> bytes:
@@ -525,9 +624,20 @@ def efs_metadata(volume: Volume, entry) -> bytes | None:
         return None
     try:
         fh, _runs, _unit = open_entry(volume, entry, "$EFS", 0x100)
-        return fh.read()
     except Exception:
         return None
+    size = getattr(fh, "size", None)
+    if size is None or size > MAX_EFS:
+        raise ContentsUnavailable(f"the $EFS attribute is {size} bytes, more than the {MAX_EFS} bytes read for key "
+                                  f"blobs; export it as a raw attribute instead")
+    try:
+        return fh.read(size)
+    except Exception:
+        return None
+
+
+MAX_EFS = 1 << 20   # $EFS holds a few KiB of key blobs (one DDF/DRF per user and recovery agent)
+MAX_EA = 1 << 16    # NTFS limits a file's extended attributes to 64 KiB
 
 
 EA_TARGET = "::$EA"  # an export target that is the raw $EA attribute (extended attributes), not a stream
@@ -539,31 +649,41 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
     """Copy one file (or NTFS alternate data stream, or EA_TARGET) to `out`, returning its size and hashes."""
     md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
     total = 0
+
+    def copy(chunks, keep: int = 0) -> bytes:
+        """Write and hash the chunks (streamed: the size comes from the evidence); return the first `keep` bytes."""
+        nonlocal total
+        head = bytearray()
+        for data in chunks:
+            out.write(data)
+            md5.update(data)
+            sha1.update(data)
+            sha256.update(data)
+            total += len(data)
+            if len(head) < keep:
+                head += data[:keep - len(head)]
+        return bytes(head)
+
+    def result(notes: str) -> dict:
+        return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
+                "notes": notes}
+
     if ads == DIR_DATA_TARGET:
-        data = b"".join(stream(volume, disk, entry, attr_type=DATA_ATTRIBUTE))
-        out.write(data)
-        return {"size": len(data), "md5": hashlib.md5(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest(),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "notes": "the directory's unnamed $DATA attribute: NTFS never creates one and Windows never shows "
-                         "it, so its contents were put there by hand (hidden data)"}
+        copy(stream(volume, disk, entry, attr_type=DATA_ATTRIBUTE))
+        return result("the directory's unnamed $DATA attribute: NTFS never creates one and Windows never shows it, "
+                      "so its contents were put there by hand (hidden data)")
     if ads == EA_TARGET:
         from .ntfsmeta import EA_ATTRIBUTE, parse_eas
 
-        chunks = stream(volume, disk, entry, attr_type=EA_ATTRIBUTE)
-        data = b"".join(chunks)
-        out.write(data)
-        eas, problem = parse_eas(data)
+        head = copy(stream(volume, disk, entry, attr_type=EA_ATTRIBUTE), keep=MAX_EA)
+        eas, problem = parse_eas(head)
         names = ", ".join(ea["name"] for ea in eas)
-        return {"size": len(data), "md5": hashlib.md5(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest(),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "notes": f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
-                         + (f"; {problem}" if problem else "")}
-    for data in stream(volume, disk, entry, size=size, ads=ads):
-        out.write(data)
-        md5.update(data)
-        sha1.update(data)
-        sha256.update(data)
-        total += len(data)
+        if total > MAX_EA:
+            problem = "; ".join(filter(None, [problem, f"{total} bytes, more than NTFS allows ({MAX_EA}): "
+                                                       f"names read from the first {MAX_EA} bytes only"]))
+        return result(f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
+                      + (f"; {problem}" if problem else ""))
+    copy(stream(volume, disk, entry, size=size, ads=ads))
     notes = []
     attributes = entry["attributes"] if "attributes" in entry.keys() else None
     if attributes and attributes & 0x4000 and not ads:
@@ -630,6 +750,7 @@ def safe_destination(out_dir: Path, entry, taken: set, windows: bool | None = No
     parts = [_safe_component(p, windows) for p in str(entry["path"]).split("/") if p]
     if not parts:
         parts = ["_"]
+    parts = _directory_parts(root, parts)
     candidate = root.joinpath(*parts)
     if candidate in taken or candidate.exists():
         stem, dot, ext = parts[-1].partition(".") if not parts[-1].startswith(".") else (parts[-1], "", "")
@@ -647,6 +768,23 @@ def safe_destination(out_dir: Path, entry, taken: set, windows: bool | None = No
         raise ValueError(f"refusing to write outside {root}: {entry['path']}")
     taken.add(candidate)
     return candidate
+
+
+def _directory_parts(root: Path, parts: list[str]) -> list[str]:
+    """`parts` with each parent directory renamed where a file already holds its name.
+
+    On a case-insensitive examiner disk (macOS, Windows) the file /home/User and the directory /home/user are one
+    path: with the file written first, nothing under the directory could be exported. Such a directory is written
+    as "user (dir)" instead; the manifest keeps each file's real path, and later files of that directory find
+    the same renamed directory."""
+    out = []
+    for part in parts[:-1]:
+        here, n = root.joinpath(*out, part), 1
+        while here.exists() and not here.is_dir():
+            here = root.joinpath(*out, f"{part} (dir{f' {n}' if n > 1 else ''})")
+            n += 1
+        out.append(here.name)
+    return out + parts[-1:]
 
 
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",

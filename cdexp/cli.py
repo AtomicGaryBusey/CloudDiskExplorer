@@ -2703,6 +2703,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="list matching files without copying")
     p.add_argument("--deleted", action="store_true", help="include deleted files")
     p.add_argument("--no-streams", action="store_true", help="NTFS: skip alternate data streams of collected files")
+    p.add_argument("--max-size", type=int, default=16 << 30, metavar="BYTES",
+                   help="skip (and list) files larger than this; 0 for no limit (default: 16 GiB)")
     p.set_defaults(func=cmd_collect)
 
     p = sub.add_parser("diff", help="compare two volumes (e.g. a shadow copy and the live volume, or two snapshots)")

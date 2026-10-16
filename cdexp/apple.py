@@ -15,7 +15,7 @@ import stat
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from .names import escape_lone_surrogates
+from .names import escape_component, escape_lone_surrogates
 
 
 class AppleError(Exception):
@@ -64,6 +64,17 @@ def _kind(mode: int | None) -> str:
 
 def _join(path: str, name: str) -> str:
     return f"/{name}" if path == "/" else f"{path}/{name}"
+
+
+def _note(problems: list, text: str) -> None:
+    """Keep the first problems found in a walk (index.py logs them), and a count of the rest."""
+    if len(problems) < MAX_PROBLEMS:
+        problems.append(text)
+    elif len(problems) == MAX_PROBLEMS:
+        problems.append("more problems not listed")
+
+
+MAX_PROBLEMS = 50
 
 
 def is_hfs(fh) -> bool:
@@ -126,31 +137,45 @@ class HfsFS:
             raise AppleError(f"not a readable HFS+ volume: {exc}") from None
         self.label = escape_lone_surrogates(self.volume.name or "")
         self._entries: list[Entry] | None = None
+        self._by_ref: dict[int, Entry] = {}
+        self.problems: list[str] = []
 
     def describe(self) -> str:
         return "HFS+" + (f", label {self.label!r}" if self.label else "")
 
     def entries(self) -> list[Entry]:
+        # One unreadable catalog record (or directory) is counted and skipped, never the end of the walk.
         if self._entries is None:
             out: list[Entry] = []
             stack = [("/", self.volume.get_root_directory())]
             seen = set()
             while stack:
                 path, directory = stack.pop()
-                for i in range(directory.number_of_sub_file_entries):
-                    fe = directory.get_sub_file_entry(i)
-                    name = escape_lone_surrogates(fe.name or "")
-                    mode = fe.file_mode
-                    kind = _kind(mode)
-                    child = _join(path, name)
-                    entry = Entry(child, name, kind, 0 if kind == "dir" else fe.size or 0, fe.identifier,
-                                  btime=_ns(fe.creation_time), mtime=_ns(fe.modification_time),
-                                  ctime=_ns(fe.entry_modification_time), atime=_ns(fe.access_time), attributes=mode)
-                    if kind == "symlink":
-                        entry.link = fe.symbolic_link_target
-                    elif kind == "file":
-                        entry.runs = [(fe.get_extent(e)[0], fe.get_extent(e)[1]) for e in range(fe.number_of_extents)]
+                try:
+                    count = directory.number_of_sub_file_entries
+                except Exception as exc:
+                    _note(self.problems, f"unreadable directory {path}: {exc}")
+                    continue
+                for i in range(count):
+                    try:
+                        fe = directory.get_sub_file_entry(i)
+                        name = escape_component(escape_lone_surrogates(fe.name or ""))
+                        mode = fe.file_mode
+                        kind = _kind(mode)
+                        child = _join(path, name)
+                        entry = Entry(child, name, kind, 0 if kind == "dir" else fe.size or 0, fe.identifier,
+                                      btime=_ns(fe.creation_time), mtime=_ns(fe.modification_time),
+                                      ctime=_ns(fe.entry_modification_time), atime=_ns(fe.access_time),
+                                      attributes=mode)
+                        if kind == "symlink":
+                            entry.link = fe.symbolic_link_target
+                        elif kind == "file":
+                            entry.runs = [(fe.get_extent(e)[0], fe.get_extent(e)[1]) for e in range(fe.number_of_extents)]
+                    except Exception as exc:
+                        _note(self.problems, f"unreadable entry {i} of {path}: {exc}")
+                        continue
                     out.append(entry)
+                    self._by_ref.setdefault(entry.ref, entry)
                     if kind == "dir" and fe.identifier not in seen:
                         seen.add(fe.identifier)
                         stack.append((child, fe))
@@ -158,7 +183,8 @@ class HfsFS:
         return self._entries
 
     def entry(self, ref: int) -> Entry:
-        found = next((e for e in self.entries() if e.ref == ref), None)
+        self.entries()
+        found = self._by_ref.get(ref)
         if found is None:
             raise AppleError(f"no catalog entry {ref}")
         return found
@@ -205,33 +231,46 @@ class ApfsFS:
         self.index = index
         self.label = escape_lone_surrogates(self.volume.name or "")
         self._entries: list[Entry] | None = None
+        self._by_ref: dict[int, Entry] = {}
+        self.problems: list[str] = []
 
     def describe(self) -> str:
         role = getattr(self.volume, "role", None)
         return f"APFS volume {self.label!r}" + (f" (role {role})" if role else "")
 
     def entries(self) -> list[Entry]:
+        # A directory record whose inode is missing (or any unreadable record) is counted and skipped.
         if self._entries is None:
             out: list[Entry] = []
             stack = [("/", self.volume.get("/"))]
             seen = set()
             while stack:
                 path, directory = stack.pop()
-                for de in directory.iterdir():
-                    name = escape_lone_surrogates(de.name)
-                    node = self.volume.inode(de.file_id)
-                    mode = getattr(node, "mode", None)
-                    kind = _kind(mode)
-                    child = _join(path, name)
-                    entry = Entry(child, name, kind, 0 if kind == "dir" else (node.size or 0), de.file_id,
-                                  btime=_ns(node.btime), mtime=_ns(node.mtime), ctime=_ns(node.ctime),
-                                  atime=_ns(node.atime), attributes=mode)
+                try:
+                    records = list(directory.iterdir())
+                except Exception as exc:
+                    _note(self.problems, f"unreadable directory {path}: {exc}")
+                    continue
+                for de in records:
+                    try:
+                        name = escape_component(escape_lone_surrogates(de.name))
+                        node = self.volume.inode(de.file_id)
+                        mode = getattr(node, "mode", None)
+                        kind = _kind(mode)
+                        child = _join(path, name)
+                        entry = Entry(child, name, kind, 0 if kind == "dir" else (node.size or 0), de.file_id,
+                                      btime=_ns(node.btime), mtime=_ns(node.mtime), ctime=_ns(node.ctime),
+                                      atime=_ns(node.atime), attributes=mode)
+                    except Exception as exc:
+                        _note(self.problems, f"unreadable entry in {path}: {exc}")
+                        continue
                     if kind == "symlink":
                         try:
                             entry.link = node.readlink()
                         except Exception:
                             pass
                     out.append(entry)
+                    self._by_ref.setdefault(entry.ref, entry)
                     if kind == "dir" and de.file_id not in seen:
                         seen.add(de.file_id)
                         stack.append((child, node))
@@ -239,7 +278,8 @@ class ApfsFS:
         return self._entries
 
     def entry(self, ref: int) -> Entry:
-        found = next((e for e in self.entries() if e.ref == ref), None)
+        self.entries()
+        found = self._by_ref.get(ref)
         if found is None:
             raise AppleError(f"no inode {ref}")
         return found

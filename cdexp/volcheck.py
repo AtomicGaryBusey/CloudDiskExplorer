@@ -19,6 +19,7 @@ import hashlib
 import struct
 from pathlib import Path
 
+CHUNK = 4 << 20
 REGIONS = ((0x00, 0x03, "jump instruction"), (0x03, 0x0B, "OEM ID"), (0x0B, 0x54, "BIOS parameter block (sizes, "
            "$MFT and $MFTMirr locations, serial number)"), (0x54, 0x1FE, "boot code"), (0x1FE, 0x200, "signature"))
 
@@ -80,18 +81,33 @@ def extract_bad(volume, disk, runs: list[tuple[int, int]], out_dir: Path) -> lis
     cluster = volume.fs.cluster_size
     written = []
     for lcn, count in runs:
+        # The run lengths come from the image: a run is clipped to the volume and copied in chunks, and the copy
+        # stops at the first short read.
+        count = max(0, min(count, volume.size // cluster - lcn))
         path = out_dir / f"badclus-{lcn}-{count}.bin"
         md5, sha256 = hashlib.md5(), hashlib.sha256()
         with open(path, "xb") as out:
-            for i in range(count):
-                volume.fh.seek((lcn + i) * cluster)
-                data = volume.fh.read(cluster)
+            for _, data in _chunks(volume.fh, lcn * cluster, (lcn + count) * cluster):
                 out.write(data)
                 md5.update(data)
                 sha256.update(data)
         written.append({"lcn": lcn, "clusters": count, "file": str(path), "md5": md5.hexdigest(),
                         "sha256": sha256.hexdigest()})
     return written
+
+
+def _chunks(fh, start: int, end: int):
+    """(offset, bytes) of [start, end) in CHUNK-sized reads, ending early at a short read."""
+    position = start
+    while position < end:
+        fh.seek(position)
+        data = fh.read(min(CHUNK, end - position))
+        if not data:
+            return
+        yield position, data
+        if len(data) < min(CHUNK, end - position):
+            return
+        position += len(data)
 
 
 def slack_regions(volume) -> list[dict]:
@@ -109,12 +125,15 @@ def slack_regions(volume) -> list[dict]:
         if end <= start:
             continue
         fh.seek(start)
-        data = fh.read(end - start)
         skip = 0
-        if kind == "volume slack" and data[3:11] == b"NTFS    ":
+        if kind == "volume slack" and fh.read(11)[3:11] == b"NTFS    ":
             skip = 512  # the backup boot sector: the boot check compares it with the boot sector
+        nonzero, head = 0, b""
+        for _, data in _chunks(fh, start + skip, end):  # volume slack can be most of a partition
+            nonzero += len(data) - data.count(0)
+            head = head or data[:16]
         regions.append({"kind": kind, "offset": start + skip, "length": end - start - skip,
-                        "nonzero": sum(1 for b in data[skip:] if b), "head": data[skip:skip + 16].hex()})
+                        "nonzero": nonzero, "head": head.hex()})
     return regions
 
 
@@ -124,11 +143,13 @@ def extract_slack(volume, regions: list[dict], out_dir: Path) -> list[dict]:
     for r in regions:
         if not r["length"]:
             continue
-        volume.fh.seek(r["offset"])
-        data = volume.fh.read(r["length"])
         path = out_dir / f"{r['kind'].replace(' ', '-')}-{r['offset']}-{r['length']}.bin"
+        md5, sha256 = hashlib.md5(), hashlib.sha256()
         with open(path, "xb") as out:
-            out.write(data)
+            for _, data in _chunks(volume.fh, r["offset"], r["offset"] + r["length"]):
+                out.write(data)
+                md5.update(data)
+                sha256.update(data)
         written.append({"kind": r["kind"], "offset": r["offset"], "length": r["length"], "file": str(path),
-                        "md5": hashlib.md5(data).hexdigest(), "sha256": hashlib.sha256(data).hexdigest()})
+                        "md5": md5.hexdigest(), "sha256": sha256.hexdigest()})
     return written

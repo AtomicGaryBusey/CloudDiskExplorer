@@ -24,6 +24,27 @@ def escape_lone_surrogates(name: str) -> str:
     return _LONE.sub(lambda m: f"\\u{ord(m.group()):04X}", name) if _LONE.search(name) else name
 
 
+_ESCAPED = re.compile(r"\\u(D[89A-F][0-9A-F]{2})")
+
+
+def unescape_lone_surrogates(name: str) -> str:
+    """The raw name again (for opening by name, e.g. an NTFS stream): undoes escape_lone_surrogates."""
+    return _ESCAPED.sub(lambda m: chr(int(m.group(1), 16)), name) if "\\u" in name else name
+
+
+_SEPARATOR = re.compile("[/\x00]")
+
+
+def escape_component(name: str) -> str:
+    """One name as stored in a path: `/` and NUL shown as \\x2f and \\x00.
+
+    No file system allows `/` inside a name, but a crafted (or HFS+, where `:` is stored as `/`) directory
+    entry can hold one. Joined as is, "Windows/System32/evil.dll" in the root would look like a file inside
+    the real /Windows/System32. Escaped, it stays one name in its own directory; typing the escape text
+    finds it, and the `\\` makes exports name it apart."""
+    return _SEPARATOR.sub(lambda m: f"\\x{ord(m.group()):02x}", name) if _SEPARATOR.search(name) else name
+
+
 _wchar_patched = False
 
 

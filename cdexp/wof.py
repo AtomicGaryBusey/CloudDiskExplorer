@@ -59,31 +59,57 @@ def _decompressor(name: str):
 class WofStream(io.RawIOBase):
     """Read-only, seekable view of a WOF-compressed file's real contents."""
 
+    TABLE_WINDOW = 1 << 16  # chunk-table entries read at a time
+
     def __init__(self, compressed: io.RawIOBase, size: int, algorithm: str, chunk_size: int):
         self.compressed, self.size, self.chunk_size = compressed, size, chunk_size
         self.decompress = _decompressor(algorithm)
         self.chunks = (size + chunk_size - 1) // chunk_size
-        entry = 8 if size >= 1 << 32 else 4
-        compressed.seek(0)
-        table = compressed.read(entry * max(self.chunks - 1, 0))
-        if len(table) != entry * max(self.chunks - 1, 0):
-            raise WofError("WofCompressedData is shorter than its chunk table")
-        offsets = [0] + list(struct.unpack(f"<{self.chunks - 1}{'Q' if entry == 8 else 'I'}", table)) if self.chunks > 1 else [0]
-        self.base = len(table)
+        self.entry = 8 if size >= 1 << 32 else 4
+        # The table is read a window at a time, as chunks are needed: its length follows the file's
+        # declared size, so reading it whole could allocate gigabytes for a sparse or crafted stream.
+        self.base = self.entry * max(self.chunks - 1, 0)
         compressed.seek(0, io.SEEK_END)
-        total = compressed.tell() - self.base
-        self.bounds = [(offsets[i], (offsets[i + 1] if i + 1 < len(offsets) else total)) for i in range(len(offsets))]
-        if offsets[-1] > total:
-            raise WofError("WofCompressedData is truncated (chunk offsets point past its end)")
-        if any(end < start for start, end in self.bounds):
-            raise WofError("WofCompressedData chunk table is not increasing")
+        end = compressed.tell()
+        if end < self.base:
+            raise WofError("WofCompressedData is shorter than its chunk table")
+        self.total = end - self.base
+        self._window: tuple[int, tuple] | None = None
         self._pos = 0
         self._cache: tuple[int, bytes] | None = None
+
+    def _offset(self, index: int) -> int:
+        """Where chunk `index` starts, measured from the end of the table."""
+        if index == 0:
+            return 0
+        if index >= self.chunks:
+            return self.total
+        slot = index - 1
+        first = slot - slot % self.TABLE_WINDOW
+        if self._window is None or self._window[0] != first:
+            count = min(self.TABLE_WINDOW, self.chunks - 1 - first)
+            self.compressed.seek(first * self.entry)
+            raw = self.compressed.read(count * self.entry)
+            if len(raw) != count * self.entry:
+                raise WofError("WofCompressedData is shorter than its chunk table")
+            self._window = (first, struct.unpack(f"<{count}{'Q' if self.entry == 8 else 'I'}", raw))
+        return self._window[1][slot - first]
+
+    def _bounds(self, index: int) -> tuple[int, int]:
+        start, end = self._offset(index), self._offset(index + 1)
+        if end > self.total:
+            raise WofError("WofCompressedData is truncated (chunk offsets point past its end)")
+        if end < start:
+            raise WofError("WofCompressedData chunk table is not increasing")
+        # A chunk that would not compress is stored raw, so no valid chunk is larger than the chunk size.
+        if end - start > self.chunk_size:
+            raise WofError(f"chunk {index} is {end - start} bytes, larger than the {self.chunk_size}-byte chunk size")
+        return start, end
 
     def _chunk(self, index: int) -> bytes:
         if self._cache and self._cache[0] == index:
             return self._cache[1]
-        start, end = self.bounds[index]
+        start, end = self._bounds(index)
         expected = min(self.chunk_size, self.size - index * self.chunk_size)
         self.compressed.seek(self.base + start)
         raw = self.compressed.read(end - start)

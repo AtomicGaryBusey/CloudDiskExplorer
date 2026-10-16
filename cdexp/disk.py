@@ -129,10 +129,12 @@ def detect_filesystem(fh, tree: str | None = None):
         except (OpticalError, UdfError) as exc:
             fh.cdexp_unreadable = str(exc)  # shown with the volume, so the reason is not lost
             return None, None
-    from . import ntfsfix, xfsfix
+    from . import extfix, fatfix, ntfsfix, xfsfix
 
     ntfsfix.patch()  # dissect.ntfs drops attributes at the end of full MFT records
-    xfsfix.patch()  # dissect.xfs reads unwritten (preallocated) extents as data
+    xfsfix.patch()  # dissect.xfs reads unwritten (preallocated) extents as data; B+tree loop checks
+    extfix.patch()  # dissect.extfs extent trees and block maps: depth, fan-out and loop checks
+    fatfix.patch()  # dissect.fat follows a looping cluster chain forever
     from dissect.extfs import ExtFS
     from dissect.fat import fat
     from dissect.ntfs import NTFS
@@ -474,6 +476,9 @@ def find_detached_header(vols: list[Volume]) -> str | None:
     return None
 
 
+MAX_DETACHED_HEADER = 256 << 20  # LUKS2 metadata plus the largest keyslots area cryptsetup allows (128 MiB)
+
+
 def read_detached_header(vols: list[Volume], ref: str) -> bytes:
     label, path = ref.split(":", 1)
     for vol in vols:
@@ -481,7 +486,9 @@ def read_detached_header(vols: list[Volume], ref: str) -> bytes:
             fs_type, fs = detect_filesystem(vol.fh)
             if fs is None:
                 break
-            data = fs.get(path).open().read()
+            data = fs.get(path).open().read(MAX_DETACHED_HEADER + 1)  # the file's size comes from the evidence
+            if len(data) > MAX_DETACHED_HEADER:
+                raise UnlockError(f"{ref} is larger than a LUKS header can be ({MAX_DETACHED_HEADER >> 20} MiB)")
             if data[:6] != b"LUKS\xba\xbe":
                 raise UnlockError(f"{ref} is not a LUKS header")
             return data

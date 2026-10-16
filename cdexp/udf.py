@@ -18,16 +18,21 @@ from __future__ import annotations
 
 import io
 import struct
+import sys
+from array import array
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from .names import escape_lone_surrogates
+from .names import escape_component, escape_lone_surrogates
 
 TAG_AVDP, TAG_PD, TAG_LVD, TAG_TD = 2, 5, 6, 8
 TAG_FSD, TAG_FID, TAG_AED, TAG_FE, TAG_EFE = 256, 257, 258, 261, 266
 FILE_DIR, FILE_FILE, FILE_SYMLINK = 4, 5, 12
 CHAR_HIDDEN, CHAR_DIR, CHAR_DELETED, CHAR_PARENT = 1, 2, 4, 8
 MAX_DEPTH = 256
+MAX_DIRECTORY = 256 << 20  # recorded bytes of one directory's data; real directories are far smaller
+MAX_SYMLINK = 1 << 20      # bytes of a symbolic link's path components read for its target
+FID_MAX = 38 + 0xFFFF + 0xFF  # the largest File Identifier Descriptor (implementation use + name)
 
 
 class UdfError(Exception):
@@ -166,7 +171,7 @@ class UdfFS:
                 raise UdfError(f"unknown partition map type {kind}")
             pos += size
         self.maps = maps
-        self._vat: list[int] | None = None
+        self._vat: array | None = None
         if any(m[0] == "virtual" for m in maps):
             self._vat = self._read_vat(next(m[1] for m in maps if m[0] == "virtual"))
         self._metadata_runs = {}
@@ -181,7 +186,7 @@ class UdfFS:
             raise UdfError("no file set descriptor")
         self.root = struct.unpack_from("<IIH", fsd, 400)
 
-    def _read_vat(self, partition_number: int) -> list[int]:
+    def _read_vat(self, partition_number: int) -> array:
         """The Virtual Allocation Table: the file entry recorded last on the medium (UDF 2.2.11).
 
         Searched backwards from the end of the image. UDF 2.00+: file type 248, its data a header then
@@ -195,7 +200,15 @@ class UdfFS:
             if _tag(raw) not in (TAG_FE, TAG_EFE):
                 continue
             file_type = raw[27]
-            data = self._read_runs(*self._data_physical(raw, partition_number))
+            runs, embedded = self._data_physical(raw, partition_number)
+            # 32 bits per virtual block, plus a header of at most 64 KiB: a table larger than that for
+            # every block of the image cannot be real, and its declared length is read in full below.
+            declared = len(embedded) if embedded is not None else sum(length for _, length in runs)
+            limit = 4 * self._image_blocks() + 0x10000
+            if declared > limit:
+                raise UdfError(f"virtual allocation table of {declared} bytes is larger than the image allows "
+                               f"({limit} bytes: 4 per block)")
+            data = self._read_runs(runs, embedded)
             if file_type == 248 and len(data) >= 152:
                 header, = struct.unpack_from("<H", data, 0)
                 body = data[header:]
@@ -204,8 +217,15 @@ class UdfFS:
             else:
                 continue
             self.vat_sector = sector
-            return list(struct.unpack_from(f"<{len(body) // 4}I", body))
+            table = array("I", body[: len(body) // 4 * 4])
+            if sys.byteorder == "big":
+                table.byteswap()
+            return table
         raise UdfError("virtual partition: no Virtual Allocation Table found near the end of the image")
+
+    def _image_blocks(self) -> int:
+        self.fh.seek(0, io.SEEK_END)
+        return self.fh.tell() // self.block
 
     def _last_written_sector(self, limit: int = 256 << 20) -> int:
         """The last sector holding data: an image of a burned disc may be padded with zeros after it (an
@@ -335,7 +355,7 @@ class UdfFS:
         if self._entries is None:
             out: list[Entry] = []
             fe, ref = self._file_entry(self.root)
-            self._walk(fe, ref, "/", out, {self.root[1:]}, 0)
+            self._walk(fe, ref, "/", out, {self._address(self.root[2], self.root[1])}, 0)
             for i, e in enumerate(out):
                 e.ref = i + 1
             self._entries = out
@@ -346,11 +366,32 @@ class UdfFS:
             return embedded
         return b"".join(self._read(start, length) if start is not None else bytes(length) for start, length in runs)
 
+    def _read_recorded(self, runs, embedded, limit: int | None, what: str) -> bytes:
+        """The data of a directory or link, bounded: recorded bytes up to the first unrecorded extent (zeros
+        hold no descriptors, so only enough of them to end a descriptor that started before), and an error
+        past `limit` recorded bytes, or (limit None) silently at MAX_SYMLINK."""
+        if embedded is not None:
+            return embedded
+        parts, total = [], 0
+        for start, length in runs:
+            if start is None:
+                parts.append(bytes(min(length, FID_MAX)))
+                break
+            if limit is None:
+                length = min(length, MAX_SYMLINK - total)
+            elif total + length > limit:
+                raise UdfError(f"{what} is larger than {limit} bytes")
+            parts.append(self._read(start, length))
+            total += length
+            if limit is None and total >= MAX_SYMLINK:
+                break
+        return b"".join(parts)
+
     def _walk(self, fe: bytes, ref: int, path: str, out: list, seen: set, depth: int) -> None:
         if depth > MAX_DEPTH:
             return
         runs, embedded = self._data(fe, ref)
-        data = self._read_runs(runs, embedded)
+        data = self._read_recorded(runs, embedded, MAX_DIRECTORY, f"directory {path}")
         pos = 0
         while pos + 38 <= len(data):
             if _tag(data[pos:pos + 16]) != TAG_FID:
@@ -362,7 +403,7 @@ class UdfFS:
             pos += (38 + l_iu + l_fi + 3) & ~3
             if characteristics & CHAR_PARENT:
                 continue
-            name = _dstring_name(name_raw)
+            name = escape_component(_dstring_name(name_raw))  # '/' in a name must not make a path
             deleted = bool(characteristics & CHAR_DELETED)
             child = f"/{name}" if path == "/" else f"{path}/{name}"
             try:
@@ -382,7 +423,9 @@ class UdfFS:
                           ctime=_timestamp(child_fe[96:108])))
             if file_type == FILE_DIR or characteristics & CHAR_DIR:
                 out.append(Entry(child, name, "dir", 0, attributes=characteristics, deleted=deleted, **times))
-                key = icb[1:]
+                # The resolved byte offset, not (block, partition map): several maps (or VAT entries) can
+                # name the same block, which would otherwise walk one directory again at every depth.
+                key = self._address(icb[2], icb[1])
                 if not deleted and key not in seen:
                     seen.add(key)
                     self._walk(child_fe, child_ref, child, out, seen, depth + 1)
@@ -395,7 +438,7 @@ class UdfFS:
                 if not deleted:
                     raise
             if file_type == FILE_SYMLINK:
-                entry.link = self._symlink(self._read_runs(entry.runs, entry.embedded))
+                entry.link = self._symlink(self._read_recorded(entry.runs, entry.embedded, None, "link"))
             out.append(entry)
 
     @staticmethod

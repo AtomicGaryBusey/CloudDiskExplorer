@@ -7,6 +7,7 @@ of components, and `PATH:STREAM` selects an NTFS alternate data stream.
 
 from __future__ import annotations
 
+import json
 import re
 
 TARGETS: dict[str, dict] = {
@@ -87,6 +88,22 @@ TARGETS: dict[str, dict] = {
         ],
     },
 }
+
+# Collect copies files larger than this only when asked (--max-size): /tmp/** and $Recycle.Bin/** are writable by
+# any user of the system, and a sparse file there can declare terabytes that would be written out as zeros.
+MAX_FILE_SIZE = 16 << 30
+
+
+def split_oversized(selected: list, max_size: int | None) -> tuple[list, list]:
+    """(kept, skipped) (entry, stream) pairs: skipped are those over max_size bytes (None or 0: no limit)."""
+    if not max_size:
+        return selected, []
+    kept, skipped = [], []
+    for entry, stream in selected:
+        size = (json.loads(entry["streams"] or "{}").get(stream, 0) if stream else entry["size"]) or 0
+        (skipped if size > max_size else kept).append((entry, stream))
+    return kept, skipped
+
 
 DEFAULTS = {"ntfs": ["windows", "azure-windows"], "fat": ["windows", "azure-windows"],
             "ext": ["linux", "azure-linux"], "xfs": ["linux", "azure-linux"]}
