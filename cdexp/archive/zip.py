@@ -28,8 +28,39 @@ HOSTS = {0: "MS-DOS (FAT)", 1: "Amiga", 2: "OpenVMS", 3: "Unix", 6: "OS/2 (HPFS)
          11: "MVS", 14: "Windows (VFAT)", 19: "macOS"}
 
 
+PROBES = 16   # end-record candidates whose directory is looked for outside the tail already read
+PIECE = 4 << 20   # central directory bytes read at a time
+ENCRYPTED_DIRECTORY_MAX = 1 << 30   # an encrypted central directory is decrypted whole: no larger than this
+
+
+class _Directory:
+    """The central directory, read forward a piece at a time as its records are parsed: a directory size taken
+    from a damaged or crafted end record (a whole disk, say) costs no more reading than the records that are
+    really there. `data`: the whole directory, already in memory (a decrypted one)."""
+
+    def __init__(self, fh, offset: int, size: int, data: bytes | None = None):
+        self.fh, self.offset, self.size = fh, offset, size
+        self.base, self.data = 0, data if data is not None else b""
+        self.whole = data is not None
+
+    def get(self, at: int, n: int) -> bytes:
+        """Directory bytes [at, at + n) (fewer at its end); `at` never goes back past an earlier call's."""
+        end = min(at + n, self.size)
+        if not self.whole and self.base + len(self.data) < end:
+            keep = self.data[at - self.base:] if at >= self.base else b""
+            self.base = at
+            want = min(max(end - at - len(keep), PIECE), self.size - at - len(keep))
+            self.fh.seek(self.offset + at + len(keep))
+            self.data = keep + self.fh.read(want)
+        return self.data[at - self.base:end - self.base]
+
+
 def find_end(fh) -> tuple[int, bytes] | None:
-    """(offset, record) of the end of central directory record whose directory checks out, or None."""
+    """(offset, record) of the end of central directory record whose directory checks out, or None.
+
+    Candidates are tried from the end. Checking one whose directory lies before the tail costs a read there, so
+    only PROBES of those are tried: the last 64 KiB of a disk filled with fake records costs a few reads, not
+    thousands."""
     try:
         fh.seek(0, 2)
         size = fh.tell()
@@ -38,25 +69,63 @@ def find_end(fh) -> tuple[int, bytes] | None:
         tail = fh.read(size - start)
     except Exception:
         return None
-    at = len(tail)
+    probes = [PROBES]
+
+    def signature_at(offset: int, signature: bytes) -> bool:
+        if start <= offset and offset + 4 <= size:
+            return tail[offset - start:offset - start + 4] == signature
+        if not 0 <= offset < size or probes[0] <= 0:
+            return False
+        probes[0] -= 1
+        fh.seek(offset)
+        return fh.read(4) == signature
+
+    end = len(tail)
     while True:
-        at = tail.rfind(EOCD, 0, at)
+        at = tail.rfind(EOCD, 0, end)
         if at < 0 or len(tail) - at < 22:
             return None
+        end = at + len(EOCD) - 1   # the next search ends before this candidate (at 0 too: no candidate is seen twice)
         record = tail[at:at + 22]
         entries, cd_size, cd_offset, comment = struct.unpack_from("<HIIH", record, 10)
         if at + 22 + comment <= len(tail):
             if entries == 0 and cd_size == 0:
                 return start + at, tail[at:]
-            # the directory ends where this record begins (or the offsets are Zip64's)
-            if cd_offset == 0xFFFFFFFF or entries == 0xFFFF:
-                return start + at, tail[at:]
-            fixed = start + at - cd_size
-            if 0 <= fixed < size:
-                fh.seek(fixed)
-                if fh.read(4) == b"PK\x01\x02":
+            # the directory ends where this record begins (or, with Zip64 offsets, where the Zip64 record does)
+            if cd_offset == 0xFFFFFFFF or entries == 0xFFFF or cd_size == 0xFFFFFFFF:
+                if _zip64_directory_found(fh, start + at, signature_at, probes):
                     return start + at, tail[at:]
-        at -= 1
+                continue
+            if signature_at(start + at - cd_size, b"PK\x01\x02"):
+                return start + at, tail[at:]
+
+
+def _zip64_directory_found(fh, end_at: int, signature_at, probes: list) -> bool:
+    """A Zip64 locator in front of the end record, the Zip64 record it names (or the one just before it, when data
+    in front of the archive moved it), and a central directory where that record says it ends."""
+    if not signature_at(end_at - 20, b"PK\x06\x07") or probes[0] <= 0:
+        return False
+    probes[0] -= 1
+    try:
+        fh.seek(end_at - 20 + 8)
+        z64, = struct.unpack("<Q", fh.read(8))
+        for record_at in (z64, end_at - 20 - 56):
+            if 0 <= record_at < end_at:
+                fh.seek(record_at)
+                head = fh.read(56)
+                if len(head) == 56 and head[:4] == b"PK\x06\x06":
+                    break
+        else:
+            return False
+    except (OSError, struct.error):
+        return False
+    record_size, = struct.unpack_from("<Q", head, 4)
+    count, _, cd_size, _ = struct.unpack_from("<QQQQ", head, 24)
+    if count == 0 and cd_size == 0:
+        return True
+    if record_size >= 44 + 28:   # version 2: the directory may be encrypted, so it has no signature to look for
+        return cd_size <= record_at
+    return signature_at(record_at - cd_size, b"PK\x01\x02")
 
 
 class ZipFS(ArchiveFS):
@@ -147,12 +216,13 @@ class ZipFS(ArchiveFS):
 
     cd_encryption = None
 
-    def _central_directory(self) -> bytes:
+    def _central_directory(self):
+        """The directory: a _Directory read a piece at a time (its stated size may be anything), or the decrypted
+        bytes of an encrypted one."""
         fh = self.fh
         fh.seek(self.cd_offset)
-        data = fh.read(self.cd_size)
-        if self.cd_encryption is None or data[:4] == b"PK\x01\x02":
-            return data
+        if self.cd_encryption is None or fh.read(4) == b"PK\x01\x02":
+            return _Directory(fh, self.cd_offset, self.cd_size)
         # PKWARE strong encryption of the central directory (APPNOTE 7.3; flag bit 13 masks the local headers):
         # a decryption header and AES-CBC as for a member, then the directory compressed with the method the
         # Zip64 end record names. Checked on SecureZIP archives.
@@ -161,14 +231,21 @@ class ZipFS(ArchiveFS):
         if not (self.passwords or self.password):
             raise ArchiveError("the file list is encrypted (PKWARE strong encryption): unlock the volume with its "
                                "password (cdexp unlock -v VOLUME --password-file FILE)")
+        declared = self.cd_encryption["size"]
+        if self.cd_size > ENCRYPTED_DIRECTORY_MAX or declared > ENCRYPTED_DIRECTORY_MAX:
+            raise ArchiveError(f"the encrypted file list is larger than cdexp reads "
+                               f"({max(self.cd_size, declared)} bytes; the limit is {ENCRYPTED_DIRECTORY_MAX})")
         problem = None
         for password in _password_bytes(self.passwords or [self.password]):
             try:
                 stream, _ = strong_stream(fh, self.cd_offset, self.cd_size, password)
                 plain = stream._read_at(0, stream.size)
                 method = self.cd_encryption["method"]
-                if method == 8:
-                    plain = zlib.decompress(plain, -15)
+                if method == 8:   # inflated no further than the size the Zip64 record declares
+                    inflater = zlib.decompressobj(-15)
+                    plain = inflater.decompress(plain, declared + 1)
+                    if len(plain) > declared:
+                        raise ArchiveError(f"the decrypted file list inflates past its declared {declared} bytes")
                 elif method != 0:
                     raise ArchiveError(f"an encrypted central directory compressed with method {method}")
             except (ArchiveError, zlib.error) as exc:
@@ -176,20 +253,24 @@ class ZipFS(ArchiveFS):
                 continue
             if len(plain) == self.cd_encryption["size"] and plain[:4] == b"PK\x01\x02":
                 self.masked_locals = True   # APPNOTE 7.3: local headers and the end record's counts are masked
-                return plain
+                return _Directory(None, 0, len(plain), plain)
             problem = "the decrypted file list is not a central directory"
         raise ArchiveError(f"wrong password for the encrypted file list ({problem})")
 
     def _scan(self) -> list[Member]:
         data = getattr(self, "_central", None) or self._central_directory()
         out, at = [], 0
-        while at + 46 <= len(data) and data[at:at + 4] == b"PK\x01\x02":
+        while at + 46 <= data.size:
+            head = data.get(at, 46)
+            if len(head) < 46 or head[:4] != b"PK\x01\x02":
+                break
             (made, _need, flags, method, time, date, crc, packed, size, nlen, elen, clen, disk, _iattr, eattr,
-             offset) = struct.unpack_from("<HHHHHHIIIHHHHHII", data, at + 4)
+             offset) = struct.unpack_from("<HHHHHHIIIHHHHHII", head, 4)
             central = (crc, packed, size)   # as stored (before Zip64), to compare with the local header
-            raw = data[at + 46:at + 46 + nlen]
-            extra = data[at + 46 + nlen:at + 46 + nlen + elen]
-            comment = data[at + 46 + nlen + elen:at + 46 + nlen + elen + clen]
+            rest = data.get(at + 46, nlen + elen + clen)
+            raw = rest[:nlen]
+            extra = rest[nlen:nlen + elen]
+            comment = rest[nlen + elen:nlen + elen + clen]
             ref = at  # the record's position in the directory
             at += 46 + nlen + elen + clen
             fields = _extras(extra)
@@ -264,12 +345,8 @@ class ZipFS(ArchiveFS):
             out.append(m)
         if len(out) != self.count and not self.split and not getattr(self, "masked_locals", False):
             self.problems.append(f"the end record counts {self.count} members; the directory holds {len(out)}")
-        for m in out:
-            if m.kind == "symlink" and (not m.info.get("encrypted") or self.password) and m.size < 4096:
-                try:
-                    m.link = self._open(m).read(m.size).decode("utf-8", "surrogateescape")
-                except Exception:
-                    pass
+        self._read_links([m for m in out if m.kind == "symlink" and (not m.info.get("encrypted") or self.password)
+                          and m.size < 4096])
         return out
 
     def _data_offset(self, member: Member) -> int:
@@ -324,7 +401,8 @@ class ZipFS(ArchiveFS):
         return (True, "the WinZip AES authentication code matches") if stream.authentic() else \
             (False, "the WinZip AES authentication code does not match (altered, or a wrong password)")
 
-    def _open(self, member: Member):
+    def _open(self, member: Member, external: bool = True):
+        """`external`: False refuses a method only bsdtar or 7-Zip read (listing does not run them)."""
         from ..optical import RunStream
 
         if member.info.get("split"):
@@ -357,9 +435,54 @@ class ZipFS(ArchiveFS):
             return Decompressed(source, start + skip, packed - skip, lzma_raw([lzma1_filter(props)]), size=member.size)
         if source is not self.fh:
             raise ArchiveError(f"{member.info.get('method')} under encryption is not decompressed by cdexp itself")
-        from .external import extract
+        if not external:
+            raise ArchiveError(f"{member.info.get('method')} is not decompressed by cdexp itself")
+        return self._external(member, start)
 
-        return extract(self, member)
+    def _external(self, member: Member, start: int):
+        """The member through bsdtar or 7-Zip, given to them alone: a one-entry zip made from its central directory
+        entry and its data. Given the whole archive, bsdtar reads the local headers from the start and would take
+        any entry of that name, also one the central directory does not list."""
+        import tempfile
+        from types import SimpleNamespace
+
+        from .external import _feed_range, extract
+
+        info = member.info
+        self.fh.seek(info["offset"])
+        local_flags, local_method = struct.unpack_from("<HH", self.fh.read(10), 6)
+        masked = getattr(self, "masked_locals", False)   # PKWARE strong encryption masks the local headers
+        if not masked and ((local_flags ^ info["_flags"]) & 0x41 or local_method != info["_method"]):
+            raise ArchiveError("the local header differs from the central directory (encryption or method); "
+                               "not passed to an external tool")
+        raw, method, crc = info["_raw_name"], info["_method"], info["crc32"] or 0
+        packed, size = info["packed"], member.size
+        flags = info["_flags"] & ~0x08 & 0xFFFF   # the sizes are in the header: no data descriptor
+        big = packed >= 0xFFFFFFFF or size >= 0xFFFFFFFF
+        z64 = struct.pack("<HHQQ", 1, 16, size, packed) if big else b""
+        sizes = (0xFFFFFFFF, 0xFFFFFFFF) if big else (packed, size)
+        need = 45 if big else 20
+        local = struct.pack("<IHHHHHIIIHH", 0x04034B50, need, flags, method, info["_dostime"], 0x21, crc, *sizes,
+                            len(raw), len(z64)) + raw + z64
+        directory = struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, need, need, flags, method, info["_dostime"], 0x21,
+                                crc, *sizes, len(raw), len(z64), 0, 0, 0, 0, 0) + raw + z64
+        at = len(local) + packed
+        end = b""
+        if at >= 0xFFFFFFFF:
+            end = (struct.pack("<IQHHIIQQQQ", 0x06064B50, 44, 45, 45, 0, 0, 1, 1, len(directory), at)
+                   + struct.pack("<IIQI", 0x07064B50, 0, at + len(directory), 1))
+        end += struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, 1, 1, len(directory), min(at, 0xFFFFFFFF), 0)
+        alone = tempfile.TemporaryFile()
+        try:
+            alone.write(local)
+            _feed_range(self.fh, start, packed, alone)
+            if alone.tell() != len(local) + packed:
+                raise ArchiveError(f"the member's data is cut short ({alone.tell() - len(local)} of {packed} bytes)")
+            alone.write(directory + end)
+            alone.flush()
+            return extract(SimpleNamespace(fh=alone, kind="zip", volumes=None), member)
+        finally:
+            alone.close()
 
 
 def _password_bytes(passwords):

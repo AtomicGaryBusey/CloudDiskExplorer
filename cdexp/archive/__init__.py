@@ -30,6 +30,9 @@ from .stream import ArchiveError, Decompressed
 
 FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "zstd": "Zstandard", "7z": "7z",
                 "cab": "cabinet (cab)", "rar": "RAR", "adf": "AmigaDOS volume (ADF, HDF)", "d64": "Commodore disk (D64, D71, D81)"}
+IMPLIED_MAX = 64 << 20   # characters of path, over all the directories made up from the paths below them
+LINKS_EXTERNAL = 16                 # symlink targets read through bsdtar or 7-Zip for a listing, at most
+LINKS_EXTERNAL_ARCHIVE = 64 << 20   # and only from an archive no larger than this
 
 
 @dataclass
@@ -143,6 +146,33 @@ class ArchiveFS:
     def summary(self) -> str:
         return FORMAT_NAMES.get(self.kind, self.kind) + " archive"
 
+    def _read_links(self, links: list[Member]) -> None:
+        """Symlink targets (the members' contents) for the listing. One that only bsdtar or 7-Zip decompresses
+        costs a run of the tool, which reads the whole archive: only LINKS_EXTERNAL of those, from an archive no
+        larger than LINKS_EXTERNAL_ARCHIVE; the others are read when opened."""
+        try:
+            self.fh.seek(0, io.SEEK_END)
+            size = self.fh.tell()
+        except Exception:
+            size = None
+        budget = LINKS_EXTERNAL if size is not None and size <= LINKS_EXTERNAL_ARCHIVE else 0
+        for m in links:
+            try:
+                try:
+                    stream = self._open(m, external=False)
+                except ArchiveError as exc:
+                    if "not decompressed by cdexp itself" not in str(exc):
+                        raise
+                    if budget <= 0:
+                        m.info.setdefault("note", "symlink target not read for the listing (it needs bsdtar or "
+                                                  "7-Zip); opening the member reads it")
+                        continue
+                    budget -= 1
+                    stream = self._open(m)
+                m.link = stream.read(m.size).decode("utf-8", "surrogateescape")
+            except Exception:
+                pass
+
     # -- the listing -------------------------------------------------------------------------------------
 
     def members(self) -> list[Member]:
@@ -177,9 +207,16 @@ class ArchiveFS:
         out: list[Member] = []
         dirs = {p for p, ms in placed.items() if any(m.kind == "dir" for m in ms)}
         implied: set[str] = set()
+        # Each implied directory is a path string of its own, so one deep path of n components makes n of them,
+        # about n * n / 2 bytes in all: a 64 KiB name of 32,000 components would make a gigabyte.
+        budget = IMPLIED_MAX
         for path in order:
             parent = path.rsplit("/", 1)[0]
             while parent and parent not in dirs and parent not in implied:
+                budget -= len(parent)
+                if budget < 0:
+                    raise ArchiveError(f"the member paths imply more directories than cdexp lists (their paths "
+                                       f"pass {IMPLIED_MAX} characters): paths thousands of components deep?")
                 implied.add(parent)
                 parent = parent.rsplit("/", 1)[0]
         for path in sorted(implied):

@@ -4,8 +4,14 @@ bsdtar (BSD-2-Clause; part of macOS and Windows 10 and later, and packaged for L
 Deflate64, PPMd and Zstandard zip members, 7z BCJ2 and PPMd, and more. The
 archive is passed to it whole (streamed through a pipe, or as a temporary copy for 7z, which bsdtar must seek
 in), and it writes the one member to a temporary file. So this reads, and for a remote archive downloads, the
-archive up to that member at least. When bsdtar cannot read the member (newer filters such as ARM64 and RISC-V,
-or its own bugs), 7-Zip's command-line program (7zz or 7z) is tried next, on a temporary copy.
+archive up to that member at least. A zip member is passed alone: a one-entry zip made from its central
+directory entry and its data, so the tool cannot read another entry of the same name that the directory does
+not list. When bsdtar cannot read the member (newer filters such as ARM64 and RISC-V, or its own bugs), 7-Zip's
+command-line program (7zz or 7z) is tried next, on a temporary copy.
+
+The tool's output is taken through a pipe and the tool is stopped once it writes more than the member's size;
+what it extracts must match the CRC-32 the archive records, when it records one. The tools run without the
+terminal (a session of their own), so one that wants a password cannot prompt for it.
 """
 
 from __future__ import annotations
@@ -82,7 +88,6 @@ def _extract_7zip(fs, member, name: str):
     exe = shutil.which("7zz") or shutil.which("7z")
     if exe is None or any(c in name for c in "*?") or name.startswith("-"):
         raise ArchiveError("7-Zip is not installed")
-    out, errors = tempfile.TemporaryFile(), tempfile.TemporaryFile()
     with tempfile.TemporaryDirectory() as work:
         volumes = getattr(fs, "volumes", None)
         if volumes:   # each volume as its own file, named as 7-Zip expects a set
@@ -96,21 +101,14 @@ def _extract_7zip(fs, member, name: str):
             first = os.path.join(work, "archive." + {"cab": "cab", "rar": "rar", "zip": "zip"}.get(fs.kind, "7z"))
             with open(first, "wb") as copy:
                 _feed(fs.fh, copy)
-        try:
-            code = subprocess.run([exe, "e", "-so", "-bd", "-y", "-p", first, "--", name], stdout=out,
-                                  stderr=errors, stdin=subprocess.DEVNULL, timeout=_deadline(fs)).returncode
-        except subprocess.TimeoutExpired:
-            raise ArchiveError("7-Zip did not finish in time (a damaged or crafted archive?)") from None
-    errors.seek(0)
-    message = errors.read().decode("utf-8", "replace").strip().splitlines()
-    errors.close()
+        code, out, message = _run("7-Zip", [exe, "e", "-so", "-bd", "-y", "-p", first, "--", name], fs, member)
+    lines = message.splitlines()
     size = out.seek(0, 2)
     if code != 0 or size != member.size:
         out.close()
         raise ArchiveError(f"7-Zip could not extract it ({member.info.get('method', '')}): "
-                           + (message[-1] if message else f"{size} of {member.size} bytes"))
-    out.seek(0)
-    return out
+                           + (lines[-1] if lines else f"{size} of {member.size} bytes"))
+    return _checked(out, member, "7-Zip")
 
 
 def _extract(fs, member, name: str):
@@ -118,55 +116,19 @@ def _extract(fs, member, name: str):
         raise ArchiveError("the member name looks like a command-line option; not passed to bsdtar")
     exe = shutil.which("bsdtar")
     method = member.info.get("method", "this method")
-    out = tempfile.TemporaryFile()
-    errors = tempfile.TemporaryFile()
     copy = None
     try:
         if fs.kind == "7z":
             copy = tempfile.NamedTemporaryFile(suffix=".7z")
             _feed(fs.fh, copy)
             copy.flush()
-            try:
-                code = subprocess.run([exe, "-xOf", copy.name, "--", _pattern(name)], stdout=out, stderr=errors,
-                                      timeout=_deadline(fs)).returncode
-            except subprocess.TimeoutExpired:
-                raise ArchiveError("bsdtar did not finish in time (a damaged or crafted archive?)") from None
+            code, out, message = _run("bsdtar", [exe, "-xOf", copy.name, "--", _pattern(name)], fs, member)
         else:
-            proc = subprocess.Popen([exe, "-xOf", "-", "--", _pattern(name)], stdin=subprocess.PIPE,
-                                    stdout=out, stderr=errors)
-            failed = []
-
-            def pump():
-                try:
-                    _feed(fs.fh, proc.stdin)
-                except (BrokenPipeError, OSError):
-                    pass   # bsdtar stops reading once the member is out
-                except Exception as exc:
-                    failed.append(exc)
-                finally:
-                    try:
-                        proc.stdin.close()
-                    except OSError:
-                        pass
-
-            thread = threading.Thread(target=pump, daemon=True)
-            thread.start()
-            try:
-                code = proc.wait(timeout=_deadline(fs))
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-                thread.join()
-                raise ArchiveError("bsdtar did not finish in time (a damaged or crafted archive?)") from None
-            thread.join()
-            if failed:
-                raise ArchiveError(f"reading the archive for bsdtar failed: {failed[0]}")
+            code, out, message = _run("bsdtar", [exe, "-xOf", "-", "--", _pattern(name)], fs, member,
+                                      feed=lambda sink: _feed(fs.fh, sink))
     finally:
         if copy is not None:
             copy.close()
-    errors.seek(0)
-    message = errors.read().decode("utf-8", "replace").strip()
-    errors.close()
     size = out.seek(0, 2)
     if code != 0 and size == member.size and _crc_matches(out, member):
         out.seek(0)   # bsdtar failed after writing the member (on a later one): its CRC-32 says it is whole
@@ -177,6 +139,83 @@ def _extract(fs, member, name: str):
             raise ArchiveError("bsdtar (libarchive) does not read RAR 4 solid archives past their first member; "
                                "a 7-Zip or unrar with RAR support would")
         raise ArchiveError(f"bsdtar could not extract it ({method}): " + (message or f"{size} of {member.size} bytes"))
+    return _checked(out, member, "bsdtar")
+
+
+def _run(tool: str, command: list, fs, member, feed=None):
+    """Run an external tool that writes the member to its standard output: (exit code, the output in a temporary
+    file, its error text). The output comes through a pipe, and the tool is stopped as soon as it writes more than
+    the member's size, so a crafted member that expands far past what the archive says cannot fill the disk.
+    `feed(sink)` writes the tool's standard input; without it the tool gets none. The tool runs in a session of
+    its own, without the terminal: one that wants a password cannot ask the examiner for it, or wait for it."""
+    out, errors = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+    proc = subprocess.Popen(command, stdin=subprocess.PIPE if feed else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=errors, start_new_session=True)
+    too_much, failed = [], []
+
+    def drain():
+        total = 0
+        while True:
+            block = proc.stdout.read1(COPY)
+            if not block:
+                break
+            total += len(block)
+            if total > member.size:
+                too_much.append(total)
+                proc.kill()
+                break
+            out.write(block)
+
+    def pump():
+        try:
+            feed(proc.stdin)
+        except (BrokenPipeError, OSError):
+            pass   # the tool stops reading once the member is out
+        except Exception as exc:
+            failed.append(exc)
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    threads = [threading.Thread(target=drain, daemon=True)]
+    if feed:
+        threads.append(threading.Thread(target=pump, daemon=True))
+    for thread in threads:
+        thread.start()
+    try:
+        code = proc.wait(timeout=_deadline(fs))
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        for thread in threads:
+            thread.join()
+        proc.stdout.close()
+        out.close()
+        errors.close()
+        raise ArchiveError(f"{tool} did not finish in time (a damaged or crafted archive?)") from None
+    for thread in threads:
+        thread.join()
+    proc.stdout.close()
+    errors.seek(0)
+    message = errors.read().decode("utf-8", "replace").strip()
+    errors.close()
+    if too_much:
+        out.close()
+        raise ArchiveError(f"{tool} wrote more than the member's {member.size} bytes and was stopped "
+                           f"(a damaged or crafted archive?)")
+    if failed:
+        out.close()
+        raise ArchiveError(f"reading the archive for {tool} failed: {failed[0]}")
+    return code, out, message
+
+
+def _checked(out, member, tool: str):
+    """The tool's output, when it matches the CRC-32 the archive records (whatever the tool's exit code said)."""
+    if member.info.get("crc32") is not None and not _crc_matches(out, member):
+        out.close()
+        raise ArchiveError(f"what {tool} extracted fails the CRC-32 the archive records for the member")
     out.seek(0)
     return out
 
