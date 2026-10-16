@@ -1,4 +1,4 @@
-"""Hardening for dissect.fat: a cluster chain that loops is followed forever.
+"""Fixes for dissect.fat: a cluster chain that loops is followed forever, and lower-case short names show in capitals.
 
 `FAT.chain` follows FAT entries until an end-of-chain, bad or free value. A chain whose entries
 form a loop (FAT[c] = c, or a longer cycle) never reaches one, and `DirectoryEntry.dataruns`
@@ -9,11 +9,34 @@ process dies. One changed FAT entry (crafted or plain corruption) is enough.
 one comparison per cluster) and a cap at the FAT's entry count, the most clusters a valid chain can
 have. A loop raises `FatChainError` (a dissect.fat `Error`), which the directory walker counts as
 an unreadable directory and `cat`/`cp` report as an error.
+
+A name such as `agent.log` that fits 8.3 and is all lower case gets no long-name entries: Windows stores it as
+`AGENT   LOG` and records the case in two bits of the entry's reserved byte (DIR_NTRes): 0x08, the name is lower
+case, and 0x10, the extension is. Windows and Linux (`CASE_LOWER_BASE` and `CASE_LOWER_EXT` in the kernel's
+include/uapi/linux/msdos_fs.h) show it as `agent.log`; dissect.fat ignores the bits and gives `AGENT.LOG`.
+`patch()` applies them to the name of an entry without a long name. `short_name` stays as stored.
 """
 
 from __future__ import annotations
 
 _patched = False
+
+CASE_LOWER_BASE, CASE_LOWER_EXT = 0x08, 0x10
+
+
+def _lower(text: str) -> str:
+    """Lower case, one character for one (as Linux's NLS tables map them): 'İ'.lower() would add a character."""
+    return "".join(c.lower() if len(c.lower()) == 1 else c for c in text)
+
+
+def cased_short_name(short_name: str, nt_res: int) -> str:
+    """The 8.3 name as Windows shows it, given DIR_NTRes."""
+    base, dot, ext = short_name.partition(".")
+    if nt_res & CASE_LOWER_BASE:
+        base = _lower(base)
+    if nt_res & CASE_LOWER_EXT:
+        ext = _lower(ext)
+    return base + dot + ext
 
 
 def patch() -> None:
@@ -56,5 +79,14 @@ def patch() -> None:
                 tortoise, power, lam = cluster, power * 2, 0
 
     fat.FAT.chain = chain
+
+    original_init = fat.DirectoryEntry.__init__
+
+    def init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        if not self.ldirents and self.dirent is not None and self.dirent.DIR_NTRes & (CASE_LOWER_BASE | CASE_LOWER_EXT):
+            self.name = cased_short_name(self.short_name, self.dirent.DIR_NTRes)
+
+    fat.DirectoryEntry.__init__ = init
     fat.FatChainError = FatChainError
     _patched = True

@@ -530,8 +530,10 @@ Things to know about paths:
 
 - **Case.** On NTFS, FAT and exFAT, path lookups ignore case, as Windows does: Cloud Disk Explorer tries an exact
   match first, then a case-insensitive one (SQLite `NOCASE`, which folds ASCII letters only). On
-  ext and XFS, lookups are case-sensitive. FAT short (8.3) names appear in upper case, for example
-  `HELLO.TXT`. `find` matches ASCII letters without regard to case on every filesystem.
+  ext and XFS, lookups are case-sensitive. A FAT name with no long name is stored as an upper-case 8.3 name;
+  it appears in upper case (`HELLO.TXT`) unless its entry marks the name or the extension as lower case, as
+  Windows does for `hello.txt`, `README.txt` or `config`. Those appear as Windows shows them. `find` matches
+  ASCII letters without regard to case on every filesystem.
 - **Several entries can share a path.** Examples are a deleted file and the live file that replaced
   it, or two orphans with the same name. Commands then use the live entry and print a note on
   stderr that lists the others:

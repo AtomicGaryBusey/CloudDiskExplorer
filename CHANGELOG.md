@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### FAT short names in lower case
+- A FAT name such as `agent.log` or `config` that fits 8.3 gets no long name: Windows stores it in capitals and
+  marks it lower case with two bits of the entry's reserved byte (DIR_NTRes 0x08 for the name, 0x10 for the
+  extension). dissect.fat ignores the bits, so these names showed as `AGENT.LOG` and `CONFIG`; they now show as
+  Windows and Linux show them (`cdexp/fatfix.py`; the bits are named `CASE_LOWER_BASE` and `CASE_LOWER_EXT` in
+  Linux's `msdos_fs.h`). Lookups were and stay case-insensitive. Indexes are rebuilt once (schema 10).
+
 ### AWS and Google Cloud artifact sets; signed URLs
 - `collect` has four new targets: `aws-windows` and `aws-linux` (SSM Agent logs, Run Command scripts with their
   output, Session Manager transcripts, EC2Launch v2 and v1, EC2Config, user data, cloud-init, EC2 Instance

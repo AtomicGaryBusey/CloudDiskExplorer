@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "9"  # 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
+SCHEMA_VERSION = "10"  # 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 

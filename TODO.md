@@ -24,13 +24,6 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 
 | ReFS support: phases 0-5 done (2026-10-13) except LZ4/ZSTD compression, which waits for a real volume with compressed data (no Windows Server 2025 setup tried would compress anything; see the plan). Phase 6 (ReFS 1.2 browsing) done 2026-10-14; node slack, `--old-pages`, the journal and `check-volume` followed; integrity-stream data checksums (CRC-64 per 16 KiB) added 2026-10-14; the 1.x metadata log turned out not to exist (2026-10-14: every block of the 1.2 volume accounted for without one; refs-plan); `check-volume` compares the allocators with every reference on 1.x and 3.x (2026-10-14); ReFS 1.1 checked on Willi Ballenthin's 2012 images (2026-10-14); prior work surveyed and the volume information corrected (2026-10-14, [findings](docs/findings/refs-1x-2x-prior-work.md)). Nordvik's 1.2 and 3.2 images read cleanly (2026-10-16; 3.2 checked on one image); the last-mount time and an in-place upgrade (3.4 -> 3.14) watched on Azure (2026-10-16, `tests/fixtures/refs-upgrade/`). Deleted 1.x files that Windows truncated before the delete are rebuilt from the runs left in the data attribute's slack (2026-10-16; Nordvik's `DeletedFile.txt` on both 1.2 images; the "overwritten row header" was a misreading). ReFS 2.0: refused; a reader would need a volume made by a 2015 preview build. Also: replaying changes that are only in the metadata log (`mlog` lists them) | [docs/design/refs-plan.md](docs/design/refs-plan.md) |
 
-## FAT short-name case
-
-Found 2026-10-16: Windows (and macOS) store an all-lowercase 8.3 name such as `agent.log` as `AGENT   LOG` with
-flag bits 0x08 (name) and 0x10 (extension) in the entry's reserved byte, and show it in lower case. dissect.fat
-3.13 ignores the bits, so `ls`, `collect` and exports show `AGENT.LOG`. Matching is case-insensitive on FAT, so
-nothing is missed, but the names shown differ from Windows'.
-
 ## AWS support
 
 Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
