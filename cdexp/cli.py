@@ -93,12 +93,49 @@ def _keys_file(disk: str) -> Path:
     return CONFIG / "keys" / f"{hashlib.sha256(disk.encode()).hexdigest()[:16]}.json"
 
 
+def _key_binding(disk: str) -> str | None:
+    """What a disk name stands for, hashed: saved keys apply only while the name still names the same evidence.
+
+    For a name opened with `azure open` it is the snapshot or blob (its SAS URL changes when renewed); for a Google
+    Cloud reader, the snapshot (the reader VM changes when reopened); otherwise the source without its query (a SAS
+    or token). None when the name resolves to nothing."""
+    entry = _azure_state().get(disk) if _azure_state_file().exists() else None
+    if entry:
+        basis = "azure:" + (entry.get("snapshot") or json.dumps(entry.get("blob"), sort_keys=True))
+    else:
+        try:
+            source = resolve_source(disk)
+        except (SystemExit, OSError, ValueError):
+            return None
+        if source.startswith("gcp://"):
+            from . import gcp
+
+            try:
+                project, _, _, device, snapshot = gcp.parse_full(source)
+                if snapshot:
+                    source = f"gcp-snapshot:{project}/{snapshot}/{device}"
+            except gcp.GcpError:
+                pass
+        basis = _describe(source)
+    return hashlib.sha256(basis.encode()).hexdigest()[:32]
+
+
+_key_mismatch_told: set[str] = set()
+
+
 def load_keys(disk: str) -> dict:
-    """Unlock keys saved for a disk: {volume label: key} (see disk.unlock)."""
+    """Unlock keys saved for a disk: {volume label: key} (see disk.unlock). Keys saved while the name stood for other
+    evidence are not returned (files from before the binding was recorded still load)."""
     path = _keys_file(disk)
     if not path.exists():
         return {}
     saved = json.loads(path.read_text(encoding="utf-8"))
+    binding = saved.get("binding")
+    if binding is not None and binding != _key_binding(disk):
+        if disk not in _key_mismatch_told:
+            _key_mismatch_told.add(disk)
+            log(f"note: the keys saved for {disk!r} were saved for other evidence under that name; they are not used")
+        return {}
     keys = {}
     for label, spec in saved.get("volumes", {}).items():
         key = {}
@@ -119,7 +156,12 @@ def save_key(disk: str, label: str, key: dict) -> Path:
 
     path = _keys_file(disk)
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"volumes": {}}
+    binding = _key_binding(disk)
+    if saved.get("binding") not in (None, binding):
+        saved = {"volumes": {}}   # keys of the evidence the name stood for before: not merged with these
     saved["disk"] = _describe(disk)  # never a raw SAS URL
+    if binding is not None:
+        saved["binding"] = binding
     saved["volumes"][label] = {name: {"base64": base64.b64encode(value).decode()} if isinstance(value, bytes) else value
                                for name, value in key.items()}
     write_secret(path, json.dumps(saved, indent=2))
@@ -629,7 +671,25 @@ def _flag(row) -> str:
 
 # -- commands --------------------------------------------------------------------------------
 
+def _cloud_opened(name: str) -> str | None:
+    """The cloud ("azure", "aws" or "gcp") whose `open` made this name, or None. Such a name has state beyond its
+    saved source (a SAS file, an access grant, a reader VM and its token) that only `CLOUD close` cleans up."""
+    for cloud, state_file in (("azure", _azure_state_file), ("aws", _aws_state_file), ("gcp", _gcp_state_file)):
+        path = state_file()
+        if path.exists() and name in json.loads(path.read_text(encoding="utf-8")):
+            return cloud
+    return None
+
+
+def _refuse_cloud_name(name: str, doing: str) -> None:
+    cloud = _cloud_opened(name)
+    if cloud:
+        raise SystemExit(f"{name!r} was opened with `cdexp {cloud} open`: `cdexp {cloud} close {name}` revokes its "
+                         f"access and forgets it, then {doing}")
+
+
 def cmd_add(args):
+    _refuse_cloud_name(args.name, "the name can be used again")
     url = args.url
     if url == "-":
         url = sys.stdin.readline().strip()
@@ -662,6 +722,7 @@ def cmd_remove(args):
     sources = _load_sources()
     if args.name not in sources:
         raise SystemExit(f"unknown name {args.name!r}; see `cdexp sources`")
+    _refuse_cloud_name(args.name, "nothing is left to remove")
     del sources[args.name]
     _save_sources(sources)
     from . import placement
@@ -1918,7 +1979,9 @@ def azure_preserve(name: str, to: str, log, subscription: str | None = None, cre
         raise SystemExit("--retention-days is 1 to 146000")
     subscription, _ = _storage_subscription(account, subscription)
     entry = _azure_state().get(name, {})
-    info = {k: entry[k] for k in ("snapshot", "blob") if k in entry}
+    # The snapshot or blob `azure open` recorded is the source only while NAME still reads the SAS file it wrote.
+    own = _load_sources().get(name) == f"@{CONFIG / 'sas' / name}"
+    info = {k: entry[k] for k in ("snapshot", "blob") if k in entry} if own else {}
     command = f"cdexp azure preserve {name} --to {to}" + (" --sha256" if sha256 else "") + \
         (" --compare" if compare_full else "") + (f" --legal-hold {legal_hold}" if legal_hold else "") + \
         (f" --retention-days {retention_days}" if retention_days else "")
@@ -2547,7 +2610,10 @@ def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = No
                 if not gcp.reader_running(entry["vm"], zone, source_project):
                     raise SystemExit(f"--compare reads the source through {name}'s reader, which is no longer "
                                      f"running: `gcp close {name}`, `gcp open` it again, then --resume --compare")
-                source_disk = gcp.open_reader(resolve_source(name))
+                source = resolve_source(name)
+                if not source.startswith(gcp.SCHEME) or gcp.parse(source)[2] != entry["vm"]:
+                    raise SystemExit(f"{name!r} no longer reads through the reader `gcp open` started for it")
+                source_disk = gcp.open_reader(source)
                 content = preserve.verify(source_disk, copy_disk, log, sha256, compare_full,
                                           hash_with=preserve.sha256_by_reading)
             else:
@@ -2853,7 +2919,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--legal-hold", metavar="TAG", help="put the container under a legal hold with this tag")
     p.add_argument("--retention-days", type=int, metavar="N",
                    help="add an unlocked time-based retention policy of N days to the container")
-    p.add_argument("--resume", action="store_true", help="wait for and verify a copy started earlier to the same BLOB")
+    p.add_argument("--resume", action="store_true", help="wait for and verify a copy started earlier to the same BLOB "
+                                                         "(needs --compare: anyone who can write there could have put it there)")
     p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
                                                         "(default: the config folder's custody/)")
     p.set_defaults(func=cmd_azure_preserve)

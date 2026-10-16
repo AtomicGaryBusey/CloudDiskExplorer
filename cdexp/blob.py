@@ -25,7 +25,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 import requests
 from defusedxml import ElementTree
@@ -36,6 +36,7 @@ READAHEAD = 1 << 20
 MAX_REQUEST = 4 << 20
 DEFAULT_WORKERS = 16
 RETRIES = 5
+PREFETCH_BATCH = 1 << 16   # pages per prefetch pass (4 GiB at 64 KiB), so a huge range never becomes one huge set
 
 
 class Stats:
@@ -57,14 +58,14 @@ class RemoteError(OSError):
     """A request to the blob failed. The message never contains a SAS token."""
 
 
-_BARE_SAS_QUERY = re.compile(r"\?[^\s'\"<>)?]*\bsig=[^\s'\"<>)]*")
+_BARE_SAS_QUERY = re.compile(r"\?[^\s'\"<>)?]*\b(?:sig|token)=[^\s'\"<>)]*", re.I)
 _SAS_QUERY = re.compile(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>)]*")
 
 
 def scrub(text: str) -> str:
     """Remove query strings (SAS tokens) from any URLs in text, e.g. exception messages."""
     text = _SAS_QUERY.sub(r"\1?<redacted>", str(text))
-    # Libraries also quote bare paths ("url: /disk.vhd?sv=...&sig=..."): drop any query with a signature.
+    # Libraries also quote bare paths ("url: /disk.vhd?sv=...&sig=..."): drop any query with a signature or token.
     return _BARE_SAS_QUERY.sub("?<redacted>", text)
 
 
@@ -72,6 +73,21 @@ def redact(url: str) -> str:
     """Drop the query string (the SAS token) from a URL for display and logs."""
     parts = urlsplit(url)
     return f"{parts.scheme}://{parts.netloc}{parts.path}"
+
+
+# Query parameters that grant access rather than choose what is read: an Azure SAS (and its response-header
+# overrides), AWS and Google signed URLs, CloudFront, and a token. They change on renewal, so they are left out of a
+# cache's identity; any other parameter (`?id=101`) names the content and is kept.
+_CREDENTIAL_PARAMS = {"sv", "ss", "srt", "sp", "se", "st", "spr", "sig", "sr", "si", "sip", "sdd", "ses", "skoid",
+                      "sktid", "skt", "ske", "sks", "skv", "saoid", "suoid", "scid", "rscc", "rscd", "rsce",
+                      "rscl", "rsct", "token", "signature", "expires", "awsaccesskeyid", "key-pair-id", "policy"}
+
+
+def content_query(url: str) -> str:
+    """The query parameters of a URL that are not credentials, in a stable order ("" when there are none)."""
+    keep = sorted((k, v) for k, v in parse_qsl(urlsplit(url).query, keep_blank_values=True)
+                  if k.lower() not in _CREDENTIAL_PARAMS and not k.lower().startswith(("x-amz-", "x-goog-")))
+    return urlencode(keep)
 
 
 class PageStore:
@@ -155,8 +171,13 @@ class RemoteDisk(io.RawIOBase):
         memory_pages: int = 4096,
         use_page_ranges: bool = True,
         cache_key: str | None = None,
+        auth=None,
     ):
+        """`auth`: an object whose sign(method, url, headers) adds credentials to a request and returns a value
+        that check(value, response) then uses to authenticate the answer (raising RemoteError); see gcp.ReaderAuth."""
         self.url = url
+        self.auth = auth
+        self.etag_header = None   # the validator sent as If-Match once the HEAD has given one
         self.page = page
         self.readahead_pages = max(1, readahead // page)
         self.max_run = max(1, max_request // page)
@@ -190,13 +211,22 @@ class RemoteDisk(io.RawIOBase):
         self.size = int(head.headers["Content-Length"])
         self.pages = (self.size + page - 1) // page
         self.etag = head.headers.get("ETag", "").strip('"')
+        etag = head.headers.get("ETag", "")
+        # Every later read must be of this version: a blob rewritten while it is read would otherwise be cached
+        # as a mix of versions under the first one's identity. Only a strong ETag can be sent as If-Match.
+        if etag.startswith('"') and etag.endswith('"') and len(etag) > 2:
+            self.etag_header = etag
         self.last_modified = head.headers.get("Last-Modified", "")
         self.blob_type = head.headers.get("x-ms-blob-type", "")
 
         # The cache is named after what is read. `cache_key` names it when the URL does not stay the same
-        # (a GCP reader VM reached through a tunnel on a different local port each time).
+        # (a GCP reader VM reached through a tunnel on a different local port each time). Query parameters that
+        # are not credentials choose what is read (`get?id=101`), so they are part of it.
+        named = cache_key or redact(url)
+        if cache_key is None and content_query(url):
+            named += "?" + content_query(url)
         self.identity = hashlib.sha256(
-            f"{cache_key or redact(url)}|{self.size}|{self.etag}|{self.last_modified}".encode()
+            f"{named}|{self.size}|{self.etag}|{self.last_modified}".encode()
         ).hexdigest()[:24]
         if cache_dir is not None:
             directory = Path(cache_dir) / self.identity
@@ -233,28 +263,42 @@ class RemoteDisk(io.RawIOBase):
         headers = dict(headers or {})
         if byte_range is not None:
             headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
+        if method == "GET" and self.etag_header:
+            headers["If-Match"] = self.etag_header
         last_error = None
         target = redact(url or self.url)
+        query = urlsplit(url or self.url).query
         for attempt in range(RETRIES):
             start = time.perf_counter()
             status = None
             try:
+                proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None
                 response = self._session.request(method, url or self.url, headers=headers, timeout=(10, 30))
                 status = response.status_code
                 if status in (429, 500, 503) and attempt < RETRIES - 1:
                     last_error = f"HTTP {status}"
                 elif status >= 400:
-                    hint = {403: " (the SAS may have expired or been revoked)", 404: " (blob not found)"}.get(status, "")
+                    hint = {403: " (the SAS may have expired or been revoked)", 404: " (blob not found)",
+                            412: " (the blob changed since it was opened: its ETag is no longer the one read first)",
+                            }.get(status, "")
                     raise RemoteError(f"HTTP {status} {response.reason} from {target}{hint}")
                 else:
+                    if self.auth is not None:
+                        self.auth.check(proof, response)
                     if method == "GET" and byte_range is not None and status != 206:
                         raise RemoteError(f"{target} ignored the Range header (HTTP {status})")
+                    answered = response.headers.get("ETag")
+                    if self.etag_header and method == "GET" and answered and answered != self.etag_header:
+                        raise RemoteError(f"{target} changed since it was opened (ETag {answered}, not "
+                                          f"{self.etag_header}); open it again to read the new version")
                     with self.stats.lock:
                         self.stats.requests += 1
                         self.stats.bytes += len(response.content) if method == "GET" else 0
                     return response
             except requests.RequestException as exc:
                 last_error = scrub(f"{type(exc).__name__}: {exc}")
+                if query:   # whatever the credential is called, the URL's own query never reaches a message
+                    last_error = last_error.replace(query, "<redacted>")
                 if attempt == RETRIES - 1:
                     raise RemoteError(f"request to {target} failed: {last_error}") from None
             finally:
@@ -276,23 +320,38 @@ class RemoteDisk(io.RawIOBase):
 
     def _load_page_ranges(self) -> list[tuple[int, int]] | None:
         """Fetch the allocated-page map, in parallel 1 GiB windows. Cached alongside the pages."""
-        cached = self.cache_path / "pageranges.json" if self.cache_path else None
+        # v2: lists saved before NextMarker was followed may be cut short, so they are not reused.
+        cached = self.cache_path / "pageranges-v2.json" if self.cache_path else None
         if cached and cached.exists():
             return [tuple(r) for r in json.loads(cached.read_text(encoding="utf-8"))]
         sep = "&" if "?" in self.url else "?"
         url = f"{self.url}{sep}comp=pagelist"
         window = 1 << 30
 
+        class Unfollowable(Exception):
+            pass
+
         def fetch(start):
             end = min(start + window, self.size) - 1
-            response = self._request("GET", None, url=url, headers={"x-ms-range": f"bytes={start}-{end}"})
-            return [(int(r.find("Start").text), int(r.find("End").text) + 1)
-                    for r in ElementTree.fromstring(response.content).iter("PageRange")]
+            found, marker, markers = [], "", set()
+            while True:
+                # A long list comes in parts (NextMarker): a range left out would be read as zeros.
+                response = self._request("GET", None, url=url + (f"&marker={quote(marker, safe='')}" if marker else ""),
+                                         headers={"x-ms-range": f"bytes={start}-{end}"})
+                root = ElementTree.fromstring(response.content)
+                part = [(int(r.find("Start").text), int(r.find("End").text) + 1) for r in root.iter("PageRange")]
+                marker = (root.findtext("NextMarker") or "").strip()
+                if marker and (not part or marker in markers or (found and part[0][0] < found[-1][1])):
+                    raise Unfollowable   # a continuation that makes no progress
+                markers.add(marker)
+                found += part
+                if not marker:
+                    return found
 
         try:
             with ThreadPoolExecutor(self.workers) as pool:
                 ranges = sorted(r for part in pool.map(fetch, range(0, self.size, window)) for r in part)
-        except (requests.RequestException, OSError):
+        except (requests.RequestException, OSError, ValueError, AttributeError, Unfollowable, ElementTree.ParseError):
             return None  # Not fatal: just read everything.
         if cached:
             cached.write_text(json.dumps(ranges), encoding="utf-8")
@@ -422,12 +481,30 @@ class RemoteDisk(io.RawIOBase):
         Pages go to the disk cache, so prefetching more than fits in memory is fine. Returns the
         number of pages downloaded.
         """
-        wanted = set()
-        for offset, length in ranges:
-            if length <= 0:
+        # Ranges come from the evidence (data runs, extents): clip them to the disk and merge them, so a range
+        # past the end or of absurd length costs at most the disk, never a set of every page it names.
+        spans: list[list[int]] = []
+        for start, end in sorted((max(0, o), min(o + n, self.size)) for o, n in ranges if n > 0):
+            if end <= start:
                 continue
-            wanted.update(range(offset // self.page, (offset + length - 1) // self.page + 1))
-        return self._ensure(wanted, parallel=True, progress=progress)
+            first, stop = start // self.page, (end - 1) // self.page + 1
+            if spans and first <= spans[-1][1]:
+                spans[-1][1] = max(spans[-1][1], stop)
+            else:
+                spans.append([first, stop])
+        total = sum(stop - first for first, stop in spans)
+        if total <= PREFETCH_BATCH:
+            return self._ensure([p for first, stop in spans for p in range(first, stop)], parallel=True,
+                                progress=progress)
+        fetched = done = 0
+        for first, stop in spans:
+            for low in range(first, stop, PREFETCH_BATCH):
+                batch = range(low, min(low + PREFETCH_BATCH, stop))
+                fetched += self._ensure(batch, parallel=True)
+                done += len(batch)
+                if progress:
+                    progress(done, total)
+        return fetched
 
     # -- file object -------------------------------------------------------------------------
 

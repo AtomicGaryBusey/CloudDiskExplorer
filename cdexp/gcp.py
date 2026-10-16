@@ -2,7 +2,8 @@
 
 Google Cloud has no API that reads snapshot data. `open` therefore makes a disk from the snapshot and
 attaches it read-only to a small reader VM (no external IP, no service account) that runs
-cdexp/gcp_reader.py: it serves the raw disk by HTTP range reads behind a random token. Cloud Disk Explorer
+cdexp/gcp_reader.py: it serves the raw disk by HTTP range reads to clients that prove they hold a random token
+(the token itself never travels, and every answer is authenticated with it too). Cloud Disk Explorer
 reaches it through an IAP TCP tunnel (`gcloud compute start-iap-tunnel`) and reads it with RemoteDisk.
 
 Everything Cloud Disk Explorer creates carries the label created-by=clouddiskexplorer, and `close` deletes
@@ -131,16 +132,37 @@ def snapshot_created_by_us(snapshot: str, project: str) -> bool:
     return (found.get("labels") or {}).get(LABEL_KEY) == LABEL_VALUE
 
 
+FIREWALL_DESCRIPTION = "Cloud Disk Explorer: IAP TCP forwarding to its reader VMs (deleted with the last reader)"
+
+
+def _firewall_ours(rule: dict) -> bool:
+    """Whether a rule named FIREWALL was made by Cloud Disk Explorer (firewall rules take no labels: the description
+    says so)."""
+    return (rule.get("description") or "") == FIREWALL_DESCRIPTION
+
+
+def _firewall_as_made(rule: dict) -> bool:
+    """Whether the rule still allows only what Cloud Disk Explorer made it allow: IAP to tcp:PORT on readers."""
+    return (_firewall_ours(rule) and rule.get("direction", "INGRESS") == "INGRESS"
+            and list(rule.get("sourceRanges") or []) == [IAP_RANGE]
+            and list(rule.get("targetTags") or []) == [NETWORK_TAG]
+            and not rule.get("sourceTags") and not rule.get("sourceServiceAccounts") and not rule.get("disabled")
+            and [(a.get("IPProtocol"), list(a.get("ports") or [])) for a in rule.get("allowed") or []]
+            == [("tcp", [str(PORT)])])
+
+
 def _ensure_firewall(project: str, log) -> None:
     existing = gcloud("compute", "firewall-rules", "list", "--filter", f"name={FIREWALL}", project=project) or []
     if existing:
+        if not _firewall_as_made(existing[0]):
+            raise GcpError(f"a firewall rule named {FIREWALL} exists but is not Cloud Disk Explorer's (or no longer "
+                           f"allows only IAP, {IAP_RANGE}, to tcp:{PORT} on VMs tagged {NETWORK_TAG}); check it, then "
+                           f"delete it to let Cloud Disk Explorer make its own")
         return
     log(f"creating firewall rule {FIREWALL}: IAP ({IAP_RANGE}) to tcp:{PORT} on VMs tagged {NETWORK_TAG} only")
     gcloud("compute", "firewall-rules", "create", FIREWALL, "--network", "default", "--direction", "INGRESS",
            "--action", "allow", "--rules", f"tcp:{PORT}", "--source-ranges", IAP_RANGE,
-           "--target-tags", NETWORK_TAG, "--description",
-           "Cloud Disk Explorer: IAP TCP forwarding to its reader VMs (deleted with the last reader)",
-           project=project)
+           "--target-tags", NETWORK_TAG, "--description", FIREWALL_DESCRIPTION, project=project)
 
 
 STARTUP = """#!/bin/bash
@@ -305,7 +327,12 @@ def stop_reader(vm: str, disk: str, zone: str, project: str, log=lambda *_: None
 def drop_firewall_if_unused(project: str, log=lambda *_: None) -> None:
     """Delete the IAP firewall rule when no reader VM is left in the project."""
     readers = gcloud("compute", "instances", "list", "--filter", "labels.cdexp-role=reader", project=project) or []
-    if not readers and gcloud("compute", "firewall-rules", "list", "--filter", f"name={FIREWALL}", project=project):
+    if readers:
+        return
+    rules = gcloud("compute", "firewall-rules", "list", "--filter", f"name={FIREWALL}", project=project) or []
+    if rules and not _firewall_ours(rules[0]):
+        log(f"not deleting firewall rule {FIREWALL}: its description does not say Cloud Disk Explorer made it")
+    elif rules:
         log(f"deleting firewall rule {FIREWALL} (no reader VMs left)")
         gcloud("compute", "firewall-rules", "delete", FIREWALL, project=project, json_out=False)
 
@@ -428,21 +455,68 @@ class Tunnel:
                 self.process.kill()
 
 
+class ReaderAuth:
+    """Mutual authentication with a reader VM over its tunnel (see gcp_reader.py): each request carries an HMAC made
+    with the token, never the token, and each answer must carry the reader's HMAC over the request's nonce and the
+    bytes. Whatever listens on the tunnel's local port (gcloud, or another user's program that took the port first
+    or after gcloud exited) therefore learns no token, and its answers are refused."""
+
+    def __init__(self, token: str):
+        self._token = token
+
+    def __repr__(self) -> str:
+        return "ReaderAuth(<redacted>)"
+
+    def sign(self, method: str, url: str, headers: dict) -> str:
+        """Add the request's MAC to `headers`; returns the nonce to check the answer with."""
+        import secrets
+        from urllib.parse import urlsplit
+
+        from .gcp_reader import AUTH_HEADER, request_mac
+
+        nonce = secrets.token_hex(16)
+        mac = request_mac(self._token, nonce, method, urlsplit(url).path, headers.get("Range", ""))
+        headers[AUTH_HEADER] = f"{nonce} {mac}"
+        return nonce
+
+    def check(self, nonce: str, response) -> None:
+        """Raise RemoteError unless `response` was made by the reader for this request."""
+        import hashlib
+        import hmac
+
+        from .blob import RemoteError
+        from .gcp_reader import PROOF_HEADER, response_mac
+
+        expected = response_mac(self._token, nonce, response.status_code, response.headers.get("Content-Length", ""),
+                                response.headers.get("Content-Range", ""), hashlib.sha256(response.content).hexdigest())
+        if not hmac.compare_digest(response.headers.get(PROOF_HEADER, "").encode(), expected.encode()):
+            raise RemoteError("the answer on the tunnel's local port is not authenticated by the reader VM (another "
+                              "program may hold the port); nothing it sent is used")
+
+
 def wait_until_serving(tunnel: Tunnel, token: str, timeout: float = 240, log=lambda *_: None,
                        device: str = "evidence") -> int:
     """Wait for the reader to answer through the tunnel; returns the disk size."""
     import requests
 
+    from .blob import RemoteError
+
+    auth = ReaderAuth(token)
     deadline = time.monotonic() + timeout
     told = False
     while time.monotonic() < deadline:
         try:
-            response = requests.head(f"http://127.0.0.1:{tunnel.port}/disk/{device}", params={"token": token},
-                                     timeout=10)
+            url = f"http://127.0.0.1:{tunnel.port}/disk/{device}"
+            headers: dict = {}
+            nonce = auth.sign("HEAD", url, headers)
+            response = requests.head(url, headers=headers, timeout=10)
             if response.status_code == 200:
+                auth.check(nonce, response)
                 return int(response.headers["Content-Length"])
         except requests.RequestException:
             pass
+        except RemoteError as exc:   # something that is not the reader answers on the port: stop here
+            raise GcpError(str(exc)) from None
         if not told:
             log("waiting for the reader VM to boot and serve the disk (about a minute)")
             told = True
@@ -512,8 +586,8 @@ def open_reader(source: str, cache_dir: Path | None = None):
     try:
         # The cache follows the snapshot (immutable), so opening it again through a new reader reuses it.
         key = f"gcp-snapshot:{project}/{snapshot_id}" if snapshot_id else source
-        return ReaderDisk(f"http://127.0.0.1:{tunnel.port}/disk/{device}?token={token}", cache_dir=cache_dir,
-                          cache_key=key, workers=8)
+        return ReaderDisk(f"http://127.0.0.1:{tunnel.port}/disk/{device}", cache_dir=cache_dir, cache_key=key,
+                          workers=8, auth=ReaderAuth(token))
     except Exception:
         tunnel.close()
         raise

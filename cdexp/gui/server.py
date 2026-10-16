@@ -206,6 +206,8 @@ class App:
             cli.cmd_add(SimpleNamespace(name=name, url=url))  # same normalization and 0600 storage as the CLI
         except OSError as exc:
             raise ApiError(400, scrub(f"cannot save disk: {exc}"), "bad_url") from None
+        except SystemExit as exc:   # a name opened through a cloud command: closed there first
+            raise ApiError(409, scrub(exc), "cloud_opened") from None
         self.library.forget(name)  # a replaced URL takes effect on the next request
         return {"name": name, "description": cli._describe(cli._load_sources()[name])}
 
@@ -213,6 +215,10 @@ class App:
         sources = cli._load_sources()
         if name not in sources:
             raise ApiError(404, f"unknown disk {name!r}", "no_disk")
+        try:
+            cli._refuse_cloud_name(name, "nothing is left to remove")
+        except SystemExit as exc:   # its SAS file, access grant or reader token would stay behind
+            raise ApiError(409, scrub(exc), "cloud_opened") from None
         del sources[name]
         cli._save_sources(sources)
         from .. import placement

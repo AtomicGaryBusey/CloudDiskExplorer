@@ -247,11 +247,11 @@ def test_gcp_resume_with_compare_reads_both(gcp_env, monkeypatch, image):
 
     monkeypatch.setattr(cli, "gcp_open", lambda *a, **k: None)
     monkeypatch.setattr(cli, "gcp_close", lambda *a, **k: None)
-    monkeypatch.setattr(cli, "resolve_source", lambda name: name)
+    ev = gcp.make_source("case42-src", "us-central1-a", "cdexp-r-vm")   # what `gcp open` saved for ev
+    monkeypatch.setattr(cli, "resolve_source", lambda name: ev if name == "ev" else name)
     monkeypatch.setattr(gcp, "reader_running", lambda *a: True)
     copies = {"ev": image, "other": image[:-1] + b"\x01"}
-    monkeypatch.setattr(gcp, "open_reader", lambda source: Disk(copies["ev" if source == "ev" else "copy"])
-                        if source == "ev" else Disk(copies["copy"]))
+    monkeypatch.setattr(gcp, "open_reader", lambda source: Disk(copies["ev"]) if source == ev else Disk(copies["copy"]))
     copies["copy"] = image
     again = cli.gcp_preserve("ev", "case42-evidence", lambda *_: None, snapshot_name="ev-copy", resume=True,
                              compare_full=True)
@@ -259,6 +259,19 @@ def test_gcp_resume_with_compare_reads_both(gcp_env, monkeypatch, image):
     assert "earlier run" in again["destination"]["resumed"]
     copies["copy"] = copies["other"]   # a lookalike with the right label but other content is caught
     with pytest.raises(SystemExit, match="does not verify"):
+        cli.gcp_preserve("ev", "case42-evidence", lambda *_: None, snapshot_name="ev-copy", resume=True,
+                         compare_full=True)
+
+
+def test_gcp_compare_refuses_a_name_that_reads_another_reader(gcp_env, monkeypatch):
+    cli.gcp_preserve("ev", "case42-evidence", lambda *_: None, snapshot_name="ev-copy")
+    monkeypatch.setattr(cli, "gcp_open", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "gcp_close", lambda *a, **k: None)
+    other = gcp.make_source("case42-src", "us-central1-a", "someone-elses-vm")
+    monkeypatch.setattr(cli, "resolve_source", lambda name: other if name == "ev" else name)
+    monkeypatch.setattr(gcp, "reader_running", lambda *a: True)
+    monkeypatch.setattr(gcp, "open_reader", lambda source: io.BytesIO())
+    with pytest.raises(SystemExit, match="no longer reads through"):
         cli.gcp_preserve("ev", "case42-evidence", lambda *_: None, snapshot_name="ev-copy", resume=True,
                          compare_full=True)
 
