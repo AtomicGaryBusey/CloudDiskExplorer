@@ -171,20 +171,39 @@ not in the repository: the largest is 480 MB.
 **`refs-v1_2.E01` and `refs-v1_2-3.E01` (ReFS 1.2, 8 GiB and 4 GiB volumes).**
 - Every metadata checksum holds, and the allocation check is clean.
 - `--old-pages` lists a deleted and a renamed file on each.
-- On `refs-v1_2-3` the deleted file is `DeletedFile.txt`, with a size of 0 in the copy we read. For this image
-  the paper (Fig. 20) reports a complete record whose data run had been zeroed. We did not compare the two
-  further.
+- The deleted file on each is `DeletedFile.txt`. Both now read back whole (2026-10-16, below).
 
-The paper also recovered `DeletedFile.txt` from `refs-v1_2.E01` by hand. Our reader finds it only in part:
-- **What survives:** the file's name (in a reverse-index row) and its data at entry block 0x7E040.
-- **What is gone:** the record's own row header has been overwritten. The paper describes the spot as a normal
-  record followed directly by a timestamp.
-- **What we read:** our reader recovers whole rows, so it does not rebuild this file.
-- **What changed:** looking for it showed that deleting a node's last rows moves the node's data-area end back
-  over them. The slack walk now goes on past that end, up to the key index. That finds `MSIc9515.tmp` on this
-  image and `/gone/deleted-dir` on our own 1.2 volume in plain node slack, where before they needed a full
-  `--old-pages` read. Every new entry on our volume matches Windows' recorded history.
-- **Still open:** carving a file from a record whose header is gone, from its data-run row.
+**`DeletedFile.txt`: rebuilt from the slack of its data attribute (2026-10-16).** The paper recovered this file
+by hand from `refs-v1_2.E01` and reports for `refs-v1_2-3.E01` (Fig. 20) a complete record whose data run had
+been zeroed. Our first look (2026-10-16, earlier the same day) said the record's own row header on
+`refs-v1_2.E01` had been overwritten. That was wrong for the copies our reader sees: two old copies of the root
+directory block (blocks 0xA8C and 0xA8D, sequences 0x1C and 0x22) hold the whole row, starting exactly at the
+node's data-area end. We did not look again at the spot the paper describes. What the rows show:
+- The directory entry keeps the size: 45 bytes on `refs-v1_2.E01`, 26 on `refs-v1_2-3.E01`.
+- The record's data attribute was truncated: its allocated size, size and valid length are 0 and its key index
+  is empty. That is the "zeroed" run, and why the copy we read earlier showed 0 bytes.
+- The run row is still in the attribute's slack (flag 0x4): file block 0, 4 blocks (one 64 KiB cluster), at
+  volume block 0x7E040 on `refs-v1_2.E01` and 0x17C on `refs-v1_2-3.E01`.
+- The data there is the file's text: "This file should be delted, also a small file" (45 bytes; the typo is in
+  the image) and "This file has been deleted" (26 bytes). SHA-256 `eafadfa8…e5f787` and `31fc25c9…088b33`.
+
+Our own Server 2012 R2 volume shows the same truncation for both deleted files: their node-slack copies have the
+runs in the attribute's slack, and the bytes rebuilt from them match the SHA-256 Windows recorded before the
+delete (`deleted-100k.bin` has two runs). So the reader now rebuilds such a file: runs from the attribute's
+slack, size from the entry, only when the runs start at block 0, follow one another without a gap, all point
+somewhere, and cover the size with no run to spare (`cdexp/refs/v1.py`, `_rebuilt_runs1`). `index-slack` marks
+it `rebuilt from slack` in `data_runs`, and `stat` and the GUI say so. On `refs-v1_2-3.E01` and our volume, node
+slack alone is enough; on `refs-v1_2.E01` the row is only in old pages (`--old-pages`). The runs come from
+slack, which no checksum covers, and the clusters may have been reused since the delete.
+
+Looking for this file also showed that deleting a node's last rows moves the node's data-area end back over them.
+The slack walk now goes on past that end, up to the key index. That finds `MSIc9515.tmp` on `refs-v1_2.E01` and
+`/gone/deleted-dir` on our own 1.2 volume in plain node slack, where before they needed a full `--old-pages`
+read. Every new entry on our volume matches Windows' recorded history.
+
+The two deleted `Pictures/Ferrari.jpg` and `Pictures/SnakeAttack.jpg` on `refs-v1_2.E01` are separate 0-byte
+files (IDs 0x704:0x3 and 0x704:0x1) with the same names as the live ones (0x704:0x4 and 0x704:0x2), not
+earlier copies of them: they read back empty, as recorded.
 
 **`refs-v3_2.E01` (ReFS 3.2).** Our 3.x reader was written for 3.4 to 3.14, but it reads this volume:
 - every checksum holds;

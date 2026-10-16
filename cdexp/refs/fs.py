@@ -73,6 +73,7 @@ class Stream:
     valid: int                  # valid data length (bytes past it read as zeros)
     inline: bytes | None = None
     extents: list[Extent] = field(default_factory=list)
+    rebuilt: bool = False       # 1.x deleted file: runs from the data attribute's slack, size from the entry
 
 
 @dataclass

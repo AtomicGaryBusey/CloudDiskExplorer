@@ -499,7 +499,33 @@ themselves; a volume that claims more sectors than the tables list; tables that 
 hold) are made by the tests from copies of the
 fixtures, and each ends in an error, not different bytes.
 
-## 27. Open questions
+## 27. ReFS 1.2: deleted files rebuilt from a truncated data attribute
+
+**Question (2026-10-16).** Nordvik et al. recovered `DeletedFile.txt` from their ReFS 1.2 image by hand; our
+reader did not. Our earlier note said the record's row header had been overwritten. Can the reader do it?
+
+**Method.** Searched the raw volume for the name in UTF-16 and read every 1.x metadata block's rows, live and
+not, with each file record's data attribute and its own slack (`all_rows1` on the embedded node).
+
+**Result.**
+- The whole row is in two old copies of the root directory block, starting at the node's data-area end. The
+  "overwritten header" was a misreading.
+- The record's data attribute is truncated: allocated size, size and valid length 0, no live run rows. The run
+  row is still in the attribute's slack, marked deleted (flag 0x4), and the directory entry keeps the size.
+- The same holds on Nordvik et al.'s second 1.2 image and for both deleted files on our own Server 2012 R2 volume.
+  The bytes at the old runs are the files' contents: the texts the paper reports, and on our volume the SHA-256
+  Windows recorded before the deletes.
+
+**Change.** `Refs1FS._data` rebuilds such a file: runs from the attribute's slack, size from the entry, only when
+the runs start at block 0, follow one another, all point somewhere and cover the size with no run to spare.
+`index-slack` reports `data_runs` (`record` or `rebuilt from slack`), and `stat` and the GUI show a `data` line.
+Tests: `tests/test_refs1x.py` (slack-only recovery against Windows' hashes; hostile runs rebuild nothing; CLI
+and GUI). Details: [findings](findings/refs-1x-2x-prior-work.md).
+
+**Not checked.** Whether 3.x truncates the same way before a delete. Our 3.x test volumes recover their deleted
+files from records that still hold the runs, and Nordvik et al.'s 3.2 image has no deleted file.
+
+## 28. Open questions
 
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.

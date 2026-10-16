@@ -1521,7 +1521,12 @@ A ReFS directory is a B+ tree of pages. Two places keep entries that are gone fr
 - **Node slack** (always read): a directory page keeps rows that are no longer in its key index, also past
   its data-area end, which deleting the last rows moves back over them. Windows
   truncates a file before deleting it, so the copy left there usually has the name, times and size but not
-  where the data was; small files whose data is inline in the record come back whole.
+  where the data was; small files whose data is inline in the record come back whole. On ReFS 1.x the
+  truncation leaves the data's runs in the slack of the record's data attribute, and the directory entry keeps
+  the size: the file is rebuilt from those (`data_runs` says `rebuilt from slack`) when the runs start at the
+  file's first block, follow one another without a gap, and cover the size with no run to spare. This brought
+  back every deleted file on the Server 2012 R2 test volume and `DeletedFile.txt` on both of Nordvik et al.'s
+  ReFS 1.2 images from node slack alone.
 - **Old pages** (`--old-pages`; **reads every cluster of the volume**): ReFS writes a changed page to a new
   place and leaves the old one until the space is reused. Old copies of directory tables still hold files as
   they were before the deletion, with their extents, and the contents of deleted directories. On the four test
@@ -1539,6 +1544,7 @@ A ReFS directory is a B+ tree of pages. Two places keep entries that are gone fr
 | `page_cluster`, `page_clock` | where the copy was found (physical cluster in the volume) and the clock it was written at; of several copies, the newest that still has the file's data is shown |
 | `copies` | how many copies of this name and file ID were found |
 | `recovered`, `sha256` | for deleted files: whether the data could be read back, and its SHA-256. A copy whose size or runs do not fit in the volume is listed, not recovered |
+| `data_runs` | for recovered files: `record` (the copy says where the data is) or `rebuilt from slack` (ReFS 1.x: the runs from the slack of the truncated data attribute, the size from the directory entry) |
 
 `--extract DIR` writes the recovered deleted files under `DIR` (at their old paths, with the same safe names as
 `cp`, never over an existing file) with a manifest, `cdexp-recovered.csv`. If that name is taken (by an earlier
@@ -1547,7 +1553,8 @@ recovered file's clusters may have been reused since it was deleted, so check it
 of the file before relying on it.
 
 The index (`ls`, the GUI) lists the deleted entries found in node slack, struck through; `cat` reads one when
-its record still holds the data, and otherwise says that `index-slack --old-pages` may find an older copy.
+its record still holds the data, or the data was rebuilt from slack (`stat` then shows a `data` line saying so),
+and otherwise says that `index-slack --old-pages` may find an older copy.
 
 ### check-disk
 

@@ -1150,6 +1150,8 @@ def cmd_stat(args):
                 if shared:
                     fields.append(("shared clusters", f"{shared} of {total} (other files point at the same clusters: "
                                                       f"block clone or deduplication)"))
+    if session.volume.fs_type == "refs" and files.refs_rebuilt(session.volume, row):
+        fields.append(("data", files.REFS_REBUILT))
     if session.volume.fs_type == "archive":
         from .archive import ArchiveError, details_for
 

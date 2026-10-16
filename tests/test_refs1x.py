@@ -12,7 +12,7 @@ import struct
 
 import pytest
 
-from cdexp import cli
+from cdexp import cli, files
 from cdexp.disk import SubFile, get_volume, volumes
 from cdexp.refs.fs import ROOT
 from cdexp.refs.v1 import Refs1FS
@@ -125,11 +125,18 @@ def test_deleted_renamed_and_moved_entries(fs, manifest):
     deleted = {a["path"]: a["sha256"] for a in manifest["actions"] if a["op"] == "delete"}
     hits = scan(fs).hits
     slack = {h.path: h.status for h in hits if h.status != "stale copy"}
-    # Node slack: what the directory blocks still hold (Windows truncates before deleting, so no data there),
-    # also past each node's data-area end, where deleting the last rows leaves them (the deleted folder is there)
+    # Node slack: what the directory blocks still hold, also past each node's data-area end, where deleting the
+    # last rows leaves them (the deleted folder is there)
     assert slack == {"/docs/before-rename.txt": "renamed", "/docs/moving.txt": "moved",
                      "/gone/deleted-100k.bin": "deleted", "/gone/deleted-small.txt": "deleted",
                      "/gone/deleted-dir": "deleted"}
+    # Windows truncates a file before deleting it: the data attribute's sizes are 0 and its runs deleted rows. The
+    # runs stay in the attribute's slack and the entry keeps the size, so the data comes back from node slack alone
+    # (deleted-100k.bin has two runs).
+    rebuilt = {h.path: h for h in hits if h.status == "deleted" and h.content is not None}
+    assert set(rebuilt) == {"/gone/deleted-100k.bin", "/gone/deleted-small.txt"}
+    for path, hit in rebuilt.items():
+        assert hit.stream.rebuilt and hashlib.sha256(hit.content).hexdigest() == deleted[path], path
     live = {e["path"] for e in manifest["entries"]}
     assert {h.path for h in hits if h.status == "stale copy"} <= live   # older copies of rows of live entries
     # Old copies of directory blocks: every deleted file back, byte for byte, the deleted folder's too.
@@ -137,6 +144,30 @@ def test_deleted_renamed_and_moved_entries(fs, manifest):
     assert set(old) == set(deleted) | {"/gone/deleted-dir"}
     for path, digest in deleted.items():
         assert hashlib.sha256(old[path].content).hexdigest() == digest, path
+
+
+def test_rebuilt_runs_must_be_whole(fs):
+    """The runs of a truncated deleted file come from slack, which nothing checks: they are used only when they
+    start at the file's first unit, follow one another, all point somewhere, and cover the size with no run to
+    spare. Anything else rebuilds nothing."""
+    from cdexp.refs.history import scan
+    from cdexp.refs.v1 import _rebuilt_runs1, all_rows1
+
+    hit = next(h for h in scan(fs).hits if h.path == "/gone/deleted-100k.bin")
+    value = next(v for k, v in fs.attributes(hit.entry.record) if struct.unpack_from("<H", k, 8)[0] == 0x80)
+    runs = [v for live, _k, v in all_rows1(value, 0) if not live]
+    assert len(runs) == 2 and [e.length for e in _rebuilt_runs1(value, 102400)] == [4, 4]
+
+    def changed(run: int, field: int, number: int) -> bytes:
+        at = value.index(runs[run]) + 8 * field
+        return value[:at] + struct.pack("<Q", number) + value[at + 8:]
+
+    assert _rebuilt_runs1(changed(0, 0, 1), 102400) == []       # does not start at the first unit
+    assert _rebuilt_runs1(changed(1, 0, 5), 102400) == []       # a gap between the runs
+    assert _rebuilt_runs1(changed(1, 2, 0), 102400) == []       # a run that points nowhere
+    assert _rebuilt_runs1(value, 8 * 16384 + 1) == []           # too short for the size
+    assert _rebuilt_runs1(value, 4 * 16384) == []               # a run more than the size needs
+    assert _rebuilt_runs1(value[:0x40], 102400) == []           # cut short
 
 
 def _tampered(image, tmp_path, block: int, name: str):
@@ -184,6 +215,23 @@ def test_gui_browses_refs_1x(image, env, server):  # noqa: F811
     assert server.wait_job(job["id"])["status"] == "done"
     names = {row["name"] for row in server.json("GET", vol_url("r12", vol["label"], "ls", path="/docs"))}
     assert {"readme.txt", "backdated.txt", "one.bin"} <= names
+    # A deleted file whose data was rebuilt from slack says so, as `cdexp stat` does
+    entry = server.json("GET", vol_url("r12", vol["label"], "entry", path="/gone/deleted-small.txt"))
+    assert entry["deleted"] and entry["refs"]["data"].startswith("rebuilt from slack")
+    assert "data" not in (server.json("GET", vol_url("r12", vol["label"], "entry", path="/docs/readme.txt"))
+                          .get("refs") or {})
+
+
+def test_stat_says_data_was_rebuilt(image, manifest, capsysbinary):
+    cli.main(["stat", str(image), "/gone/deleted-small.txt"])
+    lines = capsysbinary.readouterr().out.decode().splitlines()
+    assert lines[lines.index(next(x for x in lines if x.startswith("deleted")))].split() == ["deleted", "True"]
+    assert any(x.split(None, 1) == ["data", files.REFS_REBUILT] for x in lines)
+    cli.main(["cat", str(image), "/gone/deleted-small.txt"])
+    want = next(a["sha256"] for a in manifest["actions"] if a["path"] == "/gone/deleted-small.txt")
+    assert hashlib.sha256(capsysbinary.readouterr().out).hexdigest() == want
+    cli.main(["stat", str(image), "/docs/readme.txt"])
+    assert b"rebuilt from slack" not in capsysbinary.readouterr().out
 
 
 def test_integrity_stream_checksums(image, fs, tmp_path, capsys):

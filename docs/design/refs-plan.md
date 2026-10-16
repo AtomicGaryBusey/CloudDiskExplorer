@@ -182,6 +182,12 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   second version at 3.4, which `check-volume` reports as an upgrade (`tests/fixtures/refs-upgrade/`,
   [findings](../findings/refs-1x-2x-prior-work.md)). Nordvik et al.'s 1.2 and 3.2 images read cleanly; looking for
   their `DeletedFile.txt` showed node slack also lies past a node's data-area end, which is now read.
+- **Truncated deleted files rebuilt (2026-10-16).** Windows truncates a 1.x file before deleting it: the data
+  attribute's three sizes become 0 and its run rows are marked deleted, but the rows stay in the attribute's
+  slack and the directory entry keeps the size. The reader rebuilds the data from them when the runs are whole
+  (`_rebuilt_runs1`). Checked on Nordvik et al.'s two 1.2 images (`DeletedFile.txt`, 45 and 26 bytes, the
+  text the paper reports) and both deleted files of our Server 2012 R2 volume (SHA-256 as Windows recorded)
+  ([findings](../findings/refs-1x-2x-prior-work.md)).
 - **ReFS 1.2 has no metadata log (2026-10-14).** Microsoft presents the redo log as a "ReFS v2" (3.x) feature
   (J.R. Tipton, SNIA SDC 2015); this is the on-disk check. libfsrefs lists the log information object (0x9) for format
   version 3 only, and its version 1 checkpoint has no field like version 3's "oldest log record". To check rather

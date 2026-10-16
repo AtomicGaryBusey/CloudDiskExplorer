@@ -339,6 +339,10 @@ scratched files. They appear in the grid dimmed and struck through, with a **Del
 filesystems do not show deleted entries.
 
 - **Show deleted** in the command bar hides or shows them. The status bar says how many are hidden.
+- On ReFS 1.x, Windows truncates a file before deleting it, but the runs stay in the slack of the file's data
+  attribute. When they are whole, the file is read from them, and the Properties pane shows a **Data** line,
+  "Rebuilt from slack", with a warning that the clusters may since hold other data
+  (`docs/screenshots/54-refs-rebuilt-deleted-file.png`; `cdexp stat` shows the same).
 - A deleted file and the live file that replaced it can have the same path. The GUI keeps track of
   the exact entry you select (by path and MFT number), so downloads, exports and properties use
   the one you chose. On FAT the entry is its own directory entry, and on ReFS its file ID, so two entries

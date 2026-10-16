@@ -285,7 +285,7 @@ def run_mlog(session, opts, log) -> Result:
 
 
 REFS_SLACK_COLUMNS = ["path", "status", "now", "file", "created", "modified", "changed", "accessed", "size",
-                      "source", "page_cluster", "page_clock", "copies", "recovered", "sha256"]
+                      "source", "page_cluster", "page_clock", "copies", "recovered", "sha256", "data_runs"]
 
 
 def _refs_index_slack(session, opts, log) -> Result:
@@ -368,6 +368,9 @@ def _refs_index_slack(session, opts, log) -> Result:
                    "source": hit.source, "page_cluster": hit.page_cluster, "page_clock": hit.page_clock,
                    "copies": hit.copies, "recovered": None if e.is_dir or hit.status != "deleted" else recovered,
                    "sha256": digest,
+                   # Where the recovered data's runs came from: the record ("record"), or, on ReFS 1.x, the slack
+                   # of a data attribute truncated before the delete, with the size from the directory entry.
+                   "data_runs": (None if not recovered else "rebuilt from slack" if hit.stream.rebuilt else "record"),
                    "_seconds": [(t or 0) // 1_000_000_000 for t in (ns[3], ns[1], ns[2], ns[0])], "_ref": fs.pack_id(e.file_id)}
         shown = ", ".join(f"{n} {s}" for s, n in sorted(counts.items()))
         result.summary["counts"] = counts

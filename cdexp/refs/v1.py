@@ -355,13 +355,12 @@ class Refs1FS(RefsFS):
                 leaves.extend(self.store.walk(Ref1.parse(v), seen=seen))
         else:
             leaves = [(k, v) for _f, k, v in rows]
-        extents = []
-        for _key, run in leaves:
-            if len(run) < 24:
-                continue
-            vcn, length, position = struct.unpack_from("<QQQ", run, 0)
-            extents.append(Extent(vcn, position, length, WRITTEN if position else 0x20, _digests1(run, length)))
-        return Stream("", size, min(valid, size), extents=sorted(extents, key=lambda e: e.vcn))
+        extents = _runs1(leaves)
+        if entry.deleted and not level and not extents and not (allocated or size or valid) and entry.size:
+            rebuilt = _rebuilt_runs1(value, entry.size)
+            if rebuilt:
+                return Stream("", entry.size, entry.size, extents=rebuilt, rebuilt=True)
+        return Stream("", size, min(valid, size), extents=extents)
 
     # -- deleted-entry recovery (history.py, RefsFS.deleted) -------------------------------------------------------
 
@@ -418,6 +417,39 @@ class Refs1FS(RefsFS):
 
 
 __all__ = ["Refs1FS", "Store1", "parse_rows1", "ROOT"]
+
+
+def _runs1(rows) -> list[Extent]:
+    """A 1.x data attribute's runs from its rows (key, value): (file offset, length, volume position) in 16 KiB
+    units, then their checksums (_digests1)."""
+    extents = []
+    for _key, run in rows:
+        if len(run) < 24:
+            continue
+        vcn, length, position = struct.unpack_from("<QQQ", run, 0)
+        extents.append(Extent(vcn, position, length, WRITTEN if position else 0x20, _digests1(run, length)))
+    return sorted(extents, key=lambda e: e.vcn)
+
+
+def _rebuilt_runs1(value: bytes, size: int) -> list[Extent]:
+    """The runs of a deleted file whose data attribute was truncated before the delete.
+
+    Deleting a file on 1.2 first truncates it: the attribute's allocated size, size and valid length become 0 and
+    its run rows are deleted (flag 0x4), but the rows stay in the embedded node's slack, and the directory entry
+    keeps the size (+0x68). Seen on both of Nordvik et al.'s 1.2 images: `DeletedFile.txt` (45 and 26 bytes; the
+    data at the run's position is the file's text). The old runs are used only when they start at the file's
+    first unit, follow one another without a gap, all point somewhere and cover the size; otherwise none."""
+    try:
+        rows = [(k, v) for live, k, v in all_rows1(value, 0) if not live]
+    except struct.error:
+        return []
+    extents, position = [], 0
+    for e in _runs1(rows):
+        if e.vcn != position or not e.vlcn or not e.length:
+            return []
+        extents.append(e)
+        position += e.length
+    return extents if extents and position * BLOCK >= size > (position - extents[-1].length) * BLOCK else []
 
 
 def _digests1(run: bytes, length: int) -> tuple[bytes, ...]:

@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import struct
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
@@ -440,8 +441,8 @@ def _open_refs(fs, entry, stream: str):
             raise ValueError(f"no stream named {stream!r}")
         if found.deleted and found.size:
             raise ContentsUnavailable("the copy of this deleted file left in its directory no longer says where its "
-                                      "data is (Windows truncates before deleting); `index-slack --old-pages` looks "
-                                      "for older copies that do")
+                                      "data is (Windows truncates before deleting, and no whole runs are left in "
+                                      "slack); `index-slack --old-pages` looks for older copies that do")
         return io.BytesIO(b""), [], fs.cluster
     s = streams[stream]
     return RefsStream(fs, s), fs.physical_runs(s) if s.inline is None else [], fs.cluster
@@ -599,6 +600,23 @@ def efs_tail(volume: Volume, entry) -> bytes:
 
 def _refs_found(volume: Volume, entry):
     return _refs_found_in(volume.fs, entry)
+
+
+REFS_REBUILT = ("rebuilt from slack: Windows truncated the file before deleting it; its runs come from the slack "
+                "of its data attribute and its size from the directory entry (the clusters may since hold other data)")
+
+
+def refs_rebuilt(volume: Volume, entry) -> bool:
+    """A deleted ReFS 1.x file whose data location was rebuilt from slack (Stream.rebuilt), for stat and the GUI."""
+    from .refs.minstore import RefsError
+
+    if not entry["deleted"] or entry["kind"] != "file":
+        return False
+    try:
+        found = _refs_found_in(volume.fs, entry)
+        return found is not None and any(s.name == "" and s.rebuilt for s in volume.fs.streams(found))
+    except (RefsError, struct.error, ValueError):
+        return False
 
 
 def _refs_found_in(fs, entry):

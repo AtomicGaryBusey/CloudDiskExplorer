@@ -31,7 +31,7 @@ export interface Entry {
   stream?: string;
   /** Only from the single-entry endpoint on NTFS: metadata Explorer never shows (see `cdexp stat`). */
   ntfs?: NtfsDetails;
-  refs?: { shared_clusters: number; clusters: number };
+  refs?: { shared_clusters: number; clusters: number; data?: string };
   /** Only from the single-entry endpoint in an archive: what the archive records (compression, packed size,
    *  CRC-32, encryption, owner, ...) as [label, value] pairs, as `cdexp stat` prints them. */
   archive?: [string, string][];

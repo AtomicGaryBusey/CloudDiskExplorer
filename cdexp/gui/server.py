@@ -444,6 +444,8 @@ class App:
                     if found is not None:
                         shared, total = volume.fs.sharing(found)
                         result["refs"] = {"shared_clusters": shared, "clusters": total}
+                elif volume.fs_type == "refs" and files.refs_rebuilt(volume, row):
+                    result["refs"] = {"shared_clusters": 0, "clusters": 0, "data": files.REFS_REBUILT}
                 elif volume.fs_type == "archive":
                     from ..archive import details_for
 

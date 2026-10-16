@@ -177,6 +177,12 @@ A review of how hostile evidence, other local users and cloud accounts could att
   boot record.
 - ReFS node slack is read past each node's data-area end too, where deleting the last rows leaves them: deleted
   entries that needed `--old-pages` before now show up in plain node slack (found on Nordvik et al.'s 1.2 image).
+- ReFS 1.x deleted files whose data attribute Windows truncated before the delete are rebuilt: the runs from the
+  attribute's slack, the size from the directory entry, only when the runs are whole. `index-slack` has a new
+  `data_runs` column (`record` or `rebuilt from slack`), and `stat` and the GUI's Properties pane say when the
+  data was rebuilt. This brings back `DeletedFile.txt` on both of Nordvik et al.'s 1.2 images (the paper
+  recovered one by hand) and the test volume's deleted files from node slack alone, each matching its known
+  contents.
 - ReFS 3.2 reads with the 3.x reader (checked on Nordvik et al.'s image: every checksum, and a 34 MB file against
   its publisher's SHA-256).
 - `azure open --snapshot` makes the snapshot in the disk's region; it failed for a disk outside its resource

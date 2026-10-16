@@ -21,19 +21,21 @@ function Prop({
   name,
   value,
   mono,
+  prose,
   copy,
   warn,
 }: {
   name: string;
   value: React.ReactNode;
   mono?: boolean;
+  prose?: boolean;
   copy?: string;
   warn?: string;
 }) {
   return (
     <div className="prop">
       <span className="key">{name}</span>
-      <span className={`value${mono ? " mono" : ""}`}>
+      <span className={`value${mono ? " mono" : ""}${prose ? " prose" : ""}`}>
         {value}
         {warn && <div className="warn">{warn}</div>}
       </span>
@@ -169,6 +171,14 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
         <Prop
           name="Shared clusters"
           value={`${formatCount(entry.refs.shared_clusters)} of ${formatCount(entry.refs.clusters)}: other files point at the same clusters (block clone or deduplication)`}
+        />
+      )}
+      {entry.refs?.data && (
+        <Prop
+          name="Data"
+          prose
+          value={entry.refs.data.charAt(0).toUpperCase() + entry.refs.data.split(":")[0].slice(1)}
+          warn={entry.refs.data.slice(entry.refs.data.indexOf(":") + 2)}
         />
       )}
       {entry.archive && entry.archive.length > 0 && (

@@ -159,7 +159,7 @@ One index entry: a file, directory, symbolic link or other object.
 | `reparse` | string or null | NTFS reparse point type and tag, for example `symlink (0xa000000c)`; `null` if none |
 | `valid_data_length` | integer or null | Only from `GET .../entry`: the NTFS valid data length of a file when it is below `size` (bytes past it read as zeros), else `null` |
 | `ntfs` | object | Only from `GET .../entry`, NTFS: the record's details (owner, short name, `$FILE_NAME` times, object ID, extended attributes, ...), as `cdexp stat` shows them |
-| `refs` | object | Only from `GET .../entry`, a ReFS file: `{"shared_clusters", "clusters"}` (clusters it shares with other files, of its own) |
+| `refs` | object | Only from `GET .../entry`, a ReFS file: `{"shared_clusters", "clusters"}` (clusters it shares with other files, of its own); a deleted ReFS 1.x file whose data was rebuilt from slack also has `"data"`, the text `cdexp stat` shows on its `data` line |
 | `archive` | array | Only from `GET .../entry`, in an archive or a disk read as one: `[label, value]` pairs, as `cdexp stat` shows them (compression, CRC-32, encryption, a caution, ...) |
 | `stream` | string | Only from `find`: set when the match is a stream's name (`NAME:STREAM`) |
 

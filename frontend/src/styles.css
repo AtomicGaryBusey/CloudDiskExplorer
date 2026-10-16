@@ -461,6 +461,10 @@ body {
   font-variant-numeric: tabular-nums;
   user-select: text;
 }
+.prop .value.prose {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
 .prop .value.mono {
   font-family: var(--fontFamilyMonospace);
   font-size: var(--fontSizeBase200);
