@@ -824,9 +824,12 @@ def open_manifest(path):
 
     A new file gets the current header. An existing file keeps its own column set: a manifest
     written by an older version without the `notes` column gets rows without it, so one file never
-    mixes column counts.
+    mixes column counts. Text cells a spreadsheet would run as a formula get one ' in front, as in the other CSV
+    outputs (ops._cell): a file name like '=HYPERLINK(...)' reaches the notes and output columns.
     """
     import csv
+
+    from .ops import _cell
 
     columns = MANIFEST_COLUMNS
     if path.exists() and path.stat().st_size:
@@ -840,7 +843,7 @@ def open_manifest(path):
     if new:
         writer.writerow(columns)
     width = len(columns)
-    return handle, lambda row: writer.writerow(list(row)[:width])
+    return handle, lambda row: writer.writerow([_cell(value) for value in list(row)[:width]])
 
 
 def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):

@@ -1595,7 +1595,9 @@ def cmd_collect(args):
         _emit(ops.run_collect_dry(session, args), "txt")
         session.close()
         return
-    names, selected, total = ops.select_collect(session, args)
+    names, selected, total, warning = ops.select_collect(session, args)
+    if warning:
+        log(f"warning: {warning}")
     log(f"targets {', '.join(names)}: {len(selected)} files, {_size(total)}")
     failed = _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
     session.close()

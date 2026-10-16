@@ -188,6 +188,13 @@ class WinZipAesStream(_Window):
 
 def seven_zip_key(props: bytes, password: str) -> tuple[bytes, bytes]:
     """(AES-256 key, IV) from a 7z AES coder's properties and the password."""
+    cycles, salt, iv = seven_zip_params(props)
+    return seven_zip_derive(cycles, salt, password), iv
+
+
+def seven_zip_params(props: bytes) -> tuple[int, bytes, bytes]:
+    """(log2 of the key-derivation rounds, salt, IV) of a 7z AES coder. The key depends only on the rounds, the
+    salt and the password; each folder has its own IV, so the key can be derived once for all of them."""
     if not props:
         raise ArchiveError("7z AES coder without properties")
     b0 = props[0]
@@ -201,18 +208,22 @@ def seven_zip_key(props: bytes, password: str) -> tuple[bytes, bytes]:
         at = 2
     salt = props[at:at + salt_len]
     iv = props[at + salt_len:at + salt_len + iv_len].ljust(16, b"\0")
+    if cycles != 0x3F and cycles > 24:
+        raise ArchiveError(f"7z AES key derivation with 2^{cycles} rounds is refused (too slow to try)")
+    return cycles, salt, iv
+
+
+def seven_zip_derive(cycles: int, salt: bytes, password: str) -> bytes:
+    """The AES-256 key: SHA-256 over 2^cycles copies of salt + UTF-16LE password + a 64-bit counter (7-Zip's
+    7zAes.cpp); cycles 0x3F means no hashing."""
     secret = password.encode("utf-16-le")
     if cycles == 0x3F:
-        key = (salt + secret).ljust(32, b"\0")[:32]
-    else:
-        if cycles > 24:
-            raise ArchiveError(f"7z AES key derivation with 2^{cycles} rounds is refused (too slow to try)")
-        h = hashlib.sha256()
-        unit = salt + secret
-        for i in range(1 << cycles):
-            h.update(unit + i.to_bytes(8, "little"))
-        key = h.digest()
-    return key, iv
+        return (salt + secret).ljust(32, b"\0")[:32]
+    h = hashlib.sha256()
+    unit = salt + secret
+    for i in range(1 << cycles):
+        h.update(unit + i.to_bytes(8, "little"))
+    return h.digest()
 
 
 class CbcStream(_Window):

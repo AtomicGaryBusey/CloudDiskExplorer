@@ -458,7 +458,22 @@ fails; .NET's garbage collector later flushes it, fails again, and the unhandled
 PowerShell at a random point. The seed now writes streams unbuffered and records a transcript, the error
 and its line, and timestamped progress, which is how the crash was traced (Windows Error Reporting).
 
-## 25. Open questions
+## 25. Two checks from the security review, on real software
+
+- **A download that fails part way, in a real browser** (2026-10-15). A GUI server whose download sent 3 MiB
+  and then raised a read error, and a control download that completed: headless Chrome reported the first as
+  `canceled` with no file saved, and the second as `completed` at its full 3 MiB (the DevTools protocol's
+  `Browser.downloadProgress`). Firefox could not be driven headless here (it saved neither download), so it is
+  not checked; Safari was not tried.
+- **GRUB 2's core.img block list, from a real install** (2026-10-15). Debian 10's official `nocloud` image
+  (checked against Debian's SHA512SUMS) has GRUB 2 in a BIOS boot partition: `diskboot.img` at LBA 2048 ends
+  with the block list next LBA 2049, 109 sectors, segment 0x820, and the image's `core.img` ends exactly
+  1 + 109 = 110 sectors in, as `check-disk` computes. `check-disk` on that GPT disk: nothing unexplained. With
+  the same `boot.img` and `core.img` laid out as `grub-install` does on an MBR disk (`core.img` at sector 1,
+  the two sector pointers set to 1 and 2), `check-disk` labels 110 sectors as GRUB and reports 4 KiB hidden
+  after them as unexplained. GRUB's bytes are not committed (GPL-3.0; the tests build their own).
+
+## 26. Open questions
 
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.

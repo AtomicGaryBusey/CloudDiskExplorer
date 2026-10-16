@@ -47,6 +47,10 @@ FILES_FREE = 1 << 16        # files listed whatever the archive's size (beyond: 
 FOLDER_STREAMS = 2          # folder decompressors kept for reading on (each holds its dictionary)
 
 
+# Key-derivation rounds one password may cost per archive: 64 keys at 7-Zip's default 2^19, or 2 at the 2^24 the
+# reader accepts. The first key is always derived.
+KDF_BUDGET = 1 << 25
+
 class _Reader:
     def __init__(self, data: bytes):
         self.data, self.pos = data, 0
@@ -291,7 +295,8 @@ class SevenZipFS(ArchiveFS):
         self.passwords = [password] if isinstance(password, str) else list(password or [])
         self.password = self.passwords[0] if self.passwords else None
         self.header_encrypted = False   # the file list itself is encrypted
-        self._keys: dict[bytes, tuple[bytes, bytes]] = {}
+        self._keys: dict[tuple, bytes] = {}       # (password, rounds, salt) -> AES key
+        self._kdf_spent: dict[str, int] = {}      # password -> key-derivation rounds spent on it (KDF_BUDGET)
         fh.seek(0)
         start = fh.read(32)
         if len(start) < 32 or not start.startswith(SIGNATURE):
@@ -475,6 +480,24 @@ class SevenZipFS(ArchiveFS):
     def _pack_offset(self, streams: Streams, folder: Folder) -> int:
         return 32 + streams.pack_pos + sum(streams.pack_sizes[:folder.first_pack])
 
+    def _key(self, cycles: int, salt: bytes) -> bytes:
+        """The AES key for this password, rounds and salt, derived once. A crafted archive can give every folder
+        its own salt (7-Zip uses one per archive), and each key costs up to 2^24 SHA-256 rounds in Python, so the
+        rounds one password may cost are limited per archive."""
+        from .crypto import seven_zip_derive
+
+        password = self.password
+        found = self._keys.get((password, cycles, salt))
+        if found is None:
+            cost = 0 if cycles == 0x3F else 1 << cycles
+            spent = self._kdf_spent.get(password, 0)
+            if spent and spent + cost > KDF_BUDGET:
+                raise ArchiveError(f"7z AES key derivation refused: the archive asks for more than 2^{KDF_BUDGET.bit_length() - 1} "
+                                   "rounds for one password (a salt per folder; 7-Zip uses one)")
+            self._kdf_spent[password] = spent + cost
+            found = self._keys[(password, cycles, salt)] = seven_zip_derive(cycles, salt, password)
+        return found
+
     def _folder_stream(self, streams: Streams, index: int):
         folder = streams.folders[index]
         start = self._pack_offset(streams, folder)
@@ -484,12 +507,10 @@ class SevenZipFS(ArchiveFS):
         if chain[-1].id == AES:   # decrypted first: the coders above it read the plaintext
             if self.password is None:
                 raise ArchiveError("encrypted (AES-256, 7z): unlock the volume with its password")
-            from .crypto import CbcStream, seven_zip_key
+            from .crypto import CbcStream, seven_zip_params
 
-            props = chain[-1].props
-            if props not in self._keys:
-                self._keys[props] = seven_zip_key(props, self.password)
-            source = CbcStream(self.fh, start, packed, *self._keys[props])
+            cycles, salt, iv = seven_zip_params(chain[-1].props)
+            source = CbcStream(self.fh, start, packed, self._key(cycles, salt), iv)
             start, packed = 0, source.size
             chain = chain[:-1]
             if not chain:   # encrypted, not compressed (7-Zip does this for small encrypted file lists)

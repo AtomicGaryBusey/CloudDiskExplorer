@@ -96,6 +96,8 @@ CASES = [
     ("ntfs-slack", "timeline", {"deleted": False}, ["timeline", "--no-deleted"], {"bodyfile": []}),
     ("ntfs-slack", "collect", {"dry_run": True, "targets": ["windows"]}, ["collect", "--dry-run", "-t", "windows"],
      {"txt": []}),
+    ("ntfs-slack", "collect", {"dry_run": True, "targets": ["windows"], "max_size": 100},
+     ["collect", "--dry-run", "-t", "windows", "--max-size", "100"], {"txt": []}),
     ("history", "journal", {}, ["journal"], {"csv": [], "json": ["--format", "json"], "bodyfile": ["--format", "bodyfile"]}),
     ("history", "journal", {"reason": ["FILE_DELETE"], "name": "g1*.txt", "since": "2026-10-12T21:20:05Z"},
      ["journal", "--reason", "FILE_DELETE", "--name", "g1*.txt", "--since", "2026-10-12T21:20:05Z"], {"csv": []}),
@@ -174,6 +176,17 @@ def test_collect_exports_like_the_cli(gui, images, tmp_path):
     cli.main(["collect", str(images["ntfs-slack"]), "-t", "windows", "-o", str(cli_out)])
     rows = lambda d: sorted(line.split(",")[2:7] for line in (d / "cdexp-manifest.csv").read_text(encoding="utf-8").splitlines()[1:])  # noqa: E731
     assert rows(out) == rows(cli_out)
+
+
+def test_collect_names_the_files_it_skips_for_size_in_the_job(gui, images, tmp_path):
+    job = _run(gui, "ntfs-slack", "collect", {"targets": ["windows"], "dry_run": True, "max_size": 100})
+    assert job["status"] == "done" and "larger than 100B not collected" in job["message"], job["message"]
+    job = _run(gui, "ntfs-slack", "collect", {"targets": ["windows"], "output": str(tmp_path / "o"), "max_size": 100})
+    assert job["status"] == "done" and "larger than 100B not collected" in job["message"], job["message"]
+    for bad in (-1, "16", 1.5, True):
+        response, _ = gui.request("POST", f"/api/disks/ntfs-slack/volumes/{quote(_label(gui, 'ntfs-slack'), safe='')}"
+                                          "/analysis/collect", {"dry_run": True, "max_size": bad})
+        assert response.status == 400, bad
 
 
 def test_find_with_filters_and_download_variants(gui, images):

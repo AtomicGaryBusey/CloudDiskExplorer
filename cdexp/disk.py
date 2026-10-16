@@ -407,7 +407,16 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         result.append(vol)
         try:
             for label, offset, size, fh in _lvm_volumes(vol.fh, part.offset):
-                result.append(Volume(label, offset, size, "LVM logical volume", fh))
+                description = "LVM logical volume"
+                first = next((v for v in result if v.label == label), None)
+                if first is not None:
+                    # The same VG/LV name on two partitions (a cloned disk, two copies of one system image): each
+                    # needs its own label, or both would share one index and `-v` could name only the first.
+                    label = f"{label}@p{i}"
+                    description += f" (the same name as one on partition {first.lvm_partition})"
+                lvm = Volume(label, offset, size, description, fh)
+                lvm.lvm_partition = i
+                result.append(lvm)
         except Exception:
             pass
         vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position

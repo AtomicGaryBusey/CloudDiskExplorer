@@ -211,7 +211,7 @@ one.
 |---|---|
 | `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. |
 | `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
-| `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. |
+| `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |
 | `iso`, `iso:joliet`, ... | The same, for a hybrid ISO that also has an MBR or GPT (most Linux install media); its partitions are listed too. |

@@ -112,6 +112,13 @@ A review of how hostile evidence, other local users and cloud accounts could att
   `str.isprintable()`); copy buttons copy the escaped text, with a separate **raw** button; a download that fails
   part way is reported as failed; only the two download routes accept a ticket without the token; searches stop
   reading at their limit; an index file built for another volume is not used.
+- Export manifests (`cdexp-manifest.csv`) put a `'` before a text cell a spreadsheet would run as a formula, as
+  the analysis CSVs do.
+- GUI Collect has the size limit of `collect --max-size`, and names the files it skips in the activity's
+  message (before, only on the server's stderr).
+- The same LVM volume name on a second partition gets its own label (`lvm:VG/LV@pN`) and its own index.
+- 7z AES keys are derived once per salt, not once per folder, and one password may cost at most 2^25 rounds per
+  archive.
 
 ### Name
 - The project is now **Cloud Disk Explorer**. The commands are `CloudDiskExplorer` (with no arguments it opens the GUI) and the short alias `cdexp`; the Python package is `cdexp` (distribution `CloudDiskExplorer`). It was called `azvhd` before.

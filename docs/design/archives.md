@@ -190,6 +190,9 @@ is refused with a reason. Since the security review (2026-10-15) also:
   the output they produce; a Delta or Audio filter's channel count is cut to its block's length; encrypted
   members are decrypted 1 MiB at a time; RAR 5 key derivation may cost at most 2^28 PBKDF2 rounds per password
   per archive (real archives reuse one salt).
+- 7z: an AES key is derived once per salt (each folder has its own IV but, from 7-Zip, the same salt), and one
+  password may cost at most 2^25 SHA-256 rounds per archive: 64 keys at 7-Zip's default 2^19, 2 at the 2^24
+  the reader accepts.
 - Amiga files that name a data block twice are refused, and hard links are resolved by the block they name.
 
 An archive past one of these limits is an error, not a partial listing. A crafted RAR 5 member that declares a

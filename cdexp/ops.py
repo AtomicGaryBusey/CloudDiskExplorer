@@ -942,8 +942,9 @@ def run_pageranges(disk) -> Result:
     return result
 
 
-def select_collect(session, opts) -> tuple[list[str], list, int]:
-    """The (entry, stream) pairs `collect` copies, the target names, and their total size."""
+def select_collect(session, opts) -> tuple[list[str], list, int, str]:
+    """The target names, the (entry, stream) pairs `collect` copies, their total size, and a warning naming the
+    files left out for size ("" if none), which the CLI logs and the GUI shows in the job."""
     from . import targets
 
     names = opts.target or targets.DEFAULTS.get(session.volume.fs_type)
@@ -964,16 +965,17 @@ def select_collect(session, opts) -> tuple[list[str], list, int]:
         raise SystemExit(str(exc).strip("'\""))
     limit = getattr(opts, "max_size", targets.MAX_FILE_SIZE)
     selected, skipped = targets.split_oversized(selected, limit)
+    warning = ""
     if skipped:
         shown = ", ".join(cli._printable(e["path"] + (f":{st}" if st else "")) for e, st in skipped[:10])
-        cli.log(f"warning: {len(skipped)} file(s) larger than {cli._size(limit)} not collected (--max-size raises the "
-                f"limit): {shown}{', ...' if len(skipped) > 10 else ''}")
+        warning = (f"{len(skipped)} file(s) larger than {cli._size(limit)} not collected (--max-size raises the "
+                   f"limit): {shown}{', ...' if len(skipped) > 10 else ''}")
     total = sum((json.loads(e["streams"] or "{}").get(st, 0) if st else (e["size"] or 0)) for e, st in selected)
-    return names, selected, total
+    return names, selected, total, warning
 
 
 def run_collect_dry(session, opts) -> Result:
-    names, selected, total = select_collect(session, opts)
+    names, selected, total, warning = select_collect(session, opts)
     rows = [{"path": entry["path"] + (f":{stream}" if stream else ""),
              "size": (json.loads(entry["streams"] or "{}").get(stream, 0) if stream else entry["size"]),
              "deleted": bool(entry["deleted"])} for entry, stream in selected]
@@ -984,7 +986,8 @@ def run_collect_dry(session, opts) -> Result:
 
     return Result("collect", [("path", "path"), ("size", "size"), ("deleted", "deleted")], rows, {"txt": as_text},
                   {"targets": names, "files": len(rows), "bytes": total},
-                  [f"targets {', '.join(names)}: {len(rows)} files, {cli._size(total)}"])
+                  [f"targets {', '.join(names)}: {len(rows)} files, {cli._size(total)}"]
+                  + ([f"warning: {warning}"] if warning else []))
 
 
 # -- check-disk --------------------------------------------------------------------------------------

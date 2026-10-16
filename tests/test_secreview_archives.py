@@ -769,3 +769,22 @@ def test_cab_saved_decoder_states_continue_the_folder_exactly(source, monkeypatc
             stream._restart(number)
             assert stream.next_block == number
             assert stream._decode_next() == frames[number]
+
+
+def test_7z_key_is_derived_once_per_salt_and_limited_per_archive(monkeypatch):
+    from cdexp.archive import ArchiveError, crypto
+    from cdexp.archive import sevenzip
+
+    calls = []
+    monkeypatch.setattr(crypto, "seven_zip_derive", lambda cycles, salt, password: calls.append(salt) or bytes(32))
+    fs = object.__new__(sevenzip.SevenZipFS)
+    fs.password, fs._keys, fs._kdf_spent = "pw", {}, {}
+    for _ in range(5):                                  # five folders, one salt (each has its own IV)
+        fs._key(19, b"salt")
+    assert calls == [b"salt"]
+    with pytest.raises(ArchiveError, match="key derivation refused"):
+        for n in range(1000):                           # a crafted salt per folder
+            fs._key(19, n.to_bytes(4, "little"))
+    assert len(calls) == sevenzip.KDF_BUDGET >> 19
+    fs.password = "other"                               # another password starts its own budget
+    fs._key(24, b"salt")

@@ -288,3 +288,24 @@ def test_internal_error_log_is_escaped(server, monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "\x1b" not in err and "‮" not in err and "\\x1b]0;owned" in err and "fake line" in err
     assert err.count("\n") == 1
+
+
+def test_the_same_lvm_name_on_two_partitions_gets_two_labels_and_two_indexes(monkeypatch):
+    import io
+    import struct
+
+    from cdexp import cli, disk as diskmod
+
+    image = bytearray(4 << 20)
+    for slot, (start, count) in enumerate([(2048, 2048), (4096, 2048)]):   # two Linux LVM (0x8E) partitions
+        struct.pack_into("<B3sB3sII", image, 446 + 16 * slot, 0, b"\0\0\0", 0x8E, b"\0\0\0", start, count)
+    image[510:512] = b"\x55\xaa"
+    monkeypatch.setattr(diskmod, "_lvm_volumes",
+                        lambda fh, offset: iter([("lvm:vg0/root", offset, 1 << 20, io.BytesIO(bytes(1 << 20)))]))
+    blob = io.BytesIO(bytes(image))
+    blob.size = len(image)
+    labels = [v.label for v in diskmod.volumes(blob, detect=False)]
+    assert labels == ["0", "lvm:vg0/root", "1", "lvm:vg0/root@p1"]
+    second = diskmod.get_volume(blob, "lvm:vg0/root@p1")
+    assert second.offset == 4096 * 512 and "partition 0" in second.description
+    assert cli.index_file_name("lvm:vg0/root") != cli.index_file_name("lvm:vg0/root@p1")

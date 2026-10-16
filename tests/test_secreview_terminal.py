@@ -352,3 +352,17 @@ def test_diff_reports_a_second_entry_at_one_path(tmp_path):
         assert "2 entries share this path" in rows[0]["detail"]
     same = ops.run_diff(session(a), session(_index(tmp_path / "d.sqlite", base)), types.SimpleNamespace(only=None))
     assert same.summary["counts"] == {"added": 0, "removed": 0, "modified": 0}
+
+
+def test_export_manifest_cells_are_guarded_against_formulas(tmp_path):
+    import csv as csv_mod
+
+    from cdexp import files as files_mod
+
+    handle, write_row = files_mod.open_manifest(tmp_path / "cdexp-manifest.csv")
+    with handle:
+        write_row(["src", "0", "/=cmd|' /C calc'!A0", 5, "m", "s1", "s256", 0, "", "", "", "", "t",
+                   "=HYPERLINK(\"http://x\")", 7, "cp", "@SUM(1)"])
+    row = list(csv_mod.reader(open(tmp_path / "cdexp-manifest.csv", newline="")))[1]
+    assert row[2] == "/=cmd|' /C calc'!A0"                  # a path starts with '/': left exact
+    assert row[13] == "'=HYPERLINK(\"http://x\")" and row[16] == "'@SUM(1)" and row[3] == "5"

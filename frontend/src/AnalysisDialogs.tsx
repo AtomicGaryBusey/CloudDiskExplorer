@@ -190,6 +190,7 @@ export function AnalysisDialog({
   const [dryRun, setDryRun] = useState(true);
   const [targets, setTargets] = useState<CollectTarget[] | null>(null);
   const [chosen, setChosen] = useState<string[]>([]);
+  const [maxSizeGiB, setMaxSizeGiB] = useState("16");
   // diff
   const [otherDisk, setOtherDisk] = useState("");
   const [otherVolume, setOtherVolume] = useState("");
@@ -296,7 +297,9 @@ export function AnalysisDialog({
       case "timeline":
         return { deleted };
       case "collect": {
-        const b: Record<string, unknown> = { deleted, streams };
+        const gib = Number(maxSizeGiB.trim() || "0");
+        if (!Number.isFinite(gib) || gib < 0) return "The size limit must be a number of GiB (0: no limit).";
+        const b: Record<string, unknown> = { deleted, streams, max_size: Math.round(gib * 2 ** 30) };
         if (chosen.length) b.targets = chosen;
         if (dryRun) b.dry_run = true;
         else b.output = folder.trim();
@@ -546,6 +549,17 @@ export function AnalysisDialog({
                     onChange={(_, d) => setStreams(!!d.checked)}
                     label="Include alternate data streams (clear for --no-streams)"
                   />
+                  <Field
+                    label="Skip files larger than, in GiB (--max-size)"
+                    hint="0 collects every size. Folders such as /tmp can hold sparse files that claim terabytes."
+                  >
+                    <Input
+                      className="mono"
+                      inputMode="decimal"
+                      value={maxSizeGiB}
+                      onChange={(_, d) => setMaxSizeGiB(d.value)}
+                    />
+                  </Field>
                   <RadioGroup value={dryRun ? "dry" : "copy"} onChange={(_, d) => setDryRun(d.value === "dry")}>
                     <Radio value="dry" label="List the matching files only (--dry-run)" />
                     <Radio value="copy" label="Copy them, with hashes and a manifest (-o)" />

@@ -440,9 +440,9 @@ def test_select_collect_applies_the_limit(monkeypatch, capsys):
     monkeypatch.setattr(targets, "select", lambda *a, **k: iter([(small, ""), (huge, "")]))
     session = SimpleNamespace(volume=SimpleNamespace(fs_type="ext"), index=None)
     opts = SimpleNamespace(target=None, deleted=False, no_streams=True, max_size=1 << 30)
-    _, selected, total = ops.select_collect(session, opts)
+    _, selected, total, warning = ops.select_collect(session, opts)
     assert selected == [(small, "")] and total == 10
-    assert "/tmp/sparse" in capsys.readouterr().err
+    assert "/tmp/sparse" in warning and "1 file(s) larger than" in warning
 
 
 def test_detached_luks_header_read_is_bounded(monkeypatch):

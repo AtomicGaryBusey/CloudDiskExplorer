@@ -511,7 +511,7 @@ cancelled). The volume must be indexed.
 | Metadata log… (ReFS) | `mlog` | CSV, JSON, bodyfile |
 | Index slack… (NTFS, ReFS; on ReFS also old copies of directory tables and extraction of recovered files) | `index-slack`, with `PATH`, `--all`, and on ReFS `--old-pages` and `--extract` | CSV, JSON, bodyfile |
 | Timeline… | `timeline` | bodyfile |
-| Collect… | `collect`: targets, `--deleted`, `--no-streams`, and either `--dry-run` or a folder to copy into (an export, with the manifest). Files over 16 GiB are skipped, as by the CLI's default `--max-size` | text (dry run) |
+| Collect… | `collect`: targets, `--deleted`, `--no-streams`, and either `--dry-run` or a folder to copy into (an export, with the manifest). A size limit in GiB (`--max-size`, 16 by default, 0 for none): the files it skips are named in the activity's message | text (dry run) |
 | Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only` | text, JSON |
 | Page ranges… (the disk's `...` menu, and the disk overview) | `pageranges` | text |
 | Check disk… (the disk's `...` menu, and the disk overview) | `check-disk` | text, JSON |

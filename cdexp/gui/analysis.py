@@ -18,6 +18,7 @@ from pathlib import Path
 from .. import cli, ops
 from ..disk import UnlockError, get_volume
 from ..index import open_index
+from ..targets import MAX_FILE_SIZE
 from .jobs import Job
 from .state import ApiError, DiskView, VolumeState, scrub
 
@@ -118,6 +119,13 @@ class StoredResult:
         self.path.unlink(missing_ok=True)
 
 
+
+def _max_size(value) -> int:
+    """collect's --max-size from a request: bytes, 0 for no limit."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ApiError(400, "max_size must be a whole number of bytes (0: no limit)", "bad_request")
+    return value
+
 class Analyses:
     """Analysis jobs, their stored results, and single-use tickets to download them."""
 
@@ -186,7 +194,7 @@ class Analyses:
         elif kind == "collect":
             opts.update(target=strings("targets"), deleted=bool(body.get("deleted")),
                         no_streams=not body.get("streams", True), dry_run=bool(body.get("dry_run")),
-                        output=folder("output"))
+                        output=folder("output"), max_size=_max_size(body.get("max_size", MAX_FILE_SIZE)))
             if not opts["dry_run"] and not opts["output"]:
                 raise ApiError(400, "an output folder is required (or a dry run)", "bad_output")
         elif kind == "diff":
@@ -294,7 +302,7 @@ class Analyses:
         def work(job: Job) -> str:
             session = GuiSession(state)
             try:
-                names, selected, _total = ops.select_collect(session, opts)
+                names, selected, _total, warning = ops.select_collect(session, opts)
             except SystemExit as exc:
                 raise ApiError(400, str(exc.code), "analysis_failed") from None
             finally:
@@ -302,7 +310,10 @@ class Analyses:
             targets = [{**dict(entry), "_explicit": True, **({"_stream": stream} if stream else {})}
                        for entry, stream in selected]
             job.title = f"Collect {', '.join(names)} from {name} / {label}"
-            return export(job, state, targets, output, deleted=True, command=f"gui collect {','.join(names)}")
+            if warning:     # shown while the copy runs, and kept in the job's final message
+                job.update(f"Warning: {warning}", None)
+            done = export(job, state, targets, output, deleted=True, command=f"gui collect {','.join(names)}")
+            return f"{done} Warning: {warning}" if warning else done
 
         job = self.app.jobs.start("export", f"Collect from {name} / {label}", work, disk=name, volume=label,
                                   output=str(output), analysis="collect")
