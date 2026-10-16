@@ -16,9 +16,10 @@ measured and validated.
   ReFS volumes get the Windows defaults, and `collect` matches ReFS paths case-insensitively, as it does on NTFS.
 - A URL signed for `GET` only (a presigned Amazon S3 URL) refuses `HEAD`, which Cloud Disk Explorer used to learn
   the size: such URLs could not be opened. When `HEAD` is refused (403, 405 or 501), the size now comes from a
-  one-byte ranged `GET`. Checked with a local server that refuses `HEAD` the same way, in the CLI and the GUI. A
-  signed Google Cloud Storage URL was opened live (2026-10-16): Cloud Storage answers `HEAD` on a URL signed for
-  `GET`, and a file read through it matched its SHA-256.
+  one-byte ranged `GET`. Checked with a local server that refuses `HEAD` the same way, in the CLI and the GUI, and
+  live on 2026-10-16: S3 refused `HEAD` on a presigned URL (403); the previous code failed to open it, and this one
+  read a file through it that matched its SHA-256. A signed Google Cloud Storage URL also opened and matched; Cloud
+  Storage answers `HEAD` on a URL signed for `GET`.
 
 ### EnCase images
 - EnCase images (EWF-E01) open like any disk image, locally or from a URL (`cdexp/ewf.py`, written from Joachim

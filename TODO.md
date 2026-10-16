@@ -38,8 +38,8 @@ Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
 - Several regions and AWS Organizations accounts in one listing.
 - Snapshots shared from another account (KMS key sharing).
 - `aws preserve` into another account: not supported yet; it needs a second account to build and test against.
-- Browse S3 buckets for disk images, like `azure blobs`. A presigned S3 URL opens as an HTTPS source (2026-10-16:
-  the GET-only fallback is tested against a local server; a live S3 check waits for the `cdexp` profile's sign-in).
+- Browse S3 buckets for disk images, like `azure blobs`. A presigned S3 URL opens as an HTTPS source (checked live
+  2026-10-16).
 - Check the `aws-windows` and `aws-linux` sets against a real instance that ran a Run Command and user data.
 - **Reminder, 2026-10-19:** ask the owner whether to keep the AWS test snapshot `cdexp-multifs` (1 GiB, us-east-2, made by `tests/aws/make-snapshot.py`) or delete it.
 
