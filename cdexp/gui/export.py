@@ -52,7 +52,7 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
                 # Named explicitly: copied even if deleted, as `cdexp cp` does.
                 rows = [{**dict(entry), "_explicit": True}]
             for row in rows:
-                if row["kind"] == "file":
+                if files.exported_as_file(row):
                     targets.append(row)
                 # Alternate data streams (also on directories) are exported as NAME[STREAM], as by `cdexp cp`
                 # (not with streams=False, which is `cp --no-streams`).

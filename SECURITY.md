@@ -112,7 +112,8 @@ code:
   sequence number the extension names and, when its `$ATTRIBUTE_LIST` is resident, lists it; a stale or
   forged extension cannot give another file an extra name. A file whose data starts with the Interix
   link marker is a symbolic link only if it has the SYSTEM attribute, as Interix writes it; otherwise it
-  is an ordinary file and is exported as one.
+  is an ordinary file. Either way its bytes are exported (`cp -r`, `collect`, GUI export): an Interix link's
+  data is on the volume, so the link's own bytes are copied and its target is never followed.
 - Path resolution from MFT records detects parent cycles and missing or reused parents. Such
   entries go under `/$Orphan` instead of looping. An entry whose path would be longer than 32,767
   characters (the Windows limit) also goes under `/$Orphan` (on ISO 9660, UDF, HFS+, APFS and archives it

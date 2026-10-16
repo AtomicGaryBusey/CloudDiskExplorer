@@ -25,6 +25,7 @@ import io
 import struct
 
 from . import ArchiveError, ArchiveFS, Member
+from .. import seeking
 
 AMIGA_EPOCH = 252460800       # 1978-01-01 in seconds since 1970
 ADF_SIZES = {901120: 1760, 1802240: 3520}
@@ -235,7 +236,7 @@ class _Runs(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):

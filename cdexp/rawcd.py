@@ -26,6 +26,8 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import seeking
+
 SYNC = b"\x00" + b"\xff" * 10 + b"\x00"
 DATA = 2048
 SIZES = (2352, 2448, 2368)
@@ -89,7 +91,7 @@ class CookedStream(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def raw_ranges(self, offset: int, length: int):
@@ -325,7 +327,7 @@ class SessionView(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):

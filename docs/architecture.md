@@ -107,6 +107,7 @@ flowchart TD
 | `cdexp/udif.py` | Apple disk images (UDIF): the `koly` trailer and `blkx` chunk tables; chunks fetched and decompressed on demand (raw, ADC, zlib, bzip2, LZFSE, LZMA), output capped at each chunk's declared size | `UdifDisk`, `is_udif`, `encrypted_reason`, `adc_decompress`, `UdifError` |
 | `cdexp/apple.py` | HFS+ (libfshfs) and APFS (dissect.apfs, one volume per APFS volume in a container) | `HfsFS`, `ApfsFS`, `apfs_volumes`, `is_hfs`, `is_apfs_container` |
 | `cdexp/names.py` | Names that are not valid Unicode: lone UTF-16 surrogates shown and stored as `\uD83D`; `/` and NUL in a name shown as `\x2f` and `\x00` on every file system; dissect.cstruct's UTF-16 decoding patched to `surrogatepass` | `escape_lone_surrogates`, `unescape_lone_surrogates`, `escape_component`, `decode_utf16`, `patch_wchar` |
+| `cdexp/seeking.py` | The new position of a seek, refusing a negative one with `OSError(EINVAL)` as a real file does; every seekable stream in cdexp uses it (a test checks) | `position` |
 | `cdexp/placement.py` | Where each saved disk lives, for the Explorer tree (Azure, AWS, Google Cloud, local, unplaced) | `of`, `record`, `from_aws`, `from_gcp`, `locate`, `place` |
 | `cdexp/about.py` | The independence and trademark statement shown by `cdexp about` and the GUI's About box | `text`, `as_json` |
 | `cdexp/gui/__init__.py` | Registers the `gui` subcommand (imports the server lazily) | `register` |

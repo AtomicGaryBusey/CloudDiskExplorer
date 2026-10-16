@@ -19,6 +19,8 @@ from __future__ import annotations
 import io
 import struct
 
+from . import seeking
+
 IO_REPARSE_TAG_WOF = 0x80000017
 WOF_PROVIDER_FILE = 2
 ALGORITHMS = {0: ("xpress", 4096), 1: ("lzx", 32768), 2: ("xpress", 8192), 3: ("xpress", 16384)}
@@ -132,7 +134,7 @@ class WofStream(io.RawIOBase):
         return self._pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self._pos = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self.size}[whence] + offset
+        self._pos = seeking.position(self._pos, self.size, offset, whence)
         return self._pos
 
     def read(self, n=-1):

@@ -12,6 +12,7 @@ from typing import BinaryIO, Iterator
 
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
+from . import seeking
 
 WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
@@ -254,6 +255,16 @@ def _fat_runs(fs, cluster: int, size: int) -> list[tuple[int, int]]:
     return [(start, count) for start, count in runs]
 
 
+def exported_as_file(entry) -> bool:
+    """Whether an export copies this entry's contents: a file, or an Interix/SFU symlink (on NTFS a system file
+    whose data is "IntxLNK\\x01" and the target, indexed as a symlink with reparse tag 0). Unlike a reparse-point
+    or ext/XFS link, the Interix link's bytes are file data on the volume; skipping them would let a planted
+    link hide data from cp -r, GUI export and collect. Its target is never followed."""
+    kind = entry["kind"]
+    tag = entry["reparse_tag"] if "reparse_tag" in entry.keys() else None
+    return kind == "file" or (kind == "symlink" and tag == 0)
+
+
 def exportable_streams(entry) -> list[str]:
     """Names of the NTFS alternate data streams to export along with an entry (file or directory).
 
@@ -360,7 +371,7 @@ class ValidLengthStream(io.RawIOBase):
         return self._pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self._pos = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self.size or 0}[whence] + offset
+        self._pos = seeking.position(self._pos, self.size or 0, offset, whence)
         return self._pos
 
     def read(self, n=-1):
@@ -400,7 +411,7 @@ class RefsStream(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.stream.size + offset
+        self.pos = seeking.position(self.pos, self.stream.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):
@@ -737,6 +748,10 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                          f"Windows (the clusters there may hold older data)")
     if (entry["reparse_tag"] if "reparse_tag" in entry.keys() else None) == 0x80000017 and not ads:
         notes.append("WOF-compressed: decompressed")
+    if (entry["kind"] if "kind" in entry.keys() else None) == "symlink" and not ads:
+        link = entry["link"] if "link" in entry.keys() else None
+        notes.append(f"Interix symlink (to {link!r}): its stored bytes, not the target" if link
+                     else "Interix symlink: its stored bytes, not the target")
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
             "notes": "; ".join(notes)}
 

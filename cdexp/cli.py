@@ -1252,7 +1252,7 @@ def _with_streams(rows, streams: bool = True) -> list:
     """(entry, stream) export targets: each file's contents, then every row's alternate data streams."""
     targets = []
     for row in rows:
-        if row["kind"] == "file":
+        if files.exported_as_file(row):
             targets.append((row, ""))
         if streams:
             targets.extend((row, name) for name in files.exportable_streams(row))

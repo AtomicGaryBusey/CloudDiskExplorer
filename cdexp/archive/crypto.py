@@ -21,6 +21,7 @@ import hmac
 import io
 import struct
 from .stream import ArchiveError
+from .. import seeking
 
 def _aes():
     try:
@@ -45,7 +46,7 @@ class _Window(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):

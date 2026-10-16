@@ -16,6 +16,8 @@ the volume (the boot sector gives both locations), and identical to $MFT.
 from __future__ import annotations
 
 import struct
+
+from . import seeking
 from dataclasses import dataclass
 
 MIRROR_RECORDS = 4
@@ -103,11 +105,8 @@ class MirroredRecords:
         self.size = getattr(fh, "size", None)
 
     def seek(self, offset: int, whence: int = 0) -> int:
-        if whence == 2:
-            end = self.fh.seek(0, 2)
-            self.pos = end + offset
-        else:
-            self.pos = offset if whence == 0 else self.pos + offset
+        end = self.fh.seek(0, 2) if whence == 2 else None
+        self.pos = seeking.position(self.pos, end, offset, whence)
         return self.pos
 
     def tell(self) -> int:

@@ -730,3 +730,37 @@ def test_split_set_discovery_over_http_is_audited(tmp_path):
     assert json.loads((audits[0].parent / "source.json").read_text())["url"].endswith("/d/img.002")
     failed = [json.loads(line) for line in (cache / "unopened-requests.jsonl").read_text().splitlines()]
     assert failed and failed[0]["url"].split("?")[0].endswith("/d/img.003") and "SECRET" not in json.dumps(failed)
+
+
+def test_remote_and_inner_disks_refuse_negative_positions():
+    from cdexp.blob import RemoteDisk
+    from cdexp.inner import InnerDisk
+
+    remote = object.__new__(RemoteDisk)          # the file-object half only: no network
+    remote._pos, remote.size, remote.store, remote.audit = 0, 4096, None, None
+    inner = InnerDisk(io.BytesIO(b"x" * 4096), 4096, None, None, [], 1, "/a.vhd", "a.vhd")
+    for stream in (remote, inner):
+        with pytest.raises(OSError):
+            stream.seek(-1)
+        stream.seek(100)
+        with pytest.raises(OSError):
+            stream.seek(-101, io.SEEK_CUR)
+        assert stream.tell() == 100                  # a refused seek leaves the position alone
+        assert stream.seek(-96, io.SEEK_END) == 4000
+
+
+def test_every_seek_in_cdexp_refuses_a_negative_position():
+    """Each file object's seek goes through seeking.position, checks itself, or hands over to one that does."""
+    import ast
+    import pathlib
+
+    import cdexp
+
+    unguarded = []
+    for path in pathlib.Path(cdexp.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.FunctionDef) and node.name == "seek":
+                body = ast.unparse(node)
+                if not any(mark in body for mark in ("seeking.position(", "EINVAL", ".seek(offset, whence)")):
+                    unguarded.append(f"{path.name}:{node.lineno}")
+    assert unguarded == []

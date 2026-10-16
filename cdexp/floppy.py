@@ -29,6 +29,8 @@ from __future__ import annotations
 import io
 import struct
 
+from . import seeking
+
 
 class FloppyError(Exception):
     pass
@@ -68,7 +70,7 @@ class FloppyDisk(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):
@@ -599,7 +601,7 @@ class _PatchedBoot(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):

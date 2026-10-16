@@ -19,6 +19,7 @@ import struct
 import zlib
 
 from . import ArchiveError, ArchiveFS, Member, dos_time
+from .. import seeking
 
 TYPES = {0: "none", 1: "MSZIP", 2: "Quantum", 3: "LZX"}
 FRAME = 32768
@@ -370,7 +371,7 @@ class BlockStream(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def _decode_next(self) -> bytes:

@@ -118,3 +118,19 @@ def test_raw_index_allocation_is_readable(env, image, capsysbinary):
     session.close()
     cli.main(["cat", str(image), "/hard:$I30:$INDEX_ALLOCATION"])
     assert capsysbinary.readouterr().out[:4] == b"INDX"  # raw index buffers, e.g. for INDX slack carving
+
+
+def test_interix_symlinks_are_exported_as_their_stored_bytes(env, image, capsys, tmp_path):
+    """An Interix link is a system file whose data is the link: cp -r copies those bytes (never the target), so
+    a planted link cannot hide data from an export, and the manifest says what it is."""
+    import csv
+
+    out = tmp_path / "out"
+    run(capsys, "cp", str(image), "/links", "-r", "-o", str(out))
+    rows = {r["path"]: r for r in csv.DictReader(open(out / "cdexp-manifest.csv", newline="", encoding="utf-8"))}
+    for name, target in (("loop1", "loop2"), ("loop2", "loop1"), ("dangling", "/nowhere"), ("sym-rel", "target.txt")):
+        row = rows[f"/links/{name}"]
+        data = Path(row["output"]).read_bytes()
+        assert data == b"IntxLNK\x01" + target.encode("utf-16-le"), name
+        assert row["sha256"] == hashlib.sha256(data).hexdigest()
+        assert f"Interix symlink (to '{target}')" in row["notes"], name

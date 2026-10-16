@@ -25,6 +25,7 @@ from .. import cli
 from ..blob import RemoteDisk
 from ..disk import read_detached_header, UnlockError, detect_encryption, detect_filesystem, encryption_of, resolve_key, open_source, read_footer, unlock, volumes
 from ..index import SCHEMA, Index
+from .. import seeking
 
 
 _ENCRYPTION_NAMES = {"bitlocker": "BitLocker", "luks": "LUKS", "archive": "password-protected archive"}
@@ -152,8 +153,7 @@ class DiskView(io.RawIOBase):
         return self._pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self.size}[whence]
-        self._pos = base + offset
+        self._pos = seeking.position(self._pos, self.size, offset, whence)
         return self._pos
 
     def read(self, n=-1):

@@ -30,6 +30,8 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 import requests
 from defusedxml import ElementTree
 
+from . import seeking
+
 X_MS_VERSION = "2021-08-06"
 PAGE = 64 << 10
 READAHEAD = 1 << 20
@@ -518,12 +520,7 @@ class RemoteDisk(io.RawIOBase):
         return self._pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        if whence == io.SEEK_SET:
-            self._pos = offset
-        elif whence == io.SEEK_CUR:
-            self._pos += offset
-        elif whence == io.SEEK_END:
-            self._pos = self.size + offset
+        self._pos = seeking.position(self._pos, self.size, offset, whence)   # page -1 would be asked for otherwise
         return self._pos
 
     def read(self, n=-1):

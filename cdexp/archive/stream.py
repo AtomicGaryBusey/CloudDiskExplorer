@@ -15,6 +15,8 @@ import os
 import lzma
 import zlib
 
+from .. import seeking
+
 CHECKPOINT = 16 << 20   # output bytes between kept zlib states
 CHUNK = 256 << 10       # compressed bytes fed at a time
 AHEAD = 32 << 20        # compressed bytes fetched ahead from a remote archive
@@ -329,14 +331,7 @@ class Decompressed(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        if whence == io.SEEK_SET:
-            self.pos = offset
-        elif whence == io.SEEK_CUR:
-            self.pos += offset
-        else:
-            self.pos = self.size + offset
-        if self.pos < 0:
-            raise ValueError("negative seek position")
+        self.pos = seeking.position(self.pos, self.size if whence == io.SEEK_END else None, offset, whence)
         return self.pos
 
     @property
@@ -570,7 +565,7 @@ class IndexedGzip(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        self.pos = seeking.position(self.pos, self.size if whence == io.SEEK_END else None, offset, whence)
         return self.pos
 
     def read(self, n=-1):

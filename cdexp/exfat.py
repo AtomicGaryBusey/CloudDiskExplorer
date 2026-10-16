@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from .names import decode_utf16
+from . import seeking
 
 ENTRY = 32
 FILE, FILE_DELETED = 0x85, 0x05
@@ -293,7 +294,7 @@ class ExfatStream(io.RawIOBase):
         return self._pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self._pos = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self.size}[whence] + offset
+        self._pos = seeking.position(self._pos, self.size, offset, whence)
         return self._pos
 
     def read(self, n=-1):

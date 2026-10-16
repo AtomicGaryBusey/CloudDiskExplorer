@@ -30,7 +30,9 @@ A review of how hostile evidence, other local users and cloud accounts could att
   stops at 64 disks and at a disk already in it, and a block table must lie inside its file.
 - VHDX log replay keeps zeroed ranges as ranges and ignores an entry longer than the log; sector bitmaps are read
   through the replayed log.
-- Negative seeks are refused on VHD, VHDX, DMG, split sets and partitions.
+- Negative seeks are refused on every seekable stream (`cdexp/seeking.py`): images, partitions, remote disks
+  (blob, Google Cloud, `inner:`), archive members, optical and floppy images, and file contents. A test fails
+  if a new one skips the check.
 - LUKS: header sizes, key slots, key material and key-derivation costs are checked before a key is tried (PBKDF2
   at most 2^27 iterations per key slot or digest; Argon2 at most 4 GiB, 4 GiB x 32 passes of work and 16 threads;
   all slots together at most 2^28 PBKDF2 iterations and 2 x (4 GiB x 32) of Argon2). A detached header over
@@ -59,7 +61,8 @@ A review of how hostile evidence, other local users and cloud accounts could att
   `check-disk` read regions in chunks. `check-disk` names only the sectors a marker starts (a GRUB core.img, a
   VhdePref list), not the rest of the run.
 - NTFS: stream names that differ only in case each open their own data; an extension record is merged into its
-  base only if the base lists it; an Interix link needs the SYSTEM attribute; a stream name with a lone surrogate
+  base only if the base lists it; an Interix link needs the SYSTEM attribute, and a real one is exported as its stored bytes (the target is never
+  followed); a stream name with a lone surrogate
   can be exported.
 - UDF: loops are detected by byte position, directory data is read up to 256 MiB, the VAT up to 4 bytes per
   block, a symbolic link up to 1 MiB.

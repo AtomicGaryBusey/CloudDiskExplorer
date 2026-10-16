@@ -30,6 +30,8 @@ import io
 import struct
 from dataclasses import dataclass, field
 
+from . import seeking
+
 SPACES_PARTITION_TYPE = "e75caf8f-f680-4cee-afa3-b001e56efc2d"
 MAX_PARTS = 64   # records one SDBB entry may span (those read here span 1 to 3; a 255-character name needs 12)
 UNIT = 256 << 20
@@ -308,7 +310,7 @@ class VirtualDisk(io.RawIOBase):
         return self._pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self._pos = {io.SEEK_SET: 0, io.SEEK_CUR: self._pos, io.SEEK_END: self.size}[whence] + offset
+        self._pos = seeking.position(self._pos, self.size, offset, whence)
         return self._pos
 
     def read(self, n=-1):

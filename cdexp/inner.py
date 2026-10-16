@@ -17,6 +17,8 @@ from __future__ import annotations
 import hashlib
 import io
 
+from . import seeking
+
 
 def split(source: str) -> tuple[str, str, str]:
     """(outer source, volume label, path) of an inner: source."""
@@ -67,7 +69,7 @@ class InnerDisk(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
         return self.pos
 
     def readinto(self, buffer):

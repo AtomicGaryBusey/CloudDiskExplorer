@@ -25,7 +25,7 @@ Every row below was verified. "Fixed" means Cloud Disk Explorer got it wrong at 
 | Junction (`mklink /J`) | Reparse point `IO_REPARSE_TAG_MOUNT_POINT` on a directory | Shown as `j` with its target — **fixed** |
 | Junction to its own parent (`loop-up -> T:\links`) | Recursion trap for naive walkers | Harmless: Cloud Disk Explorer builds the tree from the MFT and never follows links |
 | Symlink loop (`loop-a -> loop-b -> loop-a`), dangling symlink | | Listed with targets; never followed |
-| Interix / SFU symlink (written by ntfs-3g) | A system file holding `IntxLNK\x01` and the target | Shown as a symlink — **fixed** |
+| Interix / SFU symlink (written by ntfs-3g) | A system file holding `IntxLNK\x01` and the target | Shown as a symlink; exports copy its stored bytes (never the target), with a manifest note — **fixed** |
 | An ordinary file whose data starts with `IntxLNK\x01` (any user can write one) | A plain file: Interix links carry the SYSTEM attribute | A file, read and exported as one; only a file with the SYSTEM attribute is a link — **fixed** (such a file was shown as a symlink and left out of `cp -r`, `collect` and GUI exports) |
 | WSL symlink (`IO_REPARSE_TAG_LX_SYMLINK`) | | Target parsed |
 | WOF-compressed file (`compact /exe:xpress4k`, `/exe:lzx`, CompactOS) | Reparse point `IO_REPARSE_TAG_WOF`; the main stream is empty and sparse; the data is in `WofCompressedData` | Decompressed (XPRESS 4K/8K/16K, LZX) to bytes identical to Windows' hashes — **fixed** (they were extracted as all zeros) |

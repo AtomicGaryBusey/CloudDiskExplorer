@@ -138,9 +138,11 @@ def select(index, names: list[str], case_insensitive: bool, include_deleted: boo
         if name not in TARGETS:
             raise KeyError(f"unknown target {name!r}; available: {', '.join(TARGETS)}")
         compiled.extend(compile_pattern(p, case_insensitive) for p in TARGETS[name]["patterns"])
+    from .files import exported_as_file
+
     seen = set()
     for entry in index.timeline(include_deleted=include_deleted):
-        if entry["kind"] != "file":
+        if not exported_as_file(entry):
             continue
         for regex, stream in compiled:
             if regex.fullmatch(entry["path"]):
