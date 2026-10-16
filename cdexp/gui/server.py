@@ -23,12 +23,16 @@ from __future__ import annotations
 
 import base64
 import binascii
+import heapq
 import hmac
+import itertools
 import json
 import mimetypes
 import os
 import re
 import secrets
+import socket
+import struct
 import sys
 import threading
 import time
@@ -47,6 +51,7 @@ from .state import MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, e
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
+LS_LIMIT = 10000  # entries per page of a directory listing
 TICKET_SECONDS = 60
 LAUNCH_FILE_SECONDS = 15  # how long the browser launch page (which holds the token) exists
 MAX_BODY = 1 << 20
@@ -334,7 +339,7 @@ class App:
             raise
         except Exception as exc:
             # Fixed text only: an unexpected exception could carry key material.
-            print(f"cdexp gui: unlock {label}: {type(exc).__name__}", file=sys.stderr)
+            print(cli._printable(f"cdexp gui: unlock {label}: {type(exc).__name__}"), file=sys.stderr)
             raise ApiError(500, "unlock failed unexpectedly", "internal") from None
 
     # -- index -------------------------------------------------------------------------------
@@ -383,15 +388,21 @@ class App:
     # -- browsing ----------------------------------------------------------------------------
 
     def ls(self, name, label, query):
+        """One page of a directory's entries (at most LS_LIMIT: a hostile volume can put millions in one
+        directory), and whether more follow. The next page starts at offset + the entries returned."""
         state = self.volume(name, label)
         include_deleted = query.get("deleted", "1") != "0"
+        limit = _count(query, "limit", LS_LIMIT, 1, LS_LIMIT)
+        offset = _count(query, "offset", 0, 0, None)
         with state.index_lock:
             index = state.require_index()
             entry = index.lookup(query.get("path", "/"))
             if entry is None:
                 raise ApiError(404, f"not found: {query.get('path')}", "not_found")
-            rows = index.children(entry["path"], include_deleted) if entry["kind"] == "dir" else [entry]
-            return [entry_json(row) for row in rows]
+            if entry["kind"] != "dir":
+                return [entry_json(entry)], False
+            rows = index.children(entry["path"], include_deleted, limit=limit + 1, offset=offset)
+            return [entry_json(row) for row in rows[:limit]], len(rows) > limit
 
     def entry(self, name, label, query):
         state = self.volume(name, label)
@@ -446,16 +457,18 @@ class App:
         include_deleted = query.get("deleted", "1") != "0"
         with state.index_lock:
             index = state.require_index()
-            rows = [row for row in index.find(pattern, include_deleted)
-                    if all(cli.WITH_FILTERS[f](row) for f in filters)]
-            found = [(row["path"], "", entry_json(row)) for row in rows]
+            # Both queries come in path order, so merging them keeps the results in order, and reading
+            # stops after FIND_LIMIT + 1 however many entries match ('*' matches them all).
+            names = ((row["path"], "", row) for row in index.find(pattern, include_deleted)
+                     if all(cli.WITH_FILTERS[f](row) for f in filters))
             # Alternate data stream names match too (*.dll finds C:\Windows\Tracing:x.dll); such a
             # result is the owning entry plus "stream". `find --with` lists entries, not streams.
-            if not filters:
-                found += [(row["path"], stream, {**entry_json(row), "stream": stream})
-                          for row, stream in index.find_streams(pattern, include_deleted)]
-        found.sort(key=lambda item: (item[0], item[1]))
-        return [entry for _, _, entry in found[:FIND_LIMIT]], len(found) > FIND_LIMIT
+            streams = iter(()) if filters else \
+                ((row["path"], stream, row) for row, stream in index.find_streams(pattern, include_deleted))
+            found = list(itertools.islice(heapq.merge(names, streams, key=lambda item: item[:2]), FIND_LIMIT + 1))
+            results = [{**entry_json(row), "stream": stream} if stream else entry_json(row)
+                       for _, stream, row in found[:FIND_LIMIT]]
+        return results, len(found) > FIND_LIMIT
 
     def held_key(self, account: str) -> str | None:
         held = self.storage_keys.get(account.lower())
@@ -802,6 +815,24 @@ def _duration(value) -> str:
     return value.strip()
 
 
+def _count(query, key, default, low, high):
+    """A whole-number query parameter from low to high (high None: no upper bound)."""
+    try:
+        value = int(query.get(key, default))
+    except ValueError:
+        raise ApiError(400, f"{key} must be a whole number", "bad_request") from None
+    if value < low or (high is not None and value > high):
+        raise ApiError(400, f"{key} must be from {low}" + (f" to {high}" if high is not None else " up"),
+                       "bad_request")
+    return value
+
+
+def _ticket_route(parts) -> bool:
+    """The two download routes a single-use ticket opens (without the session token)."""
+    return (len(parts) == 5 and parts[0] == "disks" and parts[2] == "volumes" and parts[4] == "download") or \
+        (len(parts) == 4 and parts[0] == "jobs" and parts[2:] == ["result", "download"])
+
+
 def index_summary(state: VolumeState) -> str:
     with state.index_lock:
         index = state.get_index()
@@ -900,9 +931,9 @@ class Handler(BaseHTTPRequestHandler):
         # Split before unquoting so encoded "/" in volume labels (lvm:vg/lv) stays in one segment.
         parts = [unquote(p) for p in raw.split("/")[2:]]
         query = {k: v[-1] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
-        # The only API request without the header is a download carrying a single-use ticket
-        # (checked in _download). The session token itself is never read from a URL.
-        public = method in ("GET", "HEAD") and parts[-1:] == ["download"] and "ticket" in query
+        # The only API requests without the header are the two download routes carrying a single-use
+        # ticket (checked in _download and _result_download). The session token is never read from a URL.
+        public = method in ("GET", "HEAD") and "ticket" in query and _ticket_route(parts)
         if not public and not self._token_ok():
             return self._error(401, "missing or wrong X-Cdexp-Token", "bad_token")
         try:
@@ -912,7 +943,9 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as exc:
-            print(scrub(f"cdexp gui: {method} {raw}: {type(exc).__name__}: {exc}"), file=sys.stderr)
+            # Escaped like the CLI's output: the text can quote evidence names (control and bidi characters).
+            print(cli._printable(scrub(f"cdexp gui: {method} {raw}: {type(exc).__name__}: {exc}")),
+                  file=sys.stderr)
             self._error(500, f"{type(exc).__name__}: {exc}", "internal")
 
     def _api(self, method, parts, query):
@@ -922,7 +955,7 @@ class Handler(BaseHTTPRequestHandler):
             case ("GET", "info"):
                 from ..about import as_json
 
-                return self._json(200, {"version": __version__, "find_limit": FIND_LIMIT,
+                return self._json(200, {"version": __version__, "find_limit": FIND_LIMIT, "ls_limit": LS_LIMIT,
                                         "home": str(Path.home()), "about": as_json()})
             case ("GET", "disks"):
                 return self._json(200, app.list_disks())
@@ -937,7 +970,8 @@ class Handler(BaseHTTPRequestHandler):
             case ("POST", "disks", name, "volumes", label, "index"):
                 return self._json(202, app.start_index(name, label, self._body()))
             case ("GET", "disks", name, "volumes", label, "ls"):
-                return self._json(200, app.ls(name, label, query))
+                rows, truncated = app.ls(name, label, query)
+                return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0"})
             case ("GET", "disks", name, "volumes", label, "entry"):
                 return self._json(200, app.entry(name, label, query))
             case ("GET", "disks", name, "volumes", label, "find"):
@@ -1138,15 +1172,9 @@ class Handler(BaseHTTPRequestHandler):
                 first = next(chunks, b"")
             except Exception as exc:
                 raise ApiError(502, f"cannot read {entry['path']}: {scrub(exc)}", "read_failed") from None
-            # No Content-Length: the response ends when the connection closes (HTTP/1.0), so a file
-            # whose recorded size is wrong is never padded or cut short.
-            self._headers(200, "application/octet-stream",
-                          {"Content-Disposition": disposition, "Cache-Control": "no-store"})
-            if self.command == "HEAD":
-                return
-            self.wfile.write(first)
-            for data in chunks:
-                self.wfile.write(data)
+            # No Content-Length, so a file whose recorded size is wrong is never padded or cut short.
+            self._stream("application/octet-stream", {"Content-Disposition": disposition,
+                                                      "Cache-Control": "no-store"}, first, chunks)
 
     def _variant_chunks(self, volume, state, entry, size, stream, variant):
         """The bytes `cdexp cat` writes: the file, or with --slack, --record-slack or --raw."""
@@ -1174,11 +1202,52 @@ class Handler(BaseHTTPRequestHandler):
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
         disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
         content_type = {"csv": "text/csv", "json": "application/json"}.get(fmt, "text/plain") + "; charset=utf-8"
-        self._headers(200, content_type, {"Content-Disposition": disposition, "Cache-Control": "no-store"})
+        chunks = (chunk.encode("utf-8") for chunk in stored.result.render(fmt, stored.rows()))
+        try:
+            first = next(chunks, b"") if self.command != "HEAD" else b""
+        except Exception as exc:
+            raise ApiError(500, f"cannot write the result: {scrub(exc)}", "internal") from None
+        self._stream(content_type, {"Content-Disposition": disposition, "Cache-Control": "no-store"}, first, chunks)
+
+    def _stream(self, content_type, extra, first, chunks):
+        """Send a 200 response of unknown length: `first`, then the rest of `chunks`.
+
+        An error after the headers must not look like the end of the file (nor append an error
+        response to it). An HTTP/1.1 client (every browser) gets a chunked body, which is complete only
+        with its final empty chunk; on an error that chunk is never sent and the connection is reset,
+        so the browser marks the download failed. An HTTP/1.0 client gets the bytes until the
+        connection ends, and a reset instead of a normal close tells it the response is incomplete.
+        """
+        chunked = self.request_version == "HTTP/1.1"
+        if chunked:
+            self.protocol_version = "HTTP/1.1"  # the status line; Connection: close still ends the exchange
+        self._headers(200, content_type, {**extra, "Connection": "close",
+                                          **({"Transfer-Encoding": "chunked"} if chunked else {})})
         if self.command == "HEAD":
             return
-        for chunk in stored.result.render(fmt, stored.rows()):
-            self.wfile.write(chunk.encode("utf-8"))
+        try:
+            for data in itertools.chain([first], chunks):
+                if data:
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data) if chunked else data)
+        except (BrokenPipeError, ConnectionResetError):
+            return  # the client went away
+        except Exception as exc:
+            print(cli._printable(scrub(f"cdexp gui: {self.command} {urlsplit(self.path).path}: download cut short: "
+                                       f"{type(exc).__name__}: {exc}")), file=sys.stderr)
+            self._abort()
+            return
+        if chunked:
+            self.wfile.write(b"0\r\n\r\n")
+
+    def _abort(self):
+        """Reset the connection (RST, not FIN), so the client cannot take what it has as the whole response."""
+        self.close_connection = True
+        try:
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            self.connection.close()  # closes for real once the request's file objects are closed too
+            self.rfile.close()
+        except OSError:
+            pass
 
     def _static(self, raw):
         path = unquote(raw).lstrip("/") or "index.html"

@@ -109,12 +109,17 @@ class Index:
     def lookup_ref(self, ref: int):
         return self.db.execute("SELECT * FROM entries WHERE ref = ? ORDER BY deleted LIMIT 1", (ref,)).fetchone()
 
-    def children(self, path: str, include_deleted: bool = True):
+    def children(self, path: str, include_deleted: bool = True, limit: int | None = None, offset: int = 0):
+        """A directory's entries, directories first; with `limit`, one page of them (the order is total,
+        so pages never overlap or skip an entry)."""
         path = "/" + path.strip("/") if path.strip("/") else "/"
         query = "SELECT * FROM entries WHERE parent_path = ?"
         if not include_deleted:
             query += " AND deleted = 0"
-        return self.db.execute(query + " ORDER BY kind != 'dir', name COLLATE NOCASE", (path,)).fetchall()
+        query += " ORDER BY kind != 'dir', name COLLATE NOCASE, id"
+        if limit is None:
+            return self.db.execute(query, (path,)).fetchall()
+        return self.db.execute(query + " LIMIT ? OFFSET ?", (path, limit, offset)).fetchall()
 
     def walk(self, path: str = "/"):
         stack = [path]
@@ -130,7 +135,7 @@ class Index:
         if not include_deleted:
             query += " AND deleted = 0"
         like = pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").replace("*", "%").replace("?", "_")
-        return self.db.execute(query + " ORDER BY path", (like,)).fetchall()
+        return self.db.execute(query + " ORDER BY path", (like,))  # a cursor: callers may stop early
 
     def find_streams(self, pattern: str, include_deleted: bool = True):
         """(entry, stream name) for NTFS alternate data streams whose name matches a * and ? pattern."""
@@ -140,7 +145,7 @@ class Index:
         if not include_deleted:
             query += " AND deleted = 0"
         for row in self.db.execute(query + " ORDER BY path"):
-            for name in json.loads(row["streams"]):
+            for name in sorted(json.loads(row["streams"])):  # in (path, name) order, like find
                 if regex.fullmatch(name):
                     yield row, name
 

@@ -90,7 +90,7 @@ export function ResultsView({
   if (job.status === "running")
     return (
       <div className="empty-state">
-        <Spinner label={job.message || "Running…"} />
+        <Spinner label={printable(job.message) || "Running…"} />
       </div>
     );
   if (job.status !== "done")
@@ -98,7 +98,7 @@ export function ResultsView({
       <div className="results-view">
         <MessageBar intent="error">
           <MessageBarBody>
-            {ANALYSIS_TITLES[job.analysis ?? "check-volume"] ?? job.title} {job.status}: {job.message}
+            {ANALYSIS_TITLES[job.analysis ?? "check-volume"] ?? printable(job.title)} {job.status}: {printable(job.message)}
           </MessageBarBody>
         </MessageBar>
       </div>
@@ -138,13 +138,13 @@ export function ResultsView({
         {loading && <Spinner size="extra-tiny" />}
       </div>
       <div className="results-view">
-        <h2>{tab.title}</h2>
+        <h2>{printable(tab.title)}</h2>
         {error && (
           <MessageBar intent="error">
             <MessageBarBody>{error}</MessageBarBody>
           </MessageBar>
         )}
-        {job.message && <div className="results-message">{job.message}</div>}
+        {job.message && <div className="results-message">{printable(job.message)}</div>}
         {Object.keys(coverage).length > 0 && (
           <dl className="facts">
             {Object.entries(coverage).map(([k, v]) => (

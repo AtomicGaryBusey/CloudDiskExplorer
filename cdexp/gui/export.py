@@ -97,6 +97,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
             stream = entry.get("_stream", "") if isinstance(entry, dict) else ""
             shown = files.target_shown(entry["path"], stream)
             job.update(f"[{n}/{len(wanted)}] {shown}", done_bytes / total_bytes)
+            created = None
             try:
                 suffix = files.target_suffix(stream)
                 named = {**dict(entry), "path": f"{entry['path']}[{suffix}]"} if stream else entry
@@ -105,12 +106,18 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                 with state.fs_lock:
                     volume = state.open_volume()
                     with open(destination, "xb") as out:  # "x": never overwrite, even if raced
+                        created = destination
                         result = files.extract(volume, disk_state.disk, entry, out,
                                                size=size_of(entry) if stream and stream not in
                                                (files.EA_TARGET, files.DIR_DATA_TARGET) else None,
                                                ads=stream)
-            except Exception as exc:
-                errors.append(scrub(f"{shown}: {exc}"))
+            except BaseException as exc:
+                # A copy cut short (a read error, a cancel) must not stay behind looking like the file.
+                if created is not None:
+                    created.unlink(missing_ok=True)
+                if not isinstance(exc, Exception):
+                    raise
+                errors.append(scrub(f"{shown}: {exc}" + (" (the partial copy was removed)" if created else "")))
                 continue
             done_bytes += size_of(entry)
             copied += 1

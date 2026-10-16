@@ -38,15 +38,29 @@ function Prop({
         {warn && <div className="warn">{warn}</div>}
       </span>
       {copy !== undefined ? (
-        <Tooltip content={`Copy ${name.toLowerCase()}`} relationship="label">
-          <Button
-            className="copy"
-            size="small"
-            appearance="subtle"
-            icon={<Copy16Regular />}
-            onClick={() => navigator.clipboard.writeText(copy)}
-          />
-        </Tooltip>
+        <span className="copy-buttons">
+          {/* The copy is the text shown: escaped as the CLI prints it and accepts it back, so a name holding a line
+              break, an escape sequence or a bidi override cannot turn into something else where it is pasted. */}
+          <Tooltip content={`Copy ${name.toLowerCase()} as shown (escaped, as cdexp prints and accepts it)`} relationship="label">
+            <Button
+              className="copy"
+              size="small"
+              appearance="subtle"
+              icon={<Copy16Regular />}
+              onClick={() => navigator.clipboard.writeText(printable(copy))}
+            />
+          </Tooltip>
+          {printable(copy) !== copy && (
+            <Tooltip
+              content={`Copy the exact characters of the ${name.toLowerCase()}, control and invisible characters included. Paste them only where they cannot run as a command.`}
+              relationship="label"
+            >
+              <Button className="copy" size="small" appearance="subtle" onClick={() => navigator.clipboard.writeText(copy)}>
+                raw
+              </Button>
+            </Tooltip>
+          )}
+        </span>
       ) : (
         <span />
       )}
@@ -138,7 +152,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           }
         />
       )}
-      {entry.link && <Prop name="Link target" value={entry.link} mono copy={entry.link} />}
+      {entry.link && <Prop name="Link target" value={printable(entry.link)} mono copy={entry.link} />}
       {entry.attributes && entry.attributes.length > 0 && (
         <Prop
           name="Attributes"
@@ -164,7 +178,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
             <Prop
               key={label}
               name={label.charAt(0).toUpperCase() + label.slice(1)}
-              value={value}
+              value={printable(value)}
               mono={label === "CRC-32" || label === "stored name" || label === "mode"}
               warn={label === "encrypted" ? "Encrypted: listed, not decrypted" : undefined}
             />
@@ -210,8 +224,8 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           ))}
         </div>
       )}
-      <Prop name="Disk" value={disk} />
-      <Prop name="Volume" value={volumeInfo ? `${volume} (${fsLabel(volumeInfo.fs_type)})` : volume} />
+      <Prop name="Disk" value={printable(disk)} />
+      <Prop name="Volume" value={volumeInfo ? `${printable(volume)} (${fsLabel(volumeInfo.fs_type)})` : printable(volume)} />
 
       {entry.ntfs && Object.keys(entry.ntfs).some((k) => !["time_pattern", "fn_dos", "sequence", "in_use"].includes(k)) && (
         <NtfsSection info={entry.ntfs} />
@@ -250,9 +264,9 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           <div className="prop-section">Alternate data streams</div>
           {streams.map(([name, size]) => (
             <div className="prop" key={name}>
-              <span className="key">:{name}</span>
+              <span className="key">:{printable(name)}</span>
               <span className="value mono">{formatBytes(size)}</span>
-              <Tooltip content={`Download stream :${name}`} relationship="label">
+              <Tooltip content={`Download stream :${printable(name)}`} relationship="label">
                 <Button
                   size="small"
                   appearance="subtle"
@@ -289,12 +303,12 @@ function NtfsSection({ info }: { info: NtfsDetails }) {
   return (
     <>
       <div className="prop-section">NTFS metadata</div>
-      {info.owner && <Prop name="Owner" value={info.owner} mono copy={info.owner} />}
-      {info.group && <Prop name="Group" value={info.group} mono />}
+      {info.owner && <Prop name="Owner" value={printable(info.owner)} mono copy={info.owner} />}
+      {info.group && <Prop name="Group" value={printable(info.group)} mono />}
       {info.short_name && (
         <Prop
           name="8.3 short name"
-          value={info.short_name}
+          value={printable(info.short_name)}
           mono
           warn={
             info.short_name_generated
@@ -326,7 +340,7 @@ function NtfsSection({ info }: { info: NtfsDetails }) {
         <Prop
           key={ea.name}
           name={`EA ${printable(ea.name)}`}
-          value={`${formatCount(ea.size)} bytes${ea.flags & 0x80 ? " (NEED_EA)" : ""}${ea.known ? ` — ${ea.known}` : ""}: ${ea.preview}`}
+          value={`${formatCount(ea.size)} bytes${ea.flags & 0x80 ? " (NEED_EA)" : ""}${ea.known ? ` — ${ea.known}` : ""}: ${printable(ea.preview)}`}
           mono
         />
       ))}
@@ -357,8 +371,8 @@ function DiskProperties({ info }: { info: DiskInfo }) {
   return (
     <>
       <div className="prop-section">Disk</div>
-      <Prop name="Name" value={info.name} copy={info.name} />
-      <Prop name="Source" value={info.description} mono />
+      <Prop name="Name" value={printable(info.name)} copy={info.name} />
+      <Prop name="Source" value={printable(info.description)} mono />
       <Prop name="Size" value={`${formatBytes(info.size)} (${formatCount(info.size)} bytes)`} />
       {info.image ? (
         <Prop name="Image" value={info.image} />
@@ -377,8 +391,8 @@ function DiskProperties({ info }: { info: DiskInfo }) {
       {info.volumes.map((v) => (
         <Prop
           key={v.label}
-          name={`Volume ${v.label}`}
-          value={`${fsLabel(v.fs_type)}, ${formatBytes(v.size)}, ${v.description}${v.indexed ? ", indexed" : ""}`}
+          name={`Volume ${printable(v.label)}`}
+          value={`${fsLabel(v.fs_type)}, ${formatBytes(v.size)}, ${printable(v.description)}${v.indexed ? ", indexed" : ""}`}
         />
       ))}
     </>

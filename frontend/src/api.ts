@@ -425,8 +425,15 @@ export const api = {
     (await call<DiskInfo>("GET", `/api/disks/${enc(name)}${refresh ? "?refresh=1" : ""}`)).data,
   unlock: async (disk: string, volume: string, body: UnlockRequestBody) =>
     (await call<UnlockResult>("POST", `${volBase(disk, volume)}/unlock`, body)).data,
-  ls: async (disk: string, volume: string, path: string, deleted = true) =>
-    (await call<Entry[]>("GET", `${volBase(disk, volume)}/ls?path=${enc(path)}&deleted=${deleted ? 1 : 0}`)).data,
+  /** One page of a folder (the server's ls_limit entries at most); `more` says further pages follow,
+   *  the next starting at offset + the entries returned. */
+  ls: async (disk: string, volume: string, path: string, deleted = true, offset = 0) => {
+    const { data, response } = await call<Entry[]>(
+      "GET",
+      `${volBase(disk, volume)}/ls?path=${enc(path)}&deleted=${deleted ? 1 : 0}${offset ? `&offset=${offset}` : ""}`,
+    );
+    return { entries: data, more: response.headers.get("X-Cdexp-Truncated") === "1" };
+  },
   entry: async (disk: string, volume: string, path: string, ref?: number | null) =>
     (
       await call<Entry>(

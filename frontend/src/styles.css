@@ -467,6 +467,10 @@ body {
 }
 .prop .copy {
   opacity: 0;
+  min-width: 0;
+}
+.prop .copy-buttons {
+  display: flex;
 }
 .prop:hover .copy,
 .prop .copy:focus-visible {

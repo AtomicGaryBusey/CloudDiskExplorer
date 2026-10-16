@@ -84,7 +84,7 @@ import {
   type VolumeInfo,
 } from "./api";
 import { AnalyzeMenuItems } from "./AnalysisDialogs";
-import { displayName, formatBytes, fsLabel } from "./format";
+import { displayName, formatBytes, fsLabel, printable } from "./format";
 import { OpenTargetDialog, PlaceDialog, StorageKeyDialog, type OpenTarget } from "./TreeDialogs";
 
 export type DiskState = DiskInfo | { error: string } | "loading";
@@ -325,8 +325,9 @@ export function ExplorerTree(props: Props) {
     const id = folderId(disk, volume, path);
     setFolders((f) => ({ ...f, [id]: "loading" }));
     try {
-      const rows = await api.ls(disk, volume, path, false);
-      setFolders((f) => ({ ...f, [id]: rows.filter((r) => r.kind === "dir") }));
+      // Folders come first, so the first page holds them all unless one folder has thousands of subfolders.
+      const { entries } = await api.ls(disk, volume, path, false);
+      setFolders((f) => ({ ...f, [id]: entries.filter((r) => r.kind === "dir") }));
     } catch (e) {
       setFolders((f) => ({ ...f, [id]: { error: errorText(e) } }));
     }
@@ -619,9 +620,9 @@ export function ExplorerTree(props: Props) {
             </ItemMenu>
           }
         >
-          <Tooltip content={`${v.description}${v.offset !== null ? ` at offset ${v.offset}` : ""}`} relationship="description">
+          <Tooltip content={`${printable(v.description)}${v.offset !== null ? ` at offset ${v.offset}` : ""}`} relationship="description">
             <span>
-              {/^\d+$/.test(v.label) ? `Volume ${v.label}` : v.label}
+              {/^\d+$/.test(v.label) ? `Volume ${v.label}` : printable(v.label)}
               <span className="tree-secondary">
                 {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : v.encryption === "archive" ? "Archive" : "LUKS"}, locked`
                   : v.encryption === "archive" ? `${fsLabel(v.fs_type)}, password-protected`

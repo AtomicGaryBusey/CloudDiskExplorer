@@ -27,7 +27,7 @@ import {
   type UnlockResult,
   type VolumeInfo,
 } from "./api";
-import { formatBytes } from "./format";
+import { formatBytes, printable } from "./format";
 
 export function AddDiskDialog({
   open,
@@ -161,7 +161,7 @@ export function ExportDialog({
   const folders = items.filter((e) => e.kind === "dir" && !e.stream).length;
   const what =
     items.length === 1
-      ? `${items[0].path}${items[0].stream ? `:${items[0].stream}` : items[0].kind === "dir" ? " (with everything under it)" : ""}`
+      ? `${printable(items[0].path)}${items[0].stream ? `:${printable(items[0].stream)}` : items[0].kind === "dir" ? " (with everything under it)" : ""}`
       : `${items.length} items${folders ? ` (${folders} folder(s), recursively)` : ""}`;
 
   const submit = async () => {
