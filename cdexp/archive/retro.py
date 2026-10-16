@@ -170,24 +170,92 @@ class AmigaFS(ArchiveFS):
                 raise ArchiveError("a file header names more than 72 data blocks")
             table = struct.unpack_from(">72I", header, 0x18)
             blocks.extend(table[71 - i] for i in range(count))   # stored last first
+            if len(blocks) * (512 if self.ffs else 488) >= member.size:
+                break   # enough blocks named for the whole file
             extension, = struct.unpack_from(">I", header, 0x1F8)
             if not extension or extension in seen or len(seen) > self.blocks:
                 break
             seen.add(extension)
             header = self._block(extension)
-        out = bytearray()
+        # The file's bytes as runs of the volume, read when wanted (a file can be gigabytes on a hard-disk volume);
+        # a data block named twice is refused, so a crafted header cannot make one block stand for many.
+        runs: list[tuple[int, int]] = []
+        total, used_blocks = 0, set()
         for n in blocks:
-            data = self._block(n)
-            if self.ffs:
-                out += data
-            else:
-                used, = struct.unpack_from(">I", data, 12)
-                out += data[24:24 + min(used, 488)]
-            if len(out) >= member.size:
+            if total >= member.size:
                 break
-        if len(out) < member.size:
-            raise ArchiveError(f"the file's blocks hold {len(out)} of its {member.size} bytes")
-        return io.BytesIO(bytes(out[:member.size]))
+            if n in used_blocks:
+                raise ArchiveError(f"the file names data block {n} more than once")
+            used_blocks.add(n)
+            if not 0 < n < self.blocks:
+                raise ArchiveError(f"block {n} is outside the disk")
+            if self.ffs:
+                start, length = n * 512, 512
+            else:
+                used, = struct.unpack_from(">I", self._block(n), 12)
+                start, length = n * 512 + 24, min(used, 488)
+            length = min(length, member.size - total)
+            if runs and runs[-1][0] + runs[-1][1] == start:
+                runs[-1] = (runs[-1][0], runs[-1][1] + length)
+            else:
+                runs.append((start, length))
+            total += length
+        if total < member.size:
+            raise ArchiveError(f"the file's blocks hold {total} of its {member.size} bytes")
+        return _Runs(self.fh, runs, member.size)
+
+    def open(self, member: Member):
+        """A hard link opens the entry in the block it names (its stored path could name another entry)."""
+        if member.hardlink and member.kind != "dir":
+            self.members()
+            target = self._by_ref.get(member.info.get("_real"))
+            if target is None or target.hardlink or target.kind != "file":
+                raise ArchiveError(f"hard link to block {member.info.get('_real')}, which holds no file")
+            return super().open(target)
+        return super().open(member)
+
+
+class _Runs(io.RawIOBase):
+    """A file made of (offset, length) runs of `fh`, found by bisection (a fragmented file has many runs)."""
+
+    def __init__(self, fh, runs: list[tuple[int, int]], size: int):
+        self.fh, self.runs, self.size, self.pos = fh, runs, size, 0
+        self.starts, at = [], 0
+        for _, length in runs:
+            self.starts.append(at)
+            at += length
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        return self.pos
+
+    def readinto(self, buffer):
+        from bisect import bisect_right
+
+        want, done = min(len(buffer), max(0, self.size - self.pos)), 0
+        index = bisect_right(self.starts, self.pos) - 1
+        while done < want and 0 <= index < len(self.runs):
+            offset, length = self.runs[index]
+            inside = self.pos + done - self.starts[index]
+            n = min(want - done, length - inside)
+            self.fh.seek(offset + inside)
+            chunk = self.fh.read(n)
+            buffer[done:done + len(chunk)] = chunk
+            done += len(chunk)
+            if len(chunk) < n:
+                break
+            index += 1
+        self.pos += done
+        return done
 
 
 def _bcpl(block: bytes, at: int, limit: int) -> str:

@@ -465,10 +465,13 @@ def indexed_gzip_available() -> bool:
 
 
 def _index_dir(fh):
-    """Where the disk under `fh` keeps cached data: its cache directory, or for a local file the one the CLI uses."""
+    """Where the disk under `fh` keeps cached data: its cache directory, or for a local file the one the CLI uses.
+    None for anything else: a name that is not a local file's path (a file inside an image, say, is named by its
+    last component) must not pick up the index of whatever file of that name is in the current directory."""
     root, offset = root_of(fh)
     directory = getattr(root, "cache_path", None)
-    path = getattr(root, "path", None) or getattr(root, "name", None)   # a local file: its path
+    raw = getattr(root, "raw", root)   # open(path, "rb") wraps the file in a buffer
+    path = raw.name if isinstance(raw, io.FileIO) else None   # a local file (blob.LocalDisk): its path
     if directory is None and isinstance(path, str) and os.path.exists(path):
         import hashlib
         from pathlib import Path

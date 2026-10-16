@@ -207,6 +207,9 @@ class CabFS(ArchiveFS):
         bad = recorded.count(False)
         if bad:
             return False, f"{bad} of {len(used)} data block(s) fail their checksum"
+        if len(recorded) < len(used):   # some of its bytes come from blocks with no checksum: not all checked
+            return None, (f"{len(recorded)} of {len(used)} data blocks checked (their checksums match); "
+                          f"{len(used) - len(recorded)} have no checksum")
         return True, f"{len(recorded)} data block checksum(s) match"
 
     def _folder_stream(self, folder: int):
@@ -304,12 +307,45 @@ class BlockStream(io.RawIOBase):
         self._reset()
 
     KEEP = 512   # decoded blocks kept (16 MiB)
+    SPACING = 256          # blocks between saved decoder states, at first (8 MiB of output)
+    CHECKPOINTS = 16       # saved states at most (each up to a 2 MiB window); past that, the spacing doubles
 
     def _reset(self):
         self.next_block = 0
         self.history = b""            # MSZIP: the previous block's output
         self.lzx = LzxDecoder(self.window_bits) if self.method == 3 else \
             QuantumDecoder(self.window_bits) if self.method == 2 else None
+        if not hasattr(self, "_states"):
+            # decoder states saved every `_spacing` blocks: a read behind the kept blocks restarts from the
+            # nearest one, not from the folder's first block (members read out of order would otherwise decode the
+            # folder again and again)
+            self._states: dict[int, tuple] = {}
+            self._spacing = self.SPACING
+
+    def _checkpoint(self) -> None:
+        number = self.next_block
+        if number % self._spacing or number in self._states:
+            return
+        import copy
+
+        self._states[number] = (self.history, copy.deepcopy(self.lzx))
+        if len(self._states) > self.CHECKPOINTS:
+            self._spacing *= 2
+            self._states = {n: s for n, s in self._states.items() if n % self._spacing == 0}
+
+    def _restart_before(self, index: int) -> int:
+        """The block of the nearest saved state at or before `index` (0: the folder's start)."""
+        return max((n for n in self._states if n <= index), default=0)
+
+    def _restart(self, index: int) -> None:
+        import copy
+
+        number = self._restart_before(index)
+        if number == 0:
+            self._reset()
+            return
+        history, decoder = self._states[number]
+        self.next_block, self.history, self.lzx = number, history, copy.deepcopy(decoder)
 
     def _discover(self, upto: int) -> None:
         """Find blocks until one covers unpacked offset `upto`, or there are no more."""
@@ -352,7 +388,9 @@ class BlockStream(io.RawIOBase):
                 raise ArchiveError(f"MSZIP block {index} lacks its CK signature")
             try:
                 d = zlib.decompressobj(-15, zdict=self.history) if self.history else zlib.decompressobj(-15)
-                out = d.decompress(data[2:], unpacked) + d.flush()
+                # one byte more than declared shows a block that inflates past its size, without inflating the
+                # rest of it (a 1000:1 deflate bomb behind a small declared size)
+                out = d.decompress(data[2:], unpacked + 1)
             except zlib.error as exc:
                 raise ArchiveError(f"MSZIP block {index}: {exc}") from None
             self.history = out[-32768:]
@@ -376,14 +414,15 @@ class BlockStream(io.RawIOBase):
             if block is not None:
                 self._frames.move_to_end(index)
             else:
-                if index < self.next_block:
-                    self._reset()   # behind what is kept: decode again from the folder's first block
+                if index < self.next_block or self._restart_before(index) > self.next_block:
+                    self._restart(index)   # from the nearest saved decoder state at or before the block
                 while self.next_block <= index:
                     number = self.next_block
                     decoded = self._decode_next()
                     self._frames[number] = decoded
                     if len(self._frames) > self.KEEP:
                         self._frames.popitem(last=False)
+                    self._checkpoint()
                 block = self._frames[index]
             inside = self.pos - self.starts[index]
             chunk = block[inside:inside + want - done]

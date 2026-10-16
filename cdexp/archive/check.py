@@ -4,7 +4,8 @@
 - cabinets: the checksum of each data block (CFDATA) the member's bytes come from, when the cabinet has them
   (MS-CAB lets a writer leave them zero).
 - gzip, bzip2, xz (single files, and the stream around a tar): their own checks, run as the data is decompressed
-  (gzip's CRC-32 and size, bzip2's block and stream CRCs, xz's check of each block).
+  (gzip's CRC-32 and size, bzip2's block and stream CRCs, xz's check of each block). An xz stream made with
+  --check=none, or a Zstandard frame without its content checksum, has no check of its data: "unchecked".
 - zip: the member's local header against its central directory entry (a name or size that differs is a sign of an
   edited archive, or of a reader being shown something else).
 - tar keeps no checksum of the data (only of each header, checked when it is listed).
@@ -33,6 +34,27 @@ def _crc_of(stream, size: int) -> tuple[int, int]:
     return crc, total
 
 
+def _without_checks(stream, kind: str) -> int:
+    """How many of the streams decompressed so far carry no check of their data: an xz stream made with
+    --check=none, a Zstandard frame without its content checksum (the zstd library's default). They decode
+    altered data without a word."""
+    if kind not in ("xz", "zstd"):
+        return 0
+    stream = getattr(stream, "stream", stream)   # a single file's member view
+    fh, n = getattr(stream, "fh", None), 0
+    for at in sorted(getattr(stream, "_starts", ())):
+        fh.seek(at)
+        head = fh.read(8)
+        if kind == "xz" and len(head) == 8 and head[7] & 0x0F == 0:
+            n += 1
+        elif kind == "zstd" and len(head) >= 5 and not head[4] & 0x04:
+            n += 1
+    return n
+
+
+NO_CHECK = {"xz": "made with --check=none", "zstd": "without a content checksum"}
+
+
 def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
     """One row per member with data, plus rows for the archive itself."""
     log = log or (lambda _m: None)
@@ -48,8 +70,16 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
         try:
             stream.seek(0)
             _, total = _crc_of(stream, stream.size)
-            yield {"path": f"({wrapper} stream)", "status": "ok", "method": wrapper, "size": total, "stored_crc": "",
-                   "read_crc": "", "detail": f"{stream.members} stream(s); their own checks passed"}
+            bare = _without_checks(stream, wrapper)
+            if bare:
+                yield {"path": f"({wrapper} stream)", "status": "unchecked", "method": wrapper, "size": total,
+                       "stored_crc": "", "read_crc": "",
+                       "detail": f"{stream.members} stream(s); {bare} carry no check of their data "
+                                 f"({NO_CHECK[wrapper]}): it decompresses, but cannot be verified"}
+            else:
+                yield {"path": f"({wrapper} stream)", "status": "ok", "method": wrapper, "size": total,
+                       "stored_crc": "", "read_crc": "",
+                       "detail": f"{stream.members} stream(s); their own checks passed"}
         except ArchiveError as exc:
             yield {"path": f"({wrapper} stream)", "status": "bad", "method": wrapper, "size": None, "stored_crc": "",
                    "read_crc": "", "detail": str(exc)}
@@ -98,13 +128,21 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
                 notes.append({"tar": "tar keeps no checksum of the data",
                               "gzip": "", "bzip2": "", "xz": "", "zstd": ""}.get(fs.kind, "no checksum recorded"))
             else:
-                ok, text = verdict
-                if not ok:
+                ok, text = verdict   # ok None: only part of the member could be checked
+                if ok is None and row["status"] == "ok":
+                    row["status"] = "unchecked"
+                elif ok is False:
                     row["status"] = "bad"
                 notes.append(text)
         if fs.kind in ("gzip", "bzip2", "xz", "zstd") and row["status"] != "bad":
-            row["status"] = "ok"
-            notes = [n for n in notes if n] + [f"the {fs.kind} stream's own checks passed"]
+            bare = _without_checks(stream, fs.kind)
+            if bare:
+                row["status"] = "unchecked"
+                notes = [n for n in notes if n] + [f"the {fs.kind} data carries no check ({NO_CHECK[fs.kind]}): "
+                                                   f"it decompresses, but cannot be verified"]
+            else:
+                row["status"] = "ok"
+                notes = [n for n in notes if n] + [f"the {fs.kind} stream's own checks passed"]
         local = member.info.get("local_mismatch")
         if local:
             if row["status"] == "ok":

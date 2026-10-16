@@ -41,6 +41,10 @@ NAMES = {COPY: "Copy", LZMA: "LZMA", LZMA2: "LZMA2", DEFLATE: "Deflate", DEFLATE
          AES: "AES-256", DELTA: "Delta", BCJ2: "BCJ2", PPMD: "PPMd", b"\x04\xf7\x11\x01": "Zstandard",
          b"\x04\xf7\x11\x04": "LZ4", b"\x04\xf7\x11\x02": "Brotli", b"\x0a": "ARM64", b"\x0b": "RISCV",
          **{k: v[0] for k, v in BRANCH.items()}}
+HEADER_MAX = 1 << 30        # the most header bytes read, or decoded from an encoded header
+HEADER_FREE = 64 << 20      # an encoded header may always decode to this much (beyond: 1024 times its packed size)
+FILES_FREE = 1 << 16        # files listed whatever the archive's size (beyond: one per byte of archive)
+FOLDER_STREAMS = 2          # folder decompressors kept for reading on (each holds its dictionary)
 
 
 class _Reader:
@@ -133,6 +137,8 @@ class Folder:
         # with one in and one out each, coder k owns in-stream k and out-stream k
         out, chain = self.main_out(), []
         while True:
+            if len(chain) >= len(self.coders):   # a coder's input bound, through others, to its own output
+                raise ArchiveError("7z coders bound in a loop")
             coder = self.coders[out]
             chain.append(coder)
             bound = next((o for i, o in self.bind_pairs if i == out), None)
@@ -166,13 +172,23 @@ def _folder(r: _Reader) -> Folder:
         props = r.take(r.number()) if flag & 0x20 else b""
         coders.append(Coder(cid, ins, outs, props))
     total_in, total_out = sum(c.ins for c in coders), sum(c.outs for c in coders)
+    if total_out == 0:
+        raise ArchiveError("7z folder without coders")
     pairs = [(r.number(), r.number()) for _ in range(total_out - 1)]
+    # each in-stream and out-stream is bound at most once, to one that exists
+    if any(i >= total_in or o >= total_out for i, o in pairs) or len({i for i, _ in pairs}) != len(pairs) \
+            or len({o for _, o in pairs}) != len(pairs):
+        raise ArchiveError("7z coder bindings name a stream twice, or one that does not exist")
     count = total_in - len(pairs)
+    if count < 1:
+        raise ArchiveError("7z folder without a packed stream")
     if count == 1:
         bound = {i for i, _ in pairs}
         packed = [next(i for i in range(total_in) if i not in bound)]
     else:
         packed = [r.number() for _ in range(count)]
+        if any(i >= total_in for i in packed):
+            raise ArchiveError("7z packed stream bound to an in-stream that does not exist")
     return Folder(coders, pairs, packed)
 
 
@@ -294,6 +310,9 @@ class SevenZipFS(ArchiveFS):
         if 32 + offset + size > total:
             raise ArchiveError(f"the 7z header lies past the end of the file ({32 + offset + size} > {total}): "
                                f"a truncated archive, or the first part of a split one")
+        if size > HEADER_MAX:
+            raise ArchiveError(f"the 7z header is {size} bytes, more than cdexp reads ({HEADER_MAX})")
+        self.total = total
         fh.seek(32 + offset)
         data = fh.read(size)
         if zlib.crc32(data) != next_crc:
@@ -317,6 +336,12 @@ class SevenZipFS(ArchiveFS):
             if encrypted and self.password is None:
                 raise ArchiveError("the file list is encrypted (7z header encryption): unlock the volume with its "
                                    "password (cdexp unlock -v VOLUME --password-file FILE)")
+            # decoded whole, so no larger than real headers get: 7-Zip's are a few hundred bytes a file, and
+            # compress well, but not a thousandfold
+            limit = min(HEADER_MAX, max(HEADER_FREE, 1024 * sum(packed.pack_sizes)))
+            if folder.size > limit:
+                raise ArchiveError(f"the encoded 7z header claims {folder.size} bytes decoded "
+                                   f"(from {sum(packed.pack_sizes)}); the limit is {limit}")
             data = None
             for password in (self.passwords if encrypted else [self.password]):
                 self.password = password
@@ -356,6 +381,12 @@ class SevenZipFS(ArchiveFS):
 
     def _files_info(self, r: _Reader) -> list[dict]:
         n = r.count()
+        # Every file listed costs memory here and in the listing (about 1 KB), while a compressed header can name a
+        # million in a few bytes: no more files than bytes of archive, past the first FILES_FREE.
+        limit = FILES_FREE + getattr(self, "total", 0)
+        if n > limit:
+            raise ArchiveError(f"the 7z header lists {n} files in an archive of {getattr(self, 'total', 0)} bytes; "
+                               f"cdexp lists at most {limit} (one a byte, past the first {FILES_FREE})")
         files = [{} for _ in range(n)]
         empty_stream = [False] * n
         empty_file: list[bool] = []
@@ -437,12 +468,8 @@ class SevenZipFS(ArchiveFS):
             elif m.mode and stat.S_ISLNK(m.mode) and m.kind == "file":
                 m.kind = "symlink"
             out.append(m)
-        for m in out:
-            if m.kind == "symlink" and m.size < 4096 and (not m.info.get("encrypted") or self.password):
-                try:
-                    m.link = self._open(m).read(m.size).decode("utf-8", "surrogateescape")
-                except ArchiveError:
-                    pass
+        self._read_links([m for m in out if m.kind == "symlink" and m.size < 4096
+                          and (not m.info.get("encrypted") or self.password)])
         return out
 
     def _pack_offset(self, streams: Streams, folder: Folder) -> int:
@@ -488,10 +515,17 @@ class SevenZipFS(ArchiveFS):
             else:
                 raise ArchiveError(f"coders {folder.method()} are not decompressed by cdexp itself")
         size = folder.size
+
+        def window(spec: dict) -> dict:
+            # no match reaches back further than the output so far: a dictionary larger than the folder (a crafted
+            # 1.5 GiB one, say) only costs memory
+            spec["dict_size"] = max(4096, min(spec["dict_size"], size))
+            return spec
+
         if base.id == LZMA2:   # LZMA2 ends with a marker: liblzma runs the whole chain itself
-            return Decompressed(source, start, packed, lzma_raw(filters + [lzma2_filter(base.props)]), size=size)
+            return Decompressed(source, start, packed, lzma_raw(filters + [window(lzma2_filter(base.props))]), size=size)
         if base.id == LZMA:
-            inner = lzma_raw([lzma1_filter(base.props)])
+            inner = lzma_raw([window(lzma1_filter(base.props))])
         elif base.id == DEFLATE:
             inner = deflate
         elif base.id == BZIP2:
@@ -506,22 +540,28 @@ class SevenZipFS(ArchiveFS):
             return Decompressed(source, start, packed, inner, size=size)
         return Decompressed(source, start, packed, lambda: Filtered(inner(), filters, size), size=size)
 
-    def _open(self, member: Member):
+    def _open(self, member: Member, external: bool = True):
+        """`external`: False refuses coders only bsdtar or 7-Zip read (listing does not run them)."""
         from ..optical import RunStream
 
         if "_folder" not in member.info:   # an empty file: no stream at all
             return io.BytesIO(b"")
         index = member.info["_folder"]
-        stream = self._folder_streams.get(index)
+        stream = self._folder_streams.pop(index, None)
         if stream is None:
             try:
-                stream = self._folder_streams[index] = self._folder_stream(self.streams, index)
+                stream = self._folder_stream(self.streams, index)
             except ArchiveError as exc:
-                if "not decompressed by cdexp itself" in str(exc):
+                if "not decompressed by cdexp itself" in str(exc) and external:
                     from .external import extract
 
                     return extract(self, member)
                 raise
+        # kept for the next member of the same folder (solid archives read in order); only the most recent few,
+        # as each holds its decompressor and dictionary
+        self._folder_streams[index] = stream
+        while len(self._folder_streams) > FOLDER_STREAMS:
+            del self._folder_streams[next(iter(self._folder_streams))]
         offset = member.info["_offset"]
         if isinstance(stream, RunStream) and stream.fh is self.fh:
             member.runs = [(stream.runs[0][0] + offset, member.size)]

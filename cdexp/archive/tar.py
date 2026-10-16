@@ -57,6 +57,45 @@ def _ns(value) -> int | None:
             return None
 
 
+RECORD_MAX = 64 << 20   # the most tarfile may read at once: a GNU long name or a pax header (with a sparse map)
+
+
+class _Headers(io.RawIOBase):
+    """The tar stream as tarfile sees it. tarfile reads only headers, but a GNU long name or pax header as long as
+    its header says, in one read: refused past RECORD_MAX, so a few hundred compressed bytes that claim a
+    gigabyte-long name cannot make it decompress all of that into memory."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        return self.stream.seek(offset, whence)
+
+    def tell(self):
+        return self.stream.tell()
+
+    def read(self, n=-1):
+        if n is None or n < 0 or n > RECORD_MAX:
+            raise ArchiveError(f"a tar header record of {n} bytes (more than cdexp reads, {RECORD_MAX})")
+        return self.stream.read(n)
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+
+def _backwards(info: tarfile.TarInfo, before: int, after: int) -> bool:
+    """A header whose size is negative (or a sparse run's), or after which the stream does not move forward."""
+    return info.size < 0 or after <= before or any(n < 0 or o < 0 for o, n in (info.sparse or ()))
+
+
 class TarFS(ArchiveFS):
     kind = "tar"
 
@@ -65,7 +104,7 @@ class TarFS(ArchiveFS):
         self.outer = outer      # the compressed file, when `stream` decompresses it
         try:
             stream.seek(0)
-            self.tar = tarfile.TarFile(fileobj=stream, mode="r")
+            self.tar = tarfile.TarFile(fileobj=_Headers(stream), mode="r")
         except (tarfile.TarError, ArchiveError) as exc:
             raise ArchiveError(f"not a readable tar: {exc}") from None
 
@@ -104,7 +143,10 @@ class TarFS(ArchiveFS):
             m.info["note"] = TYPE_NAMES[info.type] + (f" {info.devmajor},{info.devminor}" if info.ischr() or info.isblk() else "")
         if info.sparse:
             m.info["method"] = f"sparse ({len(info.sparse)} data runs)"
-            m.runs = [(info.offset_data + sum(n for _, n in info.sparse[:i]), n) for i, (_, n) in enumerate(info.sparse)]
+            m.runs, at = [], info.offset_data
+            for _, n in info.sparse:
+                m.runs.append((at, n))
+                at += n
             m.info["_sparse"] = info.sparse
         attrs = pax.get("SCHILY.fflags") or pax.get("LIBARCHIVE.xattr.user.DOSATTRIB")
         if attrs:
@@ -119,12 +161,19 @@ class TarFS(ArchiveFS):
         tar.members = []
         tar.firstmember = None
         while True:
+            before = tar.offset
             try:
                 info = tar.next()
             except (tarfile.TarError, ArchiveError, EOFError) as exc:
                 self.problems.append(f"listing stopped at tar offset {tar.offset}: {exc}")
                 break
             if info is None:
+                break
+            # A negative size (base-256) sends Python's tarfile back to the same header, over and over
+            # (CVE-2025-8194, fixed in 3.13.6 and 3.12.12): the stream must move forward.
+            if _backwards(info, before, tar.offset):
+                self.problems.append(f"listing stopped at tar offset {info.offset}: a header with a negative size")
+                tar.offset = info.offset
                 break
             out.append(self._member(info))
         tar.members = []   # not kept twice
@@ -161,7 +210,7 @@ class TarFS(ArchiveFS):
             return None
         finally:
             tar.members = []
-        if info is None or info.offset != ref:
+        if info is None or info.offset != ref or _backwards(info, ref, tar.offset):
             return None
         return self._member(info)
 
