@@ -9,7 +9,10 @@ attributes, so this parser extracts just those with `struct`:
 - unnamed $DATA (0x80): the file size
 
 Attributes stored in extension records (files with an $ATTRIBUTE_LIST) are attributed to their
-base record. File contents are still read through dissect.
+base record, but only when the base is in use, has the sequence number the extension's base
+reference names, and lists the extension in its $ATTRIBUTE_LIST (when that list is resident): a
+stale or forged extension record must not give another file an extra name. File contents are
+still read through dissect.
 """
 
 from __future__ import annotations
@@ -17,9 +20,11 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from .names import escape_lone_surrogates
 from .ntfsmeta import parse_eas
 
 STANDARD_INFORMATION = 0x10
+ATTRIBUTE_LIST = 0x20
 FILE_NAME = 0x30
 OBJECT_ID = 0x40
 DATA = 0x80
@@ -90,6 +95,11 @@ class Record:
     in_use: bool = False
     is_dir: bool = False
     base: int = 0
+    base_seq: int = 0                 # sequence number in the base reference of an extension record
+    # Segments named by a resident $ATTRIBUTE_LIST; None when there is none (attr_list False) or it is
+    # non-resident (attr_list True), and can't be read here.
+    attr_list: bool = False
+    attr_list_segments: set[int] | None = None
     si: tuple | None = None          # (btime, mtime, ctime, atime) in ns
     size: int | None = None
     names: list[FileName] = field(default_factory=list)
@@ -180,7 +190,8 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
     if not apply_fixups(buf):
         return None
     (_, _, _, _, sequence, _links, first_attr, flags, used, _alloc, base_ref, _) = _HEADER.unpack_from(buf, 0)
-    record = Record(segment, sequence, bool(flags & 1), bool(flags & 2), split_ref(base_ref)[0])
+    record = Record(segment, sequence, bool(flags & 1), bool(flags & 2), *split_ref(base_ref))
+    interix = None
 
     offset = first_attr
     limit = min(used, len(buf))
@@ -190,13 +201,18 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
             break
         if attr_type == DATA and name_length:
             start = offset + name_offset
-            stream = bytes(buf[start : start + name_length * 2]).decode("utf-16-le", "surrogatepass")
+            # Lone surrogates are escaped like file names, so the name can be stored, shown and used in
+            # export paths; files.py unescapes it to open the stream.
+            stream = escape_lone_surrogates(bytes(buf[start : start + name_length * 2]).decode("utf-16-le",
+                                                                                                "surrogatepass"))
             if not non_resident:
                 record.streams[stream] = _RESIDENT.unpack_from(buf, offset + 16)[0]
             elif struct.unpack_from("<Q", buf, offset + 16)[0] == 0:
                 record.streams[stream] = _NONRES_SIZES.unpack_from(buf, offset + 40)[1]
             offset += length
             continue
+        if attr_type == ATTRIBUTE_LIST:
+            record.attr_list = True
         if not non_resident:
             value_length, value_offset = _RESIDENT.unpack_from(buf, offset + 16)
             value = offset + value_offset
@@ -209,6 +225,8 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
                     record.attributes = struct.unpack_from("<I", buf, value + 32)[0]
                 if value_length >= 56:  # NTFS 3.x: owner ID at 0x30, security ID at 0x34
                     record.security_id = struct.unpack_from("<I", buf, value + 0x34)[0]
+            elif attr_type == ATTRIBUTE_LIST:
+                record.attr_list_segments = _attribute_list_segments(bytes(buf[value : value + value_length]))
             elif attr_type == OBJECT_ID and value_length >= 16:
                 record.object_id = bytes(buf[value : value + min(value_length, 64)])
             elif attr_type == EA:
@@ -227,10 +245,8 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
             elif attr_type == DATA and name_length == 0:
                 record.size = value_length
                 head = bytes(buf[value : value + value_length])
-                if head.startswith(INTERIX_SYMLINK) and record.link is None:
-                    # Interix/SFU symlink (also written by ntfs-3g): a system file holding the target.
-                    record.link = head[8:].decode("utf-16-le", "replace").rstrip("\x00")
-                    record.reparse_tag = record.reparse_tag or 0
+                if head.startswith(INTERIX_SYMLINK):
+                    interix = head
         elif attr_type == DATA and name_length == 0:
             lowest_vcn = struct.unpack_from("<Q", buf, offset + 16)[0]
             if lowest_vcn == 0:
@@ -243,16 +259,45 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
             if bytes(buf[start : start + name_length * 2]).decode("utf-16-le", "replace") == "$TXF_DATA":
                 record.txf = True
         offset += length
+    if interix is not None and record.link is None and (record.attributes or 0) & ATTR_SYSTEM:
+        # Interix/SFU symlink (also written by ntfs-3g): a *system* file holding the target. Without the
+        # SYSTEM attribute it is ordinary data that any user can write, and must stay a file.
+        record.link = interix[8:].decode("utf-16-le", "replace").rstrip("\x00")
+        record.reparse_tag = record.reparse_tag or 0
     return record
 
 
-def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | None = None) -> dict[int, Record]:
+def _attribute_list_segments(value: bytes) -> set[int]:
+    """MFT segments named by the entries of a resident $ATTRIBUTE_LIST value."""
+    segments = set()
+    offset = 0
+    while offset + 0x18 <= len(value):
+        entry_length = struct.unpack_from("<H", value, offset + 4)[0]
+        segments.add(split_ref(struct.unpack_from("<Q", value, offset + 0x10)[0])[0])
+        if entry_length < 0x1A:
+            break
+        offset += entry_length
+    return segments
+
+
+def _belongs_to(ext: Record, base: Record) -> bool:
+    """Whether an in-use extension record really is part of `base`."""
+    if not base.in_use or base.sequence != ext.base_seq or not base.attr_list:
+        return False
+    return base.attr_list_segments is None or ext.segment in base.attr_list_segments
+
+
+def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | None = None,
+              unmerged: list | None = None) -> dict[int, Record]:
     """Parse a whole $MFT data stream, merging extension records into their base records.
 
-    Segments whose records could not be parsed are appended to `corrupt` if given.
+    Segments whose records could not be parsed are appended to `corrupt` if given. In-use extension
+    records that don't belong to the base they name (see _belongs_to) are appended to `unmerged`.
     """
     if corrupt is None:
         corrupt = []
+    if unmerged is None:
+        unmerged = []
     segment = 0
     pending: dict[int, Record] = {}
     extensions: list[Record] = []
@@ -281,7 +326,10 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
             segment += 1
     for ext in extensions:
         base = pending.get(ext.base)
-        if base is None or not ext.in_use:
+        if not ext.in_use:
+            continue
+        if base is None or not _belongs_to(ext, base):
+            unmerged.append(ext.segment)
             continue
         base.names.extend(ext.names)
         for stream, size in ext.streams.items():

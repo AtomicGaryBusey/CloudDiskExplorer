@@ -133,10 +133,12 @@ def detect_filesystem(fh, tree: str | None = None):
         except (OpticalError, UdfError) as exc:
             fh.cdexp_unreadable = str(exc)  # shown with the volume, so the reason is not lost
             return None, None
-    from . import ntfsfix, xfsfix
+    from . import extfix, fatfix, ntfsfix, xfsfix
 
     ntfsfix.patch()  # dissect.ntfs drops attributes at the end of full MFT records
-    xfsfix.patch()  # dissect.xfs reads unwritten (preallocated) extents as data
+    xfsfix.patch()  # dissect.xfs reads unwritten (preallocated) extents as data; B+tree loop checks
+    extfix.patch()  # dissect.extfs extent trees and block maps: depth, fan-out and loop checks
+    fatfix.patch()  # dissect.fat follows a looping cluster chain forever
     from dissect.extfs import ExtFS
     from dissect.fat import fat
     from dissect.ntfs import NTFS
@@ -493,6 +495,8 @@ LUKS_MAX_PBKDF2 = 1 << 27       # iterations per key slot or digest
 LUKS_MAX_ARGON2_KIB = 4 << 20   # 4 GiB, cryptsetup's own maximum
 LUKS_MAX_ARGON2_WORK = LUKS_MAX_ARGON2_KIB * 32     # KiB x passes: 32 passes over 4 GiB, or more passes over less
 LUKS_MAX_ARGON2_THREADS = 16
+LUKS_MAX_PBKDF2_TOTAL = 1 << 28                  # over all key slots and their digest checks: a few real slots fit
+LUKS_MAX_ARGON2_TOTAL = 2 * LUKS_MAX_ARGON2_WORK
 
 
 def check_luks_header(fh) -> None:
@@ -524,33 +528,50 @@ def check_luks_header(fh) -> None:
 
 def check_luks_costs(metadata) -> None:
     """Refuse key slots and digests whose cost would hang or exhaust the machine before a key is checked: dissect
-    runs each slot's KDF with the header's parameters and reads key size x stripes bytes for it."""
+    runs each slot's KDF with the header's parameters (and the digest's PBKDF2 after it), trying every slot in turn,
+    and reads key size x stripes bytes for each. Each slot is bounded, and so is the sum over all slots."""
+    def number(value) -> int:       # a cost field from the header's JSON: a non-negative int, or 0 (refused below)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
     slots, digests = metadata.keyslots or {}, metadata.digests or {}
     if len(slots) > LUKS_MAX_SLOTS or len(digests) > LUKS_MAX_SLOTS:
         raise UnlockError(f"the LUKS header lists {len(slots)} key slots and {len(digests)} digests (cryptsetup "
                           f"allows {LUKS_MAX_SLOTS}): refused")
-    for number, slot in slots.items():
-        what = f"LUKS key slot {number}"
-        stripes = getattr(slot.af, "stripes", None) or 1
-        if not isinstance(slot.key_size, int) or not 0 < slot.key_size * stripes <= LUKS_MAX_SPLIT:
-            raise UnlockError(f"{what} declares {slot.key_size} x {stripes} bytes of key material (at most "
+    digest_cost = 0
+    for name, digest in digests.items():
+        if str(getattr(digest, "type", "")) == "pbkdf2":
+            iterations = number(digest.iterations)
+            if not 0 < iterations <= LUKS_MAX_PBKDF2:
+                raise UnlockError(f"LUKS digest {name} asks for {digest.iterations!r} PBKDF2 iterations (at most "
+                                  "2^27 here): refused")
+            digest_cost = max(digest_cost, iterations)
+    pbkdf2_total, argon2_total = 0, 0
+    for name, slot in slots.items():
+        what = f"LUKS key slot {name}"
+        stripes = number(getattr(slot.af, "stripes", None)) or 1
+        if not 0 < number(slot.key_size) * stripes <= LUKS_MAX_SPLIT:
+            raise UnlockError(f"{what} declares {slot.key_size!r} x {stripes} bytes of key material (at most "
                               f"{LUKS_MAX_SPLIT >> 20} MiB here): refused")
+        pbkdf2_total += digest_cost         # the digest is checked after each slot's key is derived
         kdf = slot.kdf
-        if kdf is None:
-            continue
-        if kdf.type == "pbkdf2" and not 0 < (kdf.iterations or 0) <= LUKS_MAX_PBKDF2:
-            raise UnlockError(f"{what} asks for {kdf.iterations} PBKDF2 iterations (at most 2^27 here): refused")
-        if kdf.type.startswith("argon2") and not (0 < (kdf.memory or 0) <= LUKS_MAX_ARGON2_KIB
-                                                  and 0 < (kdf.time or 0)
-                                                  and kdf.memory * kdf.time <= LUKS_MAX_ARGON2_WORK
-                                                  and 0 < (kdf.cpus or 0) <= LUKS_MAX_ARGON2_THREADS):
-            raise UnlockError(f"{what} asks for Argon2 with {kdf.memory} KiB, {kdf.time} passes and {kdf.cpus} "
-                              f"threads (at most 4 GiB, 4 GiB x 32 passes of work and {LUKS_MAX_ARGON2_THREADS} "
-                              "threads here): refused")
-    for number, digest in digests.items():
-        if digest.type == "pbkdf2" and not 0 < (digest.iterations or 0) <= LUKS_MAX_PBKDF2:
-            raise UnlockError(f"LUKS digest {number} asks for {digest.iterations} PBKDF2 iterations (at most 2^27 "
-                              "here): refused")
+        kind = str(getattr(kdf, "type", "") or "")
+        if kind == "pbkdf2":
+            iterations = number(kdf.iterations)
+            if not 0 < iterations <= LUKS_MAX_PBKDF2:
+                raise UnlockError(f"{what} asks for {kdf.iterations!r} PBKDF2 iterations (at most 2^27 here): refused")
+            pbkdf2_total += iterations
+        elif kind.startswith("argon2"):
+            memory, time, cpus = number(kdf.memory), number(kdf.time), number(kdf.cpus)
+            if not (0 < memory <= LUKS_MAX_ARGON2_KIB and 0 < time and memory * time <= LUKS_MAX_ARGON2_WORK
+                    and 0 < cpus <= LUKS_MAX_ARGON2_THREADS):
+                raise UnlockError(f"{what} asks for Argon2 with {kdf.memory!r} KiB, {kdf.time!r} passes and "
+                                  f"{kdf.cpus!r} threads (at most 4 GiB, 4 GiB x 32 passes of work and "
+                                  f"{LUKS_MAX_ARGON2_THREADS} threads here): refused")
+            argon2_total += memory * time
+    if pbkdf2_total > LUKS_MAX_PBKDF2_TOTAL or argon2_total > LUKS_MAX_ARGON2_TOTAL:
+        raise UnlockError(f"the LUKS key slots together ask for {pbkdf2_total} PBKDF2 iterations and "
+                          f"{argon2_total >> 20} GiB x passes of Argon2 (at most 2^28 and "
+                          f"{LUKS_MAX_ARGON2_TOTAL >> 20} here): refused")
 
 
 def unlock(vol: Volume, key: dict) -> None:

@@ -283,6 +283,27 @@ def test_luks_costs_real_cryptsetup_settings_can_choose_are_accepted():
         check_luks_costs(meta(NS(type="argon2id", memory=4 << 20, time=33, cpus=4)))
 
 
+def test_luks_costs_are_bounded_over_all_key_slots():
+    from types import SimpleNamespace as NS
+
+    from cdexp.disk import check_luks_costs
+
+    def slot(kdf):
+        return NS(af=NS(stripes=4000), key_size=64, kdf=kdf)
+
+    pbkdf2 = NS(type="pbkdf2", iterations=100_000_000)               # each slot passes alone
+    with pytest.raises(UnlockError, match="together"):
+        check_luks_costs(NS(keyslots={str(n): slot(pbkdf2) for n in range(32)}, digests={}))
+    argon = NS(type="argon2id", memory=4 << 20, time=32, cpus=4)
+    with pytest.raises(UnlockError, match="together"):
+        check_luks_costs(NS(keyslots={str(n): slot(argon) for n in range(8)}, digests={}))
+    check_luks_costs(NS(keyslots={"0": slot(pbkdf2), "1": slot(NS(type="pbkdf2", iterations=2_000_000))},
+                        digests={"0": NS(type="pbkdf2", iterations=1_000_000)}))      # two real slots
+    for bad in ("4000", 4000.0, True, None):
+        with pytest.raises(UnlockError):
+            check_luks_costs(NS(keyslots={"0": slot(NS(type="pbkdf2", iterations=bad))}, digests={}))
+
+
 def test_luks2_header_size_is_checked_before_dissect_reads_it(tmp_path):
     vol, reads = _luks(tmp_path, binary=lambda data: struct.pack_into(">Q", data, 8, 0))
     with pytest.raises(UnlockError, match="header size of 0 bytes"):

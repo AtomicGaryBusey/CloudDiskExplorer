@@ -37,7 +37,7 @@ import bisect
 import struct
 from dataclasses import dataclass, field
 
-from ..names import escape_lone_surrogates
+from ..names import escape_component, escape_lone_surrogates
 from .minstore import Minstore, PageRef, RefsError, all_rows, crc32c, crc64_nvme, parse_rows
 
 ROOT = 0x600
@@ -94,9 +94,8 @@ class Entry:
 def entry_name(raw: bytes) -> str:
     """A name from a directory row, safe to join into a path. ReFS forbids "/" and NUL in names (and "\\", so the
     escape cannot be mistaken for a real name); a crafted row that has them would otherwise make an index path that
-    names another file. They are shown as \\u002F and \\u0000, as lone surrogates are (names.py)."""
-    name = escape_lone_surrogates(raw.decode("utf-16-le", "surrogatepass"))
-    return name.replace("/", "\\u002F").replace("\0", "\\u0000") if "/" in name or "\0" in name else name
+    names another file. They are shown as \\x2f and \\x00, as on every file system (names.escape_component)."""
+    return escape_component(escape_lone_surrogates(raw.decode("utf-16-le", "surrogatepass")))
 
 
 def win32_attributes(stored: int) -> int:

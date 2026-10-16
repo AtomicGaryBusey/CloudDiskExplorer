@@ -16,7 +16,7 @@ import struct
 import time
 from pathlib import Path
 
-from .names import escape_lone_surrogates
+from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
 
@@ -46,7 +46,8 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "8"  # 8: ReFS (links, streams); 7: dir_data (a directory's unnamed $DATA) in ntfs
+SCHEMA_VERSION = "9"  # 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
+MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 
 
@@ -73,6 +74,42 @@ def _fit_int64(value):
 
 def _join(parent: str, name: str) -> str:
     return f"/{name}" if parent == "/" else f"{parent}/{name}"
+
+
+class _Names:
+    """Names as stored: '/' and NUL escaped (names.escape_component), counted so the index build can warn.
+
+    A path longer than MAX_PATH is not stored: a crafted chain of thousands of nested directories would make the
+    index grow with the square of its depth (every row holds its full path). Such an entry is listed under
+    ORPHAN_DIR by name instead, and counted."""
+
+    def __init__(self):
+        self.escaped = 0
+        self.too_deep = 0
+
+    def __call__(self, name: str) -> str:
+        escaped = escape_component(name)
+        if escaped != name:
+            self.escaped += 1
+        return escaped
+
+    def place(self, parent: str, name: str) -> tuple[str, str]:
+        """(path, parent path) for a name in `parent`, moved under ORPHAN_DIR when the path is too long."""
+        path = _join(parent, name)
+        if len(path) > MAX_PATH:
+            self.too_deep += 1
+            return _join(ORPHAN_DIR, name), ORPHAN_DIR
+        return path, parent
+
+    def report(self, log, info: dict) -> dict:
+        if self.escaped:
+            log(f"warning: {self.escaped} names contain '/' or NUL, which no file system allows in a name; they are "
+                f"shown with \\x2f and \\x00 so they stay in their own directory")
+        if self.too_deep:
+            log(f"warning: {self.too_deep} entries are nested so deep that their path is over {MAX_PATH} characters; "
+                f"they are listed under {ORPHAN_DIR}")
+        info.update(escaped_names=self.escaped, too_deep=self.too_deep)
+        return info
 
 
 class Index:
@@ -273,6 +310,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     ntfs_extra: dict[int, str | None] = {}
     extra: dict[int, tuple] = {}
     corrupt: list[int] = []
+    clean = _Names()
     parsed = parse_mft(mft.open(), fs._record_size, corrupt=corrupt)
     _resolve_nonresident_eas(volume, disk, parsed, log)
     for segment, record in parsed.items():
@@ -286,8 +324,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         for fn in record.names:
             if fn.namespace == FILE_NAME_DOS:
                 continue
-            names.append((segment, fn.parent, fn.parent_seq, escape_lone_surrogates(fn.name), fn.btime, fn.mtime,
-                          fn.ctime, fn.atime))
+            names.append((segment, fn.parent, fn.parent_seq, clean(escape_lone_surrogates(fn.name)), fn.btime,
+                          fn.mtime, fn.ctime, fn.atime))
 
     # Resolve each segment's primary path through its first (non-DOS) name.
     primary = {}
@@ -298,12 +336,14 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
 
     def resolve(segment: int) -> str:
         chain = []
+        on_chain = set()  # a list alone makes the cycle check quadratic in the depth
         current = segment
         while current not in paths:
-            if current in chain or current not in primary:
+            if current in on_chain or current not in primary:
                 paths[current] = ORPHAN_DIR  # cycle or missing parent
                 break
             chain.append(current)
+            on_chain.add(current)
             parent, parent_seq, _ = primary[current]
             parent_record = records.get(parent)
             if parent_record is None or parent_record[0] != parent_seq or not parent_record[2]:
@@ -314,6 +354,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         for seg in reversed(chain):
             parent, _, name = primary[seg]
             paths[seg] = _join(paths[parent], name)
+            if len(paths[seg]) > MAX_PATH:
+                paths[seg] = _join(ORPHAN_DIR, name)  # as clean.place does for its row
         return paths[segment]
 
     rows = []
@@ -328,6 +370,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
             orphans += 1
         else:
             parent_path = resolve(parent)
+        path, parent_path = clean.place(parent_path, name)
         size, btime, mtime, ctime, atime = info_rows[segment]
         attributes, reparse_tag, link = extra[segment]
         kind = "dir" if is_dir else "file"
@@ -335,7 +378,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
             kind = "symlink"          # Windows, WSL or Interix symlink
         elif reparse_tag == 0xA0000003:
             kind = "junction"         # never followed: the tree comes from the MFT, so loops can't occur
-        rows.append((_join(parent_path, name), parent_path, name, kind, size, segment,
+        rows.append((path, parent_path, name, kind, size, segment,
                      0 if in_use else 1, btime, mtime, ctime, atime, fn_btime, fn_mtime, link, streams.get(segment),
                      attributes, reparse_tag, ntfs_extra.get(segment), fn_ctime, fn_atime))
         if len(rows) >= BATCH:
@@ -346,7 +389,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     # The root directory can carry streams too (echo x > C:\:hidden.txt), so it keeps them like any entry.
     rows.append(("/", None, "", "dir", 0, 5, 0, *root[1:], None, None, None, streams.get(5), root_attributes,
                  root_reparse, ntfs_extra.get(5)))
-    if orphans:
+    if orphans or clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
     deleted = sum(1 for _, in_use, _ in records.values() if not in_use)
@@ -362,9 +405,9 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         log(f"warning: {mismatch}")
     if getattr(fs, "cdexp_mirrored", None):
         log(f"warning: $MFT records {fs.cdexp_mirrored} are broken; the volume was opened through $MFTMirr's copies")
-    return {"records": len(records), "names": len(names), "deleted_records": deleted, "orphans": orphans,
-            "corrupt_records": len(corrupt), "mftmirr": json.dumps(mirror),
-            "opened_through_mftmirr": json.dumps(getattr(fs, "cdexp_mirrored", []))}
+    return clean.report(log, {"records": len(records), "names": len(names), "deleted_records": deleted,
+                              "orphans": orphans, "corrupt_records": len(corrupt), "mftmirr": json.dumps(mirror),
+                              "opened_through_mftmirr": json.dumps(getattr(fs, "cdexp_mirrored", []))})
 
 
 # -- ext2/3/4 --------------------------------------------------------------------------------
@@ -393,7 +436,22 @@ def _build_ext(volume: Volume, disk, index: Index, log) -> dict:
 
 def _ext_prefetch(volume: Volume, disk, fs, log) -> None:
     bs, ipg, isz = fs.block_size, fs.sb.s_inodes_per_group, fs.sb.s_inode_size
-    groups = list(_ext_used_groups(fs))
+    # The counts come from the superblock and group descriptors. A group's inode bitmap is one block, so it holds at
+    # most 8 * block size inodes, and every inode table must lie inside the volume: a crafted count would otherwise
+    # make this loop run for hours where the plain walk takes milliseconds. A planner error falls back to the walk.
+    if not 0 < ipg <= 8 * bs or not isz:
+        raise ValueError(f"implausible inodes per group ({ipg})")
+    inodes = fs.sb.s_inodes_count
+    groups = []
+    for group, table, used in _ext_used_groups(fs):
+        used = min(used, ipg, max(0, inodes - group * ipg))
+        if used <= 0:
+            continue
+        if table * bs + used * isz > volume.size:
+            raise ValueError(f"group {group}: inode table past the end of the volume")
+        groups.append((group, table, used))
+    if sum(u for *_, u in groups) * isz > volume.size:
+        raise ValueError("more inodes than the volume can hold")
     ranges = [(volume.offset + table * bs, used * isz) for _, table, used in groups]
     log(f"prefetching inode tables ({sum(u for *_, u in groups)} inodes)")
     disk.prefetch_ranges(ranges, _progress(log, "inode tables"))
@@ -437,6 +495,7 @@ _XFS_SBLOCK = struct.Struct(">4sHHII")        # magic, level, numrecs, leftsib, 
 _XFS_INOBT_REC = struct.Struct(">IHBBQ")       # startino, holemask, count, freecount, free (sparse form)
 _XFS_INOBT_REC_OLD = struct.Struct(">IIQ")     # startino, freecount, free
 _XFS_INOBT_MAGIC = (b"IAB3", b"IABT")
+_XFS_MAX_LEVELS = 9      # XFS_BTREE_MAXLEVELS
 
 
 def _xfs_read(disk, offset: int, length: int) -> bytes:
@@ -475,21 +534,35 @@ def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
         root, level = struct.unpack_from(">II", agi, 20)
         level_blocks.append((ag, root, level - 1))
 
-    # Batch 2..: the inobt of every AG, one tree level at a time.
+    # Batch 2..: the inobt of every AG, one tree level at a time. Each block is read once: a crafted tree whose
+    # pointers all name the same block would otherwise grow by its fan-out at every level. Any inconsistency
+    # (a level too deep, more records than fit, a pointer outside the AG) stops the planner; the walk follows.
     records = []  # (ag, startino, free mask, holemask)
+    visited = set()
+    if any(not 0 <= level < _XFS_MAX_LEVELS for _, _, level in level_blocks):
+        raise ValueError("implausible inobt depth")
     while level_blocks:
         disk.prefetch_ranges([(base + ag * ag_bytes + bno * bs, bs) for ag, bno, _ in level_blocks])
         next_level = []
         for ag, bno, level in level_blocks:
+            if not 0 < bno < sb.sb_agblocks:
+                raise ValueError(f"AG {ag}: inobt block {bno} outside the AG")
             block = _xfs_read(disk, base + ag * ag_bytes + bno * bs, bs)
             magic, blevel, numrecs, _, _ = _XFS_SBLOCK.unpack_from(block, 0)
             if magic not in _XFS_INOBT_MAGIC or blevel != level:
                 raise ValueError(f"AG {ag} block {bno}: not an inobt block at level {level}")
             if blevel > 0:
                 maxrecs = (bs - header) // 8  # 4-byte key + 4-byte pointer
+                if numrecs > maxrecs:
+                    raise ValueError(f"AG {ag} block {bno}: {numrecs} records, more than fit")
                 pointers = struct.unpack_from(f">{numrecs}I", block, header + maxrecs * 4)
-                next_level.extend((ag, ptr, blevel - 1) for ptr in pointers)
+                for ptr in pointers:
+                    if (ag, ptr) not in visited:
+                        visited.add((ag, ptr))
+                        next_level.append((ag, ptr, blevel - 1))
             else:
+                if numrecs > (bs - header) // 16:
+                    raise ValueError(f"AG {ag} block {bno}: {numrecs} records, more than fit")
                 for i in range(numrecs):
                     offset = header + i * 16
                     if sparse:
@@ -504,7 +577,7 @@ def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
     chunk_bytes = 64 * sb.sb_inodesize
     used_inodes = []
     ranges = []
-    for ag, startino, free, holemask in records:
+    for ag, startino, free, holemask in sorted(set(records)):
         allocated = [i for i in range(64) if not (free >> i) & 1 and not (holemask >> (i // 4)) & 1]
         if not allocated:
             continue
@@ -547,6 +620,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     fs = volume.fs
     rows = [("/", None, "", "dir", 0, None, 0, None, None, None, None, None, None, None, None, ATTR_DIR_EXFAT)]
     count = errors = loops = 0
+    clean = _Names()
     stack = [("/", None)]
     seen = {fs.root_cluster}
     while stack:
@@ -558,9 +632,10 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
             log(f"  unreadable directory {path}: {exc}")
             continue
         for child in children:
-            child_path = _join(path, child.name)
+            name = clean(child.name)
+            child_path, parent_path = clean.place(path, name)
             kind = "dir" if child.is_dir else "file"
-            rows.append((child_path, path, child.name, kind, 0 if child.is_dir else child.size, child.offset,
+            rows.append((child_path, parent_path, name, kind, 0 if child.is_dir else child.size, child.offset,
                          int(child.deleted), child.btime, child.mtime, None, child.atime, None, None, None, None,
                          child.attributes))
             count += 1
@@ -576,11 +651,13 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
                 index._insert(rows)
                 rows.clear()
                 log(f"  indexed {count} entries")
+    if clean.too_deep:
+        rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
     log(f"indexed {count} entries ({errors} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return {"names": count, "unreadable_dirs": errors, "directory_loops": loops}
+    return clean.report(log, {"names": count, "unreadable_dirs": errors, "directory_loops": loops})
 
 
 ATTR_DIR_EXFAT = 0x10
@@ -650,8 +727,10 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     rows = [("/", None, "", "dir", 0, RefsFS.pack_id((ROOT, 0)), 0, None, None, None, None, None, None, None, None,
              0x10)]
     count = errors = loops = 0
+    clean = _Names()
     stack = [("/", ROOT)]
     seen = {ROOT}
+    dir_paths = {ROOT: "/"}     # where each directory was listed, to place deleted entries found in it
     while stack:
         path, oid = stack.pop()
         try:
@@ -661,7 +740,8 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
             log(f"  unreadable directory {path}: {exc}")
             continue
         for e in children:
-            child_path = _join(path, e.name)
+            name = clean(e.name)
+            child_path, parent_path = clean.place(path, name)
             kind = "dir" if e.is_dir else "file"
             link = tag = None
             if e.attributes & 0x400:                         # a reparse point: symlink or junction, never followed
@@ -676,11 +756,11 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
             streams = None
             if not e.is_dir:
                 try:
-                    named = {s.name: s.size for s in fs.streams(e) if s.name}
+                    named = {escape_lone_surrogates(s.name): s.size for s in fs.streams(e) if s.name}
                     streams = json.dumps(named) if named else None
                 except (RefsError, ValueError, IndexError) as exc:
                     log(f"  streams of {child_path} unreadable: {exc}")
-            rows.append((child_path, path, e.name, kind, 0 if e.is_dir else e.size, RefsFS.pack_id(e.file_id), 0,
+            rows.append((child_path, parent_path, name, kind, 0 if e.is_dir else e.size, RefsFS.pack_id(e.file_id), 0,
                          ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed), None, None, link, streams,
                          e.attributes, tag))
             count += 1
@@ -689,6 +769,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                     loops += 1
                     continue
                 seen.add(e.file_id[0])
+                dir_paths[e.file_id[0]] = child_path
                 stack.append((child_path, e.file_id[0]))
             if len(rows) >= BATCH:
                 index._insert(rows)
@@ -703,11 +784,15 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
         if hit.status != "deleted":
             continue
         e = hit.entry
-        parent = hit.path.rsplit("/", 1)[0] or "/"
-        rows.append((hit.path, parent, e.name, "dir" if e.is_dir else "file", 0 if e.is_dir else e.size,
+        name = clean(e.name)
+        parent = dir_paths.get(hit.directory) or hit.path.rsplit("/", 1)[0] or "/"
+        path, parent = clean.place(parent, name)
+        rows.append((path, parent, name, "dir" if e.is_dir else "file", 0 if e.is_dir else e.size,
                      RefsFS.pack_id(e.file_id), 1, ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed),
                      None, None, None, None, e.attributes))
         deleted += 1
+    if clean.too_deep:
+        rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
     stats = fs.store.stats
     log(f"indexed {count} entries and {deleted} deleted ones from node slack ({errors} unreadable directories); "
@@ -715,8 +800,8 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
         f"{len(stats.checksums_bad)} failed their checksum")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return {"names": count, "deleted": deleted, "unreadable_dirs": errors, "directory_loops": loops, "refs_version": fs.version,
-            "checksums_bad": len(stats.checksums_bad)}
+    return clean.report(log, {"names": count, "deleted": deleted, "unreadable_dirs": errors, "directory_loops": loops,
+                              "refs_version": fs.version, "checksums_bad": len(stats.checksums_bad)})
 
 
 def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
@@ -728,14 +813,27 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     log(f"reading the {fs.describe()}")
     entries = fs.entries()
     rows = [("/", None, "", "dir", 0, None, 0, None, None, None, None, None, None, None, None, None)]
+    # The readers escape '/' and NUL in each name (names.escape_component) before joining, so the last '/' of a
+    # path always ends its parent's path.
+    escaped = too_deep = 0
     for e in entries:
+        if len(e.path) > MAX_PATH:
+            too_deep += 1
+            continue
+        escaped += "\\x2f" in e.name or "\\x00" in e.name
         parent = e.path.rsplit("/", 1)[0] or "/"
         rows.append((e.path, parent, e.name, e.kind, e.size, e.ref, int(getattr(e, "deleted", False)), e.btime,
                      e.mtime, e.ctime, e.atime, None, None, e.link, None, e.attributes))
     index._insert(rows)
     log(f"indexed {len(entries)} entries")
+    if escaped:
+        log(f"warning: {escaped} names contain '/' or NUL, which no file system allows in a name; they are shown "
+            f"with \\x2f and \\x00 so they stay in their own directory")
+    if too_deep:
+        log(f"warning: {too_deep} entries are nested so deep that their path is over {MAX_PATH} characters; "
+            f"they are not listed")
     info = {"names": len(entries), "tree": getattr(fs, "tree", volume.fs_type),
-            "trees": ",".join(getattr(fs, "trees", [volume.fs_type]))}
+            "trees": ",".join(getattr(fs, "trees", [volume.fs_type])), "escaped_names": escaped, "too_deep": too_deep}
     for problem in getattr(fs, "problems", []):   # archives: a listing that stopped early, and similar
         log(f"note: {problem}")
     if getattr(fs, "problems", None):
@@ -767,20 +865,70 @@ def _generic_kind(node):
 
 
 def _children(node):
-    if hasattr(node, "iterdir"):
-        for child in node.iterdir():
-            volume_id = getattr(child, "is_volume_id", None)  # dissect.fat: a method
-            if callable(volume_id) and volume_id():
-                continue  # FAT: the volume label is a directory entry, not a file
-            name = getattr(child, "filename", None) or getattr(child, "name", None)
-            if name in (None, ".", ".."):
-                continue
-            yield name, child
+    """(name, child, ref) for each entry of a directory. `ref` is the inode number, or for FAT (which has none) the
+    volume byte offset of the entry's 8.3 directory entry, so files.open_entry reads that exact entry again even
+    when several share a name."""
+    if _is_fat(node) and _is_dissect_fat(node):
+        entries = _fat_entries(node)
+    elif hasattr(node, "iterdir"):
+        entries = ((child, getattr(child, "inum", None)) for child in node.iterdir())
+    else:
+        return
+    for child, ref in entries:
+        volume_id = getattr(child, "is_volume_id", None)  # dissect.fat: a method
+        if callable(volume_id) and volume_id():
+            continue  # FAT: the volume label is a directory entry, not a file
+        name = getattr(child, "filename", None) or getattr(child, "name", None)
+        if name in (None, ".", ".."):
+            continue
+        yield name, child, ref
+
+
+def _is_dissect_fat(node) -> bool:
+    from dissect.fat.fat import DirectoryEntry
+
+    return isinstance(node, DirectoryEntry)   # RootDirectory is a DirectoryEntry too
+
+
+def _fat_entries(directory):
+    """dissect.fat's iterdir, also giving where each entry's 8.3 directory entry is on the volume."""
+    from dissect.fat.exceptions import EmptyDirectoryError, LastEmptyDirectoryError
+    from dissect.fat.fat import DirectoryEntry, RootDirectory
+
+    fs = directory.fs
+    fh = directory.open()
+    fixed_root = isinstance(directory, RootDirectory) and directory.cluster is None   # FAT12/16
+    runs = None if fixed_root else directory.dataruns()
+    while True:
+        try:
+            child = DirectoryEntry(fs, fh, directory)
+        except EmptyDirectoryError:
+            continue
+        except (LastEmptyDirectoryError, EOFError):
+            break
+        position = fh.tell() - 32
+        if fixed_root:
+            offset = (fs.bpb.BPB_RsvdSecCnt + fs.fat_size * fs.bpb.BPB_NumFATs) * fs.sector_size + position
+        else:
+            offset = _fat_offset(fs, runs, position)
+        yield child, offset
+
+
+def _fat_offset(fs, runs, position: int) -> int | None:
+    """Volume byte offset of `position` in a FAT directory whose clusters are `runs` (dissect's (cluster - 2, n))."""
+    cs = fs.cluster_size
+    index, within = divmod(position, cs)
+    for start, count in runs:
+        if index < count:
+            return fs.first_data_sector * fs.sector_size + (start + index) * cs + within
+        index -= count
+    return None
 
 
 def _walk(root, index: Index, log, kind_of) -> dict:
     rows = [("/", None, "", "dir", 0, getattr(root, "inum", None), 0, None, None, None, None, None, None, None)]
     count, errors, loops = 0, 0, 0
+    clean = _Names()
     stack = [("/", root)]
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
     # same directory inode twice, or the walk would not end.
@@ -792,14 +940,14 @@ def _walk(root, index: Index, log, kind_of) -> dict:
         except Exception:
             errors += 1
             continue
-        for name, child in children:
+        for name, child, ref in children:
             # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
             # can't store. Keep them visible as \\xNN (files are opened by inode, not by name).
             if any("\udc80" <= c <= "\udcff" for c in name) and isinstance(getattr(child, "inum", None), int):
                 name = name.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
             # UTF-16 names (FAT long names) may hold a lone surrogate: keep it visible as \uXXXX.
-            name = escape_lone_surrogates(name)
-            child_path = _join(path, name)
+            name = clean(escape_lone_surrogates(name))
+            child_path, parent_path = clean.place(path, name)
             try:
                 kind = kind_of(child)
             except Exception:
@@ -811,9 +959,9 @@ def _walk(root, index: Index, log, kind_of) -> dict:
                 except Exception:
                     pass
             rows.append((
-                child_path, path, name, kind,
+                child_path, parent_path, name, kind,
                 _safe(lambda: child.size) if kind != "dir" else 0,
-                getattr(child, "inum", None), 0,
+                ref, 0,
                 _time(child, "ctime") if _is_fat(child) else _time(child, "crtime"), _time(child, "mtime"),
                 _time(child, "ctime") if not _is_fat(child) else None, _time(child, "atime"),
                 None, None, link,
@@ -833,11 +981,13 @@ def _walk(root, index: Index, log, kind_of) -> dict:
                 index._insert(rows)
                 rows.clear()
                 log(f"  indexed {count} entries")
+    if clean.too_deep:
+        rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
     log(f"indexed {count} entries ({errors} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return {"names": count, "unreadable_dirs": errors, "directory_loops": loops}
+    return clean.report(log, {"names": count, "unreadable_dirs": errors, "directory_loops": loops})
 
 
 def _is_fat(node) -> bool:

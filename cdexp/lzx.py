@@ -104,6 +104,8 @@ class _Code:
                 if l == length:
                     self.table[(length, code)] = symbol
                     code += 1
+            if code > 1 << length:  # more codes of this length than the bits can hold
+                raise LzxError("over-subscribed Huffman code")
             code <<= 1
         if self.max == 0:
             self.only = None

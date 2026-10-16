@@ -149,54 +149,114 @@ VHDEPREF = ("VhdePref data (undocumented, from the Azure marketplace image; see 
             "docs/findings/azure-undocumented-disk-structures.md)")
 
 
-def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition: dict, bitlocker: dict) -> list[Region]:
-    """Name what a written run outside the partitions holds, sector by sector; the rest is unexplained."""
-    data = _read(disk, start, end)
-    # Stale GPT headers, and the partition entries each one declares (an earlier layout of the disk).
+GRUB = "GRUB boot loader (core.img) before the first partition"
+PREF_AREA = 2 << 20  # the 2 MiB area a VhdePref block fills on Windows images: a record list never exceeds it
+
+
+def _stale_entries(disk, start: int, end: int) -> list[tuple[int, int]]:
+    """The partition entries each stale GPT header in a run declares (an earlier layout of the disk). A backup
+    header follows its entries, so the run is scanned for headers before it is classified."""
     entries: list[tuple[int, int]] = []
-    for k in range(0, len(data), SECTOR):
-        if data[k:k + 8] == b"EFI PART":
-            lba, count, size = struct.unpack_from("<QII", data, k + 0x48)
-            if 0 < count <= 1024 and size in (128, 256, 512):
-                entries.append((lba * SECTOR, lba * SECTOR + count * size))
+    position = start
+    while position < end:
+        data = _read(disk, position, min(end, position + SCAN))
+        if not data:
+            break
+        k = data.find(b"EFI PART")
+        while k != -1:
+            if k % SECTOR == 0 and k + 0x58 <= len(data):
+                lba, count, size = struct.unpack_from("<QII", data, k + 0x48)
+                if 0 < count <= 1024 and size in (128, 256, 512):
+                    entries.append((lba * SECTOR, lba * SECTOR + count * size))
+            k = data.find(b"EFI PART", k + 1)
+        position += len(data)
+    return entries
+
+
+def _prefetch_list(disk, offset: int, end: int, count: int) -> tuple[int, int]:
+    """(valid records, bytes) of a 'ferP' record list at offset: records are read up to the first one that is
+    not an extent of this disk (start sector << 23 | length), and never past the 2 MiB VhdePref area, so the
+    header's count alone cannot make a long run of other data count as part of the list."""
+    limit = min(end, offset + PREF_AREA, offset + 0x50 + 8 * count)
+    data = _read(disk, offset, limit)
+    valid = 0
+    for k in range(0x50, len(data) - 7, 8):
+        value = struct.unpack_from("<Q", data, k)[0]
+        if ((value >> 23) + (value & 0x7FFFFF)) * SECTOR > disk.size:
+            break
+        valid += 1
+    return valid, (0x50 + 8 * valid + SECTOR - 1) // SECTOR * SECTOR
+
+
+def _core_img(sector: bytes, offset: int, gap: tuple[int, int]) -> int:
+    """The end of GRUB's core.img if this sector is its first one (diskboot.img), else 0. diskboot.img ends
+    with a 12-byte block list: the next sector's LBA (8 bytes), the number of sectors that follow (2), and
+    the load segment 0x820 (2); in the boot loader area the rest of core.img follows it directly."""
+    if len(sector) < SECTOR or not gap[0] <= offset < gap[1]:
+        return 0
+    lba, count, segment = struct.unpack_from("<QHH", sector, SECTOR - 12)
+    if segment != 0x820 or not count or lba != offset // SECTOR + 1:
+        return 0
+    return min(gap[1], offset + (1 + count) * SECTOR)
+
+
+def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition: dict, bitlocker: dict) -> list[Region]:
+    """Name what a written run outside the partitions holds, sector by sector; the rest is unexplained. The run
+    is read in SCAN-sized windows (a run can be as large as the disk), and a marker names only the sectors of
+    the structure it starts, never the rest of the run."""
+    entries = _stale_entries(disk, start, end)
     out: list[Region] = []
-    i = 0
-    while i < len(data):
-        offset = start + i
-        sector = data[i:i + SECTOR]
-        kind, length = None, SECTOR
-        if not any(sector):
-            kind = "written, all zeros"
-        elif sector[:8] == b"conectix":
-            kind = _stale_footer(sector, offset)
-        elif sector[:8] == b"EFI PART":
-            kind = "stale GPT header from an earlier size of the disk"
-        elif offset in after_partition and sector[3:11] == b"NTFS    ":
-            kind = f"NTFS backup boot sector of volume {after_partition[offset]}"
-        elif offset in bitlocker:
-            kind = (f"the sector after BitLocker volume {bitlocker[offset]}: its backup boot sector, encrypted "
-                    f"with the volume (check-volume decrypts and compares it)")
-        elif offset == GUID_AT_64K and any(sector[:16]) and not any(sector[16:]):
-            kind = ("a 16-byte identifier at 64 KiB (from the Azure marketplace image, one value per OS family; "
-                    "undocumented)")
-        elif any(lo <= offset < hi for lo, hi in entries):
-            kind = "GPT partition entries of a stale GPT header (an earlier layout of the disk)"
-        elif sector[:4] == b"Pref" and not any(sector[4:10]):
-            kind = VHDEPREF
-        elif sector[:4] == b"ferP" and struct.unpack_from("<I", sector, 4)[0] in (1, 2) \
-                and struct.unpack_from("<Q", sector, 0x10)[0] == 0x50:
-            # The record list: a 0x50-byte header, then one 8-byte extent (start sector << 23 | length) per
-            # record; its own count bounds it, so whatever follows is classified on its own.
-            count = struct.unpack_from("<I", sector, 0x18)[0]
-            length = min(len(data) - i, (0x50 + 8 * count + SECTOR - 1) // SECTOR * SECTOR)
-            kind = VHDEPREF + f": a boot prefetch list of {count} disk extents"
-        elif sector[:8] == b"VhdePref":
-            kind = VHDEPREF + ": its 'VhdePref' trailer"
-        elif gap[0] <= offset < gap[1] and b"GRUB" in data:
-            kind = "GRUB boot loader (core.img) before the first partition"
-        out.append(_region(disk, offset, offset + length, kind or "unexplained", data[i:i + length]))
-        i += length
-    return _merge(out)
+    span_kind, span_end = None, start  # a structure that covers several sectors (a ferP list, a core.img)
+    position = start
+    while position < end:
+        data = _read(disk, position, min(end, position + SCAN))
+        if not data:
+            break
+        for i in range(0, len(data), SECTOR):
+            offset = position + i
+            sector = data[i:i + SECTOR]
+            kind = None
+            if offset < span_end:
+                kind = span_kind
+            elif not any(sector):
+                kind = "written, all zeros"
+            elif sector[:8] == b"conectix":
+                kind = _stale_footer(sector, offset)
+            elif sector[:8] == b"EFI PART":
+                kind = "stale GPT header from an earlier size of the disk"
+            elif offset in after_partition and sector[3:11] == b"NTFS    ":
+                kind = f"NTFS backup boot sector of volume {after_partition[offset]}"
+            elif offset in bitlocker:
+                kind = (f"the sector after BitLocker volume {bitlocker[offset]}: its backup boot sector, encrypted "
+                        f"with the volume (check-volume decrypts and compares it)")
+            elif offset == GUID_AT_64K and any(sector[:16]) and not any(sector[16:]):
+                kind = ("a 16-byte identifier at 64 KiB (from the Azure marketplace image, one value per OS family; "
+                        "undocumented)")
+            elif any(lo <= offset < hi for lo, hi in entries):
+                kind = "GPT partition entries of a stale GPT header (an earlier layout of the disk)"
+            elif sector[:4] == b"Pref" and not any(sector[4:10]):
+                kind = VHDEPREF
+            elif sector[:4] == b"ferP" and len(sector) >= 0x1C and struct.unpack_from("<I", sector, 4)[0] in (1, 2) \
+                    and struct.unpack_from("<Q", sector, 0x10)[0] == 0x50:
+                # The record list: a 0x50-byte header, then one 8-byte extent (start sector << 23 | length) per
+                # record; its own count and valid records bound it, so whatever follows is classified on its own.
+                count = struct.unpack_from("<I", sector, 0x18)[0]
+                valid, length = _prefetch_list(disk, offset, end, count)
+                kind = VHDEPREF + f": a boot prefetch list of {count} disk extents"
+                if valid < count:
+                    kind += f" (only the first {valid} are extents of this disk)"
+                span_kind, span_end = kind, offset + length
+            elif sector[:8] == b"VhdePref":
+                kind = VHDEPREF + ": its 'VhdePref' trailer"
+            elif _core_img(sector, offset, gap):
+                kind = GRUB
+                span_kind, span_end = kind, _core_img(sector, offset, gap)
+            elif gap[0] <= offset < gap[1] and b"GRUB" in sector:
+                kind = GRUB
+            _append(out, Region(offset, offset + len(sector), kind or "unexplained",
+                                len(sector) - sector.count(0), sector[:32]))
+        position += len(data)
+    return out
 
 
 def _stale_footer(raw: bytes, offset: int) -> str:
@@ -207,20 +267,31 @@ def _stale_footer(raw: bytes, offset: int) -> str:
             f"the disk was resized after it was written")
 
 
-def _region(disk, start: int, end: int, kind: str, data: bytes | None = None) -> Region:
-    if data is None:
-        data = _read(disk, start, end) if end - start <= 64 << 20 else b""
-    return Region(start, end, kind, sum(1 for b in data if b) if data else 0, data[:32])
+def _region(disk, start: int, end: int, kind: str) -> Region:
+    """A region of a known structure, its non-zero bytes counted window by window."""
+    nonzero, head, position = 0, b"", start
+    while position < end:
+        data = _read(disk, position, min(end, position + SCAN))
+        if not data:
+            break
+        nonzero += len(data) - data.count(0)
+        head = head or data[:32]
+        position += len(data)
+    return Region(start, end, kind, nonzero, head)
+
+
+def _append(out: list[Region], r: Region) -> None:
+    if out and out[-1].kind == r.kind and out[-1].end == r.start:
+        last = out[-1]
+        out[-1] = Region(last.start, r.end, r.kind, last.nonzero + r.nonzero, last.head or r.head)
+    else:
+        out.append(r)
 
 
 def _merge(regions: list[Region]) -> list[Region]:
     out: list[Region] = []
     for r in regions:
-        if out and out[-1].kind == r.kind and out[-1].end == r.start:
-            last = out[-1]
-            out[-1] = Region(last.start, r.end, r.kind, last.nonzero + r.nonzero, last.head or r.head)
-        else:
-            out.append(r)
+        _append(out, r)
     return out
 
 

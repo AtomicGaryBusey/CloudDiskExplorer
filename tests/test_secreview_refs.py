@@ -178,8 +178,8 @@ def test_open_entry_resolves_live_refs_entries_by_ref(monkeypatch):
 
 
 def test_names_with_a_slash_or_nul_cannot_name_another_path():
-    assert entry_name("Windows/System32/x.exe".encode("utf-16-le")) == "Windows\\u002FSystem32\\u002Fx.exe"
-    assert entry_name("a\0b".encode("utf-16-le")) == "a\\u0000b"
+    assert entry_name("Windows/System32/x.exe".encode("utf-16-le")) == "Windows\\x2fSystem32\\x2fx.exe"
+    assert entry_name("a\0b".encode("utf-16-le")) == "a\\x00b"
     assert entry_name("plain.txt".encode("utf-16-le")) == "plain.txt"
 
 

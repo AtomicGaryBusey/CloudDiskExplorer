@@ -962,6 +962,12 @@ def select_collect(session, opts) -> tuple[list[str], list, int]:
             selected = expanded
     except KeyError as exc:
         raise SystemExit(str(exc).strip("'\""))
+    limit = getattr(opts, "max_size", targets.MAX_FILE_SIZE)
+    selected, skipped = targets.split_oversized(selected, limit)
+    if skipped:
+        shown = ", ".join(cli._printable(e["path"] + (f":{st}" if st else "")) for e, st in skipped[:10])
+        cli.log(f"warning: {len(skipped)} file(s) larger than {cli._size(limit)} not collected (--max-size raises the "
+                f"limit): {shown}{', ...' if len(skipped) > 10 else ''}")
     total = sum((json.loads(e["streams"] or "{}").get(st, 0) if st else (e["size"] or 0)) for e, st in selected)
     return names, selected, total
 

@@ -70,7 +70,9 @@ def test_torn_record_is_skipped():
 
 def test_extension_record_names_merge_into_base():
     mft = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "$MFT"))])
-    base = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "a.txt"))])
+    # The base's $ATTRIBUTE_LIST names the extension record (segment 2); see parse_mft's merge checks.
+    attr_list = struct.pack("<IHBBQQH", 0x30, 32, 0, 26, 0, 2 | (1 << 48), 0).ljust(32, b"\0")
+    base = make_record(1, 0x1, [_attr(0x20, attr_list), _attr(0x30, file_name(5, 5, "a.txt"))])
     ext = make_record(1, 0x1, [_attr(0x30, file_name(5, 5, "hardlink.txt")), _nonresident_data(42)],
                       base_ref=1 | (1 << 48))
     parsed = mftfast.parse_mft(io.BytesIO(mft + base + ext), 1024)
