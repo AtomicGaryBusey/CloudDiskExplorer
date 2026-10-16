@@ -24,7 +24,37 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 | `$bitlocker$` hashes of password and recovery-password protectors, for authorized offline recovery | ntfstool `bitlocker.info` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys) | ntfstool `efs.*` |
 
-| ReFS support: phases 0-5 done (2026-10-13) except LZ4/ZSTD compression, which waits for a real volume with compressed data (no Windows Server 2025 setup tried would compress anything; see the plan). Phase 6 (ReFS 1.2 browsing) done 2026-10-14; node slack, `--old-pages`, the journal and `check-volume` followed; integrity-stream data checksums (CRC-64 per 16 KiB) added 2026-10-14; the 1.x metadata log turned out not to exist (2026-10-14: every block of the 1.2 volume accounted for without one; refs-plan); `check-volume` compares the allocators with every reference on 1.x and 3.x (2026-10-14); ReFS 1.1 checked on Willi Ballenthin's 2012 images (2026-10-14); prior work surveyed and the volume information corrected (2026-10-14, [findings](docs/findings/refs-1x-2x-prior-work.md)). Nordvik's 1.2 and 3.2 images read cleanly (2026-10-16; 3.2 checked on one image); the last-mount time and an in-place upgrade (3.4 -> 3.14) watched on Azure (2026-10-16, `tests/fixtures/refs-upgrade/`). Deleted 1.x files that Windows truncated before the delete are rebuilt from the runs left in the data attribute's slack (2026-10-16; Nordvik's `DeletedFile.txt` on both 1.2 images; the "overwritten row header" was a misreading). ReFS 2.0: refused; a reader would need a volume made by a 2015 preview build. Also: replaying changes that are only in the metadata log (`mlog` lists them) | [docs/design/refs-plan.md](docs/design/refs-plan.md) |
+## ReFS
+
+See [docs/design/refs-plan.md](docs/design/refs-plan.md) and [findings](docs/findings/refs-1x-2x-prior-work.md).
+
+Done: phases 0-5 (ReFS 3.x, 2026-10-13); phase 6, ReFS 1.2 browsing (2026-10-14), then node slack, `--old-pages`,
+the journal, `check-volume` (allocators against every reference, 1.x and 3.x) and integrity-stream data checksums
+(CRC-64 per 16 KiB). The 1.x metadata log turned out not to exist (every block of a 1.2 volume is accounted for
+without one). ReFS 1.1 checked on Willi Ballenthin's 2012 images; Nordvik et al.'s 1.2 and 3.2 images read cleanly;
+the last-mount time and an in-place upgrade (3.4 to 3.14) watched on Azure (`tests/fixtures/refs-upgrade/`). Deleted
+1.x files that Windows truncated before the delete are rebuilt from the runs left in their data attribute's slack
+(2026-10-16). Still open:
+
+- LZ4 and ZSTD compression: waits for a real volume with compressed data (no Windows Server 2025 setup tried
+  would compress anything).
+- ReFS 3.0 to 3.3: needs volumes made by those Windows versions; the owner has the installation media.
+- ReFS 2.0: refused; a reader would need a volume made by a 2015 preview build.
+- Whether ReFS 3.x truncates a file before deleting it, as 1.x does: not checked. Our 3.x test volumes recover
+  deleted files without the slack rebuild, and Nordvik's 3.2 image has no deleted file.
+- Replaying changes that are only in the metadata log (`mlog` lists them).
+
+## EnCase images (E01)
+
+Done 2026-10-15 (`cdexp/ewf.py`). Still open:
+
+- A set of several segment files inside `inner:` (one segment works there).
+- Logical evidence files (`.L01`) and EWF2 (`.Ex01`, `.Lx01`): refused by name.
+
+## GUI
+
+- What Firefox and Safari do with a download that fails part-way: not checked (the GUI's downloads were checked in
+  Chrome).
 
 ## AWS support
 
