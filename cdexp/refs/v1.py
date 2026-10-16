@@ -46,8 +46,8 @@ import struct
 from dataclasses import dataclass
 
 from ..names import escape_lone_surrogates
-from .fs import ROOT, Entry, Extent, RefsFS, Stream, win32_attributes
-from .minstore import RefsError, Stats, crc64_nvme
+from .fs import ROOT, Entry, Extent, RefsFS, Stream, entry_name, win32_attributes
+from .minstore import RefsError, Stats, crc64_nvme, readable_units
 
 BLOCK = 16384
 SUPERBLOCK = 30
@@ -62,6 +62,8 @@ class Ref1:
 
     @classmethod
     def parse(cls, data: bytes, offset: int = 0) -> "Ref1":
+        if offset < 0 or offset + 16 > len(data):
+            raise RefsError(f"block reference at {offset:#x} outside its {len(data)}-byte buffer")
         block, _z, kind, digest_offset, digest_length = struct.unpack_from("<QHBBH", data, offset)
         start = offset + 8 + digest_offset
         return cls(block, kind, bytes(data[start:start + min(digest_length, 8)]))
@@ -151,6 +153,7 @@ class Store1:
                           sectors * bytes_per_sector // cluster_size, cluster_size)
         self.cluster = BLOCK                     # the unit of block numbers and of file runs
         self.size = sectors * bytes_per_sector
+        self.readable_clusters = readable_units(fh, offset, self.size // BLOCK, BLOCK)   # in 16 KiB blocks
         self.checkpoint = self._choose_checkpoint()
         self._objects: dict[int, Object1] | None = None
 
@@ -218,28 +221,39 @@ class Store1:
 
     # -- trees ---------------------------------------------------------------------------------------------------
 
-    def walk(self, ref: Ref1, depth: int = 0):
+    @staticmethod
+    def visit(seen: set, ref: Ref1) -> None:
+        """No block twice in one tree (Minstore.visit): a loop, or a crafted DAG that would fan out."""
+        if ref.block in seen:
+            raise RefsError(f"B+ tree block {ref.block} is referenced twice in one tree (a loop, or a crafted tree)")
+        seen.add(ref.block)
+
+    def walk(self, ref: Ref1, depth: int = 0, seen: set | None = None):
         """The (key, value) rows of a tree's leaves, in order."""
         if depth > 12:
             raise RefsError("B+ tree deeper than 12 levels (a loop?)")
+        seen = set() if seen is None else seen
+        self.visit(seen, ref)
         level, rows = parse_rows1(self.read_page(ref), 0x30)
         for _flags, key, value in rows:
             if level:
-                yield from self.walk(Ref1.parse(value), depth + 1)
+                yield from self.walk(Ref1.parse(value), depth + 1, seen)
             else:
                 yield key, value
 
-    def leaf_pages(self, ref: Ref1, depth: int = 0):
+    def leaf_pages(self, ref: Ref1, depth: int = 0, seen: set | None = None):
         """Every leaf block (bytes) of the tree rooted at ref."""
         if depth > 12:
             raise RefsError("B+ tree deeper than 12 levels (a loop?)")
+        seen = set() if seen is None else seen
+        self.visit(seen, ref)
         page = self.read_page(ref)
         level, rows = parse_rows1(page, 0x30)
         if level == 0:
             yield page
             return
         for _flags, _key, value in rows:
-            yield from self.leaf_pages(Ref1.parse(value), depth + 1)
+            yield from self.leaf_pages(Ref1.parse(value), depth + 1, seen)
 
     def objects(self) -> dict[int, Object1]:
         if self._objects is None:
@@ -275,7 +289,7 @@ class Refs1FS(RefsFS):
         if len(key) < 4 or struct.unpack_from("<H", key)[0] != 0x30:
             return None
         kind, = struct.unpack_from("<H", key, 2)
-        name = escape_lone_surrogates(key[4:].decode("utf-16-le", "surrogatepass"))
+        name = entry_name(key[4:])
         if kind == 2 and len(value) >= 0x48:                # a directory: its object ID, times, attributes
             child, = struct.unpack_from("<Q", value, 0)
             c, m, ch, a = struct.unpack_from("<4Q", value, 0x10)
@@ -295,9 +309,9 @@ class Refs1FS(RefsFS):
         level, rows = parse_rows1(record, 0)
         if level == 0:
             return [(k, v) for _f, k, v in rows]
-        out = []
+        out, seen = [], set()
         for _flags, _key, value in rows:
-            out.extend(self.store.walk(Ref1.parse(value)))
+            out.extend(self.store.walk(Ref1.parse(value), seen=seen))
         return out
 
     def streams(self, entry: Entry) -> list[Stream]:
@@ -336,9 +350,9 @@ class Refs1FS(RefsFS):
             raise RefsError(f"data of {entry.name!r}: its attribute says {size} bytes, its entry {entry.size}")
         level, rows = parse_rows1(value, 0)
         if level:
-            leaves = []
+            leaves, seen = [], set()
             for _f, _k, v in rows:
-                leaves.extend(self.store.walk(Ref1.parse(v)))
+                leaves.extend(self.store.walk(Ref1.parse(v), seen=seen))
         else:
             leaves = [(k, v) for _f, k, v in rows]
         extents = []

@@ -17,6 +17,7 @@ Layout in brief:
 from __future__ import annotations
 
 import hashlib
+import io
 import struct
 from dataclasses import dataclass, field
 
@@ -30,6 +31,18 @@ CHECKSUM_NONE, CHECKSUM_CRC32C, CHECKSUM_CRC64, CHECKSUM_SHA256 = 0, 1, 2, 4
 
 class RefsError(Exception):
     pass
+
+
+def readable_units(fh, offset: int, claimed: int, unit: int) -> int:
+    """The units (clusters or blocks) a boot record claims, cut to what the file object holds past offset: a
+    crafted sector count must not make the volume larger than the evidence (allocation.py sizes its sets by it)."""
+    try:
+        end = fh.seek(0, io.SEEK_END)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return claimed
+    if not isinstance(end, int) or end <= offset:
+        return claimed
+    return min(claimed, (end - offset) // unit)
 
 
 # -- checksums ------------------------------------------------------------------------------------------
@@ -102,6 +115,8 @@ class PageRef:
 
     @classmethod
     def parse(cls, data: bytes, offset: int = 0) -> "PageRef":
+        if offset < 0 or offset + 0x28 > len(data):
+            raise RefsError(f"page reference at {offset:#x} outside its {len(data)}-byte buffer")
         lcns = struct.unpack_from("<4Q", data, offset)
         kind, digest_offset, digest_length = struct.unpack_from("<BBI", data, offset + 0x22)
         start = offset + 0x20 + digest_offset
@@ -166,6 +181,7 @@ class Minstore:
         self.container_clusters = 0
         self._load_containers()
         self._objects: dict[int, ObjectEntry] | None = None
+        self.readable_clusters = readable_units(fh, offset, self.boot.clusters, self.cluster)
 
     # -- raw reads --------------------------------------------------------------------------------------
 
@@ -231,7 +247,7 @@ class Minstore:
         for lcn in self.checkpoint_lcns:
             try:
                 found.append(self._read_checkpoint(lcn))
-            except RefsError:
+            except (RefsError, struct.error):
                 continue
         if not found:
             raise RefsError("neither checkpoint is readable")
@@ -253,6 +269,8 @@ class Minstore:
         table = 0x94
         if flags & 0x0200:                       # indirect: 0x94 holds the offset of the offset array
             table, = struct.unpack_from("<I", page, 0x94)
+        if table + 13 * 4 > len(page):
+            raise RefsError(f"checkpoint at cluster {lcn}: its root table ({table:#x}) is outside it")
         offsets = struct.unpack_from("<13I", page, table)
         roots = [PageRef.parse(page, o) for o in offsets]
         log_lsn, = struct.unpack_from("<Q", page, 0x70)
@@ -299,28 +317,42 @@ class Minstore:
         clock, = struct.unpack_from("<Q", page, 0x10)
         return Node(level, rows, table_id, clock)
 
-    def leaf_pages(self, ref: PageRef, physical: bool = False, depth: int = 0):
+    @staticmethod
+    def visit(seen: set, ref: PageRef, physical: bool = False) -> None:
+        """A tree is a tree: a page reached twice in one walk is a loop, or index rows that share a child (a crafted
+        DAG of a few pages that the depth limit alone lets fan out into billions of reads)."""
+        key = (physical, ref.lcns[0])
+        if key in seen:
+            raise RefsError(f"B+ tree page at cluster {ref.lcns[0]:#x} is referenced twice in one tree "
+                            f"(a loop, or a crafted tree)")
+        seen.add(key)
+
+    def leaf_pages(self, ref: PageRef, physical: bool = False, depth: int = 0, seen: set | None = None):
         """Every leaf page (bytes) of the tree rooted at ref."""
         if depth > 16:
             raise RefsError("B+ tree deeper than 16 levels (a loop?)")
+        seen = set() if seen is None else seen
+        self.visit(seen, ref, physical)
         page = self.read_page(ref, physical)
         node = self.parse_node(page)
         if node.level == 0:
             yield page
             return
         for _key, value in node.rows:
-            yield from self.leaf_pages(PageRef.parse(value), physical, depth + 1)
+            yield from self.leaf_pages(PageRef.parse(value), physical, depth + 1, seen)
 
-    def walk(self, ref: PageRef, physical: bool = False, depth: int = 0):
+    def walk(self, ref: PageRef, physical: bool = False, depth: int = 0, seen: set | None = None):
         """Every leaf row (key, value) of the tree rooted at ref, in key order."""
         if depth > 16:
             raise RefsError("B+ tree deeper than 16 levels (a loop?)")
+        seen = set() if seen is None else seen
+        self.visit(seen, ref, physical)
         node = self.parse_node(self.read_page(ref, physical))
         if node.level == 0:
             yield from node.rows
             return
         for _key, value in node.rows:
-            yield from self.walk(PageRef.parse(value), physical, depth + 1)
+            yield from self.walk(PageRef.parse(value), physical, depth + 1, seen)
 
     # -- container table and object table --------------------------------------------------------------
 
@@ -337,7 +369,7 @@ class Minstore:
                     self.containers, self.container_clusters = containers, cpc
                     return
                 errors.append(f"root {index}: no usable rows")
-            except RefsError as exc:
+            except (RefsError, struct.error) as exc:
                 errors.append(f"root {index}: {exc}")
         raise RefsError("container table unreadable: " + "; ".join(errors))
 
@@ -356,7 +388,7 @@ class Minstore:
                             found[oid] = entry
                     self._objects = found
                     break
-                except RefsError as exc:
+                except (RefsError, struct.error) as exc:
                     errors.append(f"root {index}: {exc}")
             else:
                 raise RefsError("object table unreadable: " + "; ".join(errors))

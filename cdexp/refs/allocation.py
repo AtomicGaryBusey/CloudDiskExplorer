@@ -22,6 +22,10 @@ Checkpoint tree 3 allocates 16 KiB blocks inside the metadata areas (the start o
 checkpoints, the end): first block, count, a u32 free count at +0x1C, and a bitmap at the offset in +0x30 (its
 length at +0x34). On 1.x, data runs in system objects' tables (the upcase table, the volume-information data) are
 found by their run descriptor (see v1.py), wherever they are.
+
+Every set of clusters here is cut to the volume as the image holds it (store.readable_clusters), not to the size its
+boot record claims, and is built from merged runs: crafted extents or allocator rows that claim the same clusters
+many times cost no more than the volume itself.
 """
 
 from __future__ import annotations
@@ -29,6 +33,26 @@ from __future__ import annotations
 import struct
 
 FIXED_BOOT = 30   # clusters (3.x) or blocks (1.x) before the superblock: the boot sector and reserved space
+
+
+def _expand(runs, units: int) -> set[int]:
+    """The units of (start, count) runs, cut to [0, units): merged first, so overlapping runs are not counted twice."""
+    out: set[int] = set()
+    end = 0
+    for start, count in sorted(runs):
+        start, stop = max(start, end, 0), min(start + count, units)
+        if start < stop:
+            out.update(range(start, stop))
+            end = stop
+    return out
+
+
+def _check_total(rows, units: int, what: str) -> None:
+    """One allocator table's rows partition the volume; rows that together claim it more than twice over are not a
+    table this check can use (a crafted one would make it loop over the volume once per row)."""
+    total = sum(count for _start, count in rows)
+    if total > 2 * units:
+        raise ValueError(f"{what}: its rows cover {total} units, more than twice the volume's {units}")
 
 
 def _runs(items) -> list[tuple[int, int]]:
@@ -150,18 +174,27 @@ def _check_v3(fs, log):
                     pass
             except Exception:
                 pass
-        data_virtual = set()
+        data_runs = []
+        units = store.readable_clusters
+        cpc = store.container_clusters
 
         def on_stream(s):
             for e in s.extents:
-                if not e.sparse and e.vlcn and e.length <= store.boot.clusters:   # a crafted run: not followed
-                    data_virtual.update(range(e.vlcn, e.vlcn + e.length))
+                if e.sparse or not e.vlcn or e.length > units:   # a crafted run: not followed
+                    continue
+                done = 0                     # to physical clusters, a container at a time
+                while done < e.length:
+                    vlcn = e.vlcn + done
+                    n = min(e.length - done, cpc - (vlcn & (cpc - 1)))
+                    data_runs.append((store.translate(vlcn), n))
+                    done += n
 
         log("reading every file record")
         _walk_files(fs, on_stream)
     finally:
         del store.read_page   # back to the class's method
-    referenced = {store.translate(c) for c in pages_virtual | data_virtual} | pages_physical
+    data = _expand(data_runs, units)
+    referenced = {store.translate(c) for c in pages_virtual} | pages_physical | data
     # The older checkpoint stays valid until the next one is written: pages only it reaches may still be allocated,
     # or already freed by the allocators the current checkpoint describes.
     older = set()
@@ -198,7 +231,9 @@ def _check_v3(fs, log):
             for index in (1, 2, 12)}
     # The medium allocator hands ranges (whole containers, or a few clusters) to the container and small
     # allocators and counts them as used; inside each such range, the sub-allocator's bitmap is what counts.
-    clusters = store.boot.clusters
+    clusters = units
+    for index in (1, 2, 12):
+        _check_total([_bounded(value, clusters) for value in rows[index]], clusters, f"allocator table (root {index})")
 
     def row_allocation(value):
         start, count = _bounded(value, clusters)
@@ -220,15 +255,18 @@ def _check_v3(fs, log):
             start, count, inside = row_allocation(value)
             allocated -= set(range(start, start + count))
             allocated |= inside
+    full, reserved_log = [], []
     for _key, value in store.walk(store.checkpoint.roots[7], physical=True):
         value = bytes(value)
         size, used, third = struct.unpack_from("<QQQ", value, 0x18)
         physical = struct.unpack_from("<Q", value, len(value) - 16)[0]
         if physical // cpc in covered or used != size or size > cpc or physical + size > clusters:   # 3.4 only: 3.7 and later leave these counts unset
             continue
-        (log_area if third == size else allocated).update(range(physical, physical + size))
+        (reserved_log if third == size else full).append((physical, size))
+    allocated |= _expand(full, clusters)
+    log_area |= _expand(reserved_log, clusters)
     # 3.7 and later: the log's space is a run allocated whole with MLog records near its start
-    referenced_now = {store.translate(c) for c in pages_virtual | data_virtual} | pages_physical
+    referenced_now = referenced
     for start, count in _runs(allocated - referenced_now):
         if count >= 64 and any(store.read((start + k) * store.cluster, 4) == b"MLog" for k in range(16)):
             log_area.update(range(start, start + count))
@@ -236,7 +274,7 @@ def _check_v3(fs, log):
     sb = store.superblock_lcn
     fixed = set(range(0, FIXED_BOOT + 1)) | {sb}
     clusters = store.boot.clusters
-    fixed |= set(range(clusters - 4, clusters))          # the superblock copies at the end
+    fixed |= set(range(max(0, clusters - 4), clusters))          # the superblock copies at the end
     fixed |= {c for lcn in _checkpoint_lcns(store) for c in range(lcn, lcn + max(1, 16384 // store.cluster))}
     reserved = {"in the metadata log's reserved space": log_area,
                 "reserved at the start and end of the volume, superblocks and checkpoints": fixed,
@@ -280,7 +318,8 @@ def _check_v1(fs, log):
         return read_page(ref)
 
     store.read_page = recording
-    data = set()
+    blocks = store.readable_clusters          # 16 KiB blocks the image holds (the boot record may claim more)
+    data_runs = []
     try:
         log("walking every table")
         for root in store.checkpoint.roots:
@@ -293,20 +332,20 @@ def _check_v1(fs, log):
         for obj in objects.values():
             try:
                 for key, value in store.walk(obj.root):
-                    data.update(_runs_in(bytes(value), store.size // BLOCK))
+                    data_runs.extend(_run_list_in(bytes(value), blocks))
             except Exception:
                 pass
 
         def on_stream(s):
             for e in s.extents:
-                if not e.sparse and e.vlcn and e.vlcn + e.length <= store.size // BLOCK:
-                    data.update(range(e.vlcn, e.vlcn + e.length))
+                if not e.sparse and e.vlcn and e.vlcn + e.length <= blocks:
+                    data_runs.append((e.vlcn, e.length))
 
         log("reading every file record")
         _walk_files(fs, on_stream)
     finally:
         del store.read_page
-    blocks = store.size // BLOCK
+    data = _expand(data_runs, blocks)
     sb = store.read_clusters(SUPERBLOCK)
     offset, count = struct.unpack_from("<II", sb, 0x50)
     checkpoints = set(struct.unpack_from(f"<{min(count, 4)}Q", sb, offset))
@@ -324,8 +363,9 @@ def _check_v1(fs, log):
         bitmap = value[size - bits // 8:size]
         allocated_clusters.update(start // per_cluster + i for i in range(len(bitmap) * 8)
                                   if i < bits and bitmap[i >> 3] >> (i & 7) & 1)
-    for _key, value in store.walk(store.checkpoint.roots[3]):
-        value = bytes(value)
+    tree3 = [bytes(value) for _key, value in store.walk(store.checkpoint.roots[3])]
+    _check_total([_bounded(value, blocks) for value in tree3], blocks, "block allocator (checkpoint tree 3)")
+    for value in tree3:
         start, count = _bounded(value, blocks)
         at, length = struct.unpack_from("<II", value, 0x30)
         bitmap = value[at:at + length]
@@ -354,9 +394,15 @@ def _bounded(value: bytes, units: int) -> tuple[int, int]:
 
 
 def _runs_in(value: bytes, blocks: int) -> set[int]:
-    """Blocks of the data runs in a 1.x table row: each run is (file offset, length, volume position) and a checksum
-    descriptor (u16 0 or 1, type 0 or 2, size 8, u32 bytes that follow), which is what makes it recognisable."""
-    out = set()
+    """Blocks of the data runs in a 1.x table row (_run_list_in)."""
+    return _expand(_run_list_in(value, blocks), blocks)
+
+
+def _run_list_in(value: bytes, blocks: int) -> list[tuple[int, int]]:
+    """The data runs in a 1.x table row, (first block, count): each run is (file offset, length, volume position) and
+    a checksum descriptor (u16 0 or 1, type 0 or 2, size 8, u32 bytes that follow), which is what makes it
+    recognisable."""
+    out = []
     for at in range(0, len(value) - 31, 8):
         vcn, length, position = struct.unpack_from("<QQQ", value, at)
         present, kind, size, total = struct.unpack_from("<HBBI", value, at + 24)
@@ -365,5 +411,5 @@ def _runs_in(value: bytes, blocks: int) -> set[int]:
             continue
         if (present, kind, total) not in ((0, 0, 0), (1, 2, 8 * length)):
             continue
-        out.update(range(position, position + length))
+        out.append((position, length))
     return out

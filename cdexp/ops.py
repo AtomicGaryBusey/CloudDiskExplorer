@@ -269,10 +269,13 @@ REFS_SLACK_COLUMNS = ["path", "status", "now", "file", "created", "modified", "c
 def _refs_index_slack(session, opts, log) -> Result:
     """index-slack on ReFS: deleted, renamed and moved entries from node slack, and with --old-pages from old copies
     of directory tables anywhere on the volume (cdexp/refs/history.py). --extract writes recovered deleted files."""
+    import contextlib
     import hashlib
+    import struct
 
     from .refs import RefsVolume
-    from .refs.history import scan
+    from .refs.history import chunks, scan
+    from .refs.minstore import RefsError
 
     if isinstance(session.volume.fs, RefsVolume):
         raise SystemExit(f"index-slack: {session.volume.fs.describe()}")
@@ -283,6 +286,34 @@ def _refs_index_slack(session, opts, log) -> Result:
     result = Result("index-slack", [(c, c.replace("_", " ")) for c in REFS_SLACK_COLUMNS], [], {})
     extract = Path(opts.extract) if getattr(opts, "extract", None) else None
     written, taken = [], set()
+    manifest = None
+    if extract is not None:
+        # Chosen before any recovered file is written, and reserved: a deleted file named cdexp-recovered.csv must
+        # not be overwritten by the manifest, nor an earlier run's manifest by this one.
+        n = 1
+        while True:
+            manifest = extract.resolve() / ("cdexp-recovered.csv" if n == 1 else f"cdexp-recovered-{n}.csv")
+            if not manifest.exists() and not manifest.is_symlink():
+                break
+            n += 1
+        taken.add(manifest)
+
+    def recover(hit, target):
+        """Hash the recovered data in chunks, writing it to target if given ("xb": never over an existing file or
+        through a symlink). (sha256, size), or (None, None) if its clusters cannot be read."""
+        sha, size = hashlib.sha256(), 0
+        try:
+            with open(target, "xb") if target is not None else contextlib.nullcontext() as out:
+                for chunk in chunks(fs, hit):
+                    sha.update(chunk)
+                    size += len(chunk)
+                    if out is not None:
+                        out.write(chunk)
+        except (RefsError, struct.error, ValueError):
+            if target is not None:
+                target.unlink(missing_ok=True)
+            return None, None
+        return sha.hexdigest(), size
 
     def rows():
         counts: dict[str, int] = {}
@@ -293,8 +324,9 @@ def _refs_index_slack(session, opts, log) -> Result:
             if hit.status == "stale copy" and not opts.all:
                 continue
             e = hit.entry
-            digest = hashlib.sha256(hit.content).hexdigest() if hit.content is not None else None
-            if extract is not None and hit.content is not None and hit.status == "deleted":
+            digest = target = None
+            recovered = hit.stream is not None
+            if recovered and extract is not None and hit.status == "deleted":
                 # Names come from the evidence ("..", slashes, control characters): files.safe_destination
                 # sanitizes each component, never overwrites, and refuses anything outside the folder.
                 from .files import safe_destination
@@ -302,14 +334,17 @@ def _refs_index_slack(session, opts, log) -> Result:
                 target = safe_destination(extract, {"path": hit.path, "deleted": 1, "ref": fs.pack_id(e.file_id)},
                                           taken)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(hit.content)
-                written.append((hit.path, str(target), len(hit.content), digest))
+            if recovered:
+                digest, size = recover(hit, target)
+                recovered = digest is not None
+                if recovered and target is not None:
+                    written.append((hit.path, str(target), size, digest))
             ns = [(t - 116444736000000000) * 100 if t else None for t in (e.created, e.modified, e.changed, e.accessed)]
             b, m, c, a = (cli._time_full(t) for t in ns)
             yield {"path": hit.path, "status": hit.status, "now": hit.now, "file": f"{e.file_id[0]:#x}:{e.file_id[1]:#x}",
                    "created": b, "modified": m, "changed": c, "accessed": a, "size": 0 if e.is_dir else e.size,
                    "source": hit.source, "page_cluster": hit.page_cluster, "page_clock": hit.page_clock,
-                   "copies": hit.copies, "recovered": None if e.is_dir or hit.status != "deleted" else hit.content is not None,
+                   "copies": hit.copies, "recovered": None if e.is_dir or hit.status != "deleted" else recovered,
                    "sha256": digest,
                    "_seconds": [(t or 0) // 1_000_000_000 for t in (ns[3], ns[1], ns[2], ns[0])], "_ref": fs.pack_id(e.file_id)}
         shown = ", ".join(f"{n} {s}" for s, n in sorted(counts.items()))
@@ -317,10 +352,12 @@ def _refs_index_slack(session, opts, log) -> Result:
         result.notes.append(f"{history.directories} directories, {history.pages_scanned} pages scanned "
                             f"({'node slack and old copies of directory tables' if getattr(opts, 'old_pages', False) else 'node slack only; --old-pages also reads old copies of directory tables (reads the whole volume)'}): "
                             f"{shown or 'nothing found'}" + ("" if opts.all else "; stale copies of live entries not listed (--all)"))
+        if history.inside_live_data:
+            result.notes.append(f"{history.inside_live_data} page(s) that look like directory tables were skipped: "
+                                f"they lie inside a live file's data (that file's content, not an old copy)")
         if extract is not None:
-            manifest = extract / "cdexp-recovered.csv"
             manifest.parent.mkdir(parents=True, exist_ok=True)
-            with open(manifest, "w", encoding="utf-8", newline="") as f:
+            with open(manifest, "x", encoding="utf-8", newline="") as f:
                 f.write("path,file,size,sha256\n")
                 for path, file, size, digest in written:
                     f.write(f"{_csv_line([path, file, size, digest]).rstrip()}\n")

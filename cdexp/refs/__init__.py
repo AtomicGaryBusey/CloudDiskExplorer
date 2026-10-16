@@ -88,6 +88,7 @@ def open_refs(fh):
         fs = Refs1FS(fh) if found.major == 1 else RefsFS(fh)
         fs.list()                      # the root directory must read, or nothing will
         return fs
-    except (RefsError, OSError, ValueError, IndexError, KeyError) as exc:
+    except (RefsError, OSError, ValueError, IndexError, KeyError, struct.error) as exc:
+        # struct.error is not a ValueError: an offset in crafted metadata that points outside its page
         found.reason = f"metadata unreadable ({exc})"
         return found

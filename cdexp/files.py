@@ -333,7 +333,7 @@ def _open_refs(fs, entry, stream: str):
     from .refs.minstore import RefsError
 
     try:
-        found = _refs_deleted(fs, entry) if entry["deleted"] else fs.lookup(entry["path"])
+        found = _refs_found_in(fs, entry)
         if found is None:
             raise ContentsUnavailable(f"ReFS entry {entry['path']} not found")
         if found.is_dir:
@@ -488,8 +488,13 @@ def efs_tail(volume: Volume, entry) -> bytes:
 
 
 def _refs_found(volume: Volume, entry):
-    fs = volume.fs
-    return _refs_deleted(fs, entry) if entry["deleted"] else fs.lookup(entry["path"])
+    return _refs_found_in(volume.fs, entry)
+
+
+def _refs_found_in(fs, entry):
+    """The ReFS entry an index row names: a live one by its path and its packed file ID (two names that differ only
+    in case, or a file and a directory of the same name, each resolve to their own), a deleted one from slack."""
+    return _refs_deleted(fs, entry) if entry["deleted"] else fs.lookup(entry["path"], entry["ref"])
 
 
 def _refs_efs_tail(volume: Volume, entry, size: int, end: int) -> bytes:

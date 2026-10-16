@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import struct
 
-from .fs import RefsFS
+from .fs import RefsFS, Stream
 from .minstore import SUPERBLOCK_LCN, RefsError, boot_checksum
+
+CHUNK = 16 << 20     # integrity streams are read this much at a time
 
 
 def run(fs: RefsFS, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list[dict]]:
@@ -74,7 +76,8 @@ def run(fs: RefsFS, integrity: bool = False, log=lambda *_: None) -> tuple[dict,
             continue
         clock, = struct.unpack_from("<Q", page, 0x68)
         offset, count = struct.unpack_from("<II", page, 0x70)
-        copies.append((lcn, clock, struct.unpack_from(f"<{count}Q", page, offset) if count <= 4 else ()))
+        copies.append((lcn, clock, struct.unpack_from(f"<{count}Q", page, offset)
+                       if count <= 4 and offset + 8 * count <= len(page) else ()))
     if len({c[2] for c in copies}) > 1:
         finding("superblock", "the superblock copies name different checkpoints: "
                 + "; ".join(f"cluster {lcn}: {', '.join(map(str, cps))}" for lcn, _, cps in copies))
@@ -134,31 +137,13 @@ def run(fs: RefsFS, integrity: bool = False, log=lambda *_: None) -> tuple[dict,
 
     # Integrity streams (opt-in: reads the data of every file that has per-cluster checksums).
     if integrity:
-        files = 0
-
-        def walk(oid, path):
-            nonlocal files
-            for e in fs.list(oid):
-                p = f"{path}/{e.name}"
-                if e.is_dir:
-                    walk(e.file_id[0], p)
-                    continue
-                for s in fs.streams(e):
-                    if any(x.digests for x in s.extents):
-                        files += 1
-                        bad_before = len(fs.data_checksums_bad)
-                        fs.read(s)
-                        if len(fs.data_checksums_bad) > bad_before:
-                            finding("integrity", f"{p}{':' + s.name if s.name else ''}: "
-                                                 f"{len(fs.data_checksums_bad) - bad_before} cluster(s) fail their "
-                                                 f"checksum")
         log("reading every integrity stream")
-        walk(0x600, "")
+        files = _integrity(fs, finding)
         coverage["integrity streams"] = (f"{files} stream(s), {fs.data_checksums_ok} clusters ok, "
                                          f"{len(fs.data_checksums_bad)} bad")
     else:
         coverage["integrity streams"] = "not checked (--integrity)"
-    _volume_information(fs, coverage, findings, older)
+    _guarded(_volume_information, fs, coverage, findings, older)
     _allocation(fs, coverage, findings, log)
     return coverage, findings
 
@@ -210,7 +195,8 @@ def run_v1(fs, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list
             finding("superblock", f"the superblock at block {block} fails its self-checksum")
         sequence, = struct.unpack_from("<Q", page, 0x48)
         offset, count = struct.unpack_from("<II", page, 0x50)
-        copies.append((block, sequence, struct.unpack_from(f"<{count}Q", page, offset) if count <= 4 else ()))
+        copies.append((block, sequence, struct.unpack_from(f"<{count}Q", page, offset)
+                       if count <= 4 and offset + 8 * count <= len(page) else ()))
     if len({c[2] for c in copies}) > 1:
         finding("superblock", "the superblock copies name different checkpoints: "
                 + "; ".join(f"block {b}: {', '.join(map(str, cps))}" for b, _, cps in copies))
@@ -249,11 +235,13 @@ def run_v1(fs, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list
             unreadable += 1
             finding("pages", f"the table of object {oid:#x} is unreadable: {exc}")
     records = 0
+    seen = set()
 
     def walk(oid, path, depth=0):
         nonlocal records, unreadable
-        if depth > 64:
+        if depth > 64 or oid in seen:       # each directory once: a crafted one can list itself
             return
+        seen.add(oid)
         try:
             entries = fs.list(oid)
         except RefsError:
@@ -266,7 +254,7 @@ def run_v1(fs, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list
             records += 1
             try:
                 fs.streams(e)                 # reads the record's attribute and run blocks
-            except RefsError as exc:
+            except (RefsError, struct.error) as exc:
                 unreadable += 1
                 finding("pages", f"{path}/{e.name}: its record's blocks are unreadable: {exc}")
     walk(0x600, "")
@@ -284,35 +272,74 @@ def run_v1(fs, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list
                                          f"{len(fs.data_checksums_bad)} bad (CRC-64 per 16 KiB)")
     else:
         coverage["integrity streams"] = "not checked (--integrity)"
-    _volume_information_v1(fs, coverage, findings, set())
+    _guarded(_volume_information_v1, fs, coverage, findings, set())
     _allocation(fs, coverage, findings, log)
     return coverage, findings
 
 
 def _integrity(fs, finding) -> int:
-    """Read every stream that has per-cluster checksums; a cluster that fails is a finding. Returns the count."""
+    """Read every stream that has per-cluster checksums; a cluster that fails is a finding. Returns the count. Each
+    directory is read once (a crafted one can list itself), and a file that cannot be read is a finding, not the end
+    of the check."""
     files = 0
+    seen = set()
+    v1 = getattr(fs, "v1", False)
 
     def walk(oid, path, depth=0):
         nonlocal files
-        if depth > 64:
+        if depth > 64 or oid in seen:
             return
-        for e in fs.list(oid):
+        seen.add(oid)
+        try:
+            entries = fs.list(oid)
+        except (RefsError, struct.error) as exc:
+            finding("integrity", f"{path or '/'}: the directory is unreadable: {exc}")
+            return
+        for e in entries:
             p = f"{path}/{e.name}"
             if e.is_dir:
-                if not e.attributes & 0x400:
+                if not (v1 and e.attributes & 0x400):     # as each reader walked them before (1.x: not followed)
                     walk(e.file_id[0], p, depth + 1)
                 continue
-            for s in fs.streams(e):
-                if any(x.digests for x in s.extents):
-                    files += 1
-                    bad_before = len(fs.data_checksums_bad)
-                    fs.read(s)
-                    if len(fs.data_checksums_bad) > bad_before:
-                        finding("integrity", f"{p}{':' + s.name if s.name else ''}: "
-                                             f"{len(fs.data_checksums_bad) - bad_before} cluster(s) fail their checksum")
+            try:
+                for s in fs.streams(e):
+                    if any(x.digests for x in s.extents):
+                        files += 1
+                        bad_before = len(fs.data_checksums_bad)
+                        _read_checked(fs, s)
+                        if len(fs.data_checksums_bad) > bad_before:
+                            finding("integrity", f"{p}{':' + s.name if s.name else ''}: "
+                                                 f"{len(fs.data_checksums_bad) - bad_before} cluster(s) fail their "
+                                                 f"checksum")
+            except (RefsError, struct.error, ValueError) as exc:
+                finding("integrity", f"{p}: unreadable: {exc}")
     walk(0x600, "")
     return files
+
+
+def _read_checked(fs, stream: Stream) -> None:
+    """Read the clusters of a stream that carry checksums (RefsFS.read checks each one), one extent and CHUNK bytes
+    at a time: a large integrity stream (a virtual machine's disk image) is never held in memory whole."""
+    c, done = fs.cluster, 0
+    for e in stream.extents:
+        if not e.digests:
+            continue
+        lo, hi = max(e.vcn * c, done), min((e.vcn + e.length) * c, stream.size, stream.valid)
+        one = Stream(stream.name, stream.size, stream.valid, extents=[e])
+        for offset in range(lo, hi, CHUNK):
+            fs.read(one, offset, min(CHUNK, hi - offset))
+        done = max(done, hi)
+
+
+def _guarded(section, fs, coverage, findings, older) -> None:
+    """The volume information is read from evidence: a record that does not parse is reported, and the rest of the
+    check (the allocation comparison after it) still runs."""
+    try:
+        section(fs, coverage, findings, older)
+    except Exception as exc:
+        coverage["volume information"] = f"not checked: {type(exc).__name__}: {exc}"
+        findings.append({"check": "volume information", "severity": "inconsistent",
+                         "detail": f"the volume information could not be read: {type(exc).__name__}: {exc}"})
 
 
 def _allocation(fs, coverage, findings, log) -> None:
@@ -352,7 +379,10 @@ def _filetime_text(value: int) -> str:
 
     if not value:
         return "-"
-    when = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=value // 10)
+    try:
+        when = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=value // 10)
+    except OverflowError:        # past the year 9999: not a time Windows wrote; shown as the raw value
+        return f"{value:#x} (not a valid time)"
     return when.strftime("%Y-%m-%dT%H:%M:%S.") + f"{when.microsecond:06d}Z"
 
 

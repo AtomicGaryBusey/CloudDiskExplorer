@@ -33,6 +33,7 @@ keyed by their offset (u32 at key+0x04), the first starting with the usual 60-by
 
 from __future__ import annotations
 
+import bisect
 import struct
 from dataclasses import dataclass, field
 
@@ -88,6 +89,14 @@ class Entry:
     record: bytes | None        # the file's record (None for a directory)
     split: bool                 # the name row is an index entry (moved or hard-linked file)
     deleted: bool = False       # recovered from node slack: the name row is no longer in its directory
+
+
+def entry_name(raw: bytes) -> str:
+    """A name from a directory row, safe to join into a path. ReFS forbids "/" and NUL in names (and "\\", so the
+    escape cannot be mistaken for a real name); a crafted row that has them would otherwise make an index path that
+    names another file. They are shown as \\u002F and \\u0000, as lone surrogates are (names.py)."""
+    name = escape_lone_surrogates(raw.decode("utf-16-le", "surrogatepass"))
+    return name.replace("/", "\\u002F").replace("\0", "\\u0000") if "/" in name or "\0" in name else name
 
 
 def win32_attributes(stored: int) -> int:
@@ -165,7 +174,7 @@ class RefsFS:
         if len(key) < 4 or struct.unpack_from("<H", key)[0] != NAME:
             return None
         flags, = struct.unpack_from("<H", key, 2)
-        name = escape_lone_surrogates(key[4:].decode("utf-16-le", "surrogatepass"))
+        name = entry_name(key[4:])
         if flags == 1:                                   # the record is the value
             if len(value) < 0x98:
                 return None
@@ -266,12 +275,18 @@ class RefsFS:
                 out.append(entry)
         return out
 
-    def lookup(self, path: str) -> Entry | None:
+    def lookup(self, path: str, ref: int | None = None) -> Entry | None:
+        """The entry at path. Names compare without case (as Windows does), but an exact match wins, and every
+        component but the last must be a directory: a file "DOCS" next to a directory "Docs" must not hide
+        /Docs/x. With ref (the index's packed file ID), the last component must also be that file, so two names
+        that differ only in case each open their own data."""
+        parts = [p for p in path.split("/") if p]
         oid, entry = ROOT, None
-        for part in [p for p in path.split("/") if p]:
-            if entry is not None and not entry.is_dir:
-                return None
-            entry = next((e for e in self.list(oid) if e.name.lower() == part.lower()), None)
+        for n, part in enumerate(parts):
+            last = n == len(parts) - 1
+            matches = [e for e in self.list(oid) if e.name.lower() == part.lower()
+                       and (e.is_dir if not last else ref is None or self.pack_id(e.file_id) == ref)]
+            entry = next((e for e in matches if e.name == part), matches[0] if matches else None)
             if entry is None:
                 return None
             oid = entry.file_id[0]
@@ -319,9 +334,9 @@ class RefsFS:
         level, rows = parse_rows(record, 0)
         if level == 0:
             return rows
-        out = []
+        out, seen = [], set()      # one tree: no page twice, however many rows point at it
         for _key, value in rows:
-            out.extend(self.store.walk(PageRef.parse(value)))
+            out.extend(self.store.walk(PageRef.parse(value), seen=seen))
         return out
 
     def efs_metadata(self, entry: Entry) -> bytes | None:
@@ -429,14 +444,17 @@ class RefsFS:
             valid = size
         return Stream(name, size, valid, extents=sorted(self._extents(value, 0), key=lambda e: e.vcn))
 
-    def _extents(self, buf: bytes, base: int, depth: int = 0) -> list[Extent]:
+    def _extents(self, buf: bytes, base: int, depth: int = 0, seen: set | None = None) -> list[Extent]:
         header = base + struct.unpack_from("<I", buf, base)[0]
         if buf[header + 0x0C]:          # an index node: ordinary rows whose values are references to pages
             if depth > 8:
                 raise RefsError("extent tree deeper than 8 levels (a loop?)")
+            seen = set() if seen is None else seen
             out = []
             for _key, value in parse_rows(buf, base)[1]:
-                out.extend(self._extents(self.store.read_page(PageRef.parse(value)), 0x50, depth + 1))
+                ref = PageRef.parse(value)
+                self.store.visit(seen, ref)
+                out.extend(self._extents(self.store.read_page(ref), 0x50, depth + 1, seen))
             return out
         start, count = struct.unpack_from("<II", buf, header + 0x10)
         end, = struct.unpack_from("<I", buf, header + 0x20)
@@ -456,14 +474,15 @@ class RefsFS:
 
     def sharing(self, entry: Entry) -> tuple[int, int]:
         """(clusters of the file's data that other files also point at, clusters of its data)."""
-        shared = self.store.shared()
+        shared = sorted(self.store.shared())     # the shared clusters, not each cluster of each extent
         total = hits = 0
         for stream in self.streams(entry):
             for e in stream.extents:
                 if e.sparse or e.unwritten:
                     continue
                 total += e.length
-                hits += sum(1 for i in range(e.length) if e.vlcn + i in shared)
+                if shared:
+                    hits += bisect.bisect_left(shared, e.vlcn + e.length) - bisect.bisect_left(shared, e.vlcn)
         return hits, total
 
     def cluster_ok(self, data: bytes, digest: bytes) -> bool | None:
