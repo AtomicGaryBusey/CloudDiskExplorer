@@ -541,8 +541,9 @@ def test_volume_information(volume):
     coverage, _ = run(refs_fs.RefsFS(cli.open_any(str(path)), PARTITION))
     version, start = FORMATTED[name]
     line = coverage["volume information"]
-    assert line.startswith(f"created as ReFS {version} at {start}, last mounted as ReFS {version} at ")
-    assert "copy (object 0x501) is identical" in line and "copy (cluster 35) has the same creation time" in line
+    assert line.startswith(f"created {start}, last mounted ") and f"versions {version} and {version}," in line
+    assert "copy (object 0x501) is identical" in line and "the backup (cluster 35): versions" in line
+    assert line.endswith("the same creation time")
     # one byte of the table's version changed: the copies differ, and the versions disagree
     with open(path, "rb") as fh:
         fh.seek(PARTITION)
@@ -558,5 +559,6 @@ def test_volume_information(volume):
         _, findings = run(refs_fs.RefsFS(_OneByteFlipped(path, PARTITION + at - 0x10 + 3), PARTITION))
         details = [f["detail"] for f in findings if f["check"] == "volume information"]
         assert any("and its copy (0x501) differ" in d for d in details), findings
-        seen.update("changed" if "a newer Windows upgraded it" in d else "differ" for d in details)
-    assert seen == {"changed", "differ"}, seen   # object 0x500's version changed: reported as an upgrade
+        seen.update("upgraded" if "upgraded in place" in d else "newer" if "newer than the boot" in d else "differ"
+                    for d in details)
+    assert seen == {"newer", "differ"}, seen   # object 0x500's version made newer than the boot record's

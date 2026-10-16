@@ -66,19 +66,18 @@ what appears to be our own.
 | C6 | Integrity streams: after each run, a descriptor and one CRC-64/NVME per 16 KiB | **Partly published.** The idea (checksums kept with the extents) and, for 3.4, the layout with one CRC-64 per 16 KiB at 64 KiB clusters were published. Our addition: the 1.2 layout and the algorithm | Verma 2012; US9594798B2; Prade 2019, Table 4.38 (3.4) |
 | C7 | 1.2 has no metadata (redo) log | **Implied before, shown here.** Microsoft presents the redo log as a "ReFS v2" (3.x) feature. Our addition: the on-disk confirmation, every block of a 2012 R2 volume accounted for | Tipton, SDC 2015; Das, SDC 2017; Prade 2019 |
 | C8 | Checkpoint tree 2 allocates 64 KiB clusters (rows of 4,096 blocks with a 1,024-bit map); tree 3 allocates 16 KiB blocks | **Published.** These are the medium and small allocators | Nordvik 2019, p. 133 and Table 18; Georges 2018, Listings A.7 and A.13 |
-| C9 | The volume information holds two versions and two times that bracket the format; on 1.2 it is row 0x540's data | **Ours was wrong.** See below | Nordvik 2019, Table 9; Prade 2019, Tables 4.21-4.22; ReFS.bt; Georges 2018 |
+| C9 | The volume information holds two versions and two times that bracket the format; on 1.2 it is row 0x540's data | **Ours was wrong.** Corrected from the sources, then confirmed on a volume we remounted and upgraded. See below | Nordvik 2019, Table 9; Prade 2019, Tables 4.21-4.22; ReFS.bt; Georges 2018 |
 | C10 | A backup boot record in the last sector, three superblocks, two checkpoints, six tree roots | **Partly published** | Prade 2019; Nordvik 2019; ReFS.bt; Ballenthin; Green 2013 (second-hand) |
 | C11 | 64 KiB clusters, 16 KiB metadata blocks, an upcase table of 8 blocks | **Published** | Ballenthin 2012; [MS-FSCC]; Nordvik 2019 |
-| C12 | Windows upgrades the boot record's version whenever it mounts a volume | **Ours was too broad.** See below | 0xbadfca11 and XenoPanther, *Windows ReFS versions*; Georges 2018; Nordvik 2019 |
+| C12 | Windows upgrades the boot record's version whenever it mounts a volume | **Ours was too broad.** An upgrade happens when a newer Windows mounts the volume, and it leaves traces. See below | 0xbadfca11 and XenoPanther, *Windows ReFS versions*; Georges 2018; Nordvik 2019 |
 
 ### C9 corrected: creation and last mount
 
-The record in row 0x520 of object 0x500 holds the following:
+The record in row 0x520 of object 0x500 (copy in 0x501 on 3.x) holds the following:
 
 | Offset | Field |
 |---|---|
-| +0x80 | The ReFS version the volume was created with |
-| +0x82 | The version it was last mounted with |
+| +0x80 | Two ReFS versions (major, minor, major, minor) |
 | +0x84 | Flags |
 | +0x90 | The creation time |
 | +0xA0 | The time of the last mount |
@@ -86,30 +85,69 @@ The record in row 0x520 of object 0x500 holds the following:
 Sources:
 - Nordvik et al. (2019) give the two times this way round. Their example volume was last mounted 86 minutes
   after it was created.
-- Prade et al. (2019) give the two versions this way round. Their labels for the two times are the other way
-  round.
-- Row 0x540 names the block that holds the record as formatting wrote it (Prade et al.).
+- Prade et al. (2019) call the two versions the version at creation and the version at the last mount. Their
+  labels for the two times are the other way round.
+- Row 0x540 names a backup of the record (Prade et al.): cluster 35 on 3.x, a data run to a block on 1.x.
 - The SweetScape template and Georges' tool read 1.x row 0x520 directly.
 
 What we had wrong:
-- We read row 0x540's block on 1.2. That is the copy written at format time, not the live record.
-- We took the two times as a bracket around the format. Our test volumes were never mounted again after
+- We read row 0x540's block on 1.2. That is the backup, not the live record.
+- We took the two times as a bracket around the format. Our test volumes had never been mounted again after
   formatting, so their last-mount time falls within a second of the creation time. That made the bracket reading
   look right.
 
+#### Confirmed on a volume we remounted and upgraded (2026-10-16)
+
+The experiment, run with `tests/azure/seed-refs-upgrade.ps1`:
+1. Windows Server 2019 formatted a ReFS 3.4 volume in a VHD.
+2. It detached the volume, then attached it again 2.5 minutes later.
+3. The disk was then moved to Windows Server 2025, which attached the volume once.
+
+A copy of the VHD was kept after each step (`tests/fixtures/refs-upgrade/`, with Windows' log of every step;
+`tests/test_refs_upgrade.py`). The copies show:
+
+| | After formatting | After the remount on 2019 | After the mount on 2025 |
+|---|---|---|---|
+| Creation time (+0x90) | 00:05:37.42 | 00:05:37.42 | 00:05:37.42 |
+| Last mount (+0xA0) | 00:05:37.93 | 00:08:10.77 | 00:11:35.52 |
+| Versions in row 0x520 | 3.4, 3.4 | 3.4, 3.4 | **3.14, 3.14** |
+| Versions in the backup (cluster 35) | 3.4, 0.0 | 3.4, 3.4 | **3.14, 3.4** |
+| Boot record, its backup | 3.4, 3.4 | 3.4, 3.4 | **3.14, 3.4** |
+
+- **The creation time never changes.** It falls between the start and end of `Format-Volume`.
+- **The last-mount time is each mount's.** On 2019 it came 0.3 s after the script attached the volume. On 2025
+  it matched Windows' event of that mount to within 0.05 s (event 138: the 2025 driver could not apply the 3.4
+  volume's redo log and mounted the volume without it).
+- **The backup of the record is rewritten on each mount.** Only until the first remount is it as formatting
+  left it: flags 0x184, second version 0.0.
+- **Prade et al.'s "version at creation" is not that.** The upgrade rewrote both versions in the table to 3.14.
+- **The upgrade left two traces.** The backup boot record (last sector) and the second version in the backup of
+  the record still say 3.4.
+
 `check-volume` now reports:
-- "created as ReFS a.b at T1, last mounted as ReFS c.d at T2";
-- compares the creation time with formatting's own copy (cluster 35 on 3.x, row 0x540's block on 1.x);
-- notes when the two versions and the boot record disagree.
+- the creation time, the time of the last mount and both version pairs;
+- the backup's versions and last mount, and whether its creation time agrees;
+- an upgrade, when any of those traces names an earlier version, as one note: "upgraded in place to ReFS 3.14
+  from 3.4". Before this change, the changed backup boot record was reported as damage.
+
+**Checked against Nordvik et al.'s own image** (`refs-v1_2.E01`, Mendeley Data):
+- Our reading gives the last mount as 10:55:47.89 UTC, which the paper gives as 10:55:48.
+- We read the creation time as 09:29:50.92. The paper's text says 09:29:39, but the bytes at +0x90 say 09:29:50.92,
+  and the paper itself gives the root directory's creation as 09:29:51. We take 09:29:39 to be a slip in the
+  paper.
 
 Willi Ballenthin's five 2012 snapshots of one 1.1 volume keep the same two times. They were imaged in one session,
-probably without a remount, so they do not test the mount time. We have not seen that time change ourselves.
+probably without a remount.
 
 ### C12 corrected: version upgrades
 
 The *Windows ReFS versions* tables (0xbadfca11, continued by XenoPanther) say a newer Windows upgrades a 3.x
 volume when it mounts it writable. They list no automatic upgrade for 1.x. Georges (2018) and Nordvik et al.
-(2019) saw a 1.2 volume become 3.2 after a Windows update. The code now states both.
+(2019) saw a 1.2 volume become 3.2 after a Windows update.
+
+We saw a 3.4 volume become 3.14 on its first mount by Windows Server 2025. Windows rewrote the boot record's version
+and the volume information's versions. It did not rewrite the backup boot record or the second version in the
+backup of the volume information, so the upgrade can be detected afterwards.
 
 ## ReFS 1.1, checked on Willi Ballenthin's images
 
@@ -122,8 +160,39 @@ reads them as ReFS 1.1 without changes:
   [kernel.org publishes](https://cdn.kernel.org/pub/linux/kernel/v3.x/sha256sums.asc) for it.
 
 The images have no backup boot record in the volume's last sector, which `check-volume` reports as a note. They
-carry no licence, so they are not in the repository. The Mendeley 1.2 images of Nordvik et al. (CC BY 4.0) could
-be added as fixtures with attribution.
+carry no licence, so they are not in the repository.
+
+## Nordvik et al.'s images (Mendeley Data, CC BY 4.0)
+
+We downloaded the four images and checked each against the SHA-256 Mendeley publishes and the MD5 recorded inside
+the E01. We converted them to raw with libewf's `ewfexport`; Cloud Disk Explorer does not read E01 itself. They are
+not in the repository: the largest is 480 MB.
+
+**`refs-v1_2.E01` and `refs-v1_2-3.E01` (ReFS 1.2, 8 GiB and 4 GiB volumes).**
+- Every metadata checksum holds, and the allocation check is clean.
+- `--old-pages` lists a deleted and a renamed file on each.
+- On `refs-v1_2-3` the deleted file is `DeletedFile.txt`, with a size of 0 in the copy we read. For this image
+  the paper (Fig. 20) reports a complete record whose data run had been zeroed. We did not compare the two
+  further.
+
+The paper also recovered `DeletedFile.txt` from `refs-v1_2.E01` by hand. Our reader finds it only in part:
+- **What survives:** the file's name (in a reverse-index row) and its data at entry block 0x7E040.
+- **What is gone:** the record's own row header has been overwritten. The paper describes the spot as a normal
+  record followed directly by a timestamp.
+- **What we read:** our reader recovers whole rows, so it does not rebuild this file.
+- **What changed:** looking for it showed that deleting a node's last rows moves the node's data-area end back
+  over them. The slack walk now goes on past that end, up to the key index. That finds `MSIc9515.tmp` on this
+  image and `/gone/deleted-dir` on our own 1.2 volume in plain node slack, where before they needed a full
+  `--old-pages` read. Every new entry on our volume matches Windows' recorded history.
+- **Still open:** carving a file from a record whose header is gone, from its data-run row.
+
+**`refs-v3_2.E01` (ReFS 3.2).** Our 3.x reader was written for 3.4 to 3.14, but it reads this volume:
+- every checksum holds;
+- `check-volume` reports six earlier copies of metadata pages, as notes;
+- `VeraCrypt Setup 1.23.exe` (34.2 MB) reads back with the SHA-256 VeraCrypt published for that release.
+
+**`refs-v3_2-3-fat32.E01`.** The volume was reformatted as FAT32, which is what this image records. It reads as
+FAT.
 
 ## ReFS 2.x
 

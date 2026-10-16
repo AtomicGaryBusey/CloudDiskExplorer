@@ -20,6 +20,8 @@ class FakeAz:
             kind = args[3].split("/")[-1]
             return [DISK] if kind == "disks" else [SNAP]
         if args[1] == "show":
+            if args[0] == "disk" and "--query" in args and args[args.index("--query") + 1] == "location":   # create_snapshot
+                return "eastus2"
             if args[0] == "disk":
                 return {"id": DISK, "name": "web01-os", "resourceGroup": "rg", "location": "x", "ade": None}
             return {"id": SNAP, "name": "evidence", "resourceGroup": "rg", "location": "x", "ade": None}
@@ -80,3 +82,26 @@ def test_parse_duration():
     assert cli._parse_duration("90m") == 5400
     assert cli._parse_duration("4h") == 14400
     assert cli._parse_duration("120") == 120
+
+
+def test_snapshot_is_made_in_the_disks_region(fake):
+    """az puts a snapshot in the resource group's region unless told: a disk in another region failed
+    ("Target: sourceResourceId") before."""
+    from cdexp import azure
+
+    azure.create_snapshot(DISK)
+    create = next(c for c in fake.calls if c[:2] == ("snapshot", "create"))
+    assert create[create.index("--location") + 1] == "eastus2"
+
+
+def test_az_error_names_the_message_line(monkeypatch):
+    import subprocess
+    import types
+
+    from cdexp import azure
+
+    stderr = "ERROR: (BadRequest) The snapshot must be in the disk's region.\nCode: BadRequest\nTarget: sourceResourceId\n"
+    monkeypatch.setattr(azure.shutil, "which", lambda _: "/usr/bin/az")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: types.SimpleNamespace(returncode=1, stderr=stderr, stdout=""))
+    with pytest.raises(azure.AzureError, match="must be in the disk's region"):
+        azure.az("snapshot", "create")

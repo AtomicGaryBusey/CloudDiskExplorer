@@ -42,8 +42,10 @@ def az(*args: str, subscription: str | None = None, secret_env: dict | None = No
         env.update(secret_env)
     result = subprocess.run(command, capture_output=True, text=True, env=env, encoding="utf-8")
     if result.returncode != 0:
-        message = result.stderr.strip().splitlines()
-        text = message[-1] if message else f"az {' '.join(args)} failed"
+        message = [line.strip() for line in result.stderr.strip().splitlines() if line.strip()]
+        # az ends some errors with a detail line ("Target: ..."): prefer its own "Message:" or "ERROR:" line
+        said = [line for line in message if line.startswith(("Message:", "ERROR:"))]
+        text = (said[0] if said else message[-1]) if message else f"az {' '.join(args)} failed"
         for name, value in (secret_env or {}).items():
             if name != "AZURE_STORAGE_ACCOUNT":
                 text = text.replace(value, "<redacted>")
@@ -121,7 +123,10 @@ def create_snapshot(disk_id: str, name: str | None = None) -> str:
     parts = parse_id(disk_id)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     name = name or f"cdexp-{parts['name'][:50]}-{stamp}"
+    # In the disk's region: without --location az uses the resource group's, which a disk need not share
+    location = az("disk", "show", "--ids", disk_id, "--query", "location", subscription=parts["sub"])
     result = az("snapshot", "create", "-g", parts["rg"], "-n", name, "--source", disk_id, "--incremental", "true",
+                *(("--location", location) if location else ()),
                 "--tags", "created-by=CloudDiskExplorer", f"cdexp-source={parts['name']}", f"cdexp-created={stamp}",
                 subscription=parts["sub"])
     return result["id"]

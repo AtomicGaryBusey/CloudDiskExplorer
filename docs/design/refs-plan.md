@@ -164,18 +164,24 @@ ReFS 1.x (Server 2012 and 2012 R2) is a different format; phase 6 (below) reads 
   metadata page on the 2019 volume. Unexplained but on every clean 3.x volume, with no pointer to them: a record
   at cluster 35 that starts at byte 128 with the ReFS version and a time, and two clusters of type-1 MLog records
   before the log's space; reported as a baseline, not as findings.
-- **The two unexplained structures, explained (2026-10-14; corrected the same day).** Cluster 35 is the volume
-  information as formatting wrote it; row 0x540 of the volume-information object (0x500) names it (Prade et al.,
-  FAU CS-2019-05, Table 4.22). The live record is object 0x500's row 0x520 (copy 0x501): the version the volume
-  was created with and the version it was last mounted with, flags, the creation time and the time of the last
-  mount (Nordvik et al. 2019, Table 9; Prade et al., Table 4.21). On 1.x the same holds: row 0x520 is the live
-  record and row 0x540 a data run to formatting's copy. We first read the two times as a bracket around the
-  format and, on 1.2, read formatting's copy: our test volumes were never mounted again, so the last mount falls
+- **The two unexplained structures, explained (2026-10-14; corrected the same day).** Cluster 35 is a backup of the
+  volume information, rewritten on each mount (as formatting wrote it only until the first remount; see the entry of
+  2026-10-16 below); row 0x540 of the volume-information object (0x500) names it (Prade et al.,
+  FAU CS-2019-05, Table 4.22). The live record is object 0x500's row 0x520 (copy 0x501): two versions, flags, the creation time and the time
+  of the last mount (Nordvik et al. 2019, Table 9; Prade et al., Table 4.21). On 1.x the same holds: row 0x520 is the live
+  record and row 0x540 a data run to the backup. We first read the two times as a bracket around the
+  format and, on 1.2, read the backup: our test volumes were never mounted again, so the last mount falls
   within a second of the creation and both readings fit. The survey of prior work showed the error; `check-volume`
-  now reports the creation time and the last mount, compares the creation time with formatting's copy, and notes
+  now reports the creation time and the last mount, compares the creation time with the backup, and notes
   when the two versions and the boot record disagree. The two type-1 MLog clusters are two copies of one record,
   identical but for two generation counters one apart, written alternately: probably the log's restart area (as
   NTFS keeps two restart pages); not decoded further. Both stay in the allocation baseline, now named.
+- **Remount and upgrade watched (2026-10-16).** A volume formatted on Windows Server 2019 (3.4), remounted there,
+  then mounted by Server 2025: the last-mount time follows each mount, the backup of the volume information
+  (cluster 35) is rewritten on each mount, and the upgrade to 3.14 leaves the backup boot record and the backup's
+  second version at 3.4, which `check-volume` reports as an upgrade (`tests/fixtures/refs-upgrade/`,
+  [findings](../findings/refs-1x-2x-prior-work.md)). Nordvik et al.'s 1.2 and 3.2 images read cleanly; looking for
+  their `DeletedFile.txt` showed node slack also lies past a node's data-area end, which is now read.
 - **ReFS 1.2 has no metadata log (2026-10-14).** Microsoft presents the redo log as a "ReFS v2" (3.x) feature
   (J.R. Tipton, SNIA SDC 2015); this is the on-disk check. libfsrefs lists the log information object (0x9) for format
   version 3 only, and its version 1 checkpoint has no field like version 3's "oldest log record". To check rather

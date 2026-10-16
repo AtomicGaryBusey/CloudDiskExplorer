@@ -7,7 +7,9 @@ the volume serial number at 0x38. A newer Windows upgrades a 3.x volume when it 
 "Windows ReFS versions" tables by 0xbadfca11 and XenoPanther), so on 3.x the version is that of the newest
 Windows that wrote to it. For 1.x the reports differ: those tables list no automatic upgrade, while Georges
 (MSc thesis, NTNU, 2018) and Nordvik et al. (2019) saw a 1.2 volume become 3.2 after a Windows update. The
-volume information records both the version at creation and at the last mount (check.py).
+volume information records two versions and the time of the last mount (check.py). An upgrade we watched
+(3.4 -> 3.14, Windows Server 2025) rewrote this boot record but not its backup in the volume's last sector, which
+check-volume reports with the other traces of the upgrade (tests/fixtures/refs-upgrade/).
 
 Major version 2 (2.0) and the preview versions 7.2 to 22.2 were written only by 2014-2015 preview builds of
 Windows 10 and Windows Server 2016; released Windows does not mount them. They are recognized and refused.

@@ -1,0 +1,10 @@
+{
+ "windows": "10.0.17763",
+ "format_start": "2026-10-16T00:05:37.0736261Z",
+ "format_end": "2026-10-16T00:05:39.8150982Z",
+ "refsinfo_2019_format": "REFS Volume Serial Number :       0x12b212bbb212a2f1\r\nREFS Version   :                  3.4\r\nNumber Sectors :                  0x00000000003e0000\r\nTotal Clusters :                  0x000000000007c000\r\nFree Clusters  :                  0x00000000000379f8\r\nTotal Reserved :                  0x0000000000018518\r\nBytes Per Sector  :               512\r\nBytes Per Physical Sector :       512\r\nBytes Per Cluster :               4096\r\nChecksum Type:                    CHECKSUM_TYPE_NONE\r\n\r\n",
+ "dismount1": "2026-10-16T00:05:39.9401839Z",
+ "mount2": "2026-10-16T00:08:10.4586112Z",
+ "refsinfo_2019_remount": "REFS Volume Serial Number :       0x12b212bbb212a2f1\r\nREFS Version   :                  3.4\r\nNumber Sectors :                  0x00000000003e0000\r\nTotal Clusters :                  0x000000000007c000\r\nFree Clusters  :                  0x00000000000379df\r\nTotal Reserved :                  0x0000000000018520\r\nBytes Per Sector  :               512\r\nBytes Per Physical Sector :       512\r\nBytes Per Cluster :               4096\r\nChecksum Type:                    CHECKSUM_TYPE_NONE\r\n\r\n",
+ "dismount2": "2026-10-16T00:08:15.6919967Z"
+}

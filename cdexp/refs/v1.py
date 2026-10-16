@@ -117,7 +117,8 @@ def parse_rows1(buf: bytes, base: int) -> tuple[int, list[tuple[int, bytes, byte
 def all_rows1(buf: bytes, base: int):
     """Every row a 1.x node still holds, live or not: (live, key, value). As on 3.x, rows sit one after another
     from the header's first-row offset (+0x00) to its data-area end (+0x04), and the key index names only the live
-    ones; the others (flag 0x4, "free" in libfsrefs) are deleted or superseded rows not overwritten yet."""
+    ones; the others (flag 0x4, "free" in libfsrefs) are deleted or superseded rows not overwritten yet. As on 3.x
+    the walk goes on past the data-area end, up to the key index, while rows still parse (minstore.all_rows)."""
     header = base + struct.unpack_from("<I", buf, base)[0]
     if header + 0x20 > len(buf):
         return
@@ -126,10 +127,10 @@ def all_rows1(buf: bytes, base: int):
     live = set()
     if end >= start and (end - start) // 4 == count and header + end <= len(buf):
         live = {header + struct.unpack_from("<H", buf, header + start + 4 * i)[0] for i in range(count)}
-    pos, stop = header + first, min(header + used, len(buf))
+    pos, stop = header + first, min(header + max(used, start), len(buf))
     while pos + 16 <= stop:
         size, key_offset, key_length, _flags, value_offset, value_length = struct.unpack_from("<IHHHHH", buf, pos)
-        if size < 16 or pos + size > len(buf) or key_offset + key_length > size or value_offset + value_length > size:
+        if size < 16 or pos + size > stop or key_offset + key_length > size or value_offset + value_length > size:
             break
         yield (pos in live, bytes(buf[pos + key_offset:pos + key_offset + key_length]),
                bytes(buf[pos + value_offset:pos + value_offset + value_length]))

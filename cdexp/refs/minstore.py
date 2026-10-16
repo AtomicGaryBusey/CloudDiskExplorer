@@ -432,7 +432,10 @@ def parse_rows(buf: bytes, base: int) -> tuple[int, list[tuple[bytes, bytes]]]:
 def all_rows(buf: bytes, base: int):
     """Every row a node still holds, live or not: (live, key, value). Rows are stored one after another from the
     header's first-row offset (+0x00) to its data-area end (+0x04); the key index names only the live ones, so the
-    others are deleted or superseded rows that ReFS has not overwritten yet (node slack)."""
+    others are deleted or superseded rows that ReFS has not overwritten yet (node slack). Deleting the last rows
+    moves the data-area end back over them, so the walk goes on past it, up to the key index, while rows still
+    parse (found on Nordvik et al.'s ReFS 1.2 image, where the deleted DeletedFile.txt they recovered by hand sits
+    there; docs/findings/refs-1x-2x-prior-work.md)."""
     header = base + struct.unpack_from("<I", buf, base)[0]
     if header + 0x24 > len(buf):
         return
@@ -442,10 +445,10 @@ def all_rows(buf: bytes, base: int):
     live = set()
     if end >= start and (end - start) // 4 == count and header + end <= len(buf):
         live = {header + struct.unpack_from("<H", buf, header + start + 4 * i)[0] for i in range(count)}
-    pos, stop = header + first, min(header + used, len(buf))
+    pos, stop = header + first, min(header + max(used, start), len(buf))
     while pos + 16 <= stop:
         size, key_offset, key_length, _r, value_offset, value_length = struct.unpack_from("<IHHHHH", buf, pos)
-        if size < 16 or pos + size > len(buf) or key_offset + key_length > size or value_offset + value_length > size:
+        if size < 16 or pos + size > stop or key_offset + key_length > size or value_offset + value_length > size:
             break
         yield (pos in live, bytes(buf[pos + key_offset:pos + key_offset + key_length]),
                bytes(buf[pos + value_offset:pos + value_offset + value_length]))

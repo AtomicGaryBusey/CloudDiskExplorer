@@ -223,7 +223,7 @@ Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in th
 9660 (with Joliet and Rock Ridge), UDF and APFS on the volumes described above. A volume that is
 recognized but cannot be read says why in `info`, for example
 `UDF tree of the optical image (not readable yet: *UDF Sparable Partition partitions are not supported yet)`
-or `APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (and 1.1, checked on Willi Ballenthin's 2012 sample images) are
+or `APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
 browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
 journal is read by `journal`); a ReFS volume whose metadata cannot be
 read is listed with the reason, for example `ReFS 3.7, 64 KiB clusters, serial ...: metadata unreadable (...)`,
@@ -1224,13 +1224,13 @@ them (`cdexp/refs/check.py`). Each passed on all the test volumes (Windows Serve
 | `tables` | The two copies of the container table, or of the object table, list different keys |
 | `pages` | A metadata page of any table fails its checksum (CRC-64/NVME or SHA-256), or a table is unreadable |
 | `integrity` | With `--integrity`: a cluster of an integrity stream fails its checksum. This reads the data of every such file, so it is off by default |
-| `volume information` | The volume information's two copies differ; the version it was created with, the version it was last mounted with and the boot record's disagree (a newer Windows upgraded it); or the record as formatting wrote it gives another creation time. Its coverage line gives the creation time and the time of the last mount (the layout published by Nordvik et al. 2019 and Prade et al. 2019; see [prior work](../findings/refs-1x-2x-prior-work.md)) |
+| `volume information` | The volume information's two copies differ, or its backup (row 0x540's cluster) gives another creation time; or the volume was upgraded in place: the backup boot record or the backup of the volume information names an earlier ReFS version (a note: a newer Windows mounted it; Windows rewrites the boot record's version but not its backup's). Its coverage line gives the creation time and the time of the last mount (the layout published by Nordvik et al. 2019 and Prade et al. 2019; see [prior work](../findings/refs-1x-2x-prior-work.md)) |
 | `allocation` | The allocators mark a cluster in use that holds data but that nothing on the volume points at (a note), or mark a cluster free that a table or a file uses (inconsistent). It reads the metadata and only the few clusters that are allocated with nothing pointing at them |
 
 The `allocation` coverage line accounts for every allocated cluster (on ReFS 1.x, every 16 KiB block):
 referenced by a table, a file or a system object; the metadata log's reserved space; the boot area, superblocks
 and checkpoints; pages only the older checkpoint still reaches; structures that are on every clean test volume
-without a pointer (the volume information as formatting wrote it, at cluster 35; the metadata log's two control
+without a pointer (the backup of the volume information, at cluster 35; the metadata log's two control
 records, written alternately); and what is left,
 all-zero or holding data. On the test volumes nothing is in use and marked free, and the only allocated data
 nothing points at is one earlier copy of a metadata page on the Server 2019 volume. How the allocators are read
@@ -1400,7 +1400,8 @@ cdexp index-slack web01 --format bodyfile >> timeline.body
 A ReFS directory is a B+ tree of pages. Two places keep entries that are gone from it
 (`cdexp/refs/history.py`):
 
-- **Node slack** (always read): a directory page keeps rows that are no longer in its key index. Windows
+- **Node slack** (always read): a directory page keeps rows that are no longer in its key index, also past
+  its data-area end, which deleting the last rows moves back over them. Windows
   truncates a file before deleting it, so the copy left there usually has the name, times and size but not
   where the data was; small files whose data is inline in the record come back whole.
 - **Old pages** (`--old-pages`; **reads every cluster of the volume**): ReFS writes a changed page to a new

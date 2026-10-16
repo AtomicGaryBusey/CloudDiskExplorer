@@ -122,10 +122,15 @@ def test_deleted_renamed_and_moved_entries(fs, manifest):
     from cdexp.refs.history import scan
 
     deleted = {a["path"]: a["sha256"] for a in manifest["actions"] if a["op"] == "delete"}
-    slack = {h.path: h.status for h in scan(fs).hits}
-    # Node slack: what the directory blocks still hold (Windows truncates before deleting, so no data there).
+    hits = scan(fs).hits
+    slack = {h.path: h.status for h in hits if h.status != "stale copy"}
+    # Node slack: what the directory blocks still hold (Windows truncates before deleting, so no data there),
+    # also past each node's data-area end, where deleting the last rows leaves them (the deleted folder is there)
     assert slack == {"/docs/before-rename.txt": "renamed", "/docs/moving.txt": "moved",
-                     "/gone/deleted-100k.bin": "deleted", "/gone/deleted-small.txt": "deleted"}
+                     "/gone/deleted-100k.bin": "deleted", "/gone/deleted-small.txt": "deleted",
+                     "/gone/deleted-dir": "deleted"}
+    live = {e["path"] for e in manifest["entries"]}
+    assert {h.path for h in hits if h.status == "stale copy"} <= live   # older copies of rows of live entries
     # Old copies of directory blocks: every deleted file back, byte for byte, the deleted folder's too.
     old = {h.path: h for h in scan(fs, old_pages=True).hits if h.status == "deleted"}
     assert set(old) == set(deleted) | {"/gone/deleted-dir"}
@@ -255,10 +260,10 @@ def test_allocator_rows_are_bounded():
 def test_volume_information(image, capsys):
     cli.main(["check-volume", str(image)])
     # the live record is row 0x520 (as in the SweetScape ReFS.bt template and Georges' tool); row 0x540 names the
-    # block holding the record as formatting wrote it (flags 0x184 there, 0x180 here)
-    assert ("volume information: created as ReFS 1.2 at 2026-10-14T02:39:31.246472Z, last mounted as ReFS 1.2 at "
-            "2026-10-14T02:39:31.644845Z (UTC), flags 0x180; formatting's own copy (block 204, named by row 0x540) "
-            "has the same creation time") in capsys.readouterr().out
+    # block holding the backup of the record (flags 0x184 there, 0x180 here: as formatting left it)
+    assert ("volume information: created 2026-10-14T02:39:31.246472Z, last mounted 2026-10-14T02:39:31.644845Z "
+            "(UTC); versions 1.2 and 1.2, flags 0x180; the backup (block 204, named by row 0x540): versions 1.2 and "
+            "0.0, last mounted 2026-10-14T02:39:31.644845Z, the same creation time") in capsys.readouterr().out
 
 
 def test_preview_versions_are_named_and_refused(image):

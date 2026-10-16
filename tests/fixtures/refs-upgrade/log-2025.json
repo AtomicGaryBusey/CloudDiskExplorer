@@ -1,0 +1,18 @@
+{
+ "windows": "10.0.26100",
+ "note": "mounted at about 00:11:50 by stage-2025.ps1, which stopped before writing (no drive letter)",
+ "attached": true,
+ "event_138": "2026-10-16T00:11:35.5571802Z 138 The file system was unable to open redo log for the media backing volume G:. Log redo failed with status \"Unknown NTSTATUS Error code: 0xc03d0202\" . The volume is being mounted without the log applied.",
+ "refsinfo_2025_mount": "REFS Volume Serial Number :                0x12b212bbb212a2f1\r\nREFS Volume Version :                      3.14\r\nREFS Driver Maximum Supported Version :    3.14\r\nNumber Sectors :                           0x00000000003e0000\r\nTotal Clusters :                           0x000000000007c000\r\nFree Clusters  :                           0x00000000000379aa\r\nTotal Reserved :                           0x0000000000018558\r\nBytes Per Sector  :                        512\r\nBytes Per Physical Sector :                512\r\nBytes Per Cluster :                        4096\r\nFast Tier Data Fill Percentage :           0.0%\r\nSlow Tier Data Fill Percentage :           0.0%\r\nFast Tier to Slow Tier Rate (Clusters/s) : 0\r\nMetadata Checksum Type :                   CHECKSUM_TYPE_CRC64\r\nData Checksum Type :                       CHECKSUM_TYPE_NONE\r\n\r\n",
+ "files": [
+  "a-2019-first.txt",
+  "b-2019-remount.txt",
+  "c-2025.txt"
+ ],
+ "dismount3": "2026-10-16T00:13:39.3719508Z",
+ "hashes": {
+  "stage2-upgraded.vhd": "605AB8FCEEDDD5AA56A79DCCE5759878DC4B871EA22575475EF22D7F972FBAFC",
+  "stage1-remounted.vhd": "75E01891352ADD6A7E9BB41AD627177F4EDE2753127C2E7B9ADCADD4F8F3B9DF",
+  "stage0-formatted.vhd": "0CCA35F0BEAF87AB81D4989EA602D5F034E3C29F496821259C590187BEEF4704"
+ }
+}
