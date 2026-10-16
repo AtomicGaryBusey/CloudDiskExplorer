@@ -608,8 +608,11 @@ def _prefetch_refs(volume: Volume, disk, fs, log) -> None:
                     pass
         return out
 
-    level = 0
+    level, seen = 0, set()
     while refs and level < 8:
+        # Each page once: index rows of a crafted volume can all point at the same child, and the list would grow
+        # as N**level.
+        refs = [r for r in refs if r.lcns[0] not in seen and not seen.add(r.lcns[0])]
         disk.prefetch_ranges(ranges(refs), _progress(log, f"directory tables, level {level}"))
         children = []
         for ref in refs:
@@ -691,7 +694,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     from .refs.history import scan
 
     deleted = 0
-    for hit in scan(fs).hits:
+    for hit in scan(fs, content=False).hits:      # names only: the data of deleted files is not read here
         if hit.status != "deleted":
             continue
         e = hit.entry

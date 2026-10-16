@@ -957,7 +957,7 @@ def cmd_stat(args):
         from .refs.fs import RefsFS
 
         if isinstance(session.volume.fs, RefsFS):
-            found = session.volume.fs.lookup(row["path"])
+            found = session.volume.fs.lookup(row["path"], row["ref"])
             if found is not None:
                 shared, total = session.volume.fs.sharing(found)
                 if shared:

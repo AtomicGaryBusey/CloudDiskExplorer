@@ -463,8 +463,8 @@ def test_extract_never_writes_outside_its_folder(volume, tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     real = history.scan
 
-    def hostile(fs, old_pages=False, log=None):
-        found = real(fs, old_pages=old_pages)
+    def hostile(fs, old_pages=False, log=None, **options):
+        found = real(fs, old_pages=old_pages, **options)
         for hit in found.hits:
             if hit.path == "/gone/deleted-small.txt":
                 hit.path = "/../../escaped.txt"
