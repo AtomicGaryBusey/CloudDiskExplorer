@@ -5,6 +5,25 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### XFS directories with large directory blocks
+- XFS can use directory blocks larger than its file system blocks (`mkfs.xfs -n size=16384`); Amazon Linux 2023's
+  root file system does. dissect.xfs reads directories in file system blocks, so such a one-block directory listed
+  as empty and a larger one lost about three quarters of its names, silently: on a real Amazon Linux 2023 root
+  disk, `/etc` was empty and the index held 22,042 of its entries. `cdexp/xfsfix.py` now reads whole directory
+  blocks and tells a one-block directory from a data block by its magic: the same disk indexes 50,977 entries,
+  every inode in use but the two realtime metadata inodes. Test image: `tests/fixtures/make-xfs-dirblocks.sh`.
+  Indexes are rebuilt once (schema 11).
+
+### AWS and Google Cloud artifact sets checked on real guests
+- On 2026-10-16, Amazon Linux 2023 and Windows Server 2022 on EC2 (after user data and a Run Command), and Debian 12
+  and Windows Server 2022 on Compute Engine (after a startup script), were snapshotted and read with cdexp. The
+  sets found the Run Command scripts and their output, the user data as run with its output, EC2Launch's
+  configuration, the account the Google guest agent made, the startup script's output in the journal and the
+  Application event log, and the metadata server's mTLS key. Added from what was there: SSM's `runtimeconfig` and
+  update records and AWS's image-build logs (Windows), the journal and every `sshd_config.d` file (Linux), and
+  `C:\Windows\SystemTemp\metadata-scripts*`, where Google's runner puts scripts on Server 2022. Details in
+  [docs/forensics/aws-gcp-artifacts.md](docs/forensics/aws-gcp-artifacts.md#checked-on-real-guests).
+
 ### FAT short names in lower case
 - A FAT name such as `agent.log` or `config` that fits 8.3 gets no long name: Windows stores it in capitals and
   marks it lower case with two bits of the entry's reserved byte (DIR_NTRes 0x08 for the name, 0x10 for the

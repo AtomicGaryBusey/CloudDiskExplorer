@@ -9,6 +9,8 @@ maintainer's (the project owner's) decision first.
 |---|---|---|---|
 | [ntfstool](https://github.com/thewhiteninja/ntfstool) | `usn.analyze` rules match file names case-sensitively (`RE2::FullMatch` on the UTF-8 name), but NTFS names are case-insensitive. Its own default rule `mimikatz\.exe(-([A-F0-9]{8}).pf)?` cannot match the Prefetch file Windows writes, `MIMIKATZ.EXE-1A2B3C4D.pf` (upper-case name, upper-case hash) | `Sources/Utils/usn_rules.cpp`, `USNRule::match`; `Rules/default.json`. `journal --rules` matches ignoring case (`tests/test_journal.py::test_default_rules_load`) | Kept to consider; not filed |
 | [dissect.cstruct](https://github.com/fox-it/dissect.cstruct) | `Wchar._read_array` and `_read_0` decode UTF-16 strictly, so an NTFS `$FILE_NAME` holding a lone surrogate (which NTFS allows) raises `UnicodeDecodeError`, and the whole MFT record, the file's data included, cannot be read through dissect.ntfs. `surrogatepass` (or a configurable error handler) would keep such names | `tests/fixtures/make-emoji.sh` builds one; workaround `cdexp/names.py::patch_wchar` | Kept to consider; not filed |
+| [dissect.xfs](https://github.com/fox-it/dissect.xfs) | `INode.iterdir` reads extent- and B+tree-format directories in file system blocks and ignores `sb_dirblklog`. With 16 KiB directory blocks on 4 KiB blocks (Amazon Linux 2023's root file system), a one-block directory lists as empty and a larger one loses about three quarters of its names, with no error. It also takes one extent to mean a one-block directory | `tests/fixtures/make-xfs-dirblocks.sh` (dissect alone: 0 of 150 and 800 of 3000 names); an Amazon Linux 2023 root disk indexed 22,042 entries, 50,977 with `cdexp/xfsfix.py` (49,651 of 49,653 inodes in use) | Kept to consider; not filed |
+| [dissect.fat](https://github.com/fox-it/dissect.fat) | Ignores the DIR_NTRes case bits (0x08, 0x10), so a lower-case 8.3 name such as `agent.log` shows as `AGENT.LOG` | `tests/test_fat_names.py`; workaround `cdexp/fatfix.py` | Kept to consider; not filed |
 | [dissect.fat](https://github.com/fox-it/dissect.fat) | `iterdir()` of the root yields the volume label entry; callers must check `is_volume_id()` | `tests/test_emoji.py` (`EMOJIFAT` was listed as a file) | Possibly by design; not filed |
 | [dissect.ntfs](https://github.com/fox-it/dissect.ntfs), [dissect.volume](https://github.com/fox-it/dissect.volume), [dissect.xfs](https://github.com/fox-it/dissect.xfs), [dissect.util](https://github.com/fox-it/dissect.util) | Pull requests for the issues already filed (#60, #67, #55, #144; evidence on dissect.ntfs#59) | Our workarounds in `cdexp/*fix.py` | Issues filed; pull requests need Fox-IT's CLA |
 
@@ -33,7 +35,6 @@ Done on 2026-10-12 (see [docs/design/aws.md](docs/design/aws.md)). Still open:
 - `aws preserve` into another account: not supported yet; it needs a second account to build and test against.
 - Browse S3 buckets for disk images, like `azure blobs`. A presigned S3 URL opens as an HTTPS source (checked live
   2026-10-16).
-- Check the `aws-windows` and `aws-linux` sets against a real instance that ran a Run Command and user data.
 - **Reminder, 2026-10-19:** ask the owner whether to keep the AWS test snapshot `cdexp-multifs` (1 GiB, us-east-2, made by `tests/aws/make-snapshot.py`) or delete it.
 
 ## Google Cloud support
@@ -48,8 +49,6 @@ snapshot (`gcp-snapshot:PROJECT/ID`), so opening the same snapshot again reuses 
   its use first.
 - Browse Cloud Storage buckets for disk images, like `azure blobs`. A signed Cloud Storage URL opens as an HTTPS
   source (checked live 2026-10-16).
-- Check the `gcp-windows` and `gcp-linux` sets against a real VM that ran a startup script; confirm the inferred
-  script and OS Config folders.
 - Test resources in the owner's test project: disk `cdexp-test-multifs` and snapshot
   `cdexp-test-multifs-snap` (1 GiB, the multi-filesystem fixture).
 

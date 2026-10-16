@@ -88,8 +88,8 @@ TARGETS: dict[str, dict] = {
         ],
     },
     # The AWS and Google Cloud paths below come from the vendors' documentation and agent source code; each is cited
-    # in docs/forensics/aws-gcp-artifacts.md. Paths marked "inferred" follow from the cited code but are not
-    # spelled out by the vendor.
+    # in docs/forensics/aws-gcp-artifacts.md, which also says which ones were seen on real guests (2026-10-16).
+    # Paths marked "inferred" follow from the cited code but are not spelled out by the vendor.
     "aws-windows": {
         "description": "AWS guest artifacts on Windows: SSM Agent (Run Command scripts and output, sessions), "
                        "EC2Launch v2/v1, EC2Config, user data, CloudWatch agent, AWS CLI credentials",
@@ -98,6 +98,7 @@ TARGETS: dict[str, dict] = {
             "/ProgramData/Amazon/SSM/Logs/**",
             "/ProgramData/Amazon/SSM/InstanceData/*/document/**", "/ProgramData/Amazon/SSM/InstanceData/*/session/**",
             "/ProgramData/Amazon/SSM/InstanceData/Vault/**", "/ProgramData/Amazon/SSM/LocalCommands/**",
+            "/ProgramData/Amazon/SSM/runtimeconfig/**", "/ProgramData/Amazon/SSM/Update/*",   # identity; agent updates
             "/Program Files/Amazon/SSM/amazon-ssm-agent.json", "/Program Files/Amazon/SSM/seelog.xml",
             "/Program Files/Amazon/SSM/credentials",
             # EC2Launch v2: agent-config.yml (may hold an admin password), logs with user data output, state,
@@ -110,6 +111,8 @@ TARGETS: dict[str, dict] = {
             "/ProgramData/Amazon/EC2-Windows/Launch/Sysprep/**",
             "/Program Files/Amazon/Ec2ConfigService/Settings/**", "/Program Files/Amazon/Ec2ConfigService/Logs/**",
             "/ProgramData/Amazon/Ec2Config/InstanceData/**", "/ProgramData/Amazon/Ec2Config/Update/UpdateContext.json",
+            # AWS's own image build (AWSUpdateWindowsInstance): its logs and state
+            "/ProgramData/Amazon/AWSUpdateWindowsInstance/**",
             # CloudWatch agent
             "/ProgramData/Amazon/AmazonCloudWatchAgent/Logs/**", "/ProgramData/Amazon/AmazonCloudWatchAgent/*.json",
             "/ProgramData/Amazon/AmazonCloudWatchAgent/*.toml", "/ProgramData/Amazon/AmazonCloudWatchAgent/*.yaml",
@@ -129,12 +132,13 @@ TARGETS: dict[str, dict] = {
             "/etc/amazon/**",
             # cloud-init: raw user data (kept after the run), its output and state
             "/var/lib/cloud/**", "/var/log/cloud-init*.log", "/etc/cloud/**",
-            # EC2 Instance Connect: its scripts and the sshd hook (its log lines go to the authpriv log)
+            # EC2 Instance Connect: its scripts and the sshd hook (Amazon Linux 2023: in sshd_config itself). Its log
+            # lines go to the authpriv log, which on Amazon Linux 2023 is only the journal
             "/opt/aws/bin/eic_*", "/usr/share/ec2-instance-connect/**",
-            "/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/60-ec2-instance-connect.conf",
+            "/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/*.conf",
             "/lib/systemd/system/ssh*.service.d/ec2-instance-connect.conf",
             "/usr/lib/systemd/system/ssh*.service.d/ec2-instance-connect.conf",
-            "/var/log/secure*", "/var/log/auth.log*",
+            "/var/log/secure*", "/var/log/auth.log*", "/var/log/journal/**",
             # CloudWatch agent
             "/opt/aws/amazon-cloudwatch-agent/logs/**", "/opt/aws/amazon-cloudwatch-agent/etc/**",
             "/opt/aws/amazon-cloudwatch-agent/bin/config.json",
@@ -148,21 +152,23 @@ TARGETS: dict[str, dict] = {
         "patterns": [
             # Guest agent: config; state, including the metadata server's mTLS client key
             "/Program Files/Google/Compute Engine/instance_configs.cfg", "/ProgramData/Google/Compute Engine/**",
-            # Startup and shutdown scripts are downloaded to SYSTEM's temp folder and deleted after they run
-            # (inferred location; use --deleted). Their output goes to the Application event log.
-            "/Windows/Temp/metadata-scripts*/**",
+            # Startup and shutdown scripts are downloaded to SYSTEM's temp folder and deleted after they run (use
+            # --deleted). Server 2022: C:\Windows\SystemTemp (seen); older Windows: the other two (inferred).
+            # Their output goes to the Application event log.
+            "/Windows/SystemTemp/metadata-scripts*/**", "/Windows/Temp/metadata-scripts*/**",
             "/Windows/System32/config/systemprofile/AppData/Local/Temp/metadata-scripts*/**",
             "/Windows/System32/winevt/Logs/Application.evtx",
             # Sysprep and specialize; the SOFTWARE hive holds the windows-keys record (HKLM\SOFTWARE\Google)
             "/Program Files/Google/Compute Engine/sysprep/**", "/Windows/Panther/unattend.xml",
             "/Windows/System32/Sysprep/Panther/**", "/Windows/System32/config/SOFTWARE",
-            # OS Config agent (the SYSTEM profile location is inferred) and its managed repositories
+            # OS Config agent (state in SYSTEM's profile) and its managed repositories
             "/Windows/System32/config/systemprofile/AppData/Local/Google/OSConfig/**",
             "/Program Files/Google/OSConfig/osconfig_task.state", "/ProgramData/GooGet/repos/osconfig_managed_*",
             # Ops Agent
             "/Program Files/Google/Cloud Operations/Ops Agent/config/**",
             "/ProgramData/Google/Cloud Operations/Ops Agent/log/**",
-            # gcloud: refresh and access tokens, application default credentials, command logs
+            # gcloud: refresh and access tokens, application default credentials, command logs (SYSTEM's too: Google's
+            # image build leaves its gcloud configuration and logs there)
             "/Users/*/AppData/Roaming/gcloud/**",
             "/Windows/System32/config/systemprofile/AppData/Roaming/gcloud/**",
         ],

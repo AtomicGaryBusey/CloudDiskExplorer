@@ -9,7 +9,8 @@ import pytest
 
 from cdexp import cli, ops, targets
 
-# Paths the vendors' documentation or agent source gives, as they appear on a disk (one or more per row).
+# Paths the vendors' documentation or agent source gives, as they appear on a disk (one or more per row). Those
+# marked "seen" were on the real guests checked on 2026-10-16 (docs/forensics/aws-gcp-artifacts.md).
 EXPECTED = {
     "aws-windows": [
         "/ProgramData/Amazon/SSM/Logs/amazon-ssm-agent.log",
@@ -31,6 +32,11 @@ EXPECTED = {
         "/ProgramData/Amazon/AmazonCloudWatchAgent/Logs/amazon-cloudwatch-agent.log",
         "/ProgramData/Amazon/AmazonCloudWatchAgent/common-config.toml",
         "/Users/alice/.aws/credentials", "/Users/alice/.aws/sso/cache/abc.json",
+        # seen on Windows Server 2022
+        "/ProgramData/Amazon/SSM/runtimeconfig/identity_config.json", "/ProgramData/Amazon/SSM/Update/updatepluginresult.json",
+        "/ProgramData/Amazon/AWSUpdateWindowsInstance/6283678b/Start-AwsUwiSysprep/Start-AwsUwiSysprep.log",
+        "/ProgramData/Amazon/SSM/InstanceData/i-00b81578d61fac8e1/document/orchestration/ccade73a/RunSysprep/_script.ps1",
+        "/Windows/System32/config/systemprofile/AppData/Local/Temp/EC2Launch373478284/output.tmp",
     ],
     "aws-linux": [
         "/var/log/amazon/ssm/amazon-ssm-agent.log",
@@ -44,6 +50,9 @@ EXPECTED = {
         "/lib/systemd/system/ssh.service.d/ec2-instance-connect.conf", "/var/log/secure", "/var/log/auth.log.1",
         "/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log",
         "/root/.aws/credentials", "/home/ec2-user/.aws/cli/cache/x.json",
+        # seen on Amazon Linux 2023
+        "/var/lib/amazon/ssm/runtimeconfig/identity_config.json", "/etc/amazon/ssm/seelog.xml",
+        "/var/log/journal/ec2bfa26862b632662c4ebb68032b57d/system.journal", "/etc/ssh/sshd_config.d/50-redhat.conf",
     ],
     "gcp-windows": [
         "/Program Files/Google/Compute Engine/instance_configs.cfg",
@@ -56,6 +65,11 @@ EXPECTED = {
         "/Program Files/Google/OSConfig/osconfig_task.state", "/ProgramData/GooGet/repos/osconfig_managed_x.repo",
         "/ProgramData/Google/Cloud Operations/Ops Agent/log/health-checks.log",
         "/Users/alice/AppData/Roaming/gcloud/credentials.db",
+        # seen on Windows Server 2022
+        "/Windows/SystemTemp/metadata-scripts2320782646/windows-startup-script-cmd.cmd",
+        "/ProgramData/Google/Compute Engine/google-guest-agent/google_instance_id",
+        "/Windows/System32/config/systemprofile/AppData/Local/Google/OSConfig/lock",
+        "/Windows/System32/config/systemprofile/AppData/Roaming/gcloud/configurations/config_default",
     ],
     "gcp-linux": [
         "/etc/default/instance_configs.cfg", "/etc/default/instance_configs.cfg.distro",
@@ -72,9 +86,12 @@ EXPECTED = {
 
 # Near misses that must not be collected: the handler binaries and other programs' files.
 NOT_EXPECTED = {
-    "aws-windows": ["/ProgramData/Amazon/SSM/Packages/AWSPVDriver/x.msi", "/Program Files/Amazon/SSM/amazon-ssm-agent.exe"],
+    "aws-windows": ["/ProgramData/Amazon/SSM/Packages/AWSPVDriver/x.msi", "/Program Files/Amazon/SSM/amazon-ssm-agent.exe",
+                    "/ProgramData/Amazon/SSM/Update/amazon-ssm-agent/3.3.5390.0/AmazonSSMAgentSetup.exe",
+                    "/Program Files/Amazon/EC2Launch/EC2Launch.exe"],
     "aws-linux": ["/var/lib/amazon/ssm/packages/x.rpm", "/usr/bin/amazon-ssm-agent"],
-    "gcp-windows": ["/Program Files/Google/Compute Engine/agent/GCEWindowsAgent.exe"],
+    "gcp-windows": ["/Program Files/Google/Compute Engine/agent/GCEWindowsAgent.exe",
+                    "/Program Files/Google/OSConfig/LICENSE.txt"],
     "gcp-linux": ["/usr/bin/google_guest_agent", "/var/lib/google/other"],
 }
 

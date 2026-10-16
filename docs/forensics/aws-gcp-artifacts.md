@@ -8,7 +8,8 @@ say which cloud it came from, so the default targets include all three clouds' s
 
 The paths come from the vendors' documentation and from their agents' source code (on GitHub; the source
 list below gives each file). A path marked *inferred* follows from the cited code but is not spelled out by
-the vendor. Last checked 2026-10-16.
+the vendor. Last checked 2026-10-16, against the sources and on four real guests
+([Checked on real guests](#checked-on-real-guests)).
 
 > [!WARNING]
 > Many of these files hold secrets: AWS CLI keys, gcloud refresh tokens, SSM's own credentials, the
@@ -22,6 +23,8 @@ the vendor. Last checked 2026-10-16.
 | `/ProgramData/Amazon/SSM/Logs/` | SSM Agent logs (`amazon-ssm-agent.log`, `errors.log`) | [S1], [S2] |
 | `/ProgramData/Amazon/SSM/InstanceData/<instance-id>/document/orchestration/<command-id>/<plugin>/` | **Run Command and State Manager scripts as delivered** (`_script.ps1`), with their `stdout` and `stderr`. Kept 14 days by default | [S3], [S4], [S5], [S6] |
 | `…/InstanceData/<instance-id>/document/state/` | Each command's document and its state, as JSON | [S4], [S6] |
+| `/ProgramData/Amazon/SSM/runtimeconfig/`, `Update/` (files directly in it) | The agent's identity, and the results of agent updates (`stdout`, `stderr`, `updatepluginresult.json`) | [S3]; seen on Windows Server 2022 |
+| `/ProgramData/Amazon/AWSUpdateWindowsInstance/` | Logs of AWS's own image build (`Start-AwsUwiSysprep`) | Seen on Windows Server 2022 |
 | `…/InstanceData/<instance-id>/session/orchestration/<session-id>/Standard_Stream/ipcTempFile.log` | Session Manager transcript (written only when session logging to CloudWatch or S3 is on; agent 3.2.2086 or later) | [S7] |
 | `…/InstanceData/Vault/Store/` | Registration keys of a hybrid (on-premises) managed node | [S8] |
 | `/Program Files/Amazon/SSM/amazon-ssm-agent.json`, `seelog.xml`, `credentials` | Agent and log configuration, and a shared credentials file | [S3] |
@@ -49,7 +52,7 @@ the vendor. Last checked 2026-10-16.
 | `/var/log/cloud-init-output.log`, `/var/log/cloud-init.log` | User data script output, cloud-init log | [S11], [S19] |
 | `/opt/aws/bin/eic_*`, `/usr/share/ec2-instance-connect/` | EC2 Instance Connect scripts (Amazon Linux, RHEL; Ubuntu) | [S22] |
 | `/etc/ssh/sshd_config`, `/etc/ssh/sshd_config.d/60-ec2-instance-connect.conf`, `/lib/systemd/system/ssh*.service.d/ec2-instance-connect.conf` | The `AuthorizedKeysCommand` hook that lets Instance Connect push a key | [S22] |
-| `/var/log/secure*`, `/var/log/auth.log*` | Instance Connect's log lines (`logger -p authpriv.info`); which file depends on the distribution (*inferred*) | [S23] |
+| `/var/log/secure*`, `/var/log/auth.log*`, `/var/log/journal/` | Instance Connect's log lines (`logger -p authpriv.info`). Amazon Linux 2023 has no `/var/log/secure`: they are only in the journal. On Amazon Linux 2023 the `AuthorizedKeysCommand` hook is in `/etc/ssh/sshd_config` itself | [S23]; seen on Amazon Linux 2023 |
 | `/opt/aws/amazon-cloudwatch-agent/` (`logs/`, `etc/`, `bin/config.json`) | CloudWatch agent logs and configuration | [S15] |
 | `/root/.aws/`, `/home/<user>/.aws/` | AWS CLI credentials, as on Windows | [S16] |
 
@@ -59,13 +62,14 @@ the vendor. Last checked 2026-10-16.
 |---|---|---|
 | `/Program Files/Google/Compute Engine/instance_configs.cfg` | Guest agent configuration | [S24] |
 | `/ProgramData/Google/Compute Engine/` | State of the newer guest agent and its plugins, and the metadata server's mTLS client key (`mds-mtls-*`) | [S25], [S26], [S27] |
-| `/Windows/Temp/metadata-scripts*/`, `/Windows/System32/config/systemprofile/AppData/Local/Temp/metadata-scripts*/` | Startup and shutdown scripts. The runner downloads each one to a temporary folder and **deletes it after it runs**: collect with `--deleted`. The folder is SYSTEM's temporary folder (*inferred*) | [S28] |
+| `/Windows/SystemTemp/metadata-scripts*/` | Startup and shutdown scripts. The runner downloads each one to SYSTEM's temporary folder and **deletes it after it runs**; collect with `--deleted`. On Windows Server 2022 that folder is `C:\Windows\SystemTemp`. A script whose run was cut short stays there: Google's image build left one | [S28]; seen on Windows Server 2022 |
+| `/Windows/Temp/metadata-scripts*/`, `/Windows/System32/config/systemprofile/AppData/Local/Temp/metadata-scripts*/` | The same on older Windows, which has no `SystemTemp` (*inferred*) | [S28] |
 | `/Windows/System32/winevt/Logs/Application.evtx` | Startup script output (event source `GCEMetadataScripts`); there is no text log | [S29], [S30] |
 | `/Program Files/Google/Compute Engine/sysprep/`, `/Windows/Panther/unattend.xml`, `/Windows/System32/Sysprep/Panther/` | Google's sysprep and specialize scripts and logs | [S31], [S27] |
 | `/Windows/System32/config/SOFTWARE` | `HKLM\SOFTWARE\Google\ComputeEngine\PublicKeys`: the `windows-keys` used to create or reset accounts | [S32], [S33] |
-| `/Windows/System32/config/systemprofile/AppData/Local/Google/OSConfig/` (*inferred*), `/Program Files/Google/OSConfig/osconfig_task.state`, `/ProgramData/GooGet/repos/osconfig_managed_*` | OS Config agent state and the repositories it manages | [S34] |
+| `/Windows/System32/config/systemprofile/AppData/Local/Google/OSConfig/`, `/Program Files/Google/OSConfig/osconfig_task.state`, `/ProgramData/GooGet/repos/osconfig_managed_*` | OS Config agent state and the repositories it manages | [S34]; the SYSTEM profile folder seen on Windows Server 2022 |
 | `/Program Files/Google/Cloud Operations/Ops Agent/config/`, `/ProgramData/Google/Cloud Operations/Ops Agent/log/` | Ops Agent configuration and logs | [S35], [S36] |
-| `/Users/<user>/AppData/Roaming/gcloud/` (and SYSTEM's, *inferred*) | gcloud refresh and access tokens (`credentials.db`, `access_tokens.db`), application default credentials, command logs | [S37], [S38] |
+| `/Users/<user>/AppData/Roaming/gcloud/`, and SYSTEM's under `/Windows/System32/config/systemprofile/` | gcloud refresh and access tokens (`credentials.db`, `access_tokens.db`), application default credentials, command logs. Google's image build leaves its gcloud configuration and logs in SYSTEM's profile | [S37], [S38]; SYSTEM's seen on Windows Server 2022 |
 
 ## Google Cloud: Linux (`gcp-linux`)
 
@@ -78,7 +82,7 @@ the vendor. Last checked 2026-10-16.
 | `/etc/sudoers.d/google_sudoers` | The sudo grant for those accounts (group `google-sudoers`) | [S41], [S42] |
 | `/var/google-users.d/`, `/var/google-sudoers.d/`, `/etc/ssh/oslogin_trustedca.pub`, `/etc/oslogin_passwd.cache*` | OS Login: per-user files, sudo grants, the trusted CA, the account cache | [S43], [S44], [S45] |
 | `/etc/boto.cfg` | gsutil defaults the agent wrote | [S46] |
-| `/tmp/metadata-scripts*/` | Startup and shutdown scripts, **deleted after they run**: collect with `--deleted`. `/tmp` is the default `run_dir` (*inferred*) | [S28], [S47] |
+| `/tmp/metadata-scripts*/` | Startup and shutdown scripts, **deleted after they run**: collect with `--deleted`. `/tmp` is the default `run_dir` (*inferred*). On the Debian 12 guest nothing of the script or its folder was left | [S28], [S47] |
 | `/var/log/journal/` | Startup script output (unit `google-startup-scripts.service`, tag `google_metadata_script_runner`) | [S48], [S28] |
 | `/var/lib/google_osconfig_agent/`, `/etc/osconfig/` (older agents), `osconfig_managed_*` repository files under `/etc/yum.repos.d`, `/etc/zypp/repos.d`, `/etc/apt/sources.list.d` | OS Config agent state and the repositories it manages | [S34] |
 | `/etc/google-cloud-ops-agent/`, `/var/log/google-cloud-ops-agent/`, `/var/lib/google-cloud-ops-agent/fluent-bit/buffers/` | Ops Agent configuration, logs, and log records not sent yet | [S35], [S36], [S49] |
@@ -86,6 +90,22 @@ the vendor. Last checked 2026-10-16.
 
 The Compute Engine agent also keeps sockets and the mTLS credentials under `/run`, which is a memory file
 system: they are not on the disk ([S50]).
+
+## Checked on real guests
+
+On 2026-10-16 four short-lived guests were made, used, stopped, snapshotted and deleted, and each snapshot was read
+with cdexp (`aws open` or `gcp open`, then `collect --dry-run`). The files under each agent's folders were compared
+with what the set collected; what was missing and worth having was added to the sets.
+
+| Guest | What ran | What the set found |
+|---|---|---|
+| Amazon Linux 2023 on EC2 | User data; one Run Command (`AWS-RunShellScript`) | The command's `_script.sh`, `stdout` and `stderr` under `/var/lib/amazon/ssm/<instance-id>/document/orchestration/<command-id>/`; the user data in `/var/lib/cloud/instances/<instance-id>/user-data.txt` and its output in `cloud-init-output.log`; the SSM logs, configuration, registration key and identity; Instance Connect's scripts and its hook in `sshd_config` |
+| Windows Server 2022 on EC2 | User data (EC2Launch v2); one Run Command (`AWS-RunPowerShellScript`) | The command's `_script.ps1` and output; two more orchestrations from AWS's own image build (`RunSysprep`), under another instance ID; the user data as run (`EC2Launch<n>/UserScript.ps1`) with `output.tmp` and `err.tmp`; `agent-config.yml`, EC2Launch's log, state and `sysprep/unattend.xml`; the SSM logs and registration key |
+| Debian 12 on Compute Engine | A startup script; one `ssh-keys` entry in instance metadata | The account the agent made, in `/var/lib/google/google_users`, and `google_sudoers` (its `authorized_keys` is in the `linux` set); the guest agent's configuration and state; the script's output in the journal (`google_metadata_script_runner`). The script itself was gone |
+| Windows Server 2022 on Compute Engine | A startup script (`windows-startup-script-ps1`) | The script's output in `Application.evtx`; the metadata server's mTLS client key and certificate; the guest agent's state; Google's sysprep files and Windows' sysprep logs; SYSTEM's gcloud configuration and OS Config folder; a script left in `C:\Windows\SystemTemp\metadata-scripts*` by Google's image build. Our script was deleted after it ran and left no MFT record |
+
+Reading the Amazon Linux 2023 disk also found a bug in dissect.xfs, now worked around: its root file system uses
+16 KiB directory blocks, and directories read in 4 KiB steps came out empty or short (see the changelog).
 
 ## Correlating with the control plane
 

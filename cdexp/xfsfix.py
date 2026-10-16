@@ -17,10 +17,20 @@ already visited, so a few crafted blocks that point to one another fan out geome
 forever). The checked walk requires each child's level to be one less than its parent's, the
 level to be at most `MAX_LEVELS`, bb_numrecs to fit in the block, and no block to be visited twice
 in one walk; a violation raises dissect.xfs `Error`, which callers count per entry.
+
+Directories: dissect reads an extent- or B+tree-format directory in file system blocks, but directory blocks are
+`sb_blocksize << sb_dirblklog` bytes (`mkfs.xfs -n size=`; Amazon Linux 2023 uses 16 KiB on 4 KiB blocks). With
+larger directory blocks it looks for a one-block directory's tail in the wrong place and lists nothing (`/etc` on
+Amazon Linux 2023 came out empty), and reads only the first file system block of each block of a larger
+directory. It also takes "one extent" to mean "one-block directory", which is wrong when a directory block spans
+several extents. `iterdir` is replaced for these formats: whole directory blocks, and the block's own magic (XDB3
+or XD2B: one-block directory, with a tail; XDD3 or XD2D: data block) says which layout it has.
 """
 
 from __future__ import annotations
 
+import io
+import stat
 from functools import cached_property
 
 _patched = False
@@ -117,9 +127,69 @@ def patch() -> None:
             for record in self.xfs.walk_large_tree(block, 16, magic, root.bb_level - 1, seen):
                 yield xfs.parse_fsblock(record)
 
+    original_iterdir = xfs.INode.iterdir
+
+    def iterdir(self):
+        if self.filetype != stat.S_IFDIR or self.inode.di_format not in (
+                c_xfs.xfs_dinode_fmt.XFS_DINODE_FMT_EXTENTS, c_xfs.xfs_dinode_fmt.XFS_DINODE_FMT_BTREE):
+            yield from original_iterdir(self)
+            return
+        yield from _directory_entries(self, xfs, c_xfs)
+
+    xfs.INode.iterdir = iterdir
     xfs.XFS.walk_large_tree = walk_large_tree
     xfs.XFS.walk_small_tree = walk_small_tree
     xfs.INode._iter_blocks = _iter_blocks
     xfs.INode.dataruns = cached_property(dataruns)
     xfs.INode.dataruns.__set_name__(xfs.INode, "dataruns")
     _patched = True
+
+
+def _directory_entries(node, xfs, c_xfs):
+    """The entries of an extent- or B+tree-format directory, read in directory blocks (see the module docstring)."""
+    fs = node.xfs
+    dir_block = fs.block_size << fs.sb.sb_dirblklog
+    v5 = fs.version == 5
+    one_block = (c_xfs.XFS_DIR3_BLOCK_MAGIC,) if v5 else (c_xfs.XFS_DIR2_BLOCK_MAGIC,)
+    data = (c_xfs.XFS_DIR3_DATA_MAGIC,) if v5 else (c_xfs.XFS_DIR2_DATA_MAGIC,)
+    header_type = c_xfs.xfs_dir3_data_hdr if v5 else c_xfs.xfs_dir2_data_hdr
+    entry_type = c_xfs.xfs_dir2_data_entry_ftype if fs._has_ftype else c_xfs.xfs_dir2_data_entry
+    tail_size, leaf_size = len(c_xfs.xfs_dir2_block_tail), len(c_xfs.xfs_dir2_leaf_entry)
+    stream = node.open()
+    for number in range(node.size // dir_block):
+        stream.seek(number * dir_block)
+        block_data = stream.read(dir_block)
+        if len(block_data) < dir_block:
+            break
+        block = io.BytesIO(block_data)
+        header = header_type(block)
+        if header.magic in one_block:
+            tail = c_xfs.xfs_dir2_block_tail(io.BytesIO(block_data[-tail_size:]))
+            end = dir_block - tail_size - leaf_size * tail.count
+            if end < block.tell():   # a tail that claims more leaf entries than the block holds
+                raise xfs.Error(f"{node!r}: directory block {number} has a bad tail (count {tail.count})")
+        elif header.magic in data:
+            end = dir_block
+        else:
+            continue   # a hole, or not a data block
+        while block.tell() < end:
+            at = block.tell()
+            if block_data[at:at + 2] == b"\xff\xff":   # unused space: tag, length
+                unused = c_xfs.xfs_dir2_data_unused(block)
+                if unused.length < 8 or unused.length % 8:
+                    raise xfs.Error(f"{node!r}: directory block {number} has a bad free entry at {at}")
+                block.seek(at + unused.length)
+                continue
+            try:
+                entry = entry_type(block)
+            except EOFError:
+                break
+            misalign = block.tell() % 8
+            if misalign:
+                block.seek(8 - misalign, io.SEEK_CUR)
+            if entry.inumber >> 48 == 0xFFFF:   # XFS_DIR2_DATA_FREE_TAG
+                break
+            if not entry.namelen:
+                break
+            ftype = xfs.FILETYPES[entry.ftype] if fs._has_ftype else None
+            yield fs.get_inode(entry.inumber, entry.name.decode(errors="surrogateescape"), ftype)
