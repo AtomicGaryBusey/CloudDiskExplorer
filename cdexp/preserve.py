@@ -182,8 +182,10 @@ def sha256_of(disk, log=None, label: str = "copy", chunk: int = 8 << 20, workers
             session = local.session = requests.Session()
         for attempt in range(4):
             try:
-                response = session.get(disk.url, headers={"Range": f"bytes={offset}-{offset + length - 1}",
-                                                          "x-ms-version": API_VERSION}, timeout=120)
+                headers = {"Range": f"bytes={offset}-{offset + length - 1}", "x-ms-version": API_VERSION}
+                if getattr(disk, "etag_header", None):   # the version opened, or HTTP 412: no hash of a mix
+                    headers["If-Match"] = disk.etag_header
+                response = session.get(disk.url, headers=headers, timeout=120)
                 if response.status_code == 206 and len(response.content) == length:
                     return response.content
                 problem = f"HTTP {response.status_code}, {len(response.content)} bytes"
@@ -253,14 +255,24 @@ def verify(source, copy, log, sha256: bool, compare_full: bool, hash_with=None) 
 
 
 def save_custody(record: dict, custody_dir: Path, filename: str) -> Path:
-    """The chain-of-custody record as JSON, readable by its owner only."""
+    """The chain-of-custody record as JSON, readable by its owner only, in a new file: a record already there (an
+    earlier run's, say one that did not verify) is never replaced, and a symlink in its place is never followed.
+    The name is `filename`, or when that is taken, `filename` with the time (and a counter) before `.json`."""
     text = json.dumps(record, indent=2) + "\n"
     custody_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    local = custody_dir / filename
-    fd = os.open(local, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
-    return local
+    stem = filename[:-len(".json")] if filename.endswith(".json") else filename
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    names = [filename] + [f"{stem}.{stamp}{f'-{n}' if n else ''}.json" for n in range(100)]
+    for name in names:
+        local = custody_dir / name
+        try:
+            fd = os.open(local, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        return local
+    raise PreserveError(f"could not save the chain-of-custody record in {custody_dir}: {len(names)} names taken")
 
 
 def compare(source, copy, log, samples: int = SAMPLES) -> dict:
@@ -314,6 +326,9 @@ def wait_for_copy(store: Storage, url: str, log, poll: float = 5.0, timeout: flo
             raise PreserveError("the destination blob disappeared while copying")
         status = props.get("x-ms-copy-status", "")
         progress = props.get("x-ms-copy-progress", "")
+        if not status:
+            raise PreserveError("the destination blob is not a copy (Azure reports no copy status for it): it was "
+                                "uploaded or written some other way")
         if status == "success":
             return props
         if status in ("failed", "aborted"):
@@ -363,8 +378,13 @@ def preserve(name: str, source_url: str, source_info: dict, account: str, contai
                             blob_type=source.blob_type)
     existing = store.properties(url)
     if existing is not None and not resume:
-        raise PreserveError(f"{account}/{container}/{blob} already exists; choose another name, or --resume to "
-                            f"wait for and verify a copy started earlier")
+        raise PreserveError(f"{account}/{container}/{blob} already exists; choose another name, or --resume --compare "
+                            f"to wait for and verify a copy started earlier")
+    if existing is not None and not compare_full:
+        # Anyone allowed to write the container can put a lookalike there, and the default checks are sampled: only
+        # reading both sides in full shows the blob is a copy of this source (as `aws`/`gcp preserve --resume`).
+        raise PreserveError(f"{account}/{container}/{blob} was started by an earlier run (or put there some other "
+                            f"way): resume with --compare, which hashes the source and the copy and compares them")
     if existing is None:
         metadata = {"cdexpsource": name, "cdexppreserved": record["started"]}
         log(f"starting the server-side copy to {account}/{container}/{blob}")
@@ -380,6 +400,14 @@ def preserve(name: str, source_url: str, source_info: dict, account: str, contai
                                  copy_source=_plain(props.get("x-ms-copy-source", "")) or None,
                                  size=int(props.get("content-length", 0)), etag=props.get("etag", "").strip('"'),
                                  blob_type=props.get("x-ms-blob-type"))
+    if existing is not None:
+        # Azure's record of what the earlier copy read. A renewed SAS for the same snapshot can have another URL, so
+        # a difference is recorded and shown, and --compare decides.
+        matches = record["destination"]["copy_source"] == _plain(source_url)
+        record["destination"]["copy_source_matches"] = matches
+        if not matches:
+            log(f"note: Azure says the copy was made from {record['destination']['copy_source']}, not "
+                f"{_plain(source_url)}; --compare checks the content")
     log("copy finished; verifying")
     copy = RemoteDisk(read_url(account, container, blob))
     verification = verify(source, copy, log, sha256, compare_full)
@@ -394,9 +422,12 @@ def preserve(name: str, source_url: str, source_info: dict, account: str, contai
         record["protection"] = {"skipped": "the copy did not verify"}
     record["finished"] = _now()
     local = save_custody(record, custody_dir, f"{account}_{container}_{blob.replace('/', '_')}.custody.json")
-    store.put_block_blob(url + ".custody.json", local.read_bytes(), "application/json")
+    # The first run's record keeps BLOB.custody.json (uploads never overwrite); a resumed run's goes beside it.
+    suffix = f".custody.{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json" if existing is not None \
+        else ".custody.json"
+    store.put_block_blob(url + suffix, local.read_bytes(), "application/json")
     record["custody_file"] = str(local)
-    log(f"chain-of-custody record: {local} and {account}/{container}/{blob}.custody.json")
+    log(f"chain-of-custody record: {local} and {account}/{container}/{blob}{suffix}")
     if not verification["ok"]:
         raise PreserveError(f"the copy does not verify (see {local})")
     return record

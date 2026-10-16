@@ -15,7 +15,8 @@ import pytest
 from cdexp import files, index
 from cdexp.blob import RemoteDisk
 from cdexp.disk import get_volume
-from cdexp.gcp_reader import MAX_RANGE, make_server
+from cdexp.gcp import ReaderAuth
+from cdexp.gcp_reader import AUTH_HEADER, MAX_RANGE, make_server
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
@@ -36,9 +37,13 @@ def served(tmp_path_factory):
     server.server_close()
 
 
-def _request(port, method, path, headers=None):
+def _request(port, method, path, headers=None, token=None):
+    """A request, signed with `token` when given (the token itself never travels)."""
+    headers = dict(headers or {})
+    if token:
+        ReaderAuth(token).sign(method, f"http://127.0.0.1:{port}{path}", headers)
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    conn.request(method, path, headers=headers or {})
+    conn.request(method, path, headers=headers)
     response = conn.getresponse()
     body = response.read()
     conn.close()
@@ -47,7 +52,7 @@ def _request(port, method, path, headers=None):
 
 def test_every_file_through_remote_disk(served, tmp_path):
     port, token, _ = served
-    disk = RemoteDisk(f"http://127.0.0.1:{port}/disk?token={token}", cache_dir=tmp_path / "cache")
+    disk = RemoteDisk(f"http://127.0.0.1:{port}/disk", cache_dir=tmp_path / "cache", auth=ReaderAuth(token))
     for label, fs_type in (("0", "ext"), ("1", "xfs"), ("2", "ntfs")):
         volume = get_volume(disk, label)
         assert volume.fs_type == fs_type
@@ -61,21 +66,25 @@ def test_every_file_through_remote_disk(served, tmp_path):
 def test_token_is_required(served):
     port, token, _ = served
     assert _request(port, "HEAD", "/disk")[0].status == 403
-    assert _request(port, "HEAD", "/disk?token=" + "x" * len(token))[0].status == 403
-    assert _request(port, "HEAD", f"/other?token={token}")[0].status == 404
-    assert _request(port, "HEAD", f"/disk/other")[0].status == 403  # no probing without the token
-    assert _request(port, "HEAD", f"/disk?token={token}")[0].status == 200
-    assert _request(port, "HEAD", f"/disk/evidence?token={token}")[0].status == 200
+    assert _request(port, "HEAD", "/disk", token="x" * len(token))[0].status == 403
+    assert _request(port, "HEAD", f"/disk?token={token}")[0].status == 403   # the token itself is not accepted
+    assert _request(port, "HEAD", "/other", token=token)[0].status == 404
+    assert _request(port, "HEAD", "/disk/other")[0].status == 403  # no probing without the token
+    assert _request(port, "HEAD", "/disk", token=token)[0].status == 200
+    assert _request(port, "HEAD", "/disk/evidence", token=token)[0].status == 200
+    signed = {}
+    ReaderAuth(token).sign("HEAD", f"http://127.0.0.1:{port}/disk", signed)
+    assert _request(port, "GET", "/disk", {AUTH_HEADER: signed[AUTH_HEADER], "Range": "bytes=0-9"})[0].status == 403
 
 
 def test_only_evidence_devices(served):
     port, token, image = served
     for name in ("persistent-disk-0", "../google-evidence", "evidence-2", "evidence-x", "evidence/../evidence"):
-        assert _request(port, "HEAD", f"/disk/{name}?token={token}")[0].status == 404, name
+        assert _request(port, "HEAD", f"/disk/{name}", token=token)[0].status == 404, name
     second = image.parent / "google-evidence-2"
     second.write_bytes(b"x" * 4096)  # attached while the server runs
     try:
-        ok, _ = _request(port, "HEAD", f"/disk/evidence-2?token={token}")
+        ok, _ = _request(port, "HEAD", "/disk/evidence-2", token=token)
         assert ok.status == 200 and ok.getheader("Content-Length") == "4096"
     finally:
         second.unlink()
@@ -84,17 +93,17 @@ def test_only_evidence_devices(served):
 def test_ranges(served):
     port, token, image = served
     size = image.stat().st_size
-    ok, body = _request(port, "GET", f"/disk?token={token}", {"Range": "bytes=512-1023"})
+    ok, body = _request(port, "GET", "/disk", {"Range": "bytes=512-1023"}, token=token)
     assert ok.status == 206 and body == image.read_bytes()[512:1024]
     assert ok.getheader("Content-Range") == f"bytes 512-1023/{size}"
-    assert _request(port, "GET", f"/disk?token={token}")[0].status == 400
-    assert _request(port, "GET", f"/disk?token={token}", {"Range": f"bytes=0-{MAX_RANGE}"})[0].status == 400
-    assert _request(port, "GET", f"/disk?token={token}", {"Range": f"bytes={size}-{size + 9}"})[0].status == 416
-    tail, body = _request(port, "GET", f"/disk?token={token}", {"Range": f"bytes={size - 10}-{size + 99}"})
+    assert _request(port, "GET", "/disk", token=token)[0].status == 400
+    assert _request(port, "GET", "/disk", {"Range": f"bytes=0-{MAX_RANGE}"}, token=token)[0].status == 400
+    assert _request(port, "GET", "/disk", {"Range": f"bytes={size}-{size + 9}"}, token=token)[0].status == 416
+    tail, body = _request(port, "GET", "/disk", {"Range": f"bytes={size - 10}-{size + 99}"}, token=token)
     assert tail.status == 206 and len(body) == 10
 
 
 def test_nothing_but_reads(served):
     port, token, _ = served
     for method in ("PUT", "POST", "DELETE"):
-        assert _request(port, method, f"/disk?token={token}")[0].status == 405
+        assert _request(port, method, "/disk", token=token)[0].status == 405

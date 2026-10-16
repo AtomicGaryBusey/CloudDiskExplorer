@@ -8,8 +8,13 @@ serves the raw block device over HTTP, as an Azure page blob is served over a SA
   Cloud Disk Explorer gave an attached disk (`evidence`, `evidence-2`, ...; nothing else is served);
 - `GET /disk/NAME` with one `Range: bytes=A-B`: those bytes (206), at most MAX_RANGE per request;
 - `/disk` is `/disk/evidence`;
-- every request must carry the token, as `?token=` (Cloud Disk Explorer redacts query strings from its
-  logs, as it does SAS tokens); anything else gets 403 or 404.
+- the token is never sent. Each request carries `X-Cdexp-Auth: NONCE MAC`, an HMAC with the token over the
+  nonce, method, path and range (a nonce is accepted once); anything else gets 403 or 404. Each answer to an
+  authenticated request carries `X-Cdexp-Proof`, an HMAC with the token over that nonce, the status, the length,
+  the range and the SHA-256 of the body, which the client checks before it believes a byte. So a program that
+  holds the tunnel's local port instead of gcloud (another user of the computer) learns no token and cannot
+  serve its own bytes as the evidence;
+- only connections from Google's IAP range are served (`main`): not other VMs of the network.
 
 It parses nothing on the disk, so hostile evidence runs through no parser on the VM. The device is opened
 read-only, and the disk is attached read-only besides. Each request is logged (without the token) to
@@ -22,25 +27,48 @@ Standard library only: it runs on a stock Debian image as `python3 gcp_reader.py
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import ipaddress
 import os
 import re
 import sys
 import threading
 import time
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 MAX_RANGE = 16 << 20
 _RANGE = re.compile(r"^bytes=(\d+)-(\d+)$")
 _DEVICE = re.compile(r"^evidence(-[0-9]{1,3})?$")
+_NONCE = re.compile(r"^[0-9a-f]{32}$")
 PREFIX = "google-"
+IAP_RANGE = "35.235.240.0/20"  # where IAP TCP forwarding connects from
+AUTH_HEADER = "X-Cdexp-Auth"
+PROOF_HEADER = "X-Cdexp-Proof"
+NONCES_KEPT = 1 << 16
 
 
-def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0") -> ThreadingHTTPServer:
+def request_mac(token: str, nonce: str, method: str, path: str, byte_range: str) -> str:
+    """What a client proves it holds the token with (the token itself never travels)."""
+    message = "\n".join(("cdexp-reader-request", nonce, method, path, byte_range))
+    return hmac.new(token.encode(), message.encode(), hashlib.sha256).hexdigest()
+
+
+def response_mac(token: str, nonce: str, status: int, length: str, content_range: str, body_sha256: str) -> str:
+    """What the reader proves an answer is its own with: bound to the request's nonce and to the bytes sent."""
+    message = "\n".join(("cdexp-reader-response", nonce, str(status), length, content_range, body_sha256))
+    return hmac.new(token.encode(), message.encode(), hashlib.sha256).hexdigest()
+
+
+def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0",
+                allow_from: str | None = None) -> ThreadingHTTPServer:
+    """`allow_from`: the only network clients may connect from (None: any)."""
     devices: dict[str, tuple[int, int]] = {}  # name -> (fd, size), opened read-only on first use
     lock = threading.Lock()
-    expected = token.encode()
+    seen: OrderedDict[str, None] = OrderedDict()   # nonces already used, so a captured request cannot be replayed
+    allowed = ipaddress.ip_network(allow_from) if allow_from else None
 
     def device(name: str):
         with lock:
@@ -67,11 +95,16 @@ def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0") ->
                       flush=True)
 
         def _reply(self, status: int, body: bytes = b"", headers: dict | None = None) -> None:
+            headers = dict(headers or {})
+            headers.setdefault("Content-Length", str(len(body)))
+            nonce = getattr(self, "nonce", None)
+            if nonce:   # an authenticated request: prove the answer is ours
+                headers[PROOF_HEADER] = response_mac(
+                    token, nonce, status, headers["Content-Length"], headers.get("Content-Range", ""),
+                    hashlib.sha256(body if self.command != "HEAD" else b"").hexdigest())
             self.send_response(status)
-            for key, value in (headers or {}).items():
+            for key, value in headers.items():
                 self.send_header(key, value)
-            if "Content-Length" not in (headers or {}):
-                self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             if body and self.command != "HEAD":
                 self.wfile.write(body)
@@ -79,11 +112,25 @@ def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0") ->
 
         def _allowed(self):
             """The (fd, size) of the requested device, or None after replying 403 or 404."""
+            self.nonce = None
             url = urlsplit(self.path)
-            given = (parse_qs(url.query).get("token") or [""])[0].encode()
-            if not hmac.compare_digest(given, expected):
+            nonce, _, mac = self.headers.get(AUTH_HEADER, "").partition(" ")
+            expected = request_mac(token, nonce, self.command, url.path, self.headers.get("Range", ""))
+            if not _NONCE.match(nonce) or not hmac.compare_digest(mac.encode(), expected.encode()):
                 self._reply(403)
                 return None
+            with lock:
+                if nonce in seen:
+                    replayed = True
+                else:
+                    replayed = False
+                    seen[nonce] = None
+                    while len(seen) > NONCES_KEPT:
+                        seen.popitem(last=False)
+            if replayed:
+                self._reply(403)
+                return None
+            self.nonce = nonce
             name = "evidence" if url.path == "/disk" else url.path[len("/disk/"):] if url.path.startswith("/disk/") else ""
             found = device(name) if _DEVICE.match(name) else None
             if found is None:
@@ -117,13 +164,24 @@ def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0") ->
                                     "Content-Type": "application/octet-stream"})
 
         def _refuse(self):
+            self.nonce = None
             self._reply(405)
 
         do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _refuse
 
-    server = ThreadingHTTPServer((host, port), Handler)
-    server.daemon_threads = True
-    return server
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def verify_request(self, request, client_address):
+            # Checked before a thread is started for the connection: other VMs of the network are dropped at once.
+            if allowed is None:
+                return True
+            try:
+                return ipaddress.ip_address(client_address[0]) in allowed
+            except ValueError:
+                return False
+
+    return Server((host, port), Handler)
 
 
 def main(argv=None):
@@ -135,7 +193,7 @@ def main(argv=None):
         token = fh.read().strip()
     if len(token) < 32:
         raise SystemExit("the token is too short")
-    server = make_server(directory, int(port), token)
+    server = make_server(directory, int(port), token, allow_from=IAP_RANGE)
     print(f"serving {directory}/{PREFIX}evidence* read-only on port {port}", file=sys.stderr, flush=True)
     server.serve_forever()
 

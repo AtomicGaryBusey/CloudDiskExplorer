@@ -40,7 +40,8 @@ class ApiError(Exception):
 
 _URL_QUERY = re.compile(r"""(https?://[^\s?#'"<>]+)\?[^\s'"<>)]*""")
 # requests also reports bare paths ("with url: /disk.vhd?sv=...&sig=..."), so catch SAS-looking queries too.
-_SAS_QUERY = re.compile(r"""\?[^\s'"<>)]*\b(?:sig|sv|se|sp|sr|st|spr|skoid|sktid|ske|sks|skv)=[^\s'"<>)]*""", re.I)
+_SAS_QUERY = re.compile(r"""\?[^\s'"<>)]*\b(?:sig|sv|se|sp|sr|st|spr|skoid|sktid|ske|sks|skv|token)=[^\s'"<>)]*""",
+                        re.I)
 
 
 def scrub(text, secret: str | None = None) -> str:
@@ -604,9 +605,16 @@ class DiskState:
             return state
 
     def secret(self) -> str | None:
-        """The SAS query string, so responses can be checked for it."""
+        """The SAS query string (or a GCP reader's token), so responses can be checked for it."""
         if self.source.startswith(("http://", "https://")):
             return urlsplit(self.source).query or None
+        if self.source.startswith("gcp://"):
+            from .. import gcp
+
+            try:
+                return gcp.token_file(gcp.parse(self.source)[2]).read_text(encoding="ascii").strip() or None
+            except (OSError, gcp.GcpError, ValueError):
+                return None
         return None
 
     def close(self):

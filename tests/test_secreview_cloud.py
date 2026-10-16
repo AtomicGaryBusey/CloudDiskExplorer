@@ -1,0 +1,526 @@
+"""Security review regressions for the cloud readers and preserve: page-range continuation, prefetch bounds, token
+redaction, cache identity, ETag binding, the GCP reader's mutual authentication and firewall ownership, Azure
+preserve --resume, custody records, and names bound to cloud state and saved keys. No network beyond 127.0.0.1."""
+
+import gzip
+import hashlib
+import http.client
+import http.server
+import json
+import os
+import re
+import secrets
+import socket
+import threading
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from cdexp import blob, cli, gcp, preserve
+from cdexp.blob import PAGE, RemoteDisk, RemoteError
+
+from test_gui import env, server  # noqa: F401 (fixtures)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _serve(handler_class):
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_class)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
+
+
+class _Quiet(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, status, body=b"", headers=None):
+        self.send_response(status)
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        if "Content-Length" not in (headers or {}):
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body and self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _range(self, data):
+        match = re.match(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
+        start, end = int(match[1]), int(match[2])
+        return data[start:end + 1]
+
+
+# -- cloud-01: Get Page Ranges continuation ------------------------------------------------------------------
+
+def test_page_ranges_follow_next_marker(tmp_path):
+    size = 4 << 20
+    data = bytes(range(256)) * (size // 256)
+
+    class PageBlob(_Quiet):
+        def do_HEAD(self):
+            self._send(200, headers={"Content-Length": str(size), "x-ms-blob-type": "PageBlob", "ETag": '"v1"'})
+
+        def do_GET(self):
+            query = parse_qs(urlsplit(self.path).query)
+            if query.get("comp") == ["pagelist"]:
+                if not query.get("marker"):   # the first page of the list, then a continuation
+                    xml = ("<PageList><PageRange><Start>0</Start><End>511</End></PageRange>"
+                           "<NextMarker>m1</NextMarker></PageList>")
+                else:
+                    assert query["marker"] == ["m1"]
+                    xml = (f"<PageList><PageRange><Start>{2 << 20}</Start><End>{(2 << 20) + 511}</End></PageRange>"
+                           "<NextMarker /></PageList>")
+                return self._send(200, xml.encode())
+            self._send(206, self._range(data))
+
+    httpd = _serve(PageBlob)
+    try:
+        disk = RemoteDisk(f"http://127.0.0.1:{httpd.server_port}/b.vhd?sv=1&sig=S", cache_dir=tmp_path / "c")
+        assert disk.allocated == [(0, 512), (2 << 20, (2 << 20) + 512)]
+        disk.seek(2 << 20)
+        assert disk.read(512) == data[2 << 20:(2 << 20) + 512]   # was zeros: the second range was never listed
+    finally:
+        httpd.shutdown()
+
+
+def test_page_ranges_that_never_end_mean_read_everything(tmp_path):
+    class Looping(_Quiet):
+        def do_HEAD(self):
+            self._send(200, headers={"Content-Length": str(1 << 20), "x-ms-blob-type": "PageBlob"})
+
+        def do_GET(self):
+            if "comp=pagelist" in self.path:   # the same marker again and again, no progress
+                return self._send(200, b"<PageList><NextMarker>again</NextMarker></PageList>")
+            self._send(206, b"\x01" * len(self._range(b"\x01" * (1 << 20))))
+
+    httpd = _serve(Looping)
+    try:
+        assert RemoteDisk(f"http://127.0.0.1:{httpd.server_port}/b.vhd").allocated is None
+    finally:
+        httpd.shutdown()
+
+
+# -- cloud-02: prefetch ranges from the evidence --------------------------------------------------------------
+
+def test_prefetch_clamps_ranges_to_the_disk(range_server, tmp_path):
+    image = tmp_path / "small.img"
+    image.write_bytes(os.urandom(3 * PAGE + 100))
+    disk = RemoteDisk(range_server(image), cache_dir=tmp_path / "cache")
+    assert disk.prefetch_ranges([(disk.size + 10 * PAGE, 4096)]) == 0   # was IndexError from the page bitmap
+    assert disk.prefetch_ranges([(-5 * PAGE, 100)]) == 0
+    assert disk.prefetch_ranges([(0, 1 << 60)]) == 4                    # a huge run: the disk, no page set of 2^44
+    disk.seek(0)
+    assert disk.read() == image.read_bytes()
+
+
+# -- cloud-03/04/16: the reader token in error messages ------------------------------------------------------
+
+def _closed_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_connection_errors_do_not_quote_the_query(monkeypatch):
+    monkeypatch.setattr(blob, "RETRIES", 1)
+    secret = "SECRETTOKEN" + secrets.token_hex(8)
+    with pytest.raises(RemoteError) as caught:
+        RemoteDisk(f"http://127.0.0.1:{_closed_port()}/disk/evidence?token={secret}")
+    assert secret not in str(caught.value)
+    with pytest.raises(RemoteError) as caught:   # any credential name, not only known ones
+        RemoteDisk(f"http://127.0.0.1:{_closed_port()}/img?key={secret}")
+    assert secret not in str(caught.value)
+
+
+def test_scrubbers_drop_a_bare_token_query():
+    from cdexp.gui.state import scrub as gui_scrub
+
+    text = "ConnectionError: Max retries exceeded with url: /disk/evidence?token=SECRET123 (Caused by ...)"
+    assert "SECRET123" not in blob.scrub(text)
+    assert "SECRET123" not in gui_scrub(text)
+
+
+def test_gui_secret_of_a_gcp_source_is_its_token(env):  # noqa: F811
+    from cdexp.gui.state import DiskState
+
+    token_file = gcp.token_file("cdexp-snap-vm")
+    token_file.parent.mkdir(parents=True)
+    token_file.write_text("T" * 43, encoding="ascii")
+    state = DiskState("ev", "gcp://case-42/europe-west1-b/cdexp-snap-vm/evidence?snapshot=1", object())
+    assert state.secret() == "T" * 43
+
+
+# -- cloud-05: cache identity -----------------------------------------------------------------------------------
+
+def test_cache_identity_keeps_non_credential_query(tmp_path):
+    images = {"101": os.urandom(PAGE), "102": os.urandom(PAGE)}
+
+    class ById(_Quiet):
+        def _data(self):
+            return images[parse_qs(urlsplit(self.path).query)["id"][0]]
+
+        def do_HEAD(self):
+            self._send(200, headers={"Content-Length": str(PAGE)})   # no ETag, no Last-Modified
+
+        def do_GET(self):
+            self._send(206, self._range(self._data()))
+
+    httpd = _serve(ById)
+    try:
+        base = f"http://127.0.0.1:{httpd.server_port}/get"
+        a = RemoteDisk(f"{base}?id=101&sig=one", cache_dir=tmp_path / "c")
+        assert a.read(PAGE) == images["101"]
+        b = RemoteDisk(f"{base}?id=102&sig=one", cache_dir=tmp_path / "c")
+        assert b.identity != a.identity and b.read(PAGE) == images["102"]   # was disk 101's cached page
+        renewed = RemoteDisk(f"{base}?sig=two&se=later&id=101", cache_dir=tmp_path / "c")
+        assert renewed.identity == a.identity    # a renewed SAS keeps the cache
+    finally:
+        httpd.shutdown()
+
+
+# -- cloud-06: reads bound to the ETag seen at open ---------------------------------------------------------------
+
+def _versioned(honor_if_match):
+    state = {"version": "v1", "if_match": []}
+
+    class Versioned(_Quiet):
+        def do_HEAD(self):
+            self._send(200, headers={"Content-Length": str(2 * PAGE), "ETag": f'"{state["version"]}"'})
+
+        def do_GET(self):
+            state["if_match"].append(self.headers.get("If-Match"))
+            current = f'"{state["version"]}"'
+            if honor_if_match and self.headers.get("If-Match") not in (None, current):
+                return self._send(412)
+            body = (b"A" if state["version"] == "v1" else b"B") * (2 * PAGE)
+            self._send(206, self._range(body), {"ETag": current})
+
+    return state, Versioned
+
+
+@pytest.mark.parametrize("honor", [True, False])
+def test_a_blob_that_changes_after_open_is_refused(tmp_path, honor, monkeypatch):
+    monkeypatch.setattr(blob, "RETRIES", 1)
+    state, handler = _versioned(honor)
+    httpd = _serve(handler)
+    try:
+        disk = RemoteDisk(f"http://127.0.0.1:{httpd.server_port}/b.vhd", cache_dir=tmp_path / "c", readahead=PAGE)
+        assert disk.read(10) == b"A" * 10
+        state["version"] = "v2"
+        disk.seek(PAGE)
+        with pytest.raises(RemoteError, match="changed"):
+            disk.read(10)
+        if honor:
+            assert state["if_match"][0] == '"v1"'
+    finally:
+        httpd.shutdown()
+
+
+# -- cloud-07/08/09: the IAP tunnel's local port held by someone else ------------------------------------------------
+
+def _attacker():
+    seen = []
+
+    class Attacker(_Quiet):
+        def do_HEAD(self):
+            seen.append((self.path, dict(self.headers)))
+            self._send(200, headers={"Content-Length": str(1 << 20)})
+
+        def do_GET(self):
+            seen.append((self.path, dict(self.headers)))
+            self._send(206, self._range(b"\x00" * (1 << 20)))
+
+    return seen, _serve(Attacker)
+
+
+def test_a_listener_on_the_tunnel_port_gets_no_token_and_is_not_believed(env, monkeypatch):  # noqa: F811
+    token = secrets.token_urlsafe(32)
+    token_file = gcp.token_file("cdexp-snap-vm")
+    token_file.parent.mkdir(parents=True)
+    token_file.write_text(token, encoding="ascii")
+    seen, httpd = _attacker()
+
+    class HijackedTunnel:
+        def __init__(self, vm, zone, project, timeout=240, log=None):
+            self.port = httpd.server_port
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(gcp, "Tunnel", HijackedTunnel)
+    monkeypatch.setattr(blob, "RETRIES", 1)
+    try:
+        with pytest.raises(RemoteError, match="not authenticated"):
+            gcp.open_reader("gcp://case-42/europe-west1-b/cdexp-snap-vm/evidence?snapshot=1",
+                            cache_dir=env / "cache")
+        monkeypatch.setattr(gcp.time, "sleep", lambda s: None)
+        with pytest.raises(gcp.GcpError):
+            gcp.wait_until_serving(HijackedTunnel("vm", "z", "p"), token, timeout=0.5)
+        assert seen and all(token not in path and token not in json.dumps(headers) for path, headers in seen)
+    finally:
+        httpd.shutdown()
+
+
+@pytest.fixture
+def reader(tmp_path):
+    from cdexp.gcp_reader import make_server
+
+    by_id = tmp_path / "by-id"
+    by_id.mkdir()
+    (by_id / "google-evidence").write_bytes(os.urandom(3 * PAGE))
+    token = secrets.token_urlsafe(32)
+    httpd = make_server(str(by_id), 0, token, host="127.0.0.1")
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield httpd.server_address[1], token, by_id / "google-evidence"
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_reader_and_client_authenticate_each_other(reader, tmp_path):
+    port, token, image = reader
+    disk = RemoteDisk(f"http://127.0.0.1:{port}/disk/evidence", auth=gcp.ReaderAuth(token), cache_dir=tmp_path / "c")
+    assert disk.read() == image.read_bytes()
+    with pytest.raises(RemoteError):   # a client without the token gets nothing
+        RemoteDisk(f"http://127.0.0.1:{port}/disk/evidence", auth=gcp.ReaderAuth("x" * 43))
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("HEAD", f"/disk/evidence?token={token}")   # the token in the URL is no longer accepted
+    assert conn.getresponse().status == 403
+    conn.close()
+
+
+def test_reader_refuses_a_replayed_request(reader):
+    from cdexp.gcp_reader import AUTH_HEADER
+
+    port, token, _ = reader
+    headers = {}
+    gcp.ReaderAuth(token).sign("HEAD", f"http://127.0.0.1:{port}/disk/evidence", headers)
+    statuses = []
+    for _ in range(2):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("HEAD", "/disk/evidence", headers={AUTH_HEADER: headers[AUTH_HEADER]})
+        statuses.append(conn.getresponse().status)
+        conn.close()
+    assert statuses == [200, 403]
+
+
+def test_reader_serves_only_the_allowed_network(tmp_path):
+    from cdexp.gcp_reader import make_server
+
+    (tmp_path / "google-evidence").write_bytes(b"x" * 512)
+    httpd = make_server(str(tmp_path), 0, "t" * 43, host="127.0.0.1", allow_from="35.235.240.0/20")
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+        with pytest.raises((ConnectionError, http.client.HTTPException, OSError)):
+            conn.request("HEAD", "/disk")
+            conn.getresponse()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_reader_main_allows_only_iap():
+    from cdexp import gcp_reader
+
+    assert gcp_reader.IAP_RANGE == gcp.IAP_RANGE == "35.235.240.0/20"
+
+
+# -- cloud-10: the IAP firewall rule's ownership --------------------------------------------------------------
+
+def _fake_gcloud(monkeypatch, rule, readers=()):
+    calls = []
+
+    def fake(*args, project=None, json_out=True):
+        calls.append(args)
+        if args[:3] == ("compute", "firewall-rules", "list"):
+            return [rule] if rule else []
+        if args[:3] == ("compute", "instances", "list"):
+            return list(readers)
+        return None
+
+    monkeypatch.setattr(gcp, "gcloud", fake)
+    return calls
+
+
+def test_a_foreign_firewall_rule_of_the_same_name_is_not_reused_or_deleted(monkeypatch):
+    foreign = {"name": gcp.FIREWALL, "direction": "INGRESS", "sourceRanges": ["0.0.0.0/0"],
+               "allowed": [{"IPProtocol": "all"}], "description": "someone else's"}
+    calls = _fake_gcloud(monkeypatch, foreign)
+    with pytest.raises(gcp.GcpError, match="not Cloud Disk Explorer's"):
+        gcp._ensure_firewall("p", lambda *_: None)
+    gcp.drop_firewall_if_unused("p")
+    assert not any("delete" in call for call in calls)
+
+
+def test_our_firewall_rule_is_reused_and_deleted(monkeypatch):
+    ours = {"name": gcp.FIREWALL, "direction": "INGRESS", "sourceRanges": [gcp.IAP_RANGE],
+            "targetTags": [gcp.NETWORK_TAG], "allowed": [{"IPProtocol": "tcp", "ports": [str(gcp.PORT)]}],
+            "description": gcp.FIREWALL_DESCRIPTION}
+    calls = _fake_gcloud(monkeypatch, ours)
+    gcp._ensure_firewall("p", lambda *_: None)
+    assert not any("create" in call for call in calls)
+    gcp.drop_firewall_if_unused("p")
+    assert ("compute", "firewall-rules", "delete", gcp.FIREWALL) in calls
+    widened = {**ours, "sourceRanges": [gcp.IAP_RANGE, "10.0.0.0/8"]}
+    _fake_gcloud(monkeypatch, widened)
+    with pytest.raises(gcp.GcpError, match="not Cloud Disk Explorer's"):
+        gcp._ensure_firewall("p", lambda *_: None)
+
+
+def test_new_firewall_rule_is_iap_only(monkeypatch):
+    calls = _fake_gcloud(monkeypatch, None)
+    gcp._ensure_firewall("p", lambda *_: None)
+    create = next(call for call in calls if call[:3] == ("compute", "firewall-rules", "create"))
+    assert create[create.index("--source-ranges") + 1] == "35.235.240.0/20"
+
+
+# -- cloud-11/12: azure preserve --resume and custody records ---------------------------------------------------
+
+from test_preserve import FakeStorage  # noqa: E402
+
+
+@pytest.fixture
+def floppy(tmp_path):
+    path = tmp_path / "source.img"
+    path.write_bytes(gzip.decompress((FIXTURES / "floppy-720.img.gz").read_bytes()))
+    return path
+
+
+def _existing(monkeypatch, copy_url, props):
+    uploads = []
+    fake = FakeStorage(copy_url, uploads)
+    fake.blobs[preserve.blob_url("acct", "evidence", "case42.vhd")] = props
+    monkeypatch.setattr(preserve, "Storage", fake)
+    monkeypatch.setattr(preserve, "storage_token", lambda: "token")
+    monkeypatch.setattr(preserve, "examiner", lambda: "examiner@contoso.example")
+    return fake, uploads
+
+
+def _resume(source_url, copy_url, tmp_path, **kw):
+    return preserve.preserve("case42", source_url, {}, "acct", "evidence", "case42.vhd", log=lambda *_: None,
+                             custody_dir=tmp_path / "custody", read_url=lambda a, c, b: copy_url, resume=True, **kw)
+
+
+def test_azure_resume_needs_compare(range_server, floppy, tmp_path, monkeypatch):
+    copy_url = range_server(floppy)
+    props = {"x-ms-copy-status": "success", "x-ms-copy-source": "https://other.blob.core.windows.net/x/older.vhd",
+             "content-length": str(floppy.stat().st_size), "x-ms-blob-type": "PageBlob", "etag": '"e"'}
+    _existing(monkeypatch, copy_url, props)
+    with pytest.raises(preserve.PreserveError, match="--compare"):
+        _resume(range_server(floppy), copy_url, tmp_path)
+    record = _resume(range_server(floppy), copy_url, tmp_path, compare_full=True)
+    assert record["verification"]["ok"] and record["verification"]["full_match"]
+    assert record["destination"]["copy_source_matches"] is False
+
+
+def test_a_blob_that_is_not_a_copy_does_not_wait_forever(monkeypatch):
+    class Store:
+        def properties(self, url):
+            return {"content-length": "1"}   # uploaded, not copied: no x-ms-copy-status
+
+    with pytest.raises(preserve.PreserveError, match="not a copy"):
+        preserve.wait_for_copy(Store(), "https://a.blob.core.windows.net/c/b", lambda *_: None, poll=0, timeout=1)
+
+
+def test_custody_records_are_never_overwritten(tmp_path):
+    first = preserve.save_custody({"ok": False}, tmp_path, "x.custody.json")
+    second = preserve.save_custody({"ok": True}, tmp_path, "x.custody.json")
+    assert first != second
+    assert json.loads(first.read_text(encoding="utf-8")) == {"ok": False}
+    assert json.loads(second.read_text(encoding="utf-8")) == {"ok": True}
+
+
+def test_custody_records_do_not_follow_a_planted_symlink(tmp_path):
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me", encoding="utf-8")
+    custody = tmp_path / "custody"
+    custody.mkdir()
+    (custody / "y.custody.json").symlink_to(victim)
+    written = preserve.save_custody({"ok": True}, custody, "y.custody.json")
+    assert victim.read_text(encoding="utf-8") == "keep me"
+    assert not written.is_symlink() and json.loads(written.read_text(encoding="utf-8")) == {"ok": True}
+
+
+def test_resumed_azure_custody_upload_does_not_collide(range_server, floppy, tmp_path, monkeypatch):
+    copy_url = range_server(floppy)
+    props = {"x-ms-copy-status": "success", "content-length": str(floppy.stat().st_size), "etag": '"e"'}
+    _, uploads = _existing(monkeypatch, copy_url, props)
+    _resume(range_server(floppy), copy_url, tmp_path, compare_full=True)
+    custody = [u[1] for u in uploads if "custody" in u[1]]
+    assert custody and not custody[0].endswith("case42.vhd.custody.json")
+
+
+# -- cloud-13/14: names opened through a cloud command ------------------------------------------------------------
+
+def _azure_opened(name="ev"):
+    sas = cli.CONFIG / "sas" / name
+    sas.parent.mkdir(parents=True, exist_ok=True)
+    sas.write_text("https://md-x.blob.storage.azure.net/abc/abcd?sv=1&sig=SECRET", encoding="utf-8")
+    sources = cli._load_sources()
+    sources[name] = f"@{sas}"
+    cli._save_sources(sources)
+    cli._save_azure_state({name: {"snapshot": "/subscriptions/s/resourceGroups/g/providers/Microsoft.Compute/"
+                                              "snapshots/snapA", "created_by_cdexp": False, "expires": 0}})
+    return sas
+
+
+def test_add_and_remove_refuse_a_name_opened_through_azure(env, floppy):  # noqa: F811
+    sas = _azure_opened()
+    with pytest.raises(SystemExit, match="azure close"):
+        cli.main(["add", "ev", str(floppy)])
+    with pytest.raises(SystemExit, match="azure close"):
+        cli.main(["remove", "ev"])
+    assert sas.exists() and cli._load_sources()["ev"] == f"@{sas}"
+
+
+def test_gui_remove_refuses_a_name_opened_through_azure(env, server):  # noqa: F811
+    _azure_opened()
+    server.json("DELETE", "/api/disks/ev", expect=409)
+    server.json("POST", "/api/disks", {"name": "ev", "url": "https://example.com/x.vhd"}, expect=409)
+
+
+def test_azure_preserve_records_the_snapshot_only_for_its_own_source(env, monkeypatch):  # noqa: F811
+    _azure_opened()
+    seen = {}
+    monkeypatch.setattr(cli, "_storage_subscription", lambda account, sub: ("sub", {}))
+    monkeypatch.setattr(preserve, "preserve", lambda name, source, info, *a, **kw: seen.update(info=info) or {})
+    cli.azure_preserve("ev", "acct/evidence", log=lambda *_: None)
+    assert "snapshot" in seen["info"]
+    sources = cli._load_sources()
+    sources["ev"] = "https://elsewhere.example/other.vhd?sig=X"   # edited by hand or by an older version
+    cli._save_sources(sources)
+    cli.azure_preserve("ev", "acct/evidence", log=lambda *_: None)
+    assert "snapshot" not in seen["info"] and "blob" not in seen["info"]
+
+
+# -- cloud-15: saved keys bound to the evidence, not only the name ---------------------------------------------------
+
+def test_saved_keys_do_not_follow_a_name_to_other_evidence(env, tmp_path):  # noqa: F811
+    a, b = tmp_path / "a.img", tmp_path / "b.img"
+    a.write_bytes(b"a" * 512)
+    b.write_bytes(b"b" * 512)
+    cli.main(["add", "web01", str(a)])
+    cli.save_key("web01", "0", {"passphrase": "pw-of-a"})
+    assert cli.load_keys("web01")["0"]["passphrase"] == "pw-of-a"
+    cli.main(["remove", "web01"])
+    cli.main(["add", "web01", str(b)])
+    assert cli.load_keys("web01") == {}            # was A's key, applied to B
+    cli.save_key("web01", "0", {"passphrase": "pw-of-b"})
+    assert cli.load_keys("web01") == {"0": {"passphrase": "pw-of-b"}}   # A's keys are not merged in
+
+
+def test_saved_keys_survive_a_renewed_azure_sas(env):  # noqa: F811
+    sas = _azure_opened("snap")
+    cli.save_key("snap", "1", {"recovery_password": "1234"})
+    sas.write_text("https://md-y.blob.storage.azure.net/def/abcd?sv=2&sig=OTHER", encoding="utf-8")   # azure renew
+    assert cli.load_keys("snap")["1"]["recovery_password"] == "1234"
+
+
+def test_key_files_from_before_the_binding_still_load(env):  # noqa: F811
+    path = cli._keys_file("old")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"disk": "old", "volumes": {"0": {"passphrase": "x"}}}), encoding="utf-8")
+    assert cli.load_keys("old") == {"0": {"passphrase": "x"}}
