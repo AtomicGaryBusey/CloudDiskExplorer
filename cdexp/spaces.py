@@ -31,6 +31,7 @@ import struct
 from dataclasses import dataclass, field
 
 SPACES_PARTITION_TYPE = "e75caf8f-f680-4cee-afa3-b001e56efc2d"
+MAX_PARTS = 64   # records one SDBB entry may span (those read here span 1 to 3; a 255-character name needs 12)
 UNIT = 256 << 20
 DATA_START_UNITS = 2
 
@@ -114,7 +115,7 @@ def parse_member(fh) -> Member:
         record = meta[offset : offset + 64]
         _number, first = struct.unpack(">II", record[4:12])
         part, parts = struct.unpack(">HH", record[12:16])
-        if parts and part < parts:
+        if parts and part < parts <= MAX_PARTS:   # a larger claim would allocate parts slots for each record
             entries.setdefault(first, [None] * parts)[part] = record[16:]
         offset += 64
     disks, spaces = {}, {}
@@ -348,6 +349,8 @@ def _looks_valid(vdisk: VirtualDisk) -> bool:
     if header[:8] != b"EFI PART":
         return False
     entries_lba, count, entry_size = struct.unpack_from("<QII", header, 72)
+    if entry_size not in (128, 256, 512):   # the entry size is evidence: anything else would read that much
+        return False
     vdisk.seek(entries_lba * 512)
     table = vdisk.read(min(count, 128) * entry_size)
     checked = 0

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import bz2
+import errno
 import io
 import lzma
 import plistlib
@@ -226,6 +227,7 @@ class UdifDisk(io.RawIOBase):
         return None
 
     def _chunk_data(self, i: int) -> bytes:
+        """A stored or compressed chunk's bytes (zero and ignored chunks are served without being built)."""
         with self._lock:
             data = self._cache.get(i)
             if data is not None:
@@ -233,17 +235,17 @@ class UdifDisk(io.RawIOBase):
                 return data
         c = self.chunks[i]
         size = c.sectors * SECTOR
-        if c.kind in (ZERO, IGNORE):
-            data = bytes(size)
-        else:
-            self.fh.seek(c.offset)
-            raw = self.fh.read(c.length)
-            if len(raw) < c.length:
-                raise UdifError(f"short read of a chunk at {c.offset}")
-            data = raw if c.kind == RAW else _decompress(c.kind, raw, size)
-            if len(data) < size:
-                data += bytes(size - len(data))
-            data = data[:size]
+        if size > MAX_CHUNK or c.length > MAX_CHUNK + (1 << 20):   # stored as well as compressed: both are built whole
+            raise UdifError(f"a {NAMES.get(c.kind, hex(c.kind))} chunk of {size} bytes ({c.length} stored) is larger "
+                            f"than any hdiutil writes; refused (at most {MAX_CHUNK >> 20} MiB)")
+        self.fh.seek(c.offset)
+        raw = self.fh.read(c.length)
+        if len(raw) < c.length:
+            raise UdifError(f"short read of a chunk at {c.offset}")
+        data = raw if c.kind == RAW else _decompress(c.kind, raw, size)
+        if len(data) < size:
+            data += bytes(size - len(data))
+        data = data[:size]
         with self._lock:
             self._cache[i] = data
             while len(self._cache) > self._cache_max:
@@ -273,7 +275,10 @@ class UdifDisk(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        if pos < 0:   # as a real file does
+            raise OSError(errno.EINVAL, f"negative seek position {pos}")
+        self.pos = pos
         return self.pos
 
     def readinto(self, buffer):
@@ -291,8 +296,13 @@ class UdifDisk(io.RawIOBase):
                 done += n
                 continue
             c = self.chunks[i]
-            data = self._chunk_data(i)
             inside = position - c.sector * SECTOR
+            if c.kind in (ZERO, IGNORE):   # any length: hdiutil writes free space as one such chunk
+                n = min(want - done, c.sectors * SECTOR - inside)
+                buffer[done:done + n] = bytes(n)
+                done += n
+                continue
+            data = self._chunk_data(i)
             n = min(want - done, len(data) - inside)
             buffer[done:done + n] = data[inside:inside + n]
             done += n

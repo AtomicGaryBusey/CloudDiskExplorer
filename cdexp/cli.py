@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import time
+from stat import S_ISREG
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -193,12 +194,12 @@ def open_any(source: str):
     else:
         from .parts import discover
 
-        found = discover(source) if not source.startswith(("ebs://", "gcp://")) else None
+        found = discover(source, cache_dir=CACHE) if not source.startswith(("ebs://", "gcp://")) else None
         disk = _open_parts(found) if found else open_source(source, cache_dir=CACHE)
     from . import udif
 
     try:  # a VHDX or a dynamic/differencing VHD: the disk is inside, in blocks (partly in parents, if differencing)
-        inner = _open_container(disk, source, opener=_open_parent)
+        inner = _open_container(disk, source, opener=_parent_opener(source))
     except ContainerError as exc:
         disk.close()
         raise SystemExit(str(exc))
@@ -344,18 +345,53 @@ def _open_unwrapped(source: str, cache_dir=None):
     """A source opened as its disk: the disk inside a VHDX or dynamic VHD (Storage Spaces members can be)."""
     disk = open_source(source, cache_dir=cache_dir)
     try:
-        inner = _open_container(disk, source, opener=_open_parent)
+        inner = _open_container(disk, source, opener=_parent_opener(source))
     except ContainerError:
         disk.close()
         raise
     return inner if inner is not None else disk
 
 
-def _open_parent(source: str):
-    """Open the parent of a differencing VHD or VHDX (and, recursively, its own parent)."""
+MAX_CHAIN = 64   # differencing disks found through parent locators (Hyper-V allows 50 checkpoints)
+
+
+def _chain_key(source: str):
+    """What makes two names of a chain member the same disk: the file (device and inode), or the URL without its
+    query."""
+    if source.startswith(("http://", "https://")):
+        return source.split("?", 1)[0]
+    try:
+        st = os.stat(source)
+        return st.st_dev, st.st_ino
+    except OSError:
+        return os.path.realpath(source)
+
+
+def _parent_opener(child: str, seen: tuple = ()):
+    """The opener a differencing disk uses for the parent its locator names, knowing the chain so far."""
+    seen = seen + (_chain_key(child),)
+    return lambda source: _open_parent(source, seen)
+
+
+def _open_parent(source: str, seen: tuple = ()):
+    """Open the parent of a differencing VHD or VHDX (and, recursively, its own parent). The locators come from the
+    evidence: a parent already in the chain (a loop), a chain deeper than MAX_CHAIN, and anything local that is
+    not a regular file (a FIFO or a terminal would block) are refused."""
+    if _chain_key(source) in seen:
+        shown = redact(source) if source.startswith(("http://", "https://")) else source
+        raise ContainerError(f"{shown}: already in this differencing chain (the parent locators loop)")
+    if len(seen) >= MAX_CHAIN:
+        raise ContainerError(f"a differencing chain deeper than {MAX_CHAIN} disks; give it as chain:CHILD+PARENT+...")
+    if "://" not in source:
+        try:
+            mode = os.stat(source).st_mode
+        except OSError as exc:
+            raise ContainerError(f"{source}: {exc.strerror or exc}") from None
+        if not S_ISREG(mode):
+            raise ContainerError(f"{source}: not a regular file, so not a differencing disk's parent")
     disk = open_source(source, cache_dir=CACHE)
     try:
-        inner = _open_container(disk, source, opener=_open_parent)
+        inner = _open_container(disk, source, opener=_parent_opener(source, seen))
     except ContainerError:
         disk.close()
         raise

@@ -95,6 +95,7 @@ class _Tracks:
     def __init__(self):
         self.tracks: dict[tuple[int, int], dict[int, bytes | None]] = {}
         self.sizes: dict[tuple[int, int], int] = {}
+        self.laid_out = 0      # bytes image() will build: every sector of a track is padded to its largest
         self.missing = self.deleted = self.errors = self.duplicates = 0
 
     def add(self, cylinder: int, head: int, sector: int, size: int, data: bytes | None, deleted=False, error=False):
@@ -106,8 +107,12 @@ class _Tracks:
             self.duplicates += 1
             if track[sector] is not None or data is None:
                 return
+        before = len(track) * self.sizes.get((cylinder, head), 0)
         track[sector] = data
         self.sizes[(cylinder, head)] = max(self.sizes.get((cylinder, head), 0), size)
+        self.laid_out += len(track) * self.sizes[(cylinder, head)] - before
+        if self.laid_out > MAX_IMAGE:
+            raise FloppyError(f"the image lays out more than {MAX_IMAGE >> 20} MiB of sectors: not a floppy")
         self.deleted += bool(deleted)
         self.errors += bool(error)
 

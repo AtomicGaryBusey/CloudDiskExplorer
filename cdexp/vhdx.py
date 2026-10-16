@@ -23,15 +23,17 @@ DataWriteGuid must match the child's parent_linkage, as the specification requir
 
 from __future__ import annotations
 
+import errno
 import io
 import struct
+import sys
 import threading
 import uuid
+from array import array
 from collections import OrderedDict
-from posixpath import dirname, join, normpath
-from urllib.parse import urlsplit, urlunsplit
 
 from .refs.minstore import crc32c
+from .vhd import clip, relative_candidate
 
 MB = 1 << 20
 SIGNATURE = b"vhdxfile"
@@ -54,6 +56,10 @@ class VhdxError(Exception):
     pass
 
 
+class VhdxReadError(VhdxError, OSError):
+    """A read past the end of the VHDX file: an OSError too, so file system walkers treat it as one bad block."""
+
+
 def is_vhdx(fh) -> bool:
     try:
         fh.seek(0)
@@ -70,16 +76,21 @@ def _crc_ok(buf: bytes, at: int = 4) -> bool:
 
 
 class _LogOverlay:
-    """The file's bytes with the active log sequence applied in memory (4 KiB granularity)."""
+    """The file's bytes with the active log sequence applied in memory (4 KiB granularity). Zeroed ranges are kept
+    as (offset, length), not as pages: a log entry may zero any length."""
 
-    def __init__(self, fh, sectors: dict[int, bytes]):
-        self.fh, self.sectors = fh, sectors
+    def __init__(self, fh, sectors: dict[int, bytes], zeros: list[tuple[int, int]] = ()):
+        self.fh, self.sectors, self.zeros = fh, sectors, list(zeros)
 
     def read_at(self, offset: int, length: int) -> bytes:
         self.fh.seek(offset)
         data = bytearray(self.fh.read(length))
         if len(data) < length:
             data += bytes(length - len(data))
+        for start, size in self.zeros:   # data a later entry wrote over a zeroed range is in self.sectors
+            lo, hi = max(start, offset), min(start + size, offset + length)
+            if lo < hi:
+                data[lo - offset:hi - offset] = bytes(hi - lo)
         for sector in range((offset // 4096) * 4096, offset + length, 4096):
             patch = self.sectors.get(sector)
             if patch is None:
@@ -105,7 +116,7 @@ class VhdxDisk(io.RawIOBase):
         self.log_replayed = 0
         self.overlay = _LogOverlay(fh, {})
         if self.header["log_guid"] != bytes(16):
-            self.overlay = _LogOverlay(fh, self._replay_log())
+            self.overlay = self._replay_log()
         regions = self._regions()
         if BAT_GUID not in regions or METADATA_GUID not in regions:
             raise VhdxError("the region table has no BAT or no metadata region")
@@ -117,8 +128,13 @@ class VhdxDisk(io.RawIOBase):
             entries = -(-blocks // self.chunk_ratio) * (self.chunk_ratio + 1)
         else:                # up to the last payload block
             entries = blocks + (blocks - 1) // self.chunk_ratio
-        raw = self.overlay.read_at(bat_offset, min(bat_length, entries * 8))
-        self.bat = struct.unpack_from(f"<{len(raw) // 8}Q", raw)
+        length = min(bat_length, entries * 8)
+        fh.seek(0, io.SEEK_END)
+        if bat_offset + length > fh.tell():
+            raise VhdxError(f"the BAT ({length} bytes at byte {bat_offset}) runs past the end of the file")
+        self.bat = array("Q", self.overlay.read_at(bat_offset, length // 8 * 8))   # 8 bytes an entry, not an int
+        if sys.byteorder == "big":
+            self.bat.byteswap()
         self.blocks = blocks
         self.parent = parent
         if self.has_parent and parent is None:
@@ -129,6 +145,7 @@ class VhdxDisk(io.RawIOBase):
             self._check_parent(self.parent)
         self._cache: OrderedDict[int, bytes] = OrderedDict()
         self._cache_max = cache_blocks
+        self._bitmaps: OrderedDict[int, bytes] = OrderedDict()
         self.pos = 0
         self.cache_path = getattr(fh, "cache_path", None)
         self.allocated = None
@@ -140,7 +157,7 @@ class VhdxDisk(io.RawIOBase):
             self.fh.seek(offset)
             data = self.fh.read(length)
         if len(data) < length:
-            raise VhdxError(f"short read at byte {offset} of the VHDX")
+            raise VhdxReadError(f"short read at byte {offset} of the VHDX")
         return data
 
     def _current_header(self) -> dict:
@@ -223,19 +240,23 @@ class VhdxDisk(io.RawIOBase):
             if ko + kl > len(raw) or vo + vl > len(raw):
                 continue
             out[raw[ko:ko + kl].decode("utf-16-le", "replace")] = raw[vo:vo + vl].decode("utf-16-le", "replace")
+        if not out.get("parent_linkage", "").strip():    # [MS-VHDX] 2.6.2.6.1: required
+            raise VhdxError("a differencing VHDX whose parent locator has no parent_linkage, so no parent can be "
+                            "checked against it")
         return out
 
     # -- the log ---------------------------------------------------------------------------------------
 
     def _entry(self, log: bytes, at: int, log_guid: bytes):
-        """A valid log entry at `at` of the log: (sequence, tail, length, {file offset: 4 KiB}) or None."""
+        """A valid log entry at `at` of the log: (sequence, tail, length, writes) or None. `writes` lists, in order,
+        ("data", file offset, 4 KiB) and ("zero", file offset, length)."""
         size = len(log)
         if at + 64 > size or log[at:at + 4] != b"loge":
             return None
         length, tail, seq, count = struct.unpack_from("<IIQI", log, at + 8)
-        if not length or length % 4096 or seq == 0 or log[at + 32:at + 48] != log_guid:
+        if not length or length % 4096 or length > size or seq == 0 or log[at + 32:at + 48] != log_guid:
             return None
-        raw = bytes(log[(at + i) % size] for i in range(length)) if at + length > size else log[at:at + length]
+        raw = log[at:] + log[:at + length - size] if at + length > size else log[at:at + length]   # wraps around
         if not _crc_ok(raw):
             return None
         descriptors = []
@@ -245,14 +266,13 @@ class VhdxDisk(io.RawIOBase):
                 return None
             descriptors.append(raw[d:d + 32])
         data_at = 4096 * (1 if count <= 126 else 1 + -(-(count - 126) // 128))
-        writes = {}
+        writes = []
         for desc in descriptors:
             if desc[:4] == b"zero":
                 zero_length, file_offset, dseq = struct.unpack_from("<QQQ", desc, 8)
-                if dseq != seq:
+                if dseq != seq or zero_length % 4096 or file_offset % 4096:
                     return None
-                for o in range(0, zero_length, 4096):
-                    writes[file_offset + o] = bytes(4096)
+                writes.append(("zero", file_offset, zero_length))
             elif desc[:4] == b"desc":
                 trailing, leading, file_offset, dseq = struct.unpack_from("<4sQQQ", desc, 4)
                 sector = raw[data_at:data_at + 4096]
@@ -261,12 +281,14 @@ class VhdxDisk(io.RawIOBase):
                         struct.unpack_from("<I", sector, 4)[0] != seq >> 32 or \
                         struct.unpack_from("<I", sector, 4092)[0] != seq & 0xFFFFFFFF:
                     return None
-                writes[file_offset] = struct.pack("<Q", leading) + sector[8:4092] + trailing
+                if file_offset % 4096:
+                    return None
+                writes.append(("data", file_offset, struct.pack("<Q", leading) + sector[8:4092] + trailing))
             else:
                 return None
         return seq, tail, length, writes
 
-    def _replay_log(self) -> dict[int, bytes]:
+    def _replay_log(self) -> _LogOverlay:
         h = self.header
         log = self._read(h["log_offset"], h["log_length"])
         size, guid = len(log), h["log_guid"]
@@ -293,24 +315,24 @@ class VhdxDisk(io.RawIOBase):
             raise VhdxError("the header says the log holds writes, but it has no valid log sequence: corrupt")
         start = next(i for i, (at, _) in enumerate(best) if at == best[-1][1][1])
         sectors: dict[int, bytes] = {}
+        zeros: list[tuple[int, int]] = []
         for _, (_, _, _, writes) in best[start:]:
-            sectors.update(writes)
+            for kind, file_offset, value in writes:
+                if kind == "data":
+                    sectors[file_offset] = value
+                    continue
+                zeros.append((file_offset, value))
+                for sector in [s for s in sectors if file_offset <= s < file_offset + value]:
+                    del sectors[sector]      # written before the range was zeroed
         self.log_replayed = len(best) - start
-        return sectors
+        return _LogOverlay(self.fh, sectors, zeros)
 
     # -- the parent ------------------------------------------------------------------------------------
 
     def parent_candidates(self) -> list[str]:
-        out = []
         rel = self.locator.get("relative_path")
-        if rel and self.source:
-            rel_posix = rel.replace("\\", "/")
-            if self.source.startswith(("http://", "https://")):
-                parts = urlsplit(self.source)
-                out.append(urlunsplit(parts._replace(path=normpath(join(dirname(parts.path), rel_posix)))))
-            else:
-                out.append(normpath(join(dirname(self.source), rel_posix)))
-        return out
+        candidate = relative_candidate(self.source, rel) if rel and self.source else None
+        return [candidate] if candidate else []
 
     def _open_parent(self, opener):
         errors = []
@@ -318,8 +340,8 @@ class VhdxDisk(io.RawIOBase):
             try:
                 return opener(candidate)
             except Exception as exc:  # noqa: BLE001 (any reason a candidate fails is reported)
-                errors.append(f"{candidate}: {exc}")
-        paths = ", ".join(f"{k}={v}" for k, v in self.locator.items() if k.endswith("path"))
+                errors.append(f"{clip(candidate)}: {clip(str(exc), 2000)}")
+        paths = ", ".join(f"{clip(k, 40)}={clip(v)}" for k, v in self.locator.items() if k.endswith("path"))
         raise VhdxError("a differencing VHDX whose parent could not be opened (" + ("; ".join(errors) or "no "
                         "relative path") + f"); its locator names {paths or 'no path'}; give the parent "
                         "explicitly as chain:CHILD+PARENT")
@@ -329,7 +351,7 @@ class VhdxDisk(io.RawIOBase):
         if not isinstance(parent, VhdxDisk):
             raise VhdxError("the parent of a VHDX must be a VHDX")
         theirs = str(uuid.UUID(bytes_le=parent.header["data_write_guid"]))
-        if linkage and theirs not in linkage:
+        if theirs not in linkage:
             raise VhdxError(f"the parent's DataWriteGuid {{{theirs}}} does not match the child's parent_linkage "
                             f"{sorted(linkage)}: not this child's parent (or the parent was changed since)")
         if parent.logical_sector != self.logical_sector or parent.size < self.size:
@@ -348,7 +370,13 @@ class VhdxDisk(io.RawIOBase):
         value = self.bat[index] if index < len(self.bat) else 0
         if value & 7 != SB_PRESENT:
             return None
-        return self._read((value >> 20) * MB, MB)
+        with self.lock:
+            bitmap = self._bitmaps.get(chunk)
+            if bitmap is None:   # through the log, which can hold sector bitmap writes as well as BAT ones
+                bitmap = self._bitmaps[chunk] = self.overlay.read_at((value >> 20) * MB, MB)
+                while len(self._bitmaps) > 8:
+                    self._bitmaps.popitem(last=False)
+        return bitmap
 
     def block_runs(self, offset: int, length: int):
         """(virtual offset, length, file offset or None for zeros or "parent") covering [offset, offset+length)."""
@@ -388,7 +416,10 @@ class VhdxDisk(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=io.SEEK_SET):
-        self.pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        if pos < 0:     # as a real file does: block -1 would be the BAT's last entry
+            raise OSError(errno.EINVAL, f"negative seek position {pos}")
+        self.pos = pos
         return self.pos
 
     def readinto(self, buffer):
