@@ -232,7 +232,7 @@ def _no_kdf(monkeypatch) -> list:
 
     def pbkdf2(name, password, salt, iterations, *a):
         calls.append(("pbkdf2", iterations))
-        if iterations > 1 << 24:
+        if iterations > 1 << 27:
             raise AssertionError("PBKDF2 ran with the header's hostile iteration count")
         return real(name, password, salt, iterations, *a)
 
@@ -266,6 +266,21 @@ def test_luks_argon2_cost_is_bounded(tmp_path, monkeypatch):
     with pytest.raises(UnlockError, match="Argon2 .* refused"):
         unlock(vol, {"passphrase": LUKS_PASSPHRASE})
     assert calls == []
+
+
+def test_luks_costs_real_cryptsetup_settings_can_choose_are_accepted():
+    from types import SimpleNamespace as NS
+
+    from cdexp.disk import check_luks_costs
+
+    def meta(kdf):
+        return NS(keyslots={"0": NS(af=NS(stripes=4000), key_size=64, kdf=kdf)},
+                  digests={"0": NS(type="pbkdf2", iterations=40_000_000)})
+
+    check_luks_costs(meta(NS(type="pbkdf2", iterations=40_000_000)))      # a long --iter-time on a fast machine
+    check_luks_costs(meta(NS(type="argon2id", memory=32 << 10, time=600, cpus=4)))   # little memory, many passes
+    with pytest.raises(UnlockError, match="Argon2"):
+        check_luks_costs(meta(NS(type="argon2id", memory=4 << 20, time=33, cpus=4)))
 
 
 def test_luks2_header_size_is_checked_before_dissect_reads_it(tmp_path):

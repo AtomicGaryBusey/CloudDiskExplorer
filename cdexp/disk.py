@@ -482,13 +482,16 @@ class UnlockError(Exception):
 
 # What a LUKS header on hostile evidence may ask for before any key is tried. cryptsetup writes LUKS2 headers of
 # 16 KiB to 4 MiB (a power of two), at most 32 key slots, anti-forensic splits of 4000 stripes of a 32-64 byte key,
-# Argon2 with at most 4 GiB and 4 threads, and PBKDF2 counts it benchmarks to about 2 seconds (a few million).
+# Argon2 with at most 4 GiB and 4 threads, and PBKDF2 counts it benchmarks to about 2 seconds (a few million on most
+# machines, tens of millions with a long --iter-time on a fast one). The limits leave room for those and stop the
+# hostile ones: 2^27 PBKDF2 iterations is under a minute here, and Argon2 is bounded by memory x passes, since
+# cryptsetup trades one for the other (little memory benchmarks to many passes).
 LUKS2_HEADER_SIZES = frozenset(16 << 10 << n for n in range(9))
 LUKS_MAX_SLOTS = 32
 LUKS_MAX_SPLIT = 4 << 20        # bytes of key material one key slot may read (key size x stripes)
-LUKS_MAX_PBKDF2 = 1 << 24       # iterations per key slot or digest (the 7z and RAR 5 readers refuse more too)
+LUKS_MAX_PBKDF2 = 1 << 27       # iterations per key slot or digest
 LUKS_MAX_ARGON2_KIB = 4 << 20   # 4 GiB, cryptsetup's own maximum
-LUKS_MAX_ARGON2_TIME = 32
+LUKS_MAX_ARGON2_WORK = LUKS_MAX_ARGON2_KIB * 32     # KiB x passes: 32 passes over 4 GiB, or more passes over less
 LUKS_MAX_ARGON2_THREADS = 16
 
 
@@ -536,16 +539,17 @@ def check_luks_costs(metadata) -> None:
         if kdf is None:
             continue
         if kdf.type == "pbkdf2" and not 0 < (kdf.iterations or 0) <= LUKS_MAX_PBKDF2:
-            raise UnlockError(f"{what} asks for {kdf.iterations} PBKDF2 iterations (at most 2^24 here): refused")
+            raise UnlockError(f"{what} asks for {kdf.iterations} PBKDF2 iterations (at most 2^27 here): refused")
         if kdf.type.startswith("argon2") and not (0 < (kdf.memory or 0) <= LUKS_MAX_ARGON2_KIB
-                                                  and 0 < (kdf.time or 0) <= LUKS_MAX_ARGON2_TIME
+                                                  and 0 < (kdf.time or 0)
+                                                  and kdf.memory * kdf.time <= LUKS_MAX_ARGON2_WORK
                                                   and 0 < (kdf.cpus or 0) <= LUKS_MAX_ARGON2_THREADS):
             raise UnlockError(f"{what} asks for Argon2 with {kdf.memory} KiB, {kdf.time} passes and {kdf.cpus} "
-                              f"threads (at most 4 GiB, {LUKS_MAX_ARGON2_TIME} passes and {LUKS_MAX_ARGON2_THREADS} "
+                              f"threads (at most 4 GiB, 4 GiB x 32 passes of work and {LUKS_MAX_ARGON2_THREADS} "
                               "threads here): refused")
     for number, digest in digests.items():
         if digest.type == "pbkdf2" and not 0 < (digest.iterations or 0) <= LUKS_MAX_PBKDF2:
-            raise UnlockError(f"LUKS digest {number} asks for {digest.iterations} PBKDF2 iterations (at most 2^24 "
+            raise UnlockError(f"LUKS digest {number} asks for {digest.iterations} PBKDF2 iterations (at most 2^27 "
                               "here): refused")
 
 
