@@ -11,7 +11,6 @@ import csv
 import gzip
 import hashlib
 import json
-import shutil
 import threading
 import time
 from pathlib import Path
@@ -21,6 +20,7 @@ from urllib.parse import quote
 import pytest
 
 from cdexp import cli, files
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 TRUTH = json.loads((FIX / "ntfs-tricks.json").read_text(encoding="utf-8"))
@@ -30,7 +30,7 @@ TRUTH = json.loads((FIX / "ntfs-tricks.json").read_text(encoding="utf-8"))
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("tricks") / "ntfs-tricks.img"
     with gzip.open(FIX / "ntfs-tricks.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

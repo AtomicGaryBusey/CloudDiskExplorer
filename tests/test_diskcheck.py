@@ -5,7 +5,6 @@ known structures are explained. Real Azure disks: see cdexp/diskcheck.py and doc
 import gzip
 import io
 import json
-import shutil
 import struct
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -13,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 SECRET = b"hidden outside every partition".ljust(512, b"\0")
@@ -29,7 +29,7 @@ def env(tmp_path, monkeypatch):
 def _copy(name: str, tmp: Path) -> Path:
     path = tmp / name.removesuffix(".gz")
     with gzip.open(FIX / name) as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

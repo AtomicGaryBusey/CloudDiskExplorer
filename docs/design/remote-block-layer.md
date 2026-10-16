@@ -54,13 +54,14 @@ use large parallel requests.
 ### Persistent cache
 
 Each disk gets a directory under `~/.cache/clouddiskexplorer/<identity>/`. The identity is a SHA-256 of the
-redacted URL (no SAS token), the size, the ETag and Last-Modified. It contains:
+redacted URL (no SAS token; query parameters that are not credentials are kept), the size, the ETag and
+Last-Modified. It contains:
 
 | File | Contents |
 |---|---|
 | `chunks.bin` | Sparse file laid out like the disk |
 | `pages-65536.bitmap` | One bit per page that is present |
-| `pageranges.json` | The page map |
+| `pageranges-v2.json` | The page map (every `NextMarker` continuation followed; the older `pageranges.json` is not reused) |
 | `audit.jsonl` | Every HTTP request |
 | `source.json` | Redacted URL, size, ETag |
 | `volumes.json` | Detected filesystem per volume |

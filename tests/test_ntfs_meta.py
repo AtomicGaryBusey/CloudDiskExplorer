@@ -12,7 +12,6 @@ import gzip
 import json
 import random
 import re
-import shutil
 import struct
 import threading
 from pathlib import Path
@@ -20,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, mftfast, ntfsmeta
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 TRUTH = json.loads((FIX / "ntfs-meta.json").read_text(encoding="utf-8"))
@@ -29,7 +29,7 @@ TRUTH = json.loads((FIX / "ntfs-meta.json").read_text(encoding="utf-8"))
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("meta") / "ntfs-meta.img"
     with gzip.open(FIX / "ntfs-meta.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

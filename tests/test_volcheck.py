@@ -8,7 +8,6 @@ after the partition on extended volumes, and BitLocker encrypts it) are in docs/
 import gzip
 import hashlib
 import json
-import shutil
 import struct
 from pathlib import Path
 
@@ -16,6 +15,7 @@ import pytest
 from dissect.ntfs import NTFS
 
 from cdexp import cli
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 HIDDEN = b"hidden in a cluster marked bad".ljust(4096, b"\0")
@@ -25,7 +25,7 @@ HIDDEN = b"hidden in a cluster marked bad".ljust(4096, b"\0")
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("volcheck") / "ntfs.img"
     with gzip.open(FIX / "ntfs-tricks.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 
@@ -45,7 +45,7 @@ def _mark_bad(image: Path, tmp: Path) -> int:
     """Hide HIDDEN in a free cluster and mark that cluster bad, as `chkdsk /b` or a rootkit would: the
     $Bad stream of $BadClus (sparse over the whole volume) gets one allocated run there."""
     copy = tmp / "badclus.img"
-    shutil.copy(image, copy)
+    fixturecopy.copy(image, copy)
     with open(copy, "r+b") as fh:
         fs = NTFS(fh)
         bitmap = fs.mft.get("$Bitmap").open().read()
@@ -88,7 +88,7 @@ def test_clean_volume(env, image, capsys):
 
 def test_changed_boot_code_is_reported(env, image, tmp_path, capsys):
     changed = tmp_path / "boot.img"
-    shutil.copy(image, changed)
+    fixturecopy.copy(image, changed)
     with open(changed, "r+b") as fh:
         fh.seek(0x60)
         fh.write(b"bootkit")  # the boot code, as a bootkit changes it; the backup keeps the original
@@ -118,7 +118,7 @@ def test_bad_clusters_are_reported_and_exported(env, image, tmp_path, capsys):
 def extend_image(tmp_path_factory):
     path = tmp_path_factory.mktemp("extend") / "ntfs.img"
     with gzip.open(FIX / "ntfs-slack.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 
@@ -126,7 +126,7 @@ def _patch_attribute(image: Path, tmp: Path, path: str, attr_type: int, offset: 
     """Overwrite bytes of a resident attribute's value in a copy, as a direct MFT write would (NTFS's
     $Extend indexes are left as they were). Header flags are patched with attr_type=None."""
     copy = tmp / f"patched-{attr_type}-{offset}.img"
-    shutil.copy(image, copy)
+    fixturecopy.copy(image, copy)
     with open(copy, "r+b") as fh:
         fs = NTFS(fh)
         segment = fs.mft.get(path).segment

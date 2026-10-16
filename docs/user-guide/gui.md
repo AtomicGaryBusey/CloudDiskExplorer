@@ -189,14 +189,20 @@ results add a **Path** column. Click a column header to sort; drag a header edge
 Names with a leading space, or a trailing dot or space (`'...'`, `'. .'`, `'file. .'`), are shown
 in single quotes, as `cdexp ls` prints them, here and in the tree, the breadcrumbs and the
 Properties pane. Control and other invisible characters (ESC, U+202E right-to-left override, zero-width
-spaces) are shown as escapes (`\x1b`, `\u202e`), as the CLI shows them, so a crafted name cannot hide
-or disguise characters. Emoji are shown as they are; a zero-width joiner *between two emoji* is part of
+spaces, no-break and other look-alike spaces) are shown as escapes (`\x1b`, `\u202e`), by the same rule as
+the CLI (what Python's `str.isprintable()` rejects), so a crafted name cannot hide or disguise characters.
+The same goes for link targets, stream names, owners, 8.3 names, volume labels and descriptions, and tab
+titles. Emoji are shown as they are; a zero-width joiner *between two emoji* is part of
 an emoji sequence (a family, a flag) and is kept, so 👨‍👩‍👧‍👦 shows as one family; anywhere else it is
 escaped as `\u200d`. Names that are not valid Unicode are stored as visible escape text: a lone UTF-16
 surrogate on NTFS, exFAT or FAT as `\uD83D`, bytes that are not UTF-8 on ext or XFS as `\xff`
 ([screenshot 38](../screenshots/38-emoji-names-ntfs.png)). Windows strips trailing dots and spaces, so its own tools can't show or open these
 entries. When the open folder itself has NTFS alternate data streams (the root directory too), a
 banner above the grid names them, with a download link for each.
+
+A folder is loaded 10,000 entries at a time. When it holds more, a banner says so, and **Load more** fetches
+the next 10,000. Sorting and the name filter apply to the entries loaded so far; search the volume to find a
+name among the rest.
 
 | Action | Mouse | Keyboard |
 |---|---|---|
@@ -233,7 +239,10 @@ For a file or folder, the Properties pane shows:
   below are zero.
 - **Alternate data streams** (NTFS): each stream's name and size, with a download button.
 
-Copy buttons next to the name, path and number put them on the clipboard.
+Copy buttons next to the name, path and number put them on the clipboard as shown: escaped, as `cdexp`
+prints them and accepts them typed back, so a name with a line break, an escape sequence or a bidi override
+cannot turn into something else where it is pasted. When the escaped text differs from the real one, a
+**raw** button next to it copies the exact characters; paste them only where they cannot run as a command.
 
 On a disk tab, the pane shows the disk's source, size, VHD type, written size and volumes.
 
@@ -309,11 +318,13 @@ For performance figures, see the [research log](../research-log.md).
 - **Search filter** (the list left of the box) is `cdexp find --with`: only entries with extended
   attributes (`ea`, `unusual-ea`), an object ID, an 8.3 short name (`short-name`, `odd-short-name`),
   `truncated-times` or a TxF marker. With a filter, an empty box searches every entry.
-- **Copy path** copies the selected paths (one per line), or the current folder's path.
+- **Copy path** copies the selected paths (one per line, escaped as shown), or the current folder's path.
 - **Refresh** reloads the folder or the search.
 
-Paths and names are shown as the filesystem stores them. NTFS orphans (entries whose parent no
-longer exists) are under `/$Orphan`.
+Paths and names are shown as the filesystem stores them, except that a `/` or NUL inside a name (which a
+crafted entry can hold) is shown as `\x2f` or `\x00`, so it cannot pose as a path into another folder.
+NTFS orphans (entries whose parent no longer exists), and entries whose path would be longer than 32,767
+characters, are under `/$Orphan`.
 
 ## Deleted files
 
@@ -326,14 +337,16 @@ filesystems do not show deleted entries.
 - **Show deleted** in the command bar hides or shows them. The status bar says how many are hidden.
 - A deleted file and the live file that replaced it can have the same path. The GUI keeps track of
   the exact entry you select (by path and MFT number), so downloads, exports and properties use
-  the one you chose.
+  the one you chose. On FAT the entry is its own directory entry, and on ReFS its file ID, so two entries
+  of the same name each give their own data.
 - Downloading or exporting a deleted file reads the clusters its metadata still points to. They may
   have been reused by other data, so treat the content as best effort.
 
 ## Downloading a file
 
 Select one file and click **Download**, double-click it, or press Enter. Your browser saves it under
-the file's name. To download an alternate data stream, use the download button next to the stream
+the file's name. If the file cannot be read to the end (a damaged or cut-short image), the download stops
+and the browser shows it as failed, never as a complete file. To download an alternate data stream, use the download button next to the stream
 in the Properties pane; it is saved as `NAME_STREAM`.
 
 On NTFS, the Properties pane also offers the other things `cdexp cat` can write:
@@ -498,7 +511,7 @@ cancelled). The volume must be indexed.
 | Metadata log… (ReFS) | `mlog` | CSV, JSON, bodyfile |
 | Index slack… (NTFS, ReFS; on ReFS also old copies of directory tables and extraction of recovered files) | `index-slack`, with `PATH`, `--all`, and on ReFS `--old-pages` and `--extract` | CSV, JSON, bodyfile |
 | Timeline… | `timeline` | bodyfile |
-| Collect… | `collect`: targets, `--deleted`, `--no-streams`, and either `--dry-run` or a folder to copy into (an export, with the manifest) | text (dry run) |
+| Collect… | `collect`: targets, `--deleted`, `--no-streams`, and either `--dry-run` or a folder to copy into (an export, with the manifest). Files over 16 GiB are skipped, as by the CLI's default `--max-size` | text (dry run) |
 | Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only` | text, JSON |
 | Page ranges… (the disk's `...` menu, and the disk overview) | `pageranges` | text |
 | Check disk… (the disk's `...` menu, and the disk overview) | `check-disk` | text, JSON |
@@ -618,11 +631,13 @@ components' licences (third-party notices). The text comes from the server, so i
 ## Removing a disk
 
 Choose **Remove from list** from the disk's `...` menu (`cdexp remove NAME` on the command line).
-This removes the name from `sources.json`. It does not delete the cache, the index, saved keys, or
-a SAS file created by `cdexp azure open`, and it does not revoke access in Azure, delete a Google Cloud
-reader VM or forget an AWS snapshot's record. Use Close… in the Azure, AWS or Google Cloud view
-(`cdexp azure close`, `aws close`, `gcp close`) for that; a reader VM keeps costing money until it is
-closed or reaches its time limit.
+This removes the name from `sources.json`. It does not delete the cache, the index or saved keys.
+
+A disk opened from the Azure, AWS or Google Cloud view (`azure open`, `aws open`, `gcp open`) cannot be
+removed this way, and its name cannot be added again: it has a SAS file, an access grant, or a reader VM and
+its token, which only Close… cleans up. Remove from list says so; use Close… in that view (`cdexp azure
+close`, `aws close`, `gcp close`). A reader VM keeps costing money until it is closed or reaches its time
+limit.
 
 ## Parity with the command line
 
@@ -642,11 +657,11 @@ your browser, and other processes from using it:
 | Unlock keys | Unlock keys are verified and saved like `cdexp unlock`, never echoed, and failed attempts are limited to 5 per volume per minute. |
 | Launch file | Cloud Disk Explorer does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page that redirects to the session link into `$CDEXP_CONFIG/gui/` (directory mode 0700, file mode 0600), opens the browser on that file, and deletes the file after 15 seconds and when the server stops. |
 | URL fragment | The token is in the `#token=` fragment, which browsers do not send to servers or in `Referer` headers. The page moves it into session storage and removes it from the address bar. |
-| Download tickets | A plain download link cannot send a header. So the page first asks the API (with the token) for a ticket, and puts only the ticket in the link. A ticket is random, works once, expires after 60 seconds, and is bound to one disk, volume, entry and stream. |
+| Download tickets | A plain download link cannot send a header. So the page first asks the API (with the token) for a ticket, and puts only the ticket in the link. A ticket is random, works once, expires after 60 seconds, and is bound to one disk, volume, entry and stream. Only the two download routes (a file, and an analysis result) accept a ticket in place of the token. |
 | No CORS | The server sends no `Access-Control-*` headers and refuses `OPTIONS` requests. JSON request bodies must have `Content-Type: application/json`, which other websites cannot send without a preflight. So other origins can neither call the API nor read its responses. |
 | Response headers | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`. Pages also get a strict `Content-Security-Policy`. API responses are `Cache-Control: no-store`. |
-| No secrets in responses | Error messages have URL query strings removed, and every JSON response is checked for the SAS tokens of the open disks. A URL file's contents are never echoed. |
-| Quiet logging | The server does not log request paths to the console, because they can name evidence files. |
+| No secrets in responses | Error messages have URL query strings removed, and every JSON response is checked for the SAS tokens (and Google Cloud reader tokens) of the open disks. A URL file's contents are never echoed. |
+| Quiet logging | The server does not log request paths to the console, because they can name evidence files, except in the one line it prints for an unexpected error, which is escaped like the CLI's output. |
 
 What this does not protect against:
 

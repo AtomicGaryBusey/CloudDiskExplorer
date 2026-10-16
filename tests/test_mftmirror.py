@@ -5,12 +5,12 @@ Uses tests/fixtures/ntfs-tricks.img.gz (an NTFS volume made by ntfs-3g); the tes
 
 import gzip
 import json
-import shutil
 from pathlib import Path
 
 import pytest
 
 from cdexp import cli, mftmirror
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -19,7 +19,7 @@ FIX = Path(__file__).parent / "fixtures"
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("mirror") / "ntfs.img"
     with gzip.open(FIX / "ntfs-tricks.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 
@@ -32,7 +32,7 @@ def env(tmp_path, monkeypatch):
 
 def _damage(image: Path, tmp: Path, where: str, record: int) -> Path:
     copy = tmp / f"{where}{record}.img"
-    shutil.copy(image, copy)
+    fixturecopy.copy(image, copy)
     with open(copy, "r+b") as fh:
         geometry = mftmirror.layout(fh)
         base = geometry.mft if where == "mft" else geometry.mirror

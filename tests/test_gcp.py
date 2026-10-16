@@ -6,7 +6,6 @@ import gzip
 import io
 import json
 import secrets
-import shutil
 import threading
 from pathlib import Path
 
@@ -15,6 +14,7 @@ import pytest
 from cdexp import cli, files, gcp, index, placement
 from cdexp.disk import get_volume, open_source
 from cdexp.gcp_reader import make_server
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
@@ -32,7 +32,7 @@ def env(tmp_path, monkeypatch):
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("gcp") / "disk.img"
     with gzip.open(FIXTURES / "multi-fs.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

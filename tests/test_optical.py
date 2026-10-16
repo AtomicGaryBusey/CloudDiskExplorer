@@ -10,7 +10,6 @@ import gzip
 import hashlib
 import io
 import random
-import shutil
 from pathlib import Path
 from urllib.parse import quote
 
@@ -22,6 +21,7 @@ from cdexp.disk import get_volume, volumes
 from cdexp.optical import RunStream
 
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 random.seed(11)
@@ -36,7 +36,7 @@ def images(tmp_path_factory):
     out = {}
     for name in ("optical-mac.iso", "optical-xorriso.iso", "optical-udf.img", "optical-vat.img"):
         with gzip.open(FIXTURES / f"{name}.gz") as src, open(work / name, "wb") as dst:
-            shutil.copyfileobj(src, dst)
+            fixturecopy.copyfileobj(src, dst)
         out[name.split("-")[1].split(".")[0]] = work / name
     return out
 

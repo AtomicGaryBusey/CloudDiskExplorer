@@ -3,7 +3,6 @@
 import gzip
 import io
 import json
-import shutil
 import struct
 from pathlib import Path
 
@@ -13,6 +12,7 @@ from cdexp import exfat, files
 from cdexp.blob import LocalDisk
 from cdexp.disk import get_volume
 from cdexp.index import build_index
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 EXPECTED = json.loads((FIX / "exfat.json").read_text(encoding="utf-8"))
@@ -23,7 +23,7 @@ def volume(tmp_path_factory):
     work = tmp_path_factory.mktemp("exfat")
     image = work / "exfat.img"
     with gzip.open(FIX / "exfat.img.gz") as src, open(image, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     disk = LocalDisk(str(image))
     vol = get_volume(disk, "0")
     index = build_index(vol, disk, work / "index.sqlite", log=lambda *_: None)

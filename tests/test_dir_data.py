@@ -7,7 +7,6 @@ import csv
 import gzip
 import io
 import json
-import shutil
 import struct
 import threading
 from contextlib import redirect_stdout
@@ -20,6 +19,7 @@ from cdexp import cli
 from cdexp.gui.server import make_server
 
 from test_gui import Client
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 HIDDEN = b"hidden in the unnamed $DATA of a directory\n"
@@ -62,7 +62,7 @@ def inject_dir_data(image: Path, directory: str, payload: bytes) -> None:
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("dirdata") / "ntfs.img"
     with gzip.open(FIX / "ntfs-slack.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     inject_dir_data(path, "/other", HIDDEN)
     return path
 

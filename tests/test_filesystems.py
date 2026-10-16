@@ -8,7 +8,6 @@ import gzip
 import hashlib
 import io
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -16,6 +15,7 @@ import pytest
 from cdexp import files, index
 from cdexp.blob import RemoteDisk
 from cdexp.disk import get_volume
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
@@ -26,7 +26,7 @@ VOLUMES = {"ext": "0", "xfs": "1", "ntfs": "2"}
 def multi_fs_image(tmp_path_factory):
     path = tmp_path_factory.mktemp("multi") / "disk.img"
     with gzip.open(FIXTURES / "multi-fs.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

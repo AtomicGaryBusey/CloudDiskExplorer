@@ -650,23 +650,46 @@ DIR_DATA_TARGET = "::$DATA"  # a directory's unnamed $DATA attribute (directorie
 DATA_ATTRIBUTE = 0x80
 
 
+HOLE_MIN = 64 << 10      # a zero chunk at least this long is left as a hole in an exported file
+
+
+def _seekable(out) -> bool:
+    """Whether zeros can be skipped in `out`: a regular file opened by us (not a pipe or stdout)."""
+    try:
+        return out.seekable() and os.path.isfile(out.name)
+    except (AttributeError, TypeError, ValueError, OSError):
+        return False
+
+
 def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None, ads: str = "") -> dict:
     """Copy one file (or NTFS alternate data stream, or EA_TARGET) to `out`, returning its size and hashes."""
     md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
     total = 0
+    holes = _seekable(out)
+    hole_at_end = False
 
     def copy(chunks, keep: int = 0) -> bytes:
-        """Write and hash the chunks (streamed: the size comes from the evidence); return the first `keep` bytes."""
-        nonlocal total
+        """Write and hash the chunks (streamed: the size comes from the evidence); return the first `keep` bytes.
+        A chunk of zeros is skipped with a seek where the output allows it, so a sparse or mostly empty file (a
+        2 GB dedup index, a preallocated database) is not written out byte by byte; the bytes read back the same."""
+        nonlocal total, hole_at_end
         head = bytearray()
         for data in chunks:
-            out.write(data)
+            if holes and len(data) >= HOLE_MIN and not data.strip(b"\0"):
+                out.seek(len(data), 1)
+                hole_at_end = True
+            else:
+                out.write(data)
+                hole_at_end = False
             md5.update(data)
             sha1.update(data)
             sha256.update(data)
             total += len(data)
             if len(head) < keep:
                 head += data[:keep - len(head)]
+        if hole_at_end:
+            out.truncate()      # a file that ends in zeros: set its size, since nothing was written there
+            hole_at_end = False
         return bytes(head)
 
     def result(notes: str) -> dict:

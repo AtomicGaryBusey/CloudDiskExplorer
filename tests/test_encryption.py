@@ -7,7 +7,6 @@ BitLocker is covered by tests/test_fvefix.py and by the Azure integration runs (
 import gzip
 import hashlib
 import io
-import shutil
 from pathlib import Path
 
 import pytest
@@ -15,6 +14,7 @@ import pytest
 from cdexp import files, index
 from cdexp.blob import RemoteDisk
 from cdexp.disk import UnlockError, get_volume, volumes, detect_encryption, unlock
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PASSPHRASE = "azvhd-test-passphrase"
@@ -24,7 +24,7 @@ PASSPHRASE = "azvhd-test-passphrase"
 def luks_image(tmp_path_factory):
     path = tmp_path_factory.mktemp("luks") / "luks2.img"
     with gzip.open(FIXTURES / "luks2.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

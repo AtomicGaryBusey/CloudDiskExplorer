@@ -169,7 +169,9 @@ the GUI show which (`image: VHDX, differencing, 1.00 GiB, 2 MiB blocks, 512-byte
 
 A differencing disk (a Hyper-V checkpoint's `.avhdx`, a child VHD) holds only what changed; the rest comes from
 its parent. The parent is looked for where the child's relative locator points: beside a local file, or beside
-the child's blob in the same container, with the same SAS query. If it is somewhere else, name the chain:
+the child's blob in the same container, with the same SAS query. The locators come from the evidence, so an
+absolute locator path is never followed, a local parent must be a regular file, and a chain stops at 64 disks
+or at a disk that is already in it (the locators loop). If the parent is somewhere else, name the chain:
 
 ```sh
 cdexp add vm 'chain:checkpoint.avhdx+vm.vhdx'                  # paths, URLs or saved names, child first
@@ -177,7 +179,8 @@ cdexp add vm 'chain:child-blob+parent-blob'
 ```
 
 A parent whose identity does not match the child's record of it (the VHDX DataWriteGuid, the VHD unique ID)
-is refused: the parent was changed after the child was made, or it is another disk.
+is refused: the parent was changed after the child was made, or it is another disk. A differencing VHDX whose
+locator has no `parent_linkage` is refused too, even in a `chain:`, since no parent can be checked against it.
 
 A VHDX that was not closed cleanly (copied while a VM or Windows had it attached, or from a host that
 crashed) can hold metadata updates in its log that were never applied. The VHDX specification requires
@@ -342,8 +345,10 @@ its declared size). Inside is an ordinary partition map (GPT or Apple Partition 
 with libfshfs) or APFS (read with dissect.apfs), which need the `apple` extra. Not yet: encrypted DMGs and
 APFS volumes, sparse images and bundles, multi-segment DMGs.
 
-Volume labels that contain `:` or `/` are fine on the command line. Index file names replace both
-characters with `_` (for example `index-lvm_rootvg_rootlv.sqlite`).
+Volume labels that contain `:` or `/` are fine on the command line. A label of plain letters, digits, `.` and
+`-` names its index file as it is (`index-0.sqlite`); any other label is written with `_` for the other
+characters and a hash of the whole label (for example `index-lvm_rootvg_rootlv_<hash>.sqlite`), so two labels
+never share an index.
 
 ### Archives
 
@@ -385,6 +390,15 @@ When the archive stores one path several times, the last copy (the one an extrac
 and earlier copies are `NAME;1`, `NAME;2`, ... Directories that have no entry of their own are made up from
 the paths below them. Times are what the archive records: the MS-DOS time of zip and cab members has no
 time zone and is shown as UTC; zip's NTFS extra field and pax records give full precision.
+
+An archive is evidence too, so its own numbers are checked before they are used (the limits are in
+[SECURITY.md](../../SECURITY.md#parser-faults)). An archive past a limit (a 7z header that decodes to more than
+1 GiB, a tar header record over 64 MiB, paths that imply more directories than are listed) stops with an error
+rather than a partial listing. A member read through bsdtar or 7-Zip runs the tool without the terminal, so a
+tool that wants a password fails instead of prompting; the tool is stopped once it writes more than the member's
+size, and what it writes must match the member's CRC-32. A zip member goes to the tool alone, made from its
+central directory entry, and one whose local header disagrees with the central directory about encryption or
+method is not passed at all.
 
 ### Floppy images
 
@@ -441,7 +455,8 @@ the same folder, or at the same URL with the same SAS query), or given as `parts
 The last part of a split zip read alone lists every member and reads those stored in it; the others say they
 are on a part that is not there. Compressed RAR members of a volume set are read through bsdtar (given the
 volumes end to end, as libarchive reads sets) or 7-Zip. A cabinet set is found from its first cabinet by the
-names its headers record (renamed cabinets: give them as `parts:`).
+names its headers record (renamed cabinets: give them as `parts:`); it stops at a name already in the set and at
+a cabinet whose set ID or number does not follow.
 
 ### A file inside another source
 
@@ -468,7 +483,7 @@ filesystem.
 | Form | Example | Meaning |
 |---|---|---|
 | `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
-| `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume) is `N`. FAT entries have no number, so `@N` does not work there. |
+| `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume; FAT: the byte offset of its 8.3 directory entry in the volume) is `N`. |
 | `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS only: the alternate data stream `STREAM` of `PATH`. `PATH` may also be `@N`. |
 | `PATH::$DATA`, `PATH:STREAM:$DATA` | `/boot.ini::$DATA` | The Windows forms of the same: the main stream, and a named stream. |
 | `PATH:NAME:$TYPE` | `/Windows:$I30:$INDEX_ALLOCATION` | NTFS only, `cat` only: the raw contents of an attribute of type `$TYPE` (for example `$INDEX_ALLOCATION`, `$REPARSE_POINT`, `$LOGGED_UTILITY_STREAM`). `NAME` may be empty (`PATH::$REPARSE_POINT`). Useful for carving INDX slack. |
@@ -537,11 +552,23 @@ NTFS details:
   `warning: N MFT records could not be parsed (segments ...)` instead of failing.
 - Entries whose parent no longer exists (deleted, or its record was reused with a new sequence
   number) are placed under `/$Orphan`.
+- An extension record is merged into its base record only if the base is in use, has the sequence
+  number the extension names and, when its `$ATTRIBUTE_LIST` is resident, lists it.
+
+On every file system:
+
+- A name that holds `/` or NUL (no file system allows them, but a crafted entry can) is stored with
+  them shown as `\x2f` and `\x00`, so it stays one entry in its own directory. Type the escaped form to
+  reach it. The build prints `warning: N names contain '/' or NUL, ...` and counts them
+  (`escaped_names`).
+- An entry whose path would be longer than 32,767 characters (the Windows limit) is listed under
+  `/$Orphan` instead (left out on ISO 9660, UDF, HFS+, APFS and archives), with a warning, and counted
+  (`too_deep`).
 
 The index is stored per disk and volume. For remote disks it is in the disk's cache directory; for
 local images it is in `$CDEXP_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
-An index is reused only if it was completed and has the current schema version, so an interrupted
-build is redone. To force a rebuild, run [`cdexp index`](#index).
+An index is reused only if it was completed, has the current schema version (9) and was built for this
+volume label, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. To force a rebuild, run [`cdexp index`](#index).
 
 For performance measurements, see the [research log](../research-log.md). The design of the
 prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), and the MFT parser in
@@ -551,14 +578,23 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
 
 - **stdout** carries the command's result: listings, file contents, JSON, bodyfiles.
 - **stderr** carries progress, notes, warnings, and a network statistics line such as
-  `12 requests, 3.4 MiB downloaded, 210 cache hits, 0 unwritten pages skipped`.
+  `12 requests, 3.4 MiB downloaded, 210 cache hits, 0 unwritten pages skipped`. Every line on stderr is
+  escaped as a whole (see below), errors included, since messages quote names, labels and library
+  error text from the evidence.
 - **Names from the disk are never printed raw.** Any character that Python does not consider
   printable (control characters, and Unicode format and separator characters other than space) is
   shown as an escape: `\xNN` up to U+00FF, `\uNNNN` up to U+FFFF, else `\UNNNNNNNN`. A crafted file
   name cannot send escape sequences to your terminal, and you can type the escaped form back (see
   [Path syntax](#path-syntax)). One exception: a zero-width joiner (U+200D) between two emoji is part
   of an emoji sequence (a family, a rainbow flag) and is shown as is; anywhere else it is escaped.
-  Characters such as U+202E (right-to-left override) are always escaped.
+  Characters such as U+202E (right-to-left override) are always escaped. This applies to listings,
+  `info`, `stat`, `sources`, the `azure`, `aws` and `gcp` listings, and to analysis output (`journal`,
+  `mlog`, `index-slack`, `check-archive`, ...) when it goes to a terminal.
+- **CSV and JSON written to a file or a pipe** keep names exactly as stored. In CSV (`journal`, `mlog`,
+  `index-slack` and its `--extract` manifest, `check-archive --csv`), a text cell that starts with `=`,
+  `+`, `-`, `@`, a tab, a carriage return or `'` gets one `'` in front, so a spreadsheet shows it as text
+  instead of running it as a formula. Drop the first `'` of such a cell to get the exact value. JSON is
+  never changed. The export manifest (`cdexp-manifest.csv`) has no such guard.
 - **Names that are not valid Unicode** are kept as text: half of a UTF-16 surrogate pair (NTFS, exFAT,
   FAT and UDF allow any 16-bit unit) as `\uD83D`, and bytes that are not UTF-8 (ext, XFS, Rock Ridge)
   as `\xff`. These file systems cannot hold a `\` in a name, so the text cannot be mistaken for
@@ -618,8 +654,11 @@ cdexp add NAME URL
 | `ebs://...`, `gcp://...`, `optical:...`, `spaces:...` | The source itself |
 | anything else | The absolute path, treated as a local image |
 
-Names are saved in `$CDEXP_CONFIG/sources.json` with mode 0600. An existing name is replaced. On
-success, stderr shows `saved NAME -> DESCRIPTION`, where the description is the URL without its
+Names are saved in `$CDEXP_CONFIG/sources.json` with mode 0600. An existing name is replaced, except a
+name made by `azure open`, `aws open` or `gcp open`, which `add` refuses: run that cloud's `close NAME`
+first. Keys saved for a name apply only while it stands for the same evidence: if a name is added again
+for another disk, its old keys are not used (`note: the keys saved for 'NAME' were saved for other
+evidence under that name; they are not used`). On success, stderr shows `saved NAME -> DESCRIPTION`, where the description is the URL without its
 query string, `URL in FILE`, or the image path.
 
 ```sh
@@ -686,8 +725,10 @@ Forget a saved name, as **Remove from list** in the GUI does.
 cdexp remove NAME
 ```
 
-The saved URL (or path) goes. The cache, the index, saved keys and a SAS file written by
-`azure open` stay, and nothing changes in Azure; use `azure close` to revoke a SAS.
+The saved URL (or path) goes. The cache, the index and saved keys stay, and nothing changes in Azure.
+A name made by `azure open`, `aws open` or `gcp open` is refused, since it has state beyond its saved
+source (a SAS file, an access grant, a reader VM and its token): `azure close NAME` (or `aws close`,
+`gcp close`) revokes its access and forgets it.
 
 ### info
 
@@ -888,7 +929,7 @@ notation of Galhuber and Luh (ARES 2021), for example
 apart; compare it with the paper's table of patterns that normal operations leave. When the 8.3
 name's `$FILE_NAME` copy holds other times than the long name's, they are shown as
 `$FILE_NAME (8.3) ...`. See [findings/ntfs-timestamps-on-real-systems.md](../findings/ntfs-timestamps-on-real-systems.md)
-for how often each of these occurs on clean Windows volumes. `ref` is the MFT segment or inode number, on exFAT the byte offset of the entry's File directory entry (`None` on FAT).
+for how often each of these occurs on clean Windows volumes. `ref` is the MFT segment or inode number, on exFAT the byte offset of the entry's File directory entry, on FAT that of its 8.3 directory entry.
 
 On NTFS, `stat` also shows metadata that the native NT API sets and Explorer never shows, when
 present:
@@ -1022,15 +1063,23 @@ Behavior:
   through a symbolic link planted in it.
 - **No overwriting.** Cloud Disk Explorer never overwrites a file. If the destination exists, or another entry
   in the same run already used it, the new file gets a suffix: ` (deleted, ref N)` or ` (ref N)`
-  for entries with a number, then a counter (` 2`, ` 3`, ...). Entries without a number (FAT)
-  get a counter alone. The suffix goes before the first `.` in the name, for example
-  `notes (deleted, ref 99).txt` or `HELLO 1.TXT`.
+  for entries with a number, then a counter (` 2`, ` 3`, ...). Entries without a number get a
+  counter alone. The suffix goes before the first `.` in the name, for example
+  `notes (deleted, ref 99).txt` or `HELLO 1.TXT`. Where a file already holds a directory's name (on a
+  case-insensitive disk such as macOS or Windows, the file `/home/User` and the directory `/home/user`
+  are one path), the directory is written as `user (dir)`; the manifest keeps each file's real path.
 - **Prefetch.** When copying more than one file, Cloud Disk Explorer first fetches the contents of all files up
   to 256 MiB each in parallel batches (contiguous volumes only), then copies them one by one.
 - **Errors.** A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped;
-  the rest continue. The summary line `copied X of Y file(s), ...` shows how many succeeded. If any
+  the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
+  point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`. A copy that
+  fails part way is deleted, and the message ends with `(the partial copy was removed)`, so no file is
+  left at the name without a manifest row. The summary line `copied X of Y file(s), ...` shows how many succeeded. If any
   file failed, Cloud Disk Explorer also prints `warning: N file(s) failed; see the messages above` and exits
   with status 1.
+- **Sparse output.** Runs of zeros of 64 KiB or more are left as holes in the output file instead of
+  being written, so a sparse or mostly empty file does not fill the output disk. The file reads back the
+  same, and the hashes are those of every byte.
 - **Permissions.** Output directories and files are created private to you (mode 0700 and 0600),
   because Cloud Disk Explorer runs with umask 077. See [Files, keys and caches](#files-keys-and-caches).
 
@@ -1052,7 +1101,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `btime`, `mtime`, `ctime`, `atime` | Indexed timestamps, UTC, or `-` |
 | `extracted_at` | UTC time the row was written |
 | `output` | Absolute path of the output file |
-| `ref` | MFT segment or inode number; on exFAT the directory entry offset (empty on FAT) |
+| `ref` | MFT segment or inode number; on exFAT and FAT the directory entry offset |
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
 | `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. |
 
@@ -1077,7 +1126,7 @@ Extract a built-in artifact set, with the same hashing, safe paths and manifest 
 
 ```
 cdexp collect --list [--verbose]
-cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--no-streams] DISK
+cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--no-streams] [--max-size BYTES] DISK
 ```
 
 | Option | Meaning |
@@ -1089,6 +1138,7 @@ cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--
 | `--dry-run` | Print the matching paths on stdout and copy nothing (no `-o` needed) |
 | `--deleted` | Include deleted files |
 | `--no-streams` | NTFS: skip the alternate data streams of collected files (collected by default, as by `cp`) |
+| `--max-size BYTES` | Skip (and list) files larger than this; `0` for no limit. Default: 16 GiB (17179869184) |
 | `-v`, `--volume LABEL` | Volume (default `auto`) |
 
 | Target | Contents |
@@ -1117,6 +1167,10 @@ Pattern rules:
 - `PATH:STREAM` selects an NTFS alternate data stream.
 - Matching ignores case on NTFS, FAT and exFAT, and is case-sensitive on ext and XFS.
 - Each file (or stream) is collected once, even if several patterns match it.
+- Files (or streams) larger than `--max-size` are left out, with
+  `warning: N file(s) larger than 16.0G not collected (--max-size raises the limit): PATH, ...` (the first
+  ten). Some targets cover folders any user can write (`/tmp`, `/var/tmp`, `/dev/shm`, the Recycle Bin),
+  where a sparse file can declare terabytes that would be written out as zeros.
 
 stderr shows `targets NAMES: N files, SIZE` before copying. The manifest's `command` column is
 `collect` followed by the target names. As with `cp`, failed files are reported and skipped, and
@@ -1135,18 +1189,20 @@ cdexp check-archive [-v LABEL] [--json | --csv] [--all] DISK
 | Format | Checked against | When it cannot be checked |
 |---|---|---|
 | zip, 7z, RAR | the CRC-32 stored for each member, over the member as read (decompressed) | encrypted members; members on other parts of a split set |
-| cab | the checksum of each data block the member's bytes come from | the cabinet left the checksums zero (MS-CAB allows it) |
-| gzip, bzip2, xz, Zstandard | the stream's own checks as it is decompressed (gzip's CRC-32 and size; bzip2's block and stream CRCs; xz's per-block check; Zstandard's frame checksum when the writer added one). A tar inside is checked as one stream, row `(gzip stream)` | |
+| cab | the checksum of each data block the member's bytes come from | the cabinet left the checksums zero (MS-CAB allows it); a member whose blocks only some carry a checksum is `unchecked`, with how many were checked |
+| gzip, bzip2, xz, Zstandard | the stream's own checks as it is decompressed (gzip's CRC-32 and size; bzip2's block and stream CRCs; xz's per-block check; Zstandard's frame checksum when the writer added one). A tar inside is checked as one stream, row `(gzip stream)` | an xz stream made with `--check=none`, or a Zstandard frame without a content checksum: `unchecked` (it decompresses, but cannot be verified) |
 | tar | nothing: tar keeps a checksum of each header (checked when listing), none of the data | every member: `unchecked` |
 
 zip also compares each member's local header (the copy before its data) with its central directory entry: a
 name, method, CRC-32 or size that differs is a `warning`. Archive tools read one or the other, so an edited
 archive can show one name in a listing and extract another. Problems met while listing (a listing that
-stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`.
+stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`. A member read through `bsdtar` or
+7-Zip must match its stored CRC-32 too.
 
 The report lists the members that are not `ok` (`--all`: every member) after a count by status. `--json`
 and `--csv` give one row per member: `status` (ok, bad, warning, unchecked), `path`, `method`, `size`,
-`stored_crc`, `read_crc`, `detail`. The command exits with status 1 when any member is `bad`.
+`stored_crc`, `read_crc`, `detail`. The command exits with status 1 when any member is `bad`. Text output
+escapes names and tool messages; CSV guards formula-like cells (see [Output conventions](#output-conventions)).
 
 A copy of the test fixture `basic.zip` whose first member's name was changed in its local header only:
 
@@ -1269,6 +1325,9 @@ cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,
 CSV columns: `usn`, `time` (100 ns), `reasons`, `file` and `parent` (segment-sequence), `name`, `path`,
 `attributes`, `source` (`DATA_MANAGEMENT` and the other source-info flags, set when Windows itself made
 the change for a service such as replication), `security_id`, `version`, and `rules` with `--rules`.
+A name that starts with `=`, `+`, `-` or `@` is written with a `'` in front (see
+[Output conventions](#output-conventions)); in a bodyfile, `%` and `|` in names are written as `%25` and
+`%7C`, as for [`timeline`](#timeline).
 
 One change to a file is written as several records, each repeating the reasons so far; the last one
 adds `CLOSE`. Filter with `--reason CLOSE` for one line per change.
@@ -1411,7 +1470,9 @@ A ReFS directory is a B+ tree of pages. Two places keep entries that are gone fr
   they were before the deletion, with their extents, and the contents of deleted directories. On the four test
   volumes (ReFS 1.2 from Windows Server 2012 R2, with 64 KiB clusters; ReFS 3.4, 3.7 and 3.14 from Server 2019,
   2022 and 2025) this recovered every deleted file byte for byte. On a 64 KiB-cluster Server 2025 volume that is
-  not among the test fixtures, two files did not come back: their old page had been reused.
+  not among the test fixtures, two files did not come back: their old page had been reused. A page that looks
+  like a directory table but lies inside a live file's data is that file's content, not an old copy: it is
+  skipped, and a note gives the count.
 
 | Column | Meaning |
 |---|---|
@@ -1420,11 +1481,13 @@ A ReFS directory is a B+ tree of pages. Two places keep entries that are gone fr
 | `source` | `node slack` or `old page` |
 | `page_cluster`, `page_clock` | where the copy was found (physical cluster in the volume) and the clock it was written at; of several copies, the newest that still has the file's data is shown |
 | `copies` | how many copies of this name and file ID were found |
-| `recovered`, `sha256` | for deleted files: whether the data could be read back, and its SHA-256 |
+| `recovered`, `sha256` | for deleted files: whether the data could be read back, and its SHA-256. A copy whose size or runs do not fit in the volume is listed, not recovered |
 
-`--extract DIR` writes the recovered deleted files under `DIR` (at their old paths) with
-`cdexp-recovered.csv`. A recovered file's clusters may have been reused since it was deleted, so check its
-hash against another record of the file before relying on it.
+`--extract DIR` writes the recovered deleted files under `DIR` (at their old paths, with the same safe names as
+`cp`, never over an existing file) with a manifest, `cdexp-recovered.csv`. If that name is taken (by an earlier
+run, or by a recovered file of that name), the manifest is `cdexp-recovered-2.csv`, `-3`, and so on. A
+recovered file's clusters may have been reused since it was deleted, so check its hash against another record
+of the file before relying on it.
 
 The index (`ls`, the GUI) lists the deleted entries found in node slack, struck through; `cat` reads one when
 its record still holds the data, and otherwise says that `index-slack --old-pages` may find an older copy.
@@ -1448,13 +1511,15 @@ a local image the unpartitioned space is scanned for non-zero sectors. Each regi
 | The sector after BitLocker volume N | That volume's backup boot sector, encrypted with it |
 | Stale VHD footer, stale GPT header, its partition entries | Left at an earlier end of a disk that was resized (all three Azure Windows OS disks tested) |
 | A 16-byte identifier at 64 KiB | On every Azure disk tested, Windows and Linux; undocumented |
-| VhdePref data (`Pref` and `ferP` headers) | Written by the Azure platform: at 128 KiB on Linux images, after the stale footer on resized Windows OS disks; undocumented |
+| VhdePref data (`Pref` and `ferP` headers) | Written by the Azure platform: at 128 KiB on Linux images, after the stale footer on resized Windows OS disks; undocumented. A `ferP` record list covers only its records that are extents of this disk (and at most 2 MiB), not the rest of the run |
 | Mirror copies differ | A Storage Spaces mirror whose copies disagree in that range (`#NAME,copy=N` reads each) |
-| GRUB boot loader | GRUB's core.img before the first partition (BIOS Linux disks) |
+| GRUB boot loader | GRUB's core.img before the first partition (BIOS Linux disks): as many sectors as the block list in its first sector names, or a sector that contains `GRUB` |
 | Written, all zeros | Written but empty |
 | **unexplained** | Anything else with data: a finding, marked `!`, with its first bytes |
 
-A name is a reading of the contents, so data disguised as one of these structures would get its name:
+A name covers only the sectors of the structure its marker starts, never the rest of a written run; large
+runs are read in pieces. A name is a reading of the contents, so data disguised as one of these structures
+would get its name:
 every region is listed with its offset and size, and `--extract-all` exports them all, not only the
 unexplained ones (`--extract`). Every file gets its MD5 and SHA-256.
 
@@ -1566,7 +1631,7 @@ Each line is `MD5|NAME|INODE|MODE|UID|GID|SIZE|ATIME|MTIME|CTIME|CRTIME`:
 | Field | Value |
 |---|---|
 | `MD5` | Always `0` |
-| `NAME` | The path, with control characters escaped and `|` written as `\|`. Deleted entries end with ` (deleted)`. |
+| `NAME` | The path, with control characters escaped (`\xNN`), then `%` written as `%25` and `\|` as `%7C`: `mactime` splits each line at every `\|` and decodes `%XX` in every field, so it shows `%` and `\|` as they are. Deleted entries end with ` (deleted)`. The same holds for the bodyfiles of `journal`, `mlog` and `index-slack`. |
 | `INODE` | MFT segment or inode number, `0` if none |
 | `MODE` | `d/drwxr-xr-x` (directory), `r/rrwxr-xr-x` (file), `l/lrwxrwxrwx` (symbolic link), `-/----------` (other). These are fixed values, not the real permissions. |
 | `UID`, `GID` | Always `0` |
@@ -1600,7 +1665,10 @@ cdexp diff [-a LABEL] [-b LABEL] [--only added|removed|modified] [--json] DISK_A
 | `--json` | Print a JSON list of `{change, path, kind, size, detail}` instead |
 
 Entries are matched by path (ignoring case when both volumes are NTFS, FAT or exFAT). Deleted
-entries are left out on both sides. A file counts as changed when its kind, size, modification
+entries are left out on both sides. When several live entries share a path (a second record planted under a
+name already in use, or a case-only twin), each is kept: they are paired by path and record number (when both
+volumes have the same file system), then by path, and any left over are added or removed, with the detail
+`N entries share this path`. A file counts as changed when its kind, size, modification
 time, MFT segment or inode number, or set of streams differs. Directories count only when they
 appear or disappear. Contents are not compared, so a file rewritten with the same size and a
 forged timestamp does not show up: hash both versions with `cp` if that matters.
@@ -1676,7 +1744,13 @@ What happens:
    If none is found, it fails with `volume LABEL is not BitLocker or LUKS encrypted`.
 2. It unlocks the volume with the key. With a detached header, the header is read from the other
    volume and the volume's data is decrypted with it. A wrong key fails with an error and nothing
-   is saved.
+   is saved. Before a LUKS key is tried, the header's own numbers are checked, since they come from the
+   evidence and set how much work a try costs: a LUKS2 header of 16 KiB to 4 MiB (a power of two), at
+   most 32 key slots, at most 4 MiB of key material per slot, PBKDF2 at most 2^27 iterations per key
+   slot or digest, Argon2 at most 4 GiB of memory, 4 GiB x 32 passes of memory times passes and 16
+   threads, and all key slots together (with the digest check after each) at most 2^28 PBKDF2
+   iterations and 2 x (4 GiB x 32) of Argon2 work. Anything more is refused with a message naming it.
+   A detached header file larger than 256 MiB is refused.
 3. It detects the filesystem inside and saves the key to `$CDEXP_CONFIG/keys/<hash>.json` with mode
    0600 (see [Files, keys and caches](#files-keys-and-caches)). For a remote disk it also records
    the filesystem inside in the disk's `volumes.json`, for example `"luks:ext"` or
@@ -1865,7 +1939,7 @@ ranges that were never written stay unwritten and cost nothing.
 | `--compare` | Also calculate the SHA-256 of the source, and require the two to match (downloads both) |
 | `--legal-hold TAG` | Put the container under a [legal hold](https://learn.microsoft.com/azure/storage/blobs/immutable-legal-hold-overview) with this tag (3 to 23 letters and digits) |
 | `--retention-days N` | Add an unlocked [time-based retention policy](https://learn.microsoft.com/azure/storage/blobs/immutable-time-based-retention-policy-overview) of N days to the container |
-| `--resume` | Wait for, and verify, a copy started earlier to the same BLOB (if the command was interrupted) |
+| `--resume` | Wait for, and verify, a copy started earlier to the same BLOB (if the command was interrupted). Needs `--compare`: anyone allowed to write the container could have put a blob there, and the default checks are sampled. A blob for which Azure reports no copy status is not a copy and is refused |
 | `--subscription SUB` | The destination account's subscription (default: found by the account name) |
 | `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |
 
@@ -1882,7 +1956,12 @@ The chain-of-custody record is a JSON file. It has the tool version, the command
 identity, this computer's name, the start and end times, the source (snapshot ID or blob, size, ETag; the SAS
 is not in it), the destination (copy ID, completion time, ETag), the check results, and the hashes. It is
 saved with mode 0600 and uploaded beside the copy as `BLOB.custody.json`. The copy gets metadata
-`cdexpsource`, `cdexppreserved` and, with `--sha256`, `cdexpsha256`.
+`cdexpsource`, `cdexppreserved` and, with `--sha256`, `cdexpsha256`. A local record is never overwritten:
+if its name is taken, the record gets the time in its name. A resumed run uploads its record as
+`BLOB.custody.TIME.json` beside the first, and records whether the source Azure says the copy was made
+from (`copy_source`) is this source (`copy_source_matches`); a renewed SAS can make them differ, so
+`--compare` decides. The snapshot or blob that `azure open` recorded for NAME is named in the record only
+while NAME still reads the SAS file `azure open` wrote.
 
 ```
 $ cdexp azure preserve web01 --to contosoevidence/case42 --create-container --sha256 --legal-hold case42
@@ -2079,9 +2158,10 @@ cdexp gcp disks [--project PROJECT]
 
 Google Cloud has no API that reads snapshot data. `gcp open` therefore creates a **reader VM**: an
 e2-small VM (no external IP, no service account) with a disk made from the snapshot attached
-**read-only**, serving the raw disk by range reads behind a random token. Cloud Disk Explorer reaches it
-through an IAP TCP tunnel (`gcloud compute start-iap-tunnel`), on a firewall rule that admits only IAP's
-address range to the reader's port. The VM parses nothing on the disk.
+**read-only**, serving the raw disk by range reads to clients that prove they hold a random token. Cloud
+Disk Explorer reaches it through an IAP TCP tunnel (`gcloud compute start-iap-tunnel`), on a firewall rule
+that admits only IAP's address range to the reader's port; the reader also drops connections from any other
+address. The VM parses nothing on the disk.
 
 ```
 cdexp gcp open --name NAME [--snapshot] [--project PROJECT] [--zone ZONE] [--hours HOURS] [--spot]
@@ -2101,7 +2181,11 @@ cdexp gcp open --name NAME [--snapshot] [--project PROJECT] [--zone ZONE] [--hou
 A new reader serves in about a minute. If a reader this machine started is already running in the zone
 (same Spot setting, at least 10 minutes left), the snapshot is attached to it as another read-only disk
 instead (about 30 seconds). The reader's token is kept in `$CDEXP_CONFIG/gcp/VM.token` (mode 0600) and
-reaches the VM through its instance metadata. The local cache follows the snapshot, so opening it again
+reaches the VM through its instance metadata. It never travels with a request: each request carries an HMAC
+made with it, and each answer must carry the reader's HMAC over the request and the bytes sent, so nothing
+else that listens on the tunnel's local port can learn the token or pass off its own bytes as the disk.
+Readers started by earlier versions of Cloud Disk Explorer took the token as a `?token=` query and do not
+answer this way: `gcp close` them and `gcp open` again. The local cache follows the snapshot, so opening it again
 through another reader reuses it.
 
 **Costs.** The VM and its disk cost money while they run. `gcp close` deletes them. As a backstop,
@@ -2112,7 +2196,10 @@ leftover disks. Throughput through the tunnel was about 7 MiB/s from a home conn
 connection's own speed.
 
 Writes to the project: the snapshot (only with `--snapshot`), the reader disk, the VM, and the firewall
-rule `cdexp-allow-iap-to-reader` (deleted with the last reader).
+rule `cdexp-allow-iap-to-reader` (deleted with the last reader). A rule of that name that Cloud Disk Explorer
+did not make, or that allows more than IAP's range to tcp:8443 on VMs tagged `cdexp-reader`, stops `gcp open`
+with a message; check it, and delete it to let Cloud Disk Explorer make its own. A rule whose description does
+not say Cloud Disk Explorer made it is never deleted.
 
 ### gcp preserve
 
@@ -2155,8 +2242,8 @@ The checks, always:
 With `--resume`, the temporary disk is gone, so there is no provenance to check, and `--compare` is required.
 Without `--resume`, these checks do not read the content. With `--sha256`, the copy is opened through a reader VM (as
 `gcp open` does: a reader this machine started in the same project and zone is reused), hashed, and
-closed. With `--compare`, the source is read too, through NAME's reader, which must still be running; the
-copy and the source must then have the same sampled ranges, the same partitions and file systems, and the
+closed. With `--compare`, the source is read too, through NAME's reader, which must still be running (and NAME
+must still be saved as that reader's source, not re-added for another); the copy and the source must then have the same sampled ranges, the same partitions and file systems, and the
 same SHA-256. If a check fails, the command stops with an error.
 
 Google Cloud has no snapshot lock. Protect the copy with the evidence project's IAM, for example by
@@ -2245,14 +2332,17 @@ cdexp: error: RemoteError: HTTP 403 Forbidden from https://md-xxxx.blob.storage.
 (set CDEXP_DEBUG=1 for details)
 ```
 
-The message has every URL query string (SAS token) removed, including the bare `/path?...&sig=...`
-form that `requests` puts in its messages, and non-printable characters escaped. Cloud Disk Explorer never prints
+The message has every URL query string (SAS token) removed, including the bare `/path?...&sig=...` and
+`?token=` forms that `requests` puts in its messages, and non-printable characters escaped. Expected
+errors (status 1) are scrubbed and escaped the same way, since they can quote names from the evidence or
+a URL (a differencing disk's parent). Cloud Disk Explorer never prints
 a raw Python traceback by default. With `CDEXP_DEBUG` set to any non-empty value, it also prints the
 traceback, with query strings removed in the same way.
 
 Requests to the storage service are tried up to 5 times, with backoff, on network errors and on
 HTTP 429, 500 and 503. Any other HTTP error status (for example 403 or 404) fails at once. A 403
-error adds `(the SAS may have expired or been revoked)` and a 404 adds `(blob not found)`.
+error adds `(the SAS may have expired or been revoked)`, a 404 adds `(blob not found)`, and a 412 adds
+`(the blob changed since it was opened: its ETag is no longer the one read first)`.
 
 ## Environment variables
 
@@ -2288,7 +2378,7 @@ mode 0600 for files and 0700 for directories. Directories that already existed k
 | `gcp/VM.token` | 0600 (directory 0700) | `gcp open` | The reader VM's random token. Deleted when its reader is closed. |
 | `placements.json` | 0600 | `azure open`, `aws open`, `gcp open`, `locate`, `place` | Where each saved name lives, for `sources --tree` and the Explorer tree |
 | `azure-accounts.json` | 0600 | `azure` subcommands, `locate`, `place` | Tenant and subscription names, refreshed whenever `az account list` runs |
-| `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock`, the GUI's **Unlock…** | `{"disk": DESCRIPTION, "volumes": {LABEL: KEY}}`. See below. The file name is the first 16 hex digits of the SHA-256 of the `DISK` argument. |
+| `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock`, the GUI's **Unlock…** | `{"disk": DESCRIPTION, "binding": HASH, "volumes": {LABEL: KEY}}`. See below. The file name is the first 16 hex digits of the SHA-256 of the `DISK` argument. |
 | `gui/launch-<16 hex>.html` | 0600 (directory 0700) | `gui` | A page that redirects the browser to the session URL. Deleted after 15 seconds and when the server stops. |
 
 In a key file, `DESCRIPTION` is the saved name (or, for a raw `DISK` argument, the URL without its
@@ -2306,6 +2396,11 @@ with one of these fields, plus `detached_header` for a LUKS volume with a detach
 Byte values are stored as `{"base64": ...}` so they are read back as bytes. Key files from earlier
 versions, which stored `bek` and `keyfile` as plain base64 strings, are still read.
 
+`binding` is a hash of what the name stood for when the key was saved: the snapshot or blob of an
+`azure open` name, the snapshot of a Google Cloud reader, otherwise the source without its query string.
+If the name now stands for other evidence, the keys are not used, and the next saved key replaces them.
+Key files without `binding` (from earlier versions) are used as before.
+
 `gui` also tightens an existing `gui/` directory to 0700. Back up and protect this directory like
 any other credential store. Anyone who can read it can read the disks while the SAS URLs are valid,
 and can decrypt the volumes whose keys are saved.
@@ -2313,20 +2408,24 @@ and can decrypt the volumes whose keys are saved.
 ### Cache (`$CDEXP_CACHE`)
 
 Each remote disk gets a directory named by the first 24 hex digits of a SHA-256 over the URL
-without its query string, the size, the ETag and the Last-Modified time. A renewed SAS for the same
-snapshot reuses the cache as long as the URL without its query string is unchanged. Local images
-get `local-<24 hex>/`, based on the absolute path, size and modification time, and hold only
-indexes.
+without its credentials, the size, the ETag and the Last-Modified time. SAS, signed-URL and token
+parameters are left out; any other query parameter (`?id=101`) chooses what is read and is kept. A
+renewed SAS for the same snapshot reuses the cache as long as the rest of the URL is unchanged. Every
+range read sends the ETag seen when the disk was opened as `If-Match`: if the blob changes while it is
+read, the read fails with HTTP 412 (`the blob changed since it was opened`) instead of mixing two versions
+in the cache. Local images get `local-<24 hex>/`, based on the absolute path, size and modification time,
+and hold only indexes. Local split sets are named by each part's absolute path, size, modification time
+and inode.
 
 | File | Content |
 |---|---|
 | `source.json` | URL without query string, size, ETag, Last-Modified, blob type |
 | `chunks.bin` | Sparse file laid out like the disk, holding the downloaded 64 KiB pages |
 | `pages-65536.bitmap` | One bit per page: set when the page is in `chunks.bin` |
-| `pageranges.json` | Written page ranges from Get Page Ranges, as `[start, end)` pairs (page blobs only) |
+| `pageranges-v2.json` | Written page ranges from Get Page Ranges, as `[start, end)` pairs (page blobs only). Long lists come in parts, and every part is fetched; a `pageranges.json` from an earlier version, which may be cut short, is not used, and the list is fetched again |
 | `volumes.json` | Detected kind per volume label, for example `{"0": "ntfs", "1": "bitlocker:ntfs", "2": "luks:locked", "3": null}` |
 | `audit.jsonl` | One JSON line per HTTP request |
-| `index-LABEL.sqlite` | The volume's index |
+| `index-LABEL.sqlite` | The volume's index (a label that is not plain letters, digits, `.` and `-` gets `_` for the other characters and a hash: `index-lvm_rootvg_rootlv_<hash>.sqlite`) |
 
 The cache root also holds `unopened-requests.jsonl` (see [The audit log](#the-audit-log)).
 
@@ -2371,7 +2470,9 @@ The log never contains the URL or SAS token. The cache directory is named after 
 identity, which the first `HEAD` request provides, so requests made before it exists are written
 once it is created. If that first `HEAD` fails (for example HTTP 403 with an expired SAS), there is
 no cache directory: the attempts are appended to `$CDEXP_CACHE/unopened-requests.jsonl` instead,
-with an extra `url` key holding the URL without its query string.
+with an extra `url` key holding the URL without its query string. Requests that look for the further
+parts of a split set or cabinet set beside a remote source are logged the same way, in each part's own
+log (or `unopened-requests.jsonl` when the part is not there).
 
 ## Known issues
 
@@ -2480,7 +2581,7 @@ mactime -b ./case42/web01.body -d -z UTC > ./case42/web01-timeline.csv
 
 - `./case42/cdexp-manifest.csv` (hashes and provenance of every extracted file),
 - `web01-index.json`,
-- the disk's `audit.jsonl`, `source.json` and `pageranges.json` from the cache directory shown by
+- the disk's `audit.jsonl`, `source.json` and `pageranges-v2.json` from the cache directory shown by
   `cdexp info`.
 
 **11. Clean up.**

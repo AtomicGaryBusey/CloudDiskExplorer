@@ -10,13 +10,13 @@ records, bypassing NTFS, and check that the three cross-checks see it.
 import gzip
 import json
 import random
-import shutil
 import struct
 from pathlib import Path
 
 import pytest
 
 from cdexp import cli, timecheck
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 WINDOWS = json.loads((FIX / "timecheck.json").read_text(encoding="utf-8"))
@@ -28,7 +28,7 @@ FORGED = 129_490_000_000_000_000  # in May 2011, as a FILETIME (100 ns since 160
 def clean(tmp_path_factory):
     path = tmp_path_factory.mktemp("timecheck") / "timecheck.vhd"
     with gzip.open(FIX / "timecheck.vhd.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 
@@ -130,7 +130,7 @@ def test_api_timestomping_is_not_flagged(env, clean, capsys):
 
 def test_direct_mft_write_is_caught(env, clean, tmp_path, capsys):
     forged = tmp_path / "forged.vhd"
-    shutil.copy(clean, forged)
+    fixturecopy.copy(clean, forged)
     segments = setmace(forged, ["target.txt", "target2.txt", "normal.txt"], FORGED)
     cli.main(["stat", str(forged), "/target2.txt"])
     assert "created              2011-05-" in capsys.readouterr().out  # the forgery took: readers now see 2011
@@ -152,7 +152,7 @@ def test_direct_mft_write_is_caught(env, clean, tmp_path, capsys):
 
 def test_scoped_and_single_checks(env, clean, tmp_path, capsys):
     forged = tmp_path / "forged.vhd"
-    shutil.copy(clean, forged)
+    fixturecopy.copy(clean, forged)
     setmace(forged, ["normal.txt"], FORGED)
     only_i30 = run(forged, capsys, "--only", "i30")
     assert set(only_i30["coverage"]) == {"i30"} and [f["check"] for f in only_i30["findings"]] == ["i30"]

@@ -10,6 +10,7 @@ import pytest
 
 from cdexp import cli, index
 from cdexp.blob import RemoteDisk, RemoteError, scrub
+import fixturecopy
 
 
 @pytest.fixture
@@ -111,7 +112,6 @@ def test_directory_loop_terminates(tmp_path):
 # -- second documentation review ---------------------------------------------------------------
 
 import gzip
-import shutil
 import stat as stat_mod
 from pathlib import Path
 
@@ -122,7 +122,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def multi_image(tmp_path_factory):
     path = tmp_path_factory.mktemp("multi") / "disk.img"
     with gzip.open(FIXTURES / "multi-fs.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 
@@ -130,7 +130,7 @@ def multi_image(tmp_path_factory):
 def luks_image(tmp_path_factory):
     path = tmp_path_factory.mktemp("luks") / "luks2.img"
     with gzip.open(FIXTURES / "luks2.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

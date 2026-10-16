@@ -42,9 +42,9 @@ HTTP request:
 - For an EBS snapshot (cache directory `ebs-SNAPSHOT`), each line names the API operation
   (`list_snapshot_blocks`, `get_snapshot_block`), its status, duration and block index; block tokens are
   never written. `source.json` records the snapshot ID, region, size, block size and block count.
-- For a Google Cloud reader, the lines are the HTTP requests through the tunnel (the token in the query
-  string is not written); the reader VM also logs each request to its systemd journal, which disappears
-  with the VM.
+- For a Google Cloud reader, the lines are the HTTP requests through the tunnel (the token is never sent:
+  requests and answers carry HMACs made with it); the reader VM also logs each request to its systemd
+  journal, which disappears with the VM.
 
 ## Hashes and the manifest
 

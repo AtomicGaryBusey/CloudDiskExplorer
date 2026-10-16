@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, files, ops
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 ESC = "\x1b]0;PWNED\x07\x1b[2J\x1b[31mFAKE"
@@ -35,7 +36,7 @@ def env(tmp_path, monkeypatch):
 def ntfs_meta(tmp_path_factory):
     path = tmp_path_factory.mktemp("meta") / "ntfs-meta.img"
     with gzip.open(FIX / "ntfs-meta.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

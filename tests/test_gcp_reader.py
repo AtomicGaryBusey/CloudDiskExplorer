@@ -6,7 +6,6 @@ import http.client
 import io
 import json
 import secrets
-import shutil
 import threading
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from cdexp.blob import RemoteDisk
 from cdexp.disk import get_volume
 from cdexp.gcp import ReaderAuth
 from cdexp.gcp_reader import AUTH_HEADER, MAX_RANGE, make_server
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
@@ -27,7 +27,7 @@ def served(tmp_path_factory):
     by_id = tmp_path_factory.mktemp("gcp")  # stands for /dev/disk/by-id
     image = by_id / "google-evidence"
     with gzip.open(FIXTURES / "multi-fs.img.gz") as src, open(image, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     (by_id / "google-persistent-disk-0").write_bytes(b"the boot disk")  # never served
     token = secrets.token_urlsafe(32)
     server = make_server(str(by_id), 0, token, host="127.0.0.1")

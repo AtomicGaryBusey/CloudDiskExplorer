@@ -26,6 +26,7 @@ Every row below was verified. "Fixed" means Cloud Disk Explorer got it wrong at 
 | Junction to its own parent (`loop-up -> T:\links`) | Recursion trap for naive walkers | Harmless: Cloud Disk Explorer builds the tree from the MFT and never follows links |
 | Symlink loop (`loop-a -> loop-b -> loop-a`), dangling symlink | | Listed with targets; never followed |
 | Interix / SFU symlink (written by ntfs-3g) | A system file holding `IntxLNK\x01` and the target | Shown as a symlink — **fixed** |
+| An ordinary file whose data starts with `IntxLNK\x01` (any user can write one) | A plain file: Interix links carry the SYSTEM attribute | A file, read and exported as one; only a file with the SYSTEM attribute is a link — **fixed** (such a file was shown as a symlink and left out of `cp -r`, `collect` and GUI exports) |
 | WSL symlink (`IO_REPARSE_TAG_LX_SYMLINK`) | | Target parsed |
 | WOF-compressed file (`compact /exe:xpress4k`, `/exe:lzx`, CompactOS) | Reparse point `IO_REPARSE_TAG_WOF`; the main stream is empty and sparse; the data is in `WofCompressedData` | Decompressed (XPRESS 4K/8K/16K, LZX) to bytes identical to Windows' hashes — **fixed** (they were extracted as all zeros) |
 | Deduplicated file (`IO_REPARSE_TAG_DEDUP`) | The data is in the chunk store | Clear error; never zeros |
@@ -37,6 +38,7 @@ Every row below was verified. "Fixed" means Cloud Disk Explorer got it wrong at 
 |---|---|---|
 | 1,023 extra links to one file | The 1,024th fails: *"An attempt was made to create more links on a file than the file system supports"* | `stat` reports "1024 names for this MFT record" |
 | More than 1,024 names (ntfs-3g allows 1,101) | Windows would consider this file invalid | Indexed and read correctly — **fixed**. The names spill into extension MFT records, and a [dissect.ntfs bug](../findings/dissect-ntfs-attribute-header.md) lost the file's `$DATA` |
+| An in-use extension record that names a base record it does not belong to (a stale record, or a forged one) | | Merged only when the base is in use, has the sequence number the extension names, and (when its `$ATTRIBUTE_LIST` is resident) lists it; otherwise the extension adds no names to that file — **fixed** |
 
 ## Alternate data streams and the stream syntax
 
@@ -183,6 +185,9 @@ names in the grid, the tree, the breadcrumbs and the Properties pane.
 | Emoji (characters past U+FFFF, two UTF-16 units each): single, ZWJ sequences (family, rainbow flag), skin tones, VS16, flags, an emoji folder, a 60-emoji name | Read, found, exported and downloaded with the exact name on ext4, XFS, NTFS, exFAT and FAT32 (`tests/test_emoji.py`). A zero-width joiner *between two emoji* is shown as is; anywhere else it is escaped (`\u200d`), like any invisible character |
 | A lone UTF-16 surrogate (half an emoji; NTFS, exFAT and FAT allow any 16-bit unit) | Shown and stored as the text `\uD83D`, which no real name can contain (`\` is not allowed in these file systems); the file reads normally, and `cat '/lone-\uD83DSURRX.txt'` finds it. Before 2026-10-13 one such name stopped the whole NTFS index build, and the file could not be read (dissect.cstruct decoded the name strictly) |
 | ext4/XFS names that are not UTF-8 | Shown and stored as `\xff` text; exported with `_xff` |
+| `/` or NUL inside a name (no file system allows them; a crafted record can hold them) | Shown and stored as `\x2f` and `\x00`, so `Windows/System32/evil.dll` in the root stays one name in the root instead of posing as a file in `/Windows/System32`; the build warns and counts them — **fixed** |
+| A path over 32,767 characters (a crafted chain of nested directories) | Listed under `/$Orphan` with a warning, so the index does not grow with the square of the depth — **fixed** |
+| A stream name with a lone UTF-16 surrogate | Shown as `\uD83D` text and exported and downloaded like any stream — **fixed** (it was listed but could not be exported) |
 
 ## Case sensitivity
 
@@ -190,6 +195,7 @@ names in the grid, the tree, the breadcrumbs and the Properties pane.
 |---|---|
 | Case-sensitive directory (`fsutil file setCaseSensitiveInfo`) holding `a.txt` and `A.TXT` | Both listed; each opens exactly |
 | ntfs-3g case triplets `a.txt`, `A.TXT`, `A.txt` | An exact match is used first. A case-insensitive fallback that matches several entries warns and lists them (`@N` picks one) |
+| Two streams whose names differ only in case (`:A` and `:a`) in one record | Each opens its own `$DATA` attribute (dissect would open the first match for both); two attributes with exactly the same name are refused as ambiguous — **fixed** |
 
 ## File types and attributes
 

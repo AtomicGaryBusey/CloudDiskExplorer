@@ -38,7 +38,7 @@ an export to Cloud Storage.
 2. start a small VM in the same zone with that disk attached **read-only** (the disk cannot be written,
    and the snapshot is never touched), no public IP, and a startup script (from Cloud Disk Explorer,
    passed as metadata) that serves the block device by HTTP range reads: `HEAD` for the size, `GET` with
-   `Range`, a random bearer token, nothing else; the VM parses nothing, so hostile evidence never runs
+   `Range`, a random token (as built, the token is never sent: see below), nothing else; the VM parses nothing, so hostile evidence never runs
    through a parser there;
 3. reach it through an IAP TCP tunnel (`gcloud compute start-iap-tunnel`), so nothing listens on the
    internet; and read it with the existing `RemoteDisk`: page cache, prefetch and audit log unchanged.
@@ -77,6 +77,18 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
 - The reader runs as a systemd `DynamicUser` with only the `disk` group, `ProtectSystem=strict` and
   `NoNewPrivileges`; the token reaches it through instance metadata (readable by whoever can read the VM's
   metadata in the project, and useless without IAP tunnel rights as well).
+- **The token is never sent (2026-10-15).** The first version sent it as a `?token=` query, so whatever held
+  the tunnel's local port (another user of the computer, if it took the port before `gcloud` or after it
+  exited) received it and could answer with bytes of its own. Now each request carries `X-Cdexp-Auth: NONCE
+  MAC`, an HMAC-SHA256 with the token over a fresh nonce, the method, the path and the range, and the reader
+  accepts each nonce once; each answer carries `X-Cdexp-Proof`, the reader's HMAC over that nonce, the status,
+  the length, the range and the SHA-256 of the body, which the client checks before it uses a byte
+  (`gcp.ReaderAuth`, `gcp_reader.request_mac`, `response_mac`). The reader also drops connections from
+  outside IAP's range (`35.235.240.0/20`), so other VMs of the network cannot reach it even with a broader
+  firewall rule. A firewall rule of the same name is reused only if it allows exactly IAP's range to
+  tcp:8443 on VMs tagged `cdexp-reader` and carries Cloud Disk Explorer's description, and is deleted only
+  if it carries the description. Readers started before this change expect the query: close them and open
+  them again.
 - In the owner's test project (us-central1-a): `gcp open` on a 1 GiB snapshot of the
   multi-filesystem fixture served in 68 s (VM creation, boot, IAP reachable); all 912 files on ext4, XFS
   and NTFS matched the manifest; `gcp close` deleted the VM, its disk and the firewall rule.

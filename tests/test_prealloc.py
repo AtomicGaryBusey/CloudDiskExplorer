@@ -10,7 +10,6 @@ import gzip
 import hashlib
 import io
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -19,6 +18,7 @@ from cdexp import files
 from cdexp.blob import LocalDisk
 from cdexp.disk import get_volume
 from cdexp.index import build_index
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 EXPECTED = json.loads((FIX / "prealloc.json").read_text(encoding="utf-8"))
@@ -28,7 +28,7 @@ EXPECTED = json.loads((FIX / "prealloc.json").read_text(encoding="utf-8"))
 def test_unwritten_extents_read_as_zeros(fs_type, tmp_path):
     image = tmp_path / f"{fs_type}.img"
     with gzip.open(FIX / f"prealloc-{fs_type}.img.gz") as src, open(image, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     disk = LocalDisk(str(image))
     volume = get_volume(disk, "0")
     index = build_index(volume, disk, tmp_path / "index.sqlite", log=lambda *_: None)

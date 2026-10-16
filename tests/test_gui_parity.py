@@ -9,7 +9,6 @@ Windows-made volume with a change journal and shadow copies).
 import gzip
 import io
 import json
-import shutil
 import threading
 import time
 from contextlib import redirect_stdout
@@ -22,6 +21,7 @@ from cdexp import cli
 from cdexp.gui.server import make_server
 
 from test_gui import Client
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -32,7 +32,7 @@ def images(tmp_path_factory):
     out = {}
     for name in ("ntfs-slack.img", "history.vhd"):
         with gzip.open(FIX / f"{name}.gz") as src, open(work / name, "wb") as dst:
-            shutil.copyfileobj(src, dst)
+            fixturecopy.copyfileobj(src, dst)
         out[name.split(".")[0]] = work / name
     return out
 
@@ -237,7 +237,7 @@ def test_unlock_with_a_detached_header(env, tmp_path):
     header; its header is /luks/header.img on volume 0)."""
     image = tmp_path / "detached.img"
     with gzip.open(FIX / "luks-detached.img.gz") as src, open(image, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     httpd, app = make_server(0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     gui = Client(app.port, app.token)
@@ -265,7 +265,7 @@ def test_unlock_with_a_detached_header(env, tmp_path):
 def test_cli_unlock_with_a_detached_header(env, tmp_path, capsysbinary):
     image = tmp_path / "detached.img"
     with gzip.open(FIX / "luks-detached.img.gz") as src, open(image, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     with pytest.raises(SystemExit):  # no LUKS header of its own
         cli.main(["unlock", str(image), "-v", "1", "--passphrase", "azvhd-test-passphrase"])
     cli.main(["unlock", str(image), "-v", "1", "--header", "0:/luks/header.img", "--passphrase", "azvhd-test-passphrase"])
@@ -294,7 +294,7 @@ def test_review_fixes(gui, images, tmp_path, monkeypatch):
 def test_bad_detached_header_is_not_reported_as_a_wrong_key(env, tmp_path):
     image = tmp_path / "detached.img"
     with gzip.open(FIX / "luks-detached.img.gz") as src, open(image, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     httpd, app = make_server(0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     gui = Client(app.port, app.token)

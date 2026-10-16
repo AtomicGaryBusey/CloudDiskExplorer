@@ -9,13 +9,13 @@ import csv
 import gzip
 import io
 import json
-import shutil
 import struct
 from pathlib import Path
 
 import pytest
 
 from cdexp import cli, indexslack
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 DONE = json.loads((FIX / "ntfs-slack.json").read_text(encoding="utf-8"))
@@ -25,7 +25,7 @@ DONE = json.loads((FIX / "ntfs-slack.json").read_text(encoding="utf-8"))
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("slack") / "ntfs.img"
     with gzip.open(FIX / "ntfs-slack.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

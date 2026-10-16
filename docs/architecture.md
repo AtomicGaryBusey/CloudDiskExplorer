@@ -64,7 +64,7 @@ flowchart TD
     OPT["optical:DATA+CUE/MDS/CCD"] --> CK["CookedDisk (rawcd.py)<br/>2048-byte data sectors"] --> VOL
     RD <--> PC[("Page cache<br/>chunks.bin + bitmap")]
     RD --> AU[("audit.jsonl")]
-    RD --> PR[("pageranges.json")]
+    RD --> PR[("pageranges-v2.json")]
     RD --> VOL
     LD --> VOL["volumes() (disk.py)<br/>partitions, LVM, APFS volumes,<br/>optical trees, raw CD tracks"]
     VOL --> ENC{"encrypted?"}
@@ -97,8 +97,8 @@ flowchart TD
 | `cdexp/azure.py` | Azure operations through the `az` CLI | `az`, `list_resources`, `find`, `create_snapshot`, `grant_read`, `revoke`, `delete_snapshot`, `readability_warning`, `write_secret` |
 | `cdexp/ebs.py` | EBS snapshots as a disk: `ListSnapshotBlocks` (written 512 KiB blocks and tokens), `GetSnapshotBlock` (SHA-256 checked), on RemoteDisk's page cache and audit log | `EbsSnapshotDisk`, `parse`, `make_source`, `client` |
 | `cdexp/aws.py` | EC2 and STS through boto3 and the AWS CLI's credential chain; snapshots tagged `CreatedBy=CloudDiskExplorer` | `identity`, `resources`, `find`, `create_snapshot`, `delete_snapshot`, `wait_readable`, `AwsError` |
-| `cdexp/gcp.py` | Google Cloud through `gcloud`: reader VMs (create, share, time limit, Spot), leftovers, the IAP firewall rule and tunnel, `gcp://` sources | `gcloud`, `resources`, `start_reader`, `attach_to_reader`, `stop_reader`, `release_disk`, `leftover_disks`, `Tunnel`, `wait_until_serving`, `open_reader`, `GcpError` |
-| `cdexp/gcp_reader.py` | The block server a reader VM runs (standard library only): `HEAD`/`GET` with one `Range` on `/disk/NAME` (devices named `evidence`, `evidence-N`), token required, nothing parsed | `make_server`, `main` |
+| `cdexp/gcp.py` | Google Cloud through `gcloud`: reader VMs (create, share, time limit, Spot), leftovers, the IAP firewall rule (reused and deleted only if it is Cloud Disk Explorer's) and tunnel, the reader's mutual authentication, `gcp://` sources | `gcloud`, `resources`, `start_reader`, `attach_to_reader`, `stop_reader`, `release_disk`, `leftover_disks`, `Tunnel`, `ReaderAuth`, `wait_until_serving`, `open_reader`, `GcpError` |
+| `cdexp/gcp_reader.py` | The block server a reader VM runs (standard library only): `HEAD`/`GET` with one `Range` on `/disk/NAME` (devices named `evidence`, `evidence-N`), each request authenticated with an HMAC made with the token (`X-Cdexp-Auth`, a nonce used once) and each answer with the reader's HMAC (`X-Cdexp-Proof`); connections from outside IAP's range dropped; nothing parsed | `make_server`, `request_mac`, `response_mac`, `main` |
 | `cdexp/optical.py` | ISO 9660, Joliet and Rock Ridge trees through pycdlib (data read from each file's extents); recognizing an image's trees from its descriptors | `recognize`, `trees`, `OpticalFS`, `RunStream`, `TREES` |
 | `cdexp/udf.py` | UDF 1.02-2.60, our own reader (ECMA-167 / OSTA UDF): file entries, all allocation descriptor types, metadata and virtual (VAT) partitions, deleted identifiers | `UdfFS`, `UdfError` |
 | `cdexp/rawcd.py` | Raw CD images (2352/2448/2368-byte sectors) as 2048-byte data sectors; CUE, MDS, NRG and CCD descriptors; later-session tracks as the disc's address space | `detect`, `CookedStream`, `SessionView`, `CookedDisk`, `parse_cue`, `parse_mds`, `nrg_tracks`, `parse_ccd`, `open_optical` |
@@ -106,7 +106,7 @@ flowchart TD
 | `cdexp/vhd.py` | Dynamic and differencing VHDs: footer and dynamic header, BAT, per-sector bitmaps, parent locators and the unique-ID check | `VhdDisk`, `sparse_type`, `VhdError` |
 | `cdexp/udif.py` | Apple disk images (UDIF): the `koly` trailer and `blkx` chunk tables; chunks fetched and decompressed on demand (raw, ADC, zlib, bzip2, LZFSE, LZMA), output capped at each chunk's declared size | `UdifDisk`, `is_udif`, `encrypted_reason`, `adc_decompress`, `UdifError` |
 | `cdexp/apple.py` | HFS+ (libfshfs) and APFS (dissect.apfs, one volume per APFS volume in a container) | `HfsFS`, `ApfsFS`, `apfs_volumes`, `is_hfs`, `is_apfs_container` |
-| `cdexp/names.py` | Names that are not valid Unicode: lone UTF-16 surrogates shown and stored as `\uD83D`; dissect.cstruct's UTF-16 decoding patched to `surrogatepass` | `escape_lone_surrogates`, `decode_utf16`, `patch_wchar` |
+| `cdexp/names.py` | Names that are not valid Unicode: lone UTF-16 surrogates shown and stored as `\uD83D`; `/` and NUL in a name shown as `\x2f` and `\x00` on every file system; dissect.cstruct's UTF-16 decoding patched to `surrogatepass` | `escape_lone_surrogates`, `unescape_lone_surrogates`, `escape_component`, `decode_utf16`, `patch_wchar` |
 | `cdexp/placement.py` | Where each saved disk lives, for the Explorer tree (Azure, AWS, Google Cloud, local, unplaced) | `of`, `record`, `from_aws`, `from_gcp`, `locate`, `place` |
 | `cdexp/about.py` | The independence and trademark statement shown by `cdexp about` and the GUI's About box | `text`, `as_json` |
 | `cdexp/gui/__init__.py` | Registers the `gui` subcommand (imports the server lazily) | `register` |
@@ -124,7 +124,7 @@ module's docstring says more):
 | Group | Modules |
 |---|---|
 | Sources and containers | `inner.py` (a file inside another source, as a disk), `parts.py` (split sets read as one disk), `floppy.py` (ImageDisk and Teledisk containers; DOS 1.x and Atari ST FAT floppies), `spaces.py` (Storage Spaces virtual disks), `planners.py` (batched prefetch for the optical and Apple file systems) |
-| NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `vssfix.py` (runtime patches for dissect bugs), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
+| NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `extfix.py`, `fatfix.py`, `vssfix.py`, `partfix.py` (runtime patches for dissect bugs, and bounds where dissect trusts the image), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
 | Analyses | `ops.py` (shared by the CLI and the GUI), `allocation.py`, `extendcheck.py`, `volcheck.py` (`check-volume`), `diskcheck.py` (`check-disk`), `timecheck.py`, `timestamps.py`, `history.py` (`check-times`), `indexslack.py` (`$I30` slack), `journal.py` (the change journal; rules in `rules/`) |
 | Cloud evidence | `preserve.py` (`azure preserve`: a server-side copy into a container the investigator names; the checks and the custody record that `aws preserve` and `gcp preserve` reuse) |
 | Archives (`cdexp/archive/`) | `__init__.py` (recognition, `open_archive`), `zip.py`, `tar.py`, `sevenzip.py`, `cab.py`, `rar.py` and `rardec.py`, `retro.py` (Amiga ADF and RDB, Commodore disks), `stream.py` (seekable decompression), `crypto.py` (password decryption), `external.py` (bsdtar or 7-Zip for methods not decompressed here), `check.py` (`check-archive`) |
@@ -162,8 +162,10 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
 - `chain:CHILD+PARENT[+...]`: a differencing VHD or VHDX chain given explicitly (`_open_chain`).
 - A source that starts with `vhdxfile` is wrapped in `vhdx.VhdxDisk`, one that ends in a dynamic or
   differencing VHD footer in `vhd.VhdDisk` (`_open_container`). Both read through their block allocation
-  tables; a differencing disk's parent is opened from its relative locator (`_open_parent`) and checked
-  against the child's parent ID. A VHDX whose header names a log is replayed into an in-memory overlay.
+  tables; a differencing disk's parent is opened from its relative locator (`_open_parent`, through
+  `_parent_opener`, which knows the chain so far) and checked against the child's parent ID. An absolute
+  locator is not followed, a local parent must be a regular file, and a chain stops at 64 disks
+  (`MAX_CHAIN`) or at a disk already in it; a differencing VHDX without `parent_linkage` is refused. A VHDX whose header names a log is replayed into an in-memory overlay.
   The logical sector size of a VHDX (512 or 4096) is passed to the partition parser (`disk.sector_size`).
 - Any source whose last 512 bytes are a UDIF `koly` trailer is wrapped in `udif.UdifDisk` (an Apple disk
   image); an encrypted DMG (`encrcdsa`, `AEA1`) is refused with the reason.
@@ -177,7 +179,9 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
 **Opening.** One `HEAD` request gives the size (`Content-Length`), `ETag`, `Last-Modified` and
 `x-ms-blob-type`. The cache identity is the first 24 hex digits of
 `sha256(redacted URL | size | ETag | Last-Modified)`, where the redacted URL is the URL without its
-query string. With a cache directory, `RemoteDisk` creates `CACHE/<identity>/`, writes
+query string, plus any query parameters that are not credentials (`blob.content_query`: SAS, signed-URL
+and token parameters are left out, `?id=101` is kept). A strong ETag from the `HEAD` is sent as `If-Match`
+with every later `GET`; a changed blob answers 412, and a `206` with another ETag is refused. With a cache directory, `RemoteDisk` creates `CACHE/<identity>/`, writes
 `source.json` once, opens the `PageStore` and appends to `audit.jsonl`, starting with the log
 lines of the requests made so far. If the `HEAD` fails, there is no identity and so no directory:
 the failed attempts are appended to `CACHE/unopened-requests.jsonl`, each with a `url` key (the URL
@@ -185,7 +189,9 @@ without its query string), and the `RemoteError` is raised again.
 
 **Get Page Ranges.** For page blobs (`x-ms-blob-type: PageBlob`), `_load_page_ranges` fetches the
 written-range list with `GET ?comp=pagelist`, in parallel 1 GiB windows set by the `x-ms-range`
-header, and caches it as `pageranges.json`. If that fails, Cloud Disk Explorer reads everything. `allocated` holds
+header, following each window's `NextMarker` continuations until the list ends, and caches it as
+`pageranges-v2.json` (a `pageranges.json` from before continuations were followed is not reused). A
+continuation that makes no progress, or any failure, means no list: Cloud Disk Explorer reads everything. `allocated` holds
 the sorted list of `(start, end)` byte ranges.
 
 **Pages.** The disk is divided into 64 KiB pages (`PAGE`). `get_page(n)` returns a page from, in
@@ -208,16 +214,19 @@ seconds. `429`, `500` and `503` responses and network errors (`requests.RequestE
 retried. Any other status of 400 or more fails at once, without retries. Failures raise
 `blob.RemoteError` (an `OSError`), whose message never contains a SAS token: it names the URL
 without its query string, adds a hint for 403 (`the SAS may have expired or been revoked`) and
-404 (`blob not found`), and passes `requests` exception text through `blob.scrub`. A ranged `GET`
+404 (`blob not found`) and 412 (`the blob changed since it was opened`), and passes `requests` exception
+text through `blob.scrub`, then removes the URL's own query string from it whatever its parameters are
+called. A ranged `GET`
 that is not answered with `206` also raises `RemoteError`. Every attempt is logged to
 `audit.jsonl`.
 
 `blob.scrub(text)` replaces the query string of every `http(s)://` URL in a text with
-`?<redacted>`, and also any bare query that contains `sig=` (as in `requests` messages such as
-`url: /disk.vhd?sv=...&sig=...`). `blob.redact(url)` drops a URL's query string.
+`?<redacted>`, and also any bare query that contains `sig=` or `token=` (as in `requests` messages such
+as `url: /disk.vhd?sv=...&sig=...`). `blob.redact(url)` drops a URL's query string.
 
-**Prefetch.** `prefetch_ranges([(offset, length), ...])` converts byte ranges to pages and fetches
-them all in parallel. The index planners and `files.py` use it to turn thousands of small reads
+**Prefetch.** `prefetch_ranges([(offset, length), ...])` cuts the byte ranges (which come from the
+evidence) to the disk, merges them, converts them to pages and fetches them in parallel, at most 65,536
+pages (4 GiB) per pass. The index planners and `files.py` use it to turn thousands of small reads
 into a few large parallel batches.
 
 **Read-only.** `RemoteDisk` only sends `HEAD` and `GET`. Every request carries
@@ -233,7 +242,10 @@ the usable size is the footer's current size; otherwise the whole file.
 `disk.volumes(disk, detect=True)` returns a list of `Volume` objects:
 
 - Partitions from `dissect.volume.disk.Disk`, labeled `0`, `1`, ... Each partition's data is a
-  `SubFile`, a window over the disk at the partition's offset.
+  `SubFile`, a window over the disk at the partition's offset (a negative seek is refused). `partfix.patch`
+  makes dissect visit each EBR once (at most 256) and refuse a GPT entry array that is not 128 x 2^n bytes
+  per entry, at most 4 MiB in all. When dissect cannot read the table, `_mbr_fallback` lists the MBR's own
+  entries (each EBR read once) and the reason goes into each volume's description.
 - If there is no partition table, one volume `0` covers the whole disk.
 - Inside each partition, `_lvm_volumes` tries `dissect.volume.lvm.LVM2`. Each logical volume is
   labeled `lvm:VG/LV` and read through dissect's LV stream. A linear LV in one segment on a single
@@ -279,6 +291,13 @@ LUKS signature is treated as LUKS if its saved key has a `detached_header` refer
 | BitLocker | `bek` (BEK file bytes) or `recovery_password` | `dissect.fve.bde.BDE` | Unchanged: BitLocker maps sectors one to one, so the `$MFT` prefetch still applies |
 | LUKS | `passphrase` or `keyfile`, plus optionally `header` (the bytes of a detached header) | `dissect.fve.luks.LUKS`; with a detached header, the header is parsed from `header` and a `CryptStream` is built over the volume | Shifted by the data segment offset (`stream.offset`): LUKS maps sectors linearly after its header, so the planners still apply. `None` if the volume had no offset. |
 
+Before trying a LUKS key, `unlock` checks the header's own numbers (`check_luks_header`, `check_luks_costs`): a
+LUKS2 header size of 16 KiB to 4 MiB (a power of two), at most 32 key slots and 4 MiB of key material per slot,
+PBKDF2 at most 2^27 iterations per key slot or digest, Argon2 at most 4 GiB, 4 GiB x 32 passes of memory times
+passes and 16 threads, and for all slots together (with the digest check after each) at most 2^28 PBKDF2
+iterations and 2 x (4 GiB x 32) of Argon2 work. A detached header is read up to `MAX_DETACHED_HEADER`
+(256 MiB).
+
 Before using BitLocker, `unlock` calls `fvefix.patch()`, which replaces
 `BitlockerStream._iter_run_state` in `dissect.fve` with a version that handles Encrypt-On-Write
 volumes correctly. See [findings/dissect-fve-eow.md](findings/dissect-fve-eow.md).
@@ -299,14 +318,17 @@ Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded f
 
 ### 5. Filesystem parsers
 
-`detect_filesystem(fh, tree=None)` first patches dissect (`ntfsfix.patch`, and `xfsfix.patch`, which makes
-dissect.xfs read unwritten extents as zeros), then tries, in order, NTFS (`mftmirror.open_ntfs`: dissect.ntfs,
+`detect_filesystem(fh, tree=None)` first patches dissect (`ntfsfix.patch`; `xfsfix.patch`, which makes
+dissect.xfs read unwritten extents as zeros and checks its B+tree walks for level, record count and repeated
+blocks; `extfix.patch`, which checks ext4 extent trees and builds ext2/3 block maps as merged runs; and
+`fatfix.patch`, which stops a looping FAT cluster chain), then tries, in order, NTFS (`mftmirror.open_ntfs`: dissect.ntfs,
 falling back to `$MFTMirr`'s copy of a broken `$MFT` record 0-3, as Windows does at mount),
 `dissect.extfs.ExtFS`, `dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`,
 then FAT readers for floppies `FATFS` refuses (`floppy.bpbless_fat`: a DOS 1.x disk with no BIOS parameter
 block; `floppy.atari_fat`: an Atari ST disk), then HFS+ (`H+`, `HX` or `BD` at byte 1024, through
 `apple.HfsFS`), and returns the first that accepts the volume as `(fs_type, fs)`: `ntfs`, `ext`, `xfs`,
-`fat`, `exfat` or `hfs`. Any exception from a parser means "not this filesystem". Last comes ReFS: `refs.open_refs` returns a browsable `refs.fs.RefsFS` for 3.x or
+`fat`, `exfat` or `hfs`. Any exception from the NTFS, ext, XFS, FAT and exFAT parsers means "not this
+filesystem"; HFS+ and ReFS catch their own listed error types. Last comes ReFS: `refs.open_refs` returns a browsable `refs.fs.RefsFS` for 3.x or
 `refs.v1.Refs1FS` for 1.x (16 KiB metadata blocks, 1.x node and record layouts; a subclass of `RefsFS`, so the
 index and export paths are shared; `refs.require_log` stops `mlog` on 1.x, saying there is no metadata log to read) (`fs_type`
 `refs`), or, when the boot record says ReFS but the metadata cannot be read, `refs.RefsVolume` with the
@@ -346,31 +368,43 @@ are made, never the resulting index (`tests/test_filesystems.py` checks this for
 Names are stored so SQLite can hold them: ext/XFS bytes that are not UTF-8 as `\xNN` text, lone UTF-16
 surrogates (NTFS, exFAT, FAT, UDF, Joliet) as `\uXXXX` text (`names.escape_lone_surrogates`). NTFS, exFAT,
 FAT and UDF forbid `\` in names, so the escaped form cannot collide with a real name; on ext/XFS a name
-that really contains `\xff` text and a non-UTF-8 name can share a path (both rows are kept).
+that really contains `\xff` text and a non-UTF-8 name can share a path (both rows are kept). Every builder
+also passes each name through `names.escape_component`, which shows `/` and NUL as `\x2f` and `\x00`, so a
+crafted name cannot make a path that names an entry in another directory (counted in `escaped_names`). An
+entry whose path would be longer than `MAX_PATH` (32,767 characters) is placed under `/$Orphan` (left out by
+`_build_optical`), counted in `too_deep`, so a deep chain of directories cannot make the index grow with the
+square of its depth.
 
 `mftfast.parse_record` reads only `$STANDARD_INFORMATION` (four timestamps), `$FILE_NAME` (name,
 parent reference, namespace, two timestamps) and `$DATA` (unnamed: size; named: alternate data
 stream names and sizes). It applies the update sequence fixups and rejects torn records. Extension
-records (from `$ATTRIBUTE_LIST`) are merged into their base record. A record that raises a parse
+records (from `$ATTRIBUTE_LIST`) are merged into their base record, but only when the base is in use, has
+the sequence number the extension's base reference names, and (when its `$ATTRIBUTE_LIST` is resident) lists
+the extension; other in-use extensions are left unmerged. A record that raises a parse
 error is skipped and its segment number is reported as corrupt. Partial records left over from a
 short read are carried into the next read, so segment numbers stay aligned on decrypting streams.
 
 `_walk` (used by every builder except NTFS) walks depth first with an explicit stack, catching
 errors per directory and per entry. It never descends into a directory inode it has already
 entered, so a crafted directory loop cannot make it run forever; skipped loops are counted in
-`directory_loops` and logged as a warning. Entries without an inode number (FAT) are not tracked.
+`directory_loops` and logged as a warning. FAT directories, which have no inode number, are tracked by
+their first cluster. A FAT entry's `ref` is the volume byte offset of its 8.3 directory entry
+(`_fat_entries`), so its contents are read from that entry, not found again by name.
 Timestamps: `btime` is the inode's `crtime` (ext, XFS) with no fallback, or the FAT creation time
 (`ctime` in `dissect.fat`; FAT entries are recognized by their `is_directory` method); `ctime` is
 the inode change time, and is not set on FAT.
 
 Rows are inserted in batches of 5000. When the builder finishes, `Index._finish` writes metadata
-including `complete = 1` and `schema = 8` (`SCHEMA_VERSION`). `Index.complete` requires both, so an interrupted build or
-an older schema is rebuilt.
+including `complete = 1` and `schema = 9` (`SCHEMA_VERSION`). `Index.complete` requires both, so an interrupted build or
+an older schema is rebuilt. The CLI and the GUI also use an index only if its `volume` key is the label of the
+volume being opened.
 
 Queries (`Index`): `lookup` (by exact path; the live entry first), `lookup_all` (all entries at a
 path, live first; with `case_insensitive=True` it tries an exact match first, then `COLLATE NOCASE`),
-`lookup_ref`, `children` (directories first, then case-insensitive name), `walk`, `find` (SQL `LIKE`
-on the name, with `*` and `?` translated) and `timeline` (all rows). The CLI passes
+`lookup_ref`, `children` (directories first, then case-insensitive name, then row ID; with `limit` and
+`offset`, one page), `walk`, `find` (SQL `LIKE`
+on the name, with `*` and `?` translated; a cursor in path order, so a caller can stop early) and
+`timeline` (all rows). The CLI passes
 `case_insensitive=True` on NTFS, FAT and exFAT.
 
 ### 7. Reading and extracting files
@@ -381,27 +415,32 @@ on the name, with `*` and `?` translated) and `timeline` (all rows). The CLI pas
 |---|---|
 | NTFS | `fs.mft.get(ref)`; `record.open(stream)`; extents from `record.dataruns(stream)` in clusters |
 | ext, XFS | `fs.get_inode(ref)`; `node.open()`; extents from `files.node_runs(node)` in blocks (`dataruns` is a method in `dissect.extfs` and a property in `dissect.xfs`) |
-| FAT | `fs.get(path)`; no extents |
+| FAT | The 8.3 directory entry at the volume offset `ref`, then its cluster chain for exactly as many clusters as its size needs (a chain that loops or leaves the data area is an error); a `RunlistStream` |
 | exFAT | `fs.entry_at(ref)` (falling back to a path lookup for entry sets that cross a cluster), then `ExfatStream`, which reads zeros past the valid data length; extents in sectors |
-| ReFS | `fs.lookup(path)` (a deleted entry from its directory's node slack), then `files.RefsStream` over the named or unnamed stream; extents from `fs.physical_runs` in clusters (none for inline data) |
+| ReFS | `fs.lookup(path, ref)` (exact case wins, and the last component must have the indexed file ID; a deleted entry from its directory's node slack), then `files.RefsStream` over the named or unnamed stream; extents from `fs.physical_runs` in clusters (none for inline data) |
 | Archive | `fs.entry(ref)`, then `fs.open(member)` (decompressing, or decrypting with the saved password); extents in bytes from `fs.volume_runs`: data stored unchanged, or a member's contiguous compressed bytes |
 | ISO 9660, UDF, HFS+, APFS | `fs.entry(ref)`, then `fs.open(entry)`: a `RunStream` over the file's extents (offset `None` = unrecorded or sparse, read as zeros), a UDF file's embedded data, libfshfs's reader, or dissect.apfs's; prefetch extents in 2048-byte units from the recorded runs |
 
 `files.stream` reads in 4 MiB chunks. Before reading each 64 MiB window of a file, it prefetches the
-disk ranges behind that window in parallel (contiguous volumes only). `files.extract` writes the
-stream to an open file and computes MD5, SHA-1 and SHA-256 as it goes. `files.prefetch_entries`
+disk ranges behind that window in parallel (contiguous volumes only). If the data ends before the file's
+size, it raises `files.ShortRead` at the end, so a partial copy is never reported or hashed as the whole
+file. `files.extract` writes the stream to an open file and computes MD5, SHA-1 and SHA-256 as it goes; a
+directory's unnamed `$DATA` and an `$EA` attribute are streamed the same way, and `$EFS` is read only up to
+1 MiB (`MAX_EFS`). `files.prefetch_entries`
 prefetches many small files (up to 256 MiB each) in parallel batches before a multi-file copy.
 
 `files.safe_destination(out_dir, entry, taken)` maps an index path to an output path. It sanitizes
 each component (control characters, `/` and `\` become `_`; `.` and `..` become `_` and `__`),
 adds ` (deleted, ref N)`, ` (ref N)` or a counter when the path is taken in this export or already
-exists, and raises if the resolved result is outside the output directory. Callers open the
-destination with mode `"xb"`, so an existing file is never overwritten.
+exists, writes a parent directory as `NAME (dir)` where a file already holds its name (a case-insensitive
+examiner disk), and raises if the resolved result is outside the output directory. Callers open the
+destination with mode `"xb"`, so an existing file is never overwritten, and delete it if the copy fails
+part way (`cli._export`, `gui/export.py`).
 
 ### 8. The CLI
 
 `cli.main` sets the umask to 077, parses arguments with `argparse` and calls a `cmd_*` function. It
-lets `SystemExit` (one-line expected errors, exit 1), `KeyboardInterrupt` (exit 130) and
+lets `SystemExit` (one-line expected errors, exit 1; a text message is scrubbed and escaped first), `KeyboardInterrupt` (exit 130) and
 `BrokenPipeError` (exit 0) through, and turns any other exception into one line,
 `cdexp: error: TYPE: MESSAGE`, scrubbed with `blob.scrub` and escaped with `_printable`, with exit
 status 2. With `CDEXP_DEBUG` set, it also prints the scrubbed traceback. File-level commands build a
@@ -438,8 +477,10 @@ case-insensitively on NTFS, FAT and exFAT), warning on stderr when several entri
 prefetch, then for each target `safe_destination`, `extract`, and a manifest row. It returns the
 number of failed files, and both commands exit 1 if it is not zero.
 
-`_printable` escapes non-printable characters from the evidence (`\xNN`, `\uNNNN`, `\UNNNNNNNN`)
-before anything is printed; `_unescape` reverses it.
+`_printable` escapes non-printable characters from the evidence (`\xNN`, `\uNNNN`, `\UNNNNNNNN`: what
+`str.isprintable()` rejects) before anything is printed; `_unescape` reverses it. `log` escapes every stderr
+line whole, `_out` every stdout listing line (keeping tabs), and `_emit` passes analysis output through
+`_terminal` (which keeps line breaks and tabs) when stdout is a terminal; files and pipes get it unchanged.
 
 `cmd_unlock` detects the encryption (including a detached header through `find_detached_header`,
 or `--header`), builds the key, unlocks with `resolve_key`, saves the key with `save_key` (mode
@@ -495,12 +536,23 @@ flowchart LR
   material or exception text is echoed.
 - `VolumeState` opens the volume through its own `DiskView`, unlocking with the saved key (HTTP 423
   if there is none or it fails), and opens the index as a `SharedIndex`. The index path is computed with the
-  CLI's `Session.index_path`, so the CLI and GUI share index files.
+  CLI's `Session.index_path`, so the CLI and GUI share index files; an index is used only if it records this
+  volume's label (`state.index_is_complete`).
+- `ls` returns one page of a folder (`LS_LIMIT`, 10,000 entries, with `offset`), and says in
+  `X-Cdexp-Truncated` whether more follow; `find` merges the name and stream queries in path order and stops
+  reading after `FIND_LIMIT` + 1 results.
+- Downloads and saved results are sent without a length (`Handler._stream`): chunked to an HTTP/1.1 client,
+  whose body is complete only with its final chunk. An error after the first bytes resets the connection
+  (`_abort`), so the browser marks the download failed. Only `GET` and `HEAD` of the two download routes
+  with a `ticket` skip the token check (`_ticket_route`).
 - `JobManager` runs index builds and exports in daemon threads and keeps their status for
   `/api/jobs`.
-- `export.export` mirrors `cli._export`, with progress, cancellation and the `gui` command value.
-- `state.scrub` removes URL query strings and SAS-like parameters from messages. `Handler._json`
-  also replaces the query string of every open disk in each response body.
+- `export.export` mirrors `cli._export`, with progress, cancellation and the `gui` command value; a file
+  whose copy fails or is cancelled part way is deleted.
+- `state.scrub` removes URL query strings and SAS-like and `token` parameters from messages. `Handler._json`
+  also replaces the query string (or a Google Cloud reader's token) of every open disk in each response body.
+- `POST /api/disks` and `DELETE /api/disks/{disk}` refuse names made by a cloud `open` (409 `cloud_opened`),
+  as `cdexp add` and `remove` do.
 
 ### 10. Cloud helpers: Azure, AWS, Google Cloud
 
@@ -533,7 +585,13 @@ Debian 12, no external IP, no service account, shielded VM, the disk attached re
 `gcp_reader.py` and the token from instance metadata and runs the server as a systemd `DynamicUser` in
 the `disk` group with `ProtectSystem=strict` and `NoNewPrivileges`. The firewall rule
 `cdexp-allow-iap-to-reader` admits only IAP's range (35.235.240.0/20) to port 8443 on VMs tagged
-`cdexp-reader`. `gcp.Tunnel` runs `gcloud compute start-iap-tunnel` on a free local port, retrying while
+`cdexp-reader`; the server itself also drops connections from outside that range. A rule of that name
+is reused only if it allows exactly that and carries Cloud Disk Explorer's description, and deleted only
+if it carries the description. The token never travels: `gcp.ReaderAuth` signs each request with an HMAC
+over a fresh nonce, the method, the path and the range (`X-Cdexp-Auth`), the reader accepts each nonce
+once, and each answer must carry the reader's HMAC over the nonce, status, length, range and the body's
+SHA-256 (`X-Cdexp-Proof`) before `RemoteDisk` uses it. So a program that holds the tunnel's local port
+instead of `gcloud` learns no token and cannot pass off its own bytes. `gcp.Tunnel` runs `gcloud compute start-iap-tunnel` on a free local port, retrying while
 the VM boots. Everything created is labelled `created-by=clouddiskexplorer`; `gcp close` and
 `gcp cleanup` delete only that (the disk is attached read-only, which Google does not allow to
 auto-delete, so a reader deleted at its time limit leaves its disk: `leftover_disks`).
@@ -555,7 +613,7 @@ auto-delete, so a reader deleted at its time limit leaves its disk: `leftover_di
 ├── sas/                         0700
 │   └── NAME                     0600  one SAS URL
 ├── keys/                        0700
-│   └── <sha256(name)[:16]>.json 0600  {"disk": description, "volumes": {label: key}}
+│   └── <sha256(name)[:16]>.json 0600  {"disk": description, "binding": hash, "volumes": {label: key}}
 └── gui/                         0700
     └── launch-<16 hex>.html     0600  transient (deleted after 15 s)
 ```
@@ -569,10 +627,10 @@ auto-delete, so a reader deleted at its time limit leaves its disk: `leftover_di
 │   ├── source.json
 │   ├── chunks.bin
 │   ├── pages-65536.bitmap
-│   ├── pageranges.json          page blobs only
+│   ├── pageranges-v2.json       page blobs only
 │   ├── volumes.json             after the first volume selection
 │   ├── audit.jsonl
-│   ├── index-<label>.sqlite     one per indexed volume
+│   ├── index-<label>.sqlite     one per indexed volume (cli.index_file_name)
 │   └── gzip-index-<offset>-<packed>.idx   seek points of a large .gz or .tar.gz (extra [gzip])
 ├── ebs-<snapshot ID>/           one per EBS snapshot (pages are 512 KiB EBS blocks); same files as above
 ├── <24 hex>/track-N-OFFSET/     an optical: data track of a remote image (index files)
@@ -582,7 +640,9 @@ auto-delete, so a reader deleted at its time limit leaves its disk: `leftover_di
 
 A Google Cloud reader's cache is keyed by the snapshot's numeric ID (`gcp-snapshot:PROJECT/ID`), not by
 the tunnel's local port, so reopening the snapshot through a new reader reuses it. A DMG's volumes keep
-their indexes in the image's own cache directory (labels such as `0:apfs0` become `index-0_apfs0.sqlite`).
+their indexes in the image's own cache directory. A plain label (letters, digits, `.`, `-`) names its index
+as it is (`index-1.sqlite`); any other label gets `_` for the other characters and a hash of the whole label
+(`0:apfs0` becomes `index-0_apfs0_<32 hex>.sqlite`), so labels from the evidence never share an index.
 ```
 
 `cli.main` sets the umask to 077, so everything Cloud Disk Explorer creates is private: files 0600 and
@@ -595,7 +655,7 @@ request these modes explicitly.)
 | `chunks.bin` | A sparse file the size of the disk. Page `n` is stored at offset `n × 65536`. Only downloaded pages are written. |
 | `pages-65536.bitmap` | One bit per page, least significant bit first within each byte: page `n` is bit `n & 7` of byte `n >> 3`. A bit is set only after the page's data is written. Flushed (through a temporary file and rename) every 64 runs and on close. |
 | `chunks.bitmap` | Legacy v0.1 bitmap (1 MiB chunks). Converted to `pages-65536.bitmap` when found together with a `chunk` size in `source.json`. |
-| `pageranges.json` | `[[start, end], ...]`: written byte ranges, `end` exclusive, sorted. |
+| `pageranges-v2.json` | `[[start, end], ...]`: written byte ranges, `end` exclusive, sorted. |
 | `volumes.json` | `{label: kind}` where `kind` is a filesystem type, `"bitlocker:<fs>"`, `"luks:<fs>"`, `"<type>:locked"`, or `null`. Written by `get_volume`, `cdexp unlock` and the GUI. `<fs>` is `None` when no filesystem was recognized inside an unlocked volume. |
 | `unopened-requests.jsonl` (cache root) | Audit lines (as in `audit.jsonl`, plus `url` without query string) for disks whose first `HEAD` failed, so no cache directory exists. |
 | `audit.jsonl` | One JSON object per HTTP attempt: `t`, `method`, `status`, `seconds`, and `range` or `x-ms-range`. No URL. Line-buffered, append-only. |
@@ -646,11 +706,12 @@ birth IDs, the owner SID) are read on demand by `ntfsmeta.details`. EA names in 
 | Key | Set by | Meaning |
 |---|---|---|
 | `complete` | all | `1` when the build finished |
-| `schema` | all | `8` (`SCHEMA_VERSION`) |
+| `schema` | all | `9` (`SCHEMA_VERSION`) |
 | `built_at` | all | Unix time |
 | `fs_type`, `volume`, `seconds` | all | Filesystem, volume label, build duration |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | Counts from the MFT parse |
 | `names`, `unreadable_dirs`, `directory_loops` | ext, XFS, FAT, exFAT | Entries indexed, directories that raised errors, directories not entered again because their inode was already walked |
+| `escaped_names`, `too_deep` | all | Names with `/` or NUL shown as `\x2f`/`\x00`; entries whose path was over 32,767 characters |
 
 ## Threading
 

@@ -25,7 +25,7 @@ guarantee yet.
 | Item | Value |
 |---|---|
 | Address | `http://127.0.0.1:PORT`. The server binds to `127.0.0.1` only. `PORT` is `--port`, or a random free port. |
-| Protocol | HTTP/1.0 (`BaseHTTPRequestHandler` default): one request per connection. |
+| Protocol | HTTP/1.0 (`BaseHTTPRequestHandler` default): one request per connection. Downloads to an HTTP/1.1 client are answered as HTTP/1.1 with a chunked body and `Connection: close`. |
 | Token | Printed by `cdexp gui --no-browser` in the URL fragment: `http://127.0.0.1:PORT/#token=TOKEN`. 32 random bytes, URL-safe base64. New each run. |
 
 ## Request processing
@@ -57,7 +57,8 @@ X-Cdexp-Token: TOKEN
 The token is compared in constant time. It is **never** accepted in a query string or a cookie.
 
 The only exception is a download that carries a ticket: `GET` or `HEAD` on
-`/api/disks/{disk}/volumes/{label}/download` with a `ticket` query parameter needs no token. The
+`/api/disks/{disk}/volumes/{label}/download` or `/api/jobs/{id}/result/download` with a `ticket` query
+parameter needs no token. Any other route with a `ticket` parameter still needs the token. The
 ticket alone decides what is downloaded. Tickets are issued by
 [`POST .../download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket), which needs the token.
 
@@ -265,7 +266,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `DELETE` | [`/api/jobs`](#delete-apijobs) | 200 | Clear finished jobs |
 | `POST` | [`/api/jobs/{id}/cancel`](#post-apijobsidcancel) | 200 | Request cancellation |
 
-All endpoints need the token, except `download` with a ticket. `HEAD` works wherever `GET` does.
+All endpoints need the token, except the two `download` routes (a volume's file, a job's result) with a ticket. `HEAD` works wherever `GET` does.
 
 Errors common to every volume endpoint (`/api/disks/{disk}/volumes/{label}/...`):
 
@@ -292,7 +293,7 @@ Server information.
 Response `200`:
 
 ```json
-{"version": "0.1.0.dev0", "find_limit": 5000, "home": "/home/me",
+{"version": "0.1.0.dev0", "find_limit": 5000, "ls_limit": 10000, "home": "/home/me",
  "about": {"name": "Cloud Disk Explorer", "version": "0.1.0.dev0", "license": "AGPL-3.0-or-later",
            "independence": "Cloud Disk Explorer is an independent open-source project. ...",
            "also_independent": "It is likewise independent of Fox-IT, ...",
@@ -303,6 +304,7 @@ Response `200`:
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
+| `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
 
@@ -347,6 +349,7 @@ Response `201`: `{"name": "web01", "description": "https://.../abcd"}`
 |---|---|---|
 | 400 | `bad_name` | Missing or invalid name |
 | 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, an invalid `ebs://` source, an empty `optical:`, `chain:`, `parts:`, `spaces:` or `inner:` source, a `gcp://` source, a path that is not an existing file, or the configuration could not be written |
+| 409 | `cloud_opened` | The name was made by `azure open`, `aws open` or `gcp open`; close it with that cloud's `close` first |
 
 The contents of an `@` file are never included in a response, including errors. The URL is not
 tested; `GET /api/disks/{disk}` opens it.
@@ -402,12 +405,13 @@ Errors: `404 no_disk`, `502 open_failed`, `502 read_failed`.
 
 ### DELETE /api/disks/{disk}
 
-Remove the name from `sources.json` and close the disk if it is open. Cache, index, keys and any SAS
-file are kept. Nothing in Azure is changed.
+Remove the name from `sources.json` and close the disk if it is open. Cache, index and keys are kept.
+Nothing in Azure is changed.
 
 Response `200`: `{"removed": "web01"}`
 
-Errors: `404 no_disk`.
+Errors: `404 no_disk`, `409 cloud_opened` (the name was made by `azure open`, `aws open` or `gcp open`:
+close it with that cloud's `close`, which also revokes its access or deletes its reader VM).
 
 ### POST /api/disks/{disk}/volumes/{label}/unlock
 
@@ -512,11 +516,16 @@ List a directory.
 |---|---|---|
 | `path` | `/` | Directory path. Leading and trailing slashes are optional. If several entries share the path, the live one is used. |
 | `deleted` | `1` | `0` to leave out deleted entries; any other value includes them |
+| `limit` | `10000` | Entries per page, 1 to `ls_limit` (10,000) |
+| `offset` | `0` | Entries to skip: the next page starts at `offset` plus the entries returned |
 
-Response `200`: an array of [Entry](#entry): the directory's children, directories first, then by
-name without regard to case. If `path` is a file, the array holds just that entry.
+Response `200`: an array of [Entry](#entry): one page of the directory's children, directories first,
+then by name without regard to case (then by row, so pages never overlap or skip an entry). The header
+`X-Cdexp-Truncated` is `1` when more entries follow, else `0`. If `path` is a file, the array holds just
+that entry.
 
-Errors: common volume errors, `409 not_indexed`, `404 not_found`.
+Errors: common volume errors, `409 not_indexed`, `404 not_found`, `400 bad_request` (`limit` or `offset`
+not a whole number in range).
 
 ### GET /api/disks/{disk}/volumes/{label}/entry
 
@@ -600,16 +609,16 @@ Response `200`:
 | `Content-Disposition` | `attachment; filename="ASCII-NAME"; filename*=UTF-8''PERCENT-ENCODED-NAME`. The name is the entry name, plus `_STREAM` for a stream and `.VARIANT` for a variant (`NAME.slack`, `NAME.raw`, ...). In the plain `filename`, characters other than letters, digits, `.`, `_`, space and `-` are replaced with `_`. |
 | `Cache-Control` | `no-store` |
 
-There is **no `Content-Length`**: the body ends when the connection closes. This is deliberate, so a
-file whose recorded size is wrong is neither padded nor cut short. A client should read to the end of
-the stream.
+There is **no `Content-Length`**: this is deliberate, so a file whose recorded size is wrong is neither
+padded nor cut short. An HTTP/1.1 client gets a chunked body, complete only with its final empty chunk; an
+HTTP/1.0 client gets the bytes until the connection closes. A client should read to the end of the stream.
 
 | Status | Code | When |
 |---|---|---|
 | 401 | `bad_ticket` | Ticket unknown, expired, already used, or issued for another disk or volume. A ticket presented with `GET` for the wrong disk or volume is consumed. |
 | 404, 400, 409 | as for `download-ticket` | The entry cannot be downloaded |
 | 423 | `locked` | The volume is encrypted and has no saved key, or the saved key does not unlock it |
-| 502 | `read_failed` | The first chunk could not be read. Errors after the headers have been sent end the connection early. |
+| 502 | `read_failed` | The first chunk could not be read. An error after the headers have been sent resets the connection (and a chunked body never gets its final chunk), so the client sees an incomplete download, never a complete-looking file; nothing is appended to the body. |
 
 A `HEAD` request with a ticket checks the ticket (and the entry) but does not consume it, so a
 later `GET` with the same ticket still works.
@@ -760,7 +769,8 @@ or failed).
 
 Body `{"format": "csv"}`. Response `201` `{"ticket": "...", "expires_in": 60}`, valid for 60 s, once. Then
 `GET /api/jobs/{id}/result/download?ticket=...` returns the file as an attachment
-(`{analysis}-{disk}-{volume}.{ext}`), identical to the CLI's output with the same options.
+(`{analysis}-{disk}-{volume}.{ext}`), identical to the CLI's output with the same options. It is sent
+like a file download: no `Content-Length`, and an error after the first bytes resets the connection.
 Errors: `400 bad_format`, `401 bad_ticket`.
 
 ### GET /api/collect-targets

@@ -19,6 +19,7 @@ from cdexp.refs.v1 import Refs1FS
 
 from test_floppy import FIXTURES
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 PARTITION = 33619968   # after a 32 MiB Microsoft reserved partition (Windows 2012 R2's diskpart layout)
 
@@ -140,7 +141,7 @@ def test_deleted_renamed_and_moved_entries(fs, manifest):
 
 def _tampered(image, tmp_path, block: int, name: str):
     bad = tmp_path / name
-    bad.write_bytes(image.read_bytes())
+    fixturecopy.copy(image, bad)
     with open(bad, "r+b") as f:
         f.seek(PARTITION + block * 16384 + 0x200)
         byte = f.read(1)

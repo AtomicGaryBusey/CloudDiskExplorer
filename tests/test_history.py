@@ -8,6 +8,7 @@ between bursts of activity (tests/azure/seed-history.ps1); see test_shadow_copie
 from types import SimpleNamespace
 
 from cdexp import history
+import fixturecopy
 
 
 def _journal(label, journal_id, usns, time=None, live=False, start_ts=1_000):
@@ -76,7 +77,6 @@ def test_logs_are_continuous_where_their_lsn_ranges_overlap(monkeypatch):
 
 import gzip
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -90,7 +90,7 @@ FIX = Path(__file__).parent / "fixtures"
 def volume(tmp_path_factory):
     path = tmp_path_factory.mktemp("history") / "history.vhd"
     with gzip.open(FIX / "history.vhd.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 
@@ -117,7 +117,7 @@ def test_shadow_copies_widen_the_lens(env, volume, tmp_path, capsys):
     assert stitched_files > live_only["coverage"]["usn"]["files created in the journal window"]
 
     forged = tmp_path / "forged.vhd"
-    shutil.copy(volume, forged)
+    fixturecopy.copy(volume, forged)
     targets = ["early.txt", "keep.txt", "mid.txt"]  # created before shadow copy 1 (two) and between the copies
     setmace(forged, targets, FORGED)
     for name in targets:

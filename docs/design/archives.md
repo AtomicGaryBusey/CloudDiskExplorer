@@ -62,7 +62,9 @@ liblzma underneath) and its own code:
   libarchive's `archive_ppmd7.c` (Igor Pavlov, public domain, after Dmitry Shkarin's PPMd var.H). libarchive's
   decoders are written independently of RARLAB's unrar source, whose licence forbids using it to re-create the
   RAR compressor; nothing here comes from unrar. Covered: RAR 5 (LZ with the Delta, E8, E8E9 and ARM filters,
-  dictionaries up to 4 GiB as far as the data reaches), and RAR 2.9-4.x (LZ, PPMd variant H, and the standard
+  dictionaries up to 4 GiB as far as the data reaches: the history kept in memory is the declared dictionary or
+  the member's declared size, whichever is smaller, and at most 4 GiB, as unrar allocates; a block's output is
+  passed on every 4 MiB), and RAR 2.9-4.x (LZ, PPMd variant H, and the standard
   RarVM filters E8, E8E9, Delta, RGB and Audio, recognised by their program's CRC-32 as libarchive does). The
   window is a linear buffer trimmed behind the output; in a solid archive the decoder of the previous member is
   kept, so reading members in order decodes each once, and a member out of order is decoded through the ones
@@ -81,11 +83,17 @@ liblzma underneath) and its own code:
 
 Read through an external program, when one is installed: libarchive's `bsdtar` first, then 7-Zip (`7zz` or
 `7z`). This covers the RAR methods `rardec.py` does not decode (above), 7z BCJ2, PPMd and the ARM64 and
-RISC-V filters (Python's lzma module does not expose them), and zip Deflate64 and PPMd. The
-whole archive is passed to the program (through a pipe for zip and RAR, as a temporary copy for 7z, which
-must be seekable) and the one member is written to a temporary file. A program that does not finish within
-a deadline (30 seconds, or 2 MiB/s of archive if longer) is stopped: libarchive's own test suite has a RAR
-file that sends bsdtar 3.7.7 into a loop. What neither program reads (Zstandard plus SPARC in 7z) is listed
+RISC-V filters (Python's lzma module does not expose them), and zip Deflate64 and PPMd. A zip member is
+passed alone, as a one-entry zip made from its central directory entry and its data, so the program cannot
+read another entry of the same name that the central directory does not list; a member whose local header
+differs from the central directory in its encryption or method is not passed at all. For RAR the whole
+archive is passed through a pipe, and for 7z as a temporary copy (it must be seekable). The program runs in a
+session of its own with no terminal (its input is the archive or nothing), so one that wants a password fails
+instead of prompting on the examiner's terminal. Its output comes through a pipe and it is stopped once it
+writes more than the member's size; what it writes must match the CRC-32 the archive records. A program that
+does not finish within a deadline (30 seconds, or 2 MiB/s of archive if longer) is stopped: libarchive's own
+test suite has a RAR file that sends bsdtar 3.7.7 into a loop. A listing reads symbolic link targets through a
+program for at most 16 members, and only from an archive of 64 MiB or less. What neither program reads (Zstandard plus SPARC in 7z) is listed
 with the reason.
 
 Decrypted with a password the investigator supplies (`cdexp unlock`, `cdexp/archive/crypto.py`): zip
@@ -142,7 +150,10 @@ from that offset, and `info` and the GUI say how much program comes first.
 recorded: the CRC-32 of zip, 7z and RAR members, the checksum of each cabinet data block, and the checks built
 into gzip, bzip2, xz and Zstandard streams (for a tar inside one, the whole stream). For zip it also compares
 each member's local header with its central directory entry, since tools read one or the other and an edited
-archive can show one name and extract another. tar has no checksum of the data. Tested on deliberately damaged
+archive can show one name and extract another. tar has no checksum of the data. Some streams carry no check
+either: an xz stream made with `--check=none`, a Zstandard frame without its content checksum (the library's
+default), and a cabinet member whose blocks only partly carry checksums are reported as `unchecked`, not
+`ok`. Tested on deliberately damaged
 copies of the fixtures: a flipped byte in deflate data, in stored 7z data, in a cabinet block and in a gzip
 stream, and a name changed in a zip local header only.
 
@@ -161,7 +172,28 @@ the same way. Directories with no entry of their own are made up from the paths 
 
 Counts and sizes read from an archive are checked before they are used: a 7z header that claims more items
 than it has bytes, a RAR 5 header over the 2 MiB the format allows, or a 7z header past the end of the file
-is refused with a reason. Errors a damaged archive causes in the readers are reported as such, never as a
+is refused with a reason. Since the security review (2026-10-15) also:
+
+- 7z: a header is read or decoded up to 1 GiB, and past 64 MiB to no more than 1024 times its packed size; at
+  most 65,536 files plus one per byte of archive; coders bound in a loop, or streams bound twice, are refused;
+  only the two most recent folder decompressors are kept.
+- tar: a header record (a GNU long name, a pax header with a sparse map) is read up to 64 MiB; a negative member
+  size, which sends Python's `tarfile` back to the same header (CVE-2025-8194), is refused.
+- zip: the central directory is read 4 MiB at a time, the end-record search looks for a directory outside the
+  last 64 KiB at most 16 times, and an encrypted central directory is decrypted up to 1 GiB and inflated no
+  further than its declared size.
+- The directories made up from member paths may hold 64 M characters of path in all (one deep path of n
+  components makes n of them).
+- Cabinets: an MSZIP block stops at its declared size, and decoder states are saved (every 256 blocks at first,
+  at most 16 states) so a member read out of order restarts near it, not at the folder's first block.
+- RAR: at most 8192 filters may wait for their data; RAR 3/4 table blocks and PPMd model changes are limited by
+  the output they produce; a Delta or Audio filter's channel count is cut to its block's length; encrypted
+  members are decrypted 1 MiB at a time; RAR 5 key derivation may cost at most 2^28 PBKDF2 rounds per password
+  per archive (real archives reuse one salt).
+- Amiga files that name a data block twice are refused, and hard links are resolved by the block they name.
+
+An archive past one of these limits is an error, not a partial listing. A crafted RAR 5 member that declares a
+4 GiB dictionary and a 4 GiB size can still use about 4 GiB of memory, as unrar would. Errors a damaged archive causes in the readers are reported as such, never as a
 crash. 105 malformed archives from libarchive's and libmspack's test suites (10 7z, 59 cab, 35 RAR, one
 compressed RAR) were run through the readers, every member read: each gives a listing or a reason, none
 crashes, and the one that sends bsdtar into a loop is stopped at the 30-second deadline (two are kept in

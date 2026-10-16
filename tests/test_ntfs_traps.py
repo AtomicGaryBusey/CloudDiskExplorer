@@ -9,13 +9,13 @@ real disks by tests/azure/verify_ntfs_traps.py.
 import gzip
 import hashlib
 import json
-import shutil
 import struct
 from pathlib import Path
 
 import pytest
 
 from cdexp import cli, mftfast
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIX / "ntfs-traps.json").read_text(encoding="utf-8"))
@@ -25,7 +25,7 @@ MANIFEST = json.loads((FIX / "ntfs-traps.json").read_text(encoding="utf-8"))
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("traps") / "ntfs-traps.img"
     with gzip.open(FIX / "ntfs-traps.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

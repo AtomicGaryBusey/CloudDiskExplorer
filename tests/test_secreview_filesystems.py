@@ -1211,3 +1211,24 @@ def test_stream_name_with_lone_surrogate_is_escaped():
     "".join(record.streams).encode("utf-8")  # storable and printable
     assert unescape_lone_surrogates("payload\\uD800") == "payload\ud800"
     assert unescape_lone_surrogates("plain\\u0041") == "plain\\u0041"   # only surrogate escapes are reversed
+
+
+def test_exported_zeros_are_holes_and_the_bytes_and_hashes_are_unchanged(tmp_path, monkeypatch):
+    import hashlib
+
+    from cdexp import files as files_mod
+
+    body = [b"head" * 1024, bytes(64 << 20), b"tail" * 1024, bytes(1 << 20)]   # ends in zeros too
+    monkeypatch.setattr(files_mod, "stream", lambda *a, **k: iter(body))
+    entry = {"attributes": 0, "reparse_tag": None, "ref": None, "size": sum(map(len, body))}
+    with open(tmp_path / "out.bin", "xb") as out:
+        result = files_mod.extract(None, None, entry, out)
+    data = (tmp_path / "out.bin").read_bytes()
+    assert data == b"".join(body)
+    assert result["sha256"] == hashlib.sha256(data).hexdigest() and result["size"] == len(data)
+    assert (tmp_path / "out.bin").stat().st_blocks * 512 < 8 << 20     # the 65 MiB of zeros take no space
+
+    import io
+    piped = io.BytesIO()                                # not a file: every byte is written
+    files_mod.extract(None, None, entry, piped)
+    assert piped.getvalue() == data

@@ -75,36 +75,73 @@ code:
 
 | Parser | Whose | Notes |
 |---|---|---|
-| UDF (`udf.py`) | Ours | Checks descriptor tag checksums; directory depth limited to 256 and directories tracked against loops; at most 4096 allocation-extent continuations per file; the VAT search reads at most 256 MiB of trailing zeros and 2048 sectors. Sparable partitions and named streams are refused with a reason |
+| UDF (`udf.py`) | Ours | Checks descriptor tag checksums; directory depth limited to 256 and directories tracked against loops by their byte position on the image (two partition maps that name one block are one directory); a directory's data is read up to 256 MiB, a symbolic link's up to 1 MiB, and a VAT no larger than 4 bytes per block of the image (plus 64 KiB); at most 4096 allocation-extent continuations per file; the VAT search reads at most 256 MiB of trailing zeros and 2048 sectors. Sparable partitions and named streams are refused with a reason |
 | ISO 9660, Joliet, Rock Ridge | pycdlib | A strict parser: unusual structures raise errors, which mean "not readable" for that tree |
 | Raw CD sectors and CUE, MDS, NRG, CCD descriptors (`rawcd.py`) | Ours | Only select which sectors and offsets to read; an NRG chunk list over 16 MiB is refused |
 | DMG chunk tables (`udif.py`) | Ours | The XML property list is parsed with Python's `plistlib`, which refuses XML entity declarations. See the decompression caps below |
 | HFS+ | libfshfs (C, LGPL, "experimental") | Runs native code on hostile input, unlike the rest of Cloud Disk Explorer; it is optional (the `[apple]` extra) |
 | APFS | dissect.apfs | Pure Python, like the other dissect parsers |
-| VHD and VHDX (`vhd.py`, `vhdx.py`) | Ours | Block tables only select which bytes to read; a VHDX log is replayed in memory and the image is never written; a parent whose ID does not match the child is refused |
-| ReFS 1.x and 3.x (`refs/`) | Ours | Every metadata page's or block's checksum is checked and failures reported; the allocation check in `check-volume` cuts allocator rows, bitmap sizes and data runs taken from the volume to the volume's size (commit `f7b963f`) |
-| Archives: zip, tar, 7z, cab (MSZIP, LZX, Quantum), RAR (`archive/`, RAR decompression in `rardec.py`) | Ours (tar headers through Python's `tarfile`; deflate, bzip2, LZMA and xz through Python's zlib, bz2 and lzma) | Member names are kept as stored and never followed (`..` shown escaped); RAR 5 headers over 2 MiB are refused; RAR decoding stops near the member's declared size; libmspack's crafted Quantum cabinets end in an error, not a crash or hang. Zstandard is decompressed by `compression.zstd` or the `zstandard` package, and large gzip files optionally by `indexed_gzip` (native code) |
-| Archive members in methods not decoded here (`archive/external.py`) | libarchive's `bsdtar` or 7-Zip, run as separate programs when installed | Native code on hostile input. Member names are passed after `--` and escaped so they cannot become options or patterns; each run has a time limit |
-| Floppy containers: ImageDisk, Teledisk (LZW and LZHUF), MSA, DOS 1.x (`floppy.py`) | Ours | Declared sectors and decompressed output stop at 64 MiB (commits `6d0b959`, `002ef2f`); Teledisk 1.x codes are read in linear time (`f7b963f`); header text is shown escaped |
-| Amiga, Commodore and Atari ST disks (`archive/retro.py`) | Ours | Recognized by exact size and structure; Amiga header checksums checked; Commodore sector chains stop at a loop or a length limit. 900 randomly damaged images ended in an error, never a crash or hang |
+| VHD and VHDX (`vhd.py`, `vhdx.py`) | Ours | Block tables only select which bytes to read, and must lie inside the file; a VHDX log is replayed in memory and the image is never written (a log entry longer than the log is ignored, a zeroed range is kept as a range, not built, and sector bitmaps are read through the replayed log). A differencing disk's parent is looked for only where its relative locator points, beside the child: an absolute locator path is not followed (give the chain as `chain:CHILD+PARENT`), a local parent must be a regular file, and a chain stops at 64 disks or at a disk already in it. A parent whose ID does not match the child is refused, and so is a differencing VHDX whose locator has no `parent_linkage` |
+| ReFS 1.x and 3.x (`refs/`) | Ours | Every metadata page's or block's checksum is checked and failures reported; a B+ tree or extent tree walk refuses a page reached twice. The allocation check in `check-volume` sizes the volume by the image, not by the boot record, cuts allocator rows, bitmap sizes and data runs taken from the volume to that size, merges overlapping runs, and skips an allocator table whose rows claim the volume more than twice over. `check-volume` reads each directory once and integrity streams 16 MiB at a time. The index does not read deleted files' data; recovery (`index-slack`) skips a deleted file whose size or runs do not fit in the volume, and reads larger files in chunks. Names that hold `/` or NUL are shown as `\x2f` and `\x00`, as on every file system |
+| Archives: zip, tar, 7z, cab (MSZIP, LZX, Quantum), RAR (`archive/`, RAR decompression in `rardec.py`) | Ours (tar headers through Python's `tarfile`; deflate, bzip2, LZMA and xz through Python's zlib, bz2 and lzma) | Member names are kept as stored and never followed (`..` shown escaped); RAR 5 headers over 2 MiB are refused; RAR decoding stops near the member's declared size; RAR 5 keeps no more history in memory than the archive's declared dictionary and the member's declared size (at most 4 GiB, as unrar), and a block's output is passed on every 4 MiB rather than held; at most 8192 filters may wait for their data, and RAR 3/4 table and PPMd model restarts are limited by the output they produce; encrypted RAR members are decrypted 1 MiB at a time; RAR 5 key derivation may cost at most 2^28 PBKDF2 rounds per password per archive, then stops with an error. The 7z header is read or decoded up to 1 GiB (past 64 MiB, no more than 1024 times its packed size), lists at most 65,536 files plus one per byte of archive, and coders bound in a loop are refused. A tar header record (a GNU long name, a pax header) is read up to 64 MiB, and a negative member size (Python's CVE-2025-8194) is refused. The zip central directory is read 4 MiB at a time, and the end-record search looks for a directory outside the last 64 KiB at most 16 times. The directories implied by member paths may hold 64 M characters of path in all. Over a limit, the archive is an error, not a partial listing. libmspack's crafted Quantum cabinets end in an error, not a crash or hang. Zstandard is decompressed by `compression.zstd` or the `zstandard` package, and large gzip files optionally by `indexed_gzip` (native code) |
+| Archive members in methods not decoded here (`archive/external.py`) | libarchive's `bsdtar` or 7-Zip, run as separate programs when installed | Native code on hostile input. Member names are passed after `--` and escaped so they cannot become options or patterns. A zip member is passed alone, as a one-entry zip made from its central directory entry, and a member whose local header differs from the central directory (encryption or method) is not passed at all. The tools run without the terminal (in a session of their own, reading the archive or nothing as input), so they cannot prompt for a password; each run has a time limit, is stopped once it writes more than the member's size, and its output must match the member's recorded CRC-32. A listing reads symbolic link targets through a tool for at most 16 members, and only from archives of 64 MiB or less |
+| Floppy containers: ImageDisk, Teledisk (LZW and LZHUF), MSA, DOS 1.x (`floppy.py`) | Ours | Sectors as laid out (each padded to the largest sector of its track) and decompressed output stop at 64 MiB (commits `6d0b959`, `002ef2f`); Teledisk 1.x codes are read in linear time (`f7b963f`); header text is shown escaped |
+| Amiga, Commodore and Atari ST disks (`archive/retro.py`) | Ours | Recognized by exact size and structure; Amiga header checksums checked; an Amiga file that names a data block twice is refused, and hard links are resolved by the block they name; Commodore sector chains stop at a loop or a length limit. 900 randomly damaged images ended in an error, never a crash or hang |
 
-- Filesystem detection treats any parser exception as "not this filesystem". An LVM parse failure is
-  ignored.
+- Filesystem detection treats any exception from the NTFS, ext, XFS, FAT and exFAT parsers as "not this
+  filesystem". The other readers (ReFS, UDF, ISO 9660, HFS+, APFS, archives) catch a listed set of
+  error types (for ReFS also `struct.error`, `ValueError`, `IndexError`, `KeyError` and `OSError`) and
+  show the reason with the volume. An LVM parse failure is ignored.
+- A partition table dissect cannot read whole (a self-referencing EBR, a stray `0xEE` or BSD entry, a GPT
+  with an impossible entry array) no longer hides the partitions: the MBR's own entries are listed, each EBR
+  read once, with the reason in the volume's description. EBR chains stop at 256 records or at one already
+  visited, and a GPT's entries must be 128 x 2^n bytes, at most 4 MiB in all (`partfix.py`). A Volume
+  Shadow Copy block chain that comes back to a block, or runs past the volume, means "no shadow copies"
+  (`vssfix.py`). A Storage Spaces entry that claims more than 64 records is ignored.
+- LUKS headers are checked before a key is tried (`disk.py`): a LUKS2 header size must be 16 KiB to 4 MiB
+  (a power of two), there are at most 32 key slots, a slot reads at most 4 MiB of key material, PBKDF2 at
+  most 2^27 iterations per key slot or digest, and Argon2 at most 4 GiB of memory, 4 GiB x 32 passes of
+  memory times passes, and 16 threads. All key slots together (with the digest check after each) may cost
+  at most 2^28 PBKDF2 iterations and 2 x (4 GiB x 32) of Argon2 work. A detached header file over 256 MiB
+  is refused.
 - `mftfast.py` bounds-checks attribute offsets and lengths against the record, rejects torn records
   (update sequence mismatch), and catches `struct.error`, `ValueError` and `IndexError` per record.
   A malformed record is skipped and counted (`corrupt_records` in the index metadata, and a warning
   naming the segment numbers). It is tested with 3000 randomly mutated records.
+- `mftfast.py` merges an extension record into its base record only when the base is in use, has the
+  sequence number the extension names and, when its `$ATTRIBUTE_LIST` is resident, lists it; a stale or
+  forged extension cannot give another file an extra name. A file whose data starts with the Interix
+  link marker is a symbolic link only if it has the SYSTEM attribute, as Interix writes it; otherwise it
+  is an ordinary file and is exported as one.
 - Path resolution from MFT records detects parent cycles and missing or reused parents. Such
-  entries go under `/$Orphan` instead of looping.
+  entries go under `/$Orphan` instead of looping. An entry whose path would be longer than 32,767
+  characters (the Windows limit) also goes under `/$Orphan` (on ISO 9660, UDF, HFS+, APFS and archives it
+  is left out), counted as `too_deep`, so a crafted chain of nested directories cannot make the index grow with the square of
+  its depth.
 - The directory walkers catch errors per directory and per entry, count unreadable directories, and
-  continue.
+  continue. On HFS+ and APFS an unreadable directory or entry is skipped and noted too.
 - The directory walk never enters the same directory twice, identified by its inode number (or,
   on FAT, which has none, by its first cluster). A crafted ext or XFS image in
   which a directory contains itself or an ancestor is indexed without looping; the repeated
   directory is skipped, counted (`directory_loops` in the index metadata) and reported with a
   warning.
 - Prefetch planners only decide what to download. If the ext or XFS planner fails on bad metadata
-  (for example an unexpected B+tree block), the build logs it and falls back to the plain walk.
+  (for example an unexpected B+tree block), the build logs it and falls back to the plain walk. The ext
+  planner checks the inode counts against the block size and the volume; the XFS planner reads each
+  inode B+tree block once, at most 9 levels deep. A remote disk cuts prefetch ranges to its size and
+  merges them before it fetches a page.
+- dissect's ext, XFS and FAT readers are patched where they trust the image (`extfix.py`, `xfsfix.py`,
+  `fatfix.py`): ext4 extent trees at most 5 levels deep with each child one level lower, no block
+  visited twice, and ext2/3 block maps built as merged runs (a hole is one run); XFS B+trees with the
+  same level, record-count and visited-block checks; FAT cluster chains with loop detection and at most
+  as many clusters as the FAT has entries. A violation makes that directory unreadable, or that file an
+  error. A FAT file is read from its own directory entry, its chain taken only as far as its size needs.
+- A read that ends before the file's size (a cut-short image, runs past the end) is an error, not end
+  of file: `cat`, `cp`, `collect` and the GUI never report or hash a partial copy as the whole file.
+  A directory's unnamed `$DATA` and an `$EA` attribute are copied in chunks, an `$EFS` attribute is read
+  only up to 1 MiB, and `check-volume` and `check-disk` read regions in chunks.
+- NTFS stream names that differ only in case each open their own `$DATA` attribute; two attributes
+  with exactly the same name are refused as ambiguous.
 - File names are stored as text with undecodable bytes escaped (`\xNN`), so a name that isn't
   valid UTF-8 can't stop an index build. A lone UTF-16 surrogate (half an emoji, which NTFS, exFAT,
   FAT, Joliet and UDF accept) is stored and shown as `\uD83D` text (`names.py`); before 2026-10-13 one
@@ -112,12 +149,19 @@ code:
   strictly; patched to `surrogatepass`). Those file systems forbid `\`, so the escaped text cannot be
   confused with another real name there; on ext/XFS a name that really contains `\xff` text and a
   non-UTF-8 name can share a path, and both rows are kept.
+- No file system allows `/` or NUL in a name, but a crafted directory entry can hold them. Joined as
+  is, `Windows/System32/evil.dll` in the root would look like a file inside the real
+  `/Windows/System32`. Every file system's names are therefore stored with `/` and NUL shown as `\x2f`
+  and `\x00` (`names.escape_component`), so such a name stays one entry in its own directory; the index
+  build warns and counts them (`escaped_names`).
 - **Decompression bombs in DMGs.** A DMG chunk could be a few kilobytes that expand to gigabytes. Since
   commit `ae3a28c`, zlib, bzip2 and LZMA chunks stop at the chunk's declared size; LZFSE streams are
   walked block by block (Apple's header layouts) and refused before decompressing if they declare more;
-  a chunk declaring more than 64 MiB is refused. Encrypted DMGs are refused, not parsed.
+  a chunk declaring more than 64 MiB is refused, stored (raw) chunks included. Zero and ignored chunks
+  of any length are served without being built. Encrypted DMGs are refused, not parsed.
 - Cloud Disk Explorer's own decoders for WOF compression (`xpress.py`, `lzx.py`) reject over-subscribed Huffman
-  codes, matches that reach before the start of the output, and truncated input. Each chunk must
+  codes, matches that reach before the start of the output, and truncated input. The chunk table is
+  read 65,536 entries at a time, and a chunk larger than the chunk size is refused. Each chunk must
   decompress to exactly its expected size. Any failure, including an unexpected exception inside a
   decoder, becomes a `WofError` for that file; partial data is never returned.
   `tests/fuzz/fuzz_wof.py` checks this with mutated streams. Its first run found over-subscribed
@@ -130,7 +174,8 @@ code:
   open and index pipeline with a time limit. See [docs/testing.md](docs/testing.md#fuzzing).
 - Cloud Disk Explorer's own parsers and decoders are pure Python. Native code meets hostile input in a few
   places: libfshfs (C) for HFS+, `bsdtar` or 7-Zip for archive methods not decoded here, and the optional
-  native decompressors `indexed_gzip` and `zstandard` (and Python's own zlib, bz2 and lzma modules). A crafted
+  native decompressors `lzfse` (DMG chunks), `indexed_gzip` and `zstandard` (and Python's own zlib, bz2 and
+  lzma modules). A crafted
   image can cause an exception, high CPU use, or high memory use, but no code from the image is executed.
 
 Remaining risk: denial of service. A crafted image may make a parser slow or memory-hungry, and
@@ -147,21 +192,45 @@ File names come from the image and can contain `..`, `/`, `\`, NUL and control c
 - refuses to write anywhere whose resolved path is outside the output directory, including through
   symbolic links already present in it,
 - never reuses a path written in the same export, and never overwrites an existing file. Files are
-  opened with mode `"xb"`, so even a race cannot overwrite.
+  opened with mode `"xb"`, so even a race cannot overwrite,
+- writes a directory as `NAME (dir)` when a file already holds its name (on a case-insensitive
+  examiner disk, the file `/home/User` and the directory `/home/user` are one path).
 
-The manifest maps each original path to the actual output file.
+A copy that fails or is interrupted part way is deleted (`cp`, `collect` and GUI exports say "the
+partial copy was removed"), so nothing is left at the clean name without a manifest row. The manifest
+maps each original path to the actual output file. `index-slack --extract` on ReFS writes recovered
+files the same way and its manifest to a new name (`cdexp-recovered-2.csv`, ...) when one exists.
 
 ### Terminal escapes
 
 A file name can contain escape sequences that change terminal colors, rewrite the screen, set the
 window title, or on some terminals do worse. The CLI never prints a name from the evidence raw:
-non-printable characters are shown as `\xNN`, `\uNNNN` or `\UNNNNNNNN` escapes (`cli._printable`). This applies to `ls`, `tree`,
-`find`, `stat`, `info`, `timeline`, `collect --dry-run` and the `cp` progress lines. One exception: a
-zero-width joiner *between two emoji* is part of an emoji sequence (a family, a flag) and is shown as is;
-anywhere else it is escaped. Right-to-left overrides and other invisible characters are always escaped.
-The GUI applies the same rule (`printable` in `frontend/src/format.ts`). File contents
-written by `cat` are not escaped: `cat` writes bytes unchanged, so redirect it to a file rather than
-to your terminal when the content is untrusted.
+characters that Python's `str.isprintable()` rejects are shown as `\xNN`, `\uNNNN` or `\UNNNNNNNN`
+escapes (`cli._printable`). This applies to:
+
+- everything on stderr: every progress, warning and error line is escaped whole (`cli.log`, and the
+  top-level error handler, which also removes SAS and reader tokens from it), including notes from the
+  index build and from `cp`,
+- `ls`, `tree`, `find`, `stat` (extended attribute names too), `info` (volume labels, LVM and Storage
+  Spaces names), `sources`, `timeline`, `collect --dry-run`, `unlock`,
+- the `azure`, `aws` and `gcp` listings (names and tags come from the account under investigation),
+- analysis output (`journal`, `mlog`, `index-slack`, `check-archive`, ...) written to a terminal.
+
+CSV and JSON written to a file or a pipe keep names exactly as stored. In CSV, a text cell that
+starts with `=`, `+`, `-`, `@`, a tab, a carriage return or `'` gets one `'` in front, so a spreadsheet
+shows it as text instead of running it as a formula; drop the first `'` of such a cell to get the exact
+value back. This applies to `journal`, `mlog`, `index-slack` (and its `--extract` manifest) and
+`check-archive --csv`. JSON output is never changed. In a bodyfile, the name has control characters
+escaped, and `%` and `|` written as `%25` and `%7C`, which `mactime` decodes.
+
+One exception: a zero-width joiner *between two emoji* is part of an emoji sequence (a family, a flag)
+and is shown as is; anywhere else it is escaped. Right-to-left overrides and other invisible characters
+are always escaped. The GUI applies the same rule (`printable` in `frontend/src/format.ts`, the
+characters `str.isprintable()` rejects), to names, link targets, stream names, owners, short names,
+volume labels and descriptions. Its copy buttons copy the escaped text, which cdexp accepts typed
+back; where it differs, a separate **raw** button copies the exact characters. File contents written
+by `cat` are not escaped: `cat` writes bytes unchanged, so redirect it to a file rather than to your
+terminal when the content is untrusted.
 
 The GUI renders names as text through React, which escapes HTML.
 
@@ -174,7 +243,12 @@ visible rather than silently picking one:
 - The CLI uses the live entry and prints a note listing the others as `@N`, which can address each
   one.
 - The GUI addresses every entry by path and MFT or inode number.
+- Contents are read from the entry the index row names, not found again by path: on FAT by the volume
+  offset of its own directory entry, on ReFS by its path and file ID. A second entry of the same name
+  never shows the first one's data.
 - Exports keep colliding entries apart with ` (deleted, ref N)` or ` (ref N)` suffixes.
+- `diff` keeps every live entry at a path: entries are paired by path and record number (when both
+  volumes have the same file system), then by path, and any left over are reported as added or removed with "N entries share this path".
 
 ### Content of deleted files
 
@@ -195,21 +269,33 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
 - displays URLs without their query string everywhere (`blob.redact`): `info`, `sources`, `add`,
   the manifest's `source` column, `source.json`, and the GUI,
 - never writes the URL to the audit log,
-- derives the cache directory name from the URL **without** its query string,
+- derives the cache directory name from the URL **without** its credentials: SAS, signed-URL and
+  token parameters are left out, and any other query parameter (`?id=101`, which chooses what is read)
+  is kept, so two URLs that differ only there never share a cache or an index,
+- sends the ETag read by the first `HEAD` as `If-Match` with every range read (and with the reads of
+  `preserve --sha256`), so a blob rewritten while it is read fails with HTTP 412 instead of being
+  cached as a mix of two versions,
+- follows Get Page Ranges continuations (`NextMarker`), so a long list of written ranges is never cut
+  short and the rest read as zeros; a continuation that makes no progress means "read everything",
 - in the CLI, reports network and HTTP errors as `blob.RemoteError`, whose message names the URL
   without its query string. The top-level error handler prints every unexpected error as one line,
   `cdexp: error: ...`, after removing URL query strings with `blob.scrub` (which also catches the
-  bare `/path?...&sig=...` form that `requests` uses), and never prints a raw traceback. With
-  `CDEXP_DEBUG=1` the traceback is printed, scrubbed the same way,
-- in the GUI, removes URL query strings and SAS-like parameters from every error message
-  (`gui.state.scrub`) and replaces the SAS query string of any open disk in every JSON response,
+  bare `/path?...&sig=...` and `?token=` forms that `requests` uses), and never prints a raw traceback.
+  With `CDEXP_DEBUG=1` the traceback is printed, scrubbed the same way. Error messages that end the
+  command (`SystemExit`) are scrubbed and escaped too,
+- in the GUI, removes URL query strings and SAS-like and `token` parameters from every error message
+  (`gui.state.scrub`) and replaces the SAS query string (or Google Cloud reader token) of any open disk
+  in every JSON response,
 - never writes the URL into a key file: its `disk` field is the saved name, or the URL without its
   query string,
 - never echoes the contents of a URL file given with `@`.
 
 Avoid exposing the URL yourself: don't pass it on the command line (shell history, process list),
 and prefer `@FILE`, stdin (`add NAME -`), `CDEXP_URL`, or `cdexp azure open`. Use short SAS
-durations, and revoke access with `cdexp azure close` when done.
+durations, and revoke access with `cdexp azure close` when done. A name made by `azure open`, `aws open`
+or `gcp open` has state beyond its saved source (a SAS file, an access grant, a reader VM and its
+token), so `remove` and `add` refuse it (the GUI answers 409 `cloud_opened`): close it with the cloud's
+`close` command, which cleans up all of it.
 
 ### AWS sign-ins
 
@@ -224,11 +310,23 @@ index, status and time), and are renewed before they expire.
 `gcp` commands run `gcloud` with its existing sign-in; nothing is stored. Each reader VM gets a random
 token (32 bytes, URL-safe):
 
-- It is stored locally in `CONFIG/gcp/VM.token` (0600) and sent as the `?token=` query of requests
-  through the tunnel; Cloud Disk Explorer removes query strings from everything it logs or shows.
+- It is stored locally in `CONFIG/gcp/VM.token` (0600) and is **never sent**. Each request through the
+  tunnel carries `X-Cdexp-Auth: NONCE MAC`, an HMAC-SHA256 made with the token over a fresh nonce, the
+  method, the path and the range; the reader accepts each nonce once. Each answer carries
+  `X-Cdexp-Proof`, the reader's HMAC over that nonce, the status, the length, the range and the SHA-256
+  of the body, and Cloud Disk Explorer checks it before it uses a byte. So a program that holds the
+  tunnel's local port instead of `gcloud` (another user of the computer, before `gcloud` binds it or
+  after it exits) learns no token and cannot serve its own bytes as the evidence. Readers started by
+  earlier versions expected the token as a `?token=` query: close them (`gcp close`) and open them
+  again.
 - It reaches the VM as **instance metadata** (`cdexp-token`). Anyone who can read the VM's metadata in the
-  project can read it; using it also needs network access to the reader, which the firewall limits to
-  Google's IAP range, so it also needs permission to open IAP tunnels in the project.
+  project can read it; using it also needs network access to the reader. The firewall rule admits
+  only Google's IAP range, and the reader itself drops connections from any other address (other VMs of
+  the network included), so it also needs permission to open IAP tunnels in the project.
+- The firewall rule `cdexp-allow-iap-to-reader` is reused only if it is exactly the one Cloud Disk
+  Explorer makes (its description, IAP's range to tcp:8443 on VMs tagged `cdexp-reader`, nothing more);
+  otherwise `gcp open` stops and asks you to check it. It is deleted only if its description says Cloud
+  Disk Explorer made it.
 - The reader logs requests (time, client, method, range, status, size) to its standard error, kept in the VM's systemd journal, without
   the token.
 
@@ -247,6 +345,12 @@ strings. For Linux Azure Disk Encryption, the key file also holds a `detached_he
 (`"LABEL:PATH"`): the header itself is read from the disk on each unlock and never stored. Keys
 are never sent anywhere. Decryption is local, and only ciphertext is downloaded or cached.
 `--keyvault` reads the secret with your own `az` login.
+
+A key file also records a hash of what the disk name stood for when the key was saved (the snapshot or
+blob of an `azure open` name, the snapshot of a Google Cloud reader, otherwise the source without its
+query). If the name is later added again for other evidence, the old keys are not used (a note says so)
+and a new key replaces them, so a re-used name never applies another case's keys or runs the new
+evidence's key derivation on its own. Key files from before this binding still load.
 
 `--recovery-password` and `--passphrase` take the secret as a command-line argument, which other
 local users can see in the process list while the command runs, and which ends up in shell history.
@@ -288,11 +392,13 @@ try to reach.
 | DNS rebinding (a web page's own host name resolving to 127.0.0.1) | `Host` must be exactly `127.0.0.1:PORT` or `localhost:PORT`; otherwise 421 |
 | Cross-origin requests from web pages | No CORS headers; `OPTIONS` refused; JSON bodies must be `application/json` (forces a preflight); every API call needs the `X-Cdexp-Token` header, which a cross-origin page cannot set without CORS |
 | Other local users reading the token | The token is not on any command line. The browser is opened on a 0600 launch file in a 0700 directory, deleted after 15 seconds and at exit. The token travels in the URL fragment, which is never sent to servers or in `Referer`. |
-| Token leaking through URLs | The token is never accepted in a query string. Downloads use single-use tickets that expire after 60 seconds and are bound to one disk, volume, entry and stream. A `HEAD` request checks a ticket without using it up. |
+| Token leaking through URLs | The token is never accepted in a query string. Downloads use single-use tickets that expire after 60 seconds and are bound to one disk, volume, entry and stream. A `HEAD` request checks a ticket without using it up. Only `GET` and `HEAD` of the two download routes (`/api/disks/D/volumes/V/download` and `/api/jobs/J/result/download`) with a ticket skip the token check. |
+| Downloads that fail part way | A file or result is sent without a length. If reading fails after the first bytes, the body is never finished (HTTP/1.1 chunked, without its last chunk) and the connection is reset, so the browser marks the download failed; nothing is appended to the file. A GUI export that fails part way deletes its partial copy. |
+| Huge folders and searches | A folder is listed 10,000 entries at a time (**Load more** fetches the next page); a search stops reading once it has its limit of results. |
 | Guessing unlock keys | At most 5 failed unlock attempts per volume per minute; then HTTP 429. Keys are never echoed. |
 | Clickjacking, sniffing, referrer leaks | `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer`, strict Content-Security-Policy on pages |
 | SAS tokens in responses | Error scrubbing and a final check of every JSON body |
-| Evidence names in logs | The server does not log request paths |
+| Evidence names in logs | The server does not log request paths, except in the one line it prints for an unexpected error, which is scrubbed and escaped like the CLI's output |
 
 Out of scope: anyone who has the session token, and any process running as your user. The token is
 equivalent to your user account for Cloud Disk Explorer's purposes: it can add disks (including `@FILE` entries
@@ -315,7 +421,7 @@ Cloud Disk Explorer is read-only toward evidence.
 | `cdexp azure open SNAPSHOT` | A read-only access grant on the snapshot (`az snapshot grant-access --access-level Read`) | Explicit command |
 | `cdexp azure open DISK --snapshot` | A new incremental snapshot of the disk in its resource group, tagged `created-by=CloudDiskExplorer`, then a read-only access grant on it. **Without `--snapshot`, nothing is created.** Cloud Disk Explorer never grants access to a disk itself. | Explicit command and flag |
 | `cdexp azure renew NAME` | A new read-only access grant | Explicit command |
-| `cdexp azure preserve NAME --to ACCOUNT/CONTAINER[/BLOB]` | Only in the destination container named: a server-side copy of the source (never over an existing blob), its metadata (source, time, SHA-256 when computed) and `BLOB.custody.json`; with `--create-container` the container; with `--legal-hold` a legal hold and with `--retention-days` an **unlocked** time-based retention policy on it. It never locks a policy. The source is only read. | Explicit command |
+| `cdexp azure preserve NAME --to ACCOUNT/CONTAINER[/BLOB]` | Only in the destination container named: a server-side copy of the source (never over an existing blob), its metadata (source, time, SHA-256 when computed) and `BLOB.custody.json` (a run with `--resume`, which needs `--compare`, adds `BLOB.custody.TIME.json` beside it); with `--create-container` the container; with `--legal-hold` a legal hold and with `--retention-days` an **unlocked** time-based retention policy on it. It never locks a policy. The source is only read. | Explicit command |
 | `cdexp azure close NAME` | Revokes access to the snapshot | Explicit command |
 | `cdexp azure close NAME --delete-snapshot` | Also deletes the snapshot, **only if Cloud Disk Explorer created it** (recorded in `azure.json`). Otherwise it refuses before changing anything. | Explicit command and flag |
 
@@ -334,14 +440,14 @@ See [docs/azure/access-and-snapshots.md](docs/azure/access-and-snapshots.md).
 | `cdexp aws preserve NAME` | A copy of the snapshot in the same account (`CopySnapshot`, to the same region or `--to-region`, encrypted with `--kms-key` if given), tagged `CreatedBy=CloudDiskExplorer-preserve` (so `aws close --delete-snapshot` never deletes it), `cdexp-copy-of`, `cdexp-source`, `cdexp-preserved`, `Name` and, when hashed, `cdexp-sha256`. With `--lock-days`, once the copy verifies, an EBS snapshot lock in **governance** mode, which users with the IAM permission can remove; it never sets compliance mode. The chain-of-custody record stays on this computer. The source is only read. | Explicit command |
 | `cdexp aws close NAME --delete-snapshot` | Deletes the snapshot, **only if Cloud Disk Explorer created it** (recorded in `aws.json`) **and** it carries the tag | Explicit command and flag |
 | `cdexp gcp projects`, `gcp disks` | Nothing | |
-| `cdexp gcp open SNAPSHOT` | A disk made from the snapshot, a reader VM (or, if this machine already runs one in the zone, the disk attached to it), and the firewall rule `cdexp-allow-iap-to-reader` (IAP's range to port 8443 on VMs tagged `cdexp-reader`) if missing; all labelled `created-by=clouddiskexplorer` (the rule by name and description) | Explicit command |
+| `cdexp gcp open SNAPSHOT` | A disk made from the snapshot, a reader VM (or, if this machine already runs one in the zone, the disk attached to it), and the firewall rule `cdexp-allow-iap-to-reader` (IAP's range to port 8443 on VMs tagged `cdexp-reader`) if missing (a rule of that name that allows anything else stops the command); all labelled `created-by=clouddiskexplorer` (the rule by name and description) | Explicit command |
 | `cdexp gcp open DISK --snapshot` | Also a snapshot of the disk, labelled | Explicit command and flag |
 | Google, after `--hours` (default 8) | Deletes the reader VM (`--max-run-duration`, DELETE action), even if Cloud Disk Explorer is not running. The read-only disk stays (Google does not auto-delete read-only disks) and keeps costing until `gcp close` or `gcp cleanup` | Time limit |
-| `cdexp gcp close NAME` | Deletes the reader VM and its disk (or, if other names share the reader, detaches and deletes only this disk), and the firewall rule when no reader is left; `--delete-snapshot` also deletes a snapshot Cloud Disk Explorer took | Explicit command |
+| `cdexp gcp close NAME` | Deletes the reader VM and its disk (or, if other names share the reader, detaches and deletes only this disk), and the firewall rule when no reader is left and its description says Cloud Disk Explorer made it; `--delete-snapshot` also deletes a snapshot Cloud Disk Explorer took | Explicit command |
 | `cdexp gcp cleanup --yes` | Deletes reader disks no VM uses, and the firewall rule when no reader is left | Explicit command and flag |
 | `cdexp gcp preserve NAME --to-project PROJECT` | In the evidence project: a temporary disk made from the source snapshot (labelled `created-by=clouddiskexplorer`, `cdexp-role=preserve-temp`), deleted once it is snapshotted, and the copy, a snapshot labelled `created-by=clouddiskexplorer-preserve` (so `gcp close --delete-snapshot` never deletes it), `cdexp-copy-of`, `cdexp-source`, `cdexp-preserved` and, when hashed, `cdexp-sha256-1` and `cdexp-sha256-2`. With `--sha256` or `--compare`, also a reader VM, its disk and the firewall rule, as `gcp open` makes them, removed afterwards as `gcp close` does. Google has no snapshot lock. The chain-of-custody record stays on this computer. The source is only read. | Explicit command |
 
-Every deletion first checks the label or tag and refuses resources Cloud Disk Explorer did not make. The
+Every deletion first checks the label, tag or (for the firewall rule) description and refuses resources Cloud Disk Explorer did not make. The
 source volumes and disks are never modified. Cloud audit logs (CloudTrail, Cloud Audit Logs) record these
 operations.
 
@@ -356,7 +462,12 @@ Together with `source.json` (URL without query string, size, ETag, Last-Modified
 The audit log is a record kept on the examiner's machine. It is not signed or tamper-evident. If the
 very first `HEAD` fails (for example with an expired SAS URL), there is no cache directory yet; the
 attempts are appended to `unopened-requests.jsonl` in the cache root instead, with the URL without
-its query string.
+its query string. The requests that look for further parts of a split set or cabinet set beside a
+remote source are logged the same way.
+
+Chain-of-custody records from `azure`, `aws` and `gcp preserve` are written to new files only
+(`O_EXCL`, never through a symbolic link). When the name is taken (a resumed run), the record goes to
+`X.custody.TIME.json` beside the earlier `X.custody.json`, which is never replaced.
 
 ## Local data at rest
 
@@ -371,20 +482,29 @@ you put them. Treat all of these as evidence:
 - For BitLocker and LUKS volumes, the cache holds ciphertext, but the index holds plaintext file
   names and metadata, and extracted files are plaintext.
 - `cdexp azure close` keeps the cache. Delete it when the case allows.
+- Each volume's index file is named after its label. LVM and APFS labels come from the evidence, so a
+  label that is not plain letters, digits, `.` and `-` gets a hash of the whole label in the name; two
+  volumes never share an index, and an index is used only if it records the label it was built for.
+  Local split sets are cached by each part's absolute path, size, modification time and inode, so
+  another case's parts with the same names never reuse this set's index.
 
 ## Known limitations
 
 These are known weaknesses in the current version:
 
-- **No resource limits** on parsing hostile images (see [Parser faults](#parser-faults)), apart from the
-  bounds listed there (DMG chunk decompression, UDF depth and extents, exFAT chains, floppy containers and
-  MSA at 64 MiB, Teledisk 1.x decoding, the ReFS allocation check, RAR header sizes, the time limit on external
-  archive tools).
+- **No global resource limits** on parsing hostile images (see [Parser faults](#parser-faults)), apart
+  from the bounds listed there (partition tables, LUKS key derivation, VHD chains and the VHDX log, DMG
+  chunks, UDF depth, extents and sizes, ext, XFS, FAT and exFAT chains and trees, floppy containers and
+  MSA at 64 MiB, Teledisk 1.x decoding, ReFS tree walks and the allocation check, WOF chunk tables, the
+  archive limits, the time and output limits on external archive tools). A crafted RAR 5 member that
+  declares a 4 GiB dictionary and size can still use about 4 GiB of memory, as unrar would.
 - **Native code on hostile input**: HFS+ is parsed by libfshfs, a C library marked experimental; archive
-  members in methods not decoded here go to `bsdtar` or 7-Zip; `indexed_gzip` and `zstandard` are native
-  when installed.
+  members in methods not decoded here go to `bsdtar` or 7-Zip; `lzfse`, `indexed_gzip` and `zstandard`
+  are native when installed.
 - **The Google Cloud reader's token** is readable from the VM's instance metadata by project members
   who can read instance metadata, and the IAP-to-VM leg is plain HTTP inside Google's network.
+- **CSV manifests** (`cdexp-manifest.csv`) keep names exactly as stored, without the formula guard of the
+  analysis CSVs: open them in a spreadsheet with care.
 - **Secrets as arguments**: `unlock --recovery-password` and `--passphrase`, and SAS URLs given
   directly as `DISK` arguments, are visible in the process list.
 - **Unlock rate limit in memory**: the GUI's failed-attempt count starts again when the server

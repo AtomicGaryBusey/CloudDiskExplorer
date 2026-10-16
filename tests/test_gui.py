@@ -19,6 +19,7 @@ from cdexp.gui.export import MANIFEST_COLUMNS, safe_destination
 from cdexp.gui.state import SharedIndex, resolve_entry
 from cdexp.index import Index
 from cdexp.gui.server import make_server
+import fixturecopy
 
 
 @pytest.fixture
@@ -398,7 +399,7 @@ def luks_image(tmp_path_factory):
 
     path = tmp_path_factory.mktemp("luks") / "luks2.img"
     with gzip.open(Path(__file__).parent / "fixtures" / "luks2.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 
@@ -548,7 +549,7 @@ def test_refresh_reopens_replaced_source(server, fat_image, tmp_path, capsys):
     import shutil
 
     copy = tmp_path / "copy.img"
-    shutil.copy(fat_image, copy)
+    fixturecopy.copy(fat_image, copy)
     server.json("POST", "/api/disks", {"name": "r", "url": str(fat_image)}, expect=201)
     server.json("GET", "/api/disks/r")
     cli.main(["add", "r", str(copy)])  # replaced outside the GUI

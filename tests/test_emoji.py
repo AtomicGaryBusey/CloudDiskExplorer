@@ -11,7 +11,6 @@ the timeline's CSV, the GUI API (ls, entry, download) and its JSON.
 import gzip
 import io
 import json
-import shutil
 from pathlib import Path
 from urllib.parse import quote
 
@@ -22,6 +21,7 @@ from cdexp.blob import LocalDisk
 from cdexp.disk import get_volume
 
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+import fixturecopy
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIXTURES / "emoji.json").read_text(encoding="utf-8"))
@@ -34,7 +34,7 @@ BAD_UTF8 = "/bad-\\xff\\xfe.txt"
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("emoji") / "emoji.img"
     with gzip.open(FIXTURES / "emoji.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

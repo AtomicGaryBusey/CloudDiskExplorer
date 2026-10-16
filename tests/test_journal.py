@@ -10,7 +10,6 @@ import csv
 import gzip
 import io
 import json
-import shutil
 import struct
 from collections import Counter
 from pathlib import Path
@@ -18,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, journal
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -26,7 +26,7 @@ FIX = Path(__file__).parent / "fixtures"
 def image(tmp_path_factory):
     path = tmp_path_factory.mktemp("journal") / "history.vhd"
     with gzip.open(FIX / "history.vhd.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

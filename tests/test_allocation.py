@@ -8,7 +8,6 @@ baselines are in cdexp/allocation.py.
 import gzip
 import io
 import json
-import shutil
 import struct
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -17,6 +16,7 @@ import pytest
 from dissect.ntfs import NTFS
 
 from cdexp import allocation, cli
+import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
 FILE = 70
@@ -33,7 +33,7 @@ def env(tmp_path, monkeypatch):
 def image(env, tmp_path):
     path = tmp_path / "meta.img"
     with gzip.open(FIX / "ntfs-meta.img.gz") as src, open(path, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     return path
 
 

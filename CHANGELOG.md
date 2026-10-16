@@ -5,6 +5,114 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Security review fixes
+A review of how hostile evidence, other local users and cloud accounts could attack Cloud Disk Explorer. See
+[SECURITY.md](SECURITY.md) for the limits in full. Changes you will notice:
+
+- Indexes are rebuilt once: the index schema is now 9 (names with `/` or NUL are escaped, FAT entries have a ref),
+  and index files of volumes whose labels are not plain letters, digits, `.` and `-` (LVM, APFS) are renamed with a
+  hash of the label.
+- Google Cloud readers started by earlier versions must be closed (`gcp close`) and opened again: the token is no
+  longer sent as `?token=`.
+- Page-range lists cached before are fetched again (`pageranges-v2.json`).
+- Absolute VHD and VHDX parent locators are no longer followed: give the chain as `chain:CHILD+PARENT`. A
+  differencing VHDX whose locator has no `parent_linkage` is refused.
+- `add` and `remove` refuse names made by `azure open`, `aws open` or `gcp open`: use the cloud's `close`.
+- `collect` skips (and lists) files larger than 16 GiB unless `--max-size` says otherwise (`0`: no limit).
+- A copy that fails part way (`cp`, `collect`, GUI export) is removed instead of left at its name.
+- CSV output of `journal`, `mlog`, `index-slack` and `check-archive --csv` puts a `'` before a text cell that
+  starts with `=`, `+`, `-`, `@`, a tab, a carriage return or `'`.
+- Bodyfile names write `%` and `|` as `%25` and `%7C` (which `mactime` decodes), no longer `|` as `\|`.
+- The GUI lists a folder 10,000 entries at a time, with **Load more**.
+
+#### Containers and disk images
+- Differencing VHD and VHDX chains: a parent must be a regular file found through a relative locator, a chain
+  stops at 64 disks and at a disk already in it, and a block table must lie inside its file.
+- VHDX log replay keeps zeroed ranges as ranges and ignores an entry longer than the log; sector bitmaps are read
+  through the replayed log.
+- Negative seeks are refused on VHD, VHDX, DMG, split sets and partitions.
+- LUKS: header sizes, key slots, key material and key-derivation costs are checked before a key is tried (PBKDF2
+  at most 2^27 iterations per key slot or digest; Argon2 at most 4 GiB, 4 GiB x 32 passes of work and 16 threads;
+  all slots together at most 2^28 PBKDF2 iterations and 2 x (4 GiB x 32) of Argon2). A detached header over
+  256 MiB is refused.
+- Partition tables dissect cannot read whole (an EBR loop, a stray `0xEE` or BSD entry, an impossible GPT entry
+  array) no longer hide the partitions: the MBR's own entries are listed, with the reason (`cdexp/partfix.py`).
+- A Volume Shadow Copy block chain that loops no longer hangs `info` and the GUI.
+- Storage Spaces entries claiming more than 64 records, and a space's GPT with an unusual entry size, are
+  ignored.
+- DMG stored chunks are capped at 64 MiB like compressed ones; zero chunks are served without being built.
+- Floppy containers count each sector padded to its track's largest sector against the 64 MiB limit.
+- Split sets are cached by each part's absolute path, size, modification time and inode; cabinet sets stop at a
+  repeated or foreign cabinet; requests that look for further parts of a remote set are in the audit log.
+
+#### File systems
+- Names that hold `/` or NUL are shown as `\x2f` and `\x00` on every file system, so they cannot pose as entries
+  of another directory.
+- Paths longer than 32,767 characters go under `/$Orphan` (left out on ISO 9660, UDF, HFS+, APFS and archives).
+- dissect's ext, XFS and FAT readers are patched against looping or fanning-out extent trees, B+trees and
+  cluster chains (`cdexp/extfix.py`, `cdexp/xfsfix.py`, `cdexp/fatfix.py`); the ext and XFS prefetch planners
+  check their counts.
+- FAT files are read from their own directory entry, so a second entry of the same name shows its own data.
+- A read that ends before a file's size is an error, never a short file reported (and hashed) as complete.
+- Exports leave runs of zeros (64 KiB or more) as holes, so a sparse file is not written out in full.
+- A directory's `$DATA` and `$EA` are copied in chunks, `$EFS` is read up to 1 MiB, and `check-volume` and
+  `check-disk` read regions in chunks. `check-disk` names only the sectors a marker starts (a GRUB core.img, a
+  VhdePref list), not the rest of the run.
+- NTFS: stream names that differ only in case each open their own data; an extension record is merged into its
+  base only if the base lists it; an Interix link needs the SYSTEM attribute; a stream name with a lone surrogate
+  can be exported.
+- UDF: loops are detected by byte position, directory data is read up to 256 MiB, the VAT up to 4 bytes per
+  block, a symbolic link up to 1 MiB.
+- WOF: the chunk table is read in windows, and a chunk larger than the chunk size is refused. The LZX decoder
+  rejects over-subscribed Huffman codes.
+- HFS+ and APFS walks skip an unreadable directory or entry instead of stopping.
+- Exports name a directory `NAME (dir)` when a file already holds its name (case-insensitive examiner disks).
+
+#### ReFS
+- B+ tree and extent walks refuse a page reached twice; `check-volume` reads each directory once and integrity
+  streams 16 MiB at a time; the allocation check sizes the volume by the image, not the boot record.
+- The index no longer reads deleted files' data; `index-slack` recovers large files in chunks and lists, without
+  recovering, a deleted file larger than the volume.
+- File contents are found by path and file ID, so two names that differ only in case each open their own data.
+- `index-slack --old-pages` skips pages inside live files' data (and counts them); `--extract` never overwrites a
+  recovered file or an earlier manifest (`cdexp-recovered-2.csv`, ...).
+
+#### Archives
+- RAR: decoding keeps no more history than the declared dictionary and member size (at most 4 GiB), at most 8192
+  filters wait, RAR 3/4 table and PPMd restarts are limited by their output, encrypted members are decrypted
+  1 MiB at a time, and RAR 5 key derivation is limited to 2^28 PBKDF2 rounds per password per archive.
+- 7z: headers up to 1 GiB, files up to 65,536 plus one per byte of archive, coder loops refused, two folder
+  decompressors kept. tar: header records up to 64 MiB, negative sizes refused (CVE-2025-8194). zip: the central
+  directory read in pieces, a bounded end-record search. Cabinets: MSZIP blocks stop at their size, and decoder
+  states are saved so reading out of order does not decode a folder again and again.
+- Members passed to `bsdtar` or 7-Zip: a zip member alone, from its central directory entry; no terminal; output
+  stopped past the member's size and checked against its CRC-32.
+- `check-archive`: xz streams without a check, Zstandard frames without a checksum, and cabinet members only
+  partly covered by block checksums are "unchecked", not "ok".
+- Amiga files that name a data block twice are refused; hard links follow the block they name.
+
+#### Cloud
+- Google Cloud readers: the token is never sent; requests and answers are authenticated with HMACs, so a program
+  that takes the tunnel's local port learns nothing and cannot serve its own bytes. The reader serves only IAP's
+  address range. The firewall rule is reused only if it is exactly Cloud Disk Explorer's, and deleted only if its
+  description says so.
+- Remote disks: Get Page Ranges continuations are followed; every range read sends the first ETag as `If-Match`;
+  prefetch ranges are cut to the disk; the cache identity keeps query parameters that are not credentials; reader
+  tokens are scrubbed from errors.
+- `azure preserve --resume` needs `--compare`, records whether Azure's copy source matches, and refuses a blob
+  that is not a copy. Custody records are never overwritten; a resumed run's goes beside the first
+  (`BLOB.custody.TIME.json`).
+- Saved keys apply only while the name stands for the same evidence.
+
+#### Output and the GUI
+- Everything on stderr, the cloud listings, `info`, `stat`, `sources`, `unlock` and analysis output to a
+  terminal are escaped.
+- `diff` reports every live entry when several share a path ("N entries share this path").
+- GUI: names, link targets, stream names, owners and labels are escaped by the CLI's rule (Python's
+  `str.isprintable()`); copy buttons copy the escaped text, with a separate **raw** button; a download that fails
+  part way is reported as failed; only the two download routes accept a ticket without the token; searches stop
+  reading at their limit; an index file built for another volume is not used.
+
 ### Name
 - The project is now **Cloud Disk Explorer**. The commands are `CloudDiskExplorer` (with no arguments it opens the GUI) and the short alias `cdexp`; the Python package is `cdexp` (distribution `CloudDiskExplorer`). It was called `azvhd` before.
 - Saved settings and caches move from `~/.config/azvhd` and `~/.cache/azvhd` to `~/.config/clouddiskexplorer` and `~/.cache/clouddiskexplorer` on first run, and saved names that point at SAS files are updated. `AZVHD_CONFIG` and `AZVHD_CACHE` are still read. Snapshots recorded by `azvhd azure open` can still be deleted with `close --delete-snapshot`.

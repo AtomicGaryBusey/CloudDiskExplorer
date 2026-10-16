@@ -7,7 +7,6 @@ reader without Azure: it stripes a known disk image across two sparse "member" f
 
 import gzip
 import hashlib
-import shutil
 import struct
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from cdexp import spaces
 from cdexp.disk import SubFile
 
 from test_gui import env, server  # noqa: F401 (fixtures)
+import fixturecopy
 
 UNIT = spaces.UNIT
 FIX = Path(__file__).parent / "fixtures"
@@ -66,7 +66,7 @@ def build_pool(work: Path):
     """Stripe the multi-fs fixture across two member files in `work`: ({disk id: path}, original bytes)."""
     image = work / "virtual.img"
     with gzip.open(FIX / "multi-fs.img.gz") as src, open(image, "wb") as dst:
-        shutil.copyfileobj(src, dst)
+        fixturecopy.copyfileobj(src, dst)
     data = image.read_bytes()
     interleave, columns, slab = 65536, 2, UNIT
     size = len(data) + (-len(data)) % (columns * slab)
