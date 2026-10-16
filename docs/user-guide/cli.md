@@ -2003,7 +2003,7 @@ to another account is not supported yet (it needs a second account to test).
 | `--lock-days N` | Once the copy verifies, lock it in [governance mode](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-snapshot-lock.html) for N days (1 to 36500) |
 | `--sha256` | Also calculate the SHA-256 of the whole copy. This reads its written blocks; blocks the snapshot does not list are hashed as zeros without a request |
 | `--compare` | Also calculate the SHA-256 of the source, and require the two to match (reads both) |
-| `--resume` | Wait for, and verify, the copy that an earlier run started (found by its `cdexp-copy-of` tag), if the command was interrupted |
+| `--resume` | Wait for, and verify, the copy that an earlier run started (found by its `cdexp-copy-of` tag), if the command was interrupted. Needs `--compare`: a tag can be set by anyone allowed to tag snapshots, and AWS records no source on a copy, so only reading both sides shows the copy is the source's |
 | `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |
 
 The copy is tagged `CreatedBy=CloudDiskExplorer-preserve` (not `CreatedBy=CloudDiskExplorer`, so
@@ -2138,7 +2138,7 @@ Explorer makes one in three steps, all inside Google Cloud:
 | `--storage-location LOCATION` | Where Google stores the copy: a region or multi-region, for example `us` (default: Google's choice) |
 | `--sha256` | Also read the copy through a reader VM and calculate its SHA-256 (costs VM time; the reader is closed afterwards) |
 | `--compare` | Also read the source, through NAME's reader, and require sampled ranges, volumes and the two hashes to match |
-| `--resume` | Verify a copy that an earlier run made (the same `--snapshot-name`), if the command was interrupted |
+| `--resume` | Verify a copy that an earlier run made (the same `--snapshot-name`), if the command was interrupted. Needs `--compare`: the temporary disk, Google's record of where the copy came from, is gone, and labels can be set by anyone allowed to, so only reading both sides shows the copy is the source's |
 | `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |
 
 The copy is labelled `created-by=clouddiskexplorer-preserve` (not `created-by=clouddiskexplorer`, so
@@ -2152,8 +2152,8 @@ The checks, always:
 - Google's own records show where the copy came from: the temporary disk was made from the source
   snapshot's ID, and the copy from the temporary disk's ID.
 
-With `--resume`, the temporary disk is gone, so only the status and size are checked. These checks do not
-read the content. With `--sha256`, the copy is opened through a reader VM (as
+With `--resume`, the temporary disk is gone, so there is no provenance to check, and `--compare` is required.
+Without `--resume`, these checks do not read the content. With `--sha256`, the copy is opened through a reader VM (as
 `gcp open` does: a reader this machine started in the same project and zone is reused), hashed, and
 closed. With `--compare`, the source is read too, through NAME's reader, which must still be running; the
 copy and the source must then have the same sampled ranges, the same partitions and file systems, and the

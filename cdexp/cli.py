@@ -2152,7 +2152,12 @@ def aws_preserve(name: str, log, to_region: str | None = None, kms_key: str | No
         earlier = aws.find_copies(source_id, region, profile)
         if earlier and not resume:
             raise SystemExit(f"{source_id} already has a preserved copy in {region} ({earlier[-1]['id']}, "
-                             f"{earlier[-1]['state']}); --resume waits for and verifies it")
+                             f"{earlier[-1]['state']}); --resume --compare waits for and verifies it")
+        if earlier and not compare_full:
+            # The tag that finds it can be set by anyone allowed to tag snapshots, and AWS records no source on a
+            # copy: only reading both sides in full shows the copy is the source's.
+            raise SystemExit(f"{earlier[-1]['id']} was started by an earlier run, and nothing but its tag says it is a "
+                             f"copy of {source_id}: resume with --compare, which hashes both and compares them")
         if earlier:
             copy_id = earlier[-1]["id"]
             log(f"waiting for the copy started earlier ({copy_id})")
@@ -2494,7 +2499,12 @@ def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = No
     existing = gcloud_or_none(lambda: gcp.describe("snapshots", copy_name, to_project))
     if existing and not resume:
         raise SystemExit(f"snapshot {copy_name} already exists in {to_project}; choose another --snapshot-name, or "
-                         f"--resume to verify it")
+                         f"--resume --compare to verify it")
+    if existing and not compare_full:
+        # Labels can be set by anyone allowed to write them, and the earlier run's temporary disk (Google's record
+        # of where the copy came from) is gone: only reading both sides shows the copy is the source's.
+        raise SystemExit(f"{to_project}/{copy_name} was made by an earlier run, and its provenance can no longer be "
+                         f"checked: resume with --compare, which reads the copy and the source and compares them")
     if existing:
         labels = existing.get("labels") or {}
         if labels.get("cdexp-copy-of") != gcp.label_value(snapshot):
@@ -2523,8 +2533,9 @@ def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = No
             "temporary_disk_from_source": str(temp.get("source_snapshot_id")) == str(source_info.get("id")),
             "copy_from_temporary_disk": str(copy.get("source_disk_id")) == str(temp.get("id")),
         }
+    provenance = verification.get("provenance") or {}
     verification["ok"] = verification["status_ready"] and verification["size_matches"] and \
-        all((verification.get("provenance") or {}).values())
+        ((bool(provenance) and all(provenance.values())) or compare_full)   # --compare checks the content itself
     verification["content_checked"] = bool(sha256 or compare_full)
     if verification["ok"] and (sha256 or compare_full):
         reader_name = f"{name}-preserve-check-{stamp}"
@@ -2535,7 +2546,7 @@ def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = No
             if compare_full:
                 if not gcp.reader_running(entry["vm"], zone, source_project):
                     raise SystemExit(f"--compare reads the source through {name}'s reader, which is no longer "
-                                     f"running: `gcp close {name}`, `gcp open` it again, then --resume")
+                                     f"running: `gcp close {name}`, `gcp open` it again, then --resume --compare")
                 source_disk = gcp.open_reader(resolve_source(name))
                 content = preserve.verify(source_disk, copy_disk, log, sha256, compare_full,
                                           hash_with=preserve.sha256_by_reading)
@@ -2889,7 +2900,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="also hash the whole copy (reads its written blocks; blocks the snapshot does not list are "
                         "hashed as zeros)")
     p.add_argument("--compare", action="store_true", help="hash the source too and require the two to match")
-    p.add_argument("--resume", action="store_true", help="wait for and verify a copy an earlier run started")
+    p.add_argument("--resume", action="store_true", help="wait for and verify a copy an earlier run started (needs --compare: only its tag says what it is)")
     p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
                                                         "(default: the config folder's custody/)")
     p.set_defaults(func=cmd_aws_preserve)
@@ -2940,7 +2951,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--compare", action="store_true",
                    help="read the source too (through NAME's reader) and require sampled ranges, volumes and the "
                         "two hashes to match")
-    p.add_argument("--resume", action="store_true", help="verify a copy an earlier run made (same --snapshot-name)")
+    p.add_argument("--resume", action="store_true", help="verify a copy an earlier run made (same --snapshot-name; needs --compare: its provenance is gone)")
     p.add_argument("--custody-dir", metavar="DIR", help="where to save the chain-of-custody record "
                                                         "(default: the config folder's custody/)")
     p.set_defaults(func=cmd_gcp_preserve)

@@ -521,7 +521,7 @@ function PreserveDialog({ name, opened, onClose, onStarted }: { name: string; op
               </Field>
               <Checkbox checked={sha} onChange={(_, d) => setSha(!!d.checked)} label="SHA-256 of the whole copy (reads its written blocks)" />
               <Checkbox checked={compare} onChange={(_, d) => setCompare(!!d.checked)} label="Also hash the source and require a match (reads it too)" />
-              <Checkbox checked={resume} onChange={(_, d) => setResume(!!d.checked)} label="Resume: wait for and verify a copy an earlier run started" />
+              <Checkbox checked={resume} onChange={(_, d) => setResume(!!d.checked)} label="Resume: wait for and verify a copy an earlier run started (with the source comparison)" />
               {error && (
                 <MessageBar intent="error">
                   <MessageBarBody>{error}</MessageBarBody>

@@ -145,7 +145,11 @@ def test_aws_preserve_refuses_a_second_copy_unless_resuming(aws_env):
     cli.aws_preserve("ev", lambda *_: None)
     with pytest.raises(SystemExit, match="--resume"):
         cli.aws_preserve("ev", lambda *_: None)
-    record = cli.aws_preserve("ev", lambda *_: None, resume=True)
+    # a copy found by its tag alone proves nothing (anyone allowed to tag can set it): only --compare resumes
+    with pytest.raises(SystemExit, match="resume with --compare"):
+        cli.aws_preserve("ev", lambda *_: None, resume=True)
+    record = cli.aws_preserve("ev", lambda *_: None, resume=True, compare_full=True)
+    assert record["verification"]["full_match"]
     assert len([c for c in fake.calls if c[0] == "copy_snapshot"]) == 1
     assert "earlier run" in record["destination"]["resumed"]
 
@@ -230,8 +234,33 @@ def test_gcp_preserve_makes_a_labelled_snapshot_and_deletes_the_temporary_disk(g
     assert saved["destination"]["temporary_disk"]["source_snapshot_id"] == "111"
     with pytest.raises(SystemExit, match="already exists"):
         cli.gcp_preserve("ev", "case42-evidence", lambda *_: None, snapshot_name="ev-copy")
-    again = cli.gcp_preserve("ev", "case42-evidence", lambda *_: None, snapshot_name="ev-copy", resume=True)
-    assert again["verification"]["ok"] and "earlier run" in again["destination"]["resumed"]
+    # resuming has no provenance left (the temporary disk is gone) and labels can be forged: --compare is required
+    with pytest.raises(SystemExit, match="resume with --compare"):
+        cli.gcp_preserve("ev", "case42-evidence", lambda *_: None, snapshot_name="ev-copy", resume=True)
+
+
+def test_gcp_resume_with_compare_reads_both(gcp_env, monkeypatch, image):
+    cli.gcp_preserve("ev", "case42-evidence", lambda *_: None, snapshot_name="ev-copy")
+
+    class Disk(io.BytesIO):
+        size, allocated = len(image), None
+
+    monkeypatch.setattr(cli, "gcp_open", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "gcp_close", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "resolve_source", lambda name: name)
+    monkeypatch.setattr(gcp, "reader_running", lambda *a: True)
+    copies = {"ev": image, "other": image[:-1] + b"\x01"}
+    monkeypatch.setattr(gcp, "open_reader", lambda source: Disk(copies["ev" if source == "ev" else "copy"])
+                        if source == "ev" else Disk(copies["copy"]))
+    copies["copy"] = image
+    again = cli.gcp_preserve("ev", "case42-evidence", lambda *_: None, snapshot_name="ev-copy", resume=True,
+                             compare_full=True)
+    assert again["verification"]["ok"] and again["verification"]["full_match"]
+    assert "earlier run" in again["destination"]["resumed"]
+    copies["copy"] = copies["other"]   # a lookalike with the right label but other content is caught
+    with pytest.raises(SystemExit, match="does not verify"):
+        cli.gcp_preserve("ev", "case42-evidence", lambda *_: None, snapshot_name="ev-copy", resume=True,
+                         compare_full=True)
 
 
 def test_gcp_preserve_reports_a_size_mismatch(gcp_env, monkeypatch):

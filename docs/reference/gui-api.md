@@ -811,8 +811,9 @@ each must be 1-64 characters of letters, digits, `_`, `.`, `@`, `+` or `-` (`400
   "compare", "resume": bool}`, all optional (`aws preserve`): `202 {"job"}`, kind `aws`; the finished job
   carries `custody`, the path of the chain-of-custody record. `to_region` must look like `eu-central-1`,
   `kms_key` a KMS key ID, ARN or alias, `lock_days` an integer (`400 bad_request` otherwise); `404 not_found`
-  for a name not opened with `aws open`. A check that fails, or an existing copy without `resume`, fails
-  the job with the CLI's message.
+  for a name not opened with `aws open`. A check that fails, an existing copy without `resume`, or `resume`
+  without `compare` (only reading both sides shows an earlier run's copy is the source's) fails the job with
+  the CLI's message.
 - `POST /api/aws/opened/{name}/close` `{"delete_snapshot": bool}`: `{"closed": name}`. `404 not_found`
   for a name not opened with `aws open`; deleting a snapshot Cloud Disk Explorer did not create is
   refused (`409 not_ours`).
@@ -848,8 +849,8 @@ digits or `-`; `400 bad_request`).
   job carries `custody`, the path of the chain-of-custody record. `to_project` is required and must be a
   project ID; `snapshot_name` must be a lower-case letter, then up to 62 lower-case letters, digits or `-`;
   `storage_location` a region or multi-region such as `us` (`400 bad_request` otherwise); `404 not_found`
-  for a name not opened with `gcp open`. A check that fails, or an existing snapshot of that name without
-  `resume`, fails the job with the CLI's message.
+  for a name not opened with `gcp open`. A check that fails, an existing snapshot of that name without
+  `resume`, or `resume` without `compare` (its provenance is gone) fails the job with the CLI's message.
 - `POST /api/gcp/opened/{name}/close` `{"delete_snapshot": bool}`: `202 {"job": Job}` (kind `gcp`): deletes
   the reader VM and its disk, or only detaches and deletes this disk when the reader serves other names.
   `404 not_found` for a name not opened with `gcp open`; deleting a snapshot Cloud Disk Explorer did not
