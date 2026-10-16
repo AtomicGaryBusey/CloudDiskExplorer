@@ -83,6 +83,9 @@ interface SearchResults {
 export function FolderView(props: Props) {
   const { tab, volumeInfo, jobs, notify, onSelect } = props;
   const [entries, setEntries] = useState<Entry[] | null>(null);
+  // The folder has more entries than the pages loaded so far (the server sends them a page at a time).
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   // The folder's own entry: its alternate data streams never appear among its children (the root's especially).
   const [folder, setFolder] = useState<Entry | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -101,20 +104,38 @@ export function FolderView(props: Props) {
     setLoading(true);
     setFolder(null);
     try {
-      const rows = await api.ls(tab.disk, tab.volume, tab.path, true);
+      const page = await api.ls(tab.disk, tab.volume, tab.path, true);
       if (seq !== loadSeq.current) return;
-      setEntries(rows);
+      setEntries(page.entries);
+      setMore(page.more);
       setError(null);
       const own = await api.entry(tab.disk, tab.volume, tab.path).catch(() => null);
       if (seq === loadSeq.current) setFolder(own);
     } catch (e) {
       if (seq !== loadSeq.current) return;
       setEntries(null);
+      setMore(false);
       setError(e instanceof ApiError ? e : new ApiError(String(e), 0, "error"));
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
   }, [tab.disk, tab.volume, tab.path]);
+
+  const loadMore = async () => {
+    if (!entries) return;
+    const seq = loadSeq.current;
+    setLoadingMore(true);
+    try {
+      const page = await api.ls(tab.disk, tab.volume, tab.path, true, entries.length);
+      if (seq !== loadSeq.current) return;
+      setEntries([...entries, ...page.entries]);
+      setMore(page.more);
+    } catch (e) {
+      notify(`Could not load more entries: ${e instanceof Error ? e.message : e}`, "error");
+    } finally {
+      if (seq === loadSeq.current) setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     setSelected(new Set());
@@ -164,7 +185,10 @@ export function FolderView(props: Props) {
   };
 
   const copyPath = async () => {
-    const text = selectedEntries.length ? selectedEntries.map((e) => e.path).join("\n") : tab.path;
+    const paths = selectedEntries.length ? selectedEntries.map((e) => e.path) : [tab.path];
+    // The escaped form, as shown and as cdexp accepts it typed back: it holds no line break or control
+    // character, so one path per line stays unambiguous and nothing pasted can run as a command.
+    const text = paths.map(printable).join("\n");
     try {
       await navigator.clipboard.writeText(text);
       notify(selectedEntries.length > 1 ? `Copied ${selectedEntries.length} paths` : `Copied ${text}`, "success");
@@ -365,6 +389,21 @@ export function FolderView(props: Props) {
           </MessageBar>
         </div>
       )}
+      {!search && more && entries && (
+        <div className="search-banner">
+          <MessageBar intent="warning">
+            <MessageBarBody>
+              This folder has more than {formatCount(entries.length)} entries; only those are shown, and sorting and
+              the name filter apply to them only. Search the whole volume to find a name in the rest.
+            </MessageBarBody>
+            <MessageBarActions>
+              <Button size="small" disabled={loadingMore} onClick={loadMore}>
+                {loadingMore ? "Loading…" : "Load more"}
+              </Button>
+            </MessageBarActions>
+          </MessageBar>
+        </div>
+      )}
       {search && (
         <div className="search-banner">
           <MessageBar intent={search.truncated ? "warning" : "info"}>
@@ -396,7 +435,7 @@ export function FolderView(props: Props) {
           <div className="empty-state">
             <WarningRegular className="big-icon" />
             <div className="card">
-              <b>Can&apos;t show {tab.path}</b>
+              <b>Can&apos;t show {printable(tab.path)}</b>
               <span>{error.message}</span>
               <Button onClick={load}>Try again</Button>
             </div>
@@ -412,7 +451,7 @@ export function FolderView(props: Props) {
             onSort={setSort}
             selected={selected}
             showPath={!!search}
-            label={search ? "Search results" : `Contents of ${tab.path}`}
+            label={search ? "Search results" : `Contents of ${printable(tab.path)}`}
             emptyText={
               search
                 ? "No matches."

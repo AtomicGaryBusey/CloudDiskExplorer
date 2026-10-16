@@ -10,6 +10,7 @@ import {
   Stop16Regular,
 } from "@fluentui/react-icons";
 import { api, type Job } from "./api";
+import { printable } from "./format";
 
 interface Props {
   jobs: Job[];
@@ -78,8 +79,8 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpen
           {ordered.map((job) => (
             <div className="activity" role="listitem" key={job.id}>
               <StatusIcon job={job} />
-              <span className="title" title={job.title}>
-                {job.title}
+              <span className="title" title={printable(job.title)}>
+                {printable(job.title)}
               </span>
               <div className="actions">
                 <span>{elapsed(job)}</span>
@@ -118,8 +119,8 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpen
               {job.status === "running" && (
                 <ProgressBar className="bar" value={job.progress ?? undefined} aria-label={`${job.title} progress`} />
               )}
-              <span className="message" title={job.message}>
-                {job.message}
+              <span className="message" title={printable(job.message)}>
+                {printable(job.message)}
                 {job.errors && job.errors.length > 0 && ` (${job.errors.length} error(s))`}
               </span>
             </div>

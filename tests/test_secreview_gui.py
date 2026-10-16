@@ -1,0 +1,251 @@
+"""Security review regressions for the GUI: downloads cut short, the ticket routes, bounded listings,
+index file names, and the frontend's printable() against the CLI's _printable."""
+
+import http.client
+import json
+import shutil
+import socket
+import subprocess
+import threading
+import unicodedata
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from cdexp import cli
+from cdexp.cli import _printable
+from cdexp.gui import server as gui_server
+from cdexp.gui.state import SharedIndex, VolumeState, index_is_complete, index_path
+from cdexp.index import Index
+
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+
+FRONTEND = Path(__file__).resolve().parent.parent / "frontend" / "src"
+
+
+class _FakeVolumeState:
+    fs_lock = threading.RLock()
+
+    def open_volume(self):
+        return None
+
+
+def _failing_download(monkeypatch, app):
+    """Downloads that send ten bytes, then fail as a corrupt compression unit or a lost connection would."""
+    entry = {"name": "evil.bin", "path": "/evil.bin", "ref": 5, "kind": "file", "size": 20, "streams": None}
+    monkeypatch.setattr(app, "downloadable", lambda *a, **k: (_FakeVolumeState(), entry, ""))
+
+    def chunks(self, volume, state, entry, size, stream, variant):
+        yield b"A" * 10
+        raise ValueError("corrupt compression unit")
+
+    monkeypatch.setattr(gui_server.Handler, "_variant_chunks", chunks)
+
+
+def test_download_error_after_headers_fails_the_download(server, monkeypatch, capsys):
+    """A read error mid-download must not end like a complete file, nor append an error response to it."""
+    _failing_download(monkeypatch, server.app)
+    conn = http.client.HTTPConnection("127.0.0.1", server.app.port, timeout=30)
+    conn.request("GET", vol_url("d", "0", "download", path="/evil.bin"),
+                 headers={"Host": f"127.0.0.1:{server.app.port}", "X-Cdexp-Token": server.token})
+    response = conn.getresponse()
+    assert response.status == 200 and response.getheader("Transfer-Encoding") == "chunked"
+    with pytest.raises((http.client.IncompleteRead, ConnectionError)):
+        response.read()  # a browser shows the download as failed
+    conn.close()
+    assert "corrupt compression unit" in capsys.readouterr().err
+
+    # An HTTP/1.0 client gets no chunking: the bytes, then a reset instead of a clean end.
+    with socket.create_connection(("127.0.0.1", server.app.port), timeout=30) as sock:
+        sock.sendall(f"GET {vol_url('d', '0', 'download', path='/evil.bin')} HTTP/1.0\r\n"
+                     f"Host: 127.0.0.1:{server.app.port}\r\nX-Cdexp-Token: {server.token}\r\n\r\n".encode())
+        received = b""
+        with pytest.raises(ConnectionError):
+            while chunk := sock.recv(65536):
+                received += chunk
+    assert received.startswith(b"HTTP/1.0 200") and b"500" not in received.split(b"\r\n\r\n", 1)[1]
+
+
+def test_download_complete_is_chunked_and_whole(server, monkeypatch):
+    entry = {"name": "ok.bin", "path": "/ok.bin", "ref": 5, "kind": "file", "size": 20, "streams": None}
+    monkeypatch.setattr(server.app, "downloadable", lambda *a, **k: (_FakeVolumeState(), entry, ""))
+    monkeypatch.setattr(gui_server.Handler, "_variant_chunks",
+                        lambda self, *a: iter([b"x" * 70000, b"", b"y" * 3]))
+    response, raw = server.request("GET", vol_url("d", "0", "download", path="/ok.bin"))
+    assert response.status == 200 and raw == b"x" * 70000 + b"y" * 3
+
+
+def test_result_download_error_after_headers_fails(server, monkeypatch):
+    def render(fmt, rows):
+        yield "a,b\n"
+        raise OSError("result file vanished")
+
+    stored = SimpleNamespace(result=SimpleNamespace(render=render), rows=lambda: [])
+    monkeypatch.setattr(server.app.analyses, "redeem", lambda *a, **k: (stored, "csv", "result.csv"))
+    conn = http.client.HTTPConnection("127.0.0.1", server.app.port, timeout=30)
+    conn.request("GET", "/api/jobs/j1/result/download?ticket=t", headers={"Host": f"127.0.0.1:{server.app.port}"})
+    response = conn.getresponse()
+    assert response.status == 200
+    with pytest.raises((http.client.IncompleteRead, ConnectionError)):
+        response.read()
+    conn.close()
+
+
+def test_only_the_download_routes_skip_the_token(server):
+    """`?ticket=` on any other path ending in "download" (a disk named "download") still needs the token."""
+    for path in ("/api/disks/download?ticket=x&refresh=1", "/api/disks/download?ticket=x",
+                 "/api/jobs/download?ticket=x", "/api/disks/d/volumes/0/ls/download?ticket=x"):
+        response, raw = server.request("GET", path, token=False)
+        assert response.status == 401 and json.loads(raw)["code"] == "bad_token", path
+    # The real ticket routes reach their own ticket check.
+    response, raw = server.request("GET", vol_url("d", "0", "download", ticket="forged"), token=False)
+    assert json.loads(raw)["code"] != "bad_token"
+    response, raw = server.request("GET", "/api/jobs/j1/result/download?ticket=forged", token=False)
+    assert response.status == 401 and json.loads(raw)["code"] == "bad_ticket"
+
+
+def _big_index(tmp_path, n, streams=()):
+    path = tmp_path / "index.sqlite"
+    index = Index(path)
+    rows = [("/", None, "", "dir", 0, 5, 0, None, None, None, None, None, None, None),
+            ("/big", "/", "big", "dir", 0, 6, 0, None, None, None, None, None, None, None)]
+    for i in range(n):
+        name = f"f{i:06}"
+        stream_json = json.dumps({s: 1 for s in streams}) if streams and i % 7 == 0 else None
+        rows.append((f"/big/{name}", "/big", name, "file", 0, 100 + i, 0, None, None, None, None, None, None,
+                     None, stream_json))
+    rows += [(f"/big/d{i}", "/big", f"d{i}", "dir", 0, 50 + i, 0, None, None, None, None, None, None, None)
+             for i in range(3)]
+    index._insert(rows)
+    index._finish({})
+    index.db.close()
+    return SharedIndex(path)
+
+
+def _app_over(index):
+    state = SimpleNamespace(index_lock=threading.Lock(), require_index=lambda: index)
+    app = gui_server.App.__new__(gui_server.App)
+    app.volume = lambda name, label: state
+    return app
+
+
+def test_ls_is_paged(tmp_path, monkeypatch):
+    """A directory with more than LS_LIMIT entries comes a page at a time; the pages cover it exactly once."""
+    monkeypatch.setattr(gui_server, "LS_LIMIT", 100)
+    app = _app_over(_big_index(tmp_path, 250))
+    seen, offset, pages = [], 0, 0
+    while True:
+        rows, more = app.ls("d", "0", {"path": "/big", "offset": str(offset)})
+        assert len(rows) <= 100
+        seen += [row["path"] for row in rows]
+        offset += len(rows)
+        pages += 1
+        if not more:
+            break
+    assert pages == 3 and len(seen) == len(set(seen)) == 253
+    assert seen[:3] == ["/big/d0", "/big/d1", "/big/d2"]  # folders first, as before
+    rows, more = app.ls("d", "0", {"path": "/big/f000001"})  # a file: itself
+    assert [row["path"] for row in rows] == ["/big/f000001"] and not more
+    rows, more = app.ls("d", "0", {"path": "/big", "limit": "5"})
+    assert len(rows) == 5 and more
+    for bad in ({"limit": "0"}, {"limit": "101"}, {"offset": "-1"}, {"limit": "x"}):
+        with pytest.raises(gui_server.ApiError):
+            app.ls("d", "0", {"path": "/big", **bad})
+
+
+def test_find_stops_reading_after_the_limit(tmp_path, monkeypatch):
+    """find '*' no longer loads every match before cutting to FIND_LIMIT; results stay in path order."""
+    monkeypatch.setattr(gui_server, "FIND_LIMIT", 50)
+    index = _big_index(tmp_path, 2000, streams=("zz.dll", "aa.dll"))
+    pulled = []
+    original = index.find
+
+    def counting_find(*args, **kwargs):
+        for row in original(*args, **kwargs):
+            pulled.append(row)
+            yield row
+
+    index.find = counting_find
+    app = _app_over(index)
+    rows, truncated = app.find("d", "0", {"pattern": "*"})
+    assert truncated and len(rows) == 50 and len(pulled) <= 51
+    keys = [(row["path"], row.get("stream", "")) for row in rows]
+    assert keys == sorted(keys)
+    assert ("/big/f000000", "aa.dll") in keys and ("/big/f000000", "zz.dll") in keys
+    rows, truncated = app.find("d", "0", {"pattern": "*.dll"})
+    assert truncated and all(row["stream"].endswith(".dll") for row in rows)
+    rows, truncated = app.find("d", "0", {"pattern": "f00000?"})
+    assert not truncated and [row["name"] for row in rows] == [f"f{i:06}" for i in range(10)]
+
+
+def test_index_file_names_never_collide(tmp_path):
+    disk = SimpleNamespace(cache_path=tmp_path)
+    labels = ["lvm:a_b/c", "lvm:a/b_c", "lvm:a_b_c", "lvm_a_b_c", "0:udf", "0_udf", "x" * 300 + ":1",
+              "x" * 300 + ":2", "lvm:a/b‮c"]
+    paths = [index_path("src", disk, label) for label in labels]
+    assert len(set(paths)) == len(labels)
+    assert all(p.parent == tmp_path and len(p.name) < 128 for p in paths)
+    assert index_path("src", disk, "0").name == "index-0.sqlite"  # plain labels keep their existing index
+    assert index_path("src", disk, "iso").name == "index-iso.sqlite"
+
+
+def test_index_of_another_volume_is_not_used(tmp_path, monkeypatch):
+    """An index file built for another label (a collision under the old naming) is not taken as this volume's."""
+    path = tmp_path / "index-lvm_a_b_c.sqlite"
+    index = Index(path)
+    index._insert([("/", None, "", "dir", 0, 5, 0, None, None, None, None, None, None, None)])
+    index._finish({"volume": "lvm:a_b/c"})
+    index.db.close()
+    assert index_is_complete(path, "lvm:a_b/c")
+    assert not index_is_complete(path, "lvm:a/b_c")
+    monkeypatch.setattr(VolumeState, "index_path", property(lambda self: path))
+    state = VolumeState(SimpleNamespace(), "lvm:a/b_c")
+    assert state.get_index() is None and not state.is_indexed()
+
+
+def test_cli_rebuilds_an_index_of_another_volume(tmp_path, monkeypatch):
+    path = tmp_path / "index.sqlite"
+    index = Index(path)
+    index._finish({"volume": "lvm:a_b/c"})
+    index.db.close()
+    built = []
+    monkeypatch.setattr(cli, "build_index", lambda volume, disk, p, log: built.append(volume.label) or "new")
+    session = cli.Session.__new__(cli.Session)
+    session._index, session.rebuild = None, False
+    session.volume = SimpleNamespace(label="lvm:a/b_c", fs_type="ext")
+    session.disk = SimpleNamespace(stats="")
+    monkeypatch.setattr(cli.Session, "index_path", property(lambda self: path))
+    assert session.index == "new" and built == ["lvm:a/b_c"]
+
+
+# -- the frontend's printable() follows the CLI's rule -------------------------------------------------
+
+def _node_printable(strings):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node to run frontend/src/format.ts")
+    driver = ("import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url';"
+              "const m = await import(pathToFileURL(process.argv[1]).href);"
+              "process.stdout.write(JSON.stringify(JSON.parse(readFileSync(0, 'utf8')).map((s) => m.printable(s))));")
+    done = subprocess.run([node, "--input-type=module", "-e", driver, str(FRONTEND / "format.ts")],
+                          input=json.dumps(strings), capture_output=True, text=True, encoding="utf-8")
+    if done.returncode != 0 and ("Unknown file extension" in done.stderr or "strip" in done.stderr):
+        pytest.skip("this node cannot run TypeScript directly")
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_gui_printable_matches_cli():
+    """Every code point Python's Unicode tables know: the GUI escapes exactly what `cdexp ls` escapes.
+    (Code points assigned only in a newer Unicode than Python's are left out: the browser's tables decide.)"""
+    samples = [f"a{chr(c)}b" for c in range(0x110000)
+               if not 0xD800 <= c <= 0xDFFF and unicodedata.category(chr(c)) != "Cn"]
+    samples += ["a͸b", "a\U000e0080b", "a\U0010fffeb"]  # unassigned in every version so far
+    samples += ["\U0001f468‍\U0001f469‍\U0001f467", "‍\U0001f468", "\U0001f468‍", "x‍y",
+                "invoice⁠.pdf", "a\nb\x1b[201~c", "tag\U000e0041", "   　 "]
+    gui = _node_printable(samples)
+    wrong = [(s, g, _printable(s)) for s, g in zip(samples, gui) if g != _printable(s)]
+    assert not wrong, wrong[:10]
+    # The escaped form is one line with no control character, so copied paths stay one per line.
+    assert all(c.isprintable() or c == "\u200d" for g in gui for c in g)

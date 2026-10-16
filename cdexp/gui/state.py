@@ -205,13 +205,15 @@ def index_path(source: str, disk, label: str) -> Path:
     return cli.Session.index_path.fget(fake)
 
 
-def index_is_complete(path: Path) -> bool:
+def index_is_complete(path: Path, label: str) -> bool:
+    """Whether `path` holds a finished index of volume `label` (the CLI's rule, schema included)."""
     if not path.exists():
         return False
     try:
         db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            return Index.complete.fget(SimpleNamespace(db=db))  # same rule (incl. schema) as the CLI
+            built_for = db.execute("SELECT value FROM meta WHERE key = 'volume'").fetchone()
+            return Index.complete.fget(SimpleNamespace(db=db)) and built_for == (label,)
         finally:
             db.close()
     except sqlite3.Error:
@@ -301,12 +303,12 @@ class VolumeState:
         """The completed index, or None if it has not been built (call with index_lock held)."""
         if self.index is None:
             path = self.index_path
-            if index_is_complete(path):
+            if index_is_complete(path, self.label):
                 self.index = SharedIndex(path)
         return self.index
 
     def is_indexed(self) -> bool:
-        return self.index is not None or index_is_complete(self.index_path)
+        return self.index is not None or index_is_complete(self.index_path, self.label)
 
     def require_index(self) -> SharedIndex:
         index = self.get_index()

@@ -121,7 +121,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
       },
     ];
     if (showPath)
-      cols.push({ id: "path", label: "Path", width: 380, render: (e) => <span title={e.path}>{e.path}</span> });
+      cols.push({ id: "path", label: "Path", width: 380, render: (e) => <span title={printable(e.path)}>{printable(e.path)}</span> });
     cols.push(
       {
         id: "size",

@@ -39,7 +39,7 @@ import { AddDiskDialog, ExportDialog, UnlockDialog, type ExportRequest, type Unl
 import { DiskOverview } from "./DiskOverview";
 import { ExplorerTree, type DiskState } from "./ExplorerTree";
 import { FolderView, type FolderTabState } from "./FolderView";
-import { baseName } from "./format";
+import { baseName, printable } from "./format";
 import { PropertiesPane, type PropertiesTarget } from "./PropertiesPane";
 import { useJobs } from "./useJobs";
 
@@ -125,7 +125,7 @@ function Explorer() {
     (message: string, intent: "success" | "error" | "info" = "info") =>
       dispatchToast(
         <Toast>
-          <ToastTitle>{message}</ToastTitle>
+          <ToastTitle>{printable(message)}</ToastTitle>
         </Toast>,
         { intent, timeout: intent === "error" ? 8000 : 3000 },
       ),
@@ -375,7 +375,7 @@ function Explorer() {
     : null;
 
   const tabTitle = (t: TabState) =>
-    t.kind === "disk" ? t.disk : t.kind === "results" ? t.title : t.path === "/" ? `${t.disk} : ${t.volume}` : baseName(t.path);
+    printable(t.kind === "disk" ? t.disk : t.kind === "results" ? t.title : t.path === "/" ? `${t.disk} : ${t.volume}` : baseName(t.path));
 
   return (
     <div className="app">
@@ -516,7 +516,7 @@ function Explorer() {
                         className="tab-button"
                         role="tab"
                         aria-selected={t.id === activeId}
-                        title={t.kind === "folder" ? `${t.disk} / ${t.volume}: ${t.path}` : t.kind === "results" ? t.title : t.disk}
+                        title={printable(t.kind === "folder" ? `${t.disk} / ${t.volume}: ${t.path}` : t.kind === "results" ? t.title : t.disk)}
                         onClick={() => setActiveId(t.id)}
                         onAuxClick={(e) => e.button === 1 && closeTab(t.id)}
                       >

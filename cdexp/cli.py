@@ -384,6 +384,17 @@ def _open_chain(sources: list[str]):
     return parent
 
 
+def index_file_name(label: str) -> str:
+    """The file name of a volume's index. A plain label ("0", "1", "iso") is kept as it is; any other label
+    gets a hash of the whole label, since LVM and APFS names come from the evidence and can hold any
+    character: two labels must never share an index ("lvm:a_b/c" and "lvm:a/b_c" once both became
+    index-lvm_a_b_c). The "_" before the hash cannot occur in a plain label."""
+    if re.fullmatch(r"[A-Za-z0-9.-]{1,64}", label):
+        return f"index-{label}.sqlite"
+    digest = hashlib.sha256(label.encode("utf-8", "surrogatepass")).hexdigest()[:32]
+    return f"index-{re.sub(r'[^A-Za-z0-9.-]', '_', label)[:48]}_{digest}.sqlite"
+
+
 class Session:
     """An opened disk plus a selected volume and its index."""
 
@@ -411,7 +422,7 @@ class Session:
             key = hashlib.sha256(_local_identity(self.source).encode())
             base = CACHE / f"local-{key.hexdigest()[:24]}"
             base.mkdir(parents=True, exist_ok=True)
-        return base / f"index-{self.volume.label.replace('/', '_').replace(':', '_')}.sqlite"
+        return base / index_file_name(self.volume.label)
 
     @property
     def index(self):
@@ -419,7 +430,7 @@ class Session:
             path = self.index_path
             if path.exists() and not self.rebuild:
                 index = open_index(path)
-                if index.complete:
+                if index.complete and index.meta().get("volume") == self.volume.label:  # built for this volume
                     self._index = index
                     return index
                 index.db.close()

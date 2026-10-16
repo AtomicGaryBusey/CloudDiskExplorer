@@ -2,7 +2,7 @@ import { Button, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-com
 import { DataUsage16Regular, DatabaseSearch20Regular, LockClosed16Regular, LockOpen16Regular, Open16Regular } from "@fluentui/react-icons";
 import { isLocked, type Job, type VolumeInfo } from "./api";
 import type { DiskState } from "./ExplorerTree";
-import { formatBytes, formatCount, fsLabel } from "./format";
+import { formatBytes, formatCount, fsLabel, printable } from "./format";
 
 interface Props {
   name: string;
@@ -94,13 +94,13 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
             return (
               <tr key={v.label} style={{ borderTop: "1px solid var(--colorNeutralStroke2)" }}>
                 <td style={{ padding: "6px 12px 6px 0" }} className="mono">
-                  {locked && <LockClosed16Regular className="icon-locked" aria-label="Locked" />} {v.label}
+                  {locked && <LockClosed16Regular className="icon-locked" aria-label="Locked" />} {printable(v.label)}
                 </td>
                 <td style={{ padding: "6px 12px 6px 0" }}>
                   {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : v.encryption === "archive" ? "Archive" : "LUKS"}, locked` : fsLabel(v.fs_type)}
                 </td>
                 <td style={{ padding: "6px 12px 6px 0", textAlign: "right" }}>{formatBytes(v.size)}</td>
-                <td style={{ padding: "6px 12px 6px 0" }}>{v.description}</td>
+                <td style={{ padding: "6px 12px 6px 0" }}>{printable(v.description)}</td>
                 <td style={{ padding: "6px 12px 6px 0" }}>
                   {job ? <Spinner size="extra-tiny" label="Indexing…" /> : v.indexed ? "Ready" : openable ? "Not built" : "—"}
                 </td>
