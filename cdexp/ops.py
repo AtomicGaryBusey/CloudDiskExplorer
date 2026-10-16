@@ -43,10 +43,32 @@ def public(row: dict) -> dict:
     return {k: v for k, v in row.items() if not k.startswith("_")}
 
 
+# A spreadsheet (Excel, LibreOffice, Google Sheets) runs a cell that starts with one of these as a formula,
+# so a file named '=HYPERLINK(...)' or '@SUM(...)' would run when the examiner opens the CSV (OWASP "CSV
+# injection"). Such a text cell is written with one ' in front, which the spreadsheet shows as text. A text
+# cell that already starts with ' gets one too, so the rule is reversible: drop the first ' of any cell
+# that starts with one to get the exact value back. Numbers are left alone; JSON output is never changed.
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "'")
+
+
+def _cell(value):
+    return "'" + value if isinstance(value, str) and value.startswith(_FORMULA_START) else value
+
+
 def _csv_line(values: list) -> str:
     buffer = io.StringIO()
-    csv.writer(buffer).writerow(values)
+    csv.writer(buffer).writerow([_cell(v) for v in values])
     return buffer.getvalue()
+
+
+def _body_name(text: str) -> str:
+    """The NAME field of a Sleuth Kit bodyfile line. mactime (TSK 4.x, tools/timeline/mactime.base, tm_split)
+    splits each line on every '|' with no escape, then decodes %XX in every field:
+        for (@fields = split(/\\|/, $line)) { s/%([A-F0-9][A-F0-9])/pack("C", hex($1))/egis; }
+    So '|' is written as %7C and '%' as %25 (first, so mactime shows a name's own "%1B" as text). Control
+    characters are escaped with _printable before that, never as %XX: mactime would turn %1B back into ESC
+    in its own output."""
+    return cli._printable(text).replace("%", "%25").replace("|", "%7C")
 
 
 def _jsonl(rows, _summary):
@@ -153,9 +175,9 @@ def run_journal(session, opts, log) -> Result:
 
     def as_bodyfile(rows, _summary):
         for row in rows:
-            name = f"{cli._printable(row['path'])} ($UsnJrnl: {'|'.join(row['reasons'])})"
+            name = f"{row['path']} ($UsnJrnl: {'|'.join(row['reasons'])})"
             mode = "d/drwxr-xr-x" if row["_directory"] else "r/rrwxr-xr-x"
-            yield "|".join(["0", name.replace("|", "\\|"), str(row["_segment"]), mode, "0", "0", "0",
+            yield "|".join(["0", _body_name(name), str(row["_segment"]), mode, "0", "0", "0",
                             *[str(row["_seconds"])] * 4]) + "\n"
 
     def summary_text(rows, summary):
@@ -254,7 +276,7 @@ def run_mlog(session, opts, log) -> Result:
     def as_bodyfile(rows, _summary):
         for r in rows:
             mode = "d/drwxr-xr-x" if r["kind"] == "dir" else "r/rrwxr-xr-x"
-            yield "|".join(["0", f"{cli._printable(r['path'])} (MLog {r['action']} at LSN {r['lsn']})".replace("|", "\\|"),
+            yield "|".join(["0", _body_name(f"{r['path']} (MLog {r['action']} at LSN {r['lsn']})"),
                             str(r["_ref"]), mode, "0", "0", "0", *map(str, r["_seconds"])]) + "\n"
 
     result.rows = rows()
@@ -333,7 +355,7 @@ def _refs_index_slack(session, opts, log) -> Result:
 
     def as_bodyfile(rows, _summary):
         for r in rows:
-            yield "|".join(["0", f"{cli._printable(r['path'])} (ReFS {r['source']}: {r['status']})".replace("|", "\\|"),
+            yield "|".join(["0", _body_name(f"{r['path']} (ReFS {r['source']}: {r['status']})"),
                             str(r["_ref"]), "r/rrwxr-xr-x", "0", "0", str(r["size"]), *map(str, r["_seconds"])]) + "\n"
 
     result.rows = rows()
@@ -414,7 +436,7 @@ def run_index_slack(session, opts, log) -> Result:
 
     def as_bodyfile(rows, _summary):
         for r in rows:
-            yield "|".join(["0", f"{cli._printable(r['path'])} ($I30 slack: {r['status']})".replace("|", "\\|"),
+            yield "|".join(["0", _body_name(f"{r['path']} ($I30 slack: {r['status']})"),
                             str(r["_segment"]), "r/rrwxr-xr-x", "0", "0", str(r["size"]),
                             *map(str, r["_seconds"])]) + "\n"
 
@@ -448,12 +470,12 @@ def run_check_archive(session, opts, log) -> Result:
     def as_text(rows, summary):
         rows = list(rows)
         counts = summary["counts"]
-        yield f"{summary['archive']}\n"
+        yield f"{cli._printable(summary['archive'])}\n"
         yield (f"{sum(counts.values())} checked: " + ", ".join(f"{counts.get(k, 0)} {k}" for k in
                ("ok", "bad", "warning", "unchecked")) + "\n")
         for r in rows:
             if show_all or r["status"] != "ok":
-                yield f"[{r['status']}] {cli._printable(r['path'])}" + (f": {r['detail']}" if r["detail"] else "") + "\n"
+                yield f"[{r['status']}] {cli._printable(r['path'])}" + (f": {cli._printable(r['detail'])}" if r["detail"] else "") + "\n"
 
     def as_json(rows, summary):
         yield json.dumps({"archive": summary["archive"], "members": list(rows), "counts": summary["counts"]},
@@ -769,36 +791,56 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
 
 def run_diff(a, b, opts) -> Result:
     case_insensitive = a.case_insensitive and b.case_insensitive
+    same_fs =a.volume.fs_type == b.volume.fs_type
 
     def entries(session):
+        # Several live entries can share a path (a second record planted under a name already in use, or a
+        # case-only twin in a case-sensitive NTFS directory): keep them all, never just the last one.
         rows = {}
         for row in session.index.db.execute("SELECT * FROM entries WHERE deleted = 0"):
-            key = row["path"].lower() if case_insensitive else row["path"]
-            rows[key] = row
+            rows.setdefault(row["path"].lower() if case_insensitive else row["path"], []).append(row)
         return rows
+
+    def pair(befores, afters):
+        """(before, after) pairs for one path; an entry left without a partner was removed or added."""
+        if len(befores) == 1 and len(afters) == 1:
+            return [(befores[0], afters[0])]
+        befores, afters, pairs = list(befores), list(afters), []
+        tests = ([lambda x, y: x["path"] == y["path"] and x["ref"] == y["ref"]] if same_fs else []) \
+            + [lambda x, y: x["path"] == y["path"]]
+        for same in tests:
+            for before in list(befores):
+                after = next((y for y in afters if same(before, y)), None)
+                if after is not None:
+                    pairs.append((before, after))
+                    befores.remove(before)
+                    afters.remove(after)
+        return pairs + [(before, None) for before in befores] + [(None, after) for after in afters]
 
     old, new = entries(a), entries(b)
     changes = []
     for key in sorted(set(old) | set(new)):
-        before, after = old.get(key), new.get(key)
-        if before is None:
-            changes.append(("added", after, None))
-        elif after is None:
-            changes.append(("removed", before, None))
-        elif before["kind"] != "dir" or after["kind"] != "dir":
-            what = []
-            if before["kind"] != after["kind"]:
-                what.append(f"kind {before['kind']} -> {after['kind']}")
-            if before["size"] != after["size"]:
-                what.append(f"size {before['size']} -> {after['size']}")
-            if before["mtime"] != after["mtime"]:
-                what.append(f"modified {cli._time(before['mtime'])} -> {cli._time(after['mtime'])}")
-            if before["ref"] != after["ref"] and a.volume.fs_type == b.volume.fs_type:
-                what.append(f"record {before['ref']} -> {after['ref']}")
-            if (before["streams"] or "{}") != (after["streams"] or "{}"):
-                what.append("streams changed")
-            if what:
-                changes.append(("modified", after, "; ".join(what)))
+        shared = max(len(old.get(key, ())), len(new.get(key, ())))
+        note = f"{shared} entries share this path" if shared > 1 else None
+        for before, after in pair(old.get(key, []), new.get(key, [])):
+            if before is None:
+                changes.append(("added", after, note))
+            elif after is None:
+                changes.append(("removed", before, note))
+            elif before["kind"] != "dir" or after["kind"] != "dir":
+                what = []
+                if before["kind"] != after["kind"]:
+                    what.append(f"kind {before['kind']} -> {after['kind']}")
+                if before["size"] != after["size"]:
+                    what.append(f"size {before['size']} -> {after['size']}")
+                if before["mtime"] != after["mtime"]:
+                    what.append(f"modified {cli._time(before['mtime'])} -> {cli._time(after['mtime'])}")
+                if before["ref"] != after["ref"] and same_fs:
+                    what.append(f"record {before['ref']} -> {after['ref']}")
+                if (before["streams"] or "{}") != (after["streams"] or "{}"):
+                    what.append("streams changed")
+                if what:
+                    changes.append(("modified", after, "; ".join(what + ([note] if note else []))))
     if opts.only:
         changes = [change for change in changes if change[0] in opts.only]
     rows = [{"change": c, "path": r["path"], "kind": r["kind"], "size": r["size"], "detail": d} for c, r, d in changes]
@@ -839,7 +881,7 @@ def run_timeline(session, opts) -> Result:
 
     def as_bodyfile(rows, _summary):
         for r in rows:
-            yield "|".join(["0", r["name"].replace("|", "\\|"), str(r["inode"]), r["mode"], "0", "0", str(r["size"]),
+            yield "|".join(["0", _body_name(r["name"]), str(r["inode"]), r["mode"], "0", "0", str(r["size"]),
                             str(r["atime"]), str(r["mtime"]), str(r["ctime"]), str(r["crtime"])]) + "\n"
 
     return Result("timeline", [("name", "name"), ("inode", "inode"), ("mode", "mode"), ("size", "size"),

@@ -38,7 +38,17 @@ CONFIG = _app_dir("config", "CONFIG")
 
 
 def log(message: str) -> None:
-    print(message, file=sys.stderr, flush=True)
+    """A progress or status line on stderr. Messages carry names, labels and error text from the evidence
+    (and from the libraries that read it), so the whole line is escaped here (_printable): no escape
+    sequence, carriage return or line break from a disk reaches the terminal, even from a call site that
+    forgot to escape its own values."""
+    print(_printable(str(message)), file=sys.stderr, flush=True)
+
+
+def _out(message: str = "") -> None:
+    """A line of a listing on stdout (info, stat, the cloud listings: names and tags there come from the
+    evidence or from the account under investigation), escaped like log() but keeping tabs."""
+    print("\t".join(map(_printable, str(message).split("\t"))))
 
 
 # -- sources ---------------------------------------------------------------------------------
@@ -584,6 +594,15 @@ def _printable(name: str) -> str:
     return "".join(out)
 
 
+_LAYOUT = re.compile(r"(\r\n|\n|\t)")
+
+
+def _terminal(text: str) -> str:
+    """_printable for whole lines of output: line breaks (\\n, \\r\\n) and tabs are kept, everything else that
+    is not printable (ESC, BEL, a lone \\r, C1 controls, bidi overrides) is escaped."""
+    return "".join(part if part in ("\n", "\r\n", "\t") else _printable(part) for part in _LAYOUT.split(text))
+
+
 def _ambiguous(name: str) -> bool:
     """A name that reads like something else: a leading space, or a trailing dot or space ("...",
     ". ", "b ", "file. ."). Windows strips trailing dots and spaces, so its tools see another name."""
@@ -673,10 +692,10 @@ def cmd_remove(args):
 def cmd_sources(args):
     if not args.tree:
         for name, value in sorted(_load_sources().items()):
-            print(f"{name}\t{_describe(value)}")
+            _out(f"{name}\t{_describe(value)}")
         return
     for line in source_tree(_load_sources()):
-        print(line)
+        _out(line)
 
 
 def source_tree(sources: dict) -> list[str]:
@@ -782,22 +801,22 @@ def cmd_place(args):
 def cmd_info(args):
     session = Session(args, need_volume=False)
     disk = session.disk
-    print(f"source:   {_describe(session.source)}")
-    print(f"size:     {disk.size} ({disk.size / 2**30:.2f} GiB)")
+    _out(f"source:   {_describe(session.source)}")
+    _out(f"size:     {disk.size} ({disk.size / 2**30:.2f} GiB)")
     image = image_format(disk)
     footer = read_footer(disk)
     if image:
-        print(f"image:    {image}")
+        _out(f"image:    {image}")
     elif footer:
-        print(f"vhd:      {footer.disk_type} VHD, {footer.current_size / 2**30:.2f} GiB")
+        _out(f"vhd:      {footer.disk_type} VHD, {footer.current_size / 2**30:.2f} GiB")
     else:
-        print("vhd:      no footer (raw image)")
+        _out("vhd:      no footer (raw image)")
     if disk.allocated is not None:
         used = sum(end - start for start, end in disk.allocated)
-        print(f"written:  {used / 2**30:.2f} GiB ({100 * used / disk.size:.1f}%) in {len(disk.allocated)} page ranges")
+        _out(f"written:  {used / 2**30:.2f} GiB ({100 * used / disk.size:.1f}%) in {len(disk.allocated)} page ranges")
     if disk.cache_path is not None:
-        print(f"cache:    {disk.cache_path}")
-    print("volumes:")
+        _out(f"cache:    {disk.cache_path}")
+    _out("volumes:")
     keys = load_keys(args.disk)
     all_vols = volumes(disk)
     detached = ...  # looked up at most once, only if needed
@@ -828,7 +847,7 @@ def cmd_info(args):
         if vol.fs_type == "refs":
             kind = f"refs {vol.fs.version}"
             where += f"  ({vol.fs.describe()})"
-        print(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
+        _out(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
     # Volume Shadow Copies on volumes cdexp can read (encrypted ones need a saved key).
     for vol in all_vols:
         try:
@@ -839,7 +858,7 @@ def cmd_info(args):
                 from .disk import shadow_copies
 
                 for index, created, _store in shadow_copies(opened.fh):
-                    print(f"  [{_printable(vol.label)}@vss{index}] Volume Shadow Copy {index} of volume "
+                    _out(f"  [{_printable(vol.label)}@vss{index}] Volume Shadow Copy {index} of volume "
                           f"{_printable(vol.label)}, created {_time(created)}")
         except (UnlockError, KeyError, SystemExit):
             continue
@@ -1004,6 +1023,7 @@ def cmd_stat(args):
             names = f"; names: {', '.join(map(_printable, slack['names']))}" if slack["names"] else ""
             fields.append(("record slack", f"{slack['nonzero']} of {slack['size']} bytes not zero{names}  "
                                            f"(cat --record-slack)"))
+    fields = [(_printable(key), value) for key, value in fields]  # keys hold EA names from the evidence
     width = max(len(k) for k, _ in fields)
     for key, value in fields:
         print(f"{key:<{width}}  {_printable(str(value))}")
@@ -1189,10 +1209,20 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             destination.parent.mkdir(parents=True, exist_ok=True)
             size = (json.loads(entry["streams"])[stream]
                     if stream and stream not in (files.EA_TARGET, files.DIR_DATA_TARGET) else None)
-            with open(destination, "xb") as out:  # never overwrite
-                result = files.extract(session.volume, session.disk, entry, out, size=size, ads=stream)
+            out = open(destination, "xb")  # never overwrite
         except Exception as exc:
             log(f"  ! {_printable(shown)}: {_printable(str(exc))}")
+            continue
+        try:
+            with out:
+                result = files.extract(session.volume, session.disk, entry, out, size=size, ads=stream)
+        except BaseException as exc:
+            # A copy that failed (or was interrupted) part way must not stay at the clean name: nothing in the
+            # manifest describes it, and the next export would put the full copy beside it as "name (ref N)".
+            destination.unlink(missing_ok=True)
+            if not isinstance(exc, Exception):
+                raise
+            log(f"  ! {_printable(shown)}: {_printable(str(exc))} (the partial copy was removed)")
             continue
         copied += 1
         total += result["size"]
@@ -1202,7 +1232,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
                          note, result.get("notes", "")])
         if result.get("notes"):
-            log(f"  note: {_printable(shown)}: {result['notes']}")
+            log(f"  note: {_printable(shown)}: {_printable(result['notes'])}")
         if not stream:
             try:
                 efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
@@ -1268,7 +1298,7 @@ def cmd_unlock(args):
     vols = {v.label: v for v in volumes(disk, detect=False)}
     vol = vols.get(args.volume)
     if vol is None:
-        raise SystemExit(f"no volume {args.volume!r}; available: {', '.join(vols)}")
+        raise SystemExit(f"no volume {args.volume!r}; available: {', '.join(map(_printable, vols))}")
     if (vol.tree or "").startswith("archive:"):
         return _unlock_archive(args, disk, vol)
     if args.password_file or args.password_stdin:
@@ -1498,11 +1528,15 @@ def _when(text: str | None) -> int | None:
 
 
 def _emit(result, fmt: str, output: str | None = None) -> None:
-    """Write an ops.Result in one of its formats to stdout or a file, then log its notes."""
+    """Write an ops.Result in one of its formats to stdout or a file, then log its notes.
+
+    Files and pipes get the renderer's text unchanged (CSV and JSON keep names exactly as stored). A terminal
+    gets it through _terminal, so a name in a CSV row cannot send escape sequences to it."""
     out = open(output, "w", newline="", encoding="utf-8") if output else sys.stdout
+    tty = not output and getattr(out, "isatty", lambda: False)()
     try:
         for chunk in result.render(fmt):
-            out.write(chunk)
+            out.write(_terminal(chunk) if tty else chunk)
     finally:
         if output:
             out.close()
@@ -1674,9 +1708,9 @@ def cmd_azure_tenants(args):
     found = azure.tenants()
     placement.remember_accounts(azure.accounts())
     for tenant in found:
-        print(f"tenant {tenant['name'] or '-'} ({tenant['id']}) {tenant['domain'] or ''}".rstrip())
+        _out(f"tenant {tenant['name'] or '-'} ({tenant['id']}) {tenant['domain'] or ''}".rstrip())
         for sub in tenant["subscriptions"]:
-            print(f"  subscription {sub['name']} ({sub['id']}){'  [default]' if sub['isDefault'] else ''}")
+            _out(f"  subscription {sub['name']} ({sub['id']}){'  [default]' if sub['isDefault'] else ''}")
 
 
 @_azure
@@ -1694,17 +1728,17 @@ def cmd_azure_blobs(args):
         subs = [subscription] if subscription else [s["id"] for s in azure.accounts() if s.get("isDefault")]
         for sub in subs:
             for account in azure.storage_accounts(sub):
-                print(f"{account['name']:<26} {account['resourceGroup']:<24} {account['kind']}")
+                _out(f"{account['name']:<26} {account['resourceGroup']:<24} {account['kind']}")
     key = storage_key(subscription, parts[0], args.secondary_key, args.secondary_key_file) if parts else None
     if len(parts) == 1:
         for container in azure.containers(subscription, parts[0], key):
-            print(container)
+            _out(container)
     elif parts:
         found = azure.blobs(subscription, parts[0], parts[1], key)
         if not found:
             log(f"no disk images (page blobs, or {'/'.join(azure.DISK_IMAGE_SUFFIXES)}) in {parts[0]}/{parts[1]}")
         for blob in found:
-            print(f"{blob['type'] or '-':<10} {blob['size'] or 0:>14}  {blob['name']}")
+            _out(f"{blob['type'] or '-':<10} {blob['size'] or 0:>14}  {blob['name']}")
 
 
 @_azure
@@ -1715,15 +1749,15 @@ def cmd_azure_disks(args):
     if not args.all_subscriptions and not args.subscription:
         subs = [s for s in subs if s.get("isDefault")] or subs[:1]
     for sub in subs:
-        print(f"# subscription {sub['name']} ({sub['id']})")
+        _out(f"# subscription {sub['name']} ({sub['id']})")
         for r in azure_resources(sub["id"]):
             extra = f"vm={r['vm']}" if r["vm"] else ""
             if r["kind"] == "snapshot" and r["source"]:
                 extra = f"from={r['source']}"
-            print(f"{r['kind']:8} {r['name']:<55} {r['resourceGroup']:<16} {r['location']:<14} "
+            _out(f"{r['kind']:8} {r['name']:<55} {r['resourceGroup']:<16} {r['location']:<14} "
                   f"{(r['osType'] or '-'):<8} {r['sizeGb'] or '?':>5}G {r['state'] or '-':<11} {extra}")
             if r["warning"]:
-                print(f"         ! {r['warning']}")
+                _out(f"         ! {r['warning']}")
 
 
 @_azure
@@ -1889,11 +1923,11 @@ def cmd_azure_preserve(args):
                             compare_full=args.compare, legal_hold=args.legal_hold, retention_days=args.retention_days,
                             custody_dir=Path(args.custody_dir).expanduser() if args.custody_dir else None)
     v = record["verification"]
-    print(f"preserved {args.name} as {record['destination']['account']}/{record['destination']['container']}/"
+    _out(f"preserved {args.name} as {record['destination']['account']}/{record['destination']['container']}/"
           f"{record['destination']['blob']}: {'verified' if v['ok'] else 'NOT verified'}")
     if v.get("sha256"):
-        print(f"sha256    {v['sha256']}")
-    print(f"custody   {record['custody_file']}")
+        _out(f"sha256    {v['sha256']}")
+    _out(f"custody   {record['custody_file']}")
 
 
 def azure_preserve(name: str, to: str, log, subscription: str | None = None, create_container: bool = False,
@@ -2007,8 +2041,8 @@ def cmd_aws_accounts(args):
     from . import aws
 
     me = aws.identity(args.profile, args.region)
-    print(f"account {me['account']}  region {me['region'] or '-'}  profile {me['profile'] or '(default chain)'}")
-    print(f"signed in as {me['arn']}")
+    _out(f"account {me['account']}  region {me['region'] or '-'}  profile {me['profile'] or '(default chain)'}")
+    _out(f"signed in as {me['arn']}")
 
 
 @_aws
@@ -2016,13 +2050,13 @@ def cmd_aws_disks(args):
     from . import aws
 
     region = aws.session_region(args.region, args.profile)
-    print(f"# region {region}")
+    _out(f"# region {region}")
     for r in aws.resources(region, args.profile):
         where = f"instance={r['instance']}" + (f" ({r['instance_name']})" if r["instance_name"] else "") \
             if r["instance"] else ""
         if r["kind"] == "snapshot" and r["volume"]:
             where = f"from={r['volume']} " + where
-        print(f"{r['kind']:8} {r['id']:<24} {(r['name'] or '-'):<28} {r['sizeGb']:>5}G {r['state']:<10} "
+        _out(f"{r['kind']:8} {r['id']:<24} {(r['name'] or '-'):<28} {r['sizeGb']:>5}G {r['state']:<10} "
               f"{'encrypted ' if r['encrypted'] else ''}{where}".rstrip())
 
 
@@ -2107,10 +2141,10 @@ def cmd_aws_preserve(args):
                           custody_dir=Path(args.custody_dir).expanduser() if args.custody_dir else None)
     v = record["verification"]
     d = record["destination"]
-    print(f"preserved {args.name} as {d['snapshot']} ({d['region']}): {'verified' if v['ok'] else 'NOT verified'}")
+    _out(f"preserved {args.name} as {d['snapshot']} ({d['region']}): {'verified' if v['ok'] else 'NOT verified'}")
     if v.get("sha256"):
-        print(f"sha256    {v['sha256']}")
-    print(f"custody   {record['custody_file']}")
+        _out(f"sha256    {v['sha256']}")
+    _out(f"custody   {record['custody_file']}")
 
 
 def _preserve_command(cloud: str, name: str, options: dict) -> str:
@@ -2242,7 +2276,7 @@ def cmd_gcp_projects(args):
     from . import gcp
 
     for p in gcp.projects():
-        print(f"{p['id']:<32} {p['name'] or '-':<28} {p['number']}")
+        _out(f"{p['id']:<32} {p['name'] or '-':<28} {p['number']}")
 
 
 @_gcp
@@ -2250,12 +2284,12 @@ def cmd_gcp_disks(args):
     from . import gcp
 
     project = _gcp_project(args.project)
-    print(f"# project {project}")
+    _out(f"# project {project}")
     for r in gcp.resources(project):
         where = f"instance={r['instance']}" if r["instance"] else ""
         if r["kind"] == "snapshot" and r["source"]:
             where = f"from={r['source']} " + where
-        print(f"{r['kind']:8} {r['name']:<44} {(r['zone'] or '-'):<16} {r['sizeGb']:>5}G {(r['state'] or '-'):<9} "
+        _out(f"{r['kind']:8} {r['name']:<44} {(r['zone'] or '-'):<16} {r['sizeGb']:>5}G {(r['state'] or '-'):<9} "
               f"{where}".rstrip())
 
 
@@ -2376,14 +2410,14 @@ def cmd_gcp_cleanup(args):
     project = _gcp_project(args.project)
     left = gcp.leftover_disks(project)
     if not left:
-        print("no leftover reader disks")
+        _out("no leftover reader disks")
         if args.yes:
             gcp.drop_firewall_if_unused(project, log)
         return
     for d in left:
-        print(f"{d['name']:<52} {d['zone']:<16} {d['sizeGb']:>5}G  created {d['created']}")
+        _out(f"{d['name']:<52} {d['zone']:<16} {d['sizeGb']:>5}G  created {d['created']}")
     if not args.yes:
-        print("re-run with --yes to delete these disks (they are copies made from snapshots; the snapshots stay)")
+        _out("re-run with --yes to delete these disks (they are copies made from snapshots; the snapshots stay)")
         return
     gcp_cleanup(project, log)
 
@@ -2455,11 +2489,11 @@ def cmd_gcp_preserve(args):
                           resume=args.resume, custody_dir=Path(args.custody_dir).expanduser() if args.custody_dir else None)
     v = record["verification"]
     d = record["destination"]
-    print(f"preserved {args.name} as {d['project']}/{d['snapshot']}: {'verified' if v['ok'] else 'NOT verified'}"
+    _out(f"preserved {args.name} as {d['project']}/{d['snapshot']}: {'verified' if v['ok'] else 'NOT verified'}"
           + ("" if v.get("content_checked") else " (provenance and size only; --sha256 or --compare reads it)"))
     if v.get("sha256"):
-        print(f"sha256    {v['sha256']}")
-    print(f"custody   {record['custody_file']}")
+        _out(f"sha256    {v['sha256']}")
+    _out(f"custody   {record['custody_file']}")
 
 
 def gcp_preserve(name: str, to_project: str, log, snapshot_name: str | None = None,
@@ -2978,14 +3012,19 @@ def main(argv=None, prog: str = "cdexp"):
         sys.exit(130)
     except BrokenPipeError:
         sys.exit(0)
-    except SystemExit:
+    except SystemExit as exc:
+        # Error messages quote the evidence (names, volume labels, header strings in a library's error) and
+        # can quote a URL with its SAS or reader token (a differencing VHD's parent): Python would print
+        # them raw. Escape and scrub them like the generic handler below.
+        if isinstance(exc.code, str):
+            raise SystemExit(_printable(scrub(exc.code))) from None
         raise
     except Exception as exc:
         # Never print a raw traceback by default: exception text can carry SAS URLs or evidence data.
         if os.environ.get("CDEXP_DEBUG"):
             import traceback
 
-            print(scrub("".join(traceback.format_exc())), file=sys.stderr)
+            print(_terminal(scrub("".join(traceback.format_exc()))), file=sys.stderr)
         print(f"{prog}: error: {_printable(scrub(f'{type(exc).__name__}: {exc}'))}", file=sys.stderr)
         print("(set CDEXP_DEBUG=1 for details)", file=sys.stderr)
         sys.exit(2)
