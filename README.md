@@ -387,8 +387,12 @@ See [docs/forensics/ntfs-edge-cases.md](docs/forensics/ntfs-edge-cases.md) for e
 | `azure-windows` | Guest agent logs and goal state, extension settings and status, **scripts run through Run Command and Custom Script**, `CustomData.bin`, `unattend.xml` |
 | `linux` | `/var/log`, accounts, sudoers, cron, systemd units, SSH configuration and keys, shell histories, `/tmp` |
 | `azure-linux` | waagent goal state and `ovf-env.xml`, extension settings, status and downloaded scripts, cloud-init |
+| `aws-windows`, `aws-linux` | SSM Agent logs, **scripts run through Run Command** with their output, Session Manager transcripts, EC2Launch and EC2Config (Windows), user data, cloud-init and EC2 Instance Connect (Linux), CloudWatch agent, AWS CLI credentials |
+| `gcp-windows`, `gcp-linux` | Guest agent configuration and state, accounts made from `ssh-keys` and OS Login (Linux), startup scripts and their output, OS Config, Ops Agent, gcloud credentials |
 
-Windows volumes default to `windows` + `azure-windows`; Linux volumes to `linux` + `azure-linux`.
+Windows volumes (NTFS, FAT, ReFS) default to `windows` and all three clouds' Windows sets; Linux volumes to `linux`
+and all three clouds' Linux sets. Sources for every AWS and Google Cloud path:
+[docs/forensics/aws-gcp-artifacts.md](docs/forensics/aws-gcp-artifacts.md).
 
 ### Handling hostile evidence
 
@@ -534,6 +538,11 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   (ARES 2021) and its supplements: the eight-timestamp pattern notation and the rules of normal
   operations and forgery tools that `stat` and [findings/ntfs-timestamps-on-real-systems.md](docs/findings/ntfs-timestamps-on-real-systems.md)
   build on.
+- **Amazon Web Services**, **Google** and the **cloud-init** project: their documentation and the source code of
+  [amazon-ssm-agent](https://github.com/aws/amazon-ssm-agent), [guest-agent](https://github.com/GoogleCloudPlatform/guest-agent),
+  [google-guest-agent](https://github.com/GoogleCloudPlatform/google-guest-agent), [osconfig](https://github.com/GoogleCloudPlatform/osconfig)
+  and their other agents are where the `aws-*` and `gcp-*` artifact paths come from; each is cited in
+  [forensics/aws-gcp-artifacts.md](docs/forensics/aws-gcp-artifacts.md). No code is copied.
 - **SEC Consult**, [Pentester's Windows NTFS tricks collection](https://sec-consult.com/blog/detail/pentesters-windows-ntfs-tricks-collection/):
   the NTFS tricks tested in `tests/test_ntfs_tricks.py`.
 - **Thakur Ashutosh**, [Mastering NTFS Forensics: A Comprehensive Guide for Practitioners](https://medium.com/@ashutoshthakurofficial/mastering-ntfs-forensics-a-comprehensive-guide-for-practitioners-1236618f0d49)

@@ -87,6 +87,108 @@ TARGETS: dict[str, dict] = {
             "/etc/waagent.conf",
         ],
     },
+    # The AWS and Google Cloud paths below come from the vendors' documentation and agent source code; each is cited
+    # in docs/forensics/aws-gcp-artifacts.md. Paths marked "inferred" follow from the cited code but are not
+    # spelled out by the vendor.
+    "aws-windows": {
+        "description": "AWS guest artifacts on Windows: SSM Agent (Run Command scripts and output, sessions), "
+                       "EC2Launch v2/v1, EC2Config, user data, CloudWatch agent, AWS CLI credentials",
+        "patterns": [
+            # SSM Agent: logs; per-command scripts (_script.ps1), stdout and stderr; session transcripts; hybrid keys
+            "/ProgramData/Amazon/SSM/Logs/**",
+            "/ProgramData/Amazon/SSM/InstanceData/*/document/**", "/ProgramData/Amazon/SSM/InstanceData/*/session/**",
+            "/ProgramData/Amazon/SSM/InstanceData/Vault/**", "/ProgramData/Amazon/SSM/LocalCommands/**",
+            "/Program Files/Amazon/SSM/amazon-ssm-agent.json", "/Program Files/Amazon/SSM/seelog.xml",
+            "/Program Files/Amazon/SSM/credentials",
+            # EC2Launch v2: agent-config.yml (may hold an admin password), logs with user data output, state,
+            # sysprep; the user data script as run, with its output
+            "/ProgramData/Amazon/EC2Launch/config/**", "/ProgramData/Amazon/EC2Launch/log/**",
+            "/ProgramData/Amazon/EC2Launch/state/**", "/ProgramData/Amazon/EC2Launch/sysprep/**",
+            "/Windows/System32/config/systemprofile/AppData/Local/Temp/EC2Launch*/**",
+            # EC2Launch v1 (LaunchConfig.json may hold an admin password) and EC2Config (before Server 2016)
+            "/ProgramData/Amazon/EC2-Windows/Launch/Config/**", "/ProgramData/Amazon/EC2-Windows/Launch/Log/**",
+            "/ProgramData/Amazon/EC2-Windows/Launch/Sysprep/**",
+            "/Program Files/Amazon/Ec2ConfigService/Settings/**", "/Program Files/Amazon/Ec2ConfigService/Logs/**",
+            "/ProgramData/Amazon/Ec2Config/InstanceData/**", "/ProgramData/Amazon/Ec2Config/Update/UpdateContext.json",
+            # CloudWatch agent
+            "/ProgramData/Amazon/AmazonCloudWatchAgent/Logs/**", "/ProgramData/Amazon/AmazonCloudWatchAgent/*.json",
+            "/ProgramData/Amazon/AmazonCloudWatchAgent/*.toml", "/ProgramData/Amazon/AmazonCloudWatchAgent/*.yaml",
+            "/Program Files/Amazon/AmazonCloudWatchAgent/config.json",
+            # AWS CLI: keys, SSO tokens, cached role credentials (SYSTEM's profile: inferred)
+            "/Users/*/.aws/**", "/Windows/System32/config/systemprofile/.aws/**",
+        ],
+    },
+    "aws-linux": {
+        "description": "AWS guest artifacts on Linux: SSM Agent (Run Command scripts and output, sessions), "
+                       "cloud-init user data, EC2 Instance Connect, CloudWatch agent, AWS CLI credentials",
+        "patterns": [
+            # SSM Agent: logs; per-command scripts (_script.sh), stdout and stderr; sessions; credentials; config
+            "/var/log/amazon/**",
+            "/var/lib/amazon/ssm/*/document/**", "/var/lib/amazon/ssm/*/session/**",
+            "/var/lib/amazon/ssm/credentials", "/var/lib/amazon/ssm/Vault/**", "/var/lib/amazon/ssm/runtimeconfig/**",
+            "/etc/amazon/**",
+            # cloud-init: raw user data (kept after the run), its output and state
+            "/var/lib/cloud/**", "/var/log/cloud-init*.log", "/etc/cloud/**",
+            # EC2 Instance Connect: its scripts and the sshd hook (its log lines go to the authpriv log)
+            "/opt/aws/bin/eic_*", "/usr/share/ec2-instance-connect/**",
+            "/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d/60-ec2-instance-connect.conf",
+            "/lib/systemd/system/ssh*.service.d/ec2-instance-connect.conf",
+            "/usr/lib/systemd/system/ssh*.service.d/ec2-instance-connect.conf",
+            "/var/log/secure*", "/var/log/auth.log*",
+            # CloudWatch agent
+            "/opt/aws/amazon-cloudwatch-agent/logs/**", "/opt/aws/amazon-cloudwatch-agent/etc/**",
+            "/opt/aws/amazon-cloudwatch-agent/bin/config.json",
+            # AWS CLI: keys, SSO tokens, cached role credentials
+            "/root/.aws/**", "/home/*/.aws/**",
+        ],
+    },
+    "gcp-windows": {
+        "description": "Google Cloud guest artifacts on Windows: guest agent config and state, metadata scripts, "
+                       "sysprep, OS Config, Ops Agent, gcloud credentials",
+        "patterns": [
+            # Guest agent: config; state, including the metadata server's mTLS client key
+            "/Program Files/Google/Compute Engine/instance_configs.cfg", "/ProgramData/Google/Compute Engine/**",
+            # Startup and shutdown scripts are downloaded to SYSTEM's temp folder and deleted after they run
+            # (inferred location; use --deleted). Their output goes to the Application event log.
+            "/Windows/Temp/metadata-scripts*/**",
+            "/Windows/System32/config/systemprofile/AppData/Local/Temp/metadata-scripts*/**",
+            "/Windows/System32/winevt/Logs/Application.evtx",
+            # Sysprep and specialize; the SOFTWARE hive holds the windows-keys record (HKLM\SOFTWARE\Google)
+            "/Program Files/Google/Compute Engine/sysprep/**", "/Windows/Panther/unattend.xml",
+            "/Windows/System32/Sysprep/Panther/**", "/Windows/System32/config/SOFTWARE",
+            # OS Config agent (the SYSTEM profile location is inferred) and its managed repositories
+            "/Windows/System32/config/systemprofile/AppData/Local/Google/OSConfig/**",
+            "/Program Files/Google/OSConfig/osconfig_task.state", "/ProgramData/GooGet/repos/osconfig_managed_*",
+            # Ops Agent
+            "/Program Files/Google/Cloud Operations/Ops Agent/config/**",
+            "/ProgramData/Google/Cloud Operations/Ops Agent/log/**",
+            # gcloud: refresh and access tokens, application default credentials, command logs
+            "/Users/*/AppData/Roaming/gcloud/**",
+            "/Windows/System32/config/systemprofile/AppData/Roaming/gcloud/**",
+        ],
+    },
+    "gcp-linux": {
+        "description": "Google Cloud guest artifacts on Linux: guest agent config and state, accounts it made, "
+                       "OS Login, metadata script output, OS Config, Ops Agent, gcloud credentials",
+        "patterns": [
+            # Guest agent: config, state, instance ID, the users it created from metadata ssh-keys, sudo grant
+            "/etc/default/instance_configs.cfg*", "/var/lib/google-guest-agent/**", "/etc/google_instance_id",
+            "/var/lib/google/google_users", "/etc/sudoers.d/google_sudoers", "/etc/boto.cfg",
+            # OS Login
+            "/var/google-users.d/**", "/var/google-sudoers.d/**", "/etc/ssh/oslogin_trustedca.pub",
+            "/etc/oslogin_passwd.cache*",
+            # Startup and shutdown scripts are deleted after they run (use --deleted); their output is in the journal
+            "/tmp/metadata-scripts*/**", "/var/log/journal/**",
+            # OS Config agent and the repositories it manages
+            "/var/lib/google_osconfig_agent/**", "/etc/osconfig/**", "/etc/yum.repos.d/osconfig_managed_*",
+            "/etc/zypp/repos.d/osconfig_managed_*", "/etc/apt/sources.list.d/osconfig_managed_*",
+            # Ops Agent, including log records not sent yet
+            "/etc/google-cloud-ops-agent/**", "/var/log/google-cloud-ops-agent/**",
+            "/var/lib/google-cloud-ops-agent/fluent-bit/buffers/**",
+            # gcloud: refresh and access tokens, application default credentials, command logs
+            "/root/.config/gcloud/**", "/home/*/.config/gcloud/**",
+        ],
+    },
 }
 
 # Collect copies files larger than this only when asked (--max-size): /tmp/** and $Recycle.Bin/** are writable by
@@ -105,8 +207,10 @@ def split_oversized(selected: list, max_size: int | None) -> tuple[list, list]:
     return kept, skipped
 
 
-DEFAULTS = {"ntfs": ["windows", "azure-windows"], "fat": ["windows", "azure-windows"],
-            "ext": ["linux", "azure-linux"], "xfs": ["linux", "azure-linux"]}
+# A disk image does not always say which cloud it came from, so every cloud's set is collected by default.
+_WINDOWS = ["windows", "azure-windows", "aws-windows", "gcp-windows"]
+_LINUX = ["linux", "azure-linux", "aws-linux", "gcp-linux"]
+DEFAULTS = {"ntfs": _WINDOWS, "fat": _WINDOWS, "refs": _WINDOWS, "ext": _LINUX, "xfs": _LINUX}
 
 
 def compile_pattern(pattern: str, case_insensitive: bool) -> tuple[re.Pattern, str]:

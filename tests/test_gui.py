@@ -639,3 +639,32 @@ def test_unlock_from_vault_without_ade_settings(server, luks_disk, monkeypatch):
     error = server.json("POST", vol_url("enc", "0", "unlock"), {"keyvault": True, "vault": "kv-ade"}, expect=422)
     assert error["code"] == "bad_key" and "Key Vault" in error["error"]
     assert not cli.load_keys("enc")
+
+
+def test_gui_opens_a_url_signed_for_get_only(server):
+    """A presigned S3 URL refuses HEAD; the GUI opens it like the CLI does."""
+    import gzip
+    import http.server as hs
+    from pathlib import Path
+
+    from test_regressions import SignedForGet
+
+    image = gzip.decompress((Path(__file__).parent / "fixtures" / "exfat.img.gz").read_bytes())
+    handler = type("Handler", (SignedForGet,), {"image": image, "seen": []})
+    remote = hs.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=remote.serve_forever, daemon=True).start()
+    url = (f"http://127.0.0.1:{remote.server_port}/evidence/exfat.img?X-Amz-Credential=AKIDEXAMPLE%2Fx"
+           "&X-Amz-Signature=SECRET")
+    try:
+        server.json("POST", "/api/disks", {"name": "s3img", "url": url}, expect=201)
+        info = server.json("GET", "/api/disks/s3img")
+        assert info["size"] == len(image)
+        assert [v["fs_type"] for v in info["volumes"]] == ["exfat"]
+        job = server.json("POST", vol_url("s3img", "0", "index"), {}, expect=202)["job"]
+        assert server.wait_job(job["id"])["status"] == "done"
+        names = {row["name"] for row in server.json("GET", vol_url("s3img", "0", "ls", path="/"))}
+        assert "trash" in names
+    finally:
+        remote.shutdown()
+    assert handler.seen[0] == ("HEAD", None)
+    assert all(b"SECRET" not in body and b"AKIDEXAMPLE" not in body for body in server.bodies)

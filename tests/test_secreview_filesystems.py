@@ -438,7 +438,7 @@ def test_select_collect_applies_the_limit(monkeypatch, capsys):
     small = {"id": 1, "path": "/tmp/a", "size": 10, "streams": None, "kind": "file"}
     huge = {"id": 2, "path": "/tmp/sparse", "size": 16 << 40, "streams": None, "kind": "file"}
     monkeypatch.setattr(targets, "select", lambda *a, **k: iter([(small, ""), (huge, "")]))
-    session = SimpleNamespace(volume=SimpleNamespace(fs_type="ext"), index=None)
+    session = SimpleNamespace(volume=SimpleNamespace(fs_type="ext"), case_insensitive=False, index=None)
     opts = SimpleNamespace(target=None, deleted=False, no_streams=True, max_size=1 << 30)
     _, selected, total, warning = ops.select_collect(session, opts)
     assert selected == [(small, "")] and total == 10

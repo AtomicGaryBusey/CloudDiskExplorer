@@ -3,6 +3,7 @@
 import os
 import http.server
 import json
+import re
 import threading
 from types import SimpleNamespace
 
@@ -216,6 +217,92 @@ def test_head_without_size_is_a_clean_error(tmp_path):
     with pytest.raises(RemoteError, match="did not report a size"):
         RemoteDisk(f"http://127.0.0.1:{server.server_port}/d.vhd?sig=X")
     server.shutdown()
+
+
+class SignedForGet(http.server.BaseHTTPRequestHandler):
+    """Like a presigned S3 URL: the signature names GET, so HEAD is refused."""
+
+    image: bytes = b""
+    seen: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def do_HEAD(self):
+        self.seen.append(("HEAD", None))
+        self.send_response(403)   # S3: SignatureDoesNotMatch
+        self.end_headers()
+
+    def do_GET(self):
+        match = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
+        if "X-Amz-Signature=SECRET" not in self.path or not match:
+            self.send_response(403)
+            self.end_headers()
+            return
+        start, end = int(match[1]), min(int(match[2]), len(self.image) - 1)
+        self.seen.append(("GET", (start, end)))
+        data = self.image[start:end + 1]
+        self.send_response(206)
+        self.send_header("Content-Range", f"bytes {start}-{end}/{len(self.image)}")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", '"0123abcd"')
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def test_url_signed_for_get_only_opens_with_a_ranged_get(env, capsys):
+    import gzip
+    import hashlib
+    from pathlib import Path
+
+    fixtures = Path(__file__).parent / "fixtures"
+    image = gzip.decompress((fixtures / "exfat.img.gz").read_bytes())
+    expected = json.loads((fixtures / "exfat.json").read_text(encoding="utf-8"))["files"]
+    path, want = next((p, f) for p, f in sorted(expected.items()) if f.get("sha256") and 0 < f["size"] < 1 << 20)
+    handler = type("Handler", (SignedForGet,), {"image": image, "seen": []})
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = (f"http://127.0.0.1:{server.server_port}/evidence/exfat.img?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+           "&X-Amz-Credential=AKIDEXAMPLE%2F20261016%2Fus-east-2%2Fs3%2Faws4_request&X-Amz-Expires=3600"
+           "&X-Amz-SignedHeaders=host&X-Amz-Signature=SECRET")
+    try:
+        disk = RemoteDisk(url, cache_dir=env / "cache")
+        assert disk.size == len(image) and disk.etag == "0123abcd"
+        assert handler.seen[:2] == [("HEAD", None), ("GET", (0, 0))]
+        disk.close()
+
+        source = env / "url.txt"
+        source.write_text(url + "\n", encoding="utf-8")
+        cli.main(["add", "s3img", f"@{source}"])
+        capsys.readouterr()
+        cli.main(["cat", "s3img", "-v", "0", path])
+        out = capsys.readouterr()
+    finally:
+        server.shutdown()
+    data = out.out.encode("utf-8", "surrogateescape") if isinstance(out.out, str) else out.out
+    assert hashlib.sha256(data).hexdigest() == want["sha256"]
+    assert "SECRET" not in out.err and "AKIDEXAMPLE" not in out.err
+    for log in (env / "cache").rglob("*.json*"):
+        text = log.read_text(encoding="utf-8")
+        assert "SECRET" not in text and "AKIDEXAMPLE" not in text, log
+
+
+def test_get_only_fallback_reports_a_missing_total(tmp_path):
+    class NoTotal(SignedForGet):
+        def do_GET(self):
+            self.send_response(206)
+            self.send_header("Content-Range", "bytes 0-0/*")
+            self.send_header("Content-Length", "1")
+            self.end_headers()
+            self.wfile.write(b"x")
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("H", (NoTotal,), {"seen": []}))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(RemoteError, match="no total in the Content-Range"):
+            RemoteDisk(f"http://127.0.0.1:{server.server_port}/d.img?X-Amz-Signature=SECRET")
+    finally:
+        server.shutdown()
 
 
 @pytest.mark.parametrize("name, expected", [

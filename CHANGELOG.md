@@ -5,6 +5,21 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### AWS and Google Cloud artifact sets; signed URLs
+- `collect` has four new targets: `aws-windows` and `aws-linux` (SSM Agent logs, Run Command scripts with their
+  output, Session Manager transcripts, EC2Launch v2 and v1, EC2Config, user data, cloud-init, EC2 Instance
+  Connect, CloudWatch agent, AWS CLI credentials), and `gcp-windows` and `gcp-linux` (guest agent configuration and
+  state, accounts made from `ssh-keys`, OS Login, startup scripts and their output, OS Config, Ops Agent, gcloud
+  credentials). Every path is cited to the vendor's documentation or agent source in
+  [docs/forensics/aws-gcp-artifacts.md](docs/forensics/aws-gcp-artifacts.md); the few that are inferred say so.
+- The default targets now include every cloud's set, since a disk image does not always say where it came from.
+  ReFS volumes get the Windows defaults, and `collect` matches ReFS paths case-insensitively, as it does on NTFS.
+- A URL signed for `GET` only (a presigned Amazon S3 URL) refuses `HEAD`, which Cloud Disk Explorer used to learn
+  the size: such URLs could not be opened. When `HEAD` is refused (403, 405 or 501), the size now comes from a
+  one-byte ranged `GET`. Checked with a local server that refuses `HEAD` the same way, in the CLI and the GUI. A
+  signed Google Cloud Storage URL was opened live (2026-10-16): Cloud Storage answers `HEAD` on a URL signed for
+  `GET`, and a file read through it matched its SHA-256.
+
 ### EnCase images
 - EnCase images (EWF-E01) open like any disk image, locally or from a URL (`cdexp/ewf.py`, written from Joachim
   Metz's EWF documentation in libewf). The other segment files (`.E02`, ...) are found beside the first, locally

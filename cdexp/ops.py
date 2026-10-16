@@ -953,7 +953,7 @@ def select_collect(session, opts) -> tuple[list[str], list, int, str]:
     names = opts.target or targets.DEFAULTS.get(session.volume.fs_type)
     if not names:
         raise SystemExit(f"no default targets for {session.volume.fs_type}; pass -t (see --list)")
-    case_insensitive = session.volume.fs_type in ("ntfs", "fat", "exfat")
+    case_insensitive = session.case_insensitive
     try:
         selected = list(targets.select(session.index, names, case_insensitive, include_deleted=opts.deleted))
         if not opts.no_streams:  # e.g. Zone.Identifier on downloads, or data hidden in a stream

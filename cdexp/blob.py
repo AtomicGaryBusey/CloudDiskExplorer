@@ -11,6 +11,10 @@ pages that were never written are served as zeros without a request.
 
 Every network request is appended to an audit log (JSONL) for chain-of-custody purposes. This
 module only ever issues HEAD and GET requests.
+
+The size comes from a HEAD request. A presigned S3 URL names its HTTP method in the signature, so one made for GET
+refuses HEAD (403); when HEAD is refused the size comes from a one-byte ranged GET (its Content-Range) instead.
+(A signed Cloud Storage URL made for GET answers HEAD too.)
 """
 
 from __future__ import annotations
@@ -59,6 +63,8 @@ class Stats:
 class RemoteError(OSError):
     """A request to the blob failed. The message never contains a SAS token."""
 
+    status: int | None = None   # the HTTP status, when the server answered
+
 
 _BARE_SAS_QUERY = re.compile(r"\?[^\s'\"<>)?]*\b(?:sig|token)=[^\s'\"<>)]*", re.I)
 _SAS_QUERY = re.compile(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>)]*")
@@ -83,6 +89,24 @@ def redact(url: str) -> str:
 _CREDENTIAL_PARAMS = {"sv", "ss", "srt", "sp", "se", "st", "spr", "sig", "sr", "si", "sip", "sdd", "ses", "skoid",
                       "sktid", "skt", "ske", "sks", "skv", "saoid", "suoid", "scid", "rscc", "rscd", "rsce",
                       "rscl", "rsct", "token", "signature", "expires", "awsaccesskeyid", "key-pair-id", "policy"}
+
+
+# A HEAD refused with these is tried again as a one-byte GET: a presigned S3 URL names its method in the signature,
+# so HEAD fails (403) where GET works; some servers answer HEAD with 405 or 501.
+HEAD_REFUSED = (403, 405, 501)
+_CONTENT_RANGE = re.compile(r"bytes\s+\d+-\d+/(\d+)\s*$", re.I)
+
+
+def _reported_size(response, where: str) -> int:
+    """The blob's size from a HEAD (Content-Length) or a ranged GET (the total in Content-Range)."""
+    if response.request.method == "GET":
+        match = _CONTENT_RANGE.match(response.headers.get("Content-Range", ""))
+        if not match:
+            raise RemoteError(f"{where} did not report a size (no total in the Content-Range of a ranged GET)")
+        return int(match[1])
+    if "Content-Length" not in response.headers:
+        raise RemoteError(f"{where} did not report a size (no Content-Length in the HEAD response)")
+    return int(response.headers["Content-Length"])
 
 
 def content_query(url: str) -> str:
@@ -198,7 +222,17 @@ class RemoteDisk(io.RawIOBase):
         self._pending_log: list[str] = []  # entries logged before the audit file exists
 
         try:
-            head = self._request("HEAD", None)
+            try:
+                head = self._request("HEAD", None)
+            except RemoteError as exc:
+                if exc.status not in HEAD_REFUSED:
+                    raise
+                try:
+                    head = self._request("GET", (0, 0))   # a URL signed for GET only (presigned S3)
+                except RemoteError as again:
+                    if again.status in HEAD_REFUSED:
+                        raise exc from None   # refused both ways: the HEAD's answer (an expired SAS) says why
+                    raise
         except RemoteError:
             # The cache directory is named after the blob's identity, which needs this HEAD. Keep
             # the failed attempts in a shared log so they are not lost from the audit trail.
@@ -208,9 +242,7 @@ class RemoteDisk(io.RawIOBase):
                     log.writelines(json.dumps({**json.loads(line), "url": redact(url)}) + "\n"
                                    for line in self._pending_log)
             raise
-        if "Content-Length" not in head.headers:
-            raise RemoteError(f"{redact(url)} did not report a size (no Content-Length in the HEAD response)")
-        self.size = int(head.headers["Content-Length"])
+        self.size = _reported_size(head, redact(url))
         self.pages = (self.size + page - 1) // page
         self.etag = head.headers.get("ETag", "").strip('"')
         etag = head.headers.get("ETag", "")
@@ -280,10 +312,12 @@ class RemoteDisk(io.RawIOBase):
                 if status in (429, 500, 503) and attempt < RETRIES - 1:
                     last_error = f"HTTP {status}"
                 elif status >= 400:
-                    hint = {403: " (the SAS may have expired or been revoked)", 404: " (blob not found)",
+                    hint = {403: " (the SAS or signed URL may have expired or been revoked)", 404: " (blob not found)",
                             412: " (the blob changed since it was opened: its ETag is no longer the one read first)",
                             }.get(status, "")
-                    raise RemoteError(f"HTTP {status} {response.reason} from {target}{hint}")
+                    error = RemoteError(f"HTTP {status} {response.reason} from {target}{hint}")
+                    error.status = status
+                    raise error
                 else:
                     if self.auth is not None:
                         self.auth.check(proof, response)

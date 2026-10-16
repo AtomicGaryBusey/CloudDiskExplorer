@@ -133,7 +133,13 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
    automatically.
 3. A string that starts with `http://` or `https://`: used as the URL. Any server that answers `HEAD`
    with a `Content-Length` and honours `Range` requests works, not only Azure blobs (for example a
-   distribution's ISO on its download server).
+   distribution's ISO on its download server). Presigned Amazon S3 URLs and signed Google Cloud Storage
+   URLs work too. A presigned S3 URL names its HTTP method in the signature, so one made for `GET` refuses
+   `HEAD` (HTTP 403). When `HEAD` is refused with 403, 405 or 501, Cloud Disk Explorer asks for the first
+   byte with a ranged `GET` and takes the size from the total in its `Content-Range`. The audit log records
+   both requests. A signed Cloud Storage URL made for `GET` answers `HEAD` as well. The signature, the access key ID and any other
+   `X-Amz-*` or `X-Goog-*` query parameter never reach messages, logs or the cache's name. Save such a URL
+   with `cdexp add NAME @FILE` or `-`, as for a SAS URL.
 4. An existing local path: a raw disk image (including a floppy dump such as `.img`, `.ima` or `.vfd`, an
    ImageDisk `.imd` or Teledisk `.td0` file, and DOS 1.x floppies without a BIOS parameter block; see
    [Floppy images](#floppy-images)), a VHD
@@ -1204,17 +1210,23 @@ cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--
 | `azure-windows` | `/WindowsAzure` agent logs, config and goal state; extension `Downloads` (scripts run by Run Command and Custom Script), `RuntimeSettings` and `Status` under `/Packages/Plugins`; `/AzureData/CustomData.bin`; `unattend.xml` and Panther and Sysprep logs |
 | `linux` | `/var/log`, accounts (`passwd`, `shadow`, `group`, `gshadow`), sudoers, host configuration, cron, systemd units, `rc.local`, `init.d`, SSH configuration and keys, shell profiles and histories, `/tmp`, `/var/tmp`, `/dev/shm` |
 | `azure-linux` | waagent goal state and `ovf-env.xml`, extension config, status and downloaded scripts, `/var/log/azure`, `waagent.log`, cloud-init data, logs and configuration, `/etc/waagent.conf` |
+| `aws-windows` | SSM Agent logs, Run Command scripts with their output, Session Manager transcripts, hybrid registration keys; EC2Launch v2 and v1 and EC2Config configuration and logs, and the user data script as run; CloudWatch agent; AWS CLI credentials |
+| `aws-linux` | SSM Agent logs, Run Command scripts with their output, sessions, credentials; cloud-init user data, output and state; EC2 Instance Connect scripts, sshd hook and auth logs; CloudWatch agent; AWS CLI credentials |
+| `gcp-windows` | Guest agent configuration and state (with the metadata server's mTLS key), startup scripts (deleted after they run), the Application event log, Google's sysprep, the `SOFTWARE` hive, OS Config, Ops Agent, gcloud credentials |
+| `gcp-linux` | Guest agent configuration and state, accounts it created from `ssh-keys`, `google_sudoers`, OS Login, startup scripts (deleted after they run) and the journal, OS Config, Ops Agent, gcloud credentials |
 
-Run `cdexp collect --list --verbose` for the exact patterns. Some of these files contain secrets
-(`shadow`, SSH private keys, `ovf-env.xml`, extension settings). Handle the output accordingly.
+Run `cdexp collect --list --verbose` for the exact patterns. Where each AWS and Google Cloud path comes from is
+in [AWS and Google Cloud guest artifacts](../forensics/aws-gcp-artifacts.md). Some of these files contain secrets
+(`shadow`, SSH private keys, `ovf-env.xml`, extension settings, AWS CLI keys, gcloud tokens). Handle the output
+accordingly. Startup scripts on Google Cloud are deleted after they run: add `--deleted` to look for them.
 
 Default targets by filesystem:
 
 | Filesystem | Default targets |
 |---|---|
-| NTFS, FAT | `windows`, `azure-windows` |
-| ext, XFS | `linux`, `azure-linux` |
-| any other (exFAT, ReFS, HFS+, APFS, optical, archives) | none: pass `-t` (without it, `collect` stops with `no default targets for FS; pass -t (see --list)`) |
+| NTFS, FAT, ReFS | `windows`, `azure-windows`, `aws-windows`, `gcp-windows` |
+| ext, XFS | `linux`, `azure-linux`, `aws-linux`, `gcp-linux` |
+| any other (exFAT, HFS+, APFS, optical, archives) | none: pass `-t` (without it, `collect` stops with `no default targets for FS; pass -t (see --list)`) |
 
 Pattern rules:
 
