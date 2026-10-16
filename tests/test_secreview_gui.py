@@ -182,7 +182,7 @@ def test_find_stops_reading_after_the_limit(tmp_path, monkeypatch):
 def test_index_file_names_never_collide(tmp_path):
     disk = SimpleNamespace(cache_path=tmp_path)
     labels = ["lvm:a_b/c", "lvm:a/b_c", "lvm:a_b_c", "lvm_a_b_c", "0:udf", "0_udf", "x" * 300 + ":1",
-              "x" * 300 + ":2", "lvm:a/b‮c"]
+              "x" * 300 + ":2", "lvm:a/b\u202ec"]
     paths = [index_path("src", disk, label) for label in labels]
     assert len(set(paths)) == len(labels)
     assert all(p.parent == tmp_path and len(p.name) < 128 for p in paths)
@@ -241,11 +241,50 @@ def test_gui_printable_matches_cli():
     (Code points assigned only in a newer Unicode than Python's are left out: the browser's tables decide.)"""
     samples = [f"a{chr(c)}b" for c in range(0x110000)
                if not 0xD800 <= c <= 0xDFFF and unicodedata.category(chr(c)) != "Cn"]
-    samples += ["a͸b", "a\U000e0080b", "a\U0010fffeb"]  # unassigned in every version so far
-    samples += ["\U0001f468‍\U0001f469‍\U0001f467", "‍\U0001f468", "\U0001f468‍", "x‍y",
-                "invoice⁠.pdf", "a\nb\x1b[201~c", "tag\U000e0041", "   　 "]
+    samples += ["a\u0378b", "a\U000e0080b", "a\U0010fffeb"]  # unassigned in every version so far
+    samples += ["\U0001f468\u200d\U0001f469\u200d\U0001f467", "\u200d\U0001f468", "\U0001f468\u200d", "x\u200dy",
+                "invoice\u2060.pdf", "a\nb\x1b[201~c", "tag\U000e0041", "\u2028\u2029\u00a0\u3000 "]
     gui = _node_printable(samples)
     wrong = [(s, g, _printable(s)) for s, g in zip(samples, gui) if g != _printable(s)]
     assert not wrong, wrong[:10]
     # The escaped form is one line with no control character, so copied paths stay one per line.
     assert all(c.isprintable() or c == "\u200d" for g in gui for c in g)
+
+
+# -- partial export copies; the server's error log -----------------------------------------------------
+
+def test_failed_export_copy_leaves_no_partial_file(server, env, fat_image, monkeypatch):
+    """A copy that fails part way (a read error, a cancel) leaves nothing at the destination."""
+    from cdexp import files
+
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    big = next(row for row in server.json("GET", vol_url("t", label, "ls", path="/"))
+               if row["name"].lower() == "big.bin")
+
+    def failing_extract(volume, disk, entry, out, **kwargs):
+        out.write(b"partial")
+        raise ValueError("corrupt compression unit")
+
+    monkeypatch.setattr(files, "extract", failing_extract)
+    out = env / "export"
+    job = server.json("POST", vol_url("t", label, "export"), {"paths": [big["path"]], "output": str(out)},
+                      expect=202)["job"]
+    done = server.wait_job(job["id"])
+    assert "corrupt compression unit" in done["message"] and "partial copy was removed" in done["message"]
+    assert not (out / big["path"].lstrip("/")).exists()
+
+
+def test_internal_error_log_is_escaped(server, monkeypatch, capsys):
+    """Unexpected errors are logged on the terminal; evidence text in them must not reach it raw."""
+    def boom(*args, **kwargs):
+        raise ValueError("name \x1b]0;owned\x07‮exe.txt\nfake line")
+
+    monkeypatch.setattr(server.app, "list_disks", boom)
+    response, _ = server.request("GET", "/api/disks")
+    assert response.status == 500
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "‮" not in err and "\\x1b]0;owned" in err and "fake line" in err
+    assert err.count("\n") == 1

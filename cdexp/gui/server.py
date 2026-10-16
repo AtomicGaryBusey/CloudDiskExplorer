@@ -339,7 +339,7 @@ class App:
             raise
         except Exception as exc:
             # Fixed text only: an unexpected exception could carry key material.
-            print(f"cdexp gui: unlock {label}: {type(exc).__name__}", file=sys.stderr)
+            print(cli._printable(f"cdexp gui: unlock {label}: {type(exc).__name__}"), file=sys.stderr)
             raise ApiError(500, "unlock failed unexpectedly", "internal") from None
 
     # -- index -------------------------------------------------------------------------------
@@ -943,7 +943,9 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as exc:
-            print(scrub(f"cdexp gui: {method} {raw}: {type(exc).__name__}: {exc}"), file=sys.stderr)
+            # Escaped like the CLI's output: the text can quote evidence names (control and bidi characters).
+            print(cli._printable(scrub(f"cdexp gui: {method} {raw}: {type(exc).__name__}: {exc}")),
+                  file=sys.stderr)
             self._error(500, f"{type(exc).__name__}: {exc}", "internal")
 
     def _api(self, method, parts, query):
@@ -1230,8 +1232,8 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             return  # the client went away
         except Exception as exc:
-            print(scrub(f"cdexp gui: {self.command} {urlsplit(self.path).path}: download cut short: "
-                        f"{type(exc).__name__}: {exc}"), file=sys.stderr)
+            print(cli._printable(scrub(f"cdexp gui: {self.command} {urlsplit(self.path).path}: download cut short: "
+                                       f"{type(exc).__name__}: {exc}")), file=sys.stderr)
             self._abort()
             return
         if chunked:
