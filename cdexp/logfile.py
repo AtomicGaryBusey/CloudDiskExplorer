@@ -112,6 +112,9 @@ def read(data: bytes) -> Log:
     # version 1.x, the two pages that hold copies of the log's tail.
     first_page = 2 * system_page + (2 * log_page if major < 2 else 0)
     records: dict[int, LogRecord] = {}
+    # A page continues at most one record. Records never share a continuation page in a real log, and
+    # without this a crafted one could have every page start a 1 MiB record over the same pages after it.
+    continued: set[int] = set()
     for off, page in pages.items():
         if off < first_page:
             continue
@@ -122,18 +125,22 @@ def read(data: bytes) -> Log:
                     or length > 1 << 20:
                 pos += 8  # not a record header: the rest of a record from the page before, or unused space
                 continue
-            body = page[pos + 0x30 : pos + 0x30 + length]
-            current = off
-            while len(body) < length:  # the record continues on the following pages
+            parts = [page[pos + 0x30 : pos + 0x30 + length]]
+            have = len(parts[0])
+            current, used = off, []
+            while have < length:  # the record continues on the following pages
                 current += log_page
                 if current + log_page > len(data):
                     current = first_page
                 following = pages.get(current)
-                if following is None or current == off:
-                    break
-                body += following[data_offset : data_offset + length - len(body)]
-            if len(body) == length:
-                records[lsn] = LogRecord(lsn, previous, undo_next, kind, tid, flags, body)
+                if following is None or current == off or current in continued or current in used:
+                    break  # missing, or already the continuation of another record (an earlier pass's)
+                used.append(current)
+                parts.append(following[data_offset : data_offset + length - have])
+                have += len(parts[-1])
+            if have == length:
+                continued.update(used)
+                records[lsn] = LogRecord(lsn, previous, undo_next, kind, tid, flags, b"".join(parts))
             pos += (0x30 + length + 7) & ~7
     return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)])
 

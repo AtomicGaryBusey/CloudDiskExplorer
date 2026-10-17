@@ -178,3 +178,24 @@ def test_cli_lists_one_record(tmp_path, monkeypatch, capsys):
     hidden = [r for r in rows if r["details"] == "attributes ARCHIVE -> HIDDEN"]
     assert len(hidden) == 1 and hidden[0]["file_attributes"] == "HIDDEN"
     assert hidden[0]["changed"] == "2026-10-17T03:53:13.6222790Z"
+
+
+def test_pages_continue_one_record_only():
+    """A crafted log where every page starts a record spanning the eight pages after it: each page is joined to
+    one record at most, so the bodies cannot add up to more than the log (without that, all 64 records join)."""
+    import struct
+
+    page_size, pages, length = 4096, 64, 8 * 4096
+    data = bytearray(4 * page_size + pages * page_size)
+    data[:4] = b"RSTR"
+    struct.pack_into("<HH", data, 4, 0x28, 1)  # an update sequence array with no sectors to fix
+    struct.pack_into("<IIHhh", data, 0x10, page_size, page_size, 0x30, 1, 1)
+    struct.pack_into("<I", data, 0x30 + 0x10, 64 - 19)
+    struct.pack_into("<H", data, 0x30 + 0x26, 0x40)
+    for i in range(pages):
+        off = 4 * page_size + i * page_size
+        data[off : off + 4] = b"RCRD"
+        struct.pack_into("<HH", data, off + 4, 0x28, 1)
+        struct.pack_into("<QQQIHHIIH", data, off + 0x40, (off + 0x40) >> 3, 0, 0, length, 0, 0, 1, 0, 0)
+    log = logfile.read(bytes(data))
+    assert log.records and sum(len(r.body) for r in log.records) <= len(data)
