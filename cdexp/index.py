@@ -317,8 +317,9 @@ def _resolve_nonresident_reparse(volume: Volume, disk, parsed: dict, log) -> Non
             disk.prefetch_ranges(ranges)
     for seg in pending:
         try:
-            value = fs.mft.get(seg).open("", code).read()
-            parsed[seg].reparse_tag, parsed[seg].link = parse_reparse(value) if len(value) >= 8 else (-1, None)
+            value = fs.mft.get(seg).open("", code).read(16 * 1024 + 1)  # MAXIMUM_REPARSE_DATA_BUFFER_SIZE
+            ok = 8 <= len(value) <= 16 * 1024
+            parsed[seg].reparse_tag, parsed[seg].link = parse_reparse(value) if ok else (-1, None)
         except Exception:
             parsed[seg].reparse_tag = -1
 

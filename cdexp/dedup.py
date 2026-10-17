@@ -47,6 +47,9 @@ _SMAP_ENTRY = struct.Struct("<IIIIQ32sII")  # a stream map entry: 64 bytes
 _UNIT_SHIFT = 12                            # recall bitmaps: one bit per 4 KiB
 _BITMAP = 4096                              # a bitmap page: 4,092 bytes of bits and a CRC-32
 _CHUNK_CACHE = 8
+_CHUNK_MAX = 1 << 20                        # a chunk's size, stored or not (Windows' are 32-128 KiB)
+REPARSE_MAX = 16 * 1024                     # MAXIMUM_REPARSE_DATA_BUFFER_SIZE
+_MALFORMED = (struct.error, ValueError, IndexError, KeyError, OverflowError)
 
 
 class DedupError(ContentsUnavailable):
@@ -149,6 +152,8 @@ def _records_0103(body: bytes) -> Reparse:
     dedup = _record(file[8][1], b"DdRp")
     if len(dedup) < 3 or len(dedup[2][1]) != _ENTRY.size or len(recall) < 3:
         raise DedupError("reparse data: unexpected RbRp or DdRp record")
+    if len(file[2][1]) != 16 or any(len(recall[i][1]) != 4 for i in (1, 2)):
+        raise DedupError("reparse data: unexpected FeRp or RbRp entry")
     shift, depth = (struct.unpack_from("<I", recall[i][1])[0] for i in (1, 2))
     bitmap = next((value for kind, value in recall[5:] if kind == 13 and len(value) == _BITMAP), None)
     return Reparse(0x0103, _guid(file[2][1]), [_stream_ref(dedup[2][1])], shift, depth, bitmap)
@@ -156,7 +161,14 @@ def _records_0103(body: bytes) -> Reparse:
 
 def parse_reparse(value: bytes) -> Reparse:
     """The reparse point of a deduplicated file (tag, length, reserved, then the data)."""
-    if len(value) < 16:
+    try:
+        return _parse_reparse(value)
+    except _MALFORMED as exc:
+        raise DedupError(f"reparse data malformed ({type(exc).__name__})") from None
+
+
+def _parse_reparse(value: bytes) -> Reparse:
+    if len(value) < 16 or len(value) > REPARSE_MAX:
         raise DedupError("reparse data too short")
     tag, length = struct.unpack_from("<IH", value)
     if tag != TAG or 8 + length > len(value) or length < 8:
@@ -272,7 +284,7 @@ class ChunkStore:
         chunks, previous = [], ref.begin
         for i in range((ref.smap_size - 8) // _SMAP_ENTRY.size):
             sequence, cid, data_offset, generation, end, digest, size, _u = _SMAP_ENTRY.unpack_from(smap, 8 + 64 * i)
-            if end <= previous or end > ref.end or size > end - previous or size > 1 << 20:
+            if end <= previous or end > ref.end or size > end - previous or end - previous > _CHUNK_MAX:
                 raise DedupError(f"stream map {ref.sequence}: entry {i} out of order")
             chunks.append(_Chunk((cid, generation), data_offset, end, size, sequence, digest))
             previous = end
@@ -328,16 +340,29 @@ def _decompress(method: int, data: bytes, size: int) -> bytes:
         elif method == 3:
             out = xpress.decompress(data, size)
         elif method == 1:
-            from dissect.util.compression import lznt1
-
-            out = lznt1.decompress(data)
+            out = _lznt1(data, size)
         else:
             raise DedupError(f"chunk compression method {method}: not known")
-    except ValueError as exc:
+    except _MALFORMED as exc:
         raise DedupError(f"chunk does not decompress: {exc}") from None
     if len(out) != size:
         raise DedupError(f"chunk decompresses to {len(out)} bytes, not {size}")
     return out
+
+
+def _lznt1(data: bytes, size: int) -> bytes:
+    """LZNT1, one 4 KiB block at a time (dissect's decoder has no output limit): stops past `size` bytes."""
+    from dissect.util.compression import lznt1
+
+    out, pos = bytearray(), 0
+    while pos + 2 <= len(data) and len(out) <= size:
+        header = struct.unpack_from("<H", data, pos)[0]
+        if header == 0:
+            break
+        block = data[pos:pos + 2 + (header & 0xFFF) + 1]
+        out += lznt1.decompress(block)[:4096]
+        pos += len(block)
+    return bytes(out)
 
 
 def _bits(page: bytes) -> list[int]:
@@ -418,7 +443,10 @@ class DedupFile(io.RawIOBase):
         start, end = self._pos, min(self.size, self._pos + n)
         if start >= end:
             return b""
-        data = bytearray(self._from_store(start, end))
+        try:
+            data = bytearray(self._from_store(start, end))
+        except _MALFORMED as exc:
+            raise DedupError(f"chunk store malformed ({type(exc).__name__})") from None
         unit = 1 << _UNIT_SHIFT
         first = bisect.bisect_left(self.recalled, start >> _UNIT_SHIFT)
         for number in self.recalled[first:]:
@@ -446,4 +474,7 @@ def open_file(fs, record, value: bytes, size: int) -> DedupFile:
     store = stores.get(reparse.store)
     if store is None:
         store = stores[reparse.store] = ChunkStore(fs, reparse.store)
-    return DedupFile(store, reparse, size, record.open())
+    try:
+        return DedupFile(store, reparse, size, record.open())
+    except _MALFORMED as exc:
+        raise DedupError(f"chunk store malformed ({type(exc).__name__})") from None

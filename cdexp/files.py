@@ -45,8 +45,8 @@ def _special_ntfs_contents(fs, record, entry):
         # The index has no tag (an index from before non-resident reparse points were read): take it from the
         # record, so a reparse point's sparse $DATA is never read as the file's contents.
         try:
-            value = record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read()
-            tag = struct.unpack_from("<I", value)[0] if len(value) >= 4 else -1
+            value = record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read(16 * 1024 + 1)
+            tag = struct.unpack_from("<I", value)[0] if 4 <= len(value) <= 16 * 1024 else -1
         except Exception:
             tag = -1
     if tag == -1:
@@ -76,7 +76,7 @@ def _special_ntfs_contents(fs, record, entry):
         from . import dedup
 
         try:
-            value = record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read()
+            value = record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read(dedup.REPARSE_MAX + 1)
             stream = dedup.open_file(fs, record, value, entry["size"] or 0)
         except dedup.DedupError as exc:
             raise ContentsUnavailable(f"Data Deduplication: {exc}") from None

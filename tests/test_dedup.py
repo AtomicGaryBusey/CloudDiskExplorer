@@ -11,6 +11,7 @@ import hashlib
 import json
 import lzma
 import struct
+import zlib
 
 import pytest
 
@@ -147,3 +148,42 @@ def test_reparse_data_is_checked():
         dedup.parse_reparse(bytes(value))
     with pytest.raises(dedup.DedupError):
         dedup.parse_reparse(b"\x13\x00\x00\x80" + bytes(4))
+
+
+def test_malformed_reparse_data_only_raises_dedup_error(images):
+    """Random damage to real reparse data (both formats) gives DedupError, never another exception."""
+    import random
+
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    rng = random.Random(17)
+    for version in VERSIONS:
+        fs = _volume(images[version]).fs
+        for name in ("random.bin", "text.txt"):
+            value = fs.mft.get(name).open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read()
+            for _ in range(300):
+                damaged = bytearray(value)
+                for _ in range(rng.randrange(1, 6)):
+                    damaged[rng.randrange(8, len(damaged))] = rng.randrange(256)
+                if rng.random() < 0.3:
+                    damaged = damaged[:rng.randrange(len(damaged))]
+                # Keep the CRC-32s right half of the time, so the damage reaches the parsers behind them.
+                if rng.random() < 0.5 and len(damaged) > 16:
+                    length = min(struct.unpack_from("<H", damaged, 4)[0], len(damaged) - 8)
+                    struct.pack_into("<I", damaged, 8 + length - 4, zlib.crc32(bytes(damaged[8:8 + length - 4])))
+                try:
+                    dedup.parse_reparse(bytes(damaged))
+                except dedup.DedupError:
+                    pass
+    with pytest.raises(dedup.DedupError):
+        dedup.parse_reparse(bytes(dedup.REPARSE_MAX + 1))
+
+
+def test_lznt1_is_read_a_block_at_a_time():
+    stored = bytes(range(256)) * 16                       # 4 KiB
+    block = struct.pack("<H", 0x3000 | (len(stored) - 1)) + stored  # an uncompressed LZNT1 block
+    assert dedup._decompress(1, block * 3, 3 * 4096) == stored * 3
+    # More blocks than the chunk's size: decoding stops after the size, and the length check refuses it.
+    assert len(dedup._lznt1(block * 1000, 8192)) == 3 * 4096
+    with pytest.raises(dedup.DedupError, match="decompresses to"):
+        dedup._decompress(1, block * 1000, 8192)
