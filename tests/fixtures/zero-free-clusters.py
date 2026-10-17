@@ -1,14 +1,16 @@
 """Zero the free clusters of an NTFS volume inside a disk image, in place.
 
-Used for tests/fixtures/timecheck.vhd.gz and history.vhd.gz: Windows' `create vdisk type=fixed` doesn't
-zero the new file, so the free space of the test volume held stale data from the host disk, and neither
-does Volume Shadow Copy when it preallocates its storage. Zeroing every cluster that $Bitmap marks free,
-the gap before the partition, and the shadow storage that no shadow copy uses keeps the fixtures small
-and free of unrelated data; NTFS structures, files and shadow copies read the same.
+Used for tests/fixtures/timecheck.vhd.gz, history.vhd.gz and dedup-*.vhd.xz: Windows' `create vdisk type=fixed`
+doesn't zero the new file, so the free space of the test volume held stale data from the host disk, and neither
+does Volume Shadow Copy when it preallocates its storage. Zeroing every cluster that $Bitmap marks free, the gap
+before the partition (on a GPT disk, after the GPT and its partition entries), and the shadow storage that no
+shadow copy uses keeps the fixtures small and free of unrelated data; NTFS structures, files and shadow copies
+read the same.
 
     python3 tests/fixtures/zero-free-clusters.py IMAGE PARTITION_OFFSET
 """
 
+import struct
 import sys
 
 from dissect.ntfs import NTFS
@@ -91,8 +93,15 @@ def main(path: str, partition: int) -> None:
                 fh.seek(offset)
                 fh.write(b"\0" * cluster)
                 zeroed += 1
+        gap = 512  # between the MBR and the partition; on a GPT disk, after the header and its partition entries
         fh.seek(512)
-        fh.write(b"\0" * (partition - 512))  # between the MBR and the partition
+        header = fh.read(92)
+        if header[:8] == b"EFI PART":
+            entries_lba, count, size = struct.unpack_from("<QII", header, 0x48)
+            gap = max(gap, entries_lba * 512 + count * size)
+        if gap < partition:
+            fh.seek(gap)
+            fh.write(b"\0" * (partition - gap))
         shadow = zero_unused_shadow_storage(fh, partition, fs)
     print(f"zeroed {zeroed} free clusters and {shadow} unused shadow-storage blocks")
 
