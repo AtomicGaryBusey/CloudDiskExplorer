@@ -9,7 +9,8 @@ The file: two restart pages (RSTR), then log record pages (RCRD), each fixed up 
 record's LSN encodes its file offset, so a record is accepted only where its LSN maps back to the place it
 was found: copies of pages (the tail copies after the restart pages, stale pages left by earlier passes of
 the log) never pass. Older records that the current pass of the log has not overwritten yet do pass, and
-are real: they come from earlier passes. A record that does not fit on its page continues on the next one.
+are real: they come from earlier passes. A record that does not fit on its page continues on the next one;
+where two records claim the same page, the newer one has it, and the other is reported in `Log.unjoined`.
 
 Layouts and operation names: ntfs-3g's logfile.h and ntfsrecover.h (GPLv2+, Anton Altaparmakov and
 Jean-Pierre André), used as a reference only. Checked against a volume made by Windows
@@ -77,6 +78,9 @@ class Log:
     current_lsn: int
     log_page: int
     records: list[LogRecord]   # by LSN
+    # Records that run onto pages a newer record continues on, or onto missing pages: their header is in the
+    # log, their body is not (whole). By LSN.
+    unjoined: list[int] = field(default_factory=list)
 
 
 def read(data: bytes) -> Log:
@@ -96,7 +100,7 @@ def read(data: bytes) -> Log:
     current_lsn = struct.unpack_from("<Q", ra, 0)[0]
     seq_bits = struct.unpack_from("<I", ra, 0x10)[0]
     data_offset = struct.unpack_from("<H", ra, 0x26)[0]
-    if not 8 < seq_bits < 64 or not 0x28 <= data_offset < log_page:
+    if not 8 < seq_bits < 64 or not 0x28 <= data_offset <= log_page // 2:
         raise ValueError("unexpected LFS restart area")
 
     def offset_of(lsn: int) -> int:
@@ -112,9 +116,10 @@ def read(data: bytes) -> Log:
     # version 1.x, the two pages that hold copies of the log's tail.
     first_page = 2 * system_page + (2 * log_page if major < 2 else 0)
     records: dict[int, LogRecord] = {}
-    # A page continues at most one record. Records never share a continuation page in a real log, and
-    # without this a crafted one could have every page start a 1 MiB record over the same pages after it.
-    continued: set[int] = set()
+    # Records that run past their page, joined in a second pass. Only one per page: such a record ends the
+    # page's scan. In a real log each page continues one record; where two claim a page (an earlier pass's
+    # record whose pages the current pass has since written over), the newer record has it.
+    spanning = []
     for off, page in pages.items():
         if off < first_page:
             continue
@@ -125,24 +130,38 @@ def read(data: bytes) -> Log:
                     or length > 1 << 20:
                 pos += 8  # not a record header: the rest of a record from the page before, or unused space
                 continue
-            parts = [page[pos + 0x30 : pos + 0x30 + length]]
-            have = len(parts[0])
-            current, used = off, []
-            while have < length:  # the record continues on the following pages
+            header = LogRecord(lsn, previous, undo_next, kind, tid, flags, page[pos + 0x30 : pos + 0x30 + length])
+            if len(header.body) == length:
+                records[lsn] = header
+            else:
+                spanning.append((header, off, length))
+            pos += (0x30 + length + 7) & ~7
+    record_pages = (len(data) - first_page) // log_page
+    per_page = log_page - data_offset
+    continued: set[int] = set()
+    unjoined = []
+    for header, off, length in sorted(spanning, key=lambda item: -item[0].lsn):
+        parts, have = [header.body], len(header.body)
+        needed = -(-(length - have) // per_page)
+        current, used = off, []
+        if needed < record_pages:
+            for _ in range(needed):
                 current += log_page
                 if current + log_page > len(data):
                     current = first_page
                 following = pages.get(current)
-                if following is None or current == off or current in continued or current in used:
-                    break  # missing, or already the continuation of another record (an earlier pass's)
+                if following is None or current in continued:
+                    break
                 used.append(current)
                 parts.append(following[data_offset : data_offset + length - have])
                 have += len(parts[-1])
-            if have == length:
-                continued.update(used)
-                records[lsn] = LogRecord(lsn, previous, undo_next, kind, tid, flags, b"".join(parts))
-            pos += (0x30 + length + 7) & ~7
-    return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)])
+        if have == length:
+            continued.update(used)
+            header.body = b"".join(parts)
+            records[header.lsn] = header
+        else:
+            unjoined.append(header.lsn)
+    return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)], sorted(unjoined))
 
 
 def read_logfile(data: bytes) -> dict[int, bytes]:

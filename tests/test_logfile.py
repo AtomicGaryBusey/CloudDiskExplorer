@@ -70,6 +70,7 @@ def test_restart_area_and_records(decoded):
     log, ops = decoded
     assert log.version == (1, 1) and log.log_page == 4096
     assert log.records[-1].lsn == log.current_lsn
+    assert log.unjoined == []
     # 536 client records: a page that begins with the end of the record before it is read too (an earlier
     # reader stopped at such a page and found 185).
     assert sum(r.kind == logfile.CLIENT_RECORD for r in log.records) == 536
@@ -199,3 +200,6 @@ def test_pages_continue_one_record_only():
         struct.pack_into("<QQQIHHIIH", data, off + 0x40, (off + 0x40) >> 3, 0, 0, length, 0, 0, 1, 0, 0)
     log = logfile.read(bytes(data))
     assert log.records and sum(len(r.body) for r in log.records) <= len(data)
+    # The newest record has its pages; each one that lost a page to it is reported, not dropped silently.
+    assert log.records[-1].lsn == (4 * page_size + (pages - 1) * page_size + 0x40) >> 3
+    assert len(log.records) + len(log.unjoined) == pages

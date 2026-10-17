@@ -1459,7 +1459,9 @@ and decodes what it can: index entries added and deleted (the name, the director
 `$FILE_NAME` times), new MFT records (their sequence number and name), attributes created and deleted, and
 writes to `$STANDARD_INFORMATION` (the times and file attributes they set). The log is circular, so it holds
 the most recent changes only. Its records carry no time of their own: the times listed are the ones the
-logged bytes write.
+logged bytes write. A record that runs onto the next pages is joined from them; where an older record runs
+onto pages that a newer one now continues on, the newer one has them, and `logfile` says how many older
+records it could not list whole (with their LSNs).
 
 | Column | Meaning |
 |---|---|

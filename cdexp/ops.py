@@ -360,6 +360,10 @@ def run_logfile(session, opts, log) -> Result:
                             f"LSN {first} to {last}; current LSN {lfs.current_lsn})")
         result.notes.append("the log is circular: it holds the most recent changes only; the times are the ones "
                             "the logged bytes write, not when the records were written")
+        if lfs.unjoined:
+            shown = ", ".join(map(str, lfs.unjoined[:5])) + (", ..." if len(lfs.unjoined) > 5 else "")
+            result.notes.append(f"{len(lfs.unjoined)} records not listed: they run onto pages a newer record "
+                                f"continues on, or onto missing pages, so only their start is in the log (LSN {shown})")
 
     def as_csv(rows, _summary):
         yield _csv_line(LOGFILE_COLUMNS)
