@@ -9,7 +9,8 @@ measured and validated.
 - The "VhdePref" list that marketplace images carry is used by the Azure host: VMs from an Ubuntu 24.04 gallery
   image with the list zeroed booted in 74.1 s on average, against 60.6-62.6 s with it intact (30 VMs, ranges not
   overlapping), and Microsoft's patent US 10,303,486 describes the mechanism. The list survives capture into an
-  Azure Compute Gallery image; capture does not add one.
+  Azure Compute Gallery image; capture does not add one, but Azure VM Image Builder's documented "VM boot
+  optimization" (`optimize.vmBoot`) does: an AlmaLinux 9 image built with it gained a list (2026-10-17).
 - The identifier at 64 KiB is one value for a group of images, not per OS family as first written: the SQL Server
   image on Windows Server 2022 has its own, and Debian 12, AlmaLinux 9 and Azure Linux 3 have none. `check-disk`
   says so. Details: [docs/findings/azure-undocumented-disk-structures.md](docs/findings/azure-undocumented-disk-structures.md).

@@ -4,9 +4,8 @@ Status: **the prefetch list is explained; the identifier's meaning is still open
 and 2026-10-16). `cdexp check-disk` found them while listing what was written outside the partitions of seven
 Azure managed-disk snapshots. Microsoft documents neither structure's format nor that marketplace images carry
 them; a web search for the markers and identifiers found nothing. What is public: a Microsoft patent describes
-the prefetch mechanism, and Azure VM Image Builder documents an opt-in "VM boot optimization" for gallery images
-that may be the customer-facing side of it (see below). A timing experiment shows the Azure host uses the list
-(2026-10-16). Everything here is observation and experiment, with the evidence for each conclusion.
+the prefetch mechanism, and Azure VM Image Builder documents an opt-in "VM boot optimization" for gallery images,
+which writes the list (tested 2026-10-17). A timing experiment shows the Azure host uses the list (2026-10-16). Everything here is observation and experiment, with the evidence for each conclusion.
 
 ## What they are
 
@@ -79,8 +78,14 @@ whether the identifier at 64 KiB is such a value is not known.
 Image Builder](https://learn.microsoft.com/azure/virtual-machines/vm-boot-optimization) is an opt-in setting
 (`optimize.vmBoot`) that "improves virtual machine creation time by updating the gallery image to optimize the
 image for a faster boot time". The OS VHD is copied to a Microsoft subscription for it, which takes about 20
-minutes for a 30 GB Linux image and 34 minutes for a 127 GB Windows image. That it writes the `Pref` list is
-likely but not tested; an image without a list (AlmaLinux 9) built with the option would show it.
+minutes for a 30 GB Linux image and 34 minutes for a 127 GB Windows image.
+
+**That feature writes the list (2026-10-17).** AlmaLinux 9 from the marketplace has neither the identifier nor a
+list. Built into a gallery image by Image Builder with `optimize.vmBoot` enabled and no customization (in
+eastus2; the run took 20 minutes), it came out with a `Pref` list of 385 records at 0x20000, whose build time,
+2026-10-17 02:38:59 UTC, falls inside the run (02:28-02:48). In the first and last 4 MiB that is the only
+difference from a disk made from the marketplace image: 1,828 bytes, all within 0x20000-0x20e55. No identifier
+was added, so the identifier comes from somewhere else, perhaps the marketplace publishing pipeline.
 
 **A timing experiment shows the host uses it, for customers' gallery images too.** Ubuntu 24.04
 (24.04.202609040) in four forms, each used to create Standard_D2s_v3 VMs (Trusted Launch, Standard SSD) in
@@ -116,14 +121,22 @@ as in the patent; it is an inference.
 In the project backlog, [TODO.md](../../TODO.md) (Research).
 
 - **The identifier at 64 KiB**: one constant for a group of images (Windows Server and Windows client share one;
-  SQL Server on Windows has another); present in the image, independent of the prefetch list. What reads it,
-  and what it names (an image pipeline, an offer family, the OS type in the patent's request), is not known.
-- **Whether Image Builder's VM boot optimization writes the `Pref` list**: build an AlmaLinux 9 image with
-  `optimize.vmBoot` enabled and read the result.
+  SQL Server on Windows has another); present in the image, independent of the prefetch list, and not added by
+  Image Builder's VM boot optimization. What writes and reads it, and what it names (a marketplace pipeline, an
+  offer family, the OS type in the patent's request), is not known.
 - **The prefetch list on Windows images**: the timing experiment used Ubuntu; a Windows image, whose list is
   much larger (8,000 to 19,000 extents), was not timed.
 
 ## Experiments (log)
+
+### 2026-10-17: Azure VM Image Builder's VM boot optimization
+
+An image template in AzureVhdExplorer (eastus2): source AlmaLinux 9 (`almalinux:almalinux-x86_64:9-gen2`, latest),
+no customization, `optimize.vmBoot` enabled, distributed to a test gallery; a user-assigned identity with
+Contributor on the resource group. The first run failed: Image Builder needs the `Microsoft.ContainerInstance`
+provider, which the owner then registered (with `Microsoft.VirtualMachineImages`). A disk from the result and a
+disk from the marketplace image were read as in the survey. The template (with Image Builder's staging resource
+group), the gallery, the disks, the identity and its role assignment were deleted afterwards.
 
 ### 2026-10-16: identifier survey, capture, and boot timing
 
