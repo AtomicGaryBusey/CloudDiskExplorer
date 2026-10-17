@@ -15,7 +15,8 @@ directly (SetMace, a hex editor, a driver) changes the bytes and nothing else. T
    time); anything else is flagged (one file, a rewritten license tag, on a clean Server 2022 volume).
 3. **The $LogFile transaction log.** Every MFT record header holds the LSN of the last logged change to
    it. When that change was a write of the record's $SI times, the bytes in the record must equal what
-   was logged. They did for every such record on three clean volumes (479 in all); a difference means
+   was logged. They did for every such file on three clean Server volumes (75, 1,614 and 1,513, measured
+   again on 2026-10-16 with cdexp/logfile.py's reader); a difference means
    the record was written outside NTFS. Only recently changed files are covered: the log is circular.
 
 The checks read about as much as building the index again (the $I30 index buffers of every directory,

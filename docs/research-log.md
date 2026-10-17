@@ -525,7 +525,28 @@ and GUI). Details: [findings](findings/refs-1x-2x-prior-work.md).
 **Not checked.** Whether 3.x truncates the same way before a delete. Our 3.x test volumes recover their deleted
 files from records that still hold the runs, and Nordvik et al.'s 3.2 image has no deleted file.
 
-## 28. Open questions
+## 28. The `check-times` log baseline, measured again
+
+The `$LogFile` check was first measured with a reader that stopped at any log page beginning with the end
+of the record before it. `cdexp logfile` brought a reader without that gap, which also reads the copies of
+log pages before the circular area (LFS 2.0's fast pages). On 2026-10-16 we ran `check-times` again on the
+same three clean Azure system volumes, and the first reader too, for comparison (the same snapshots, read
+from this Mac; read access granted for the run and revoked after):
+
+| | Server 2016 | Server 2019 | Server 2022 |
+|---|---|---|---|
+| Log records read, first reader | 26,966 | 63,759 | 138,999 |
+| Log records read, now | 94,133 | 209,298 | 427,716 |
+| Files whose creation the log holds, first reader | 25 | 520 | 457 |
+| Files whose creation the log holds, now | 75 | 1,614 | 1,513 |
+| Findings (both readers) | 0 | 0 | 0 |
+
+The first reader reproduced the first measurement exactly. All three logs are LFS 1.1 (the VMs were shut down
+cleanly before the snapshots); fast pages left from while they ran held 17 and 27 records on two of them. No
+record was left unjoined. So the check covers about three times as many files, with no false finding.
+Details: [findings](findings/ntfs-timestamps-on-real-systems.md#catching-direct-mft-writes-cdexp-check-times).
+
+## 29. Open questions
 
 - Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
   higher.

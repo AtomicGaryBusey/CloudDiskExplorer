@@ -1748,7 +1748,7 @@ $ cdexp check-times web01
 mftmirr: records compared 4
 i30: directories 30321; entries checked 250131; unreadable directories 0
 usn: journal records 234209; files created in the journal window 2545; journal window ...
-logfile: log records 63759; files whose creation the log still holds 520
+logfile: log records 209298; files whose creation the log still holds 1614
 1 finding(s):
 [i30] inconsistent: /Users/alice/Downloads/invoice.exe  @118804
     $SI created 2011-05-02T07:06:40.0000000Z, but the entry 'invoice.exe' in its directory's $I30 index

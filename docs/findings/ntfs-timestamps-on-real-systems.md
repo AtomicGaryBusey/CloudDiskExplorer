@@ -112,15 +112,20 @@ of them. We measured how closely each follows the MFT on the clean Server 2016, 
   modified, changed and accessed times are often updated without a log record, and so are created
   times set through the API by some installers and the ones tunneling restores. Comparing only the
   created time, and excusing the files the journal shows changing through the API or by tunneling, left
-  0 differences among 25 to 520 checkable files per volume. Our `$LogFile` parser (LFS 1.1 restart area,
-  RCRD pages with update sequence arrays, records spanning pages) is in `cdexp/timecheck.py`; dissect
-  has none.
+  0 differences among 75 to 1,614 checkable files per volume (Server 2016: 75, 2019: 1,614, 2022: 1,513;
+  measured again on 2026-10-16). The first measurement found 25 to 520: its reader skipped every log page
+  that begins with the end of the record before it, and read about a third of each log (26,966 of
+  94,133 records on Server 2016, 63,759 of 209,298 on 2019, 138,999 of 427,716 on 2022). Both readers
+  found no difference. Our `$LogFile` reader (`cdexp/logfile.py`: LFS 1.1 and 2.0, update sequence
+  arrays, records spanning pages, the copies of log pages before the circular area) is shared with
+  `cdexp logfile`; dissect has none.
 
 `check-times` runs all three (optional: it reads 110-185 MiB). The Windows-made fixture
 (`tests/azure/seed-timecheck.ps1`) is tampered the way SetMace does it in `tests/test_timecheck.py`:
 `$I30` catches every forged file, the journal catches those created in its window, and the log those
-whose creation it still holds. On the 24 MiB test volume the log had already wrapped past the first
-files created, which shows how short its memory is.
+whose creation it still holds: on the 24 MiB test volume, both forged files whose times were not also
+changed through the API. (With the first reader, the log seemed to have wrapped past the first file
+created; it had not.)
 
 ## Older copies: `check-times --history`
 
@@ -138,9 +143,10 @@ apart, file churn in between and after) shows what history adds. Three files cre
 the shadow copies were then forged as SetMace does. Without `--history`, only `$I30` caught them: the
 live journal and log had forgotten their creation. With it, the stitched journal (continuous from the
 volume's first record, across three copies) and the older MFTs caught all three too, and the API time
-change made between the copies was excused. The log added nothing: the first shadow copy's `$LogFile`
-held only 309 records in 47 pages, because Windows had reset it shortly before, so it no longer had the
-files' creation images. Logs are short-lived; journals are the history worth stitching.
+change made between the copies was excused. The first shadow copy's `$LogFile` (747 records, from
+shortly after Windows had reset it) still held the creation of the two files made before it, so the log
+caught those two as well; the first reader found 309 of its records and neither creation. Logs are
+short-lived; journals are the history worth stitching.
 
 The first run of that seed had more churn after the second shadow copy, and the live journal no longer
 overlapped the copy's: `--history` reported the gap and did not rely on the older records. Windows also
