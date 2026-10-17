@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "11"  # 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
+SCHEMA_VERSION = "12"  # 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 
@@ -289,6 +289,40 @@ def _resolve_nonresident_eas(volume: Volume, disk, parsed: dict, log) -> None:
             pass
 
 
+def _resolve_nonresident_reparse(volume: Volume, disk, parsed: dict, log) -> None:
+    """Read the tag (and link target) of records whose $REPARSE_POINT is not resident.
+
+    Data Deduplication writes its reparse points non-resident. A record whose reparse point can't be read gets
+    the tag -1, so its contents are refused rather than read from its (sparse) $DATA as zeros."""
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    from .mftfast import parse_reparse
+
+    pending = [seg for seg, rec in parsed.items() if rec.reparse_nonresident and rec.reparse_tag is None and rec.in_use]
+    if not pending:
+        return
+    fs = volume.fs
+    code = ATTRIBUTE_TYPE_CODE.REPARSE_POINT
+    if volume.is_contiguous:
+        ranges = []
+        for seg in pending:
+            try:
+                runs = fs.mft.get(seg).dataruns("", code)
+            except Exception:
+                continue
+            ranges += [(volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
+                       for lcn, count in runs if lcn is not None]
+        if ranges:
+            log(f"prefetching {len(pending)} non-resident reparse points")
+            disk.prefetch_ranges(ranges)
+    for seg in pending:
+        try:
+            value = fs.mft.get(seg).open("", code).read()
+            parsed[seg].reparse_tag, parsed[seg].link = parse_reparse(value) if len(value) >= 8 else (-1, None)
+        except Exception:
+            parsed[seg].reparse_tag = -1
+
+
 def _mft_prefetch_ranges(volume: Volume, fs, mft) -> list[tuple[int, int]]:
     """Disk ranges of $MFT to fetch before parsing it: its data runs, cut to the $DATA attribute's size and to the
     volume. The runs come from the evidence; a crafted record could otherwise name runs worth the whole disk (or
@@ -336,6 +370,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     clean = _Names()
     parsed = parse_mft(mft.open(), fs._record_size, corrupt=corrupt)
     _resolve_nonresident_eas(volume, disk, parsed, log)
+    _resolve_nonresident_reparse(volume, disk, parsed, log)
     for segment, record in parsed.items():
         records[segment] = (record.sequence, record.in_use, record.is_dir)
         si = record.si or (None, None, None, None)

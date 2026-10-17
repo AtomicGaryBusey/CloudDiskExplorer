@@ -1,4 +1,4 @@
-"""XPRESS Huffman (MS-XCA 2.2) decompression driven by the expected output size.
+"""XPRESS Huffman (MS-XCA 2.2) and plain LZ77 (MS-XCA 2.4) decompression driven by the expected output size.
 
 Reported upstream as fox-it/dissect.util#144.
 
@@ -94,3 +94,72 @@ def decompress(data: bytes, size: int) -> bytes:
                 out.append(out[start + i])
         # Each 64 KiB block starts on a fresh table; the bit reader restarts at the current input.
     return bytes(out[:size])
+
+
+def decompress_plain(data: bytes, size: int) -> bytes:
+    """Plain LZ77 (MS-XCA 2.4, COMPRESSION_FORMAT_XPRESS) into exactly `size` bytes; ValueError on corrupt input.
+
+    32-bit flag words say, from the high bit down, whether each item is a literal byte or a match: 16 bits of
+    offset and length, with longer lengths in a shared nibble, then a byte, a 16-bit and a 32-bit word."""
+    out = bytearray()
+    n = len(data)
+    pos = flags = flag_count = 0
+    half = -1  # where the nibble shared by two matches is, while its second half is unused
+    while len(out) < size:
+        if flag_count == 0:
+            if pos + 4 > n:
+                raise ValueError("XPRESS: truncated flags")
+            flags = struct.unpack_from("<I", data, pos)[0]
+            pos += 4
+            flag_count = 32
+        flag_count -= 1
+        if not flags >> flag_count & 1:
+            if pos >= n:
+                raise ValueError("XPRESS: truncated literal")
+            out.append(data[pos])
+            pos += 1
+            continue
+        if pos + 2 > n:
+            raise ValueError("XPRESS: truncated match")
+        match = struct.unpack_from("<H", data, pos)[0]
+        pos += 2
+        length, offset = match & 7, (match >> 3) + 1
+        if length == 7:
+            if half < 0:
+                if pos >= n:
+                    raise ValueError("XPRESS: truncated length")
+                length, half = data[pos] & 15, pos
+                pos += 1
+            else:
+                length, half = data[half] >> 4, -1
+            if length == 15:
+                if pos >= n:
+                    raise ValueError("XPRESS: truncated length")
+                length = data[pos]
+                pos += 1
+                if length == 255:
+                    if pos + 2 > n:
+                        raise ValueError("XPRESS: truncated length")
+                    length = struct.unpack_from("<H", data, pos)[0]
+                    pos += 2
+                    if length == 0:
+                        if pos + 4 > n:
+                            raise ValueError("XPRESS: truncated length")
+                        length = struct.unpack_from("<I", data, pos)[0]
+                        pos += 4
+                    if length < 22:
+                        raise ValueError("XPRESS: invalid length")
+                    length -= 22
+                length += 15
+            length += 7
+        length += 3
+        if offset > len(out):
+            raise ValueError("XPRESS: match before start of output")
+        length = min(length, size - len(out))
+        start = len(out) - offset
+        if offset >= length:
+            out += out[start:start + length]
+        else:
+            for i in range(length):
+                out.append(out[start + i])
+    return bytes(out)

@@ -406,7 +406,9 @@ and all three clouds' Linux sets. Sources for every AWS and Google Cloud path:
   original path to its output file.
 - Malformed MFT records are skipped and counted, rather than aborting the index. The ext, XFS,
   NTFS, GPT, WOF and Storage Spaces parsing paths are fuzzed (see [docs/testing.md](docs/testing.md#fuzzing)).
-- A file whose contents can't be read correctly (deduplicated, cloud placeholder, corrupt WOF data)
+- **Deduplicated files** (Windows Data Deduplication) are rebuilt from the volume's chunk store, every chunk checked
+  against its SHA-512 digest, including files written to since they were optimized.
+- A file whose contents can't be read correctly (cloud placeholder, corrupt WOF data, a damaged chunk store)
   is reported as an error and never extracted as zeros. Preallocated space (NTFS valid data length,
   XFS unwritten extents) reads as zeros, as the OS shows it, never as a deleted file's leftovers. EFS-encrypted files are exported as whole
   ciphertext blocks with their `$EFS` key blobs, and flagged in the manifest.

@@ -43,6 +43,6 @@ and decodes none of its 16 chunks correctly; the issue says so.
 
 | Type | What Cloud Disk Explorer does |
 |---|---|
-| Data Deduplication (`IO_REPARSE_TAG_DEDUP`) | The contents are in the chunk store (`System Volume Information\Dedup`). Cloud Disk Explorer raises a clear error |
+| Data Deduplication (`IO_REPARSE_TAG_DEDUP`) | The contents are in the chunk store (`System Volume Information\Dedup`). Cloud Disk Explorer rebuilds them ([findings](data-deduplication.md)) |
 | Cloud Files placeholder with no local data | Cloud Disk Explorer raises a clear error |
 | EFS-encrypted file (attribute `0x4000`) | The contents are ciphertext without the user's EFS key. Cloud Disk Explorer exports them with a warning and a manifest note |

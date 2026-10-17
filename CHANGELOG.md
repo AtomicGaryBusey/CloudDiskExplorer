@@ -5,6 +5,21 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Windows Data Deduplication
+- Deduplicated files are read: rebuilt from the volume's chunk store (`System Volume Information\Dedup`), every
+  structure checked (CRC-32s, CRC-64s, sequence numbers) and every chunk against its digest, the first 32 bytes of
+  its SHA-512 (`cdexp/dedup.py`). Files written to after they were optimized are part in the chunk store and part
+  recalled into the file; the recall bitmaps (in the reparse data on Server 2019+, in a `COW` file on 2016) say
+  which 4 KiB units come from where. Checked on volumes Windows Server 2016 and 2022 deduplicated: every file matches
+  Windows' SHA-256 (`tests/test_dedup.py`; [findings](docs/findings/data-deduplication.md)).
+- **Fixed: deduplicated files were exported as all zeros.** Windows stores their reparse point non-resident, and
+  the index read reparse tags from resident attributes only, so these files looked like ordinary sparse files and
+  their contents were read as zeros, with no error (the documented "clear error" never happened). The index now
+  reads non-resident reparse points (indexes are rebuilt once, schema 12), and reading a file checks its MFT record
+  for a reparse point the index does not know.
+- `tests/fixtures/zero-free-clusters.py` keeps a GPT disk's partition table (it zeroed everything before the
+  partition, which only suited MBR disks).
+
 ### NTFS `$LogFile` listing
 - `cdexp logfile` (and **$LogFile…** in the GUI's Analyze menu) lists NTFS's transaction log: each logged
   operation by NTFS's names, the MFT record it acts on, and what the logged bytes write: index entries added and

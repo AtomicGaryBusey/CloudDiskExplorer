@@ -1,0 +1,449 @@
+"""Windows Data Deduplication: the contents of a deduplicated NTFS file, rebuilt from the volume's chunk store.
+
+Data Deduplication (Windows Server 2012 and later) cuts a file into chunks of about 32-128 KiB, keeps each distinct
+chunk once in the chunk store under `System Volume Information\\Dedup\\ChunkStore\\{GUID}.ddp`, and replaces the
+file's data with a reparse point (tag 0x80000013) and sparse, unallocated clusters. Reading such a file means
+following the reparse data to a stream map and the stream map to the chunks:
+
+- The reparse data names the chunk store, a stream (its ID and sequence number) and where its stream map is.
+  Format 0x0102 (Windows Server 2012 R2, 2016) is a table of typed entries; 0x0103 (2019 and later) nests
+  records "FeRp", "RbRp" and "DdRp", each with a CRC-32 of its contents. Both end in a CRC-32 of the whole.
+- `Stream\\{ID}.{GENERATION}.ccc` holds the stream maps: a "Ckhr" header, then "Smap" and one 64-byte entry per
+  chunk (its container, offset, the end of the chunk in the file, its stored size and digest). A redirection
+  table ("Rrtl", at 0x3000) gives the current offset of a stream map that has moved.
+- `Data\\{ID}.{GENERATION}.ccc` holds the chunks: a "Ckhr" header, then the chunk, compressed (LZNT1, XPRESS,
+  XPRESS Huffman) unless compressing did not shrink it.
+- A file written to after it was optimized is "partly recalled": the 4 KiB units written since are in the
+  file's own clusters, and a bitmap says which they are, in the reparse data (2019 and later) or, with one more
+  level, in `COW\\{STREAM}\\{SEQUENCE}.00.RB` (2016).
+
+Everything is checked: each header's CRC-64 (the CRC-64/NVME polynomial from zero), each record's CRC-32, that the
+stream map and every chunk are the ones the entry before names, and each chunk's digest, which is the first 32
+bytes of its SHA-512. A file that cannot be rebuilt exactly raises DedupError; its contents are never guessed.
+
+Layouts: Jean-Pierre André's ntfs-3g deduplication plugin (dedup.c, GPLv2+, 2016-2018) and Stefano Moioli's
+ManagedDedup parser (MPL-2.0, 2026), both used as references only; github.com/smx-smx/ntfs-3g-dedup-plugin. The
+SHA-512 digests, the recall bitmaps and the COW bitmap file were found on our test volumes. Checked against
+volumes made by Windows Server 2016 and 2022 (tests/fixtures/dedup-2016.vhd.xz, dedup-2022.vhd.xz).
+"""
+
+from __future__ import annotations
+
+import bisect
+import hashlib
+import io
+import struct
+import uuid
+import zlib
+from collections import OrderedDict
+from dataclasses import dataclass, field
+
+from .files import ContentsUnavailable
+
+TAG = 0x80000013
+STORE = "System Volume Information/Dedup/ChunkStore"
+_ENTRY = struct.Struct("<IIIIIIII16sQQ")    # a stream reference: 64 bytes
+_SMAP_ENTRY = struct.Struct("<IIIIQ32sII")  # a stream map entry: 64 bytes
+_UNIT_SHIFT = 12                            # recall bitmaps: one bit per 4 KiB
+_BITMAP = 4096                              # a bitmap page: 4,092 bytes of bits and a CRC-32
+_CHUNK_CACHE = 8
+
+
+class DedupError(ContentsUnavailable):
+    """The deduplicated file cannot be rebuilt exactly (when it is opened, or as a chunk is read)."""
+
+
+def _crc64(data: bytes) -> int:
+    from .refs.minstore import _CRC64
+
+    crc = 0
+    for b in data:
+        crc = _CRC64[(crc ^ b) & 0xFF] ^ (crc >> 8)
+    return crc ^ 0xFFFFFFFFFFFFFFFF
+
+
+@dataclass
+class StreamRef:
+    sequence: int
+    stream_id: int
+    offset: int          # of the stream map's "Ckhr" in the stream file, when the file was optimized
+    smap_size: int
+    digest: bytes        # 16 bytes, also in the stream map's "Ckhr"
+    end: int
+    begin: int
+
+
+@dataclass
+class Reparse:
+    format: int
+    store: str                     # the chunk store's GUID, as in its folder name
+    refs: list[StreamRef]
+    recall_shift: int = _UNIT_SHIFT
+    recall_depth: int = 0
+    recall_bitmap: bytes | None = None   # the bitmap in the reparse data (one 4 KiB page), if the file was recalled
+
+
+def _guid(raw: bytes) -> str:
+    return "{" + str(uuid.UUID(bytes_le=raw)).upper() + "}"
+
+
+def _stream_ref(raw: bytes) -> StreamRef:
+    sequence, stream_id, offset, _u, _n, _cap, smap_size, _item, digest, end, begin = _ENTRY.unpack_from(raw)
+    return StreamRef(sequence, stream_id, offset, smap_size, digest, end, begin)
+
+
+def _table_0102(body: bytes) -> Reparse:
+    """Format 0x0102: (format, length, count), then `count` entries of (type, size, offset from the format)."""
+    if len(body) < 8:
+        raise DedupError("reparse data too short")
+    count = struct.unpack_from("<I", body, 4)[0]
+    if 8 + 8 * count > len(body):
+        raise DedupError("reparse data: entry table past its end")
+    guid, refs, bitmap, small = None, [], None, []
+    for i in range(count):
+        kind, size, offset = struct.unpack_from("<IHH", body, 8 + 8 * i)
+        if kind == 0 and size == 0:
+            continue
+        if offset + size > len(body):
+            raise DedupError("reparse data: entry past its end")
+        value = body[offset:offset + size]
+        if kind == 9 and size == 16:
+            guid = value
+        elif kind == 8 and size == _ENTRY.size:
+            refs.append(_stream_ref(value))
+        elif kind == 8 and size == _BITMAP:
+            bitmap = value
+        elif kind == 3 and size == 4:
+            small.append(struct.unpack_from("<I", value)[0])
+    if guid is None or not refs:
+        raise DedupError("reparse data without a chunk store or a stream")
+    shift, depth = (small + [_UNIT_SHIFT, 0])[:2]
+    return Reparse(0x0102, _guid(guid), refs, shift, depth, bitmap)
+
+
+def _record(blob: bytes, magic: bytes) -> list[tuple[int, bytes]]:
+    """A 0x0103 record: magic, CRC-32 of the rest; size, entry count; entries of (type, size, offset)."""
+    if len(blob) < 16 or blob[:4] != magic:
+        raise DedupError(f"reparse data: no {magic.decode()} record")
+    if zlib.crc32(blob[8:]) != struct.unpack_from("<I", blob, 4)[0]:
+        raise DedupError(f"reparse data: {magic.decode()} record fails its CRC-32")
+    count = struct.unpack_from("<H", blob, 14)[0]
+    out = []
+    for i in range(count):
+        if 16 + 8 * i + 8 > len(blob):
+            raise DedupError("reparse data: entry table past its end")
+        kind, size, offset = struct.unpack_from("<HHI", blob, 16 + 8 * i)
+        if kind == 0 and size == 0:
+            break
+        if offset + size > len(blob):
+            raise DedupError("reparse data: entry past its end")
+        out.append((kind, blob[offset:offset + size]))
+    return out
+
+
+def _records_0103(body: bytes) -> Reparse:
+    file = _record(body, b"FeRp")
+    if len(file) < 9 or file[2][0] != 12 or file[7][1][:4] != b"RbRp" or file[8][1][:4] != b"DdRp":
+        raise DedupError("reparse data: unexpected FeRp record")
+    recall = _record(file[7][1], b"RbRp")
+    dedup = _record(file[8][1], b"DdRp")
+    if len(dedup) < 3 or len(dedup[2][1]) != _ENTRY.size or len(recall) < 3:
+        raise DedupError("reparse data: unexpected RbRp or DdRp record")
+    shift, depth = (struct.unpack_from("<I", recall[i][1])[0] for i in (1, 2))
+    bitmap = next((value for kind, value in recall[5:] if kind == 13 and len(value) == _BITMAP), None)
+    return Reparse(0x0103, _guid(file[2][1]), [_stream_ref(dedup[2][1])], shift, depth, bitmap)
+
+
+def parse_reparse(value: bytes) -> Reparse:
+    """The reparse point of a deduplicated file (tag, length, reserved, then the data)."""
+    if len(value) < 16:
+        raise DedupError("reparse data too short")
+    tag, length = struct.unpack_from("<IH", value)
+    if tag != TAG or 8 + length > len(value) or length < 8:
+        raise DedupError("not a deduplication reparse point")
+    data = value[8:8 + length]
+    if zlib.crc32(data[:-4]) != struct.unpack_from("<I", data, length - 4)[0]:
+        raise DedupError("reparse data fails its CRC-32")
+    fmt = struct.unpack_from("<H", data)[0]
+    if fmt == 0x0102:
+        parsed = _table_0102(data[:-4])
+    elif fmt == 0x0103:
+        parsed = _records_0103(data[4:-4])
+    else:
+        raise DedupError(f"reparse data format {fmt:#06x}: not supported (no sample of it to check against)")
+    if parsed.recall_shift != _UNIT_SHIFT:
+        raise DedupError(f"recall unit 2^{parsed.recall_shift}: not supported (only 4 KiB units were seen)")
+    return parsed
+
+
+@dataclass
+class _Chunk:
+    container: tuple[int, int]
+    offset: int
+    end: int             # in the file, after this chunk
+    size: int            # as stored
+    sequence: int
+    digest: bytes
+
+
+@dataclass
+class ChunkStore:
+    """One chunk store of a volume: its stream and data containers, opened as they are needed."""
+    fs: object
+    guid: str
+    _files: dict = field(default_factory=dict)
+    _chunks: OrderedDict = field(default_factory=OrderedDict)
+
+    @property
+    def path(self) -> str:
+        return f"{STORE}/{self.guid}.ddp"
+
+    def _open(self, path: str):
+        if path not in self._files:
+            try:
+                self._files[path] = self.fs.mft.get(path).open()
+            except Exception as exc:
+                raise DedupError(f"chunk store file {path.split('/', 4)[-1]} not readable: {exc}") from None
+        return self._files[path]
+
+    def _read(self, path: str, offset: int, size: int) -> bytes:
+        fh = self._open(path)
+        fh.seek(offset)
+        data = fh.read(size)
+        if len(data) != size:
+            raise DedupError(f"chunk store file {path.split('/', 4)[-1]} ends at {offset + len(data)}")
+        return data
+
+    def _container(self, folder: str, prefix: str) -> str:
+        try:
+            names = list(self.fs.mft.get(f"{self.path}/{folder}").listdir().keys())
+        except Exception:
+            raise DedupError(f"chunk store {self.guid} not found on this volume") from None
+        found = sorted(n for n in names if n.lower().startswith(prefix) and n.lower().endswith(".ccc")
+                       and n.count(".") == 2)
+        if not found:
+            raise DedupError(f"chunk store container {folder}\\{prefix}*.ccc not found")
+        return f"{self.path}/{folder}/{found[-1]}"  # the newest generation
+
+    def _header(self, path: str, offset: int, kind: int, sequence: int, size: int) -> int:
+        """Check a "Ckhr" header; returns its length."""
+        head = self._read(path, offset, 0x30)
+        length = 0x30 + struct.unpack_from("<H", head, 0x12)[0]
+        if length > 0x200:
+            raise DedupError("chunk header too long")
+        head = self._read(path, offset, length)
+        magic, _version, seq, data_size, chunk_type = struct.unpack_from("<4sIIIH", head)
+        if magic != b"Ckhr" or chunk_type != kind or seq != sequence or data_size != size:
+            raise DedupError(f"no chunk {sequence} at {offset:#x} in {path.split('/')[-1]}")
+        if _crc64(head[:-8]) != struct.unpack_from("<Q", head, length - 8)[0]:
+            raise DedupError(f"chunk {sequence} header in {path.split('/')[-1]} fails its CRC-64")
+        return length
+
+    def _redirected(self, path: str, sequence: int) -> int | None:
+        """The offset the redirection table gives for a stream map that has moved."""
+        head = self._read(path, 0x3000, 0x20)
+        if head[:4] != b"Rrtl" or _crc64(head[:0x18]) != struct.unpack_from("<Q", head, 0x18)[0]:
+            return None
+        count, item = struct.unpack_from("<II", head, 8)
+        if item != 8 or count > 1 << 20:
+            return None
+        table = self._read(path, 0x3020, 8 * count)
+        for i in range(count):
+            seq, offset = struct.unpack_from("<II", table, 8 * i)
+            if seq == sequence:
+                return offset
+        return None
+
+    def stream_map(self, ref: StreamRef) -> list[_Chunk]:
+        path = self._container("Stream", f"{ref.stream_id:08x}.")
+        offset = ref.offset
+        try:
+            length = self._header(path, offset, 2, ref.sequence, ref.smap_size)
+        except DedupError:
+            offset = self._redirected(path, ref.sequence)
+            if offset is None:
+                raise
+            length = self._header(path, offset, 2, ref.sequence, ref.smap_size)
+        if self._read(path, offset + 0x38, 16) != ref.digest:
+            raise DedupError(f"stream map {ref.sequence} is not the one the file names")
+        smap = self._read(path, offset + length, ref.smap_size)
+        if smap[:4] != b"Smap" or (ref.smap_size - 8) % _SMAP_ENTRY.size:
+            raise DedupError(f"stream map {ref.sequence}: no Smap")
+        chunks, previous = [], ref.begin
+        for i in range((ref.smap_size - 8) // _SMAP_ENTRY.size):
+            sequence, cid, data_offset, generation, end, digest, size, _u = _SMAP_ENTRY.unpack_from(smap, 8 + 64 * i)
+            if end <= previous or end > ref.end or size > end - previous or size > 1 << 20:
+                raise DedupError(f"stream map {ref.sequence}: entry {i} out of order")
+            chunks.append(_Chunk((cid, generation), data_offset, end, size, sequence, digest))
+            previous = end
+        if previous != ref.end:
+            raise DedupError(f"stream map {ref.sequence} ends at {previous}, not {ref.end}")
+        return chunks
+
+    def chunk(self, chunk: _Chunk, plain_size: int) -> bytes:
+        key = (chunk.container, chunk.offset)
+        if key in self._chunks:
+            self._chunks.move_to_end(key)
+            return self._chunks[key]
+        path = f"{self.path}/Data/{chunk.container[0]:08x}.{chunk.container[1]:08x}.ccc"
+        length = self._header(path, chunk.offset, 1, chunk.sequence, chunk.size)
+        method = struct.unpack_from("<I", self._read(path, chunk.offset + 0x20, 4))[0]
+        if self._read(path, chunk.offset + 0x28, 32) != chunk.digest:
+            raise DedupError(f"chunk {chunk.sequence} is not the one the stream map names")
+        stored = self._read(path, chunk.offset + length, chunk.size)
+        if chunk.size == plain_size:
+            data = stored
+        else:
+            data = _decompress(method, stored, plain_size)
+        if hashlib.sha512(data).digest()[:32] != chunk.digest:
+            raise DedupError(f"chunk {chunk.sequence} fails its SHA-512 digest")
+        self._chunks[key] = data
+        while len(self._chunks) > _CHUNK_CACHE:
+            self._chunks.popitem(last=False)
+        return data
+
+    def recall_page(self, ref: StreamRef, page: int) -> bytes:
+        """A second-level recall bitmap page (Windows Server 2016): in COW\\{STREAM}\\{SEQUENCE}.00.RB, after a
+        "RkBm" header page, in one of two slots, the one whose CRC-32 holds."""
+        path = f"{self.path}/COW/{ref.stream_id:08x}/{ref.sequence:08x}.00.RB"
+        head = self._read(path, 0, 16)
+        if head[:4] != b"RkBm" or struct.unpack_from("<II", head, 8) != (ref.stream_id, ref.sequence):
+            raise DedupError("recall bitmap file does not belong to this file")
+        valid = []
+        for slot in (1 + 2 * page, 2 + 2 * page):
+            data = self._read(path, slot * _BITMAP, _BITMAP)
+            if zlib.crc32(data[:-4]) == struct.unpack_from("<I", data, _BITMAP - 4)[0]:
+                valid.append(data)
+        if len(valid) != 1:
+            raise DedupError(f"recall bitmap page {page}: {len(valid)} valid copies")
+        return valid[0]
+
+
+def _decompress(method: int, data: bytes, size: int) -> bytes:
+    from . import xpress
+
+    try:
+        if method == 2:
+            out = xpress.decompress_plain(data, size)
+        elif method == 3:
+            out = xpress.decompress(data, size)
+        elif method == 1:
+            from dissect.util.compression import lznt1
+
+            out = lznt1.decompress(data)
+        else:
+            raise DedupError(f"chunk compression method {method}: not known")
+    except ValueError as exc:
+        raise DedupError(f"chunk does not decompress: {exc}") from None
+    if len(out) != size:
+        raise DedupError(f"chunk decompresses to {len(out)} bytes, not {size}")
+    return out
+
+
+def _bits(page: bytes) -> list[int]:
+    if zlib.crc32(page[:-4]) != struct.unpack_from("<I", page, len(page) - 4)[0]:
+        raise DedupError("recall bitmap fails its CRC-32")
+    return [i * 8 + b for i, byte in enumerate(page[:-4]) if byte for b in range(8) if byte >> b & 1]
+
+
+class DedupFile(io.RawIOBase):
+    """A deduplicated file's contents: chunks from the store, and recalled 4 KiB units from the file itself."""
+
+    def __init__(self, store: ChunkStore, reparse: Reparse, size: int, local):
+        self.store, self.size, self.local, self._pos = store, size, local, 0
+        self.chunks: list[_Chunk] = []
+        starts = []
+        for ref in sorted(reparse.refs, key=lambda r: r.begin):
+            if ref.begin != (self.chunks[-1].end if self.chunks else 0):
+                raise DedupError(f"a gap in the file's streams at {ref.begin}")
+            for chunk in store.stream_map(ref):
+                starts.append(self.chunks[-1].end if self.chunks else 0)
+                self.chunks.append(chunk)
+        if (self.chunks[-1].end if self.chunks else 0) != size:
+            raise DedupError(f"the streams cover {self.chunks[-1].end if self.chunks else 0} bytes, the file {size}")
+        self._starts = starts
+        self._ends = [c.end for c in self.chunks]
+        self.recalled = self._recalled(reparse)
+
+    def _recalled(self, reparse: Reparse) -> list[int]:
+        """The recalled 4 KiB units, by number."""
+        if reparse.recall_bitmap is None:
+            if reparse.recall_depth:
+                raise DedupError("partly recalled, but the reparse data has no recall bitmap")
+            return []
+        top = _bits(reparse.recall_bitmap)
+        if reparse.recall_depth == 0:
+            units = top
+        elif reparse.recall_depth == 1:
+            if any(page != 0 for page in top):
+                raise DedupError("partly recalled past the first 128 MiB: that bitmap layout was not seen yet")
+            units = [u for page in top for u in _bits(self.store.recall_page(reparse.refs[0], page))]
+        else:
+            raise DedupError(f"recall bitmap depth {reparse.recall_depth}: not supported")
+        if units and units[-1] << _UNIT_SHIFT >= self.size:
+            raise DedupError("recall bitmap marks units past the end of the file")
+        return units
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self._pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        from . import seeking
+
+        self._pos = seeking.position(self._pos, self.size, offset, whence)
+        return self._pos
+
+    def _from_store(self, start: int, end: int) -> bytes:
+        out = bytearray()
+        index = bisect.bisect_right(self._ends, start)
+        while start < end:
+            chunk = self.chunks[index]
+            begin = self._starts[index]
+            data = self.store.chunk(chunk, chunk.end - begin)
+            take = min(end, chunk.end) - start
+            out += data[start - begin:start - begin + take]
+            start += take
+            index += 1
+        return bytes(out)
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = self.size - self._pos
+        start, end = self._pos, min(self.size, self._pos + n)
+        if start >= end:
+            return b""
+        data = bytearray(self._from_store(start, end))
+        unit = 1 << _UNIT_SHIFT
+        first = bisect.bisect_left(self.recalled, start >> _UNIT_SHIFT)
+        for number in self.recalled[first:]:
+            lo, hi = max(start, number * unit), min(end, (number + 1) * unit)
+            if lo >= end:
+                break
+            self.local.seek(lo)
+            piece = self.local.read(hi - lo)
+            if len(piece) != hi - lo:
+                raise DedupError(f"recalled data at {lo} not readable")
+            data[lo - start:hi - start] = piece
+        self._pos = end
+        return bytes(data)
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+
+def open_file(fs, record, value: bytes, size: int) -> DedupFile:
+    """The contents of a deduplicated file, from its MFT record and reparse point value."""
+    reparse = parse_reparse(value)
+    stores = fs.__dict__.setdefault("_cdexp_dedup_stores", {})
+    store = stores.get(reparse.store)
+    if store is None:
+        store = stores[reparse.store] = ChunkStore(fs, reparse.store)
+    return DedupFile(store, reparse, size, record.open())

@@ -1,0 +1,149 @@
+"""Windows Data Deduplication (cdexp/dedup.py): deduplicated files rebuilt from the chunk store.
+
+tests/fixtures/dedup-2016.vhd.xz and dedup-2022.vhd.xz: 1 GiB NTFS volumes that Windows Server 2016 and 2022
+deduplicated, made by tests/azure/seed-dedup.ps1 (free clusters zeroed afterwards with
+tests/fixtures/zero-free-clusters.py). dedup-2016.json and dedup-2022.json are Windows' manifests: every file's
+SHA-256 as Windows read it, after each optimization and at the end. In the end state random-copy.bin has been
+optimized again after an edit, and text.txt was written to after the last optimization, so it is partly recalled.
+"""
+
+import hashlib
+import json
+import lzma
+import struct
+
+import pytest
+
+from cdexp import cli, dedup, files
+from cdexp.disk import volumes
+
+from test_floppy import FIXTURES
+
+VERSIONS = ("2016", "2022")
+MANIFESTS = {v: json.loads((FIXTURES / f"dedup-{v}.json").read_text(encoding="utf-8-sig")) for v in VERSIONS}
+
+
+def _unpack(name: str, out):
+    zero = bytes(1 << 20)
+    with lzma.open(FIXTURES / name) as src, open(out, "wb") as dst:
+        while block := src.read(1 << 20):
+            if block == zero[:len(block)]:
+                dst.seek(len(block), 1)
+            else:
+                dst.write(block)
+        dst.truncate()
+    return out
+
+
+@pytest.fixture(scope="module")
+def images(tmp_path_factory):
+    d = tmp_path_factory.mktemp("dedup")
+    return {v: _unpack(f"dedup-{v}.vhd.xz", d / f"dedup-{v}.vhd") for v in VERSIONS}
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+def _volume(path):
+    return next(v for v in volumes(cli.open_any(str(path))) if v.fs_type == "ntfs")
+
+
+def _final(version):
+    return {f["path"]: f for f in MANIFESTS[version]["phases"]["final"]["files"]}
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_every_file_matches_windows(images, env, version, capsys):
+    out = env / "out"
+    cli.main(["cp", str(images[version]), "-v", "1", "-r", "/", "-o", str(out)])
+    capsys.readouterr()
+    for path, f in _final(version).items():
+        assert hashlib.sha256((out / path.lstrip("/")).read_bytes()).hexdigest() == f["sha256"], path
+    deduplicated = [p for p, f in _final(version).items() if "ReparsePoint" in f["attributes_text"]]
+    assert sorted(deduplicated) == ["/random-copy.bin", "/random-edited.bin", "/random.bin", "/repeated.bin",
+                                    "/sub/nested.txt", "/text.txt"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_reparse_data_and_recall(images, version):
+    fs = _volume(images[version]).fs
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    def reparse(name):
+        return dedup.parse_reparse(fs.mft.get(name).open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
+
+    random = reparse("random.bin")
+    assert random.format == {"2016": 0x0102, "2022": 0x0103}[version]
+    assert [(r.stream_id, r.sequence, r.begin, r.end) for r in random.refs] == [(0x10000, 1, 0, 8 << 20)]
+    assert random.recall_bitmap is None
+    # The edit after the last optimization: 4 KiB at 3 MiB, unit 768. On 2022 the bitmap in the reparse data says
+    # so; on 2016 the reparse data marks page 0 of a bitmap kept in the chunk store's COW folder.
+    text = reparse("text.txt")
+    assert text.recall_depth == {"2016": 1, "2022": 0}[version]
+    contents = files.open_entry(_volume(images[version]), {"ref": fs.mft.get("text.txt").segment,
+                                                           "reparse_tag": dedup.TAG, "size": 6 << 20})[0]
+    assert contents.recalled == [768]
+    # Without the recalled unit, the chunk store still has the file as it was before the edit.
+    before = [f for f in MANIFESTS[version]["phases"]["reoptimized"]["files"] if f["path"] == "/text.txt"][0]
+    contents.recalled = []
+    assert hashlib.sha256(contents.read()).hexdigest() == before["sha256"]
+
+
+def test_an_entry_without_the_tag_is_never_read_as_its_sparse_data(images):
+    """An index from before non-resident reparse points were read has no tag for these files: the record says."""
+    volume = _volume(images["2022"])
+    segment = volume.fs.mft.get("random.bin").segment
+    fh = files.open_entry(volume, {"ref": segment, "reparse_tag": None, "size": 8 << 20})[0]
+    assert hashlib.sha256(fh.read()).hexdigest() == _final("2022")["/random.bin"]["sha256"]
+
+
+def _patch(image, path: str, offset: int, data: bytes):
+    """Overwrite `data` at `offset` of the file `path` inside the image's NTFS volume."""
+    volume = _volume(image)
+    fs = volume.fs
+    position = 0
+    for lcn, count in fs.mft.get(path).dataruns():
+        size = count * fs.cluster_size
+        if position <= offset < position + size:
+            with open(image, "r+b") as fh:
+                fh.seek(volume.offset + lcn * fs.cluster_size + offset - position)
+                fh.write(data)
+            return
+        position += size
+    raise AssertionError("offset not in the file")
+
+
+@pytest.mark.parametrize("what", ["chunk", "stream map", "store"])
+def test_damage_is_reported_not_returned(images, tmp_path, what):
+    image = tmp_path / "damaged.vhd"
+    image.write_bytes(images["2022"].read_bytes())
+    store = "System Volume Information/Dedup/ChunkStore/{CCDBEB41-D021-4065-8684-1D8F1905F5B3}.ddp"
+    if what == "chunk":      # a byte of random.bin's first chunk (stored as it is, at 0x5000 + its 0x58 header)
+        _patch(image, store + "/Data/00000001.00010000.ccc", 0x5000 + 0x58 + 100, b"\xff")
+        expected = "SHA-512"
+    elif what == "stream map":  # the container of random.bin's first stream map entry
+        _patch(image, store + "/Stream/00010000.00010000.ccc", 0x5000 + 0x68 + 8 + 4, struct.pack("<I", 7))
+        expected = "not readable"
+    else:                    # the stream map's header
+        _patch(image, store + "/Stream/00010000.00010000.ccc", 0x5000 + 8, struct.pack("<I", 99))
+        expected = "no chunk 1"
+    volume = _volume(image)
+    entry = {"ref": volume.fs.mft.get("random.bin").segment, "reparse_tag": dedup.TAG, "size": 8 << 20}
+    with pytest.raises(files.ContentsUnavailable, match=expected):
+        files.open_entry(volume, entry)[0].read()
+
+
+def test_reparse_data_is_checked():
+    value = bytearray(struct.pack("<IHH", dedup.TAG, 12, 0) + struct.pack("<HH", 0x0201, 12) + bytes(4))
+    value += struct.pack("<I", __import__("zlib").crc32(bytes(value[8:16])))
+    with pytest.raises(dedup.DedupError, match="format 0x0201"):
+        dedup.parse_reparse(bytes(value))
+    value[12] ^= 1
+    with pytest.raises(dedup.DedupError, match="CRC-32"):
+        dedup.parse_reparse(bytes(value))
+    with pytest.raises(dedup.DedupError):
+        dedup.parse_reparse(b"\x13\x00\x00\x80" + bytes(4))

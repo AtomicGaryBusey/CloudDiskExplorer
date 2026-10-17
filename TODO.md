@@ -20,13 +20,18 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 
 | Candidate | Source |
 |---|---|
-| Windows Data Deduplication: read deduplicated files from the chunk store (`System Volume Information\Dedup`); today they are detected and refused. Next, after the 2026-10-16 housekeeping | Owner, 2026-10-16 |
 | XFS: prefetch the blocks of B+tree-format directories (very large directories), as the planner does for extent-format ones | `docs/design/metadata-prefetch.md` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys). **Backlogged** by the owner on 2026-10-16: not now | ntfstool `efs.*` |
 
 Done 2026-10-16: the `$LogFile` listing (`cdexp logfile`, `cdexp/logfile.py`), in the GUI's Analyze menu too,
 for LFS 1.1 and 2.0 (fast pages included); `check-times`' baseline measured again with it (no findings, three
 times the coverage).
+
+Done 2026-10-17: Windows Data Deduplication (`cdexp/dedup.py`; [findings](docs/findings/data-deduplication.md)),
+checked on Server 2016 and 2022, with the fix for deduplicated files exported as zeros. Still open there: reparse
+format 0x0201; a 2016-style recall past a file's first 128 MiB; files over several stream references; volumes from
+Server 2012 R2, 2019 and 2025; listing what the chunk store keeps that no file uses (chunks before garbage
+collection, earlier versions of recalled ranges).
 
 Dropped 2026-10-16: `$bitlocker$` hashes of BitLocker protectors (ntfstool `bitlocker.info`); not to be built.
 

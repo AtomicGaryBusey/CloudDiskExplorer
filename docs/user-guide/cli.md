@@ -2658,8 +2658,10 @@ These are current behaviors to be aware of:
 - **ReFS:** compressed data (LZ4/ZSTD, ReFS 3.9+) is not decoded yet: no volume with compressed data could be
   made to test against. Changes that are only in the metadata log are not replayed; `mlog` lists them
   (`in_checkpoint = no`).
-- **Data Deduplication** and cloud placeholder files are reported as unreadable (their data is
-  elsewhere).
+- **Data Deduplication:** deduplicated files are rebuilt from the chunk store (reparse formats 0x0102, Windows
+  Server 2012 R2 and 2016, and 0x0103, 2019 and later; checked on 2016 and 2022). Format 0x0201 and a 2016-style
+  recall past a file's first 128 MiB are refused. See [findings](../findings/data-deduplication.md).
+- **Cloud placeholder** files are reported as unreadable (their data is elsewhere).
 - **Optical and Apple images:** CDI, multi-session NRG and CUE, UDF sparable partitions and named
   streams, encrypted DMGs and APFS volumes, sparse DMGs and multi-segment DMGs are not read yet. Images
   written by Alcohol 120%, Nero, CloneCD or DiscJuggler themselves have not been tested; their formats

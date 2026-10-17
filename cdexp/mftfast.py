@@ -107,6 +107,7 @@ class Record:
     attributes: int | None = None     # $STANDARD_INFORMATION file attributes
     reparse_tag: int | None = None
     link: str | None = None           # symlink / junction target (print name), or Interix symlink target
+    reparse_nonresident: bool = False  # $REPARSE_POINT is not resident (Data Deduplication's): read it later
     # Metadata that the native NT API can set and Explorer never shows (see docs/forensics/ntfs-edge-cases.md):
     security_id: int | None = None    # $STANDARD_INFORMATION SecurityId: the owner and ACL in $Secure
     object_id: bytes | None = None    # $OBJECT_ID (FSCTL_SET_OBJECT_ID, link tracking): 16-64 bytes
@@ -252,6 +253,8 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
             if lowest_vcn == 0:
                 _allocated, real, _initialized = _NONRES_SIZES.unpack_from(buf, offset + 40)
                 record.size = real
+        elif attr_type == REPARSE_POINT and struct.unpack_from("<Q", buf, offset + 16)[0] == 0:
+            record.reparse_nonresident = True
         elif attr_type == EA and struct.unpack_from("<Q", buf, offset + 16)[0] == 0:
             record.ea_size = _NONRES_SIZES.unpack_from(buf, offset + 40)[1]
         if attr_type == LOGGED_UTILITY_STREAM and name_length:

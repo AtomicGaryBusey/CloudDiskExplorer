@@ -546,9 +546,33 @@ cleanly before the snapshots); fast pages left from while they ran held 17 and 2
 record was left unjoined. So the check covers about three times as many files, with no false finding.
 Details: [findings](findings/ntfs-timestamps-on-real-systems.md#catching-direct-mft-writes-cdexp-check-times).
 
-## 29. Open questions
+## 29. Data Deduplication, and files exported as zeros
+
+Deduplicated files were reported as unreadable, or so we thought. Building a reader, we made test volumes on Azure
+VMs with Windows Server 2016 and 2022 (`tests/azure/seed-dedup.ps1`, Windows' SHA-256 of every file after each
+step), and found that Windows stores the deduplication reparse point **non-resident**. Our index read reparse tags
+from resident attributes only, so it never saw these files as deduplicated, and they were exported as their sparse
+`$DATA`: all zeros, with no error. The index now reads non-resident reparse points (schema 12), and reading a
+file checks its MFT record for a reparse point the index does not know.
+
+The reader follows two public, unvalidated readers (André's ntfs-3g plugin, Moioli's ManagedDedup) through the
+reparse data, the stream maps and the chunks. What the test volumes added:
+
+- **A digest per chunk:** the first 32 bytes of its SHA-512. Every chunk is checked, so a wrong decompressor or a
+  damaged chunk store gives an error, not wrong bytes.
+- **The header checksums** are CRC-64 with the NVMe polynomial started from zero (ReFS starts from all ones).
+- **Recall bitmaps:** a file written to after optimization is part in the chunk store and part in its own clusters,
+  4 KiB at a time. Server 2022 keeps the bitmap in the reparse data; 2016 keeps a second level in
+  `ChunkStore\...\COW\{STREAM}\{SEQUENCE}.00.RB`. NTFS allocates 64 KiB for a 4 KiB write, so the allocation
+  does not say what was recalled (taking it gave the wrong hash); the bitmap does.
+- **The chunk store keeps the earlier version** of a recalled range: the partly recalled file, read from the chunk
+  store alone, is the file as it was before the write (Windows' earlier hash).
+
+Every file on both volumes matched Windows' hash. Details: [findings](findings/data-deduplication.md).
+
+## 30. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
-- Storage Spaces parity layouts (simple and two-way mirror spaces are read); deduplicated files (Windows
-  Data Deduplication); EFS decryption with a user's key (backlogged).
+- Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
+  (backlogged); Data Deduplication's reparse format 0x0201 and volumes from other Windows versions.
 - (Answered since: throughput from inside the same Azure region, in [benchmarks](benchmarks.md).)

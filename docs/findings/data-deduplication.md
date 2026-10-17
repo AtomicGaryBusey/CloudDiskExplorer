@@ -1,0 +1,87 @@
+# Windows Data Deduplication on disk
+
+Data Deduplication (Windows Server 2012 and later) cuts files into chunks, keeps each distinct chunk once in a chunk
+store, and replaces each file's data with a reparse point. Cloud Disk Explorer rebuilds such files from the chunk
+store (`cdexp/dedup.py`). Microsoft does not document the format. This page records what we found on volumes that
+Windows Server 2016 and 2022 deduplicated, and how it compares with the two public readers.
+
+## Sources
+
+- **Our test volumes** (2026-10-17): `tests/azure/seed-dedup.ps1` on Azure VMs with Windows Server 2016 (build
+  14393) and 2022 (build 20348). Each volume is 1 GiB of NTFS with eight files (random, copied, edited, text, one
+  random block repeated 64 times, a file under the 32 KiB minimum, a nested file, a deleted file), optimized, then
+  edited and optimized again with garbage collection, then edited once more. Windows' SHA-256 of every file after
+  each step is in `tests/fixtures/dedup-2016.json` and `dedup-2022.json`.
+- **Jean-Pierre André's ntfs-3g deduplication plugin** (`dedup.c`, GPLv2+, 2016-2018): reparse formats 0x0102 and
+  0x0201, the stream and data containers, the redirection table, and the plain LZ77 compression.
+- **Stefano Moioli's ManagedDedup** (`DedupReparsePointParser.cs`, MPL-2.0, January 2026): reparse format 0x0103,
+  the header checksums and the compression methods.
+
+Both are in [github.com/smx-smx/ntfs-3g-dedup-plugin](https://github.com/smx-smx/ntfs-3g-dedup-plugin). We used them
+as references only and wrote our own reader. Neither checks its output against the file Windows wrote, and André
+warns that unexpected cases break his. A [blog post](https://7h3kn0w3r.github.io/blog/windows-data-deduplication/)
+describes the layout without byte offsets.
+
+## The chain from a file to its bytes
+
+| Step | Where | What it holds | Check |
+|---|---|---|---|
+| Reparse point | The file's `$REPARSE_POINT` (tag 0x80000013), **non-resident** | The chunk store's GUID; the stream (ID, sequence number), where its stream map is, its size and a 16-byte digest; the recall bitmap, if any | CRC-32 of the whole; in 0x0103, a CRC-32 per record |
+| Stream map | `ChunkStore\{GUID}.ddp\Stream\{ID}.{GENERATION}.ccc` (the newest generation) | A "Ckhr" header (0x68 bytes) and "Smap": one 64-byte entry per chunk (sequence number, container, offset, end in the file, stored size, digest) | CRC-64 of the header; sequence number, size and digest against the reparse point |
+| Redirection table | Same file, at 0x3000: "Rrtl", then (sequence number, offset) pairs from 0x3020 | Where a stream map is now, if it moved | CRC-64 of the header |
+| Chunk | `ChunkStore\{GUID}.ddp\Data\{ID}.{GENERATION}.ccc` | A "Ckhr" header (0x58 bytes: compression method at 0x20, digest at 0x28), then the chunk | CRC-64 of the header; sequence number, size and digest against the stream map entry; **the digest is the first 32 bytes of the chunk's SHA-512** |
+
+- **Reparse formats.** Server 2016 writes 0x0102: after the format, length and an entry count, a table of
+  (type, size, offset) entries. Type 9 is the store GUID, type 8 of 64 bytes the stream reference, type 8 of 4,096
+  bytes the recall bitmap, and the two type-3 values are the recall unit (2^12) and the bitmap's depth. André reads
+  the same data at fixed offsets. Server 2022 writes 0x0103: records "FeRp" (file), "RbRp" (recall) and "DdRp"
+  (dedup), each a magic, a CRC-32 of the rest, and a table of (type, size, offset) entries, offsets from the record's
+  start. Moioli's parser reads these; it does not know the recall bitmap entry. André's 0x0201 (a short format) was
+  not seen.
+- **Non-resident.** Every deduplicated file on both volumes has a non-resident `$REPARSE_POINT`, even at 264 bytes.
+  Cloud Disk Explorer read reparse tags from resident attributes only, so until 2026-10-17 it did not see the tag,
+  and exported deduplicated files as their sparse `$DATA`: all zeros, with no error. The index now reads non-resident
+  reparse points, and reading a file checks its MFT record for a reparse point the index does not know.
+- **Checksums.** The CRC-64 is the CRC-64/NVME polynomial (reflected, 0x9A6C9329AC4BC9B5) started from zero, not
+  from all ones as in ReFS, and inverted at the end (as in ManagedDedup). The container header ("Cthr") has one too,
+  at 0x38.
+- **Compression.** Text chunks used method 2, plain LZ77 ("XPRESS", [MS-XCA] 2.4); random chunks were stored as they
+  are (stored size equal to their size). Methods 1 (LZNT1) and 3 (XPRESS Huffman) are decoded but were not seen;
+  the SHA-512 digest checks them as well.
+- **Same chunks on both versions.** The same files were cut into the same chunks, at the same offsets, by 2016 and
+  2022.
+
+## Files written to after optimization
+
+Writing to a deduplicated file does not undo it: Windows recalls the written range into the file's own clusters
+and records it in a bitmap, one bit per 4 KiB. The rest of the file stays in the chunk store, **as it was before the
+write**: on both volumes the chunk store still held `text.txt` as it was before its last change (Windows' earlier
+hash), a record of earlier contents.
+
+- **Server 2022:** the bitmap is in the reparse data (`RbRp`): 4,092 bytes of bits and a CRC-32 of them. The 4 KiB
+  write at 3 MiB set bit 768 alone.
+- **Server 2016:** the bitmap in the reparse data has depth 1: its bit 0 says that page 0 of a second-level bitmap
+  exists, in `ChunkStore\{GUID}.ddp\COW\{STREAM}\{SEQUENCE}.00.RB`. That file starts with a page "RkBm" (the stream,
+  the sequence number and the file's digest), then two slots per bitmap page; the slot whose CRC-32 holds has bit
+  768 set.
+- NTFS allocated 64 KiB for the 4 KiB written (a sparse file's allocation unit), and the other 60 KiB read as zeros:
+  the allocation does not say what was recalled, the bitmap does. Taking the allocated clusters gave the wrong hash.
+
+One second-level page covers about 128 MiB. Cloud Disk Explorer refuses a 2016-style recall past that (no sample of
+the next pages), and a depth over 1.
+
+## What Cloud Disk Explorer checks
+
+Every structure above is checked as it is read, and the rebuilt file must end exactly at the size the stream maps
+and the file give. A file that fails any check is reported with the reason (for example `chunk 51 fails its SHA-512
+digest`) and not exported; a partial copy is removed. On the test volumes every file matched Windows' SHA-256 on
+both versions, including the file optimized again after an edit and the partly recalled one
+(`tests/test_dedup.py`).
+
+## Not covered
+
+- Reparse format 0x0201, and recall bitmaps deeper than one page past 128 MiB on Server 2016.
+- Files whose data is split over several stream references (the format allows it; the 64 MiB test file had one).
+- Volumes from Windows Server 2012, 2012 R2, 2019 and 2025, and the Hyper-V and backup usage types.
+- The chunk store as evidence in itself: chunks no file uses any more until garbage collection runs, and earlier
+  versions of recalled ranges, are not listed.

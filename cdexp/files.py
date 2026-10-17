@@ -41,6 +41,16 @@ def _special_ntfs_contents(fs, record, entry):
     from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
 
     tag = entry["reparse_tag"] if "reparse_tag" in entry.keys() else None
+    if tag is None and record.attributes.get(ATTRIBUTE_TYPE_CODE.REPARSE_POINT):
+        # The index has no tag (an index from before non-resident reparse points were read): take it from the
+        # record, so a reparse point's sparse $DATA is never read as the file's contents.
+        try:
+            value = record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read()
+            tag = struct.unpack_from("<I", value)[0] if len(value) >= 4 else -1
+        except Exception:
+            tag = -1
+    if tag == -1:
+        raise ContentsUnavailable("reparse point not readable: the contents may be elsewhere")
     if tag is None:
         return None
     if tag == 0x80000017:  # WOF
@@ -63,8 +73,14 @@ def _special_ntfs_contents(fs, record, entry):
         stream.prefetch_size = sum(count for _, count in runs) * fs.cluster_size
         return stream, runs, fs.cluster_size
     if tag == _DEDUP:
-        raise ContentsUnavailable("Data Deduplication: the contents are in the chunk store "
-                                  "(System Volume Information\\Dedup), which Cloud Disk Explorer can't read yet")
+        from . import dedup
+
+        try:
+            value = record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read()
+            stream = dedup.open_file(fs, record, value, entry["size"] or 0)
+        except dedup.DedupError as exc:
+            raise ContentsUnavailable(f"Data Deduplication: {exc}") from None
+        return stream, [], fs.cluster_size
     if tag & 0xFFFF0FFF == _CLOUD_MASK:
         try:
             runs = record.dataruns("")

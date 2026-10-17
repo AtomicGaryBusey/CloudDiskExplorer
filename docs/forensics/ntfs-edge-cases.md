@@ -29,7 +29,7 @@ Every row below was verified. "Fixed" means Cloud Disk Explorer got it wrong at 
 | An ordinary file whose data starts with `IntxLNK\x01` (any user can write one) | A plain file: Interix links carry the SYSTEM attribute | A file, read and exported as one; only a file with the SYSTEM attribute is a link — **fixed** (such a file was shown as a symlink and left out of `cp -r`, `collect` and GUI exports) |
 | WSL symlink (`IO_REPARSE_TAG_LX_SYMLINK`) | | Target parsed |
 | WOF-compressed file (`compact /exe:xpress4k`, `/exe:lzx`, CompactOS) | Reparse point `IO_REPARSE_TAG_WOF`; the main stream is empty and sparse; the data is in `WofCompressedData` | Decompressed (XPRESS 4K/8K/16K, LZX) to bytes identical to Windows' hashes — **fixed** (they were extracted as all zeros) |
-| Deduplicated file (`IO_REPARSE_TAG_DEDUP`) | The data is in the chunk store | Clear error; never zeros |
+| Deduplicated file (`IO_REPARSE_TAG_DEDUP`) | The data is in the chunk store; the reparse point is non-resident | Rebuilt from the chunk store to bytes identical to Windows' hashes, or a clear error — **fixed** (the non-resident reparse point was not read, so such files were extracted as all zeros) |
 | Cloud Files placeholder whose data isn't on disk | | Clear error; never zeros |
 
 ## Hard links
