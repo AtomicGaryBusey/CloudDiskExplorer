@@ -37,6 +37,7 @@ KINDS = {
     "check-times": (NTFS, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                        "summary": False, "format": "csv", "output": None}),
+    "logfile": (NTFS, {"record": None, "format": "csv", "output": None}),
     "mlog": (("refs",), {"format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
@@ -187,6 +188,11 @@ class Analyses:
                 raise ApiError(400, "ref must be a segment number", "bad_request")
             opts.update(reason=strings("reason"), since=text("since"), until=text("until"), name=text("name"),
                         ref=None if ref in (None, "") else ref, rules=text("rules"), summary=bool(body.get("summary")))
+        elif kind == "logfile":
+            record = body.get("record")
+            if record not in (None, "") and (not isinstance(record, int) or isinstance(record, bool) or record < 0):
+                raise ApiError(400, "record must be an MFT record number", "bad_request")
+            opts["record"] = None if record in (None, "") else record
         elif kind == "index-slack":
             opts.update(path=text("path") or "/", all=bool(body.get("all")), old_pages=bool(body.get("old_pages")),
                         extract=folder("extract"))
@@ -234,7 +240,7 @@ class Analyses:
         opts = self._options(kind, body)
         title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
-                 "diff": "Compare", "mlog": "Metadata log", "check-archive": "Check archive"}[kind] + f" {name} / {label}"
+                 "diff": "Compare", "logfile": "$LogFile", "mlog": "Metadata log", "check-archive": "Check archive"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -266,6 +272,8 @@ class Analyses:
                 return ops.run_index_slack(session, opts, log)
             if kind == "check-archive":
                 return ops.run_check_archive(session, opts, log)
+            if kind == "logfile":
+                return ops.run_logfile(session, opts, log)
             if kind == "mlog":
                 return ops.run_mlog(session, opts, log)
             if kind == "timeline":

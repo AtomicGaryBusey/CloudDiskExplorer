@@ -104,6 +104,8 @@ CASES = [
     ("history", "journal", {"summary": True}, ["journal", "--summary"],
      {"txt": [], "json": ["--format", "json"]}),
     ("history", "journal", {"rules": "default"}, ["journal", "--rules", "default"], {"csv": []}),
+    ("history", "logfile", {}, ["logfile"], {"csv": [], "json": ["--format", "json"], "bodyfile": ["--format", "bodyfile"]}),
+    ("history", "logfile", {"record": 40}, ["logfile", "--record", "40"], {"csv": []}),
     ("history", "check-times", {}, ["check-times"], {"txt": [], "json": ["--json"]}),
     ("history", "check-times", {"history": True, "only": ["usn", "history"]},
      ["check-times", "--history", "--only", "usn", "--only", "history"], {"json": ["--json"]}),
@@ -145,6 +147,8 @@ def test_bad_options_and_errors_use_the_cli_messages(gui):
     assert job["status"] == "error" and 'unknown reason "NOT_A_REASON"' in job["message"]
     response, _ = gui.request("POST", f"/api/jobs/{job['id']}/result-ticket", {"format": "csv"})
     assert response.status == 409
+    response, raw = gui.request("POST", f"/api/disks/history/volumes/{label}/analysis/logfile", {"record": "40"})
+    assert response.status == 400 and b"record must be an MFT record number" in raw
     job = _run(gui, "ntfs-slack", "journal", {})
     assert job["status"] == "error" and "this volume has no change journal" in job["message"]
     done = _run(gui, "ntfs-slack", "timeline", {})

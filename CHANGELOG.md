@@ -5,6 +5,19 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### NTFS `$LogFile` listing
+- `cdexp logfile` (and **$LogFile…** in the GUI's Analyze menu) lists NTFS's transaction log: each logged
+  operation by NTFS's names, the MFT record it acts on, and what the logged bytes write: index entries added and
+  deleted, new records, attributes created and deleted, and `$STANDARD_INFORMATION` times and file attributes
+  (`cdexp/logfile.py`). Paths come from the log itself, with the record's current path beside them; `--record`
+  keeps one MFT record. CSV, JSON and bodyfile. Test volume: `tests/azure/make-ntfs-logfile.ps1`, eleven timed
+  file operations, each found in order with the times Windows wrote.
+- `check-times` shares the new reader. The one it had stopped at a log page that begins with the end of the
+  record before it (185 of 536 records on the test volume), so the `$LogFile` check now covers more files: on the
+  test volumes, creations the log still held and the check had missed, each at the file's real creation time.
+  Crafted logs are bounded: a page continues one record at most, the newest record has a contested page, and
+  the records that lose one are reported.
+
 ### Azure's boot prefetch list and the identifier at 64 KiB (research)
 - The "VhdePref" list that marketplace images carry is used by the Azure host: VMs from an Ubuntu 24.04 gallery
   image with the list zeroed booted in 74.1 s on average, against 60.6-62.6 s with it intact (30 VMs, ranges not

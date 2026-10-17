@@ -164,6 +164,7 @@ export type AnalysisKind =
   | "check-times"
   | "journal"
   | "index-slack"
+  | "logfile"
   | "mlog"
   | "timeline"
   | "collect"

@@ -50,6 +50,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "check-times": "Check timestamps",
   journal: "Change journal",
   "index-slack": "Index slack",
+  logfile: "$LogFile",
   mlog: "Metadata log",
   timeline: "Timeline",
   collect: "Collect",
@@ -66,6 +67,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "check-times": ["ntfs"],
   journal: ["ntfs", "refs"],
   "index-slack": ["ntfs", "refs"],
+  logfile: ["ntfs"],
   mlog: ["refs"],
 };
 
@@ -74,6 +76,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "check-archive", label: "Check archive…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-archive: read every member and check it against its stored CRC-32 (zip, 7z, RAR), its blocks' checksums (cab) or the gzip/bzip2/xz stream's own checks; zip local headers against the central directory" },
   { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: $SI times against $I30, $UsnJrnl and $LogFile" },
   { kind: "journal", label: "Change journal…", icon: <History16Regular />, hint: "cdexp journal: the $UsnJrnl with reasons and paths" },
+  { kind: "logfile", label: "$LogFile…", icon: <History16Regular />, hint: "cdexp logfile: NTFS's transaction log: each logged operation, the MFT record it acts on, and the names and times it writes" },
   { kind: "mlog", label: "Metadata log…", icon: <DocumentSearch16Regular />, hint: "cdexp mlog: ReFS's metadata log as a timeline of creates, renames, moves, hard links and deletes" },
   { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted, renamed and moved entries (NTFS $I30 slack; ReFS node slack and old directory pages)" },
   { kind: "timeline", label: "Timeline…", icon: <CalendarLtr16Regular />, hint: "cdexp timeline: a bodyfile for mactime" },
@@ -181,6 +184,8 @@ export function AnalysisDialog({
   const [rules, setRules] = useState<"none" | "default" | "file">("none");
   const [rulesFile, setRulesFile] = useState("");
   const [summary, setSummary] = useState(false);
+  // logfile
+  const [record, setRecord] = useState("");
   // index-slack
   const [all, setAll] = useState(false);
   const [oldPages, setOldPages] = useState(false);
@@ -213,6 +218,7 @@ export function AnalysisDialog({
     setRules("none");
     setRulesFile("");
     setSummary(false);
+    setRecord("");
     setAll(false);
     setDeleted(request.kind === "timeline");
     setStreams(true);
@@ -293,6 +299,10 @@ export function AnalysisDialog({
           ...(request?.fsType === "refs" && oldPages ? { old_pages: true } : {}),
           ...(request?.fsType === "refs" && extractDeleted ? { extract: folder.trim() } : {}),
         };
+      case "logfile":
+        if (!record.trim()) return {};
+        if (!/^\d+$/.test(record.trim())) return "The MFT record must be a whole number.";
+        return { record: Number(record.trim()) };
       case "mlog":
         return {};
       case "check-archive":
@@ -486,6 +496,12 @@ export function AnalysisDialog({
                     label="Totals instead of records (--summary)"
                   />
                 </>
+              )}
+
+              {kind === "logfile" && (
+                <Field label="MFT record (--record)" hint="Only operations on this record, and index entries for it. Empty: every record.">
+                  <Input className="mono" value={record} onChange={(_, d) => setRecord(d.value)} />
+                </Field>
               )}
 
               {kind === "index-slack" && (

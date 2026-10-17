@@ -535,6 +535,7 @@ cancelled). The volume must be indexed.
 | Check archive… (archives: every member against its CRC-32 or checksums; zip local headers) | `check-archive --all` | text, JSON, CSV |
 | Check timestamps… (NTFS) | `check-times`, with `--only`, `--history` and `--also` | text, JSON |
 | Change journal… (NTFS, ReFS) | `journal`, with every filter, `--rules` and `--summary` | CSV, JSON, bodyfile (text and JSON with `--summary`) |
+| $LogFile… (NTFS) | `logfile`, with `--record` | CSV, JSON, bodyfile |
 | Metadata log… (ReFS) | `mlog` | CSV, JSON, bodyfile |
 | Index slack… (NTFS, ReFS; on ReFS also old copies of directory tables and extraction of recovered files) | `index-slack`, with `PATH`, `--all`, and on ReFS `--old-pages` and `--extract` | CSV, JSON, bodyfile |
 | Timeline… | `timeline` | bodyfile |
