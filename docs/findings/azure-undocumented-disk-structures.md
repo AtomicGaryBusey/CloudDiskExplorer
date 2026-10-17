@@ -15,15 +15,36 @@ survey of 2026-10-16 showed that is wrong (the SQL Server image runs Windows Ser
 
 | Images (publisher) | Bytes at 64 KiB | As a GUID |
 |---|---|---|
-| Windows Server 2016, 2019, 2022, 2025 (MicrosoftWindowsServer); Windows 10 and 11 (MicrosoftWindowsDesktop) | `f5b1c35f748ac848ac5f9bc25ce63fdd` | `5fc3b1f5-8a74-48c8-ac5f-9bc25ce63fdd` |
-| SQL Server 2022 on Windows Server 2022 (MicrosoftSQLServer) | `c9c4cd75e6e6dc4eb39efce1cdbe0ccb` | `75cdc4c9-e6e6-4edc-b39e-fce1cdbe0ccb` |
-| Ubuntu 20.04, 22.04, 24.04 (Canonical) | `5bb815dd4518ca4a8fc8d5ccca0115ec` | `dd15b85b-1845-4aca-8fc8-d5ccca0115ec` |
+| Windows Server 2016, 2019, 2022, 2025 (MicrosoftWindowsServer); Windows 10, 11, and 11 with Microsoft 365 (MicrosoftWindowsDesktop) | `f5b1c35f748ac848ac5f9bc25ce63fdd` | `5fc3b1f5-8a74-48c8-ac5f-9bc25ce63fdd` |
+| SQL Server 2019 Developer on Windows Server 2019, SQL Server 2022 Developer on Windows Server 2022 (MicrosoftSQLServer) | `c9c4cd75e6e6dc4eb39efce1cdbe0ccb` | `75cdc4c9-e6e6-4edc-b39e-fce1cdbe0ccb` |
+| SQL Server 2022 Standard on Windows Server 2022 (MicrosoftSQLServer) | `eda2446b0311f34190fe8aaf147c3e41` | `6b44a2ed-1103-41f3-90fe-8aaf147c3e41` |
+| Ubuntu 20.04, 22.04, 22.04 Minimal, 24.04 (Canonical); Ubuntu HPC 22.04 (microsoft-dsvm) | `5bb815dd4518ca4a8fc8d5ccca0115ec` | `dd15b85b-1845-4aca-8fc8-d5ccca0115ec` |
 | RHEL 8 and 9 (RedHat) | `676faa494d04a8448a821c47119447fc` | `49aa6f67-044d-44a8-8a82-1c47119447fc` |
 | SLES 15 SP6 (SUSE) | `f68b25da8f9376429b23f3f3bd0976ad` | `da258bf6-938f-4276-9b23-f3f3bd0976ad` |
-| Debian 12, Azure Linux 3 (MicrosoftCBLMariner), AlmaLinux 9 | none | |
+| Oracle Linux 9.8 (Oracle) | `0b74fdd0581a264883943257de3ecef0` | `d0fd740b-1a58-4826-8394-3257de3ecef0` |
+| Debian 11 and 12, CBL-Mariner 2 and Azure Linux 3 (MicrosoftCBLMariner), AlmaLinux 9 | none | |
 
 Data disks and empty disks have none. It is in the image: a disk created from an image and never booted has it.
 It does not go with the prefetch list: Debian 12 and Azure Linux 3 have a list and no identifier.
+
+What the survey of 2026-10-17 adds:
+
+- **It travels with the image's bytes.** Microsoft's Ubuntu HPC image (publisher microsoft-dsvm) carries
+  Canonical's value, and Windows 11 with Microsoft 365 the Windows value: an image built on top of another
+  inherits it, since nothing in the guest writes the gap before the first partition. Capture into a gallery keeps
+  it (2026-10-16).
+- **It is constant across versions of one product line, not across a publisher or an offer.** All Windows Server
+  and client versions share one value; SQL Server Developer shares one across SQL 2019 on Windows Server 2019 and
+  SQL 2022 on Windows Server 2022; SQL Server 2022 Standard, in the same offer, has another.
+- **It is a random GUID.** All seven values are version-4 GUIDs. None matches the unique ID of the image's
+  original VHD footer (kept at the 127 GiB mark on Windows images: creator `wa` 10.0, dated the image's build) or
+  of the disk's own footer, nor any GUID in the marketplace image metadata. Oracle's original footer was written
+  by qemu-img (`qem2`), so the identifier is not tied to Microsoft's VHD tooling.
+- **Azure does not add it for customers**: not when capturing into a gallery, not with Image Builder's VM boot
+  optimization (2026-10-17). GitHub code search finds the values, as GUIDs or as bytes, only in this project.
+
+So it looks like the ID of an image build line, written once into a base image and copied into every image made
+from it. What reads it, and what it names exactly, cannot be found from outside Azure.
 
 **2. "VhdePref" data: a boot prefetch list for the image**, in three parts:
 
@@ -120,14 +141,21 @@ as in the patent; it is an inference.
 
 In the project backlog, [TODO.md](../../TODO.md) (Research).
 
-- **The identifier at 64 KiB**: one constant for a group of images (Windows Server and Windows client share one;
-  SQL Server on Windows has another); present in the image, independent of the prefetch list, and not added by
-  Image Builder's VM boot optimization. What writes and reads it, and what it names (a marketplace pipeline, an
-  offer family, the OS type in the patent's request), is not known.
+- **The identifier at 64 KiB**: a random GUID per image build line (see above), copied with the image's bytes;
+  independent of the prefetch list; not added by any customer-facing Azure tool tried. What writes and reads it is
+  not known; only Microsoft can answer that.
 - **The prefetch list on Windows images**: the timing experiment used Ubuntu; a Windows image, whose list is
   much larger (8,000 to 19,000 extents), was not timed.
 
 ## Experiments (log)
+
+### 2026-10-17: identifier survey, second round
+
+Nine more marketplace images (SQL Server 2019 Developer, SQL Server 2022 Standard, Windows 11 with Microsoft 365,
+Ubuntu 22.04 Minimal, Ubuntu HPC 22.04, Oracle Linux 9.8, Debian 11, CBL-Mariner 2, RHEL 9) and Windows Server
+2025 were made into disks as before; read: the 16 bytes at 64 KiB and every VHD footer in the last 4 MiB of the
+blob (unique ID, creator, time). The marketplace metadata (`az vm image show`) of three images was searched for
+GUIDs, and GitHub code search for the values. All disks were deleted.
 
 ### 2026-10-17: Azure VM Image Builder's VM boot optimization
 

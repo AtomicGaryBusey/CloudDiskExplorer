@@ -13,7 +13,9 @@ measured and validated.
   optimization" (`optimize.vmBoot`) does: an AlmaLinux 9 image built with it gained a list (2026-10-17).
 - The identifier at 64 KiB is one value for a group of images, not per OS family as first written: the SQL Server
   image on Windows Server 2022 has its own, and Debian 12, AlmaLinux 9 and Azure Linux 3 have none. `check-disk`
-  says so. Details: [docs/findings/azure-undocumented-disk-structures.md](docs/findings/azure-undocumented-disk-structures.md).
+  says so. A second survey (2026-10-17) narrows it to a random GUID per image build line, copied into images built
+  on top of another (Microsoft's Ubuntu HPC image carries Canonical's); what reads it is not known. Details:
+  [docs/findings/azure-undocumented-disk-structures.md](docs/findings/azure-undocumented-disk-structures.md).
 
 ### XFS directories with large directory blocks
 - XFS can use directory blocks larger than its file system blocks (`mkfs.xfs -n size=16384`); Amazon Linux 2023's
