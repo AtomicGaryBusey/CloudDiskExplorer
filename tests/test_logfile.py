@@ -1,4 +1,4 @@
-"""The NTFS $LogFile reader and decoder (cdexp/logfile.py), against a volume made by Windows.
+"""The NTFS $LogFile reader and decoder (cdexp/logfile.py), against volumes made by Windows.
 
 tests/fixtures/ntfs-logfile.vhd.xz: a 128 MiB NTFS volume (label LOGTEST) with eleven file operations on /log,
 1.5 s apart, made by tests/azure/make-ntfs-logfile.ps1; tests/fixtures/ntfs-logfile.json holds the UTC time
@@ -18,6 +18,7 @@ from cdexp import cli, logfile
 from cdexp.disk import volumes
 
 from test_floppy import FIXTURES
+from test_vhdx import windows  # noqa: F401 (fixture)
 
 STEPS = json.loads((FIXTURES / "ntfs-logfile.json").read_text(encoding="utf-8"))["steps"]
 ROOT = 5
@@ -71,9 +72,11 @@ def test_restart_area_and_records(decoded):
     assert log.version == (1, 1) and log.log_page == 4096
     assert log.records[-1].lsn == log.current_lsn
     assert log.unjoined == []
-    # 536 client records: a page that begins with the end of the record before it is read too (an earlier
-    # reader stopped at such a page and found 185).
-    assert sum(r.kind == logfile.CLIENT_RECORD for r in log.records) == 536
+    # 537 client records: a page that begins with the end of the record before it is read too (an earlier
+    # reader stopped at such a page and found 185), and one record is only in a fast page left from while the
+    # volume was mounted (LFS 2.0): its place in the circular area holds a later pass's records now.
+    assert sum(r.kind == logfile.CLIENT_RECORD for r in log.records) == 537
+    assert [r.lsn for r in log.records if r.in_copy] == [1066012]
     assert [r.lsn for r in log.records] == sorted(r.lsn for r in log.records)
     assert len(ops) == len(log.records)
 
@@ -200,6 +203,35 @@ def test_pages_continue_one_record_only():
         struct.pack_into("<QQQIHHIIH", data, off + 0x40, (off + 0x40) >> 3, 0, 0, length, 0, 0, 1, 0, 0)
     log = logfile.read(bytes(data))
     assert log.records and sum(len(r.body) for r in log.records) <= len(data)
-    # The newest record has its pages; each one that lost a page to it is reported, not dropped silently.
-    assert log.records[-1].lsn == (4 * page_size + (pages - 1) * page_size + 0x40) >> 3
+    # The newest record that can be joined has its pages: page 55's (a record on the last eight pages would
+    # wrap onto pages whose records are older, which a real record never does). Each record that lost a page to
+    # a newer one is reported, not dropped silently.
+    assert log.records[-1].lsn == (4 * page_size + 55 * page_size + 0x40) >> 3
     assert len(log.records) + len(log.unjoined) == pages
+
+
+def test_lfs_2_0_newest_records_are_in_the_fast_pages(windows):
+    """LFS 2.0: tests/fixtures/vhdx-windows.tar.xz's live.vhdx, a copy of a VHDX taken while Windows had it
+    attached (tests/azure/seed-vhdx.ps1). Its log is 2.0, and the last thing written before the copy (grand.txt,
+    the append to base.txt, live.txt) is only in the 32 fast pages: the circular area still has older versions
+    of those pages."""
+    d, _ = windows
+    volume = next(v for v in volumes(cli.open_any(str(d / "live.vhdx"))) if v.fs_type == "ntfs")
+    fs = volume.fs
+    log = logfile.read(fs.mft.get("$LogFile").open().read())
+    assert log.version == (2, 0) and log.unjoined == []
+    copies = [r for r in log.records if r.in_copy]
+    assert len(copies) == 58 and log.records[-1].in_copy and log.records[-1].lsn == 6310078
+    # The newest pass, from the checkpoint the restart area names, is one unbroken chain of previous LSNs.
+    lsns = {r.lsn for r in log.records}
+    newest = [r for r in log.records if r.lsn >= log.current_lsn]
+    assert all(r.previous == 0 or r.previous in lsns for r in newest)
+    ops = logfile.operations(log, fs.cluster_size, fs._record_size)
+    in_copy = {r.lsn for r in copies}
+    created = {op.name: op for op in ops if op.redo == "AddIndexEntryAllocation" and op.parent == ROOT}
+    assert {"grand.txt", "live.txt"} <= set(created)
+    assert all(created[name].lsn in in_copy for name in ("grand.txt", "live.txt"))
+    walk = Cursor(ops)
+    walk.at = next(i for i, op in enumerate(ops) if op.lsn == created["live.txt"].lsn)
+    walk.next(redo="InitializeFileRecordSegment", record=created["live.txt"].record, name="live.txt")
+    walk.next(redo="UpdateMappingPairs", record=created["live.txt"].record, attribute="$DATA")

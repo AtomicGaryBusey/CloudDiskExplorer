@@ -17,6 +17,10 @@ measured and validated.
   test volumes, creations the log still held and the check had missed, each at the file's real creation time.
   Crafted logs are bounded: a page continues one record at most, the newest record has a contested page, and
   the records that lose one are reported.
+- LFS 2.0 (Windows 8 and later, while a volume is mounted) keeps 32 "fast" copies of log pages before the
+  circular area, and they can be newer than the pages they copy. Every version of a page is read: in the test
+  VHDX copied while attached, the last three files written before the copy are only in the fast pages
+  (`in_copy = yes`). Before, a live disk's newest changes were missing from the listing and from `check-times`.
 
 ### Azure's boot prefetch list and the identifier at 64 KiB (research)
 - The "VhdePref" list that marketplace images carry is used by the Azure host: VMs from an Ubuntu 24.04 gallery

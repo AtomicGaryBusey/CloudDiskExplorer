@@ -1473,14 +1473,24 @@ records it could not list whole (with their LSNs).
 | `now` | the path the record has in the volume today; a record used again since can belong to another file |
 | `created` ... `accessed` | the times the logged bytes write, when they write any |
 | `file_attributes`, `details` | the `$STANDARD_INFORMATION` file attributes written; what else was decoded (for example `attributes ARCHIVE -> HIDDEN`) |
+| `in_copy` | `yes` when the record is only in a copy of its log page, not in the log's circular area (see below) |
 
 `--record SEGMENT` keeps the operations on one MFT record. Example, on the test volume
 (`tests/fixtures/ntfs-logfile.vhd.xz`): a file created, renamed, moved and set hidden shows as each of these
 steps, with the times Windows wrote; a file created and deleted, and a second file that took its MFT record
 with the next sequence number, show under their own names.
 
-Checked against one volume made by Windows (LFS version 1.1, `tests/test_logfile.py`); the layout of LFS
-version 2.0 has not been checked against a fixture yet.
+**Copies of log pages.** Between its restart pages and its circular area, the log keeps copies of log pages:
+two tail pages in LFS 1.1, and in LFS 2.0 (Windows 8 and later, while the volume is mounted) 32 "fast" pages
+written in turn. A copy can be newer than the page it copies, so `logfile` reads every version of each page.
+On a volume taken while mounted (a snapshot of a running VM, a VHD copied while attached), the newest records
+can be in the copies only: in the test VHDX copied while attached, the last three files written before the
+copy are in the fast pages alone. Those rows say `in_copy = yes`, and `logfile` says how many there are.
+Windows 8 and later turn a log back into 1.1 at a clean dismount; a fast page from while it was mounted can
+still hold an older record.
+
+Checked against two volumes made by Windows: one detached cleanly (LFS 1.1) and one VHDX copied while
+attached (LFS 2.0) (`tests/test_logfile.py`).
 
 ### mlog
 

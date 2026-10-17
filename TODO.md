@@ -22,9 +22,9 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 |---|---|
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys) | ntfstool `efs.*` |
 
-Done 2026-10-16: the `$LogFile` listing (`cdexp logfile`, `cdexp/logfile.py`). The GUI's Analyze menu has it too.
-Still open there: a fixture with an LFS 2.0 log (the layout is untested); `check-times`' baseline
-of clean volumes measured again (the reader it shares now reads pages an earlier reader skipped).
+Done 2026-10-16: the `$LogFile` listing (`cdexp logfile`, `cdexp/logfile.py`), in the GUI's Analyze menu too,
+for LFS 1.1 and 2.0 (fast pages included). Still open there: `check-times`' baseline of clean volumes measured
+again (the reader it shares now reads pages an earlier reader skipped, and the copies of log pages).
 
 Dropped 2026-10-16: `$bitlocker$` hashes of BitLocker protectors (ntfstool `bitlocker.info`); not to be built.
 

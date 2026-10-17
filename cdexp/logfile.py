@@ -5,16 +5,26 @@ index buffer they act on, and the bytes they write. The log is circular, so it h
 changes only. Records carry no time; the times in a listing are the ones the logged bytes write
 ($STANDARD_INFORMATION, $FILE_NAME).
 
-The file: two restart pages (RSTR), then log record pages (RCRD), each fixed up like an MFT record. A
-record's LSN encodes its file offset, so a record is accepted only where its LSN maps back to the place it
-was found: copies of pages (the tail copies after the restart pages, stale pages left by earlier passes of
-the log) never pass. Older records that the current pass of the log has not overwritten yet do pass, and
-are real: they come from earlier passes. A record that does not fit on its page continues on the next one;
-where two records claim the same page, the newer one has it, and the other is reported in `Log.unjoined`.
+The file: two restart pages (RSTR), then pages that hold copies of log pages, then the circular area of
+log record pages (RCRD), each fixed up like an MFT record. LFS 1.1 keeps two copies of the log's tail; 2.0
+(Windows 8 and later, while the volume is mounted) keeps 32 "fast" pages written in turn, and the circular
+area starts after them. Windows 8 and later turn a log back into 1.1 at a clean dismount but keep that
+layout; an older 1.1 log starts its circular area after the two tail pages.
+
+A record's LSN encodes its file offset, so a record is accepted only where its LSN maps back to the page
+it was found in, or, in a copy, to the page it copies (which page that is comes from the records' LSNs, not
+from the copy's header). A copy can be newer than the page in the circular area: on a live volume, the
+newest records can be in the copies only. Every version of a page is read; stale pages elsewhere never
+pass. Older records that the current pass of the log has not overwritten yet do pass, and are real: they
+come from earlier passes. A record that does not fit on its page continues on the next one, in the version
+of that page from the same pass (the one whose first record is the next after it). Where two records claim
+the same page, the newer one has it, and the other is reported in `Log.unjoined`.
 
 Layouts and operation names: ntfs-3g's logfile.h and ntfsrecover.h (GPLv2+, Anton Altaparmakov and
-Jean-Pierre André), used as a reference only. Checked against a volume made by Windows
-(tests/fixtures/ntfs-logfile.vhd.xz, LFS version 1.1); the version 2.0 layout is untested here.
+Jean-Pierre André), used as a reference only; the 2.0 layout is not in them, and comes from the volumes
+below (it matches the fast-page description in logfileparser.com's $LogFile guide). Checked against two
+volumes made by Windows: tests/fixtures/ntfs-logfile.vhd.xz (LFS 1.1, after a clean dismount) and the VHDX
+copied while attached in tests/fixtures/vhdx-windows.tar.xz (LFS 2.0).
 Every length and offset comes from the evidence: each is bounds-checked, and malformed records are skipped.
 """
 
@@ -44,6 +54,7 @@ INDEX_ENTRY_OPS = {12, 13, 14, 15}  # Add/DeleteIndexEntryRoot, Add/DeleteIndexE
 ACTS_ON_MFT, ACTS_ON_INDX = 2, 8    # NTFS_LOG_RECORD_HEADER attribute flags
 
 CLIENT_RECORD, RESTART_RECORD = 1, 2
+FAST_PAGES = 32                     # LFS 2.0: the copies of log pages between the restart pages and the log
 _LFS_CLIENT = struct.Struct("<QQQIHHIIH")      # LFS_RECORD_HEADER (0x30 bytes, flags at 0x28)
 NTFS_LOG_HEADER = struct.Struct("<HHHHHHHHHHHHQ")  # NTFS_LOG_RECORD_HEADER (0x20 bytes, then the LCN list)
 _FILE_NAME = struct.Struct("<QQQQQQQIIBB")     # $FILE_NAME through the name's length and namespace
@@ -70,6 +81,7 @@ class LogRecord:
     transaction: int
     flags: int
     body: bytes          # the client data: an NTFS log record (header and data) for a client record
+    in_copy: bool = False  # found only in a copy of its page (a tail or fast page), not in the circular area
 
 
 @dataclass
@@ -106,41 +118,89 @@ def read(data: bytes) -> Log:
     def offset_of(lsn: int) -> int:
         return ((lsn << seq_bits) & 0xFFFFFFFFFFFFFFFF) >> (seq_bits - 3)
 
+    def header_at(page: bytes, pos: int):
+        lsn, previous, undo_next, length, _seq, _client, kind, tid, flags = _LFS_CLIENT.unpack_from(page, pos)
+        if lsn == 0 or kind not in (CLIENT_RECORD, RESTART_RECORD) or length > 1 << 20:
+            return None
+        return lsn, previous, undo_next, length, kind, tid, flags
+
     pages = {}
     for off in range(2 * system_page, len(data) - log_page + 1, log_page):
         if data[off : off + 4] == b"RCRD":
             page = fixup(data[off : off + log_page])
             if page is not None:
                 pages[off] = page
-    # Records wrap from the end of the file to the first record page: after the two restart pages and, in
-    # version 1.x, the two pages that hold copies of the log's tail.
-    first_page = 2 * system_page + (2 * log_page if major < 2 else 0)
-    records: dict[int, LogRecord] = {}
-    # Records that run past their page, joined in a second pass. Only one per page: such a record ends the
-    # page's scan. In a real log each page continues one record; where two claim a page (an earlier pass's
-    # record whose pages the current pass has since written over), the newer record has it.
-    spanning = []
+
+    def own_records(off: int) -> bool:
+        return any((h := header_at(pages[off], pos)) and offset_of(h[0]) == off + pos
+                   for pos in range(data_offset, log_page - _LFS_CLIENT.size + 1, 8))
+
+    copies_start = 2 * system_page
+    area = copies_start + FAST_PAGES * log_page
+    if major < 2:
+        tail_end = copies_start + 2 * log_page
+        if any(own_records(off) for off in pages if tail_end <= off < area) or area >= len(data):
+            area = tail_end
+    # Every version of each page of the circular area: the page itself, then the copies of it.
+    versions: dict[int, list[tuple[bytes, bool]]] = {}
     for off, page in pages.items():
-        if off < first_page:
-            continue
-        pos = data_offset
-        while pos + _LFS_CLIENT.size <= log_page:
-            lsn, previous, undo_next, length, _seq, _client, kind, tid, flags = _LFS_CLIENT.unpack_from(page, pos)
-            if lsn == 0 or kind not in (CLIENT_RECORD, RESTART_RECORD) or offset_of(lsn) != off + pos \
-                    or length > 1 << 20:
-                pos += 8  # not a record header: the rest of a record from the page before, or unused space
+        if off >= area:
+            versions.setdefault(off, []).append((page, False))
+    for off, page in pages.items():
+        if copies_start <= off < area:
+            for pos in range(data_offset, log_page - _LFS_CLIENT.size + 1, 8):
+                h = header_at(page, pos)
+                target = offset_of(h[0]) - pos if h else -1
+                if h and target % log_page == 0 and area <= target <= len(data) - log_page:
+                    versions.setdefault(target, []).append((page, True))
+                    break
+
+    records: dict[int, LogRecord] = {}
+    first_lsn: dict[tuple[int, int], int] = {}   # (page, version) -> the LSN of its first record
+    # Records that run past their page, joined in a second pass. Only one per version of a page: such a
+    # record ends the page's scan.
+    spanning = []
+    for off, found in versions.items():
+        for index, (page, is_copy) in enumerate(found):
+            pos = data_offset
+            while pos + _LFS_CLIENT.size <= log_page:
+                h = header_at(page, pos)
+                if h is None or offset_of(h[0]) != off + pos:
+                    pos += 8  # not a record header: the rest of a record from the page before, or unused space
+                    continue
+                lsn, previous, undo_next, length, kind, tid, flags = h
+                first_lsn.setdefault((off, index), lsn)
+                header = LogRecord(lsn, previous, undo_next, kind, tid, flags, page[pos + 0x30 : pos + 0x30 + length],
+                                   is_copy)
+                if len(header.body) == length:
+                    records.setdefault(lsn, header)
+                else:
+                    spanning.append((header, off, length))
+                pos += (0x30 + length + 7) & ~7
+
+    def continuation(at: int, lsn: int) -> int | None:
+        """The version of the page at `at` that continues the record `lsn`: the one from the same pass, whose
+        first record comes next after it, or else one with no record of its own (all continuation)."""
+        best = None
+        for index in range(len(versions.get(at, []))):
+            if (at, index) in continued:
                 continue
-            header = LogRecord(lsn, previous, undo_next, kind, tid, flags, page[pos + 0x30 : pos + 0x30 + length])
-            if len(header.body) == length:
-                records[lsn] = header
-            else:
-                spanning.append((header, off, length))
-            pos += (0x30 + length + 7) & ~7
-    record_pages = (len(data) - first_page) // log_page
+            first = first_lsn.get((at, index))
+            if first is None:
+                best = best if best is not None and first_lsn.get((at, best)) is not None else index
+            elif first > lsn and (best is None or first_lsn.get((at, best)) is None or first < first_lsn[(at, best)]):
+                best = index
+        return best
+
+    # In a real log each version of a page continues one record; where two claim one (an earlier pass's record
+    # whose pages the current pass has since written over), the newer record has it.
+    record_pages = (len(data) - area) // log_page
     per_page = log_page - data_offset
-    continued: set[int] = set()
+    continued: set[tuple[int, int]] = set()
     unjoined = []
     for header, off, length in sorted(spanning, key=lambda item: -item[0].lsn):
+        if header.lsn in records:
+            continue  # joined from another version of its page
         parts, have = [header.body], len(header.body)
         needed = -(-(length - have) // per_page)
         current, used = off, []
@@ -148,12 +208,12 @@ def read(data: bytes) -> Log:
             for _ in range(needed):
                 current += log_page
                 if current + log_page > len(data):
-                    current = first_page
-                following = pages.get(current)
-                if following is None or current in continued:
+                    current = area
+                index = continuation(current, header.lsn)
+                if index is None:
                     break
-                used.append(current)
-                parts.append(following[data_offset : data_offset + length - have])
+                used.append((current, index))
+                parts.append(versions[current][index][0][data_offset : data_offset + length - have])
                 have += len(parts[-1])
         if have == length:
             continued.update(used)
@@ -161,7 +221,8 @@ def read(data: bytes) -> Log:
             records[header.lsn] = header
         else:
             unjoined.append(header.lsn)
-    return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)], sorted(unjoined))
+    unjoined = sorted(set(unjoined) - set(records))
+    return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)], unjoined)
 
 
 def read_logfile(data: bytes) -> dict[int, bytes]:
@@ -185,6 +246,7 @@ class Operation:
     details: list[str] = field(default_factory=list)
     times: dict[str, int] = field(default_factory=dict)     # field -> ns since 1970, as the redo writes it
     file_attributes: int | None = None                      # $SI file attributes, as the redo writes them
+    in_copy: bool = False                                    # the record is only in a copy of its page
 
 
 def _attribute_names() -> dict[int, str]:
@@ -234,7 +296,7 @@ def operations(log: Log, cluster_size: int, record_size: int) -> list[Operation]
     out = []
     for record in log.records:
         if record.kind == RESTART_RECORD:
-            out.append(Operation(record.lsn, record.transaction, "Checkpoint", ""))
+            out.append(Operation(record.lsn, record.transaction, "Checkpoint", "", in_copy=record.in_copy))
             continue
         body = record.body
         if len(body) < NTFS_LOG_HEADER.size:
@@ -243,7 +305,8 @@ def operations(log: Log, cluster_size: int, record_size: int) -> list[Operation]
          attr_flags, vcn) = NTFS_LOG_HEADER.unpack_from(body, 0)
         redo_data = body[redo_off : redo_off + redo_len] if redo_off + redo_len <= len(body) else b""
         undo_data = body[undo_off : undo_off + undo_len] if undo_off + undo_len <= len(body) else b""
-        op = Operation(record.lsn, record.transaction, operation_name(redo), operation_name(undo))
+        op = Operation(record.lsn, record.transaction, operation_name(redo), operation_name(undo),
+                       in_copy=record.in_copy)
         out.append(op)
         if attr_flags & ACTS_ON_MFT and record_size:
             segment, within = divmod(vcn * cluster_size + cluster_index * 512, record_size)

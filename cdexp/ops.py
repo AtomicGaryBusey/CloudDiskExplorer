@@ -287,7 +287,7 @@ def run_mlog(session, opts, log) -> Result:
 # -- logfile ----------------------------------------------------------------------------------------
 
 LOGFILE_COLUMNS = ["lsn", "transaction", "redo", "undo", "record", "attribute", "path", "now", "created",
-                   "modified", "changed", "accessed", "file_attributes", "details"]
+                   "modified", "changed", "accessed", "file_attributes", "details", "in_copy"]
 
 
 def run_logfile(session, opts, log) -> Result:
@@ -351,7 +351,7 @@ def run_logfile(session, opts, log) -> Result:
                       for k in ("created", "modified", "changed", "accessed")},
                    "file_attributes": "|".join(journal.flag_names(op.file_attributes, journal.ATTRIBUTES))
                    if op.file_attributes is not None else "",
-                   "details": "; ".join(op.details),
+                   "details": "; ".join(op.details), "in_copy": "yes" if op.in_copy else "no",
                    "_seconds": [op.times[k] // 1_000_000_000 if k in op.times else 0
                                 for k in ("accessed", "modified", "changed", "created")]}
         result.summary["operations"] = dict(counts)
@@ -360,6 +360,11 @@ def run_logfile(session, opts, log) -> Result:
                             f"LSN {first} to {last}; current LSN {lfs.current_lsn})")
         result.notes.append("the log is circular: it holds the most recent changes only; the times are the ones "
                             "the logged bytes write, not when the records were written")
+        copied = sum(r.in_copy for r in lfs.records)
+        if copied:
+            result.notes.append(f"{copied} records are only in copies of their log pages (in_copy = yes): the "
+                                "log's tail or, in LFS 2.0, its fast pages; on a volume taken while mounted, "
+                                "these are the newest")
         if lfs.unjoined:
             shown = ", ".join(map(str, lfs.unjoined[:5])) + (", ..." if len(lfs.unjoined) > 5 else "")
             result.notes.append(f"{len(lfs.unjoined)} records not listed: they run onto pages a newer record "
