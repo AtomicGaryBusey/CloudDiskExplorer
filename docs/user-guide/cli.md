@@ -1065,13 +1065,13 @@ cdexp cat [-v LABEL] [--raw | --slack] DISK PATH:STREAM
 Windows never shows it, so anything there was hidden by editing the MFT; `stat`, `find --with dir-data`
 and `check-volume` point it out, and `cp`, `collect` and GUI exports copy it as `DIR[$DATA]`.
 
-`--before-recall` writes a deduplicated file as it was before it was last written to. Writing to a deduplicated
-file puts the new bytes in the file's own clusters and leaves the chunk store as it was, so the chunk store still
-holds the earlier contents of the ranges written. `stat` lists those ranges, `find --with recalled` finds such
-files, and `cp`, `collect` and GUI exports copy the earlier version next to the file as `NAME[before-recall]`.
-Other files are refused: an ordinary file has no earlier version, and a deduplicated file not written to since
-has none either. On Windows Server 2016 and 2022 test volumes the result matched the hash Windows gave the file
-before the write ([findings](../findings/data-deduplication.md#files-written-to-after-optimization)).
+`--before-recall` writes a deduplicated file as it was before it was last written to. Writing to a deduplicated file
+puts the new bytes in the file's own clusters and leaves the chunk store as it was, so the chunk store still holds the
+earlier contents of the ranges written. `stat` lists those ranges, `find --with recalled` finds such files, and `cp`,
+`collect` and GUI exports copy the earlier version next to the file as `NAME[before-recall]`. Other files are refused:
+an ordinary file has no earlier version, and a deduplicated file not written to since has none either. On Windows Server
+2016, 2019, 2022 and 2025 test volumes the result matched the hash Windows gave the file before the write
+([findings](../findings/data-deduplication.md#files-written-to-after-optimization)).
 
 `--slack` writes only the file slack: the bytes from the end of the file to the end of its last
 cluster (or of its allocation). Shrinking a file (`SetEndOfFile`, `FileEndOfFileInformation`) or
@@ -1536,8 +1536,8 @@ reused); the size, contents and hash remain. Streams larger than `--max-size` (1
 limit) are listed but not rebuilt: a stream map can name one chunk many times, so a crafted one a few MB long
 could describe terabytes.
 
-On test volumes from Windows Server 2016 and 2022 with garbage collection turned off, three deleted files and
-a file overwritten and optimized again were all rebuilt, each matching the hash Windows gave it before
+On test volumes from Windows Server 2016, 2019, 2022 and 2025 with garbage collection turned off, three deleted files
+and a file overwritten and optimized again were all rebuilt, each matching the hash Windows gave it before
 (`tests/test_dedup.py`; [findings](../findings/data-deduplication.md#what-the-chunk-store-keeps-after-a-delete)).
 
 ### mlog
@@ -2706,10 +2706,10 @@ These are current behaviors to be aware of:
 - **ReFS:** compressed data (LZ4/ZSTD, ReFS 3.9+) is not decoded yet: no volume with compressed data could be
   made to test against. Changes that are only in the metadata log are not replayed; `mlog` lists them
   (`in_checkpoint = no`).
-- **Data Deduplication:** deduplicated files are rebuilt from the chunk store (reparse formats 0x0102, Windows
-  Server 2012 R2 and 2016, and 0x0103, 2019 and later; checked on 2016 and 2022). Format 0x0201 and a 2016-style
-  recall past a file's first 128 MiB are refused. The earlier contents of a file written to since it was
-  optimized are kept in the chunk store and can be read (`cat --before-recall`). See [findings](../findings/data-deduplication.md).
+- **Data Deduplication:** deduplicated files are rebuilt from the chunk store (reparse formats 0x0102, Windows Server
+  2012 R2 and 2016, and 0x0103, 2019 and later; checked on 2016, 2019, 2022 and 2025). Format 0x0201 and a 2016-style
+  recall past a file's first 128 MiB are refused. The earlier contents of a file written to since it was optimized are
+  kept in the chunk store and can be read (`cat --before-recall`). See [findings](../findings/data-deduplication.md).
 - **Cloud placeholder** files are reported as unreadable (their data is elsewhere).
 - **Optical and Apple images:** CDI, multi-session NRG and CUE, UDF sparable partitions and named
   streams, encrypted DMGs and APFS volumes, sparse DMGs and multi-segment DMGs are not read yet. Images

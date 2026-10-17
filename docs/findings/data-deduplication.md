@@ -3,15 +3,16 @@
 Data Deduplication (Windows Server 2012 and later) cuts files into chunks, keeps each distinct chunk once in a chunk
 store, and replaces each file's data with a reparse point. Cloud Disk Explorer rebuilds such files from the chunk
 store (`cdexp/dedup.py`). Microsoft does not document the format. This page records what we found on volumes that
-Windows Server 2016 and 2022 deduplicated, and how it compares with the two public readers.
+Windows Server 2016, 2019, 2022 and 2025 deduplicated, and how it compares with the two public readers.
 
 ## Sources
 
-- **Our test volumes** (2026-10-17): `tests/azure/seed-dedup.ps1` on Azure VMs with Windows Server 2016 (build
-  14393) and 2022 (build 20348). Each volume is 1 GiB of NTFS with eight files (random, copied, edited, text, one
-  random block repeated 64 times, a file under the 32 KiB minimum, a nested file, a deleted file), optimized, then
-  edited and optimized again with garbage collection, then edited once more. Windows' SHA-256 of every file after
-  each step is in `tests/fixtures/dedup-2016.json` and `dedup-2022.json`.
+- **Our test volumes** (2026-10-17): `tests/azure/seed-dedup.ps1` on Azure VMs with Windows Server 2016 (build 14393),
+  2019 (17763), 2022 (20348) and 2025 (26100). Each volume is 1 GiB of NTFS with eight files (random, copied, edited,
+  text, one random block repeated 64 times, a file under the 32 KiB minimum, a nested file, a deleted file), optimized,
+  then edited and optimized again with garbage collection, then edited once more. Windows' SHA-256 of every file after
+  each step is in `tests/fixtures/dedup-VERSION.json`. 2019 and 2025 wrote what 2022 wrote: reparse format 0x0103 with
+  the recall bitmap inline, and a chunk store with the same files; no 0x0201 on any of them.
 - **Jean-Pierre André's ntfs-3g deduplication plugin** (`dedup.c`, GPLv2+, 2016-2018): reparse formats 0x0102 and
   0x0201, the stream and data containers, the redirection table, and the plain LZ77 compression.
 - **Stefano Moioli's ManagedDedup** (`DedupReparsePointParser.cs`, MPL-2.0, January 2026): reparse format 0x0103,
@@ -76,20 +77,20 @@ the next pages), and a depth over 1.
 
 ## What the chunk store keeps after a delete
 
-Deleting a deduplicated file removes the file and its reparse point, not its stream map or chunks: garbage
-collection (a scheduled job, weekly by default) does that later. Writing a file over and optimizing it again
-works the same way: the new contents get a new stream, and the old one stays. Our second pair of test volumes
-(`tests/azure/seed-dedup-orphans.ps1`, Server 2016 and 2022, 2026-10-17) had dedup's schedules disabled; after
-three deletes and one rewrite, the stream container still held all six stream maps, and each of the four that no
+Deleting a deduplicated file removes the file and its reparse point, not its stream map or chunks: garbage collection (a
+scheduled job, weekly by default) does that later. Writing a file over and optimizing it again works the same way: the
+new contents get a new stream, and the old one stays. Our second set of test volumes
+(`tests/azure/seed-dedup-orphans.ps1`, Server 2016, 2019, 2022 and 2025, 2026-10-17) had dedup's schedules disabled;
+after three deletes and one rewrite, the stream container still held all six stream maps, and each of the four that no
 file names rebuilt to the SHA-256 Windows had given the file before.
 
 Windows records these streams in a **delete log** in the stream folder, `Stream\{ID}.{N}.delete.log`: "Dlog",
 a version, the stream container's ID and a CRC-32 of those 12 bytes, then one 40-byte entry per stream (sequence
-number, the stream's 16-byte digest, 16 bytes of zeros, a CRC-32 of the 36 bytes before). Both volumes listed
+number, the stream's 16-byte digest, 16 bytes of zeros, a CRC-32 of the 36 bytes before). Every volume listed
 exactly the four streams; 2016 wrote a second log with the rewritten file's stream again. Neither public reader
 knows these files.
 
-After garbage collection the stream container is rewritten without them (on our first pair of volumes the stream
+After garbage collection the stream container is rewritten without them (on our first set of volumes the stream
 maps of the deleted and the rewritten file were gone, the rest moved up), and the redirection table, two copies
 at 0x3000 and 0x4000, gives the new offsets. `cdexp dedup` lists every stream map and rebuilds those no file
 names; the deleted files' names are usually lost, as their MFT records are free and soon reused.
@@ -99,14 +100,14 @@ names; the deleted files' names are usually lost, as their MFT records are free 
 Every structure above is checked as it is read, and the rebuilt file must end exactly at the size the stream maps
 and the file give. A file that fails any check is reported with the reason (for example `chunk 51 fails its SHA-512
 digest`) and not exported; a partial copy is removed. On the test volumes every file matched Windows' SHA-256 on
-both versions, including the file optimized again after an edit and the partly recalled one
+all four versions, including the file optimized again after an edit and the partly recalled one
 (`tests/test_dedup.py`).
 
 ## Not covered
 
 - Reparse format 0x0201, and recall bitmaps deeper than one page past 128 MiB on Server 2016.
 - Files whose data is split over several stream references (the format allows it; the 64 MiB test file had one).
-- Volumes from Windows Server 2012, 2012 R2, 2019 and 2025, and the Hyper-V and backup usage types.
+- Volumes from Windows Server 2012 and 2012 R2, and the Hyper-V and backup usage types.
 - Chunks that no stream map names any more (after a garbage collection that removed the stream maps but not
   yet every chunk) are not listed. Streams no file names are, and earlier versions of recalled ranges are read
   (see above).

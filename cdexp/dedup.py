@@ -25,7 +25,7 @@ bytes of its SHA-512. A file that cannot be rebuilt exactly raises DedupError; i
 Layouts: Jean-Pierre André's ntfs-3g deduplication plugin (dedup.c, GPLv2+, 2016-2018) and Stefano Moioli's
 ManagedDedup parser (MPL-2.0, 2026), both used as references only; github.com/smx-smx/ntfs-3g-dedup-plugin. The
 SHA-512 digests, the recall bitmaps and the COW bitmap file were found on our test volumes. Checked against
-volumes made by Windows Server 2016 and 2022 (tests/fixtures/dedup-2016.vhd.xz, dedup-2022.vhd.xz).
+volumes made by Windows Server 2016, 2019, 2022 and 2025 (tests/fixtures/dedup-*.vhd.xz).
 """
 
 from __future__ import annotations

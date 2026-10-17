@@ -1,6 +1,6 @@
 # Build DIR\dedup-TAG.vhd: a 1 GiB NTFS volume (label DEDUP) whose files Windows Data Deduplication has optimized,
 # and DIR\dedup-TAG.json: Windows' manifest of it, for tests/test_dedup.py. Run as SYSTEM through
-# tests/azure/launch-task.py on Windows Server 2016 or 2022 (or later) with a data volume for DIR:
+# tests/azure/launch-task.py on Windows Server 2016 or later with a data volume for DIR:
 #   python3 tests/azure/launch-task.py tests/azure/seed-dedup.ps1 W:\fixtures seed-dedup "-Dir W:\fixtures -Tag 2022"
 #
 # Files (contents from a seeded generator, so every run writes the same bytes):

@@ -1,8 +1,8 @@
 """Windows Data Deduplication (cdexp/dedup.py): deduplicated files rebuilt from the chunk store.
 
-tests/fixtures/dedup-2016.vhd.xz and dedup-2022.vhd.xz: 1 GiB NTFS volumes that Windows Server 2016 and 2022
-deduplicated, made by tests/azure/seed-dedup.ps1 (free clusters zeroed afterwards with
-tests/fixtures/zero-free-clusters.py). dedup-2016.json and dedup-2022.json are Windows' manifests: every file's
+tests/fixtures/dedup-{2016,2019,2022,2025}.vhd.xz: 1 GiB NTFS volumes that Windows Server 2016, 2019, 2022 and
+2025 deduplicated, made by tests/azure/seed-dedup.ps1 (free clusters zeroed afterwards with
+tests/fixtures/zero-free-clusters.py). The .json files beside them are Windows' manifests: every file's
 SHA-256 as Windows read it, after each optimization and at the end. In the end state random-copy.bin has been
 optimized again after an edit, and text.txt was written to after the last optimization, so it is partly recalled.
 """
@@ -25,7 +25,7 @@ from cdexp.disk import volumes
 
 from test_floppy import FIXTURES
 
-VERSIONS = ("2016", "2022")
+VERSIONS = ("2016", "2019", "2022", "2025")
 MANIFESTS = {v: json.loads((FIXTURES / f"dedup-{v}.json").read_text(encoding="utf-8-sig")) for v in VERSIONS}
 
 
@@ -83,13 +83,13 @@ def test_reparse_data_and_recall(images, version):
         return dedup.parse_reparse(fs.mft.get(name).open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
 
     random = reparse("random.bin")
-    assert random.format == {"2016": 0x0102, "2022": 0x0103}[version]
+    assert random.format == (0x0102 if version == "2016" else 0x0103)
     assert [(r.stream_id, r.sequence, r.begin, r.end) for r in random.refs] == [(0x10000, 1, 0, 8 << 20)]
     assert random.recall_bitmap is None
-    # The edit after the last optimization: 4 KiB at 3 MiB, unit 768. On 2022 the bitmap in the reparse data says
-    # so; on 2016 the reparse data marks page 0 of a bitmap kept in the chunk store's COW folder.
+    # The edit after the last optimization: 4 KiB at 3 MiB, unit 768. From 2019 on the bitmap in the reparse data
+    # says so; on 2016 the reparse data marks page 0 of a bitmap kept in the chunk store's COW folder.
     text = reparse("text.txt")
-    assert text.recall_depth == {"2016": 1, "2022": 0}[version]
+    assert text.recall_depth == (1 if version == "2016" else 0)
     contents = files.open_entry(_volume(images[version]), {"ref": fs.mft.get("text.txt").segment,
                                                            "reparse_tag": dedup.TAG, "size": 6 << 20})[0]
     assert contents.recalled == [768]
@@ -274,7 +274,7 @@ def test_before_recall_in_the_gui(images, env):
 
 # -- What the chunk store keeps that no file names --------------------------------------------------------------
 #
-# tests/fixtures/dedup-orphans-2016.vhd.xz and dedup-orphans-2022.vhd.xz (tests/azure/seed-dedup-orphans.ps1):
+# tests/fixtures/dedup-orphans-{2016,2019,2022,2025}.vhd.xz (tests/azure/seed-dedup-orphans.ps1):
 # dedup's schedules disabled, so garbage collection never ran; gone.bin, gone-copy.bin (a copy of keep.bin) and
 # gone-text.txt deleted after optimization, rewritten.bin overwritten whole and optimized again. The manifests hold
 # Windows' hash of every file before that ("optimized") and after ("final").

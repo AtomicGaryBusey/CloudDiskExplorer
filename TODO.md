@@ -29,11 +29,12 @@ times the coverage).
 Done 2026-10-17: the XFS planner fetches B+tree-format directories' extent trees level by level
 (`docs/design/metadata-prefetch.md`).
 
-Done 2026-10-17: Windows Data Deduplication (`cdexp/dedup.py`; [findings](docs/findings/data-deduplication.md)),
-checked on Server 2016 and 2022, with the fix for deduplicated files exported as zeros. Still open there: reparse
+Done 2026-10-17: Windows Data Deduplication (`cdexp/dedup.py`; [findings](docs/findings/data-deduplication.md)), checked
+on Server 2016, 2019, 2022 and 2025, with the fix for deduplicated files exported as zeros. Still open there: reparse
 format 0x0201; a 2016-style recall past a file's first 128 MiB; files over several stream references; volumes from
-Server 2012 R2, 2019 and 2025; chunks that no stream map names. Earlier versions of recalled ranges are read
-(`cat --before-recall`), and streams no file names are listed and rebuilt (`cdexp dedup`), since 2026-10-17.
+Server 2012 R2 (2019 and 2025 write 0x0103, as 2022 does); chunks that no stream map names. Earlier versions of recalled
+ranges are read (`cat --before-recall`), and streams no file names are listed and rebuilt (`cdexp dedup`), since
+2026-10-17.
 
 Dropped 2026-10-16: `$bitlocker$` hashes of BitLocker protectors (ntfstool `bitlocker.info`); not to be built.
 

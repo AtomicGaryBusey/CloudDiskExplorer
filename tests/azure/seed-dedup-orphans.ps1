@@ -1,7 +1,7 @@
 # Build DIR\dedup-orphans-TAG.vhd: a 1 GiB NTFS volume (label ORPHANS) whose chunk store still holds files that are
 # gone, because garbage collection never ran; and DIR\dedup-orphans-TAG.json, Windows' manifest of it, for
 # tests/test_dedup.py. The files are small, so the fixture stays small (their random chunks do not compress).
-# Run as SYSTEM through tests/azure/launch-task.py on Windows Server 2016 or 2022 (or later) with a data volume
+# Run as SYSTEM through tests/azure/launch-task.py on Windows Server 2016 or later with a data volume
 # for DIR:
 #   python3 tests/azure/launch-task.py tests/azure/seed-dedup-orphans.ps1 W:\fixtures seed-dedup-orphans "-Dir W:\fixtures -Tag 2022"
 #
