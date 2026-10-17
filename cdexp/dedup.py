@@ -33,6 +33,7 @@ from __future__ import annotations
 import bisect
 import hashlib
 import io
+import re
 import struct
 import uuid
 import zlib
@@ -49,6 +50,8 @@ _UNIT_SHIFT = 12                            # recall bitmaps: one bit per 4 KiB
 _BITMAP = 4096                              # a bitmap page: 4,092 bytes of bits and a CRC-32
 _CHUNK_CACHE = 8
 _CHUNK_MAX = 1 << 20                        # a chunk's size, stored or not (Windows' are 32-128 KiB)
+_DELETE_LOG_MAX = 16 << 20                  # 40 bytes per deleted stream
+_SMAP_MAX = 64 << 20                        # a stream map: 64 bytes per chunk, so about a 64 TiB file at 64 KiB
 REPARSE_MAX = 16 * 1024                     # MAXIMUM_REPARSE_DATA_BUFFER_SIZE
 _MALFORMED = (struct.error, ValueError, IndexError, KeyError, OverflowError)
 
@@ -75,6 +78,7 @@ class StreamRef:
     digest: bytes        # 16 bytes, also in the stream map's "Ckhr"
     end: int
     begin: int
+    container: str | None = None   # the stream container's file name; None: the newest generation of stream_id
 
 
 @dataclass
@@ -205,6 +209,19 @@ class _Chunk:
 
 
 @dataclass
+class StoredStream:
+    """A stream map found in a stream container: one file's contents, as they were when it was optimized."""
+    container: str       # the stream container's file name, {ID}.{GENERATION}.ccc
+    stream_id: int
+    sequence: int
+    offset: int          # of its "Ckhr" header
+    smap_size: int
+    digest: bytes        # 16 bytes; a file's reparse point names its stream by this and the sequence number
+    size: int            # the file's size: where its last chunk ends
+    chunks: int
+
+
+@dataclass
 class ChunkStore:
     """One chunk store of a volume: its stream and data containers, opened as they are needed."""
     fs: object
@@ -273,7 +290,8 @@ class ChunkStore:
         return None
 
     def stream_map(self, ref: StreamRef) -> list[_Chunk]:
-        path = self._container("Stream", f"{ref.stream_id:08x}.")
+        path = (f"{self.path}/Stream/{ref.container}" if ref.container
+                else self._container("Stream", f"{ref.stream_id:08x}."))
         offset = ref.offset
         try:
             length = self._header(path, offset, 2, ref.sequence, ref.smap_size)
@@ -297,6 +315,99 @@ class ChunkStore:
         if previous != ref.end:
             raise DedupError(f"stream map {ref.sequence} ends at {previous}, not {ref.end}")
         return chunks
+
+    def stored_streams(self) -> list[StoredStream]:
+        """Every stream map in the store's stream containers, whether a file still names it or not. Deleting or
+        rewriting a deduplicated file leaves its stream map (and its chunks) in the store until garbage collection
+        runs. Found by their "Ckhr" headers (type 2, CRC-64 checked) and read whole; the chunks are not read."""
+        try:
+            names = sorted(self.fs.mft.get(f"{self.path}/Stream").listdir().keys())
+        except Exception:
+            raise DedupError(f"chunk store {self.guid} not found on this volume") from None
+        found = []
+        for name in names:
+            parts = name.split(".")
+            if len(parts) != 3 or parts[2].lower() != "ccc":
+                continue
+            try:
+                stream_id = int(parts[0], 16)
+            except ValueError:
+                continue
+            path = f"{self.path}/Stream/{name}"
+            for offset in self._magic_offsets(path, b"Ckhr"):
+                try:
+                    head = self._read(path, offset, 0x30)
+                    sequence, smap_size, kind = struct.unpack_from("<IIH", head, 8)
+                    if kind != 2 or not 8 <= smap_size <= _SMAP_MAX:
+                        continue
+                    length = self._header(path, offset, 2, sequence, smap_size)
+                    digest = self._read(path, offset + 0x38, 16)
+                    smap = self._read(path, offset + length, smap_size)
+                except (DedupError, struct.error):
+                    continue
+                if smap[:4] != b"Smap" or (smap_size - 8) % _SMAP_ENTRY.size:
+                    continue
+                count = (smap_size - 8) // _SMAP_ENTRY.size
+                end = _SMAP_ENTRY.unpack_from(smap, 8 + 64 * (count - 1))[4] if count else 0
+                found.append(StoredStream(name, stream_id, sequence, offset, smap_size, digest, end, count))
+        return found
+
+    def deleted_streams(self) -> set[tuple[int, int, bytes]]:
+        """The streams Windows logged as deleted, (stream ID, sequence number, digest), from the delete logs in the
+        stream folder ({ID}.{N}.delete.log): garbage collection removes them, and their chunks no other stream uses,
+        on its next run. A log is "Dlog", a version, the stream ID and a CRC-32 of those 12 bytes, then 40-byte
+        entries: sequence number, digest, 16 bytes of zeros, a CRC-32 of the 36 bytes before. Entries that fail
+        their CRC-32 are left out."""
+        try:
+            names = list(self.fs.mft.get(f"{self.path}/Stream").listdir().keys())
+        except Exception:
+            return set()
+        deleted = set()
+        for name in names:
+            if not name.lower().endswith(".delete.log"):
+                continue
+            try:
+                fh = self._open(f"{self.path}/Stream/{name}")
+                fh.seek(0)
+                data = fh.read(_DELETE_LOG_MAX + 1)
+            except DedupError:
+                continue
+            if len(data) < 16 or len(data) > _DELETE_LOG_MAX or data[:4] != b"Dlog" \
+                    or zlib.crc32(data[:12]) != struct.unpack_from("<I", data, 12)[0]:
+                continue
+            stream_id = struct.unpack_from("<I", data, 8)[0]
+            for offset in range(16, len(data) - 39, 40):
+                entry = data[offset:offset + 40]
+                if zlib.crc32(entry[:36]) == struct.unpack_from("<I", entry, 36)[0]:
+                    deleted.add((stream_id, struct.unpack_from("<I", entry)[0], entry[4:20]))
+        return deleted
+
+    def _magic_offsets(self, path: str, magic: bytes):
+        """Offsets of `magic` in a chunk store file, read 4 MiB at a time."""
+        fh = self._open(path)
+        fh.seek(0)
+        base, tail = 0, b""
+        while True:
+            block = fh.read(4 << 20)
+            if not block:
+                return
+            data = tail + block
+            start = base - len(tail)
+            pos = data.find(magic)
+            while pos >= 0:
+                yield start + pos
+                pos = data.find(magic, pos + 1)
+            tail = data[-(len(magic) - 1):]
+            base += len(block)
+
+    def open_stream(self, stored: StoredStream) -> DedupFile:
+        """The contents a stream map describes, rebuilt from its chunks: a file as it was when it was optimized."""
+        ref = StreamRef(stored.sequence, stored.stream_id, stored.offset, stored.smap_size, stored.digest,
+                        stored.size, 0, stored.container)
+        try:
+            return DedupFile(self, Reparse(0, self.guid, [ref]), stored.size, None)
+        except _MALFORMED as exc:
+            raise DedupError(f"chunk store malformed ({type(exc).__name__})") from None
 
     def chunk(self, chunk: _Chunk, plain_size: int) -> bytes:
         key = (chunk.container, chunk.offset)
@@ -483,6 +594,20 @@ class DedupFile(io.RawIOBase):
         data = self.read(len(buffer))
         buffer[:len(data)] = data
         return len(data)
+
+
+_GUID_FOLDER = re.compile(r"^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}\.ddp$")
+
+
+def chunk_stores(fs) -> list[ChunkStore]:
+    """The volume's chunk stores (usually one), by their folders under System Volume Information\\Dedup."""
+    try:
+        names = fs.mft.get(STORE).listdir().keys()
+    except Exception:
+        return []
+    stores = fs.__dict__.setdefault("_cdexp_dedup_stores", {})
+    return [stores.setdefault(name[:-4].upper(), ChunkStore(fs, name[:-4].upper()))
+            for name in sorted(names) if _GUID_FOLDER.match(name)]
 
 
 def open_file(fs, record, value: bytes, size: int, before_recall: bool = False) -> DedupFile:

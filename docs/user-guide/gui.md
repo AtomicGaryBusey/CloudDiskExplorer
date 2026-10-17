@@ -540,6 +540,7 @@ cancelled). The volume must be indexed.
 | Check timestamps… (NTFS) | `check-times`, with `--only`, `--history` and `--also` | text, JSON |
 | Change journal… (NTFS, ReFS) | `journal`, with every filter, `--rules` and `--summary` | CSV, JSON, bodyfile (text and JSON with `--summary`) |
 | $LogFile… (NTFS) | `logfile`, with `--record` | CSV, JSON, bodyfile |
+| Deduplication… (NTFS): every stream in the Data Deduplication chunk store; deleted and rewritten files' contents rebuilt, and with a folder written out | `dedup`, with `--extract` | CSV, JSON |
 | Metadata log… (ReFS) | `mlog` | CSV, JSON, bodyfile |
 | Index slack… (NTFS, ReFS; on ReFS also old copies of directory tables and extraction of recovered files) | `index-slack`, with `PATH`, `--all`, and on ReFS `--old-pages` and `--extract` | CSV, JSON, bodyfile |
 | Timeline… | `timeline` | bodyfile |

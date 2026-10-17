@@ -51,6 +51,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   journal: "Change journal",
   "index-slack": "Index slack",
   logfile: "$LogFile",
+  dedup: "Deduplication",
   mlog: "Metadata log",
   timeline: "Timeline",
   collect: "Collect",
@@ -68,6 +69,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   journal: ["ntfs", "refs"],
   "index-slack": ["ntfs", "refs"],
   logfile: ["ntfs"],
+  dedup: ["ntfs"],
   mlog: ["refs"],
 };
 
@@ -77,6 +79,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: $SI times against $I30, $UsnJrnl and $LogFile" },
   { kind: "journal", label: "Change journal…", icon: <History16Regular />, hint: "cdexp journal: the $UsnJrnl with reasons and paths" },
   { kind: "logfile", label: "$LogFile…", icon: <History16Regular />, hint: "cdexp logfile: NTFS's transaction log: each logged operation, the MFT record it acts on, and the names and times it writes" },
+  { kind: "dedup", label: "Deduplication…", icon: <DocumentSearch16Regular />, hint: "cdexp dedup: every stream in the Data Deduplication chunk store and the files that name it; streams no file names (deleted or rewritten files, until garbage collection) are rebuilt" },
   { kind: "mlog", label: "Metadata log…", icon: <DocumentSearch16Regular />, hint: "cdexp mlog: ReFS's metadata log as a timeline of creates, renames, moves, hard links and deletes" },
   { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted, renamed and moved entries (NTFS $I30 slack; ReFS node slack and old directory pages)" },
   { kind: "timeline", label: "Timeline…", icon: <CalendarLtr16Regular />, hint: "cdexp timeline: a bodyfile for mactime" },
@@ -303,6 +306,8 @@ export function AnalysisDialog({
         if (!record.trim()) return {};
         if (!/^\d+$/.test(record.trim())) return "The MFT record must be a whole number.";
         return { record: Number(record.trim()) };
+      case "dedup":
+        return extractDeleted ? { extract: folder.trim() } : {};
       case "mlog":
         return {};
       case "check-archive":
@@ -522,6 +527,21 @@ export function AnalysisDialog({
                     checked={extractDeleted}
                     onChange={(_, d) => setExtractDeleted(!!d.checked)}
                     label="Write the recovered deleted files to a folder, with a manifest (--extract)"
+                  />
+                  {extractDeleted && (
+                    <Field label="Folder on this computer" hint="An absolute path; created if needed.">
+                      <Input className="mono" value={folder} onChange={(_, d) => setFolder(d.value)} />
+                    </Field>
+                  )}
+                </>
+              )}
+
+              {kind === "dedup" && (
+                <>
+                  <Checkbox
+                    checked={extractDeleted}
+                    onChange={(_, d) => setExtractDeleted(!!d.checked)}
+                    label="Write the streams no file names (deleted or rewritten files) to a folder, with a manifest (--extract)"
                   />
                   {extractDeleted && (
                     <Field label="Folder on this computer" hint="An absolute path; created if needed.">

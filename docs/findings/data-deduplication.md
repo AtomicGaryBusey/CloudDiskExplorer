@@ -74,6 +74,26 @@ hash), a record of earlier contents.
 One second-level page covers about 128 MiB. Cloud Disk Explorer refuses a 2016-style recall past that (no sample of
 the next pages), and a depth over 1.
 
+## What the chunk store keeps after a delete
+
+Deleting a deduplicated file removes the file and its reparse point, not its stream map or chunks: garbage
+collection (a scheduled job, weekly by default) does that later. Writing a file over and optimizing it again
+works the same way: the new contents get a new stream, and the old one stays. Our second pair of test volumes
+(`tests/azure/seed-dedup-orphans.ps1`, Server 2016 and 2022, 2026-10-17) had dedup's schedules disabled; after
+three deletes and one rewrite, the stream container still held all six stream maps, and each of the four that no
+file names rebuilt to the SHA-256 Windows had given the file before.
+
+Windows records these streams in a **delete log** in the stream folder, `Stream\{ID}.{N}.delete.log`: "Dlog",
+a version, the stream container's ID and a CRC-32 of those 12 bytes, then one 40-byte entry per stream (sequence
+number, the stream's 16-byte digest, 16 bytes of zeros, a CRC-32 of the 36 bytes before). Both volumes listed
+exactly the four streams; 2016 wrote a second log with the rewritten file's stream again. Neither public reader
+knows these files.
+
+After garbage collection the stream container is rewritten without them (on our first pair of volumes the stream
+maps of the deleted and the rewritten file were gone, the rest moved up), and the redirection table, two copies
+at 0x3000 and 0x4000, gives the new offsets. `cdexp dedup` lists every stream map and rebuilds those no file
+names; the deleted files' names are usually lost, as their MFT records are free and soon reused.
+
 ## What Cloud Disk Explorer checks
 
 Every structure above is checked as it is read, and the rebuilt file must end exactly at the size the stream maps
@@ -87,5 +107,6 @@ both versions, including the file optimized again after an edit and the partly r
 - Reparse format 0x0201, and recall bitmaps deeper than one page past 128 MiB on Server 2016.
 - Files whose data is split over several stream references (the format allows it; the 64 MiB test file had one).
 - Volumes from Windows Server 2012, 2012 R2, 2019 and 2025, and the Hyper-V and backup usage types.
-- The chunk store as evidence in itself: chunks no file uses any more until garbage collection runs are not
-  listed. (Earlier versions of recalled ranges are read: see above.)
+- Chunks that no stream map names any more (after a garbage collection that removed the stream maps but not
+  yet every chunk) are not listed. Streams no file names are, and earlier versions of recalled ranges are read
+  (see above).

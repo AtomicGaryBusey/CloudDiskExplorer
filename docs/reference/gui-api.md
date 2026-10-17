@@ -230,7 +230,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `POST` | [`/api/disks/{disk}/volumes/{label}/download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket) | 201 | Get a single-use download ticket |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/download`](#get-apidisksdiskvolumeslabeldownload) | 200 | Download a file or stream |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/export`](#post-apidisksdiskvolumeslabelexport) | 202 | Start an export |
-| `POST` | [`/api/disks/{disk}/volumes/{label}/analysis/{kind}`](#analyses) | 202 | Start an analysis: `check-volume`, `check-times`, `journal`, `index-slack`, `logfile`, `mlog`, `timeline`, `collect`, `diff`, `check-archive` |
+| `POST` | [`/api/disks/{disk}/volumes/{label}/analysis/{kind}`](#analyses) | 202 | Start an analysis: `check-volume`, `check-times`, `journal`, `index-slack`, `logfile`, `dedup`, `mlog`, `timeline`, `collect`, `diff`, `check-archive` |
 | `POST` | [`/api/disks/{disk}/analysis/{kind}`](#analyses) | 202 | Disk-level analyses: `pageranges` (written ranges), `check-disk` (space outside the partitions), `check-image` (an EnCase image's chunks and stored hashes) |
 | `POST` | [`/api/disks/{disk}/locate`](#the-explorer-tree-where-each-disk-lives) | 200 | Find where a blob SAS URL lives in Azure (`locate`) |
 | `POST` | [`/api/disks/{disk}/place`](#the-explorer-tree-where-each-disk-lives) | 200 | Say which Azure disk or snapshot an unplaced SAS URL is (`place`) |
@@ -720,7 +720,7 @@ same options, and save their results in the same formats, byte for byte.
 | `unlock` (all key types, `--header`, `--password-file`) | Unlock…, Archive password… | `POST .../unlock` (`header`, `password`) |
 | `diff` | Compare with… | analysis `diff` |
 | `timeline` | Timeline… | analysis `timeline` |
-| `check-volume`, `check-times`, `journal`, `index-slack`, `logfile`, `mlog`, `check-archive` | Analyze menu | analyses of the same names |
+| `check-volume`, `check-times`, `journal`, `index-slack`, `logfile`, `dedup`, `mlog`, `check-archive` | Analyze menu | analyses of the same names |
 | `azure tenants`, `blobs`, `disks`, `open`, `renew`, `preserve`, `close`, `locate`, `place` | Azure view and the Explorer tree | `/api/azure/...`, `POST /api/disks/{disk}/locate`, `place` |
 | `aws accounts`, `disks`, `open`, `preserve`, `close` | AWS view | `/api/aws/...` |
 | `gcp projects`, `disks`, `open`, `preserve`, `close`, `cleanup` | Google Cloud view | `/api/gcp/...` |
@@ -743,6 +743,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the di
 | `check-times` | `path` (`PATH`), `only`: list (`--only`), `history`: bool, `also`: list of `SOURCE[:VOLUME]` | findings | `txt`, `json` |
 | `journal` | `reason`: list, `since`, `until`: ISO 8601, `name`: glob, `ref`: int, `rules`: `"default"` or a file path, `summary`: bool | records (none with `summary`) | `csv`, `json`, `bodyfile`; with `summary`: `txt`, `json` |
 | `logfile` | `record`: int (`--record`); NTFS only | log records | `csv`, `json`, `bodyfile` |
+| `dedup` | `extract`: absolute folder (`--extract`); NTFS only | chunk store streams | `csv`, `json` |
 | `mlog` | (none; ReFS only) | events | `csv`, `json`, `bodyfile` |
 | `index-slack` | `path`, `all`: bool; ReFS: `old_pages`: bool, `extract`: absolute folder | entries | `csv`, `json`, `bodyfile` |
 | `timeline` | `deleted`: bool (default true; `--no-deleted`) | bodyfile lines | `bodyfile` |

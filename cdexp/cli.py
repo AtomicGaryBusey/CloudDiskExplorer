@@ -1787,6 +1787,15 @@ def cmd_logfile(args):
     session.close()
 
 
+def cmd_dedup(args):
+    """NTFS Data Deduplication: the chunk stores' streams, and the ones no file names (see ops.run_dedup)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_dedup(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_index_slack(args):
     """Recover entries from the slack of directory indexes ($I30), see cdexp/indexslack.py."""
     from . import ops
@@ -2998,6 +3007,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json", "bodyfile"], default="csv",
                    help="csv (default), json (one entry per line) or bodyfile (the records' own times, for mactime)")
     p.add_argument("-o", "--output", help="write to this file instead of stdout")
+    p = disk_command("dedup", cmd_dedup,
+                     "NTFS Data Deduplication: every stream in the chunk store and the files that name it; streams "
+                     "no file names (deleted or rewritten files, until garbage collection) are rebuilt")
+    p.add_argument("--extract", metavar="DIR", help="write the streams no file names to DIR, with a manifest")
+    p.add_argument("--format", choices=["csv", "json"], default="csv", help="csv (default) or json (one per line)")
+    p.add_argument("-o", "--output", help="write to this file instead of stdout")
+
     p = disk_command("logfile", cmd_logfile,
                      "NTFS: list the $LogFile: each logged operation, the MFT record it acts on, and the names "
                      "and times it writes")

@@ -168,6 +168,7 @@ export type AnalysisKind =
   | "journal"
   | "index-slack"
   | "logfile"
+  | "dedup"
   | "mlog"
   | "timeline"
   | "collect"

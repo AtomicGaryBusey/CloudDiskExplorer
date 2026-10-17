@@ -22,6 +22,12 @@ measured and validated.
   and GUI exports write it next to the file as `NAME[before-recall]`. `stat` and the Properties pane show the chunk
   store and the ranges written; `find --with recalled` and an `ls -l` marker find such files (indexes are rebuilt
   once, schema 13). On both test volumes it matches Windows' hash from before the write.
+- `cdexp dedup` (and **Deduplication…** in the GUI's Analyze menu) lists every stream in the chunk store and the
+  files that name it, and rebuilds the streams no file names: files deleted, or rewritten and optimized again,
+  since the last garbage collection. Windows' delete log in the store marks them `deleted`; `--extract` writes
+  them out with a manifest. On test volumes from Server 2016 and 2022 with garbage collection off
+  (`tests/azure/seed-dedup-orphans.ps1`), three deleted files and a rewritten one were rebuilt, each matching
+  the hash Windows gave it before.
 - `tests/fixtures/zero-free-clusters.py` keeps a GPT disk's partition table (it zeroed everything before the
   partition, which only suited MBR disks).
 

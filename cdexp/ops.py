@@ -388,6 +388,123 @@ def run_logfile(session, opts, log) -> Result:
     return result
 
 
+DEDUP_COLUMNS = ["store", "container", "sequence", "size", "chunks", "status", "files", "recovered", "sha256"]
+
+
+def run_dedup(session, opts, log) -> Result:
+    """NTFS Data Deduplication: every stream map in the volume's chunk stores, with the files whose reparse points
+    name it. A stream no file names holds a deleted or rewritten file's contents, kept until garbage collection
+    runs ("deleted" when Windows' delete log lists it, "unused" otherwise): it is rebuilt from its chunks (each
+    checked against its digest), and with --extract written out."""
+    import contextlib
+    import hashlib
+    from collections import defaultdict
+
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    from . import dedup
+
+    _require_ntfs(session, "dedup")
+    fs = session.volume.fs
+    stores = dedup.chunk_stores(fs)
+    if not stores:
+        raise SystemExit("dedup: no Data Deduplication chunk store on this volume")
+    # Which files name which stream, by (store, stream ID, sequence number, digest). Deleted files too, while their
+    # MFT record is free and its reparse point still readable: a stream nothing else names can then be put to a name.
+    named = defaultdict(list)
+    candidates = session.index.db.execute(
+        "SELECT ref, path, deleted FROM entries WHERE kind = 'file' AND ref IS NOT NULL AND (reparse_tag = ? "
+        "OR deleted = 1)", (dedup.TAG,)).fetchall()
+    for ref, path, deleted in candidates:
+        try:
+            record = fs.mft.get(ref)
+            if deleted and record.header.Flags & 1:
+                continue   # the record holds another file now
+            reparse = dedup.parse_reparse(record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read(dedup.REPARSE_MAX + 1))
+        except Exception:
+            continue
+        for ref_ in reparse.refs:
+            named[(reparse.store, ref_.stream_id, ref_.sequence, ref_.digest)].append((path, bool(deleted)))
+    extract = Path(opts.extract) if getattr(opts, "extract", None) else None
+    written, manifest = [], None
+    if extract is not None:
+        extract.mkdir(parents=True, exist_ok=True)
+        n = 1
+        while True:
+            manifest = extract.resolve() / ("cdexp-recovered.csv" if n == 1 else f"cdexp-recovered-{n}.csv")
+            if not manifest.exists() and not manifest.is_symlink():
+                break
+            n += 1
+    result = Result("dedup", [(c, c) for c in DEDUP_COLUMNS], [], {})
+
+    def rebuild(store, stored, target):
+        """(sha256, None) after reading every chunk (writing to target if given), or (None, reason)."""
+        sha = hashlib.sha256()
+        try:
+            with open(target, "xb") if target is not None else contextlib.nullcontext() as out:
+                fh = store.open_stream(stored)
+                while data := fh.read(4 << 20):
+                    sha.update(data)
+                    if out is not None:
+                        out.write(data)
+        except dedup.DedupError as exc:
+            if target is not None:
+                target.unlink(missing_ok=True)
+            return None, str(exc)
+        return sha.hexdigest(), None
+
+    def rows():
+        counts: Counter = Counter()
+        for store in stores:
+            try:
+                streams = store.stored_streams()
+            except dedup.DedupError as exc:
+                result.notes.append(f"chunk store {store.guid}: {exc}")
+                continue
+            logged = store.deleted_streams()
+            for stored in streams:
+                files = named.get((store.guid, stored.stream_id, stored.sequence, stored.digest), [])
+                live = [path for path, deleted in files if not deleted]
+                row = {"store": store.guid, "container": stored.container, "sequence": stored.sequence,
+                       "size": stored.size, "chunks": stored.chunks,
+                       "status": "in use" if live else "deleted" if (stored.stream_id, stored.sequence,
+                                                                      stored.digest) in logged else "unused",
+                       "files": "; ".join(path + (" (deleted)" if deleted else "") for path, deleted in files),
+                       "recovered": None, "sha256": None}
+                if row["status"] != "in use":
+                    target = None
+                    if extract is not None:
+                        # Names from numbers and the store's GUID (checked when listed): nothing from the evidence.
+                        target = extract / f"{store.guid}-{stored.container[:-4]}-{stored.sequence}.bin"
+                    digest, problem = rebuild(store, stored, target)
+                    row["recovered"] = "yes" if digest else f"no: {problem}"
+                    row["sha256"] = digest
+                    if digest and target is not None:
+                        written.append((row, str(target)))
+                counts[row["status"]] += 1
+                yield row
+        result.summary["counts"] = dict(counts)
+        result.notes.append(f"{counts['in use']} stream(s) in use, {counts['deleted']} deleted (in Windows' delete log: "
+                            f"files deleted or rewritten since, kept until garbage collection runs), "
+                            f"{counts['unused']} that no file names and the log does not list")
+        if extract is not None:
+            with open(manifest, "x", encoding="utf-8", newline="") as f:
+                f.write("store,container,sequence,size,sha256,files,file\n")
+                for row, file in written:
+                    f.write(_csv_line([row["store"], row["container"], row["sequence"], row["size"], row["sha256"],
+                                       row["files"], file]).rstrip() + "\n")
+            result.notes.append(f"{len(written)} stream(s) no file names written to {extract} (manifest: {manifest})")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(DEDUP_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in DEDUP_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 REFS_SLACK_COLUMNS = ["path", "status", "now", "file", "created", "modified", "changed", "accessed", "size",
                       "source", "page_cluster", "page_clock", "copies", "recovered", "sha256", "data_runs"]
 

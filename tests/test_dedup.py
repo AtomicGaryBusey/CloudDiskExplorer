@@ -13,8 +13,10 @@ import hashlib
 import io
 import json
 import lzma
+import mmap
 import struct
 import zlib
+from pathlib import Path
 
 import pytest
 
@@ -264,6 +266,96 @@ def test_before_recall_in_the_gui(images, env):
         response, raw = gui.request("GET", f"{base}/download?ticket={ticket}", token=False)
         assert response.status == 200
         assert hashlib.sha256(raw).hexdigest() == _before_edit("2022", "/text.txt")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.analyses.close()
+
+
+# -- What the chunk store keeps that no file names --------------------------------------------------------------
+#
+# tests/fixtures/dedup-orphans-2016.vhd.xz and dedup-orphans-2022.vhd.xz (tests/azure/seed-dedup-orphans.ps1):
+# dedup's schedules disabled, so garbage collection never ran; gone.bin, gone-copy.bin (a copy of keep.bin) and
+# gone-text.txt deleted after optimization, rewritten.bin overwritten whole and optimized again. The manifests hold
+# Windows' hash of every file before that ("optimized") and after ("final").
+
+ORPHANS = {v: json.loads((FIXTURES / f"dedup-orphans-{v}.json").read_text(encoding="utf-8-sig")) for v in VERSIONS}
+GONE = ("/gone.bin", "/gone-copy.bin", "/gone-text.txt", "/rewritten.bin")
+
+
+@pytest.fixture(scope="module")
+def orphan_images(tmp_path_factory):
+    d = tmp_path_factory.mktemp("dedup-orphans")
+    return {v: _unpack(f"dedup-orphans-{v}.vhd.xz", d / f"dedup-orphans-{v}.vhd") for v in VERSIONS}
+
+
+def _dedup_rows(image, capsys, *extra):
+    capsys.readouterr()
+    cli.main(["dedup", str(image), "-v", "1", *extra])
+    return list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_deleted_and_rewritten_files_are_rebuilt_from_the_chunk_store(orphan_images, env, version, capsys):
+    before = {f["path"]: f["sha256"] for f in ORPHANS[version]["phases"]["optimized"]["files"]}
+    rows = _dedup_rows(orphan_images[version], capsys, "--extract", str(env / "recovered"))
+    assert sorted(r["files"] for r in rows if r["status"] == "in use") == ["/keep.bin", "/rewritten.bin"]
+    deleted = [r for r in rows if r["status"] == "deleted"]
+    assert len(deleted) == 4 and all(r["recovered"] == "yes" for r in deleted)
+    assert sorted(r["sha256"] for r in deleted) == sorted(before[path] for path in GONE)
+    with open(env / "recovered" / "cdexp-recovered.csv", newline="", encoding="utf-8") as fh:
+        written = list(csv.DictReader(fh))
+    assert sorted(w["sha256"] for w in written) == sorted(r["sha256"] for r in deleted)
+    for w in written:
+        assert hashlib.sha256(Path(w["file"]).read_bytes()).hexdigest() == w["sha256"]
+
+
+def test_a_stream_the_delete_log_does_not_vouch_for_is_unused(orphan_images, env, tmp_path, capsys):
+    """An entry that fails its CRC-32 is not taken: its stream is listed as unused, and still rebuilt."""
+    image = tmp_path / "damaged.vhd"
+    image.write_bytes(orphan_images["2022"].read_bytes())
+    store = next(iter(dedup.chunk_stores(_volume(image).fs)))
+    fs = _volume(image).fs
+    log = next(n for n in fs.mft.get(f"{store.path}/Stream").listdir() if n.endswith(".delete.log"))
+    data = fs.mft.get(f"{store.path}/Stream/{log}").open().read()
+    with open(image, "r+b") as fh, mmap.mmap(fh.fileno(), 0) as mapped:   # resident: in its MFT record
+        at = mapped.find(data)
+        assert at > 0 and mapped.find(data, at + 1) == -1
+        mapped[at + 16 + 40 + 30] ^= 0xEE   # the second entry's zeros
+    rows = _dedup_rows(image, capsys)
+    assert sorted(r["status"] for r in rows) == ["deleted"] * 3 + ["in use"] * 2 + ["unused"]
+    assert [r["recovered"] for r in rows if r["status"] == "unused"] == ["yes"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_after_garbage_collection_every_stream_is_in_use(images, env, version, capsys):
+    rows = _dedup_rows(images[version], capsys)
+    assert len(rows) == 6 and {r["status"] for r in rows} == {"in use"}
+
+
+def test_dedup_in_the_gui_saves_what_the_cli_prints(orphan_images, env, capsys):
+    import threading
+    from urllib.parse import quote
+
+    from cdexp.gui.server import make_server
+    from test_gui import Client
+
+    expected = io.StringIO()
+    with contextlib.redirect_stdout(expected):
+        cli.main(["dedup", str(orphan_images["2022"]), "-v", "1"])
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        gui = Client(app.port, app.token)
+        gui.json("POST", "/api/disks", {"name": "orphans", "url": str(orphan_images["2022"])}, expect=201)
+        label = next(v["label"] for v in gui.json("GET", "/api/disks/orphans")["volumes"] if v["fs_type"] == "ntfs")
+        base = f"/api/disks/orphans/volumes/{quote(label, safe='')}"
+        job = gui.json("POST", f"{base}/analysis/dedup", {}, expect=202)["job"]
+        job = gui.wait_job(job["id"], timeout=120)
+        assert job["status"] == "done", job["message"]
+        ticket = gui.json("POST", f"/api/jobs/{job['id']}/result-ticket", {"format": "csv"}, expect=201)["ticket"]
+        response, raw = gui.request("GET", f"/api/jobs/{job['id']}/result/download?ticket={ticket}", token=False)
+        assert response.status == 200 and raw == expected.getvalue().encode()
     finally:
         httpd.shutdown()
         httpd.server_close()

@@ -1508,6 +1508,36 @@ still hold an older record.
 Checked against two volumes made by Windows: one detached cleanly (LFS 1.1) and one VHDX copied while
 attached (LFS 2.0) (`tests/test_logfile.py`).
 
+### dedup
+
+NTFS only. List every stream in the volume's Data Deduplication chunk stores, with the files that name it, and
+rebuild the streams no file names: the contents of files deleted or rewritten since they were optimized.
+
+```
+cdexp dedup [-v LABEL] [--extract DIR] [--format csv|json] [-o FILE] DISK
+```
+
+A deduplicated file's reparse point names a stream: its list of chunks (a stream map) in the chunk store.
+Deleting the file, or writing it over and optimizing it again, leaves the old stream map and its chunks in the
+store, and Windows lists the stream in a delete log in the store. They stay until garbage collection runs (by
+default weekly). Until then `dedup` rebuilds them, every chunk checked against its SHA-512 digest.
+
+| Column | Meaning |
+|---|---|
+| `store`, `container`, `sequence` | the chunk store's GUID, the stream container file, the stream's sequence number in it |
+| `size`, `chunks` | the file's size as the stream describes it, and its number of chunks |
+| `status` | `in use` (a file's reparse point names it); `deleted` (no file names it, and Windows' delete log lists it); `unused` (no file names it and the log does not list it) |
+| `files` | the files that name it; a deleted file whose MFT record still holds its reparse point is named with ` (deleted)` |
+| `recovered`, `sha256` | for a stream no file names: `yes` and the SHA-256 of the rebuilt contents, or `no:` and why |
+
+`--extract DIR` writes each stream no file names to `DIR` as `{STORE}-{CONTAINER}-{SEQUENCE}.bin`, with a
+manifest, `cdexp-recovered.csv`. The deleted files' names are usually gone (their MFT records are free and
+reused); the size, contents and hash remain.
+
+On test volumes from Windows Server 2016 and 2022 with garbage collection turned off, three deleted files and
+a file overwritten and optimized again were all rebuilt, each matching the hash Windows gave it before
+(`tests/test_dedup.py`; [findings](../findings/data-deduplication.md#what-the-chunk-store-keeps-after-a-delete)).
+
 ### mlog
 
 ReFS 3.x only. List ReFS's metadata log (MLog) as a timeline of name operations: creates, renames, moves,
