@@ -1,0 +1,23 @@
+{
+ "/small": {
+  "format": "2 (extents)",
+  "extents": "1",
+  "bmbt_level": null,
+  "count": 10,
+  "names_sha256": "2b56b4546b5dce86d764a905ef5309d4895584ab63ed6ecf295762f4a2fefb14"
+ },
+ "/wide": {
+  "format": "3 (btree)",
+  "extents": "164",
+  "bmbt_level": "1",
+  "count": 3157,
+  "names_sha256": "a41776edad94afe1246ebb2a9d03f66fc2124829ac895485bbd371515fca75a2"
+ },
+ "/deep": {
+  "format": "3 (btree)",
+  "extents": "845",
+  "bmbt_level": "2",
+  "count": 27368,
+  "names_sha256": "b4e53267b431a5f227d4cfd3a3765ad431092db51995f270dbc5bdc29f319994"
+ }
+}

@@ -562,6 +562,8 @@ _XFS_SBLOCK = struct.Struct(">4sHHII")        # magic, level, numrecs, leftsib, 
 _XFS_INOBT_REC = struct.Struct(">IHBBQ")       # startino, holemask, count, freecount, free (sparse form)
 _XFS_INOBT_REC_OLD = struct.Struct(">IIQ")     # startino, freecount, free
 _XFS_INOBT_MAGIC = (b"IAB3", b"IABT")
+_XFS_LBLOCK = struct.Struct(">4sHH")           # long-form btree block: magic, level, numrecs
+_XFS_BMAP_MAGIC = (b"BMA3", b"BMAP")
 _XFS_MAX_LEVELS = 9      # XFS_BTREE_MAXLEVELS
 
 
@@ -654,23 +656,79 @@ def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
     log(f"prefetching XFS inode chunks ({len(used_inodes)} inodes in {ag_count} AGs)")
     disk.prefetch_ranges(ranges, _progress(log, "inode chunks"))
 
-    # Batch 4: blocks of every directory stored in extents (short-form directories live in the inode).
-    ranges = []
-    dirs = 0
+    # Batch 4: blocks of every directory stored in extents (short-form directories live in the inode). A directory
+    # in B+tree format (very large, or fragmented) keeps its extent list in a B+tree rooted in the inode: those
+    # trees are fetched first, one level per batch across all such directories, so the extents are read from cache.
+    from dissect.xfs.c_xfs import c_xfs
+
+    directories = []
     for inum in used_inodes:
         try:
             node = fs.get_inode(inum)
-            if not stat.S_ISDIR(node.filetype):
-                continue
-            dirs += 1
+            if stat.S_ISDIR(node.filetype):
+                directories.append(node)
+        except Exception:
+            continue
+    btree = [node for node in directories if node.inode.di_format == c_xfs.xfs_dinode_fmt.XFS_DINODE_FMT_BTREE]
+    if btree:
+        _xfs_prefetch_bmbt(volume, disk, fs, btree, log)
+    ranges = []
+    for node in directories:
+        try:
             for block, count in node_runs(node):
                 if block is not None:
                     # dissect already converts AG-encoded block numbers to linear blocks
                     ranges.append((volume.offset + block * bs, count * bs))
         except Exception:
             continue
-    log(f"prefetching XFS directory blocks ({dirs} directories, {len(ranges)} extents)")
+    log(f"prefetching XFS directory blocks ({len(directories)} directories, {len(ranges)} extents)")
     disk.prefetch_ranges(ranges, _progress(log, "directories"))
+
+
+def _xfs_prefetch_bmbt(volume: Volume, disk, fs, nodes, log) -> None:
+    """Fetch the extent B+trees (bmbt) of B+tree-format inodes level by level: the roots in the inodes give the
+    first level, each fetched level's interior blocks the next. Long-form blocks (xfs_btree_lblock, 64-bit
+    pointers as AG number and block). Each block is read once, and blocks that are not what their parent says are
+    skipped: dissect's walk reads (and reports) whatever is left."""
+    sb = fs.sb
+    bs, agblklog, agblocks = sb.sb_blocksize, sb.sb_agblklog, sb.sb_agblocks
+    header = 72 if sb.sb_versionnum & 0xF == 5 else 24
+    maxrecs = (bs - header) // 16   # 8-byte key + 8-byte pointer
+    level_blocks = []   # (linear block, expected level)
+
+    def child(ptr: int, level: int) -> None:
+        ag, block = ptr >> agblklog, ptr & ((1 << agblklog) - 1)
+        if ag < sb.sb_agcount and block < agblocks:
+            level_blocks.append((ag * agblocks + block, level))
+
+    for node in nodes:
+        try:
+            fork = node.datafork()
+            root = fork.read(fork.size)
+            level, numrecs = struct.unpack_from(">HH", root)
+            root_maxrecs = (len(root) - 4) // 16
+            if not 1 <= level <= _XFS_MAX_LEVELS or numrecs > root_maxrecs:
+                continue
+            for ptr in struct.unpack_from(f">{numrecs}Q", root, 4 + root_maxrecs * 8):
+                child(ptr, level - 1)
+        except Exception:
+            continue
+    visited = set()
+    blocks = 0
+    while level_blocks:
+        level_blocks = [(block, level) for block, level in dict(level_blocks).items() if block not in visited]
+        visited.update(block for block, _ in level_blocks)
+        blocks += len(level_blocks)
+        disk.prefetch_ranges([(volume.offset + block * bs, bs) for block, _ in level_blocks])
+        current, level_blocks = level_blocks, []
+        for block, level in current:
+            data = _xfs_read(disk, volume.offset + block * bs, bs)
+            magic, blevel, numrecs = _XFS_LBLOCK.unpack_from(data)
+            if magic not in _XFS_BMAP_MAGIC or blevel != level or blevel == 0 or numrecs > maxrecs:
+                continue   # a leaf (its extents are read from cache), or not the block its parent names
+            for ptr in struct.unpack_from(f">{numrecs}Q", data, header + maxrecs * 8):
+                child(ptr, blevel - 1)
+    log(f"prefetched {blocks} extent tree blocks of {len(nodes)} B+tree-format directories")
 
 
 # -- exFAT ------------------------------------------------------------------------------------

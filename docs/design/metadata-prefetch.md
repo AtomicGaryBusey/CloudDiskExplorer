@@ -66,13 +66,20 @@ whose leaf records locate 64-inode chunks.
    filesystems, the hole mask.
 3. **Inode chunks.** For each record with allocated inodes, prefetch the chunk at
    `agbno = startino >> inopblog`.
-4. **Directory blocks.** For each directory inode in extent format, prefetch its extents.
+4. **Extent trees.** A directory in B+tree format (very large, or fragmented) keeps its extent list in
+   a B+tree whose root is in the inode. The trees of all such directories are fetched together, one
+   level per batch (long-form blocks, `BMA3` for v5, `BMAP` for v4, 64-bit pointers), each block once.
+5. **Directory blocks.** For each directory inode in extent or B+tree format, prefetch its extents.
    Short-form directories are stored inside the inode, so they are already cached.
 
 RHEL 9 `/usr` (57,555 entries): 293 s with a plain walk, **17 s** with the planner.
 
-Not yet covered: directories in B+tree format (very large directories), whose extent maps are
-themselves B+trees. They are read on demand.
+Step 4 was measured on `tests/fixtures/make-xfs-btree-dirs.sh`: a 2 GiB volume with a directory of 3,157
+names over 164 extents (one tree level) and one of 27,368 names over 845 extents (two levels), spread over the
+volume. With 200 ms per request the planner took 14.1 s with step 4 and 14.9-15.9 s without it (19 tree
+blocks in two batches, against about ten sequential reads). The saving is per directory: without step 4 each
+B+tree-format directory costs a round trip per tree level and block cluster, with it all of them cost one
+batch per level.
 
 ## FAT and exFAT
 

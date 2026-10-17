@@ -1105,6 +1105,26 @@ def test_xfs_bmbt_dag_raises():
         list(itertools.islice(inode._iter_blocks(), 5_000_000))
 
 
+def test_xfs_planner_reads_each_bmbt_block_once():
+    """The planner's walk of a B+tree-format inode's extent tree: a crafted tree whose pointers all name the same
+    blocks is read once per block, not once per pointer (maxrecs ** 3 reads)."""
+    def build(root, node, free):
+        b, c, d = free, free + 1, free + 2
+        n = node(b, 2, [c])
+        maxrecs = root(3, [b])
+        root(3, [b] * maxrecs)
+        node(b, 2, [c] * n)
+        node(c, 1, [d] * n)
+        node(d, 0, records=n)
+
+    inode = _xfs_btree_file(build)
+    fs = inode.xfs
+    fs.fh.seek(0)
+    disk = _Disk(fs.fh.read())
+    index._xfs_prefetch_bmbt(SimpleNamespace(offset=0), disk, fs, [inode], QUIET)
+    assert disk.reads == 3
+
+
 def test_xfs_bmbt_level_and_count_checks():
     from dissect.xfs.exceptions import Error
 

@@ -62,6 +62,11 @@ measured and validated.
   blocks and tells a one-block directory from a data block by its magic: the same disk indexes 50,977 entries,
   every inode in use but the two realtime metadata inodes. Test image: `tests/fixtures/make-xfs-dirblocks.sh`.
   Indexes are rebuilt once (schema 11).
+- The XFS prefetch planner covers directories in B+tree format (very large or fragmented directories, whose extent
+  lists are B+trees rooted in the inode): the trees of all of them are fetched one level per batch, instead of
+  block by block for each directory. Test image: `tests/fixtures/make-xfs-btree-dirs.sh` (one- and two-level
+  trees). With 200 ms per request its two such directories planned in 14.1 s instead of 14.9-15.9 s; the saving
+  grows with the number of such directories, since without the batches each costs a round trip per tree block.
 
 ### AWS and Google Cloud artifact sets checked on real guests
 - On 2026-10-16, Amazon Linux 2023 and Windows Server 2022 on EC2 (after user data and a Run Command), and Debian 12

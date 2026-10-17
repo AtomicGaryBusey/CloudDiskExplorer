@@ -20,12 +20,14 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 
 | Candidate | Source |
 |---|---|
-| XFS: prefetch the blocks of B+tree-format directories (very large directories), as the planner does for extent-format ones | `docs/design/metadata-prefetch.md` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys). **Backlogged** by the owner on 2026-10-16: not now | ntfstool `efs.*` |
 
 Done 2026-10-16: the `$LogFile` listing (`cdexp logfile`, `cdexp/logfile.py`), in the GUI's Analyze menu too,
 for LFS 1.1 and 2.0 (fast pages included); `check-times`' baseline measured again with it (no findings, three
 times the coverage).
+
+Done 2026-10-17: the XFS planner fetches B+tree-format directories' extent trees level by level
+(`docs/design/metadata-prefetch.md`).
 
 Done 2026-10-17: Windows Data Deduplication (`cdexp/dedup.py`; [findings](docs/findings/data-deduplication.md)),
 checked on Server 2016 and 2022, with the fix for deduplicated files exported as zeros. Still open there: reparse
