@@ -126,8 +126,9 @@ def test_shadow_copies_widen_the_lens(env, volume, tmp_path, capsys):
     findings = _report(capsys, str(forged), "--history")["findings"]
     for name in targets:
         with_history = {f["check"] for f in findings if f["path"] == f"/{name}"}
-        # The stitched journal and the older MFTs now see it too. (The shadow copies' $LogFile had been
-        # reset by Windows shortly before, so the log holds none of these creations.)
-        assert with_history == {"i30", "usn", "history"}, name
+        # The stitched journal and the older MFTs now see it too, and shadow copy 1's $LogFile still holds the
+        # creation of the two files made before it (mid.txt's is in neither copy's log).
+        expected = {"i30", "usn", "history"} | ({"logfile"} if name != "mid.txt" else set())
+        assert with_history == expected, name
     assert all(f["severity"] == "inconsistent" for f in findings)
     assert not [f for f in findings if f["path"] == "/api.txt"]

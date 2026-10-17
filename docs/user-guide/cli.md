@@ -90,6 +90,7 @@ tools.
 | [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation | yes |
 | [`check-archive`](#check-archive) | Read every member of an archive and check it against the archive's CRC-32s and checksums | no |
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
+| [`logfile`](#logfile) | NTFS: list the `$LogFile`: each logged operation, the MFT record it acts on, and the names and times it writes | yes |
 | [`mlog`](#mlog) | ReFS 3.x: list the metadata log as a timeline of creates, renames, moves, hard links and deletes | yes |
 | [`index-slack`](#index-slack) | NTFS and ReFS: recover deleted, renamed and moved entries from directory index slack (`$I30` on NTFS; node slack and, with `--old-pages`, old directory pages on ReFS) | yes |
 | [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
@@ -626,8 +627,8 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
   of an emoji sequence (a family, a rainbow flag) and is shown as is; anywhere else it is escaped.
   Characters such as U+202E (right-to-left override) are always escaped. This applies to listings,
   `info`, `stat`, `sources`, the `azure`, `aws` and `gcp` listings, and to analysis output (`journal`,
-  `mlog`, `index-slack`, `check-archive`, ...) when it goes to a terminal.
-- **CSV and JSON written to a file or a pipe** keep names exactly as stored. In CSV (`journal`, `mlog`,
+  `logfile`, `mlog`, `index-slack`, `check-archive`, ...) when it goes to a terminal.
+- **CSV and JSON written to a file or a pipe** keep names exactly as stored. In CSV (`journal`, `logfile`, `mlog`,
   `index-slack` and its `--extract` manifest, `check-archive --csv`), a text cell that starts with `=`,
   `+`, `-`, `@`, a tab, a carriage return or `'` gets one `'` in front, so a spreadsheet shows it as text
   instead of running it as a formula. Drop the first `'` of such a cell to get the exact value. JSON is
@@ -1443,6 +1444,42 @@ cdexp journal web01 --rules default
 cdexp journal web01 --format bodyfile -o journal.body && mactime -b journal.body -d > journal.csv
 ```
 
+### logfile
+
+NTFS only. List the `$LogFile`, NTFS's transaction log (`cdexp/logfile.py`): each logged operation, the MFT
+record it acts on, and the names and times it writes.
+
+```
+cdexp logfile [-v LABEL] [--record SEGMENT] [--format csv|json|bodyfile] [-o FILE] DISK
+```
+
+NTFS logs each change to its metadata before it makes it: a redo operation and an undo operation, the MFT
+record or index buffer they act on, and the bytes they write. `logfile` reads every record still in the log
+and decodes what it can: index entries added and deleted (the name, the directory and the four
+`$FILE_NAME` times), new MFT records (their sequence number and name), attributes created and deleted, and
+writes to `$STANDARD_INFORMATION` (the times and file attributes they set). The log is circular, so it holds
+the most recent changes only. Its records carry no time of their own: the times listed are the ones the
+logged bytes write.
+
+| Column | Meaning |
+|---|---|
+| `lsn`, `transaction` | the log sequence number (the order of events) and the transaction |
+| `redo`, `undo` | the operations, by NTFS's names (`AddIndexEntryRoot`, `InitializeFileRecordSegment`, ...); `Checkpoint` for a restart record |
+| `record` | the MFT record acted on; for an index entry, the record of the file the entry names |
+| `attribute` | the attribute acted on, where the log itself shows which one it is (from the record images and the attributes it adds); otherwise empty |
+| `path` | the file's path as the log names it, learned in LSN order (empty until the log names the record; forgotten when the record is deallocated) |
+| `now` | the path the record has in the volume today; a record used again since can belong to another file |
+| `created` ... `accessed` | the times the logged bytes write, when they write any |
+| `file_attributes`, `details` | the `$STANDARD_INFORMATION` file attributes written; what else was decoded (for example `attributes ARCHIVE -> HIDDEN`) |
+
+`--record SEGMENT` keeps the operations on one MFT record. Example, on the test volume
+(`tests/fixtures/ntfs-logfile.vhd.xz`): a file created, renamed, moved and set hidden shows as each of these
+steps, with the times Windows wrote; a file created and deleted, and a second file that took its MFT record
+with the next sequence number, show under their own names.
+
+Checked against one volume made by Windows (LFS version 1.1, `tests/test_logfile.py`); the layout of LFS
+version 2.0 has not been checked against a fixture yet.
+
 ### mlog
 
 ReFS 3.x only. List ReFS's metadata log (MLog) as a timeline of name operations: creates, renames, moves,
@@ -1753,7 +1790,7 @@ Each line is `MD5|NAME|INODE|MODE|UID|GID|SIZE|ATIME|MTIME|CTIME|CRTIME`:
 | Field | Value |
 |---|---|
 | `MD5` | Always `0` |
-| `NAME` | The path, with control characters escaped (`\xNN`), then `%` written as `%25` and `\|` as `%7C`: `mactime` splits each line at every `\|` and decodes `%XX` in every field, so it shows `%` and `\|` as they are. Deleted entries end with ` (deleted)`. The same holds for the bodyfiles of `journal`, `mlog` and `index-slack`. |
+| `NAME` | The path, with control characters escaped (`\xNN`), then `%` written as `%25` and `\|` as `%7C`: `mactime` splits each line at every `\|` and decodes `%XX` in every field, so it shows `%` and `\|` as they are. Deleted entries end with ` (deleted)`. The same holds for the bodyfiles of `journal`, `logfile`, `mlog` and `index-slack`. |
 | `INODE` | MFT segment or inode number, `0` if none |
 | `MODE` | `d/drwxr-xr-x` (directory), `r/rrwxr-xr-x` (file), `l/lrwxrwxrwx` (symbolic link), `-/----------` (other). These are fixed values, not the real permissions. |
 | `UID`, `GID` | Always `0` |

@@ -141,8 +141,9 @@ def test_direct_mft_write_is_caught(env, clean, tmp_path, capsys):
     # normal.txt was created recently enough that the circular $LogFile still holds its creation:
     # all three records contradict the MFT.
     assert by_file["/normal.txt"] == {"i30", "usn", "logfile"}
-    # target2.txt was created first; on this small volume the log has wrapped past it since.
-    assert by_file["/target2.txt"] == {"i30", "usn"}
+    # target2.txt was created first, and its creation is still in the log too: in a page that begins with the
+    # end of the record before it (an earlier reader skipped such pages).
+    assert by_file["/target2.txt"] == {"i30", "usn", "logfile"}
     # target.txt had a real API time change, which explains a journal/log difference; $I30 still catches it.
     assert "i30" in by_file["/target.txt"]
     assert set(by_file) == {"/target.txt", "/target2.txt", "/normal.txt"}

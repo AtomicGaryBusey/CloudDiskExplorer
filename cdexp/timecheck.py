@@ -29,6 +29,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from .logfile import NTFS_LOG_HEADER, read_logfile
 from .mftfast import filetime_ns
 
 SECOND_NS = 1_000_000_000
@@ -49,8 +50,6 @@ LFS_UPDATE_RESIDENT = 7             # NTFS log operation UpdateResidentValue
 # WriteEndOfFileRecordSegment, CreateAttribute, DeleteAttribute, UpdateResidentValue, UpdateMappingPairs,
 # SetNewAttributeSizes.
 MFT_RECORD_OPS = {2, 3, 4, 5, 6, 7, 9, 11}
-_LFS_CLIENT = struct.Struct("<QQQIHHIIH")      # LFS_RECORD_HEADER (0x30 bytes, flags at 0x28)
-_NTFS_LOG = struct.Struct("<HHHHHHHHHHHHQ")    # NTFS_LOG_RECORD_HEADER (0x20 bytes)
 
 
 @dataclass
@@ -289,79 +288,6 @@ def _si_created(record) -> int | None:
 
 # -- 3. $LogFile -----------------------------------------------------------------------------------
 
-def _fixup(page: bytes) -> bytes | None:
-    if len(page) < 8:
-        return None
-    buf = bytearray(page)
-    usa_offset, usa_count = struct.unpack_from("<HH", buf, 4)
-    if usa_offset + usa_count * 2 > len(buf):
-        return None
-    usn = buf[usa_offset : usa_offset + 2]
-    for i in range(1, usa_count):
-        end = i * 512
-        if end > len(buf):
-            break
-        if buf[end - 2 : end] != usn:
-            return None
-        buf[end - 2 : end] = buf[usa_offset + 2 * i : usa_offset + 2 * i + 2]
-    return bytes(buf)
-
-
-def read_logfile(data: bytes) -> dict[int, bytes]:
-    """Client records of an NTFS $LogFile, by LSN: {lsn: NTFS log record (header and data)}.
-
-    Reads the restart area for the page sizes and the LSN layout, then every RCRD page. A record is
-    accepted only where its LSN maps back to its own file offset; records that span pages are joined.
-    """
-    restart = _fixup(data[:4096]) if data[:4] == b"RSTR" else None
-    if restart is None:
-        raise ValueError("no LFS restart page")
-    system_page, log_page, ra_offset = struct.unpack_from("<IIH", restart, 0x10)
-    if log_page not in (4096, 8192, 16384, 65536) or system_page not in (4096, 8192, 16384, 65536):
-        raise ValueError("unexpected LFS page sizes")
-    ra = restart[ra_offset:]
-    # LFS_RESTART_AREA: CurrentLsn (8), LogClients, ClientFreeList, ClientInUseList, Flags (2 each),
-    # SeqNumberBits (4) at 0x10, ..., RecordHeaderLength (2) at 0x24, LogPageDataOffset (2) at 0x26.
-    seq_bits = struct.unpack_from("<I", ra, 0x10)[0]
-    data_offset = struct.unpack_from("<H", ra, 0x26)[0]
-    if not 8 < seq_bits < 64 or not 0x28 <= data_offset < log_page:
-        raise ValueError("unexpected LFS restart area")
-
-    def offset_of(lsn: int) -> int:
-        return ((lsn << seq_bits) & 0xFFFFFFFFFFFFFFFF) >> (seq_bits - 3)
-
-    pages = {}
-    for off in range(2 * system_page, len(data) - log_page + 1, log_page):
-        if data[off : off + 4] == b"RCRD":
-            page = _fixup(data[off : off + log_page])
-            if page is not None:
-                pages[off] = page
-    first_page = min(pages) if pages else 0
-    records: dict[int, bytes] = {}
-    for off, page in pages.items():
-        pos = data_offset
-        while pos + _LFS_CLIENT.size <= log_page:
-            lsn, _prev, _undo, length, _seq, _client, rtype, _tid, flags = _LFS_CLIENT.unpack_from(page, pos)
-            if lsn == 0 or rtype not in (1, 2) or offset_of(lsn) != off + pos or length > 1 << 20:
-                break
-            body = page[pos + 0x30 : pos + 0x30 + length]
-            current = off
-            while len(body) < length:  # the record continues on the following pages
-                current += log_page
-                if current + log_page > len(data):
-                    current = first_page
-                following = pages.get(current)
-                if following is None or current == off:
-                    break
-                body += following[data_offset : data_offset + length - len(body)]
-            if rtype == 1 and len(body) == length and length >= _NTFS_LOG.size:
-                records[lsn] = body
-            if flags & 1:
-                break  # this record runs to the end of the page
-            pos += (0x30 + length + 7) & ~7
-    return records
-
-
 def _resident_si(raw: bytes) -> tuple[int, int] | None:
     """(attribute offset, value offset) of the resident $STANDARD_INFORMATION in an MFT record."""
     offset = struct.unpack_from("<H", raw, 0x14)[0]
@@ -407,7 +333,7 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
     events: dict[int, list[tuple[int, int, int, int, bytes]]] = {}
     for lsn, body in records.items():
         (redo, _undo, redo_off, redo_len, _uo, _ul, _attr, _lcns, rec_off, attr_off, cluster_index, _,
-         vcn) = _NTFS_LOG.unpack_from(body, 0)
+         vcn) = NTFS_LOG_HEADER.unpack_from(body, 0)
         if redo not in MFT_RECORD_OPS or redo_off + redo_len > len(body):
             continue
         segment, within = divmod(vcn * fs.cluster_size + cluster_index * 512, fs._record_size)

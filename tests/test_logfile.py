@@ -1,0 +1,180 @@
+"""The NTFS $LogFile reader and decoder (cdexp/logfile.py), against a volume made by Windows.
+
+tests/fixtures/ntfs-logfile.vhd.xz: a 128 MiB NTFS volume (label LOGTEST) with eleven file operations on /log,
+1.5 s apart, made by tests/azure/make-ntfs-logfile.ps1; tests/fixtures/ntfs-logfile.json holds the UTC time
+printed after each step. The log holds every step, including the three after a checkpoint near its end, and
+the times the logged bytes write fall between the step before and the step itself.
+"""
+
+import csv
+import io
+import json
+import lzma
+import random
+
+import pytest
+
+from cdexp import cli, logfile
+from cdexp.disk import volumes
+
+from test_floppy import FIXTURES
+
+STEPS = json.loads((FIXTURES / "ntfs-logfile.json").read_text(encoding="utf-8"))["steps"]
+ROOT = 5
+
+
+def _ns(text: str) -> int:
+    seconds, fraction = text.rstrip("Z").split(".")
+    return cli._when(seconds + "Z") + int(fraction.ljust(9, "0")[:9])
+
+
+TIMES = [_ns(step["time"]) for step in STEPS]
+
+
+def window(step: int) -> tuple[int, int]:
+    """(after, until) for step 1-11: the time printed after the step before, and after this one."""
+    return (TIMES[step - 2] if step > 1 else 0), TIMES[step - 1]
+
+
+@pytest.fixture(scope="module")
+def decoded(tmp_path_factory):
+    path = tmp_path_factory.mktemp("logfile") / "ntfs-logfile.vhd"
+    path.write_bytes(lzma.decompress((FIXTURES / "ntfs-logfile.vhd.xz").read_bytes()))
+    volume = next(v for v in volumes(cli.open_any(str(path))) if v.fs_type == "ntfs")
+    fs = volume.fs
+    log = logfile.read(fs.mft.get("$LogFile").open().read())
+    return log, logfile.operations(log, fs.cluster_size, fs._record_size)
+
+
+class Cursor:
+    """Walks the operations in LSN order: each step's operations come after the step before's."""
+
+    def __init__(self, ops):
+        self.ops, self.at = ops, 0
+
+    def next(self, **want) -> logfile.Operation:
+        for i in range(self.at, len(self.ops)):
+            op = self.ops[i]
+            if all(getattr(op, key) == value for key, value in want.items()):
+                self.at = i + 1
+                return op
+        raise AssertionError(f"no operation {want} after LSN {self.ops[self.at - 1].lsn if self.at else 0}")
+
+
+def in_window(t: int | None, step: int) -> bool:
+    after, until = window(step)
+    return t is not None and after < t <= until
+
+
+def test_restart_area_and_records(decoded):
+    log, ops = decoded
+    assert log.version == (1, 1) and log.log_page == 4096
+    assert log.records[-1].lsn == log.current_lsn
+    # 536 client records: a page that begins with the end of the record before it is read too (an earlier
+    # reader stopped at such a page and found 185).
+    assert sum(r.kind == logfile.CLIENT_RECORD for r in log.records) == 536
+    assert [r.lsn for r in log.records] == sorted(r.lsn for r in log.records)
+    assert len(ops) == len(log.records)
+
+
+def test_the_eleven_steps(decoded):
+    _, ops = decoded
+    walk = Cursor(ops)
+
+    # 1. mkdir /log
+    add = walk.next(redo="AddIndexEntryAllocation", parent=ROOT, name="log")
+    directory = add.record
+    assert in_window(add.times["created"], 1)
+    init = walk.next(redo="InitializeFileRecordSegment", record=directory)
+    assert init.name == "log" and "directory" in init.details[0]
+
+    # 2. create /log/alpha.txt
+    add = walk.next(redo="AddIndexEntryRoot", parent=directory, name="alpha.txt")
+    alpha = add.record
+    assert in_window(add.times["created"], 2)
+    walk.next(redo="InitializeFileRecordSegment", record=alpha, name="alpha.txt")
+
+    # 3. append to /log/alpha.txt: the resident $DATA grows, then $SI's modified time
+    walk.next(redo="UpdateResidentValue", record=alpha, attribute="$DATA")
+    si = walk.next(redo="UpdateResidentValue", record=alpha, attribute="$STANDARD_INFORMATION")
+    assert in_window(si.times["modified"], 3)
+
+    # 4. rename /log/alpha.txt -> /log/beta.txt
+    walk.next(redo="DeleteIndexEntryRoot", parent=directory, name="alpha.txt", record=alpha)
+    walk.next(redo="CreateAttribute", record=alpha, attribute="$FILE_NAME", name="beta.txt", parent=directory)
+    walk.next(redo="AddIndexEntryRoot", parent=directory, name="beta.txt", record=alpha)
+    si = walk.next(redo="UpdateResidentValue", record=alpha, attribute="$STANDARD_INFORMATION")
+    assert in_window(si.times["changed"], 4)
+
+    # 5. mkdir /log/sub
+    add = walk.next(redo="AddIndexEntryRoot", parent=directory, name="sub")
+    sub = add.record
+    assert in_window(add.times["created"], 5)
+    walk.next(redo="InitializeFileRecordSegment", record=sub, name="sub")
+
+    # 6. move /log/beta.txt -> /log/sub/beta.txt
+    walk.next(redo="DeleteIndexEntryRoot", parent=directory, name="beta.txt", record=alpha)
+    walk.next(redo="AddIndexEntryRoot", parent=sub, name="beta.txt", record=alpha)
+    si = walk.next(redo="UpdateResidentValue", record=alpha, attribute="$STANDARD_INFORMATION")
+    assert in_window(si.times["changed"], 6)
+
+    # 7. create /log/gamma.txt
+    add = walk.next(redo="AddIndexEntryRoot", parent=directory, name="gamma.txt")
+    gamma = add.record
+    assert in_window(add.times["created"], 7)
+    walk.next(redo="InitializeFileRecordSegment", record=gamma, name="gamma.txt")
+
+    # 8. delete /log/gamma.txt (no time is logged for it: only its place between steps 7 and 9)
+    walk.next(redo="DeleteIndexEntryRoot", parent=directory, name="gamma.txt", record=gamma)
+    walk.next(redo="DeallocateFileRecordSegment", record=gamma)
+
+    # 9. create /log/delta.bin (64 KiB, non-resident): it reuses gamma.txt's record, with the next sequence
+    add = walk.next(redo="AddIndexEntryRoot", parent=directory, name="delta.bin")
+    delta = add.record
+    assert delta == gamma and in_window(add.times["created"], 9)
+    init = walk.next(redo="InitializeFileRecordSegment", record=delta, name="delta.bin")
+    assert init.details[0].startswith("sequence 2,")
+    walk.next(redo="UpdateMappingPairs", record=delta, attribute="$DATA")
+
+    # 10. set hidden on /log/sub/beta.txt
+    si = walk.next(redo="UpdateResidentValue", record=alpha, attribute="$STANDARD_INFORMATION")
+    assert si.file_attributes == 0x2 and si.details == ["attributes ARCHIVE -> HIDDEN"]
+    assert in_window(si.times["changed"], 10)
+
+    # 11. delete /log/delta.bin, after a checkpoint
+    walk.next(redo="Checkpoint")
+    walk.next(redo="DeleteIndexEntryRoot", parent=directory, name="delta.bin", record=delta)
+    walk.next(redo="DeallocateFileRecordSegment", record=delta)
+    si = walk.next(redo="UpdateResidentValue", record=directory, attribute="$STANDARD_INFORMATION")
+    assert in_window(si.times["modified"], 11)
+
+
+def test_decoder_survives_garbage():
+    rng = random.Random(11)
+    records = []
+    for lsn in range(1, 2000):
+        body = bytearray(rng.randrange(256) for _ in range(rng.randrange(0, 200)))
+        if len(body) >= 0x20 and rng.random() < 0.5:
+            body[0:2] = rng.choice((2, 5, 6, 7, 9, 12, 13)).to_bytes(2, "little")
+            body[0x16] = rng.choice((0, 2, 8))
+        if len(body) >= 0x40 and rng.random() < 0.3:
+            body[0x20:0x24] = b"FILE"
+        records.append(logfile.LogRecord(lsn, 0, 0, rng.choice((1, 2)), 0, 0, bytes(body)))
+    logfile.operations(logfile.Log((1, 1), 0, 4096, records), 4096, 1024)
+
+
+def test_cli_lists_one_record(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = tmp_path / "ntfs-logfile.vhd"
+    path.write_bytes(lzma.decompress((FIXTURES / "ntfs-logfile.vhd.xz").read_bytes()))
+    cli.main(["logfile", "--record", "41", str(path)])
+    rows = list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
+    assert rows and {r["record"] for r in rows} == {"41"}
+    # The path follows the file through its rename and move; `now` is where it is today.
+    paths = [r["path"] for r in rows if r["path"]]
+    assert paths[0] == "/log/alpha.txt" and paths[-1] == "/log/sub/beta.txt" and "/log/beta.txt" in paths
+    assert {r["now"] for r in rows} == {"/log/sub/beta.txt"}
+    hidden = [r for r in rows if r["details"] == "attributes ARCHIVE -> HIDDEN"]
+    assert len(hidden) == 1 and hidden[0]["file_attributes"] == "HIDDEN"
+    assert hidden[0]["changed"] == "2026-10-17T03:53:13.6222790Z"

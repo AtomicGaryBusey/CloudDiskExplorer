@@ -1755,6 +1755,15 @@ def cmd_mlog(args):
     session.close()
 
 
+def cmd_logfile(args):
+    """NTFS: the $LogFile's records as operations on MFT records and indexes, see cdexp/logfile.py."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_logfile(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_index_slack(args):
     """Recover entries from the slack of directory indexes ($I30), see cdexp/indexslack.py."""
     from . import ops
@@ -2963,6 +2972,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json", "bodyfile"], default="csv",
                    help="csv (default), json (one entry per line) or bodyfile (the records' own times, for mactime)")
     p.add_argument("-o", "--output", help="write to this file instead of stdout")
+    p = disk_command("logfile", cmd_logfile,
+                     "NTFS: list the $LogFile: each logged operation, the MFT record it acts on, and the names "
+                     "and times it writes")
+    p.add_argument("--format", choices=["csv", "json", "bodyfile"], default="csv",
+                   help="csv (default), json (one record per line) or bodyfile (the logged times, for mactime)")
+    p.add_argument("-o", "--output", help="write to this file instead of stdout")
+    p.add_argument("--record", type=lambda s: int(s, 0), metavar="SEGMENT",
+                   help="only operations on this MFT record (or index entries for it); decimal or 0x hex")
     p = disk_command("index-slack", cmd_index_slack,
                      "NTFS: recover deleted, renamed and moved entries from the slack of directory indexes ($I30)")
     p.add_argument("path", nargs="?", default="/", help="directory to scan, with all below it (default: /)")

@@ -284,6 +284,101 @@ def run_mlog(session, opts, log) -> Result:
     return result
 
 
+# -- logfile ----------------------------------------------------------------------------------------
+
+LOGFILE_COLUMNS = ["lsn", "transaction", "redo", "undo", "record", "attribute", "path", "now", "created",
+                   "modified", "changed", "accessed", "file_attributes", "details"]
+
+
+def run_logfile(session, opts, log) -> Result:
+    """NTFS: the $LogFile's records as operations on MFT records and indexes (cdexp/logfile.py)."""
+    from . import journal, logfile
+
+    _require_ntfs(session, "logfile")
+    fs = session.volume.fs
+    try:
+        record = fs.mft.get("$LogFile")
+        if session.volume.is_contiguous:
+            ranges = [(session.volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
+                      for lcn, count in record.dataruns() if lcn is not None]
+            log(f"prefetching $LogFile ({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
+            session.disk.prefetch_ranges(ranges)
+        lfs = logfile.read(record.open().read())
+        ops = logfile.operations(lfs, fs.cluster_size, fs._record_size)
+    except Exception as exc:
+        raise SystemExit(f"the $LogFile is not readable: {type(exc).__name__}: {exc}")
+    live = dict(session.index.db.execute("SELECT ref, path FROM entries WHERE deleted = 0 AND ref IS NOT NULL"))
+    live_dirs = dict(session.index.db.execute(
+        "SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL"))
+    # What the log says each MFT record is called: (parent, name), learned in LSN order. A deallocated record
+    # forgets its name, so a record used again later is never shown with the earlier file's path.
+    names: dict[int, tuple[int, str]] = {}
+
+    def directory(segment: int, depth: int = 0) -> str | None:
+        if segment == 5:
+            return ""
+        if segment in names and depth < 64:
+            parent, name = names[segment]
+            above = directory(parent, depth + 1)
+            if above is not None:
+                return f"{above}/{name}"
+        path = live_dirs.get(segment)
+        return None if path is None else ("" if path == "/" else path)
+
+    result = Result("logfile", [(c, c.replace("_", " ")) for c in LOGFILE_COLUMNS], [], {})
+
+    def rows():
+        counts: Counter = Counter()
+        listed = 0
+        for op in ops:
+            counts[op.redo] += 1
+            if op.record is not None and op.name and op.parent is not None:
+                names[op.record] = (op.parent, op.name)
+            path = ""
+            if op.record is not None and op.record in names:
+                parent, name = names[op.record]
+                above = directory(parent)
+                path = f"{above}/{name}" if above is not None else f"@{parent}/{name}"
+            if op.redo == "DeallocateFileRecordSegment" and op.record is not None:
+                names.pop(op.record, None)
+            if opts.record is not None and op.record != opts.record:
+                continue
+            listed += 1
+            yield {"lsn": op.lsn, "transaction": op.transaction, "redo": op.redo, "undo": op.undo,
+                   "record": op.record, "attribute": op.attribute, "path": path,
+                   "now": live.get(op.record, "") if op.record is not None else "",
+                   **{k: cli._time_full(op.times.get(k)) if k in op.times else ""
+                      for k in ("created", "modified", "changed", "accessed")},
+                   "file_attributes": "|".join(journal.flag_names(op.file_attributes, journal.ATTRIBUTES))
+                   if op.file_attributes is not None else "",
+                   "details": "; ".join(op.details),
+                   "_seconds": [op.times[k] // 1_000_000_000 if k in op.times else 0
+                                for k in ("accessed", "modified", "changed", "created")]}
+        result.summary["operations"] = dict(counts)
+        first, last = (lfs.records[0].lsn, lfs.records[-1].lsn) if lfs.records else (0, 0)
+        result.notes.append(f"{listed} of {len(ops)} log records listed (LFS {lfs.version[0]}.{lfs.version[1]}, "
+                            f"LSN {first} to {last}; current LSN {lfs.current_lsn})")
+        result.notes.append("the log is circular: it holds the most recent changes only; the times are the ones "
+                            "the logged bytes write, not when the records were written")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(LOGFILE_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in LOGFILE_COLUMNS])
+
+    def as_bodyfile(rows, _summary):
+        for r in rows:
+            if any(r["_seconds"]):
+                name = r["path"] or (f"@{r['record']}" if r["record"] is not None else "")
+                yield "|".join(["0", _body_name(f"{name} ($LogFile {r['redo']} at LSN {r['lsn']})"),
+                                str(r["record"] or 0), "r/rrwxr-xr-x", "0", "0", "0",
+                                *map(str, r["_seconds"])]) + "\n"
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
+    return result
+
+
 REFS_SLACK_COLUMNS = ["path", "status", "now", "file", "created", "modified", "changed", "accessed", "size",
                       "source", "page_cluster", "page_clock", "copies", "recovered", "sha256", "data_runs"]
 

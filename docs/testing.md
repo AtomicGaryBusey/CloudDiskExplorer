@@ -129,6 +129,7 @@ ground truth:
 
 | Fixture | Script | Contents | Tests |
 |---|---|---|---|
+| `ntfs-logfile.vhd.xz`, `ntfs-logfile.json` | `tests/azure/make-ntfs-logfile.ps1` (Azure VM) | A 128 MiB NTFS volume Windows made, with eleven file operations on `/log` 1.5 s apart (create, append, rename, move, delete, a non-resident file, an attribute change), all still in its `$LogFile`; the UTC time after each step | `test_logfile.py` |
 | `ntfs-traps.img.gz`, `ntfs-traps.json` | `make-ntfs-traps.sh` | An ntfs-3g volume with what Windows refuses to create: case-only name differences, Win32-illegal names, 1,101 hard links, colon names | `test_ntfs_traps.py` |
 | `vhdx-dynamic/fixed/dirty.vhdx.xz`, `vhd-dynamic.vhd.xz` | `make-vhdx.sh` (qemu-img and qemu-io in Docker, from `refs-2019.vhd.xz`) | The ReFS 2019 disk as a dynamic VHDX (1 MiB blocks), a fixed VHDX, a dynamic VHD, and a dynamic VHDX whose header names an unreplayed log entry (made from a real qemu log entry, see the script) | `test_vhdx.py` |
 | `spaces-mirror.tar.xz` | `tests/azure/seed-spaces-mirror.ps1` on Windows Server 2022 (four VHDX files pooled inside Windows) | A two-way mirror (1 column, 256 KiB), a two-way mirror (2 columns, 64 KiB) and a parity space (3 columns), NTFS with 42 files each; the manifest (files' SHA-256, `Get-PhysicalExtent` sizes, columns, copies and disks; host-bearing fields removed) | `test_spaces.py` |
@@ -383,6 +384,7 @@ through the reader `gcp open` started for it.
 | `test_fastcrypto.py` | The native XTS path produces exactly what dissect.fve's own implementation produces |
 | `test_gui_parity.py` | Every analysis run through the GUI's API saves the same bytes as the CLI prints with the same options; the GUI exposes the CLI's other options (`find --with`, `cat` variants, `cp --no-streams`, `collect`, `unlock --header`, remove) |
 | `test_journal.py` | `cdexp journal`: the change journal listed with reasons, reconstructed paths, filters and rules (on `history.vhd.gz`, whose journal has wrapped) |
+| `test_logfile.py` | The `$LogFile` of a volume Windows made: all its records read (pages that begin with the end of the record before them too), and the eleven steps found in order with the times Windows wrote between each step and the one before; `cdexp logfile` with `--record`; the decoder on random records |
 | `test_mftmirror.py` | `$MFTMirr` compared with `$MFT`, and a broken `$MFT` record 0 read from the mirror (on damaged copies of `ntfs-tricks.img.gz`) |
 | `test_placement.py` | Where each saved disk lives (the GUI's Explorer tree, `cdexp sources --tree`), with `az` stubbed out |
 | `test_preserve.py` | `cdexp azure preserve` without Azure: a fake Blob service that "copies" by serving a file, with the source and copy as real HTTP range servers; the sampled comparison's picks differ from run to run and are repeated exactly from the recorded seed |

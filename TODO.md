@@ -20,9 +20,13 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 
 | Candidate | Source |
 |---|---|
-| A `$LogFile` listing with operation names, per MFT record | Thakur Ashutosh's NTFS guide; ntfstool `logfile.dump` |
-| `$bitlocker$` hashes of password and recovery-password protectors, for authorized offline recovery | ntfstool `bitlocker.info` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys) | ntfstool `efs.*` |
+
+Done 2026-10-16: the `$LogFile` listing (`cdexp logfile`, `cdexp/logfile.py`). Still open there: the GUI (the
+front-end bundle needs rebuilding); a fixture with an LFS 2.0 log (the layout is untested); `check-times`' baseline
+of clean volumes measured again (the reader it shares now reads pages an earlier reader skipped).
+
+Dropped 2026-10-16: `$bitlocker$` hashes of BitLocker protectors (ntfstool `bitlocker.info`); not to be built.
 
 ## ReFS
 

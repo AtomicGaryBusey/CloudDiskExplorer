@@ -1,0 +1,53 @@
+{
+  "source": "tests/azure/make-ntfs-logfile.ps1 (the UTC time printed after each step)",
+  "volume": {
+    "label": "LOGTEST",
+    "size_mib": 128
+  },
+  "steps": [
+    {
+      "time": "2026-10-17T03:52:59.7597771Z",
+      "step": "mkdir /log"
+    },
+    {
+      "time": "2026-10-17T03:53:01.2755528Z",
+      "step": "create /log/alpha.txt (5 bytes, resident)"
+    },
+    {
+      "time": "2026-10-17T03:53:02.7861955Z",
+      "step": "append to /log/alpha.txt (12 bytes)"
+    },
+    {
+      "time": "2026-10-17T03:53:04.3017853Z",
+      "step": "rename /log/alpha.txt -> /log/beta.txt"
+    },
+    {
+      "time": "2026-10-17T03:53:05.8018694Z",
+      "step": "mkdir /log/sub"
+    },
+    {
+      "time": "2026-10-17T03:53:07.3175143Z",
+      "step": "move /log/beta.txt -> /log/sub/beta.txt"
+    },
+    {
+      "time": "2026-10-17T03:53:08.8252522Z",
+      "step": "create /log/gamma.txt"
+    },
+    {
+      "time": "2026-10-17T03:53:10.3253865Z",
+      "step": "delete /log/gamma.txt"
+    },
+    {
+      "time": "2026-10-17T03:53:12.1221758Z",
+      "step": "create /log/delta.bin (64 KiB, non-resident)"
+    },
+    {
+      "time": "2026-10-17T03:53:13.6222790Z",
+      "step": "set hidden on /log/sub/beta.txt"
+    },
+    {
+      "time": "2026-10-17T03:53:15.1379301Z",
+      "step": "delete /log/delta.bin"
+    }
+  ]
+}
