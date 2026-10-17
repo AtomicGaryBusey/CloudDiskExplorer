@@ -20,7 +20,7 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 
 | Candidate | Source |
 |---|---|
-| EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys) | ntfstool `efs.*` |
+| EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys). **Backlogged** by the owner on 2026-10-16: not now | ntfstool `efs.*` |
 
 Done 2026-10-16: the `$LogFile` listing (`cdexp logfile`, `cdexp/logfile.py`), in the GUI's Analyze menu too,
 for LFS 1.1 and 2.0 (fast pages included); `check-times`' baseline measured again with it (no findings, three
