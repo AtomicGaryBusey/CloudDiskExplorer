@@ -1171,6 +1171,8 @@ def cmd_stat(args):
         from .mftfast import REPARSE_NAMES
 
         fields.append(("reparse", "interix symlink" if tag == 0 else f"{REPARSE_NAMES.get(tag, 'unknown')} ({tag:#010x})"))
+    if tag == files.DEDUP_TAG and session.volume.fs_type == "ntfs" and row["kind"] == "file":
+        fields.extend(_dedup_fields(session, row))
     for name, size in json.loads(row["streams"] or "{}").items():
         fields.append((f"stream :{_printable(name)}", size))
     if session.volume.fs_type == "ntfs":
@@ -1246,10 +1248,27 @@ WITH_FILTERS = {
     "txf": lambda row: bool(_ntfs_extra(row).get("txf")),
     "object-id": lambda row: "object_id" in _ntfs_extra(row),
     "dir-data": lambda row: "dir_data" in _ntfs_extra(row),
+    "recalled": lambda row: bool(_ntfs_extra(row).get("dedup_recalled")),
     "short-name": lambda row: "short" in _ntfs_extra(row),
     "odd-short-name": _odd_short_name,
     "truncated-times": lambda row: _truncated(row),
 }
+
+
+def _dedup_fields(session, row) -> list:
+    """stat: where a deduplicated file's contents are, and which ranges were written to since it was optimized."""
+    try:
+        fh = files.open_entry(session.volume, row)[0]
+    except files.ContentsUnavailable as exc:
+        return [("deduplication", f"contents not readable: {exc}")]
+    fields = [("deduplication", f"{len(fh.chunks)} chunks in chunk store {fh.store.guid}")]
+    ranges = fh.recalled_ranges()
+    if ranges:
+        shown = ", ".join(f"{start}-{end}" for start, end in ranges[:8]) + (", ..." if len(ranges) > 8 else "")
+        fields.append(("recalled", f"{sum(end - start for start, end in ranges)} bytes in {len(ranges)} range(s), "
+                                   f"written to since it was optimized: {shown}  (the chunk store keeps them as "
+                                   f"they were: `cat --before-recall`)"))
+    return fields
 
 
 def _truncated(row) -> bool:
@@ -1267,6 +1286,8 @@ def _markers(row) -> str:
         marks.append(f"EA {', '.join(map(_printable, unusual))}")
     if extra.get("txf"):
         marks.append("TxF")
+    if extra.get("dedup_recalled"):
+        marks.append("recalled")
     if _odd_short_name(row):
         marks.append(f"8.3 {_printable(extra['short'])}?")
     return f"  [{', '.join(marks)}]" if marks else ""
@@ -1321,8 +1342,10 @@ def cmd_cat(args):
             raise SystemExit(f"{_printable(args.path)} is a directory{hint}")
     size = json.loads(entry["streams"])[ads] if ads and attr_type is None else None
     out = sys.stdout.buffer
+    if args.before_recall and (ads or attr_type is not None or args.raw):
+        raise SystemExit("--before-recall reads a file's main contents, without --raw")
     for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
-                             raw=args.raw):
+                             raw=args.raw, before_recall=args.before_recall):
         out.write(data)
     out.flush()
     log(str(session.disk.stats))
@@ -1397,7 +1420,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             destination = files.safe_destination(out_dir, target, taken)
             destination.parent.mkdir(parents=True, exist_ok=True)
             size = (json.loads(entry["streams"])[stream]
-                    if stream and stream not in (files.EA_TARGET, files.DIR_DATA_TARGET) else None)
+                    if stream and stream not in files.EXTRA_TARGETS else None)
             out = open(destination, "xb")  # never overwrite
         except Exception as exc:
             log(f"  ! {_printable(shown)}: {_printable(str(exc))}")
@@ -2913,6 +2936,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="NTFS: only the file slack, from the end of the file to the end of its last cluster")
     p.add_argument("--raw", action="store_true",
                    help="NTFS: read past the valid data length as stored on disk (Windows reads zeros there)")
+    p.add_argument("--before-recall", action="store_true",
+                   help="NTFS Data Deduplication: a file written to since it was optimized, as the chunk store "
+                        "holds it (the ranges written since as they were before)")
 
     p = disk_command("stat", cmd_stat, "show all metadata for one entry")
     p.add_argument("path")

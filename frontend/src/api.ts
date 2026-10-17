@@ -37,6 +37,9 @@ export interface Entry {
   archive?: [string, string][];
   /** Only from the single-entry endpoint: NTFS valid data length, when below the size. */
   valid_data_length?: number | null;
+  /** Only from the single-entry endpoint, for a deduplicated NTFS file: its chunk store, and the byte ranges
+   *  written to since it was optimized (the chunk store keeps them as they were: `cat --before-recall`). */
+  dedup?: { store: string; chunks: number; recalled: [number, number][] } | { error: string } | null;
 }
 
 export interface GuidInfo {
@@ -340,6 +343,7 @@ export const FIND_FILTERS = [
   "ea",
   "object-id",
   "odd-short-name",
+  "recalled",
   "short-name",
   "truncated-times",
   "txf",
@@ -347,7 +351,7 @@ export const FIND_FILTERS = [
 ] as const;
 export type FindFilter = (typeof FIND_FILTERS)[number];
 
-export type DownloadVariant = "" | "slack" | "record-slack" | "raw" | "dir-data";
+export type DownloadVariant = "" | "slack" | "record-slack" | "raw" | "dir-data" | "before-recall";
 
 export interface ServerInfo {
   version: string;

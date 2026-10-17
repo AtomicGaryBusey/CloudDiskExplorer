@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "12"  # 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
+SCHEMA_VERSION = "13"  # 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 
@@ -293,9 +293,11 @@ def _resolve_nonresident_reparse(volume: Volume, disk, parsed: dict, log) -> Non
     """Read the tag (and link target) of records whose $REPARSE_POINT is not resident.
 
     Data Deduplication writes its reparse points non-resident. A record whose reparse point can't be read gets
-    the tag -1, so its contents are refused rather than read from its (sparse) $DATA as zeros."""
+    the tag -1, so its contents are refused rather than read from its (sparse) $DATA as zeros. A deduplicated
+    file written to since it was optimized is marked dedup_recalled: the chunk store has its earlier contents."""
     from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
 
+    from . import dedup
     from .mftfast import parse_reparse
 
     pending = [seg for seg, rec in parsed.items() if rec.reparse_nonresident and rec.reparse_tag is None and rec.in_use]
@@ -322,6 +324,12 @@ def _resolve_nonresident_reparse(volume: Volume, disk, parsed: dict, log) -> Non
             parsed[seg].reparse_tag, parsed[seg].link = parse_reparse(value) if ok else (-1, None)
         except Exception:
             parsed[seg].reparse_tag = -1
+            continue
+        if parsed[seg].reparse_tag == dedup.TAG:
+            try:
+                parsed[seg].dedup_recalled = dedup.parse_reparse(value).partly_recalled
+            except dedup.DedupError:
+                pass  # reported when the file is read
 
 
 def _mft_prefetch_ranges(volume: Volume, fs, mft) -> list[tuple[int, int]]:

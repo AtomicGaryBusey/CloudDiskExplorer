@@ -7,7 +7,10 @@ SHA-256 as Windows read it, after each optimization and at the end. In the end s
 optimized again after an edit, and text.txt was written to after the last optimization, so it is partly recalled.
 """
 
+import contextlib
+import csv
 import hashlib
+import io
 import json
 import lzma
 import struct
@@ -187,3 +190,81 @@ def test_lznt1_is_read_a_block_at_a_time():
     assert len(dedup._lznt1(block * 1000, 8192)) == 3 * 4096
     with pytest.raises(dedup.DedupError, match="decompresses to"):
         dedup._decompress(1, block * 1000, 8192)
+
+
+def _before_edit(version, path):
+    return [f for f in MANIFESTS[version]["phases"]["reoptimized"]["files"] if f["path"] == path][0]["sha256"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_before_recall(images, env, version, capsys):
+    """A file written to since it was optimized: marked in the index, its ranges shown by stat, and its earlier
+    contents read from the chunk store by cat --before-recall and exported by cp as NAME[before-recall]."""
+    image = str(images[version])
+    cli.main(["find", image, "-v", "1", "*", "--with", "recalled"])
+    assert capsys.readouterr().out.split()[-1] == "/text.txt"
+    cli.main(["ls", image, "-v", "1", "-l", "/"])
+    marked = [line for line in capsys.readouterr().out.splitlines() if "[recalled]" in line]
+    assert len(marked) == 1 and "text.txt" in marked[0]
+    cli.main(["stat", image, "-v", "1", "/text.txt"])
+    stat = capsys.readouterr().out
+    assert "4096 bytes in 1 range(s), written to since it was optimized: 3145728-3149824" in stat
+    assert "chunks in chunk store {" in stat
+
+    buffer = io.BytesIO()
+    with contextlib.redirect_stdout(io.TextIOWrapper(buffer)) as wrapper:
+        cli.main(["cat", image, "-v", "1", "/text.txt", "--before-recall"])
+        wrapper.flush()
+    assert hashlib.sha256(buffer.getvalue()).hexdigest() == _before_edit(version, "/text.txt")
+    for path, refusal in (("/random.bin", "not written to since it was optimized"),
+                          ("/small.txt", "not a deduplicated file")):
+        capsys.readouterr()
+        with pytest.raises(SystemExit):
+            cli.main(["cat", image, "-v", "1", path, "--before-recall"])
+        assert refusal in capsys.readouterr().err
+
+    out = env / "out"
+    cli.main(["cp", image, "-v", "1", "-r", "/", "-o", str(out)])
+    capsys.readouterr()
+    assert hashlib.sha256((out / "text.txt").read_bytes()).hexdigest() == _final(version)["/text.txt"]["sha256"]
+    earlier = out / "text.txt[before-recall]"
+    assert hashlib.sha256(earlier.read_bytes()).hexdigest() == _before_edit(version, "/text.txt")
+    assert sorted(p.name for p in out.rglob("*[[]before-recall]")) == ["text.txt[before-recall]"]
+    with open(out / "cdexp-manifest.csv", newline="", encoding="utf-8") as fh:
+        rows = {row["path"]: row for row in csv.DictReader(fh)}
+    assert "before it was last written to" in rows["/text.txt::before-recall"]["notes"]
+    assert "NAME[before-recall]" in rows["/text.txt"]["notes"]
+    assert rows["/random.bin"]["notes"] == "Data Deduplication: rebuilt from the chunk store"
+
+
+def test_before_recall_in_the_gui(images, env):
+    import threading
+    from urllib.parse import quote
+
+    from cdexp.gui.server import make_server
+    from test_gui import Client
+
+    httpd, app = make_server(0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        gui = Client(app.port, app.token)
+        gui.json("POST", "/api/disks", {"name": "dedup", "url": str(images["2022"])}, expect=201)
+        label = next(v["label"] for v in gui.json("GET", "/api/disks/dedup")["volumes"] if v["fs_type"] == "ntfs")
+        base = f"/api/disks/dedup/volumes/{quote(label, safe='')}"
+        job = gui.json("POST", f"{base}/index", {}, expect=202)["job"]
+        if job:
+            gui.wait_job(job["id"])
+        assert [e["path"] for e in gui.json("GET", f"{base}/find?with=recalled")] == ["/text.txt"]
+        entry = gui.json("GET", f"{base}/entry?path=/text.txt")
+        assert entry["dedup"]["recalled"] == [[3145728, 3149824]]
+        assert gui.json("GET", f"{base}/entry?path=/random.bin")["dedup"]["recalled"] == []
+        assert gui.json("GET", f"{base}/entry?path=/small.txt")["dedup"] is None
+        ticket = gui.json("POST", f"{base}/download-ticket", {"path": "/text.txt", "variant": "before-recall"},
+                          expect=201)["ticket"]
+        response, raw = gui.request("GET", f"{base}/download?ticket={ticket}", token=False)
+        assert response.status == 200
+        assert hashlib.sha256(raw).hexdigest() == _before_edit("2022", "/text.txt")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        app.analyses.close()

@@ -64,6 +64,10 @@ hash), a record of earlier contents.
   exists, in `ChunkStore\{GUID}.ddp\COW\{STREAM}\{SEQUENCE}.00.RB`. That file starts with a page "RkBm" (the stream,
   the sequence number and the file's digest), then two slots per bitmap page; the slot whose CRC-32 holds has bit
   768 set.
+- Cloud Disk Explorer reads that earlier version: `cat --before-recall`, and `cp` exports it as
+  `NAME[before-recall]` (the index marks such files; `find --with recalled`). On both volumes its SHA-256 is the
+  one Windows gave `text.txt` before the write. Only the units the bitmap marks differ, so it shows exactly what
+  the writes replaced.
 - NTFS allocated 64 KiB for the 4 KiB written (a sparse file's allocation unit), and the other 60 KiB read as zeros:
   the allocation does not say what was recalled, the bitmap does. Taking the allocated clusters gave the wrong hash.
 
@@ -83,5 +87,5 @@ both versions, including the file optimized again after an edit and the partly r
 - Reparse format 0x0201, and recall bitmaps deeper than one page past 128 MiB on Server 2016.
 - Files whose data is split over several stream references (the format allows it; the 64 MiB test file had one).
 - Volumes from Windows Server 2012, 2012 R2, 2019 and 2025, and the Hyper-V and backup usage types.
-- The chunk store as evidence in itself: chunks no file uses any more until garbage collection runs, and earlier
-  versions of recalled ranges, are not listed.
+- The chunk store as evidence in itself: chunks no file uses any more until garbage collection runs are not
+  listed. (Earlier versions of recalled ranges are read: see above.)

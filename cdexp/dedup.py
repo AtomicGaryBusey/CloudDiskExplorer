@@ -15,7 +15,8 @@ following the reparse data to a stream map and the stream map to the chunks:
   XPRESS Huffman) unless compressing did not shrink it.
 - A file written to after it was optimized is "partly recalled": the 4 KiB units written since are in the
   file's own clusters, and a bitmap says which they are, in the reparse data (2019 and later) or, with one more
-  level, in `COW\\{STREAM}\\{SEQUENCE}.00.RB` (2016).
+  level, in `COW\\{STREAM}\\{SEQUENCE}.00.RB` (2016). The chunk store still holds those units as they were
+  before the write: open_file(..., before_recall=True) reads the file from the chunk store alone.
 
 Everything is checked: each header's CRC-64 (the CRC-64/NVME polynomial from zero), each record's CRC-32, that the
 stream map and every chunk are the ones the entry before names, and each chunk's digest, which is the first 32
@@ -84,6 +85,11 @@ class Reparse:
     recall_shift: int = _UNIT_SHIFT
     recall_depth: int = 0
     recall_bitmap: bytes | None = None   # the bitmap in the reparse data (one 4 KiB page), if the file was recalled
+
+    @property
+    def partly_recalled(self) -> bool:
+        """Whether the recall bitmap marks anything (not checked: _recalled() checks it when the file is read)."""
+        return self.recall_bitmap is not None and any(self.recall_bitmap[:-4])
 
 
 def _guid(raw: bytes) -> str:
@@ -374,7 +380,7 @@ def _bits(page: bytes) -> list[int]:
 class DedupFile(io.RawIOBase):
     """A deduplicated file's contents: chunks from the store, and recalled 4 KiB units from the file itself."""
 
-    def __init__(self, store: ChunkStore, reparse: Reparse, size: int, local):
+    def __init__(self, store: ChunkStore, reparse: Reparse, size: int, local, before_recall: bool = False):
         self.store, self.size, self.local, self._pos = store, size, local, 0
         self.chunks: list[_Chunk] = []
         starts = []
@@ -388,7 +394,8 @@ class DedupFile(io.RawIOBase):
             raise DedupError(f"the streams cover {self.chunks[-1].end if self.chunks else 0} bytes, the file {size}")
         self._starts = starts
         self._ends = [c.end for c in self.chunks]
-        self.recalled = self._recalled(reparse)
+        # Before recall: the file as the chunk store has it, the units written since optimization as they were.
+        self.recalled = [] if before_recall else self._recalled(reparse)
 
     def _recalled(self, reparse: Reparse) -> list[int]:
         """The recalled 4 KiB units, by number."""
@@ -408,6 +415,17 @@ class DedupFile(io.RawIOBase):
         if units and units[-1] << _UNIT_SHIFT >= self.size:
             raise DedupError("recall bitmap marks units past the end of the file")
         return units
+
+    def recalled_ranges(self) -> list[tuple[int, int]]:
+        """The recalled units as (start, end) byte ranges, adjacent units joined; the last ends at the file's size."""
+        ranges: list[tuple[int, int]] = []
+        for number in self.recalled:
+            start, end = number << _UNIT_SHIFT, min(self.size, (number + 1) << _UNIT_SHIFT)
+            if ranges and ranges[-1][1] == start:
+                ranges[-1] = (ranges[-1][0], end)
+            else:
+                ranges.append((start, end))
+        return ranges
 
     def readable(self):
         return True
@@ -467,14 +485,17 @@ class DedupFile(io.RawIOBase):
         return len(data)
 
 
-def open_file(fs, record, value: bytes, size: int) -> DedupFile:
-    """The contents of a deduplicated file, from its MFT record and reparse point value."""
+def open_file(fs, record, value: bytes, size: int, before_recall: bool = False) -> DedupFile:
+    """The contents of a deduplicated file, from its MFT record and reparse point value; with `before_recall`, as
+    they were before the file was last written to (refused if it was not written to since it was optimized)."""
     reparse = parse_reparse(value)
+    if before_recall and not reparse.partly_recalled:
+        raise DedupError("not written to since it was optimized: no earlier contents in the chunk store")
     stores = fs.__dict__.setdefault("_cdexp_dedup_stores", {})
     store = stores.get(reparse.store)
     if store is None:
         store = stores[reparse.store] = ChunkStore(fs, reparse.store)
     try:
-        return DedupFile(store, reparse, size, record.open())
+        return DedupFile(store, reparse, size, record.open(), before_recall)
     except _MALFORMED as exc:
         raise DedupError(f"chunk store malformed ({type(exc).__name__})") from None

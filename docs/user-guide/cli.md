@@ -910,7 +910,7 @@ l       11B  2024-03-01T10:02:11Z  -                     link-to-known -> known.
 | 2 | Size |
 | 3 | Modified time (`mtime`) |
 | 4 | Created time (`btime`) |
-| 5 | Name; ` -> TARGET` for symbolic links; `[+N stream(s): NAMES]` for NTFS alternate data streams; then `[...]` markers for NTFS metadata worth a look: `EA NAMES` (extended attributes that Windows doesn't write itself), `TxF`, `8.3 NAME?` (a short name not derived from the long name) |
+| 5 | Name; ` -> TARGET` for symbolic links; `[+N stream(s): NAMES]` for NTFS alternate data streams; then `[...]` markers for NTFS metadata worth a look: `EA NAMES` (extended attributes that Windows doesn't write itself), `TxF`, `recalled` (a deduplicated file written to since it was optimized: see [cat](#cat)), `8.3 NAME?` (a short name not derived from the long name) |
 
 Names that read like something else are printed in single quotes, as a shell would need them: a
 leading space, or a trailing dot or space (`'...'`, `'. '`, `'b '`, `'file. .'`). Windows strips
@@ -966,6 +966,7 @@ Use the pattern `'*'` to search the whole volume.
 | `txf` | A `$TXF_DATA` marker (Transactional NTFS) | 10 to 18 (the Credential Vault uses TxF) |
 | `object-id` | An object ID | 6 to 17 |
 | `dir-data` | A directory with an unnamed `$DATA` attribute (hidden data: NTFS never gives a directory one; see [cat](#cat)) | 0 |
+| `recalled` | A deduplicated file written to since it was optimized: the chunk store keeps the ranges written as they were before (see [cat](#cat)) | 0 (no Data Deduplication) |
 | `short-name` | An 8.3 short name | Most entries with long names |
 | `odd-short-name` | A short name not derived from the long name | 0 to 3 (Edge installer renames) |
 | `truncated-times` | `$SI` created, modified and accessed at whole seconds or milliseconds while changed is not: what `SetFileTime`-based timestomping tools leave | 134 to 216, nearly all under `/WindowsAzure` (the guest agent's extracted packages) |
@@ -1038,6 +1039,10 @@ time pattern         $FN.A = $FN.B = $FN.C = $FN.M = $SI.B < $SI.A = $SI.C = $SI
 stream :Zone.Identifier  26
 ```
 
+For a deduplicated file (Windows Data Deduplication), `stat` names the chunk store and counts the chunks
+(`deduplication  97 chunks in chunk store {GUID}`), and for one written to since it was optimized, gives the
+byte ranges written since (`recalled  4096 bytes in 1 range(s), ...: 3145728-3149824`).
+
 `PATH` cannot be a stream; `stat` the file to see its streams. Read raw attributes with `cat`, for
 example `cat DISK 'PATH::$EA'` for the extended attributes as stored.
 
@@ -1050,7 +1055,7 @@ clusters other files also point at (a block clone, deduplication), `shared clust
 Write a file's contents, or an NTFS alternate data stream, to stdout.
 
 ```
-cdexp cat [-v LABEL] [--raw | --slack | --record-slack] DISK PATH
+cdexp cat [-v LABEL] [--raw | --slack | --record-slack | --before-recall] DISK PATH
 cdexp cat [-v LABEL] [--raw | --slack] DISK PATH:STREAM
 ```
 
@@ -1059,6 +1064,14 @@ cdexp cat [-v LABEL] [--raw | --slack] DISK PATH:STREAM
 `cat 'DIR::$DATA'` writes a directory's unnamed `$DATA` attribute. NTFS never gives a directory one and
 Windows never shows it, so anything there was hidden by editing the MFT; `stat`, `find --with dir-data`
 and `check-volume` point it out, and `cp`, `collect` and GUI exports copy it as `DIR[$DATA]`.
+
+`--before-recall` writes a deduplicated file as it was before it was last written to. Writing to a deduplicated
+file puts the new bytes in the file's own clusters and leaves the chunk store as it was, so the chunk store still
+holds the earlier contents of the ranges written. `stat` lists those ranges, `find --with recalled` finds such
+files, and `cp`, `collect` and GUI exports copy the earlier version next to the file as `NAME[before-recall]`.
+Other files are refused: an ordinary file has no earlier version, and a deduplicated file not written to since
+has none either. On Windows Server 2016 and 2022 test volumes the result matched the hash Windows gave the file
+before the write ([findings](../findings/data-deduplication.md#files-written-to-after-optimization)).
 
 `--slack` writes only the file slack: the bytes from the end of the file to the end of its last
 cluster (or of its allocation). Shrinking a file (`SetEndOfFile`, `FileEndOfFileInformation`) or
@@ -1104,6 +1117,9 @@ Behavior:
 - **Extended attributes.** An entry's NTFS extended attributes are written next to it as
   `NAME[$EA]`, the raw `$EA` attribute (a list of FILE_FULL_EA_INFORMATION entries); the manifest
   row (`PATH::$EA`) names the EAs. `--no-streams` skips them too.
+- **Deduplicated files written to since they were optimized.** The earlier contents the chunk store keeps
+  (`cat --before-recall`) go next to the file as `NAME[before-recall]`, in the manifest as
+  `PATH::before-recall`. `--no-streams` skips them too.
 - **Alternate data streams.** By default every NTFS alternate data stream of a copied file is
   copied too, and so are the streams of every directory that `-r` covers, including the starting
   directory and the root. Streams hide data that a copy of the main contents misses: a DLL in a
@@ -2660,7 +2676,8 @@ These are current behaviors to be aware of:
   (`in_checkpoint = no`).
 - **Data Deduplication:** deduplicated files are rebuilt from the chunk store (reparse formats 0x0102, Windows
   Server 2012 R2 and 2016, and 0x0103, 2019 and later; checked on 2016 and 2022). Format 0x0201 and a 2016-style
-  recall past a file's first 128 MiB are refused. See [findings](../findings/data-deduplication.md).
+  recall past a file's first 128 MiB are refused. The earlier contents of a file written to since it was
+  optimized are kept in the chunk store and can be read (`cat --before-recall`). See [findings](../findings/data-deduplication.md).
 - **Cloud placeholder** files are reported as unreadable (their data is elsewhere).
 - **Optical and Apple images:** CDI, multi-session NRG and CUE, UDF sparable partitions and named
   streams, encrypted DMGs and APFS volumes, sparse DMGs and multi-segment DMGs are not read yet. Images

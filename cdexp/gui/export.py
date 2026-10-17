@@ -77,6 +77,8 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
             return json.loads(entry["ntfs"] or "{}").get("ea", 0)
         if stream == files.DIR_DATA_TARGET:
             return json.loads(entry["ntfs"] or "{}").get("dir_data", 0)
+        if stream == files.BEFORE_RECALL_TARGET:
+            return entry["size"] or 0
         return (json.loads(entry["streams"])[stream] if stream else entry["size"]) or 0
 
     total_bytes = sum(size_of(entry) for entry in wanted) or 1
@@ -109,7 +111,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
                         created = destination
                         result = files.extract(volume, disk_state.disk, entry, out,
                                                size=size_of(entry) if stream and stream not in
-                                               (files.EA_TARGET, files.DIR_DATA_TARGET) else None,
+                                               files.EXTRA_TARGETS else None,
                                                ads=stream)
             except BaseException as exc:
                 # A copy cut short (a read error, a cancel) must not stay behind looking like the file.

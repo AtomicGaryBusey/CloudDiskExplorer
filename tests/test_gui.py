@@ -242,6 +242,7 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
     hello = next(row for row in system32 if row["name"].lower() == "hello.txt")
     detail = server.json("GET", vol_url("t", label, "entry", path=hello["path"]))
     assert detail.pop("valid_data_length") is None  # only the single-entry endpoint reads it (FAT: none)
+    assert detail.pop("dedup") is None  # likewise: Data Deduplication's chunk store and recalled ranges
     assert detail == hello
     server.json("GET", vol_url("t", label, "entry", path="/missing"), expect=404)
 

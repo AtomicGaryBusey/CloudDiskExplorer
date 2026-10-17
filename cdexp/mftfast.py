@@ -108,6 +108,7 @@ class Record:
     reparse_tag: int | None = None
     link: str | None = None           # symlink / junction target (print name), or Interix symlink target
     reparse_nonresident: bool = False  # $REPARSE_POINT is not resident (Data Deduplication's): read it later
+    dedup_recalled: bool = False      # deduplicated and written to since: the chunk store has the earlier contents
     # Metadata that the native NT API can set and Explorer never shows (see docs/forensics/ntfs-edge-cases.md):
     security_id: int | None = None    # $STANDARD_INFORMATION SecurityId: the owner and ACL in $Secure
     object_id: bytes | None = None    # $OBJECT_ID (FSCTL_SET_OBJECT_ID, link tracking): 16-64 bytes
@@ -132,6 +133,8 @@ class Record:
                 extra["ea_names"] = self.ea_names[:32]
         if self.txf:
             extra["txf"] = True
+        if self.dedup_recalled:
+            extra["dedup_recalled"] = True
         if self.is_dir and self.size is not None:
             # An unnamed $DATA attribute on a directory: NTFS never creates one, Windows never shows it,
             # and chkdsk accepts it, so it hides data (Cheong Kai Wee, 2006). Its size; 0 if empty.

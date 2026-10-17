@@ -17,6 +17,11 @@ measured and validated.
   their contents were read as zeros, with no error (the documented "clear error" never happened). The index now
   reads non-resident reparse points (indexes are rebuilt once, schema 12), and reading a file checks its MFT record
   for a reparse point the index does not know.
+- A deduplicated file written to since it was optimized can be read as it was before: the chunk store keeps the
+  ranges written as they were. `cat --before-recall`, the GUI's **Download before recall**, and `cp`, `collect`
+  and GUI exports write it next to the file as `NAME[before-recall]`. `stat` and the Properties pane show the chunk
+  store and the ranges written; `find --with recalled` and an `ls -l` marker find such files (indexes are rebuilt
+  once, schema 13). On both test volumes it matches Windows' hash from before the write.
 - `tests/fixtures/zero-free-clusters.py` keeps a GPT disk's partition table (it zeroed everything before the
   partition, which only suited MBR disks).
 

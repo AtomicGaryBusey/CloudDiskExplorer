@@ -122,9 +122,9 @@ class App:
 
     def issue_ticket(self, name, label, body) -> dict:
         variant = body.get("variant") or ""
-        if variant not in ("", "raw", "slack", "record-slack", "dir-data"):
-            raise ApiError(400, "variant must be raw, slack, record-slack or dir-data (cat --raw, --slack, "
-                                "--record-slack, cat DIR::$DATA)", "bad_request")
+        if variant not in ("", "raw", "slack", "record-slack", "dir-data", "before-recall"):
+            raise ApiError(400, "variant must be raw, slack, record-slack, dir-data or before-recall (cat --raw, "
+                                "--slack, --record-slack, cat DIR::$DATA, cat --before-recall)", "bad_request")
         _, entry, stream = self.downloadable(name, label, body.get("path", ""), body.get("ref"), body.get("stream"),
                                              variant)
         ticket = secrets.token_urlsafe(24)
@@ -418,6 +418,19 @@ class App:
             raise ApiError(404, f"not found: {query.get('path')}", "not_found")
         result = entry_json(row)
         result["valid_data_length"] = None
+        result["dedup"] = None
+        if row["kind"] == "file" and row["ref"] is not None and row["size"] and \
+                ("reparse_tag" in row.keys() and row["reparse_tag"]) == files.DEDUP_TAG:
+            # Where the contents are, and the ranges written since optimization (cdexp stat shows the same).
+            try:
+                with state.fs_lock:
+                    fh = files.open_entry(state.open_volume(), row)[0]
+                    result["dedup"] = {"store": fh.store.guid, "chunks": len(fh.chunks),
+                                       "recalled": fh.recalled_ranges()}
+            except files.ContentsUnavailable as exc:
+                result["dedup"] = {"error": scrub(str(exc))}
+            except Exception:
+                pass  # details only
         if row["kind"] == "file" and row["ref"] is not None and row["size"]:
             try:
                 with state.fs_lock:
@@ -1185,7 +1198,7 @@ class Handler(BaseHTTPRequestHandler):
                                                       "Cache-Control": "no-store"}, first, chunks)
 
     def _variant_chunks(self, volume, state, entry, size, stream, variant):
-        """The bytes `cdexp cat` writes: the file, or with --slack, --record-slack or --raw."""
+        """The bytes `cdexp cat` writes: the file, or with --slack, --record-slack, --raw or --before-recall."""
         if variant == "record-slack":
             if volume.fs_type != "ntfs" or entry["ref"] is None:
                 raise ApiError(400, "record slack exists only for NTFS MFT records", "bad_request")
@@ -1196,6 +1209,10 @@ class Handler(BaseHTTPRequestHandler):
             if '"dir_data"' not in (entry["ntfs"] or ""):
                 raise ApiError(404, f"{entry['path']} has no unnamed $DATA attribute", "no_stream")
             return files.stream(volume, state.disk_state.disk, entry, attr_type=files.DATA_ATTRIBUTE)
+        if variant == "before-recall":  # a deduplicated file as the chunk store has it, before its last writes
+            if stream:
+                raise ApiError(400, "before-recall reads a file's main contents", "bad_request")
+            return files.stream(volume, state.disk_state.disk, entry, before_recall=True)
         if variant == "slack":
             try:
                 return iter([files.slack(volume, entry, stream)])

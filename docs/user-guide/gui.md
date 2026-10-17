@@ -365,6 +365,10 @@ On NTFS, the Properties pane also offers the other things `cdexp cat` can write:
 | **Download MFT record slack** (files and folders) | `cat --record-slack` | `NAME.record-slack` |
 | **Download raw (past valid data length)** (when the valid data length is below the size) | `cat --raw` | `NAME.raw` |
 | **Download the hidden $DATA** (folders with an unnamed `$DATA` attribute) | `cat 'DIR::$DATA'` | `NAME.dir-data` |
+| **Download before recall** (deduplicated files written to since they were optimized) | `cat --before-recall` | `NAME.before-recall` |
+
+For a deduplicated file the Properties pane also shows its chunk store and, if it was written to since it was
+optimized, the byte ranges written (**Recalled**), as `cdexp stat` does.
 
 Downloads are not hashed or logged in a manifest. For evidence, use Export.
 

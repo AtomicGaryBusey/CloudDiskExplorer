@@ -30,13 +30,15 @@ class ShortRead(ContentsUnavailable):
 
 
 _DEDUP, _CLOUD_MASK = 0x80000013, 0x9000001A
+DEDUP_TAG = _DEDUP
 
 
-def _special_ntfs_contents(fs, record, entry):
+def _special_ntfs_contents(fs, record, entry, before_recall: bool = False):
     """Handle NTFS files whose unnamed $DATA is not their real contents.
 
-    Returns (file object, runs, unit) for WOF-compressed files, raises ContentsUnavailable when the
-    contents can't be read, or returns None for ordinary files. Never returns zeros in place of data.
+    Returns (file object, runs, unit) for WOF-compressed and deduplicated files, raises ContentsUnavailable when
+    the contents can't be read, or returns None for ordinary files. Never returns zeros in place of data.
+    `before_recall`: a deduplicated file as the chunk store has it, before it was last written to.
     """
     from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
 
@@ -51,6 +53,8 @@ def _special_ntfs_contents(fs, record, entry):
             tag = -1
     if tag == -1:
         raise ContentsUnavailable("reparse point not readable: the contents may be elsewhere")
+    if before_recall and tag != _DEDUP:
+        raise ContentsUnavailable("not a deduplicated file: no earlier contents in a chunk store")
     if tag is None:
         return None
     if tag == 0x80000017:  # WOF
@@ -77,7 +81,7 @@ def _special_ntfs_contents(fs, record, entry):
 
         try:
             value = record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read(dedup.REPARSE_MAX + 1)
-            stream = dedup.open_file(fs, record, value, entry["size"] or 0)
+            stream = dedup.open_file(fs, record, value, entry["size"] or 0, before_recall)
         except dedup.DedupError as exc:
             raise ContentsUnavailable(f"Data Deduplication: {exc}") from None
         return stream, [], fs.cluster_size
@@ -121,13 +125,16 @@ def node_runs(node) -> list:
 
 
 def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = None,
-               raw: bool = False) -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
+               raw: bool = False, before_recall: bool = False) -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
     """Return (file object, extents in filesystem units, unit size) for an index entry.
 
     `stream` names an NTFS alternate data stream; "" is the file's main contents. `raw` reads NTFS
     data past the valid data length as stored on disk instead of as zeros (for slack analysis).
+    `before_recall` reads a partly recalled deduplicated file as it was before it was last written to.
     """
     fs = volume.fs
+    if before_recall and (volume.fs_type != "ntfs" or stream or attr_type is not None):
+        raise ContentsUnavailable("earlier contents are kept only for deduplicated NTFS files")
     if volume.fs_type == "ntfs":
         record = fs.mft.get(entry["ref"])
         if attr_type is not None:
@@ -145,7 +152,7 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         if stream and not record.has_stream(stream):
             stream = unescape_lone_surrogates(stream)  # the index keeps such names as \uD800 text (names.py)
         if not stream:
-            special = _special_ntfs_contents(fs, record, entry)
+            special = _special_ntfs_contents(fs, record, entry, before_recall)
             if special is not None:
                 return special
         exact = _exact_stream(record, stream)
@@ -326,25 +333,29 @@ def slack(volume: Volume, entry, stream: str = "") -> bytes:
 
 
 def exportable_extras(entry) -> list[str]:
-    """Attributes exported along with an entry besides streams: its extended attributes (EA_TARGET), and a
-    directory's unnamed $DATA attribute (DIR_DATA_TARGET), which only hidden data would be in."""
+    """Attributes exported along with an entry besides streams: its extended attributes (EA_TARGET), a
+    directory's unnamed $DATA attribute (DIR_DATA_TARGET), which only hidden data would be in, and a partly
+    recalled deduplicated file as it was before it was last written to (BEFORE_RECALL_TARGET)."""
     raw = entry["ntfs"] if "ntfs" in entry.keys() else None
     if not raw:
         return []
     extra = json.loads(raw)
     if entry["ref"] is not None and entry["ref"] < 24 and entry["path"] != "/":
         return []
-    return ([EA_TARGET] if "ea" in extra else []) + ([DIR_DATA_TARGET] if "dir_data" in extra else [])
+    return ([EA_TARGET] if "ea" in extra else []) + ([DIR_DATA_TARGET] if "dir_data" in extra else []) + \
+        ([BEFORE_RECALL_TARGET] if extra.get("dedup_recalled") else [])
 
 
 def target_suffix(stream: str) -> str:
-    """How an export target is named next to its file or directory: NAME[STREAM], NAME[$EA], NAME[$DATA]."""
-    return {EA_TARGET: "$EA", DIR_DATA_TARGET: "$DATA"}.get(stream, stream)
+    """How an export target is named next to its file or directory: NAME[STREAM], NAME[$EA], NAME[$DATA],
+    NAME[before-recall]."""
+    return {EA_TARGET: "$EA", DIR_DATA_TARGET: "$DATA", BEFORE_RECALL_TARGET: "before-recall"}.get(stream, stream)
 
 
 def target_shown(path: str, stream: str) -> str:
-    """How an export target is written in the manifest and logs: PATH:STREAM, PATH::$EA, PATH::$DATA."""
-    return path + (stream if stream in (EA_TARGET, DIR_DATA_TARGET) else f":{stream}" if stream else "")
+    """How an export target is written in the manifest and logs: PATH:STREAM, PATH::$EA, PATH::$DATA,
+    PATH::before-recall."""
+    return path + (stream if stream in EXTRA_TARGETS else f":{stream}" if stream else "")
 
 
 def valid_data_length(record, stream: str = "") -> int | None:
@@ -522,8 +533,8 @@ def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
 
 
 def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
-           attr_type: int | None = None, raw: bool = False) -> Iterator[bytes]:
-    fh, runs, unit = open_entry(volume, entry, ads, attr_type, raw=raw)
+           attr_type: int | None = None, raw: bool = False, before_recall: bool = False) -> Iterator[bytes]:
+    fh, runs, unit = open_entry(volume, entry, ads, attr_type, raw=raw, before_recall=before_recall)
     if size is None:
         size = getattr(fh, "size", None) if attr_type is not None else entry["size"]
     size = size or 0
@@ -692,6 +703,8 @@ MAX_EA = 1 << 16    # NTFS limits a file's extended attributes to 64 KiB
 
 EA_TARGET = "::$EA"  # an export target that is the raw $EA attribute (extended attributes), not a stream
 DIR_DATA_TARGET = "::$DATA"  # a directory's unnamed $DATA attribute (directories have none: hidden data)
+BEFORE_RECALL_TARGET = "::before-recall"  # a deduplicated file as the chunk store has it, before its last writes
+EXTRA_TARGETS = (EA_TARGET, DIR_DATA_TARGET, BEFORE_RECALL_TARGET)  # export targets that are not streams
 DATA_ATTRIBUTE = 0x80
 
 
@@ -745,6 +758,10 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         copy(stream(volume, disk, entry, attr_type=DATA_ATTRIBUTE))
         return result("the directory's unnamed $DATA attribute: NTFS never creates one and Windows never shows it, "
                       "so its contents were put there by hand (hidden data)")
+    if ads == BEFORE_RECALL_TARGET:
+        copy(stream(volume, disk, entry, before_recall=True))
+        return result("Data Deduplication: the file as the chunk store holds it, before it was last written to (the "
+                      "4 KiB units written since optimization as they were then)")
     if ads == EA_TARGET:
         from .ntfsmeta import EA_ATTRIBUTE, parse_eas
 
@@ -780,8 +797,14 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         if valid is not None and logical and valid < logical:
             notes.append(f"bytes {valid}-{logical} are past the valid data length and read as zeros, as on "
                          f"Windows (the clusters there may hold older data)")
-    if (entry["reparse_tag"] if "reparse_tag" in entry.keys() else None) == 0x80000017 and not ads:
+    tag = entry["reparse_tag"] if "reparse_tag" in entry.keys() else None
+    if tag == 0x80000017 and not ads:
         notes.append("WOF-compressed: decompressed")
+    if tag == _DEDUP and not ads:
+        recalled = BEFORE_RECALL_TARGET in exportable_extras(entry)
+        notes.append("Data Deduplication: rebuilt from the chunk store" + (
+            "; written to since it was optimized (the chunk store keeps the earlier contents: NAME[before-recall])"
+            if recalled else ""))
     if (entry["kind"] if "kind" in entry.keys() else None) == "symlink" and not ads:
         link = entry["link"] if "link" in entry.keys() else None
         notes.append(f"Interix symlink (to {link!r}): its stored bytes, not the target" if link

@@ -158,6 +158,7 @@ One index entry: a file, directory, symbolic link or other object.
 | `attributes` | array or null | Windows file attribute names (`read-only`, `hidden`, `system`, `archive`, `compressed`, `encrypted (EFS)`, ...) on NTFS, FAT and exFAT; `null` elsewhere |
 | `reparse` | string or null | NTFS reparse point type and tag, for example `symlink (0xa000000c)`; `null` if none |
 | `valid_data_length` | integer or null | Only from `GET .../entry`: the NTFS valid data length of a file when it is below `size` (bytes past it read as zeros), else `null` |
+| `dedup` | object or null | Only from `GET .../entry`, for a deduplicated NTFS file: `store` (the chunk store's GUID), `chunks`, and `recalled`, the `[start, end]` byte ranges written to since it was optimized (`cat --before-recall` reads them as they were); `{"error": ...}` when the file can't be rebuilt; else `null` |
 | `ntfs` | object | Only from `GET .../entry`, NTFS: the record's details (owner, short name, `$FILE_NAME` times, object ID, extended attributes, ...), as `cdexp stat` shows them |
 | `refs` | object | Only from `GET .../entry`, a ReFS file: `{"shared_clusters", "clusters"}` (clusters it shares with other files, of its own); a deleted ReFS 1.x file whose data was rebuilt from slack also has `"data"`, the text `cdexp stat` shows on its `data` line |
 | `archive` | array | Only from `GET .../entry`, in an archive or a disk read as one: `[label, value]` pairs, as `cdexp stat` shows them (compression, CRC-32, encryption, a caution, ...) |
@@ -713,7 +714,7 @@ same options, and save their results in the same formats, byte for byte.
 | `index` | Build index / Rebuild index | `POST .../index` |
 | `ls`, `tree`, `stat` | Folder view, tree, Properties | `ls`, `entry` |
 | `find [--with FILTER]` | Search, with the filter list | `find?pattern=&with=` |
-| `cat [--raw\|--slack\|--record-slack]`, `cat 'DIR::$DATA'` | Download, and Download file slack / record slack / raw past valid data length / the hidden $DATA | `download-ticket` with `variant` |
+| `cat [--raw\|--slack\|--record-slack\|--before-recall]`, `cat 'DIR::$DATA'` | Download, and Download file slack / record slack / raw past valid data length / the hidden $DATA / before recall | `download-ticket` with `variant` |
 | `cp [-r] [--deleted] [--no-streams]` | Export… | `POST .../export` (`streams`) |
 | `collect [-t] [--deleted] [--no-streams] [--dry-run]` | Collect… | analysis `collect` |
 | `unlock` (all key types, `--header`, `--password-file`) | Unlock…, Archive password… | `POST .../unlock` (`header`, `password`) |
@@ -943,10 +944,11 @@ role) instead of a snapshot SAS. As for snapshots, the CLI is `cdexp azure open 
 ### Other additions
 
 - `GET .../find` takes `with`: a comma-separated list of `find --with` filters (`ea`, `object-id`,
-  `odd-short-name`, `short-name`, `truncated-times`, `txf`, `unusual-ea`); `pattern` defaults to `*`
+  `odd-short-name`, `recalled`, `short-name`, `truncated-times`, `txf`, `unusual-ea`); `pattern` defaults to `*`
   when `with` is given.
 - `POST .../download-ticket` takes `variant`: `slack` (`cat --slack`), `record-slack`
-  (`cat --record-slack`), `raw` (`cat --raw`) or `dir-data` (a directory's hidden `$DATA`: `cat 'DIR::$DATA'`).
+  (`cat --record-slack`), `raw` (`cat --raw`), `dir-data` (a directory's hidden `$DATA`: `cat 'DIR::$DATA'`) or
+  `before-recall` (a deduplicated file before it was last written to: `cat --before-recall`).
 - `POST .../export` takes `streams` (default `true`; `false` is `cp --no-streams`).
 - `POST .../unlock` takes `header`: `LABEL:PATH` of a detached LUKS header on another volume
   (`unlock --header`), with `passphrase`, `keyfile_base64` or `keyvault`.
