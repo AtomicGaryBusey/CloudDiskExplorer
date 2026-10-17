@@ -23,7 +23,7 @@ Gaps it points to:
 | Directory index (`$I30`) slack "often reveals payload names that never appear elsewhere" | `$I30` attributes could be exported raw; slack was not parsed | **Built**: `cdexp index-slack` |
 | `$UsnJrnl:$J` reason codes, filtered to spot mass deletions or renames | The journal was read for `check-times` only | **Built**: `cdexp journal`, with `--summary` for mass deletions and renames |
 | `$LogFile` replay | Parsed for `check-times` (record images, `$SI` writes) | **Built**: `cdexp logfile`, with `--record` for one MFT record |
-| `$Bitmap` and `$BadClus` "to hunt for intentionally hidden sectors" | `$BadClus:$Bad` was excluded from exports (it spans the volume) | **Built**: `cdexp check-volume` reports and exports clusters marked bad. Still a candidate: clusters allocated in `$Bitmap` that no file owns |
+| `$Bitmap` and `$BadClus` "to hunt for intentionally hidden sectors" | `$BadClus:$Bad` was excluded from exports (it spans the volume) | **Built**: `cdexp check-volume` reports and exports clusters marked bad, and clusters allocated in `$Bitmap` that no file owns (`--extract-unowned`; see the ntfstool review below) |
 | Partition boot sector integrity (rootkits) | Read; not compared | **Built**: `cdexp check-volume` (the backup is not always in the volume's last sector; see the edge-case catalog) |
 | Sequence numbers to detect record reuse | Used internally (journal and history checks) | **Built**: `stat` and the GUI |
 | MFT record slack | Not shown | **Built**: `stat`, the GUI and `cat --record-slack` |

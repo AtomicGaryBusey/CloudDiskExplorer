@@ -20,6 +20,8 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 
 | Candidate | Source |
 |---|---|
+| Windows Data Deduplication: read deduplicated files from the chunk store (`System Volume Information\Dedup`); today they are detected and refused. Next, after the 2026-10-16 housekeeping | Owner, 2026-10-16 |
+| XFS: prefetch the blocks of B+tree-format directories (very large directories), as the planner does for extent-format ones | `docs/design/metadata-prefetch.md` |
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys). **Backlogged** by the owner on 2026-10-16: not now | ntfstool `efs.*` |
 
 Done 2026-10-16: the `$LogFile` listing (`cdexp logfile`, `cdexp/logfile.py`), in the GUI's Analyze menu too,

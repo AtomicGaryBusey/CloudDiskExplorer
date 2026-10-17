@@ -321,7 +321,7 @@ NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat
 - a Properties pane with every timestamp and the MFT reference;
 - an Activities pane for index builds, exports and analyses;
 - an Analyze menu with every analysis of the command line (check-volume, check-times, journal,
-  index-slack, mlog, check-archive, timeline, collect, diff; check-disk from a disk's **Check disk…**, and
+  logfile, index-slack, mlog, check-archive, timeline, collect, diff; check-disk from a disk's **Check disk…**, and
   check-image from **Check image…** on an EnCase image),
   whose results can be saved byte for byte as the CLI prints them, and an Azure view for `azure disks`,
   `open`, `renew`, `preserve` and `close` (AWS and Google Cloud views likewise, with `preserve`).
@@ -358,6 +358,9 @@ the volume (see `cdexp/fvefix.py`).
   their pattern; `find --with truncated-times` for `SetFileTime`-style timestomping; and
   `check-times`, which cross-checks them against `$I30`, the change journal and `$LogFile` to catch
   direct MFT writes such as SetMace.
+- **Transaction log:** `logfile` lists NTFS's `$LogFile` (LFS 1.1 and 2.0): each logged operation, the
+  MFT record it acts on, and the names, times and attributes it writes, with each file's path as the log
+  names it; on a volume taken while mounted, the newest records from the log's fast pages too.
 - **Metadata Explorer never shows:** extended attributes (decoded, searchable with
   `find --with unusual-ea`, exported as `NAME[$EA]`), object and birth IDs, owners, hand-set 8.3
   names, TxF markers, and file slack (`cat --slack`).

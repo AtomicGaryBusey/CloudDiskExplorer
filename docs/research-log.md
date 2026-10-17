@@ -548,7 +548,7 @@ Details: [findings](findings/ntfs-timestamps-on-real-systems.md#catching-direct-
 
 ## 29. Open questions
 
-- Throughput from inside the same Azure region hasn't been measured yet. We expect it to be much
-  higher.
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
-- Storage Spaces mirror/parity layouts; EFS decryption with a user's key; deduplicated files.
+- Storage Spaces parity layouts (simple and two-way mirror spaces are read); deduplicated files (Windows
+  Data Deduplication); EFS decryption with a user's key (backlogged).
+- (Answered since: throughput from inside the same Azure region, in [benchmarks](benchmarks.md).)
