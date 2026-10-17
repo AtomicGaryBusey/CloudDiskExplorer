@@ -1588,8 +1588,8 @@ a local image the unpartitioned space is scanned for non-zero sectors. Each regi
 | NTFS backup boot sector of volume N | Just past an NTFS partition (extended Azure volumes) |
 | The sector after BitLocker volume N | That volume's backup boot sector, encrypted with it |
 | Stale VHD footer, stale GPT header, its partition entries | Left at an earlier end of a disk that was resized (all three Azure Windows OS disks tested) |
-| A 16-byte identifier at 64 KiB | On every Azure disk tested, Windows and Linux; undocumented |
-| VhdePref data (`Pref` and `ferP` headers) | Written by the Azure platform: at 128 KiB on Linux images, after the stale footer on resized Windows OS disks; undocumented. A `ferP` record list covers only its records that are extents of this disk (and at most 2 MiB), not the rest of the run |
+| A 16-byte identifier at 64 KiB | On Azure disks made from most marketplace images, Windows and Linux (not Debian 12, AlmaLinux 9 or Azure Linux 3); one value for a group of images; undocumented |
+| VhdePref data (`Pref` and `ferP` headers) | Written by the Azure platform: at 128 KiB on Linux images, after the stale footer on resized Windows OS disks; undocumented. A list of the blocks the image reads while booting, which the Azure host fetches ahead of a new VM ([finding](../findings/azure-undocumented-disk-structures.md)). A `ferP` record list covers only its records that are extents of this disk (and at most 2 MiB), not the rest of the run |
 | Mirror copies differ | A Storage Spaces mirror whose copies disagree in that range (`#NAME,copy=N` reads each) |
 | GRUB boot loader | GRUB's core.img before the first partition (BIOS Linux disks): as many sectors as the block list in its first sector names, or a sector that contains `GRUB` |
 | Written, all zeros | Written but empty |

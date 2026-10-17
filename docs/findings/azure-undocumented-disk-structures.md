@@ -1,22 +1,28 @@
 # Finding: structures Azure marketplace images carry outside the partitions, undocumented
 
-Status: **largely explained; two questions open** (investigated 2026-10-12/13). `cdexp check-disk` found
-them while listing what was written outside the partitions of seven Azure managed-disk snapshots. Microsoft
-documents none of this; a web search for the markers and identifiers found nothing. Everything here is
-observation and experiment, with the evidence for each conclusion.
+Status: **the prefetch list is explained; the identifier's meaning is still open** (investigated 2026-10-12/13
+and 2026-10-16). `cdexp check-disk` found them while listing what was written outside the partitions of seven
+Azure managed-disk snapshots. Microsoft documents none of this; a web search for the markers and identifiers
+found nothing. A Microsoft patent describes the prefetch mechanism, and a timing experiment shows the Azure host
+uses the list (2026-10-16). Everything here is observation and experiment, with the evidence for each conclusion.
 
 ## What they are
 
 **1. A 16-byte identifier at byte 65,536 (64 KiB, LBA 128)**, alone in its sector, before the first
-partition. It is **one constant per OS family**, not per disk:
+partition. It is one constant for a group of images, not per disk. We first read it as one per OS family; the
+survey of 2026-10-16 showed that is wrong (the SQL Server image runs Windows Server 2022 but has its own):
 
-| Images | Bytes at 64 KiB | As a GUID |
+| Images (publisher) | Bytes at 64 KiB | As a GUID |
 |---|---|---|
-| Windows Server 2016, 2019, 2022 (g2 and Azure Edition) | `f5b1c35f748ac848ac5f9bc25ce63fdd` | `5fc3b1f5-8a74-48c8-ac5f-9bc25ce63fdd` |
-| Ubuntu 20.04 and 22.04 | `5bb815dd4518ca4a8fc8d5ccca0115ec` | `dd15b85b-1845-4aca-8fc8-d5ccca0115ec` |
-| RHEL 9 | `676faa494d04a8448a821c47119447fc` | `49aa6f67-044d-44a8-8a82-1c47119447fc` |
+| Windows Server 2016, 2019, 2022, 2025 (MicrosoftWindowsServer); Windows 10 and 11 (MicrosoftWindowsDesktop) | `f5b1c35f748ac848ac5f9bc25ce63fdd` | `5fc3b1f5-8a74-48c8-ac5f-9bc25ce63fdd` |
+| SQL Server 2022 on Windows Server 2022 (MicrosoftSQLServer) | `c9c4cd75e6e6dc4eb39efce1cdbe0ccb` | `75cdc4c9-e6e6-4edc-b39e-fce1cdbe0ccb` |
+| Ubuntu 20.04, 22.04, 24.04 (Canonical) | `5bb815dd4518ca4a8fc8d5ccca0115ec` | `dd15b85b-1845-4aca-8fc8-d5ccca0115ec` |
+| RHEL 8 and 9 (RedHat) | `676faa494d04a8448a821c47119447fc` | `49aa6f67-044d-44a8-8a82-1c47119447fc` |
+| SLES 15 SP6 (SUSE) | `f68b25da8f9376429b23f3f3bd0976ad` | `da258bf6-938f-4276-9b23-f3f3bd0976ad` |
+| Debian 12, Azure Linux 3 (MicrosoftCBLMariner), AlmaLinux 9 | none | |
 
 Data disks and empty disks have none. It is in the image: a disk created from an image and never booted has it.
+It does not go with the prefetch list: Debian 12 and Azure Linux 3 have a list and no identifier.
 
 **2. "VhdePref" data: a boot prefetch list for the image**, in three parts:
 
@@ -54,17 +60,70 @@ reads first, which a host can fetch from storage before the guest asks: a boot a
 `cdexp check-disk` names all of these (and bounds the record list by its own header), so they are not
 reported as hidden data; the old copies left by resizes are named too.
 
+## Who uses the prefetch list: the Azure host (2026-10-16)
+
+**A Microsoft patent describes it.** US 10,303,486 B2, *Capturing pre-fetch blocks of an operating system to
+improve boot performance in a cloud environment* (Microsoft Technology Licensing; inventors Chandramouleswaran
+Ravichandran, Sushant Pramod Rewaskar and Murtaza Muidul Huda Chowdhury; filed 2017-05-10, granted 2019-05-28;
+continuation US 10,956,173). An "OS image optimizer" boots a copy of an OS image, records which logical units
+(for example, blocks) the boot reads, and stores that as metadata "in a footer of the virtual hard drive". When a
+VM is launched, the host first fetches the metadata, then fetches those blocks from remote storage into local
+storage and boots from them. The patent does not give a format; the `VhdePref` trailer after the image's VHD
+footer on Windows images, and the record list of disk extents, fit its description. The patent's request to the
+optimizer carries "an identifier of the type and/or version of the OS", which it maps to how long boot takes;
+whether the identifier at 64 KiB is such a value is not known.
+
+**A timing experiment shows the host uses it, for customers' gallery images too.** Ubuntu 24.04
+(24.04.202609040) in four forms, each used to create Standard_D2s_v3 VMs (Trusted Launch, Standard SSD) in
+eastus2, five or ten times, interleaved in rounds; boot time from `systemd-analyze` inside the guest after
+`systemctl is-system-running --wait`, read with Run Command:
+
+| Image | VMs | Boot time, mean (sd; range) | Kernel phase, mean |
+|---|---|---|---|
+| Marketplace image | 5 | 60.59 s (0.66; 60.0-61.6) | 1.83 s |
+| Gallery image of a disk made from it (list intact) | 10 | 61.28 s (0.87; 60.2-63.2) | 1.81 s |
+| Gallery image of an uploaded copy of that disk (list intact) | 5 | 62.64 s (1.78; 60.6-64.5) | 1.93 s |
+| Gallery image of an uploaded copy with the `Pref` area zeroed | 10 | 74.13 s (0.91; 72.7-75.6) | 3.31 s |
+
+The zeroed copy was checked against its source disk: in the first 4 MiB it differs in 1,698 bytes, all within
+the `Pref` area (0x20000-0x20e4d) in the gap before the first partition, which no guest component reads, and the
+last 4 MiB are identical. Both uploaded copies were made by the same copy of the same 519 ranges. Every VM from it booted 12-14 s slower (about
+22%), and its kernel phase, mostly disk reads, took nearly twice as long; the ranges do not overlap. The
+uploaded intact copy boots like the others, so the upload path is not the cause.
+
+**The list survives capture unchanged, and capture does not add one.** A gallery image of a disk made from the
+Ubuntu 24.04 image, and a disk made back from that gallery image, are byte-identical to the source in the first
+and last 4 MiB, identifier and list included. A gallery image of an AlmaLinux 9 disk (no identifier, no list)
+gained neither. (A disk cannot be made from a legacy managed image with `az disk create`, so managed images were
+not checked.)
+
+**When the list is made.** The `Pref` header's build time is the image version's date for Ubuntu 22.04, RHEL 8,
+Debian 12 and SLES 15 SP6, but two weeks later for Ubuntu 24.04.202609040 (2026-09-18) and eight days later for
+Azure Linux 3.20260923.01 (2026-10-01). That fits a list made by Azure after the publisher's image is submitted,
+as in the patent; it is an inference.
+
 ## Still open
 
-Both are in the project backlog, [TODO.md](../../TODO.md) (Research).
+In the project backlog, [TODO.md](../../TODO.md) (Research).
 
-- **The identifier at 64 KiB**: constant per OS family and present in the image; what reads it, and whether
-  it names the prefetch format, the image pipeline, or the publisher, is not known.
-- **Who consumes the prefetch list**: no guest component does, so it is the Azure host or storage stack.
-  Proving it would take timing first boots of VMs from an image with and without the list (writing a
-  modified 127 GiB disk), or Microsoft's confirmation.
+- **The identifier at 64 KiB**: one constant for a group of images (Windows Server and Windows client share one;
+  SQL Server on Windows has another); present in the image, independent of the prefetch list. What reads it,
+  and what it names (an image pipeline, an offer family, the OS type in the patent's request), is not known.
+- **The prefetch list on Windows images**: the timing experiment used Ubuntu; a Windows image, whose list is
+  much larger (8,000 to 19,000 extents), was not timed.
 
 ## Experiments (log)
+
+### 2026-10-16: identifier survey, capture, and boot timing
+
+Ten marketplace images (Ubuntu 24.04, Debian 12, SLES 15 SP6, AlmaLinux 9, Azure Linux 3, RHEL 8, Windows
+Server 2025, Windows 11, Windows 10, SQL Server 2022 on Windows Server 2022) were each made into a Standard HDD
+managed disk with no VM; the first and last 4 MiB were read over a one-hour read-only SAS and the disk deleted.
+Capture: gallery image versions of an Ubuntu 24.04 disk and an AlmaLinux 9 disk, then disks made from them, read
+the same way. Timing: the Ubuntu 24.04 disk was copied through the page blob API into two upload-state disks
+(2.02 GiB allocated, 519 ranges), one with 0x20000-0x20fff zeroed; gallery images of all three were replicated to
+eastus2 (the central US vCPU quota was taken by deallocated VMs) and 30 VMs were made and deleted in 10 rounds.
+All resources were deleted afterwards.
 
 ### 2026-10-12: the ferP records are a boot prefetch list (offline analysis)
 

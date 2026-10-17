@@ -14,10 +14,10 @@ Known structures are accounted for, and everything else is reported:
   resized: on a Server 2016 Azure disk, one marked the 127 GiB end of the disk before Azure grew it by 2 MiB;
   with it, a stale backup GPT (header and the entries it declares) on GPT disks;
 - structures that come with Azure marketplace images and that Microsoft does not document (see
-  docs/findings/azure-undocumented-disk-structures.md): a 16-byte identifier at 64 KiB, one constant per OS
-  family; and "VhdePref" data: a boot prefetch list of disk extents ('ferP'), a 'Pref' header with the image's
-  build time, and a 'VhdePref' trailer. Azure copies the prefetch data to the new end when a disk is resized
-  and leaves the old copy;
+  docs/findings/azure-undocumented-disk-structures.md): a 16-byte identifier at 64 KiB, one constant for a
+  group of images; and "VhdePref" data: a boot prefetch list of disk extents ('ferP') that the Azure host uses at
+  VM launch, a 'Pref' header with the image's build time, and a 'VhdePref' trailer. Azure copies the prefetch data
+  to the new end when a disk is resized and leaves the old copy;
 - the backup boot sector of a BitLocker volume, which is encrypted with the volume.
 
 Anything else non-zero is reported, with its first bytes, and can be exported. A label is a reading of
@@ -230,8 +230,8 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
                 kind = (f"the sector after BitLocker volume {bitlocker[offset]}: its backup boot sector, encrypted "
                         f"with the volume (check-volume decrypts and compares it)")
             elif offset == GUID_AT_64K and any(sector[:16]) and not any(sector[16:]):
-                kind = ("a 16-byte identifier at 64 KiB (from the Azure marketplace image, one value per OS family; "
-                        "undocumented)")
+                kind = ("a 16-byte identifier at 64 KiB (from the Azure marketplace image, one value for a group of "
+                        "images; undocumented)")
             elif any(lo <= offset < hi for lo, hi in entries):
                 kind = "GPT partition entries of a stale GPT header (an earlier layout of the disk)"
             elif sector[:4] == b"Pref" and not any(sector[4:10]):
