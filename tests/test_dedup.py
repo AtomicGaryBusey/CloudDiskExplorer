@@ -360,3 +360,20 @@ def test_dedup_in_the_gui_saves_what_the_cli_prints(orphan_images, env, capsys):
         httpd.shutdown()
         httpd.server_close()
         app.analyses.close()
+
+
+def test_dedup_rebuilds_only_up_to_max_size(orphan_images, env, capsys):
+    """A stream map can name one chunk many times (a few MB of evidence describing terabytes): streams over
+    --max-size are listed, not rebuilt or written."""
+    rows = _dedup_rows(orphan_images["2022"], capsys, "--max-size", "400000", "--extract", str(env / "x"))
+    deleted = [r for r in rows if r["status"] == "deleted"]
+    assert sorted(r["recovered"] == "yes" for r in deleted) == [False, False, False, True]   # gone.bin is 384 KiB
+    assert all("--max-size" in r["recovered"] for r in deleted if r["recovered"] != "yes")
+    assert len(list((env / "x").glob("*.bin"))) == 1
+
+
+def test_only_well_formed_container_names_are_read():
+    assert dedup._CONTAINER.fullmatch("00010000.00000001.ccc")
+    for name in ("00010000.0000000g.ccc", "00010000.00000001.ccc/../x", "0001000.00000001.ccc", "x.00000001.ccc",
+                 "00010000.00000001.ccc.ccc", "00010000.00000001.ccc\n"):
+        assert not dedup._CONTAINER.fullmatch(name), name

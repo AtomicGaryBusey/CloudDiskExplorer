@@ -38,7 +38,7 @@ KINDS = {
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                        "summary": False, "format": "csv", "output": None}),
     "logfile": (NTFS, {"record": None, "format": "csv", "output": None}),
-    "dedup": (NTFS, {"extract": None, "format": "csv", "output": None}),
+    "dedup": (NTFS, {"extract": None, "max_size": MAX_FILE_SIZE, "format": "csv", "output": None}),
     "mlog": (("refs",), {"format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
@@ -195,7 +195,7 @@ class Analyses:
                 raise ApiError(400, "record must be an MFT record number", "bad_request")
             opts["record"] = None if record in (None, "") else record
         elif kind == "dedup":
-            opts["extract"] = folder("extract")
+            opts.update(extract=folder("extract"), max_size=_max_size(body.get("max_size", MAX_FILE_SIZE)))
         elif kind == "index-slack":
             opts.update(path=text("path") or "/", all=bool(body.get("all")), old_pages=bool(body.get("old_pages")),
                         extract=folder("extract"))

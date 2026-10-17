@@ -1514,7 +1514,7 @@ NTFS only. List every stream in the volume's Data Deduplication chunk stores, wi
 rebuild the streams no file names: the contents of files deleted or rewritten since they were optimized.
 
 ```
-cdexp dedup [-v LABEL] [--extract DIR] [--format csv|json] [-o FILE] DISK
+cdexp dedup [-v LABEL] [--extract DIR] [--max-size BYTES] [--format csv|json] [-o FILE] DISK
 ```
 
 A deduplicated file's reparse point names a stream: its list of chunks (a stream map) in the chunk store.
@@ -1532,7 +1532,9 @@ default weekly). Until then `dedup` rebuilds them, every chunk checked against i
 
 `--extract DIR` writes each stream no file names to `DIR` as `{STORE}-{CONTAINER}-{SEQUENCE}.bin`, with a
 manifest, `cdexp-recovered.csv`. The deleted files' names are usually gone (their MFT records are free and
-reused); the size, contents and hash remain.
+reused); the size, contents and hash remain. Streams larger than `--max-size` (16 GiB by default; 0 for no
+limit) are listed but not rebuilt: a stream map can name one chunk many times, so a crafted one a few MB long
+could describe terabytes.
 
 On test volumes from Windows Server 2016 and 2022 with garbage collection turned off, three deleted files and
 a file overwritten and optimized again were all rebuilt, each matching the hash Windows gave it before

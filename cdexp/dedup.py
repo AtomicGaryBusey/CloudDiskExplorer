@@ -326,13 +326,11 @@ class ChunkStore:
             raise DedupError(f"chunk store {self.guid} not found on this volume") from None
         found = []
         for name in names:
-            parts = name.split(".")
-            if len(parts) != 3 or parts[2].lower() != "ccc":
+            match = _CONTAINER.fullmatch(name)
+            if not match:
                 continue
-            try:
-                stream_id = int(parts[0], 16)
-            except ValueError:
-                continue
+            stream_id, generation = int(match[1], 16), int(match[2], 16)
+            name = f"{stream_id:08x}.{generation:08x}.ccc"   # rebuilt from the numbers: nothing else from the name
             path = f"{self.path}/Stream/{name}"
             for offset in self._magic_offsets(path, b"Ckhr"):
                 try:
@@ -596,6 +594,7 @@ class DedupFile(io.RawIOBase):
         return len(data)
 
 
+_CONTAINER = re.compile(r"^([0-9A-Fa-f]{8})\.([0-9A-Fa-f]{8})\.ccc$")   # {ID}.{GENERATION}.ccc
 _GUID_FOLDER = re.compile(r"^\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}\.ddp$")
 
 
@@ -607,7 +606,7 @@ def chunk_stores(fs) -> list[ChunkStore]:
         return []
     stores = fs.__dict__.setdefault("_cdexp_dedup_stores", {})
     return [stores.setdefault(name[:-4].upper(), ChunkStore(fs, name[:-4].upper()))
-            for name in sorted(names) if _GUID_FOLDER.match(name)]
+            for name in sorted(names) if _GUID_FOLDER.fullmatch(name)]
 
 
 def open_file(fs, record, value: bytes, size: int, before_recall: bool = False) -> DedupFile:

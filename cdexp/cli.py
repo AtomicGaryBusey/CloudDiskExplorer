@@ -3011,6 +3011,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                      "NTFS Data Deduplication: every stream in the chunk store and the files that name it; streams "
                      "no file names (deleted or rewritten files, until garbage collection) are rebuilt")
     p.add_argument("--extract", metavar="DIR", help="write the streams no file names to DIR, with a manifest")
+    p.add_argument("--max-size", type=int, default=16 << 30, metavar="BYTES",
+                   help="rebuild streams no file names only up to this size (default 16 GiB; 0: no limit): a stream "
+                        "map can name one chunk many times")
     p.add_argument("--format", choices=["csv", "json"], default="csv", help="csv (default) or json (one per line)")
     p.add_argument("-o", "--output", help="write to this file instead of stdout")
 

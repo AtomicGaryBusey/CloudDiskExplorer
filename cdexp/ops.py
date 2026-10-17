@@ -439,6 +439,9 @@ def run_dedup(session, opts, log) -> Result:
 
     def rebuild(store, stored, target):
         """(sha256, None) after reading every chunk (writing to target if given), or (None, reason)."""
+        if opts.max_size and stored.size > opts.max_size:
+            # A stream map can name one chunk over and over: a few MB of evidence could describe terabytes.
+            return None, f"{stored.size} bytes, over the --max-size limit of {opts.max_size}"
         sha = hashlib.sha256()
         try:
             with open(target, "xb") if target is not None else contextlib.nullcontext() as out:
@@ -447,8 +450,8 @@ def run_dedup(session, opts, log) -> Result:
                     sha.update(data)
                     if out is not None:
                         out.write(data)
-        except dedup.DedupError as exc:
-            if target is not None:
+        except (dedup.DedupError, OSError) as exc:
+            if target is not None and not isinstance(exc, FileExistsError):
                 target.unlink(missing_ok=True)
             return None, str(exc)
         return sha.hexdigest(), None
@@ -474,7 +477,8 @@ def run_dedup(session, opts, log) -> Result:
                 if row["status"] != "in use":
                     target = None
                     if extract is not None:
-                        # Names from numbers and the store's GUID (checked when listed): nothing from the evidence.
+                        # Names from numbers and the store's GUID (checked when listed): the container's name is
+                        # rebuilt from its parsed ID and generation, so nothing comes from the evidence as text.
                         target = extract / f"{store.guid}-{stored.container[:-4]}-{stored.sequence}.bin"
                     digest, problem = rebuild(store, stored, target)
                     row["recovered"] = "yes" if digest else f"no: {problem}"
