@@ -409,29 +409,37 @@ through the reader `gcp open` started for it.
 
 ## GUI checks in a browser
 
-`tests/test_gui.py` drives the GUI's HTTP API; what a person sees is checked in a headless browser with Playwright
-(in the `dev` extras), the standard way for any GUI change since 2026-10-18. Once per machine:
+`tests/test_gui.py` drives the GUI's HTTP API. What a person sees is checked in a headless browser with Playwright,
+the standard for any GUI change since 2026-10-18, by one command:
 
 ```sh
-uv pip install --python .venv/bin/python playwright
-.venv/bin/python -m playwright install chromium     # a headless Chromium, about 100 MB in ~/Library/Caches/ms-playwright
+.venv/bin/python tests/gui/sweep.py                    # both window sizes; about 4 minutes
+.venv/bin/python tests/gui/sweep.py --steps menus,unlocks --sizes 1100x750
+.venv/bin/python tests/gui/sweep.py --clouds           # also the Azure, AWS and Google Cloud views (read-only)
 ```
 
-Start the GUI on throwaway folders, so no saved disk or key is touched, and read its URL (with the session token)
-from its output:
+It needs the `dev` extras (Playwright, Pillow) and, once per machine, `.venv/bin/python -m playwright install
+chromium` (a headless Chromium, about 100 MB in `~/Library/Caches/ms-playwright`). It builds its test disks from the
+fixtures (NTFS with metadata and shadow copies, five file systems with emoji names, LUKS, a 7z with an encrypted file
+list, an encrypted DMG and sparse bundle, a Hyper-V chain split across folders as a `parents:` source), starts
+`cdexp gui` on throwaway config and cache folders (no saved disk or key is touched), adds and indexes the disks through
+the API, and then works every screen at 1400 x 900 and 1100 x 750: the folder view, search, the export dialog, every
+analysis dialog, a timeline's results, the LUKS, archive and image unlocks, the volume tables, downloads, an export,
+every Add disk source form, and the right-click menus with their keyboard reach.
 
-```sh
-CDEXP_CONFIG=$TMP/config CDEXP_CACHE=$TMP/cache cdexp gui --no-browser > $TMP/gui.log 2>&1 &
-```
+Each step records checks in `report.json` and prints them; the exit status is 1 when one fails. Checks compare with an
+independent reference where there is one: each download (file, file slack, MFT record slack, and the slack picked from
+the right-click menu) and each exported file against `cdexp cat`, the export's manifest against its files, the unlocks
+against the fixtures' passwords, the volume tables' buttons and the folder toolbar against the pane's edges. Look at
+the contact sheets too (`<out>/sheets`, four screenshots each, named): tests catch wrong data, the screenshots catch
+what tests do not, such as an alarming message. The output goes to `.cache/gui-sweep/<time>` (ignored by git) unless
+`--out` says otherwise; `--keep` keeps the test disks and the GUI's folders. The session token is read from the GUI's
+output and never printed, and `--clouds` only lists and expands, with the machine's own az, aws and gcloud sign-ins.
 
-Then a short script opens the URL, works the screens the way a person would (`get_by_role("button", name=...)`,
-`get_by_label("Image password")`), saves a screenshot at each step and prints the console's errors. Look at the
-screenshots: tests catch wrong data, the screenshots catch what tests do not (a cut-off button, an alarming
-message). A 1400 x 900 window with the properties pane open is a good default, being narrow enough to show layout
-problems. Stop the GUI afterwards.
-
-What it found on 2026-10-18: the volume table cut off its last button in a pane under 640 px wide, and the tree
-said "Can't open" for an image that was only locked.
+What it found on 2026-10-18, all fixed: the folder toolbar hid Show deleted and Properties in a narrow pane; the volume
+table cut off its buttons; the tree said "Can't open" for an image that was only locked; the unlock dialog started at
+Azure Key Vault for local disks; long cloud errors ran off their panel; an unresolvable host was reported as urllib3's
+exception chain; the Add disk field could not be read back.
 
 ## Cloud integration checks
 

@@ -136,8 +136,8 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpen
                       appearance="subtle"
                       icon={<Copy16Regular />}
                       onClick={async () => {
-                        await navigator.clipboard.writeText(job.output!);
-                        notify(`Copied ${job.output}`, "success");
+                        await navigator.clipboard.writeText(printable(job.output!));   // escaped, as shown
+                        notify(`Copied ${printable(job.output!)}`, "success");
                       }}
                     />
                   </Tooltip>
@@ -189,12 +189,16 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpen
               </MenuItem>
             )}
             {menu.job.output && (
-              <MenuItem icon={<Copy16Regular />} onClick={() => copy(menu.job.output!, menu.job.output!)}>
+              <MenuItem icon={<Copy16Regular />} onClick={() => copy(printable(menu.job.output!), printable(menu.job.output!))}>
                 Copy output folder path
               </MenuItem>
             )}
             <MenuDivider />
-            <MenuItem icon={<Copy16Regular />} onClick={() => copy(`${menu.job.title}\n${menu.job.message}`, "the message")}>
+            {/* Escaped as shown (names from the evidence can hold control characters), as Copy path does. */}
+            <MenuItem
+              icon={<Copy16Regular />}
+              onClick={() => copy(`${printable(menu.job.title)}\n${printable(menu.job.message)}`, "the message")}
+            >
               Copy message
             </MenuItem>
           </>

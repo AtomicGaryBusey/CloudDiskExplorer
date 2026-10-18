@@ -6,6 +6,10 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### GUI, checked in a browser
+- `tests/gui/sweep.py`: the browser sweep as one command (its own test disks, the GUI on throwaway folders, both
+  window sizes, 127 checks, contact sheets and a JSON report; `--clouds` for the read-only cloud views).
+- **Fixed:** Copy message and Copy output folder path on a job copied the text unescaped; they now copy what is
+  shown, escaped as Copy path does (a name from the evidence can hold control characters).
 - Right-click menus (the owner's request): on a file or folder in the grid and in search results (Open or Download,
   the two NTFS slack downloads, Export…, Copy path, Show in folder, Properties; Export N items… and Copy paths for a
   selection), on every Explorer tree item that has a ... menu (the same items), and on a job in Activities (Open

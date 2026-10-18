@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""A sweep of every GUI screen in a headless browser (Playwright), at one or more window sizes.
+
+    .venv/bin/python tests/gui/sweep.py [--out DIR] [--sizes 1400x900,1100x750] [--steps a,b] [--clouds] [--keep]
+
+It builds its own test disks from tests/fixtures, starts `cdexp gui --no-browser` on throwaway config and cache
+folders (no saved disk or key of yours is touched), adds and indexes the disks through the API, then works each
+screen the way a person would: a screenshot at every step into DIR/shots, contact sheets of four into DIR/sheets, and
+DIR/report.json with each step's result and each check. Checks compare with an independent reference where there is
+one: a download or an export against `cdexp cat`, the image unlock against the fixture's password. Look at the
+sheets: tests catch wrong data, the screenshots catch what tests cannot (a cut-off button, an alarming message).
+
+--clouds adds the Azure, AWS and Google Cloud views: read-only (lists and expands; never Open, Snapshot or Preserve).
+They use the machine's own az, aws and gcloud sign-ins. The session token is read from the GUI's output and never
+printed; test passwords come from the fixtures. The exit status is 1 when a step or a check failed.
+
+Needs the dev extras (playwright, pillow) and once per machine: .venv/bin/python -m playwright install chromium.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import glob
+import gzip
+import hashlib
+import json
+import lzma
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+FIXTURES = REPO / "tests" / "fixtures"
+CDEXP = REPO / ".venv" / "bin" / "cdexp"
+LUKS_PASSPHRASE = "azvhd-test-passphrase"     # tests/fixtures/make-luks.sh: the fixture's test-only passphrase
+ARCHIVE_PASSWORD = "infected"                 # tests/fixtures/archives: encrypted-names.7z's test password
+
+
+class Sweep:
+    def __init__(self, out: Path, work: Path, clouds: bool):
+        self.out, self.work, self.clouds = out, work, clouds
+        self.shots = out / "shots"
+        self.shots.mkdir(parents=True, exist_ok=True)
+        self.env = {**os.environ, "CDEXP_CONFIG": str(work / "config"), "CDEXP_CACHE": str(work / "cache")}
+        self.results: list[dict] = []
+        self.gui = None
+        self.url = self.base = self.token = ""
+        self.tag, self.width, self.height, self.n = "", 0, 0, 0
+
+    # -- the test disks and the GUI --------------------------------------------------------------------------
+
+    def prepare(self) -> dict[str, str]:
+        img = self.work / "img"
+        img.mkdir(parents=True)
+        for name in ("ntfs-meta.img", "history.vhd", "emoji.img", "luks2.img"):
+            with gzip.open(FIXTURES / f"{name}.gz") as src, open(img / name, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        shutil.copy(FIXTURES / "archives" / "encrypted-names.7z", img)
+        with zipfile.ZipFile(img / "evidence.zip", "w", zipfile.ZIP_DEFLATED) as z:   # for inner:
+            z.write(img / "ntfs-meta.img", "ntfs-meta.img")
+        enc = img / "encrypted"
+        with lzma.open(FIXTURES / "dmg-encrypted.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+            tar.extractall(enc, filter="data")
+        chain = img / "chain"
+        with lzma.open(FIXTURES / "avhdx-win11.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+            tar.extractall(chain / "vms", filter="data")
+        steps = json.loads((FIXTURES / "avhdx-win11.json").read_text(encoding="utf-8-sig"))["steps"]
+        (chain / "child").mkdir()
+        newest = steps["second"]["disk"]["file"]
+        shutil.move(chain / "vms" / newest, chain / "child" / newest)
+        (img / "url.txt").write_text("https://example.invalid/disk.vhd\n")
+        self.image_password = json.loads((FIXTURES / "dmg-encrypted.json").read_text())["password"]
+        self.chain = (chain / "child" / newest, chain / "vms")
+        return {"meta": str(img / "ntfs-meta.img"), "history": str(img / "history.vhd"), "emoji": str(img / "emoji.img"),
+                "luks": str(img / "luks2.img"), "sealed-7z": str(img / "encrypted-names.7z"),
+                "locked-dmg": str(enc / "e256-udzo.dmg"), "bundle": str(enc / "e256-hfs.sparsebundle"),
+                "split-chain": f"parents:{chain / 'vms'}#{chain / 'child' / newest}"}
+
+    def start_gui(self):
+        self.gui = subprocess.Popen([str(CDEXP), "gui", "--no-browser"], env=self.env, cwd=REPO, text=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            line = self.gui.stdout.readline()
+            found = re.search(r"http://127\.0\.0\.1:\d+/#token=\S+", line)
+            if found:
+                self.url = found[0]
+                self.base, self.token = self.url.split("/#token=")
+                return
+        raise SystemExit("the GUI did not print its URL within 60 s")
+
+    def stop_gui(self):
+        if self.gui and self.gui.poll() is None:
+            self.gui.terminate()
+            try:
+                self.gui.wait(10)
+            except subprocess.TimeoutExpired:
+                self.gui.kill()
+
+    def api(self, method: str, path: str, body=None):
+        request = urllib.request.Request(self.base + path, method=method,
+                                         data=json.dumps(body).encode() if body is not None else None,
+                                         headers={"X-Cdexp-Token": self.token, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return response.status, json.loads(response.read() or b"null")
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read() or b"null")
+
+    def wait_jobs(self, kind: str | None = None, timeout: float = 120):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            jobs = self.api("GET", "/api/jobs")[1]
+            if all(j["status"] != "running" for j in jobs if kind is None or j.get("kind") == kind):
+                return jobs
+            time.sleep(0.5)
+        return self.api("GET", "/api/jobs")[1]
+
+    def setup_disks(self, disks: dict[str, str]):
+        for name, source in disks.items():
+            status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
+            self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
+        for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2")):
+            self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
+        jobs = self.wait_jobs("index")
+        bad = [j["title"] for j in jobs if j.get("kind") == "index" and j["status"] != "done"]
+        self.record("setup", "indexes built", not bad, ", ".join(bad))
+
+    # -- recording -------------------------------------------------------------------------------------------
+
+    def record(self, step: str, check: str, ok: bool, detail: str = ""):
+        self.results.append({"size": self.tag, "step": step, "check": check, "ok": bool(ok), "detail": detail})
+        print(f"  {'ok  ' if ok else 'FAIL'} {self.tag:>9} {step}: {check}" + (f" ({detail})" if detail and not ok else ""))
+
+    def shot(self, page, name: str):
+        self.n += 1
+        page.mouse.move(self.width - 5, self.height - 5)   # no hover tooltip over what is being looked at
+        page.wait_for_timeout(250)
+        page.screenshot(path=str(self.shots / f"{self.tag}-{self.n:02d}-{name}.png"))
+
+    def cli(self, *args) -> bytes:
+        return subprocess.run([str(CDEXP), *args], env=self.env, capture_output=True, check=True).stdout
+
+    # -- navigation helpers ------------------------------------------------------------------------------------
+
+    def open_disk(self, page, disk: str):
+        page.get_by_role("treeitem", name=disk).first.click()
+        page.wait_for_timeout(1200)
+
+    def open_volume(self, page, disk: str, nth: int = 0):
+        self.open_disk(page, disk)
+        page.get_by_role("button", name="Open").nth(nth).click()
+        page.wait_for_timeout(1500)
+
+    @staticmethod
+    def menu_items(page) -> list[str]:
+        return [m.inner_text().strip() for m in page.get_by_role("menuitem").all() if m.is_visible()]
+
+    # -- the steps ---------------------------------------------------------------------------------------------
+
+    def step_folder(self, page):
+        self.open_volume(page, "meta")
+        self.shot(page, "folder")
+        hidden = page.get_by_role("toolbar", name="Folder commands").evaluate("e => e.scrollWidth > e.clientWidth + 1")
+        self.record("folder", "the folder toolbar shows all its buttons", not hidden)
+        for name in ("Show deleted", "Properties"):
+            box = page.get_by_role("button", name=name).first.bounding_box()
+            self.record("folder", f"{name} is on screen", box is not None and 0 <= box["x"] <= self.width - box["width"])
+        page.get_by_text("ea.txt", exact=True).first.click()
+        page.wait_for_timeout(800)
+        self.shot(page, "properties-file")
+
+    def step_search(self, page):
+        self.open_volume(page, "meta")
+        box = page.get_by_placeholder("Filter; Enter searches")
+        box.fill("txt")
+        box.press("Enter")
+        page.wait_for_timeout(1500)
+        self.shot(page, "search")
+        self.record("search", "searching finds the .txt files", page.get_by_text("Search results for").count() > 0)
+
+    def step_export_dialog(self, page):
+        self.open_volume(page, "meta")
+        page.get_by_text("ea.txt", exact=True).first.click()
+        page.get_by_role("button", name="Export").click()
+        page.wait_for_timeout(800)
+        self.shot(page, "export-dialog")
+        self.record("export-dialog", "the export dialog opens", page.get_by_role("dialog").count() > 0)
+
+    def step_analyses(self, page):
+        self.open_volume(page, "history")
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(500)
+        self.shot(page, "analyze-menu")
+        names = [m.inner_text().strip() for m in page.get_by_role("menuitem").all() if m.is_enabled()]
+        page.keyboard.press("Escape")
+        for name in names:
+            page.get_by_role("button", name="Analyze").click()
+            page.wait_for_timeout(300)
+            page.get_by_role("menuitem", name=name).first.click()
+            page.wait_for_timeout(700)
+            self.shot(page, "dialog-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-"))
+            opened = page.get_by_role("dialog").count() > 0
+            self.record("analyses", f"{name} opens its dialog", opened)
+            cancel = page.get_by_role("button", name="Cancel")
+            (cancel.first.click() if cancel.count() else page.keyboard.press("Escape"))
+            page.wait_for_timeout(300)
+
+    def step_results(self, page):
+        self.open_volume(page, "history")
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Timeline…").first.click()
+        page.wait_for_timeout(500)
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(6000)
+        self.shot(page, "results")
+        self.record("results", "the timeline's results open", page.get_by_text(re.compile(r"row\(s\)")).count() > 0)
+
+    def step_unlocks(self, page):
+        self.open_disk(page, "luks")
+        unlock = page.get_by_role("button", name="Unlock…")
+        if unlock.count():
+            unlock.first.click()
+            page.wait_for_timeout(700)
+            self.shot(page, "unlock-luks")
+            self.record("unlocks", "a local LUKS volume's dialog starts at its passphrase",
+                        page.get_by_role("radio", name="Passphrase").is_checked())
+            page.get_by_role("dialog").locator("input[type=password]").first.fill(LUKS_PASSPHRASE)
+            page.get_by_role("dialog").get_by_role("button", name="Unlock").click()
+            page.wait_for_timeout(3000)
+        self.record("unlocks", "LUKS unlocks", page.get_by_text(re.compile("LUKS \\(unlocked")).count() > 0)
+        page.goto(self.url)
+        page.wait_for_timeout(1500)
+        self.open_disk(page, "sealed-7z")
+        unlock = page.get_by_role("button", name="Unlock…")
+        if unlock.count():
+            unlock.first.click()
+            page.wait_for_timeout(700)
+            self.shot(page, "archive-password")
+            page.get_by_role("dialog").get_by_role("textbox").first.fill(ARCHIVE_PASSWORD)
+            page.get_by_role("dialog").get_by_role("button", name="Unlock").click()
+            page.wait_for_timeout(2500)
+        self.record("unlocks", "the archive opens with its password", page.get_by_text("opened with the saved password").count() > 0)
+        page.goto(self.url)
+        page.wait_for_timeout(1500)
+        self.open_disk(page, "locked-dmg")
+        field = page.get_by_label("Image password")
+        if field.count():
+            self.shot(page, "image-locked")
+            field.fill("wrong-guess")
+            page.get_by_role("button", name="Unlock").click()
+            page.wait_for_timeout(1500)
+            self.record("unlocks", "a wrong image password is refused", page.get_by_text("does not unlock this image").count() > 0)
+            field.fill(self.image_password)
+            page.get_by_role("button", name="Unlock").click()
+            page.wait_for_timeout(3000)
+        self.shot(page, "image-unlocked")
+        self.record("unlocks", "the encrypted DMG unlocks", page.get_by_text("encrypted (AES-256)").count() > 0)
+
+    def step_disks(self, page):
+        for disk in ("emoji", "history", "bundle", "split-chain"):
+            page.goto(self.url)
+            page.wait_for_timeout(1500)
+            self.open_disk(page, disk)
+            if disk == "bundle" and page.get_by_label("Image password").count():
+                page.get_by_label("Image password").fill(self.image_password)
+                page.get_by_role("button", name="Unlock").click()
+                page.wait_for_timeout(3000)
+            self.shot(page, f"disk-{disk}")
+            clipped = page.locator(".volumes-table").first.evaluate(
+                "t => { const r = t.closest('.disk-overview').getBoundingClientRect();"
+                " return [...t.querySelectorAll('button')].some(b => b.getBoundingClientRect().right > r.right + 1) }"
+            ) if page.locator(".volumes-table").count() else True
+            self.record("disks", f"{disk}: every volume button is within the pane", not clipped)
+
+    def step_downloads(self, page):
+        self.open_volume(page, "meta")
+        page.get_by_text("slack.bin", exact=True).first.click()
+        page.wait_for_timeout(600)
+        downloads = self.out / "downloads"
+        downloads.mkdir(exist_ok=True)
+        for what, button, args in (("file", "Download", ["cat", "meta", "/slack.bin"]),
+                                   ("file slack", "Download file slack", ["cat", "--slack", "meta", "/slack.bin"]),
+                                   ("MFT record slack", "Download MFT record slack",
+                                    ["cat", "--record-slack", "meta", "/slack.bin"])):
+            with page.expect_download(timeout=20000) as info:
+                page.get_by_role("button", name=button).first.click()
+            path = downloads / f"{self.tag}-{info.value.suggested_filename}"
+            info.value.save_as(path)
+            self.record("downloads", f"the {what} download equals `cdexp {' '.join(args)}`",
+                        path.read_bytes() == self.cli(*args))
+        self.shot(page, "downloads")
+
+    def step_export(self, page):
+        target = self.out / f"export-{self.tag}"
+        shutil.rmtree(target, ignore_errors=True)
+        self.open_volume(page, "meta")
+        page.get_by_text("ea.txt", exact=True).first.click()
+        page.get_by_text("slack.bin", exact=True).first.click(modifiers=["Meta" if sys.platform == "darwin" else "Control"])
+        page.get_by_role("button", name="Export").click()
+        page.wait_for_timeout(600)
+        page.get_by_role("dialog").get_by_role("textbox").first.fill(str(target))
+        page.get_by_role("dialog").get_by_role("button", name="Export").click()
+        self.wait_jobs("export")
+        page.wait_for_timeout(800)
+        self.shot(page, "export-done")
+        manifest = glob.glob(f"{target}/**/cdexp-manifest.csv", recursive=True)
+        rows = list(csv.DictReader(open(manifest[0], encoding="utf-8"))) if manifest else []
+        self.record("export", "the export wrote a manifest of 3 rows (2 files and an $EA stream)", len(rows) == 3, f"{len(rows)}")
+        for row in rows:
+            name = row["path"].rsplit("/", 1)[1]
+            name = name.replace("::", "[", 1) + "]" if "::" in name else name   # a stream is exported as NAME[STREAM]
+            local = [f for f in glob.glob(f"{target}/**/*", recursive=True) if os.path.basename(f) == name]
+            data = open(local[0], "rb").read() if local else b""
+            self.record("export", f"{row['path']}: the manifest's SHA-256, the file and `cdexp cat` agree",
+                        row["sha256"] == hashlib.sha256(data).hexdigest() == hashlib.sha256(self.cli("cat", "meta", row["path"])).hexdigest())
+
+    def step_add_forms(self, page):
+        split = FIXTURES / "archives" / "split"
+        child, vms = self.chain
+        forms = [("chain", f"chain:{child}+{vms}/{os.path.basename(sorted(glob.glob(f'{vms}/*.avhdx'))[0])}+{vms}/base.vhdx", True),
+                 ("parts", "parts:" + "+".join(str(split / f"set.7z.00{i}") for i in range(1, 5)), True),
+                 ("inner", f"inner:{self.work / 'img' / 'evidence.zip'}#/ntfs-meta.img", True),
+                 ("url-file", f"@{self.work / 'img' / 'url.txt'}", True),
+                 ("bad-ebs", "ebs://not-a-snapshot", False), ("gcp", "gcp://whatever", False),
+                 ("bad-spaces", "spaces:", False), ("missing-path", str(self.work / "img" / "no-such-file.vhd"), False)]
+        for name, source, accepted in forms:
+            page.get_by_role("button", name="Add disk").first.click()
+            page.wait_for_timeout(400)
+            boxes = page.get_by_role("dialog").get_by_role("textbox").all()
+            boxes[0].fill(f"form-{name}")
+            boxes[1].fill(source)
+            page.get_by_role("dialog").get_by_role("button", name="Add", exact=True).click()
+            page.wait_for_timeout(1500)
+            refused = page.get_by_role("dialog").count() > 0
+            self.shot(page, f"add-{name}")
+            self.record("add-forms", f"{name} is {'accepted' if accepted else 'refused'}", refused != accepted)
+            if refused:
+                page.get_by_role("dialog").get_by_role("button", name="Cancel").click()
+        page.get_by_role("button", name="Add disk").first.click()
+        page.wait_for_timeout(400)
+        field = page.get_by_role("dialog").locator("input").nth(1)
+        masked = field.get_attribute("type") == "password"
+        page.get_by_role("button", name="Show the URL or path").click()
+        self.record("add-forms", "the source field is masked, and shown on request", masked and field.get_attribute("type") == "text")
+        page.keyboard.press("Escape")
+
+    def step_menus(self, page):
+        self.open_disk(page, "meta")
+        page.get_by_role("treeitem", name="meta").first.locator("> div").first.click(button="right")
+        page.wait_for_timeout(400)
+        self.record("menus", "a disk's right-click menu", "Open overview" in self.menu_items(page))
+        page.keyboard.press("Escape")
+        page.get_by_role("treeitem", name=re.compile(r"^Volume 0")).first.locator("> div").first.click(button="right")
+        page.wait_for_timeout(400)
+        self.record("menus", "a volume's right-click menu", "Open in new tab" in self.menu_items(page))
+        page.keyboard.press("Escape")
+        self.open_volume(page, "meta")
+        page.get_by_text("slack.bin", exact=True).first.click(button="right")
+        page.wait_for_timeout(400)
+        self.shot(page, "menu-file")
+        self.record("menus", "a file's right-click menu", self.menu_items(page)[:3] ==
+                    ["Download", "Download file slack", "Download MFT record slack"])
+        with page.expect_download() as info:
+            page.get_by_role("menuitem", name="Download file slack").click()
+        path = self.out / "downloads" / f"{self.tag}-menu-{info.value.suggested_filename}"
+        path.parent.mkdir(exist_ok=True)
+        info.value.save_as(path)
+        self.record("menus", "the file slack picked from the menu equals `cdexp cat --slack`",
+                    path.read_bytes() == self.cli("cat", "--slack", "meta", "/slack.bin"))
+        for key in ("Shift+F10", "ContextMenu"):
+            page.get_by_text("ea.txt", exact=True).first.click()
+            page.keyboard.press(key)
+            page.wait_for_timeout(400)
+            opened = bool(self.menu_items(page))
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(300)
+            focus = page.evaluate("document.activeElement.className")
+            self.record("menus", f"{key} opens the menu, Escape returns the focus to the grid", opened and focus == "grid", focus)
+        page.locator(".activity").first.click(button="right")
+        page.wait_for_timeout(400)
+        self.record("menus", "a job's right-click menu", "Copy message" in self.menu_items(page))
+        page.keyboard.press("Escape")
+
+    def step_about(self, page):
+        page.get_by_role("button", name="About").click()
+        page.wait_for_timeout(500)
+        self.shot(page, "about")
+        self.record("about", "the About dialog opens", page.get_by_role("dialog").count() > 0)
+
+    def step_clouds(self, page):
+        if page.get_by_role("treeitem", name=re.compile("^Azure")).count():
+            tenants = [t for t in page.get_by_role("treeitem").all() if t.get_attribute("aria-level") == "2"
+                       and t.get_attribute("data-fui-tree-item-value", ) and t.get_attribute("aria-expanded") == "false"
+                       and "Local" not in t.inner_text()]
+            if tenants:
+                tenants[0].locator("> div").first.click()
+                page.wait_for_timeout(8000)
+                self.shot(page, "azure-tree")
+        with page.expect_response(lambda r: "/api/azure/resources" in r.url, timeout=120000) as listed:
+            page.get_by_role("button", name="Azure", exact=True).first.click()
+        page.wait_for_timeout(1000)
+        self.shot(page, "azure-panel")
+        self.record("clouds", "the Azure view lists its subscription", listed.value.status == 200, f"HTTP {listed.value.status}")
+        for panel in ("AWS", "Google Cloud"):
+            page.get_by_role("button", name=panel, exact=True).first.click()
+            page.wait_for_timeout(6000)
+            self.shot(page, "panel-" + panel.lower().replace(" ", "-"))
+
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "disks", "downloads", "export",
+             "add_forms", "menus", "about"]
+
+    def run(self, sizes: list[tuple[int, int]], only: set[str] | None):
+        from playwright.sync_api import sync_playwright
+
+        steps = self.STEPS + (["clouds"] if self.clouds else [])
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            for width, height in sizes:
+                self.tag, self.width, self.height, self.n = f"{width}x{height}", width, height, 0
+                for name in steps:
+                    if only and name not in only:
+                        continue
+                    context = browser.new_context(viewport={"width": width, "height": height}, accept_downloads=True)
+                    page = context.new_page()
+                    errors: list[str] = []
+                    page.on("pageerror", lambda e: errors.append(str(e)))
+                    page.goto(self.url)
+                    page.wait_for_timeout(1500)
+                    try:
+                        getattr(self, f"step_{name}")(page)
+                        self.record(name, "the step ran", True)
+                    except Exception as exc:  # noqa: BLE001 (a failed step is recorded; the sweep goes on)
+                        self.record(name, "the step ran", False, f"{type(exc).__name__}: {str(exc).splitlines()[0][:200]}")
+                        try:
+                            self.shot(page, f"{name}-failed")
+                        except Exception:  # noqa: BLE001
+                            pass
+                    if errors:
+                        self.record(name, "no script errors on the page", False, "; ".join(errors[:3]))
+                    context.close()
+            browser.close()
+
+    def sheets(self):
+        from PIL import Image, ImageDraw
+
+        out = self.out / "sheets"
+        out.mkdir(exist_ok=True)
+        for size in sorted({r["size"] for r in self.results if r["size"]}):
+            files = sorted(self.shots.glob(f"{size}-*.png"))
+            for i in range(0, len(files), 4):
+                images = [Image.open(f).convert("RGB") for f in files[i:i + 4]]
+                w, h = images[0].size
+                sheet = Image.new("RGB", (w if len(images) == 1 else 2 * w, (h + 30) * (1 if len(images) <= 2 else 2)), "white")
+                for k, (im, f) in enumerate(zip(images, files[i:i + 4])):
+                    x, y = (k % 2) * w, (k // 2) * (h + 30)
+                    ImageDraw.Draw(sheet).text((x + 10, y + 8), f.name, fill="red")
+                    sheet.paste(im, (x, y + 30))
+                sheet.thumbnail((2000, 2000))
+                sheet.save(out / f"{size}-{i // 4 + 1:02d}.png")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--out", type=Path, default=REPO / ".cache" / "gui-sweep" / time.strftime("%Y%m%d-%H%M%S"),
+                        help="where the screenshots, sheets and report go (default: .cache/gui-sweep/<time>, ignored by git)")
+    parser.add_argument("--sizes", default="1400x900,1100x750", help="window sizes, WIDTHxHEIGHT, comma-separated")
+    parser.add_argument("--steps", help=f"only these steps (comma-separated): {', '.join(Sweep.STEPS + ['clouds'])}")
+    parser.add_argument("--clouds", action="store_true", help="also the Azure, AWS and Google Cloud views (read-only)")
+    parser.add_argument("--keep", action="store_true", help="keep the test disks and the GUI's config and cache")
+    args = parser.parse_args()
+    args.out = args.out.resolve()   # the GUI refuses a relative export folder, rightly
+    sizes = [tuple(int(n) for n in s.split("x")) for s in args.sizes.split(",")]
+    work = Path(tempfile.mkdtemp(prefix="cdexp-gui-sweep-"))
+    sweep = Sweep(args.out, work, args.clouds)
+    print(f"sweep: {args.out}")
+    try:
+        disks = sweep.prepare()
+        sweep.start_gui()
+        sweep.setup_disks(disks)
+        sweep.run(sizes, set(args.steps.replace("-", "_").split(",")) if args.steps else None)
+    finally:
+        sweep.stop_gui()
+        if not args.keep:
+            shutil.rmtree(work, ignore_errors=True)
+    sweep.sheets()
+    (args.out / "report.json").write_text(json.dumps(sweep.results, indent=2))
+    failed = [r for r in sweep.results if not r["ok"]]
+    print(f"\n{len(sweep.results) - len(failed)} of {len(sweep.results)} checks passed; sheets in {args.out / 'sheets'}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
