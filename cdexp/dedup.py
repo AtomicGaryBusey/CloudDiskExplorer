@@ -268,6 +268,7 @@ class ChunkStore:
     fs: object
     guid: str
     _files: dict = field(default_factory=dict)
+    _redirects: dict = field(default_factory=dict)   # stream container -> {sequence: offset}, read once
     _chunks: OrderedDict = field(default_factory=OrderedDict)
 
     @property
@@ -318,27 +319,28 @@ class ChunkStore:
         return length
 
     def _redirected(self, path: str, sequence: int) -> int | None:
-        """The offset the redirection table gives for a stream map that has moved."""
-        head = self._read(path, 0x3000, 0x20)
-        if head[:4] != b"Rrtl" or _crc64(head[:0x18]) != struct.unpack_from("<Q", head, 0x18)[0]:
-            return None
-        count, item = struct.unpack_from("<II", head, 8)
-        if item != 8 or count > 1 << 20:
-            return None
-        table = self._read(path, 0x3020, 8 * count)
-        for i in range(count):
-            seq, offset = struct.unpack_from("<II", table, 8 * i)
-            if seq == sequence:
-                return offset
-        return None
+        """The offset the redirection table gives for a stream map that has moved (the table read once)."""
+        if path not in self._redirects:
+            table: dict[int, int] = {}
+            head = self._read(path, 0x3000, 0x20)
+            count, item = struct.unpack_from("<II", head, 8)
+            if head[:4] == b"Rrtl" and _crc64(head[:0x18]) == struct.unpack_from("<Q", head, 0x18)[0] and \
+                    item == 8 and count <= 1 << 20:
+                raw = self._read(path, 0x3020, 8 * count)
+                for i in range(count):
+                    seq, offset = struct.unpack_from("<II", raw, 8 * i)
+                    table.setdefault(seq, offset)
+            self._redirects[path] = table
+        return self._redirects[path].get(sequence)
 
     def _segment(self, path: str, offset: int | None, sequence: int, size: int | None,
                  back: tuple[int, int, int] | None, digest: bytes, after: int) -> tuple[int, int, int]:
         """One segment of a stream map: (offset, header length, size). The first segment is where the reference
-        says (or where the redirection table moved it); a later one is the next "Ckhr" after the segment before
-        (Windows starts it at the next 4 KiB boundary), and must point back at it: its header holds the previous
-        segment's sequence number, stream ID and offset at 0x28, where a first segment has zeros."""
-        candidates = [offset] if offset is not None else [after + i for i in range(0, 0x2000, 8)]
+        says; a later one starts at the next 4 KiB boundary after the segment before (as Windows wrote them), or
+        right after it; either may have been moved (the redirection table). A later one must point back at the
+        one before: its header holds the previous segment's sequence number, stream ID and offset at 0x28, where a
+        first segment has zeros. At most three places are tried."""
+        candidates = [offset] if offset is not None else list(dict.fromkeys([(after + 0xFFF) & ~0xFFF, after]))
         redirected = self._redirected(path, sequence)
         if redirected is not None and redirected not in candidates:
             candidates.append(redirected)
@@ -531,7 +533,7 @@ class ChunkStore:
         """A page of a recall bitmap kept in the chunk store (Windows Server 2012 R2, 2016):
         COW\\{STREAM}\\{SEQUENCE}.00.RB is two copies of a "RkBm" header (slots 0 and 1: the stream, the sequence
         number), then two slots per bitmap page (page p in slots 2 + 2p and 3 + 2p); the reparse data's bitmap names
-        the current one. Its CRC-32 is checked by _bits()."""
+        the current one. Its CRC-32 is checked by _page()."""
         path = f"{self.path}/COW/{ref.stream_id:08x}/{ref.sequence:08x}.00.RB"
         head = self._read(path, 0, 16)
         if head[:4] != b"RkBm" or struct.unpack_from("<II", head, 8) != (ref.stream_id, ref.sequence):
@@ -576,10 +578,21 @@ def _lznt1(data: bytes, size: int) -> bytes:
     return bytes(out)
 
 
-def _bits(page: bytes) -> list[int]:
+def _page(page: bytes) -> int:
+    """A recall bitmap page's bits, as an integer (bit u is unit u of the page); its CRC-32 is checked."""
     if zlib.crc32(page[:-4]) != struct.unpack_from("<I", page, len(page) - 4)[0]:
         raise DedupError("recall bitmap fails its CRC-32")
-    return [i * 8 + b for i, byte in enumerate(page[:-4]) if byte for b in range(8) if byte >> b & 1]
+    return int.from_bytes(page[:-4], "little")
+
+
+def _runs(bits: int):
+    """(first bit, length) of each run of set bits, lowest first."""
+    while bits:
+        start = (bits & -bits).bit_length() - 1
+        rest = bits >> start
+        length = (rest ^ (rest + 1)).bit_length() - 1
+        yield start, length
+        bits &= ~(((1 << length) - 1) << start)
 
 
 class DedupFile(io.RawIOBase):
@@ -600,41 +613,89 @@ class DedupFile(io.RawIOBase):
             raise DedupError(f"the streams cover {self.chunks[-1].end if self.chunks else 0} bytes, the file {size}")
         self._starts = starts
         self._ends = [c.end for c in self.chunks]
+        # The recalled units, kept as the bitmap's pages ({page: its bits}): a page is at most 4 KiB, and there are
+        # no more pages than the file has units for, so a crafted bitmap costs no more than the file's own size.
         # Before recall: the file as the chunk store has it, the units written since optimization as they were.
-        self.recalled = [] if before_recall else self._recalled(reparse)
+        self._pages: dict[int, int] = {} if before_recall else self._recalled(reparse)
 
-    def _recalled(self, reparse: Reparse) -> list[int]:
-        """The recalled units (4 KiB, or 512 bytes with format 0x0201), by number."""
+    def _recalled(self, reparse: Reparse) -> dict[int, int]:
+        """The recall bitmap's pages (units of 4 KiB, or 512 bytes with format 0x0201)."""
         if reparse.recall_bitmap is None:
             if reparse.recall_pages:
                 raise DedupError("partly recalled, but the reparse data has no recall bitmap")
-            return []
-        top = _bits(reparse.recall_bitmap)
+            return {}
+        top = _page(reparse.recall_bitmap)
+        units = (self.size + (1 << self.shift) - 1) >> self.shift
         if reparse.recall_pages == 0:
-            units = top
+            pages = {0: top} if top else {}
         else:
             # Bit b of the reparse data's bitmap: page b // 2 of the bitmap is current in slot b + 2 of the COW file.
             # (recall_pages is not a page count: 2016 gave 1 with two pages; 2012 R2 gave 1 and 2 with one and two.)
-            pages = [bit // 2 for bit in top]
-            if len(set(pages)) != len(pages):
-                raise DedupError("the recall bitmap names two current copies of one page")
-            units = [page * _PAGE_UNITS + unit for bit, page in zip(top, pages)
-                     for unit in _bits(self.store.recall_slot(reparse.refs[0], bit + 2))]
-            units.sort()
-        if units and units[-1] << self.shift >= self.size:
-            raise DedupError("recall bitmap marks units past the end of the file")
-        return units
+            pages = {}
+            for bit, length in _runs(top):
+                for b in range(bit, bit + length):
+                    page = b // 2
+                    if page * _PAGE_UNITS >= units:   # refused before its slot is read
+                        raise DedupError("recall bitmap marks units past the end of the file")
+                    if page in pages:
+                        raise DedupError("the recall bitmap names two current copies of one page")
+                    pages[page] = _page(self.store.recall_slot(reparse.refs[0], b + 2))
+        for page, bits in pages.items():
+            if page * _PAGE_UNITS + bits.bit_length() > units:
+                raise DedupError("recall bitmap marks units past the end of the file")
+        return {page: bits for page, bits in pages.items() if bits}
 
-    def recalled_ranges(self) -> list[tuple[int, int]]:
-        """The recalled units as (start, end) byte ranges, adjacent units joined; the last ends at the file's size."""
-        ranges: list[tuple[int, int]] = []
-        for number in self.recalled:
-            start, end = number << self.shift, min(self.size, (number + 1) << self.shift)
-            if ranges and ranges[-1][1] == start:
-                ranges[-1] = (ranges[-1][0], end)
-            else:
-                ranges.append((start, end))
+    @property
+    def recalled(self) -> list[int]:
+        """The recalled units, by number (a list as long as the units written: for small results and tests)."""
+        return [page * _PAGE_UNITS + start + i for page in sorted(self._pages)
+                for start, length in _runs(self._pages[page]) for i in range(length)]
+
+    @recalled.setter
+    def recalled(self, units) -> None:
+        pages: dict[int, int] = {}
+        for unit in units:
+            pages[unit // _PAGE_UNITS] = pages.get(unit // _PAGE_UNITS, 0) | 1 << (unit % _PAGE_UNITS)
+        self._pages = pages
+
+    def _unit_runs(self):
+        """(first unit, end unit) of each run of recalled units, runs that cross a page boundary joined."""
+        pending = None
+        for page in sorted(self._pages):
+            for start, length in _runs(self._pages[page]):
+                first = page * _PAGE_UNITS + start
+                if pending and pending[1] == first:
+                    pending = (pending[0], first + length)
+                    continue
+                if pending:
+                    yield pending
+                pending = (first, first + length)
+        if pending:
+            yield pending
+
+    def recalled_ranges(self, limit: int | None = None) -> list[tuple[int, int]]:
+        """The recalled units as (start, end) byte ranges, adjacent units joined; the last ends at the file's size.
+        With `limit`, only the first that many."""
+        ranges = []
+        for first, end in self._unit_runs():
+            if limit is not None and len(ranges) >= limit:
+                break
+            ranges.append((first << self.shift, min(self.size, end << self.shift)))
         return ranges
+
+    def recalled_summary(self) -> tuple[int, int]:
+        """(bytes, ranges) recalled, counted from the bitmap's pages without listing them."""
+        total = runs = 0
+        for page, bits in self._pages.items():
+            total += bin(bits).count("1")
+            runs += bin(bits & ~(bits << 1)).count("1")   # the first bit of each run
+            if bits & 1 and self._pages.get(page - 1, 0) >> (_PAGE_UNITS - 1) & 1:
+                runs -= 1                                  # a run that crosses into this page
+        size = total << self.shift
+        last = (self.size - 1) >> self.shift
+        if self._pages.get(last // _PAGE_UNITS, 0) >> (last % _PAGE_UNITS) & 1:
+            size -= ((last + 1) << self.shift) - self.size  # the last unit ends at the file's size
+        return size, runs
 
     def readable(self):
         return True
@@ -675,16 +736,21 @@ class DedupFile(io.RawIOBase):
         except _MALFORMED as exc:
             raise DedupError(f"chunk store malformed ({type(exc).__name__})") from None
         unit = 1 << self.shift
-        first = bisect.bisect_left(self.recalled, start >> self.shift)
-        for number in self.recalled[first:]:
-            lo, hi = max(start, number * unit), min(end, (number + 1) * unit)
-            if lo >= end:
-                break
-            self.local.seek(lo)
-            piece = self.local.read(hi - lo)
-            if len(piece) != hi - lo:
-                raise DedupError(f"recalled data at {lo} not readable")
-            data[lo - start:hi - start] = piece
+        low, high = start >> self.shift, (end - 1) >> self.shift
+        for page in range(low // _PAGE_UNITS, high // _PAGE_UNITS + 1):
+            bits = self._pages.get(page)
+            if not bits:
+                continue
+            base = page * _PAGE_UNITS
+            a, b = max(low - base, 0), min(high - base, _PAGE_UNITS - 1)
+            for run, length in _runs((bits >> a) & ((1 << (b - a + 1)) - 1)):
+                first = base + a + run
+                lo, hi = max(start, first * unit), min(end, (first + length) * unit)
+                self.local.seek(lo)
+                piece = self.local.read(hi - lo)
+                if len(piece) != hi - lo:
+                    raise DedupError(f"recalled data at {lo} not readable")
+                data[lo - start:hi - start] = piece
         self._pos = end
         return bytes(data)
 

@@ -504,3 +504,36 @@ def test_a_stream_map_chain_is_bounded_in_total():
     store._read = lambda path, offset, size: b"Smap" + bytes(4)
     with pytest.raises(dedup.DedupError, match="over"):
         store.stream_map(ref)
+
+
+def test_recalled_units_are_kept_as_pages_and_counted_without_listing():
+    """Runs across a page boundary join; the summary counts bytes and runs from the pages; the last unit ends at the
+    file's size."""
+    fh = dedup.DedupFile.__new__(dedup.DedupFile)
+    fh.shift, fh.size = 12, (2 * dedup._PAGE_UNITS) << 12
+    fh.recalled = [0, 1, 5, dedup._PAGE_UNITS - 1, dedup._PAGE_UNITS, dedup._PAGE_UNITS + 1, 2 * dedup._PAGE_UNITS - 1]
+    assert fh.recalled_summary() == (7 << 12, 4)
+    page = dedup._PAGE_UNITS
+    runs = [(0, 2), (5, 6), (page - 1, page + 2), (2 * page - 1, 2 * page)]
+    assert fh.recalled_ranges() == [(a << 12, b << 12) for a, b in runs]
+    assert fh.recalled_ranges(2) == [(0, 2 << 12), (5 << 12, 6 << 12)]
+    fh.size -= 100                                     # the last unit is 100 bytes short
+    assert fh.recalled_summary() == ((7 << 12) - 100, 4)
+
+
+def test_a_recall_page_past_the_end_of_the_file_is_refused_before_it_is_read(recall_images):
+    """A top bitmap naming a page past the file's units is refused without reading that page's COW slot."""
+    volume = _volume(recall_images["2016"])
+    store = next(iter(dedup.chunk_stores(volume.fs)))
+    reparse = dedup.parse_reparse(volume.fs.mft.get("big.bin").open(
+        "", __import__("dissect.ntfs.c_ntfs", fromlist=["x"]).ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
+    top = bytearray(reparse.recall_bitmap)
+    top[100] = 0xFF                                    # pages 400-403: far past a 300 MiB file's two
+    struct.pack_into("<I", top, 4092, zlib.crc32(bytes(top[:4092])))
+    reparse.recall_bitmap = bytes(top)
+    read = []
+    original = store.recall_slot
+    store.recall_slot = lambda ref, slot: read.append(slot) or original(ref, slot)
+    with pytest.raises(dedup.DedupError, match="past the end of the file"):
+        dedup.DedupFile(store, reparse, 300 << 20, None)
+    assert all(slot < 800 for slot in read)

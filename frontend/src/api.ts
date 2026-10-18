@@ -39,7 +39,11 @@ export interface Entry {
   valid_data_length?: number | null;
   /** Only from the single-entry endpoint, for a deduplicated NTFS file: its chunk store, and the byte ranges
    *  written to since it was optimized (the chunk store keeps them as they were: `cat --before-recall`). */
-  dedup?: { store: string; chunks: number; recalled: [number, number][] } | { error: string } | null;
+  /** recalled: the first 8 ranges written to since optimization; recalled_bytes and recalled_ranges: all of them. */
+  dedup?:
+    | { store: string; chunks: number; recalled: [number, number][]; recalled_bytes: number; recalled_ranges: number }
+    | { error: string }
+    | null;
 }
 
 export interface GuidInfo {

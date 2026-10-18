@@ -211,10 +211,9 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
       {entry.dedup && "recalled" in entry.dedup && entry.dedup.recalled.length > 0 && (
         <Prop
           name="Recalled"
-          value={`${formatCount(entry.dedup.recalled.reduce((n, [a, b]) => n + b - a, 0))} bytes in ${entry.dedup.recalled.length} range(s): ${entry.dedup.recalled
-            .slice(0, 8)
+          value={`${formatCount(entry.dedup.recalled_bytes)} bytes in ${formatCount(entry.dedup.recalled_ranges)} range(s): ${entry.dedup.recalled
             .map(([a, b]) => `${a}-${b}`)
-            .join(", ")}${entry.dedup.recalled.length > 8 ? ", ..." : ""}`}
+            .join(", ")}${entry.dedup.recalled_ranges > entry.dedup.recalled.length ? ", ..." : ""}`}
           warn="Written to since it was optimized. The chunk store keeps these ranges as they were before (cdexp cat --before-recall)."
         />
       )}

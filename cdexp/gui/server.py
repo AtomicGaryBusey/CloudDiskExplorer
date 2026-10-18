@@ -425,8 +425,10 @@ class App:
             try:
                 with state.fs_lock:
                     fh = files.open_entry(state.open_volume(), row)[0]
+                    total, count = fh.recalled_summary()
                     result["dedup"] = {"store": fh.store.guid, "chunks": len(fh.chunks),
-                                       "recalled": fh.recalled_ranges()}
+                                       "recalled": fh.recalled_ranges(8), "recalled_bytes": total,
+                                       "recalled_ranges": count}
             except files.ContentsUnavailable as exc:
                 result["dedup"] = {"error": scrub(str(exc))}
             except Exception:

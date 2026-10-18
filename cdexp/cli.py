@@ -1262,10 +1262,10 @@ def _dedup_fields(session, row) -> list:
     except files.ContentsUnavailable as exc:
         return [("deduplication", f"contents not readable: {exc}")]
     fields = [("deduplication", f"{len(fh.chunks)} chunks in chunk store {fh.store.guid}")]
-    ranges = fh.recalled_ranges()
-    if ranges:
-        shown = ", ".join(f"{start}-{end}" for start, end in ranges[:8]) + (", ..." if len(ranges) > 8 else "")
-        fields.append(("recalled", f"{sum(end - start for start, end in ranges)} bytes in {len(ranges)} range(s), "
+    total, count = fh.recalled_summary()
+    if count:
+        shown = ", ".join(f"{start}-{end}" for start, end in fh.recalled_ranges(8)) + (", ..." if count > 8 else "")
+        fields.append(("recalled", f"{total} bytes in {count} range(s), "
                                    f"written to since it was optimized: {shown}  (the chunk store keeps them as "
                                    f"they were: `cat --before-recall`)"))
     return fields
