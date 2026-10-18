@@ -25,7 +25,10 @@ import io
 import os
 import plistlib
 import struct
+import stat
 import threading
+from array import array
+from bisect import bisect_left
 from collections import OrderedDict
 
 SECTOR = 512
@@ -112,7 +115,10 @@ class SparseImageDisk(_BandDisk):
             raise SparseError(f"sparse image of {sectors} sectors in bands of {per_band} sectors")
         super().__init__(sectors * SECTOR, band)
         bands = -(-self.size // band)
-        self.slots: dict[int, int] = {}   # band number (from 0) -> where its data starts in the file
+        # Band number (from 0) -> where its data starts, as two arrays sorted by band: no more entries than the file
+        # has room for slots, each starting inside it, so a crafted table costs no more than the file's own size.
+        room = end // band + 1
+        found: dict[int, int] = {}
         offset, seen, layout = 0, set(), FIRST
         for index in range(MAX_HEADERS):
             if offset in seen or offset + HEADER > end:
@@ -127,15 +133,29 @@ class SparseImageDisk(_BandDisk):
             for j, number in enumerate(struct.unpack_from(f">{(HEADER - entries) // 4}I", head, entries)):
                 if not number:
                     continue
-                if number > bands or number - 1 in self.slots:
+                start = offset + HEADER + j * band
+                if number > bands or number - 1 in found:
                     raise SparseError(f"sparse image: band {number} of {bands}, or named twice")
-                self.slots[number - 1] = offset + HEADER + j * band
+                if start >= end or len(found) >= room:
+                    raise SparseError(f"sparse image: band {number} stored at {start}, past the end of the file "
+                                      f"({end} bytes), or more bands than it has room for")
+                found[number - 1] = start
             following, = struct.unpack_from(">Q", head, at_next)
             if not following:
                 break
             offset, layout = following, CONTINUATION
         else:
             raise SparseError(f"more than {MAX_HEADERS} sparse image headers")
+        self._bands = array("q", sorted(found))
+        self._starts = array("q", (found[n] for n in self._bands))
+
+    def _slot(self, n: int) -> int | None:
+        i = bisect_left(self._bands, n)
+        return self._starts[i] if i < len(self._bands) and self._bands[i] == n else None
+
+    @property
+    def stored(self) -> int:
+        return len(self._bands)
 
     @property
     def stats(self):
@@ -143,10 +163,10 @@ class SparseImageDisk(_BandDisk):
 
     def describe(self) -> str:
         return (f"Apple sparse image, {self.size / (1 << 30):.2f} GiB, {self.band >> 10} KiB bands, "
-                f"{len(self.slots)} stored")
+                f"{self.stored} stored")
 
     def _read_band(self, n: int, inside: int, length: int) -> bytes:
-        start = self.slots.get(n)
+        start = self._slot(n)
         if start is None:
             return b""
         self.fh.seek(start + inside)
@@ -162,8 +182,9 @@ class SparseImageDisk(_BandDisk):
             while offset < end:
                 n, inside = divmod(offset, self.band)
                 take = min(end - offset, self.band - inside)
-                if n in self.slots:
-                    wanted.append((self.slots[n] + inside, take))
+                start = self._slot(n)
+                if start is not None:
+                    wanted.append((start + inside, take))
                 offset += take
         return prefetch(wanted, progress) if wanted else 0
 
@@ -273,9 +294,23 @@ def is_sparse_bundle(source: str) -> bool:
     return path.endswith("/Info.plist") and ".sparsebundle/" in path
 
 
-def local_band_opener(path: str):
-    """Open a local band (or Info.plist, token), None when it does not exist."""
-    try:
-        return open(path, "rb")
-    except FileNotFoundError:
-        return None
+def local_band_opener(bundle: str):
+    """An opener for a local bundle's files (Info.plist, token, bands/N), None for one that does not exist. Each must
+    be a regular file inside the bundle folder: a bundle is evidence, and a symbolic link in it (bands/0 -> a file of
+    the examiner's) or a FIFO (a read that never returns) is refused, not followed."""
+    root = os.path.realpath(bundle if os.path.isdir(bundle) else os.path.dirname(bundle))
+
+    def opener(path: str):
+        if not os.path.realpath(path).startswith(root + os.sep):
+            raise SparseError(f"{path} is outside the sparse bundle (a symbolic link in it?)")
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise SparseError(f"{path}: not opened ({exc.strerror}; a symbolic link?)") from None
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise SparseError(f"{path} is not a regular file")
+        return os.fdopen(fd, "rb")
+    return opener

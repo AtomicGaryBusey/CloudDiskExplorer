@@ -12,6 +12,7 @@ import hashlib
 import http.server
 import io
 import json
+import os
 import lzma
 import random
 import re
@@ -27,7 +28,7 @@ pytest.importorskip("pyfshfs")
 pytest.importorskip("dissect.apfs")
 pytest.importorskip("lzfse")
 
-from cdexp import cli, files, index, udif  # noqa: E402
+from cdexp import applesparse, cli, files, index, udif  # noqa: E402
 from cdexp.disk import get_volume, volumes  # noqa: E402
 
 from test_gui import env, server, vol_url  # noqa: E402,F401 (fixtures)
@@ -261,10 +262,8 @@ def test_sparse_and_segmented_disks_match_hdiutil(sparse_dir, name, env, tmp_pat
 
 
 def test_sparse_image_headers_and_bundle_bands(sparse_dir):
-    from cdexp import applesparse
-
     image = applesparse.SparseImageDisk(open(sparse_dir / "sparse-hfs-4k.sparseimage", "rb"))
-    assert image.band == 4096 and len(image.slots) > 3 * 1008   # past the first header's 1,008 entries, and more
+    assert image.band == 4096 and image.stored > 3 * 1008   # past the first header's 1,008 entries, and more
     bundle = cli.open_any(str(sparse_dir / "bundle-apfs.sparsebundle" / "Info.plist"))   # from its Info.plist too
     assert isinstance(bundle, applesparse.SparseBundleDisk) and bundle.band == 1 << 20
     stored = {int(p.name, 16) for p in (sparse_dir / "bundle-apfs.sparsebundle" / "bands").iterdir()}
@@ -275,8 +274,6 @@ def test_sparse_image_headers_and_bundle_bands(sparse_dir):
 
 
 def test_sparse_image_refuses_a_crafted_band_table(sparse_dir, tmp_path):
-    from cdexp import applesparse
-
     data = bytearray((sparse_dir / "sparse-apfs.sparseimage").read_bytes())
     data[0x40:0x44] = struct.pack(">I", 1 << 30)   # band 1,073,741,824 of a 24 MiB disk
     with pytest.raises(applesparse.SparseError, match="band 1073741824 of 24"):
@@ -290,6 +287,45 @@ def test_sparse_image_refuses_a_crafted_band_table(sparse_dir, tmp_path):
     struct.pack_into(">I", data, 0x44, 1)   # band 1 named in two slots
     with pytest.raises(applesparse.SparseError, match="named twice"):
         applesparse.SparseImageDisk(io.BytesIO(bytes(data)))
+
+
+def test_sparse_image_slots_must_be_inside_the_file(sparse_dir):
+    """A slot that would start past the end of the file is refused: the table can never name more bands than the
+    file has room for, whatever the headers chain."""
+    data = bytearray((sparse_dir / "sparse-apfs.sparseimage").read_bytes())
+    slots = (len(data) - 4096) // (1 << 20)   # 1 MiB bands
+    named = set(struct.unpack_from(">1008I", data, 0x40))
+    free = next(n for n in range(1, 25) if n not in named)
+    struct.pack_into(">I", data, 0x40 + 4 * (slots + 3), free)   # a band not stored, named in a slot past the end
+    with pytest.raises(applesparse.SparseError, match="past the end of the file"):
+        applesparse.SparseImageDisk(io.BytesIO(bytes(data)))
+
+
+@pytest.mark.parametrize("kind", ["symlink", "fifo", "outside"])
+def test_sparse_bundle_files_must_be_regular_files_inside_it(sparse_dir, tmp_path, env, kind):  # noqa: F811
+    """A bundle is evidence: a band that is a symbolic link (to a file of the examiner's), a FIFO (a read that would
+    never return), or a bands folder that leads outside the bundle is refused, not followed."""
+    bundle = tmp_path / "b.sparsebundle"
+    shutil.copytree(sparse_dir / "bundle-apfs.sparsebundle", bundle)
+    secret = tmp_path / "examiner.txt"
+    secret.write_bytes(b"not the bundle's" * 100)
+    if kind == "symlink":
+        (bundle / "bands" / "0").unlink()
+        (bundle / "bands" / "0").symlink_to(secret)
+        match = "not opened|outside the sparse bundle"
+    elif kind == "fifo":
+        (bundle / "bands" / "0").unlink()
+        os.mkfifo(bundle / "bands" / "0")
+        match = "not a regular file"
+    else:
+        outside = tmp_path / "elsewhere"
+        shutil.move(str(bundle / "bands"), outside)
+        (bundle / "bands").symlink_to(outside)
+        match = "outside the sparse bundle"
+    disk = cli.open_any(str(bundle))
+    with pytest.raises(applesparse.SparseError, match=match):
+        disk.seek(0)
+        disk.read(4096)
 
 
 def test_encrypted_sparse_bundle_is_refused(sparse_dir, tmp_path, env):  # noqa: F811

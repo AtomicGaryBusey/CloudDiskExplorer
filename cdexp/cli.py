@@ -329,7 +329,7 @@ def _band_opener(source: str):
     from .applesparse import local_band_opener
 
     if not source.startswith(("http://", "https://")):
-        return local_band_opener
+        return local_band_opener(source)
 
     def remote(path: str):
         try:
