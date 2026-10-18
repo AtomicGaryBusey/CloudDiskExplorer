@@ -70,6 +70,11 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
 
 - What Firefox and Safari do with a download that fails part-way: not checked (the GUI's downloads were checked in
   Chrome).
+- Right-click (context) menus, wanted by the owner (2026-10-18): on a file or folder in the folder view and in search
+  results (Download, Export…, Copy path, Properties, the slack downloads), on a disk and a volume in the Explorer tree
+  (Open, Build index, Analyze, Unlock…, Refresh, Remove), and on a job in Activities (Open results, Save). Today these
+  are reached through the toolbar, the disk page and the tree's ... menu; the GUI has no right-click menu at all.
+  Keyboard reach too (Shift+F10 and the Menu key), and a Playwright check of each.
 
 ## AWS support
 
