@@ -1,6 +1,6 @@
 # `hdiutil convert` writes stale bytes into a DMG's trailing free space
 
-Found 2026-10-18 (macOS 27, Darwin 27.0.0) while checking sparse and segmented DMGs. In short: `hdiutil convert
+Found 2026-10-18 (macOS 27.0.1, build 26A434) while checking sparse and segmented DMGs. In short: `hdiutil convert
 -format UDTO` (DMG to raw) can write bytes that are not in the image, where macOS's own attached disk, and Cloud Disk
 Explorer, read zeros. It is deterministic, small and outside every partition, but it means a raw conversion is not a
 safe reference for a DMG's whole disk.
@@ -15,11 +15,20 @@ three ways:
 | attached without mounting (`hdiutil attach -nomount -readonly`), `/dev/rdiskN` read whole | `c69fe33d3f3f52b9` |
 | Cloud Disk Explorer (`cdexp.udif`) | `c69fe33d3f3f52b9` |
 | `hdiutil convert -format UDTO`, twice, and again after converting the image to a single UDZO file | `a5d523424f82ad7f` |
+| `diskutil image create from --format RAW` of that single UDZO file (it refuses the segmented one) | `c69fe33d3f3f52b9` |
 
 The conversion differs in four sectors, 25,080 to 25,083. Each is a byte-for-byte copy of the sector 8,192 sectors
 (4 MiB) earlier, 16,888 to 16,891, which is file data inside the HFS+ volume. Those four sectors are the whole of
 blkx partition 5, `(Apple_Free : 5)`: the gap between the HFS+ partition and the backup GPT, stored as a single
 chunk of type 2 ("ignored"). Ignored chunks have no stored data, and the attached disk reads them as zeros.
+
+## Only in the deprecated path
+
+`man hdiutil` on macOS 27 opens with a deprecation notice: `diskutil image` is the preferred interface, and new
+formats (ASIF) come only through it. `hdiutil convert` maps to `diskutil image create from`. That replacement
+converted the same image correctly: its raw output matches the attached disk, with zeros in the trailing gap. So the
+defect is in hdiutil's own conversion path, which macOS 27.0.1 still ships (`/usr/bin/hdiutil`) and which scripts,
+forensic guides and older tools still call.
 
 ## When it happens, as far as checked
 
@@ -49,7 +58,7 @@ We call it a bug in hdiutil, not a quirk of the format:
 In what we saw, the copied bytes came from the same image, so nothing leaked from outside it. We have not tested
 whether the stale buffer can ever hold data from outside the image, for example from an earlier image in the same
 conversion or from memory hdiutil never initialized. If it could, this would be a disclosure issue worth reporting to
-Apple, not just a correctness bug. Not reported to Apple yet.
+Apple, not just a correctness bug. Not reported to Apple yet: whether to report it is the owner's call.
 
 ## Consequences
 
@@ -75,7 +84,9 @@ Apple, not just a correctness bug. Not reported to Apple yet.
 - **A second, independent reader** helps when Apple's own tools are in doubt. dmg2img and libmodi are free UDIF
   readers, and 7-Zip lists and extracts a DMG's partitions and files (`7zz l` read the segmented image's tree). None of
   them has been compared byte for byte here yet.
-- **Not** `hdiutil convert -format UDTO`, `UDRW` or any other conversion, for whole-disk hashes. Files read from a
+- **`diskutil image create from --format RAW`** gave the right bytes in the one case tried, so it is a usable raw
+  conversion. One case is not a proof, so the attached disk stays the reference.
+- **Not** `hdiutil convert -format UDTO`, for whole-disk hashes. Files read from a
   converted image are fine: the stale bytes lie outside every partition.
 
 ## Reproduce
