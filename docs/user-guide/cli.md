@@ -1951,8 +1951,9 @@ cdexp unlock -v LABEL [--password-file FILE | --password-stdin | --passphrase PA
 **An encrypted APFS volume** (FileVault: `info` shows `apfs (locked)` and the volume's password hint) opens with its
 password, or its recovery key, read as an archive's is (one per line, tried in order, or at a prompt). It is checked
 against the volume's keybag and saved with mode 0600; every command then reads the volume, decrypting on your machine
-(about 190 MiB/s). Before a password is tried, the PBKDF2 work the keybag asks for is checked: at most 10 million
-iterations per unlock record and 20 million in all (macOS writes about 100,000 to 1,000,000). A volume whose key is
+(about 190 MiB/s). Before a keybag is read, its size is checked (at most 16 blocks; macOS writes one), and before a
+password is tried, the PBKDF2 work it asks for: at most 64 unlock records, each asking for 1 to 10 million iterations,
+and 20 million in all (macOS writes about 100,000 to 1,000,000). A damaged keybag is refused with the reason. A volume whose key is
 kept by a Mac's own hardware is refused with the reason. Checked against a volume macOS encrypted
 (`tests/fixtures/make-apfs-encrypted.sh`); the recovery key was not tested.
 

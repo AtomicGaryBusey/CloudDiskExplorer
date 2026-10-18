@@ -8,7 +8,9 @@ measured and validated.
 ### Encrypted APFS volumes
 - An encrypted APFS volume (FileVault) is listed with its password hint as `apfs (locked)`, and opens once
   `cdexp unlock DISK -v LABEL` (or Unlock… in the GUI) has checked and saved its password or recovery key (0600). The
-  keybag's PBKDF2 work is bounded before a password is tried; decryption uses native AES-XTS. Checked against a volume
+  keybags' sizes are checked before they are read (a crafted size made listing the volumes read and decrypt it whole:
+  10 s for 100 MB, found in review), and their PBKDF2 work (record count, each count at least 1, the total) before a
+  password is tried; a damaged keybag is an error with its reason, not a crash; decryption uses native AES-XTS. Checked against a volume
   macOS encrypted (`tests/fixtures/make-apfs-encrypted.sh`, 200 KB). The GUI sweep has an APFS unlock step.
 
 ### GUI, checked in a browser

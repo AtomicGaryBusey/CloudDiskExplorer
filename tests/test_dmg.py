@@ -647,12 +647,14 @@ def test_gui_unlocks_an_encrypted_apfs_volume(apfs_encrypted, env, server):  # n
     server.json("POST", f"/api/disks/gui-mac/volumes/{plain['label']}/unlock", {"password": "x"}, expect=409)
 
 
-def test_apfs_key_derivation_is_bounded_before_any_work():
+def test_apfs_key_derivation_is_bounded_before_any_work(monkeypatch):
     """The unlock records' iteration counts come from the evidence: one record, or all together, past the bound is
     refused before a password is tried."""
     from types import SimpleNamespace
 
     from cdexp import apple
+
+    monkeypatch.setattr(apple, "_check_keybags", lambda _v: True)   # the extents: test_apfs_keybag_extents_...
 
     def volume(*counts):
         keks = [{"blob": {"iterations": SimpleNamespace(native=n)}} for n in counts]
@@ -669,6 +671,58 @@ def test_apfs_key_derivation_is_bounded_before_any_work():
     with pytest.raises(apple.AppleError, match="iterations in all"):
         apple.unlock_apfs(v, "pw")
     assert tried == []   # refused before the password was used
+    v, tried = volume(apple.MAX_KEK_ITERATIONS, apple.MAX_KEK_ITERATIONS, apple.MAX_KEK_ITERATIONS, -apple.MAX_KEK_ITERATIONS)
+    with pytest.raises(apple.AppleError, match="asking for -10000000 PBKDF2"):   # would cancel one out of the total
+        apple.unlock_apfs(v, "pw")
+    v, tried = volume(*[1] * (apple.MAX_KEKS + 1))
+    with pytest.raises(apple.AppleError, match="unlock records: more than macOS writes"):
+        apple.unlock_apfs(v, "pw")
+    assert tried == []
     v, tried = volume(500_000, 500_000)
     apple.unlock_apfs(v, "pw")
     assert tried == ["pw"]
+
+
+def test_apfs_keybag_extents_are_bounded_before_they_are_read(apfs_encrypted):
+    """A keybag's size comes from the evidence, and dissect.apfs reads and decrypts it whole: listing the volumes (for
+    the hint) or unlocking must refuse a large one first, and a damaged keybag is an AppleError, not a crash."""
+    from dissect.apfs import APFS
+
+    from cdexp import apple
+
+    disk = cli.open_any(str(apfs_encrypted))
+    container = next(v for v in volumes(disk, detect=False) if (v.tree or "").startswith("apfs:"))
+
+    def sealed():
+        container.fh.seek(0)
+        return next(v for v in APFS(container.fh).volumes if v.is_encrypted)
+
+    volume = sealed()
+    volume.container.sb.object.nx_keylocker.pr_block_count = 25_000   # about 100 MB
+    with pytest.raises(apple.AppleError, match="container keybag of 25000 blocks"):
+        apple.unlock_apfs(volume, APFS_ENC["password"])
+
+    volume = sealed()
+    from dissect.apfs.c_apfs import c_apfs
+
+    entry = volume.container.keybag.entries[(volume.object.apfs_vol_uuid, c_apfs.KB_TAG.VOLUME_UNLOCK_RECORDS.value)]
+    prange = c_apfs.prange(entry.ke_keydata)
+    prange.pr_block_count = 10 ** 9
+    entry.ke_keydata = prange.dumps()
+    with pytest.raises(apple.AppleError, match="volume keybag of 1000000000 blocks"):
+        apple.unlock_apfs(volume, APFS_ENC["password"])
+
+    volume = sealed()
+    volume.container.sb.object.nx_keylocker.pr_start_paddr = 0   # no keylocker at all
+    with pytest.raises(apple.AppleError, match="holds no key for it"):
+        apple.unlock_apfs(volume, APFS_ENC["password"])
+
+    volume = sealed()
+    keybag = volume.keybag
+    for key, record in keybag.entries.items():
+        if record.ke_tag == c_apfs.KB_TAG.VOLUME_UNLOCK_RECORDS.value:
+            record.ke_keydata = b"\x30\x03\x02\x01"   # truncated DER
+    with pytest.raises(apple.AppleError, match="a damaged APFS keybag"):
+        apple.unlock_apfs(volume, APFS_ENC["password"])
+
+    apple.unlock_apfs(sealed(), APFS_ENC["password"])   # the untouched keybag still opens

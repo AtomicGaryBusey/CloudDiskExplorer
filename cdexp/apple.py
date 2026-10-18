@@ -35,6 +35,37 @@ class ApfsWrongPassword(AppleError):
 # evidence. macOS writes about 100,000 to 1,000,000 per record.
 MAX_KEK_ITERATIONS = 10_000_000
 MAX_KEK_ITERATIONS_TOTAL = 20_000_000
+MAX_KEKS = 64   # unlock records per volume: macOS writes a few (users, the recovery key)
+MAX_KEYBAG_BLOCKS = 16   # a keybag's extent, read whole and decrypted by dissect: macOS writes one block
+
+
+def _check_keybags(volume) -> bool:
+    """Whether an encrypted APFS volume's container keybag, and its own, are small extents inside the container, checked
+    before dissect.apfs reads them whole (their sizes come from the evidence). False when the container has none.
+    AppleError when one is out of bounds or cannot be parsed."""
+    from dissect.apfs.c_apfs import c_apfs
+
+    try:
+        sb = volume.container.sb.object
+        blocks = sb.nx_block_count
+
+        def check(prange, what):
+            if not 0 < prange.pr_block_count <= MAX_KEYBAG_BLOCKS or prange.pr_start_paddr + prange.pr_block_count > blocks:
+                raise AppleError(f"an APFS {what} keybag of {prange.pr_block_count} blocks at block "
+                                 f"{prange.pr_start_paddr}: damaged")
+        if sb.nx_keylocker.pr_start_paddr == 0:
+            return False
+        check(sb.nx_keylocker, "container")
+        bag = volume.container.keybag
+        entry = bag.entries.get((volume.object.apfs_vol_uuid, c_apfs.KB_TAG.VOLUME_UNLOCK_RECORDS.value)) if bag else None
+        if entry is None:
+            return False
+        check(c_apfs.prange(entry.ke_keydata), "volume")
+    except AppleError:
+        raise
+    except Exception as exc:   # dissect's parsing of a damaged keybag
+        raise AppleError(f"a damaged APFS keybag: {exc}") from None
+    return True
 
 
 @dataclass
@@ -225,7 +256,7 @@ def apfs_volumes(fh) -> list[tuple[int, str, str | None, bool, str | None]]:
         hint = None
         if volume.is_encrypted:
             try:
-                hint = volume.password_hint
+                hint = volume.password_hint if _check_keybags(volume) else None
             except Exception:   # a damaged keybag: no hint, and the unlock says why
                 hint = None
         out.append((i, name, None, bool(volume.is_encrypted), escape_lone_surrogates(hint) if hint else None))
@@ -235,13 +266,26 @@ def apfs_volumes(fh) -> list[tuple[int, str, str | None, bool, str | None]]:
 def unlock_apfs(volume, password: str) -> None:
     """Unlock an encrypted APFS volume (dissect.apfs) with its password or recovery key, after checking the key
     derivation its keybag asks for: each record and all of them together bounded, as the evidence sets them."""
-    keybag = volume.keybag
-    if keybag is None or volume.container.keybag.vek(volume.object.apfs_vol_uuid) is None:
-        raise AppleError("an encrypted APFS volume whose container keybag holds no key for it (one kept by a Mac's own "
-                         "hardware is not in the image)")
+    no_key = AppleError("an encrypted APFS volume whose container keybag holds no key for it (one kept by a Mac's own "
+                        "hardware is not in the image)")
+    if not _check_keybags(volume):
+        raise no_key
+    try:
+        keybag = volume.keybag
+        if keybag is None or volume.container.keybag.vek(volume.object.apfs_vol_uuid) is None:
+            raise no_key
+        keks = list(keybag.keks())
+        counts = [int(kek["blob"]["iterations"].native) for kek in keks[:MAX_KEKS + 1]]
+    except AppleError:
+        raise
+    except Exception as exc:   # dissect's parsing of a damaged keybag or unlock record
+        raise AppleError(f"a damaged APFS keybag: {exc}") from None
+    if len(keks) > MAX_KEKS:
+        raise AppleError(f"an APFS keybag with {len(keks)} unlock records: more than macOS writes")
     total = 0
-    for kek in keybag.keks():
-        iterations = int(kek["blob"]["iterations"].native)
+    for iterations in counts:
+        if iterations < 1:   # a negative count would also lower the total below what the others cost
+            raise AppleError(f"an APFS unlock record asking for {iterations} PBKDF2 iterations")
         if iterations > MAX_KEK_ITERATIONS:
             raise AppleError(f"an APFS unlock record asking for {iterations} PBKDF2 iterations: more than macOS writes")
         total += iterations
