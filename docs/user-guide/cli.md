@@ -1944,7 +1944,8 @@ cdexp ls evidence /
 ```
 
 Only the encrypted image is read; decryption happens on your machine, at about 140 MiB/s. Before a password is tried,
-the header's numbers are checked: version 2, AES, blocks of 16 bytes to 1 MiB, at most 64 key entries, and at most 10
+the header's numbers are checked: version 2, AES, blocks of 512 bytes to 4 KiB (hdiutil writes 512), at most 64 key
+entries, and at most 10
 million PBKDF2 iterations per entry and 20 million for all its passphrase entries together, each tried once (hdiutil
 uses 300,000 to 500,000). Images whose key is wrapped with 3DES (said to be used by older
 macOS versions) and images that open only with a certificate are refused with the reason, as no sample has been seen.

@@ -496,6 +496,8 @@ def test_crafted_encryption_headers_are_refused(encrypted_dir):
         "version 1": (8, ">I", 1),
         "cipher 0x00000011": (0x14, ">I", 17),
         "7-byte blocks": (0x34, ">I", 7),
+        "16-byte blocks": (0x34, ">I", 16),         # a Cipher and an HMAC per 16 bytes
+        "1048576-byte blocks": (0x34, ">I", 1 << 20),  # a 1 MiB fetch for every small read
         "1000 key entries": (0x48, ">I", 1000),
         "4000000000 iterations": (entry + 8, ">I", 4_000_000_000),
         "33-byte salt": (entry + 12, ">I", 33),
@@ -532,3 +534,10 @@ def test_crafted_encryption_headers_are_refused(encrypted_dir):
     struct.pack_into(">Q", crafted, 0x50, len(head))
     with pytest.raises(applecrypt.AppleCryptError, match="shorter than its fields"):
         applecrypt.AppleCipher(bytes(crafted), ENCRYPTED["password"])
+
+
+def test_block_numbers_use_all_32_bits_and_no_more(encrypted_dir):
+    cipher = applecrypt.AppleCipher(bytes(_header(encrypted_dir)), ENCRYPTED["password"])
+    assert len(cipher.decrypt(0xFFFFFFFF, bytes(cipher.block))) == cipher.block   # the last number there is
+    with pytest.raises(applecrypt.AppleCryptError, match="past 32 bits"):
+        cipher.decrypt(0xFFFFFFFF, bytes(2 * cipher.block))

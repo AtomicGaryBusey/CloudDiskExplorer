@@ -41,7 +41,7 @@ PASSPHRASE = 1
 MAX_ENTRIES = 64
 MAX_ITERATIONS = 10_000_000      # hdiutil uses about 300,000 to 500,000; a crafted count must not stall the open
 MAX_TOTAL_ITERATIONS = 20_000_000   # all passphrase entries together, per password tried (about 6 s of PBKDF2)
-MAX_BLOCK = 1 << 20
+BLOCKS = (512, 1024, 2048, 4096)   # hdiutil writes 512; others refused until seen (1 MiB blocks would fetch 1 MiB a read)
 MAX_HEADER = 1 << 20
 IMAGE_LABEL = "image"            # the label a saved image password goes under (`cdexp unlock DISK -v image`)
 
@@ -87,7 +87,7 @@ class AppleCipher:
         if cipher != AES or bits not in (128, 256):
             raise AppleCryptError(f"encrypted image cipher 0x{cipher:08x} with {bits}-bit keys: only AES-128 and "
                                   f"AES-256 are read")
-        if not 16 <= self.block <= MAX_BLOCK or self.block % 16 or not 0 < count <= MAX_ENTRIES:
+        if self.block not in BLOCKS or not 0 < count <= MAX_ENTRIES:
             raise AppleCryptError(f"encrypted image with {self.block}-byte blocks and {count} key entries")
         self.bits = bits
         entries, spent = [], 0   # each distinct passphrase entry once; their PBKDF2 work bounded together, up front
@@ -127,7 +127,7 @@ class AppleCipher:
 
     def decrypt(self, first: int, data: bytes) -> bytes:
         """Blocks `first`, `first` + 1, ... of `data` (whole blocks), decrypted."""
-        if first + len(data) // self.block > 0xFFFFFFFF:
+        if first + len(data) // self.block - 1 > 0xFFFFFFFF:   # the last block's number must fit in 32 bits
             raise AppleCryptError("block number past 32 bits")
         out = bytearray(len(data))
         for i in range(0, len(data), self.block):
