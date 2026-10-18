@@ -135,6 +135,7 @@ class UdfFS:
         # Stream directories read, by byte offset: (the first path that names it, its streams). Windows gives each
         # file its own; one named by several files is parsed once, its list shared, and the sharing reported.
         self._stream_dirs: dict[int, tuple[str, list[Stream]]] = {}
+        self._failed_stream_dirs: dict[int, str] = {}   # ones that could not be read: the reason, so none is read twice
         self._streams_listed = 0
         self._shared_stream_dirs = 0
         self.problems: list[str] = []            # shown when the volume is indexed (at most MAX_PROBLEMS)
@@ -581,11 +582,17 @@ class UdfFS:
                 if self._shared_stream_dirs <= 5:
                     _note(self.problems, f"{path} names the stream directory of {first}; both list its streams")
                 return self._listed(streams, path)
-            sfe, sref = self._file_entry(icb)
-            if sfe[27] != FILE_STREAM_DIR:
-                raise UdfError(f"{path}: the stream directory's file entry has file type {sfe[27]}, not 13")
-            runs, embedded = self._data(sfe, sref)
-            data = self._read_recorded(runs, embedded, MAX_DIRECTORY, f"stream directory of {path}")
+            if key in self._failed_stream_dirs:
+                raise UdfError(self._failed_stream_dirs[key])
+            try:
+                sfe, sref = self._file_entry(icb)
+                if sfe[27] != FILE_STREAM_DIR:
+                    raise UdfError(f"{path}: the stream directory's file entry has file type {sfe[27]}, not 13")
+                runs, embedded = self._data(sfe, sref)
+                data = self._read_recorded(runs, embedded, MAX_DIRECTORY, f"stream directory of {path}")
+            except UdfError as exc:
+                self._failed_stream_dirs[key] = str(exc)
+                raise
         except UdfError:
             if deleted:
                 return []

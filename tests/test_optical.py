@@ -279,6 +279,28 @@ def test_udf_stream_directory_named_by_two_files(windows_udf, tmp_path, monkeypa
     assert "/random.bin: its named streams are not listed (over 1 on the volume)" in fs.problems
 
 
+def test_udf_stream_directory_that_fails_is_read_once(windows_udf, tmp_path):
+    """Two files naming one stream directory that cannot be read (here the root directory's entry, type 4): it is
+    read once, and both get the same error, so many deleted files naming a large broken one cost one read."""
+    data = bytearray(windows_udf["201"].read_bytes())
+    root = _udf_of(data, tmp_path / "ok.vhd").root
+    for size in (11, len(RANDOM)):
+        at = _efe_of_size(data, size)
+        struct.pack_into("<I", data, at + 156, root[1])
+        _retag(data, at)
+    fs = _udf_of(data, tmp_path / "bad.vhd")
+    read = []
+    original = fs._file_entry
+    fs._file_entry = lambda icb: read.append(icb[1]) or original(icb)
+    hello = bytes(data[_efe_of_size(data, 11):][:512])
+    with pytest.raises(UdfError, match="has file type 4, not 13"):
+        fs._streams(hello, "/hello.txt", False)
+    assert fs._streams(bytes(data[_efe_of_size(data, len(RANDOM)):][:512]), "/random.bin", True) == []
+    with pytest.raises(UdfError, match="has file type 4, not 13"):
+        fs._streams(hello, "/again.txt", False)
+    assert read.count(root[1]) == 1
+
+
 def test_udf_problems_are_capped():
     from cdexp import udf
 
