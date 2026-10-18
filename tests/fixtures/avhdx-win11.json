@@ -1,0 +1,98 @@
+﻿{
+    "tag":  "win11",
+    "windows":  "\r\nCaption                  Version    BuildNumber OSArchitecture      \r\n-------                  -------    ----------- --------------      \r\nMicrosoft Windows 11 Pro 10.0.26200 26200       ARM 64-bit Processor\r\n\r\n\r\n",
+    "steps":  {
+                  "base":  {
+                               "disk":  {
+                                            "file":  "base.vhdx",
+                                            "format":  "VHDX",
+                                            "type":  "Dynamic",
+                                            "size":  67108864,
+                                            "parent":  "",
+                                            "logical_sector":  512,
+                                            "physical_sector":  4096,
+                                            "sha256":  "3ab3361b16c255974518342d2386dfbdc1055cfeee247c0f5eb1bd1996028c66"
+                                        },
+                               "files":  [
+                                             {
+                                                 "path":  "/a.txt",
+                                                 "size":  15,
+                                                 "sha256":  "ca65d46b178e9fe7515515db35bfdceb99586babcf89f4a85a0fc1ba1211db09"
+                                             },
+                                             {
+                                                 "path":  "/gone.txt",
+                                                 "size":  36,
+                                                 "sha256":  "7e660d9fa2f2749278af4ae2407d579c741bee72c80049ac7b62f27a4be4fa07"
+                                             },
+                                             {
+                                                 "path":  "/keep.bin",
+                                                 "size":  262144,
+                                                 "sha256":  "8cf479f95e5cf48436989b583bb7a8efe4691be355b2b2dcaad4c0c96ba0adb9"
+                                             }
+                                         ]
+                           },
+                  "first":  {
+                                "disk":  {
+                                             "file":  "base_F68CF54F-D045-4918-A2A6-0235E3E5031E.avhdx",
+                                             "format":  "VHDX",
+                                             "type":  "Differencing",
+                                             "size":  67108864,
+                                             "parent":  "C:\\cdexp-scratch\\fixtures\\avhdx-win11\\base.vhdx",
+                                             "logical_sector":  512,
+                                             "physical_sector":  4096,
+                                             "sha256":  "b397b7f1fca08b9049c9323a97080481232dfb94aa5fa89f40ba99dbcf640af5"
+                                         },
+                                "files":  [
+                                              {
+                                                  "path":  "/a.txt",
+                                                  "size":  52,
+                                                  "sha256":  "2129f801875a61beae835443a8a28fc0b85e1f813a8325b9fc95b5eae8e662f5"
+                                              },
+                                              {
+                                                  "path":  "/b.txt",
+                                                  "size":  34,
+                                                  "sha256":  "a1e6f241eaf1b454de8c44502cbf304afde97986dafe0e8bf33b4b387f058c70"
+                                              },
+                                              {
+                                                  "path":  "/keep.bin",
+                                                  "size":  262144,
+                                                  "sha256":  "8cf479f95e5cf48436989b583bb7a8efe4691be355b2b2dcaad4c0c96ba0adb9"
+                                              }
+                                          ]
+                            },
+                  "second":  {
+                                 "disk":  {
+                                              "file":  "base_DE6E76AD-8E56-4147-99C0-44C6780B829A.avhdx",
+                                              "format":  "VHDX",
+                                              "type":  "Differencing",
+                                              "size":  67108864,
+                                              "parent":  "C:\\cdexp-scratch\\fixtures\\avhdx-win11\\base_F68CF54F-D045-4918-A2A6-0235E3E5031E.avhdx",
+                                              "logical_sector":  512,
+                                              "physical_sector":  4096,
+                                              "sha256":  "e04d65b1bf50abea652943b53b3b932a869047ffbd9f2f07886f186257596787"
+                                          },
+                                 "files":  [
+                                               {
+                                                   "path":  "/a.txt",
+                                                   "size":  52,
+                                                   "sha256":  "2129f801875a61beae835443a8a28fc0b85e1f813a8325b9fc95b5eae8e662f5"
+                                               },
+                                               {
+                                                   "path":  "/b.txt",
+                                                   "size":  34,
+                                                   "sha256":  "a1e6f241eaf1b454de8c44502cbf304afde97986dafe0e8bf33b4b387f058c70"
+                                               },
+                                               {
+                                                   "path":  "/c.bin",
+                                                   "size":  1048581,
+                                                   "sha256":  "87a6c06b599f2842e618576d7c2e3ca1220a72de244ce5c03fd75f75769edc39"
+                                               },
+                                               {
+                                                   "path":  "/keep.bin",
+                                                   "size":  262144,
+                                                   "sha256":  "33df9be5101601443a7b1c0a32c16e9e03491a61b7f317f2f14299ea8e0b4fdc"
+                                               }
+                                           ]
+                             }
+              }
+}

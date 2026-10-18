@@ -6,9 +6,12 @@ dynamic VHDX with 1 MiB blocks, a fixed one, and a dynamic one whose header name
 with that BAT sector put back as it was: read without the log, a 64 KiB write at 1536 MiB is missing.
 """
 
+import hashlib
 import io
+import json
 import lzma
 import struct
+import tarfile
 
 import pytest
 
@@ -356,3 +359,67 @@ def test_gui_opens_a_chain(windows, env, server):  # noqa: F811
     names = {row["name"] for row in server.json("GET", vol_url("wchain", label, "ls", path="/"))}
     assert {"small.txt", "small-child.txt"} <= names
     server.json("POST", "/api/disks", {"name": "bad", "url": "chain:onlyone"}, expect=400)
+
+
+# -- Checkpoints made by Hyper-V itself ------------------------------------------------------------------------
+#
+# tests/fixtures/avhdx-win11.tar.xz (tests/azure/seed-hyperv-checkpoints.ps1, on the owner's Windows 11 ARM64
+# Parallels VM with Hyper-V enabled): base.vhdx (NTFS: a.txt, keep.bin, gone.txt), then two .avhdx files from
+# Checkpoint-VM, each written to through Mount-VHD (a.txt rewritten, b.txt added, gone.txt deleted; then c.bin added,
+# 4 KiB of keep.bin overwritten). avhdx-win11.json has Windows' SHA-256 of every file at each step, and each disk's.
+
+AVHDX = json.loads((FIXTURES / "avhdx-win11.json").read_text(encoding="utf-8-sig"))
+
+
+@pytest.fixture(scope="module")
+def checkpoints(tmp_path_factory):
+    out = tmp_path_factory.mktemp("avhdx")
+    with lzma.open(FIXTURES / "avhdx-win11.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(out, filter="data")
+    return out
+
+
+@pytest.mark.parametrize("step", ["base", "first", "second"])
+def test_hyperv_checkpoints_read_as_windows_saw_each_step(checkpoints, step):
+    """Each disk of the chain, its parents found beside it from the relative locator (the absolute ones name the
+    VM's C:\\cdexp-scratch), gives the files Windows listed at that step, with their hashes."""
+    want = AVHDX["steps"][step]
+    path = checkpoints / want["disk"]["file"]
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == want["disk"]["sha256"]
+    disk = cli.open_any(str(path))
+    [volume] = [v for v in volumes(disk) if v.fs_type == "ntfs"]
+    root = volume.fs.mft.get("/")
+    names = sorted(n for n in root.listdir() if not n.startswith("$") and n not in (".", "System Volume Information"))
+    assert names == sorted(f["path"].lstrip("/") for f in want["files"])
+    for f in want["files"]:
+        data = volume.fs.mft.get(f["path"]).open().read()
+        assert (len(data), hashlib.sha256(data).hexdigest()) == (f["size"], f["sha256"]), f["path"]
+    parents, layer = 0, disk
+    while getattr(layer, "locator", None):
+        assert layer.locator["relative_path"].startswith(".\\") and layer.locator["absolute_win32_path"].startswith("C:")
+        layer, parents = layer.parent, parents + 1
+    assert parents == {"base": 0, "first": 1, "second": 2}[step]
+
+
+def test_hyperv_checkpoint_refused_when_its_parent_changed(checkpoints, tmp_path):
+    """Writing to the parent after a checkpoint (what broke the seed's first run: Hyper-V then refused the chain,
+    0xC03A000E) gives the parent a new DataWriteGuid; the reader refuses the child as Hyper-V does."""
+    for f in checkpoints.iterdir():
+        (tmp_path / f.name).write_bytes(f.read_bytes())
+    base = bytearray((tmp_path / "base.vhdx").read_bytes())
+    for header in (64 << 10, 128 << 10):   # both header copies: a new DataWriteGuid, the CRC-32C made again
+        base[header + 0x20] ^= 0xFF
+        struct.pack_into("<I", base, header + 4, 0)
+        struct.pack_into("<I", base, header + 4, crc32c(bytes(base[header:header + (4 << 10)])))
+    (tmp_path / "base.vhdx").write_bytes(base)
+    child = tmp_path / AVHDX["steps"]["first"]["disk"]["file"]
+    with pytest.raises(SystemExit, match="DataWriteGuid .* does not match the child's parent_linkage"):
+        cli.open_any(str(child))
+    # A parent whose DataWriteGuid is zero matches nothing (Hyper-V writes parent_linkage2 as the zero GUID).
+    for header in (64 << 10, 128 << 10):
+        base[header + 0x20:header + 0x30] = bytes(16)
+        struct.pack_into("<I", base, header + 4, 0)
+        struct.pack_into("<I", base, header + 4, crc32c(bytes(base[header:header + (4 << 10)])))
+    (tmp_path / "base.vhdx").write_bytes(base)
+    with pytest.raises(SystemExit, match=r"DataWriteGuid \{00000000-0000-0000-0000-000000000000\} does not match"):
+        cli.open_any(str(child))

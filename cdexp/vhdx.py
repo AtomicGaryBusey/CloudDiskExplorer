@@ -347,7 +347,10 @@ class VhdxDisk(io.RawIOBase):
                         "explicitly as chain:CHILD+PARENT")
 
     def _check_parent(self, parent):
-        linkage = {self.locator.get(k, "").strip("{}").lower() for k in ("parent_linkage", "parent_linkage2")} - {""}
+        # Hyper-V writes parent_linkage2 as the zero GUID: never a match, or a parent with a zero DataWriteGuid
+        # would pass as any child's.
+        linkage = ({self.locator.get(k, "").strip("{}").lower() for k in ("parent_linkage", "parent_linkage2")}
+                   - {"", str(uuid.UUID(int=0))})
         if not isinstance(parent, VhdxDisk):
             raise VhdxError("the parent of a VHDX must be a VHDX")
         theirs = str(uuid.UUID(bytes_le=parent.header["data_write_guid"]))

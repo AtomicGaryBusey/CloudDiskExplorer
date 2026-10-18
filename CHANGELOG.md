@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### VHDX: Hyper-V checkpoints
+- Checked on `.avhdx` files Hyper-V's own Checkpoint-VM made (two checkpoints of a VM's disk, each written to
+  through Mount-VHD; Windows 11 ARM64 in Parallels with Hyper-V enabled): every disk of the chain reads as Windows
+  saw it at that step, its parents found from the relative locators. **Fixed:** a child's parent linkage that is
+  the zero GUID (Hyper-V writes `parent_linkage2` so) counted as a match, so a parent whose DataWriteGuid was zero
+  would have been accepted as any child's parent.
+
 ### Windows Data Deduplication
 - Deduplicated files are read: rebuilt from the volume's chunk store (`System Volume Information\Dedup`), every
   structure checked (CRC-32s, CRC-64s, sequence numbers) and every chunk against its digest, the first 32 bytes of its
