@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### GUI, checked in a browser
+- The image unlock, a sparse bundle added by its folder and a `parents:` source were driven end to end in headless
+  Chromium (Playwright). Fixed on the way: a locked image showed in the tree as "Can't open" (now "Locked", with a
+  lock icon); the inline error began in lower case; the volume table's last button (**Build index**) was cut off
+  when the disk's pane was narrower than 640 px (the table now fits the pane and its description column wraps).
+
 ### Differencing disks: parents found by file name, and in named folders
 - When the relative locator misses, the file name each locator gives (the relative path, `absolute_win32_path`,
   `volume_path`, a VHD's parent name) is tried beside the child, so a chain copied flat into one folder opens as it

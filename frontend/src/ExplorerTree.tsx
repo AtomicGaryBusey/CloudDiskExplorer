@@ -68,6 +68,7 @@ import {
   Storage20Regular,
   Warning16Regular,
   Key16Regular,
+  LockClosed16Regular,
 } from "@fluentui/react-icons";
 import {
   api,
@@ -736,6 +737,14 @@ export function ExplorerTree(props: Props) {
               <TreeItem itemType="leaf" value={`${id}${SEP}loading`}>
                 <TreeItemLayout iconBefore={<Spinner size="extra-tiny" />}>
                   <span className="tree-hint">Opening disk…</span>
+                </TreeItemLayout>
+              </TreeItem>
+            ) : "error" in state && state.code === "image_locked" ? (
+              <TreeItem itemType="leaf" value={`${id}${SEP}error`}>
+                <TreeItemLayout iconBefore={<LockClosed16Regular className="icon-locked" />}>
+                  <span className="tree-hint" title={state.error}>
+                    Locked: enter the image&apos;s password on the disk&apos;s page
+                  </span>
                 </TreeItemLayout>
               </TreeItem>
             ) : "error" in state ? (

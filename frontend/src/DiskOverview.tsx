@@ -93,7 +93,9 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
           </Button>
         </dd>
       </dl>
-      <table className="volumes-table" style={{ borderCollapse: "collapse", minWidth: 640 }}>
+      {/* A narrow pane scrolls the table sideways rather than cutting off its last buttons. */}
+      <div style={{ overflowX: "auto" }}>
+      <table className="volumes-table" style={{ borderCollapse: "collapse", width: "100%", minWidth: 480 }}>
         <thead>
           <tr style={{ textAlign: "left", color: "var(--colorNeutralForeground2)" }}>
             <th style={{ padding: "4px 12px 4px 0" }}>Volume</th>
@@ -124,37 +126,42 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
                 <td style={{ padding: "6px 12px 6px 0" }}>
                   {job ? <Spinner size="extra-tiny" label="Indexing…" /> : v.indexed ? "Ready" : openable ? "Not built" : "—"}
                 </td>
-                <td style={{ padding: "6px 0", display: "flex", gap: 6 }}>
-                  {locked ? (
-                    <Button size="small" appearance="primary" icon={<LockOpen16Regular />} onClick={() => onUnlock(v)}>
-                      Unlock…
-                    </Button>
-                  ) : (
-                    <Button size="small" icon={<Open16Regular />} disabled={!openable} onClick={() => onOpenVolume(v.label)}>
-                      Open
-                    </Button>
-                  )}
-                  {!locked && v.encryption === "archive" && !v.key_saved && (
-                    <Button size="small" icon={<LockOpen16Regular />} onClick={() => onUnlock(v)}>
-                      Password…
-                    </Button>
-                  )}
-                  {openable && !v.indexed && !job && (
-                    <Button
-                      size="small"
-                      appearance="primary"
-                      icon={<DatabaseSearch20Regular />}
-                      onClick={() => onBuildIndex(v.label)}
-                    >
-                      Build index
-                    </Button>
-                  )}
+                <td style={{ padding: "6px 0" }}>
+                  {/* A flex box inside the cell, not on it: a cell made flex leaves the table's layout and is
+                      squeezed, cutting off its last button. */}
+                  <div style={{ display: "flex", gap: 6, whiteSpace: "nowrap" }}>
+                    {locked ? (
+                      <Button size="small" appearance="primary" icon={<LockOpen16Regular />} onClick={() => onUnlock(v)}>
+                        Unlock…
+                      </Button>
+                    ) : (
+                      <Button size="small" icon={<Open16Regular />} disabled={!openable} onClick={() => onOpenVolume(v.label)}>
+                        Open
+                      </Button>
+                    )}
+                    {!locked && v.encryption === "archive" && !v.key_saved && (
+                      <Button size="small" icon={<LockOpen16Regular />} onClick={() => onUnlock(v)}>
+                        Password…
+                      </Button>
+                    )}
+                    {openable && !v.indexed && !job && (
+                      <Button
+                        size="small"
+                        appearance="primary"
+                        icon={<DatabaseSearch20Regular />}
+                        onClick={() => onBuildIndex(v.label)}
+                      >
+                        Build index
+                      </Button>
+                    )}
+                  </div>
                 </td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
@@ -174,7 +181,8 @@ function ImageUnlock({ name, message, onUnlocked }: { name: string; message: str
       onUnlocked();
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e);
-      setError(e instanceof ApiError && e.code === "bad_key" ? `${text}. Check the password and try again.` : text);
+      const shown = text.charAt(0).toUpperCase() + text.slice(1);   // server messages start in lower case
+      setError(e instanceof ApiError && e.code === "bad_key" ? `${shown}. Check the password and try again.` : shown);
     } finally {
       setBusy(false);
     }
