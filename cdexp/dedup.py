@@ -11,13 +11,15 @@ following the reparse data to a stream map and the stream map to the chunks:
   CRC-32 of the whole.
 - `Stream\\{ID}.{GENERATION}.ccc` holds the stream maps: a "Ckhr" header, then "Smap" and one 64-byte entry per
   chunk (its container, offset, the end of the chunk in the file, its stored size and digest). A redirection
-  table ("Rrtl", at 0x3000) gives the current offset of a stream map that has moved.
+  table ("Rrtl", at 0x3000) gives the current offset of a stream map that has moved. A large file has several
+  streams (2016) or a stream map in several segments, each pointing back at the one before (2012 R2).
 - `Data\\{ID}.{GENERATION}.ccc` holds the chunks: a "Ckhr" header, then the chunk, compressed (LZNT1, XPRESS,
   XPRESS Huffman) unless compressing did not shrink it.
-- A file written to after it was optimized is "partly recalled": the 4 KiB units (512 bytes on 2012 R2) written since
-  are in the file's own clusters, and a bitmap says which they are, in the reparse data (2019 and later) or, with one
-  more level, in `COW\\{STREAM}\\{SEQUENCE}.00.RB` (2012 R2, 2016). The chunk store still holds those units as they were
-  before the write: open_file(..., before_recall=True) reads the file from the chunk store alone.
+- A file written to after it was optimized is "partly recalled": the 4 KiB units (512 bytes on 2012 R2) written
+  since are in the file's own clusters, and a bitmap says which they are, in the reparse data (2019 and later) or,
+  with one more level, in pages of `COW\\{STREAM}\\{SEQUENCE}.00.RB` (2012 R2, 2016). The chunk store still holds
+  those units as they were before the write: open_file(..., before_recall=True) reads the file from the chunk store
+  alone.
 
 Everything is checked: each header's CRC-64 (the CRC-64/NVME polynomial from zero), each record's CRC-32, that the
 stream map and every chunk are the ones the entry before names, and each chunk's digest, which is the first 32
@@ -50,10 +52,12 @@ _SMAP_ENTRY = struct.Struct("<IIIIQ32sII")  # a stream map entry: 64 bytes
 _UNIT_SHIFT = 12                            # recall bitmaps: one bit per 4 KiB (0x0201: per 512 bytes)
 _UNIT_SHIFT_0201 = 9
 _BITMAP = 4096                              # a bitmap page: 4,092 bytes of bits and a CRC-32
+_PAGE_UNITS = (_BITMAP - 4) * 8             # units per bitmap page
 _CHUNK_CACHE = 8
 _CHUNK_MAX = 1 << 20                        # a chunk's size, stored or not (Windows' are 32-128 KiB)
 _DELETE_LOG_MAX = 16 << 20                  # 40 bytes per deleted stream
 _SMAP_MAX = 64 << 20                        # a stream map: 64 bytes per chunk, so about a 64 TiB file at 64 KiB
+_SEGMENTS_MAX = 4096                        # stream map segments per stream (16,384 chunks each seen)
 REPARSE_MAX = 16 * 1024                     # MAXIMUM_REPARSE_DATA_BUFFER_SIZE
 _MALFORMED = (struct.error, ValueError, IndexError, KeyError, OverflowError)
 
@@ -81,6 +85,8 @@ class StreamRef:
     end: int
     begin: int
     container: str | None = None   # the stream container's file name; None: the newest generation of stream_id
+    segments: int = 1    # a large stream map is a chain of segments (sequence, sequence + 1, ...); smap_size is the
+                         # last one's size
 
 
 @dataclass
@@ -89,7 +95,7 @@ class Reparse:
     store: str                     # the chunk store's GUID, as in its folder name
     refs: list[StreamRef]
     recall_shift: int = _UNIT_SHIFT
-    recall_depth: int = 0
+    recall_pages: int = 0          # 0: the bitmap holds the units; otherwise its bits name pages of COW\...RB
     recall_bitmap: bytes | None = None   # the bitmap in the reparse data (one 4 KiB page), if the file was recalled
     recall_shift_seen: tuple[int, ...] = (_UNIT_SHIFT,)   # the unit sizes seen with this format
 
@@ -104,8 +110,8 @@ def _guid(raw: bytes) -> str:
 
 
 def _stream_ref(raw: bytes) -> StreamRef:
-    sequence, stream_id, offset, _u, _n, _cap, smap_size, _item, digest, end, begin = _ENTRY.unpack_from(raw)
-    return StreamRef(sequence, stream_id, offset, smap_size, digest, end, begin)
+    sequence, stream_id, offset, _u, segments, _cap, smap_size, _item, digest, end, begin = _ENTRY.unpack_from(raw)
+    return StreamRef(sequence, stream_id, offset, smap_size, digest, end, begin, segments=segments)
 
 
 def _table_0102(body: bytes) -> Reparse:
@@ -125,19 +131,20 @@ def _table_0102(body: bytes) -> Reparse:
         value = body[offset:offset + size]
         if kind == 9 and size == 16:
             guid = value
-        elif kind == 8 and size == _ENTRY.size:
-            refs.append(_stream_ref(value))
-        elif kind == 8 and size == _BITMAP:
-            bitmap = value
+        elif kind == 8 and size == _BITMAP and zlib.crc32(value[:-4]) == struct.unpack_from("<I", value, size - 4)[0]:
+            bitmap = value   # the recall bitmap; 4,096 bytes of stream references would fail this CRC-32
+        elif kind == 8 and size and size % _ENTRY.size == 0:
+            # One stream reference, or several for a large file (2016 split a 3 GiB file into three of 1 GiB).
+            refs.extend(_stream_ref(value[i:i + _ENTRY.size]) for i in range(0, size, _ENTRY.size))
         elif kind == 3 and size == 4:
             small.append(struct.unpack_from("<I", value)[0])
     if guid is None or not refs:
         raise DedupError("reparse data without a chunk store or a stream")
-    shift, depth = (small + [_UNIT_SHIFT, 0])[:2]
-    return Reparse(0x0102, _guid(guid), refs, shift, depth, bitmap)
+    shift, pages = (small + [_UNIT_SHIFT, 0])[:2]
+    return Reparse(0x0102, _guid(guid), refs, shift, pages, bitmap)
 
 
-_HEAD_0201 = struct.Struct("<HHIQII16sII8s")   # format, length, 0; size; recall (?, depth); store; ?, ?; time
+_HEAD_0201 = struct.Struct("<HHIQII16sII8s")   # format, length, 0; size; recall (?, pages); store; ?, ?; time
 _ENTRY_0201 = struct.Struct("<IIIIIIII32s")      # a stream reference: as 0x0102's, with a 32-byte digest instead
                                                  # of the digest, end and begin
 
@@ -149,16 +156,18 @@ def _fixed_0201(body: bytes) -> Reparse:
     units: a 4 KiB write at 3 MiB marked bits 6144-6151 on our test volume."""
     if len(body) not in (_HEAD_0201.size + _ENTRY_0201.size, _HEAD_0201.size + _ENTRY_0201.size + _BITMAP):
         raise DedupError(f"reparse data format 0x0201: {len(body)} bytes, a layout not seen yet")
-    _fmt, length, _zero, size, _recall, depth, guid, _a, _b, _time = _HEAD_0201.unpack_from(body)
+    _fmt, length, _zero, size, _recall, pages, guid, _a, _b, _time = _HEAD_0201.unpack_from(body)
     if length != len(body) + 4:
         raise DedupError("reparse data: length field does not match")
     bitmap = body[-_BITMAP:] if len(body) > _HEAD_0201.size + _ENTRY_0201.size else None
-    # Seen: no bitmap and both recall fields zero, or a bitmap and depth 1 (its bits name pages of the COW file).
-    if (bitmap is None) != (depth == 0) or depth > 1:
-        raise DedupError(f"reparse data format 0x0201: recall depth {depth}, a layout not seen yet")
-    sequence, stream_id, offset, _u, _n, _cap, smap_size, _item, digest = _ENTRY_0201.unpack_from(body, _HEAD_0201.size)
-    ref = StreamRef(sequence, stream_id, offset, smap_size, digest[:16], size, 0)
-    return Reparse(0x0201, _guid(guid), [ref], _UNIT_SHIFT_0201, depth, bitmap, (_UNIT_SHIFT_0201,))
+    # Seen: no bitmap and both recall fields zero, or a bitmap naming `pages` pages of the COW file (1 and 2 seen).
+    if (bitmap is None) != (pages == 0):
+        raise DedupError(f"reparse data format 0x0201: {pages} recall bitmap pages "
+                         f"{'without' if bitmap is None else 'with'} a bitmap, a layout not seen yet")
+    sequence, stream_id, offset, _u, segments, _cap, smap_size, _item, digest = _ENTRY_0201.unpack_from(body,
+                                                                                                 _HEAD_0201.size)
+    ref = StreamRef(sequence, stream_id, offset, smap_size, digest[:16], size, 0, segments=segments)
+    return Reparse(0x0201, _guid(guid), [ref], _UNIT_SHIFT_0201, pages, bitmap, (_UNIT_SHIFT_0201,))
 
 
 def _record(blob: bytes, magic: bytes) -> list[tuple[int, bytes]]:
@@ -191,9 +200,11 @@ def _records_0103(body: bytes) -> Reparse:
         raise DedupError("reparse data: unexpected RbRp or DdRp record")
     if len(file[2][1]) != 16 or any(len(recall[i][1]) != 4 for i in (1, 2)):
         raise DedupError("reparse data: unexpected FeRp or RbRp entry")
-    shift, depth = (struct.unpack_from("<I", recall[i][1])[0] for i in (1, 2))
+    shift, pages = (struct.unpack_from("<I", recall[i][1])[0] for i in (1, 2))
+    if pages:   # 2019 and later kept every recall bitmap seen in the reparse data itself
+        raise DedupError(f"reparse data format 0x0103 naming {pages} recall bitmap pages: not seen yet")
     bitmap = next((value for kind, value in recall[5:] if kind == 13 and len(value) == _BITMAP), None)
-    return Reparse(0x0103, _guid(file[2][1]), [_stream_ref(dedup[2][1])], shift, depth, bitmap)
+    return Reparse(0x0103, _guid(file[2][1]), [_stream_ref(dedup[2][1])], shift, pages, bitmap)
 
 
 def parse_reparse(value: bytes) -> Reparse:
@@ -248,6 +259,7 @@ class StoredStream:
     digest: bytes        # 16 bytes; a file's reparse point names its stream by this and the sequence number
     size: int            # the file's size: where its last chunk ends
     chunks: int
+    segments: int = 1    # a large stream map is a chain of segments; smap_size is then the last one's size
 
 
 @dataclass
@@ -289,14 +301,16 @@ class ChunkStore:
             raise DedupError(f"chunk store container {folder}\\{prefix}*.ccc not found")
         return f"{self.path}/{folder}/{found[-1]}"  # the newest generation
 
-    def _header(self, path: str, offset: int, kind: int, sequence: int, size: int) -> int:
-        """Check a "Ckhr" header; returns its length."""
+    def _header(self, path: str, offset: int, kind: int, sequence: int, size: int | None) -> int:
+        """Check a "Ckhr" header; returns its length. `size` None: any stream map size (the header's own)."""
         head = self._read(path, offset, 0x30)
         length = 0x30 + struct.unpack_from("<H", head, 0x12)[0]
         if length > 0x200:
             raise DedupError("chunk header too long")
         head = self._read(path, offset, length)
         magic, _version, seq, data_size, chunk_type = struct.unpack_from("<4sIIIH", head)
+        if size is None and 8 <= data_size <= _SMAP_MAX and (data_size - 8) % _SMAP_ENTRY.size == 0:
+            size = data_size
         if magic != b"Ckhr" or chunk_type != kind or seq != sequence or data_size != size:
             raise DedupError(f"no chunk {sequence} at {offset:#x} in {path.split('/')[-1]}")
         if _crc64(head[:-8]) != struct.unpack_from("<Q", head, length - 8)[0]:
@@ -318,32 +332,62 @@ class ChunkStore:
                 return offset
         return None
 
+    def _segment(self, path: str, offset: int | None, sequence: int, size: int | None,
+                 back: tuple[int, int, int] | None, digest: bytes, after: int) -> tuple[int, int, int]:
+        """One segment of a stream map: (offset, header length, size). The first segment is where the reference
+        says (or where the redirection table moved it); a later one is the next "Ckhr" after the segment before
+        (Windows starts it at the next 4 KiB boundary), and must point back at it: its header holds the previous
+        segment's sequence number, stream ID and offset at 0x28, where a first segment has zeros."""
+        candidates = [offset] if offset is not None else [after + i for i in range(0, 0x2000, 8)]
+        redirected = self._redirected(path, sequence)
+        if redirected is not None and redirected not in candidates:
+            candidates.append(redirected)
+        another = False
+        for at in candidates:
+            try:
+                length = self._header(path, at, 2, sequence, size)
+            except DedupError:
+                continue
+            head = self._read(path, at, length)
+            if struct.unpack_from("<III", head, 0x28) != (back or (0, 0, 0)) or head[0x38:0x48] != digest:
+                another = True
+                continue
+            return at, length, struct.unpack_from("<I", head, 12)[0]
+        if another:
+            raise DedupError(f"stream map {sequence} is not the one the file names")
+        if offset is not None:
+            raise DedupError(f"no chunk {sequence} at {offset:#x} in {path.split('/')[-1]}")
+        raise DedupError(f"stream map segment {sequence} not found after {after:#x} in {path.split('/')[-1]}")
+
     def stream_map(self, ref: StreamRef) -> list[_Chunk]:
         path = (f"{self.path}/Stream/{ref.container}" if ref.container
                 else self._container("Stream", f"{ref.stream_id:08x}."))
-        offset = ref.offset
-        try:
-            length = self._header(path, offset, 2, ref.sequence, ref.smap_size)
-        except DedupError:
-            offset = self._redirected(path, ref.sequence)
-            if offset is None:
-                raise
-            length = self._header(path, offset, 2, ref.sequence, ref.smap_size)
-        if self._read(path, offset + 0x38, 16) != ref.digest:
-            raise DedupError(f"stream map {ref.sequence} is not the one the file names")
-        smap = self._read(path, offset + length, ref.smap_size)
-        if smap[:4] != b"Smap" or (ref.smap_size - 8) % _SMAP_ENTRY.size:
-            raise DedupError(f"stream map {ref.sequence}: no Smap")
-        chunks, previous = [], ref.begin
-        for i in range((ref.smap_size - 8) // _SMAP_ENTRY.size):
-            sequence, cid, data_offset, generation, end, digest, size, _u = _SMAP_ENTRY.unpack_from(smap, 8 + 64 * i)
-            if end <= previous or end > ref.end or size > end - previous or end - previous > _CHUNK_MAX:
-                raise DedupError(f"stream map {ref.sequence}: entry {i} out of order")
-            chunks.append(_Chunk((cid, generation), data_offset, end, size, sequence, digest))
-            previous = end
+        if not 1 <= ref.segments <= _SEGMENTS_MAX:
+            raise DedupError(f"stream map {ref.sequence}: {ref.segments} segments")
+        chunks, previous, total = [], ref.begin, 0
+        offset, back, after = ref.offset, None, 0
+        for k in range(ref.segments):
+            sequence, last = ref.sequence + k, k == ref.segments - 1
+            offset, length, size = self._segment(path, offset, sequence, ref.smap_size if last else None, back,
+                                                 ref.digest, after)
+            total += size
+            if total > _SMAP_MAX:   # the whole chain, not each segment: a crafted chain could name thousands
+                raise DedupError(f"stream map {ref.sequence}: over {_SMAP_MAX} bytes in its segments")
+            smap = self._read(path, offset + length, size)
+            if smap[:4] != b"Smap":
+                raise DedupError(f"stream map {sequence}: no Smap")
+            for i in range((size - 8) // _SMAP_ENTRY.size):
+                seq, cid, data_offset, generation, end, digest, stored, _u = _SMAP_ENTRY.unpack_from(smap, 8 + 64 * i)
+                if end <= previous or end > ref.end or stored > end - previous or end - previous > _CHUNK_MAX:
+                    raise DedupError(f"stream map {sequence}: entry {i} out of order")
+                chunks.append(_Chunk((cid, generation), data_offset, end, stored, seq, digest))
+                previous = end
+            back, after = (sequence, ref.stream_id, offset), offset + length + size
+            offset = None
         if previous != ref.end:
             raise DedupError(f"stream map {ref.sequence} ends at {previous}, not {ref.end}")
         return chunks
+
 
     def stored_streams(self) -> list[StoredStream]:
         """Every stream map in the store's stream containers, whether a file still names it or not. Deleting or
@@ -361,6 +405,7 @@ class ChunkStore:
             stream_id, generation = int(match[1], 16), int(match[2], 16)
             name = f"{stream_id:08x}.{generation:08x}.ccc"   # rebuilt from the numbers: nothing else from the name
             path = f"{self.path}/Stream/{name}"
+            segments = {}   # (sequence, offset) -> (size, digest, back pointer, end, chunks)
             for offset in self._magic_offsets(path, b"Ckhr"):
                 try:
                     head = self._read(path, offset, 0x30)
@@ -368,7 +413,7 @@ class ChunkStore:
                     if kind != 2 or not 8 <= smap_size <= _SMAP_MAX:
                         continue
                     length = self._header(path, offset, 2, sequence, smap_size)
-                    digest = self._read(path, offset + 0x38, 16)
+                    head = self._read(path, offset, length)
                     smap = self._read(path, offset + length, smap_size)
                 except (DedupError, struct.error):
                     continue
@@ -376,7 +421,31 @@ class ChunkStore:
                     continue
                 count = (smap_size - 8) // _SMAP_ENTRY.size
                 end = _SMAP_ENTRY.unpack_from(smap, 8 + 64 * (count - 1))[4] if count else 0
-                found.append(StoredStream(name, stream_id, sequence, offset, smap_size, digest, end, count))
+                segments[(sequence, offset)] = (smap_size, head[0x38:0x48], struct.unpack_from("<III", head, 0x28),
+                                                end, count)
+            # A stream is a first segment (no back pointer) and the segments that follow it, each pointing back at
+            # the one before; a segment nothing leads to is listed on its own (it cannot be rebuilt).
+            following = {(back[0], back[2]): key for key, (*_, back, _end, _count) in segments.items()
+                         if back != (0, 0, 0) and back[1] == stream_id}
+            reached = set()
+            for key, (smap_size, digest, back, end, count) in sorted(segments.items()):
+                if back != (0, 0, 0):
+                    continue
+                chain = [key]
+                total = smap_size
+                while following.get(chain[-1]) is not None and len(chain) < _SEGMENTS_MAX:
+                    nxt = following[chain[-1]]
+                    total += segments[nxt][0]
+                    if segments[nxt][1] != digest or nxt[0] != chain[-1][0] + 1 or total > _SMAP_MAX:
+                        break
+                    chain.append(nxt)
+                reached.update(chain)
+                last = segments[chain[-1]]
+                found.append(StoredStream(name, stream_id, key[0], key[1], last[0], digest, last[3],
+                                          sum(segments[k][4] for k in chain), len(chain)))
+            for key, (smap_size, digest, back, end, count) in sorted(segments.items()):
+                if key not in reached and back != (0, 0, 0):
+                    found.append(StoredStream(name, stream_id, key[0], key[1], smap_size, digest, end, count))
         return found
 
     def deleted_streams(self) -> set[tuple[int, int, bytes]]:
@@ -430,7 +499,7 @@ class ChunkStore:
     def open_stream(self, stored: StoredStream) -> DedupFile:
         """The contents a stream map describes, rebuilt from its chunks: a file as it was when it was optimized."""
         ref = StreamRef(stored.sequence, stored.stream_id, stored.offset, stored.smap_size, stored.digest,
-                        stored.size, 0, stored.container)
+                        stored.size, 0, stored.container, stored.segments)
         try:
             return DedupFile(self, Reparse(0, self.guid, [ref]), stored.size, None)
         except _MALFORMED as exc:
@@ -458,21 +527,19 @@ class ChunkStore:
             self._chunks.popitem(last=False)
         return data
 
-    def recall_page(self, ref: StreamRef, page: int) -> bytes:
-        """A second-level recall bitmap page (Windows Server 2016): in COW\\{STREAM}\\{SEQUENCE}.00.RB, after a
-        "RkBm" header page, in one of two slots, the one whose CRC-32 holds."""
+    def recall_slot(self, ref: StreamRef, slot: int) -> bytes:
+        """A page of a recall bitmap kept in the chunk store (Windows Server 2012 R2, 2016):
+        COW\\{STREAM}\\{SEQUENCE}.00.RB is two copies of a "RkBm" header (slots 0 and 1: the stream, the sequence
+        number), then two slots per bitmap page (page p in slots 2 + 2p and 3 + 2p); the reparse data's bitmap names
+        the current one. Its CRC-32 is checked by _bits()."""
         path = f"{self.path}/COW/{ref.stream_id:08x}/{ref.sequence:08x}.00.RB"
         head = self._read(path, 0, 16)
         if head[:4] != b"RkBm" or struct.unpack_from("<II", head, 8) != (ref.stream_id, ref.sequence):
             raise DedupError("recall bitmap file does not belong to this file")
-        valid = []
-        for slot in (1 + 2 * page, 2 + 2 * page):
-            data = self._read(path, slot * _BITMAP, _BITMAP)
-            if zlib.crc32(data[:-4]) == struct.unpack_from("<I", data, _BITMAP - 4)[0]:
-                valid.append(data)
-        if len(valid) != 1:
-            raise DedupError(f"recall bitmap page {page}: {len(valid)} valid copies")
-        return valid[0]
+        data = self._read(path, slot * _BITMAP, _BITMAP)
+        if len(data) != _BITMAP:
+            raise DedupError(f"recall bitmap slot {slot} is past the end of its file")
+        return data
 
 
 def _decompress(method: int, data: bytes, size: int) -> bytes:
@@ -539,19 +606,21 @@ class DedupFile(io.RawIOBase):
     def _recalled(self, reparse: Reparse) -> list[int]:
         """The recalled units (4 KiB, or 512 bytes with format 0x0201), by number."""
         if reparse.recall_bitmap is None:
-            if reparse.recall_depth:
+            if reparse.recall_pages:
                 raise DedupError("partly recalled, but the reparse data has no recall bitmap")
             return []
         top = _bits(reparse.recall_bitmap)
-        if reparse.recall_depth == 0:
+        if reparse.recall_pages == 0:
             units = top
-        elif reparse.recall_depth == 1:
-            if any(page != 0 for page in top):
-                raise DedupError("partly recalled past the first page of the recall bitmap (128 MiB, or 16 MiB with "
-                                 "format 0x0201): that bitmap layout was not seen yet")
-            units = [u for page in top for u in _bits(self.store.recall_page(reparse.refs[0], page))]
         else:
-            raise DedupError(f"recall bitmap depth {reparse.recall_depth}: not supported")
+            # Bit b of the reparse data's bitmap: page b // 2 of the bitmap is current in slot b + 2 of the COW file.
+            # (recall_pages is not a page count: 2016 gave 1 with two pages; 2012 R2 gave 1 and 2 with one and two.)
+            pages = [bit // 2 for bit in top]
+            if len(set(pages)) != len(pages):
+                raise DedupError("the recall bitmap names two current copies of one page")
+            units = [page * _PAGE_UNITS + unit for bit, page in zip(top, pages)
+                     for unit in _bits(self.store.recall_slot(reparse.refs[0], bit + 2))]
+            units.sort()
         if units and units[-1] << self.shift >= self.size:
             raise DedupError("recall bitmap marks units past the end of the file")
         return units

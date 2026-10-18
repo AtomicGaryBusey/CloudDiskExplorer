@@ -14,6 +14,13 @@ measured and validated.
   Windows' SHA-256 (`tests/test_dedup.py`; [findings](docs/findings/data-deduplication.md)).
 - Reparse format 0x0201, which Windows Server 2012 R2 writes, is read: a fixed layout with a 32-byte stream digest,
   and a recall bitmap in 512-byte units over two levels, as on 2016. Layouts other than the two seen are refused.
+- Writes far into a deduplicated file and large files (checked on Server 2012 R2 and 2016 with `seed-dedup-recall.ps1`):
+  a recall bitmap in the chunk store's `COW` file is read page by page, from the slot the reparse data names (two
+  header copies, then two slots per page; the old reading took page 0 from "the valid one of slots 1 and 2", which
+  holds only when the second header copy fails its CRC-32). A file over several stream references (2016 gives 3 GiB
+  three) and a stream map that continues in further segments (2012 R2 chains three, each pointing back at the one
+  before) are read, and `cdexp dedup` lists a chain as one stream. Before, these files were refused. Every file
+  matches Windows' hash, and the earlier version of a file written to at 20 MiB and 200 MiB its hash from before.
 - **Fixed: deduplicated files were exported as all zeros.** Windows stores their reparse point non-resident, and
   the index read reparse tags from resident attributes only, so these files looked like ordinary sparse files and
   their contents were read as zeros, with no error (the documented "clear error" never happened). The index now

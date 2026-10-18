@@ -31,10 +31,11 @@ Done 2026-10-17: the XFS planner fetches B+tree-format directories' extent trees
 
 Done 2026-10-17: Windows Data Deduplication (`cdexp/dedup.py`; [findings](docs/findings/data-deduplication.md)), checked
 on Server 2012 R2, 2016, 2019, 2022 and 2025 (2012 R2 writes reparse format 0x0201, read since 2026-10-18), with the fix
-for deduplicated files exported as zeros. Still open there: a 2012 R2- or 2016-style recall past the first page of its
-bitmap; files over several stream references; Server 2012 (not offered by Azure; skipped by the owner on 2026-10-18);
-chunks that no stream map names. Earlier versions of recalled ranges are read (`cat --before-recall`), and streams no
-file names are listed and rebuilt (`cdexp dedup`), since 2026-10-17.
+for deduplicated files exported as zeros. Writes past a recall bitmap's first page, and files over several streams or a
+chained stream map, read since 2026-10-18 (checked on 2012 R2 and 2016). Still open there: a write past 128 MiB on 2019
+and later; Server 2012 (not offered by Azure; skipped by the owner on 2026-10-18); chunks that no stream map names.
+Earlier versions of recalled ranges are read (`cat --before-recall`), and streams no file names are listed and rebuilt
+(`cdexp dedup`), since 2026-10-17.
 
 Dropped 2026-10-16: `$bitlocker$` hashes of BitLocker protectors (ntfstool `bitlocker.info`); not to be built.
 

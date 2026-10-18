@@ -29,7 +29,7 @@ describes the layout without byte offsets.
 | Step | Where | What it holds | Check |
 |---|---|---|---|
 | Reparse point | The file's `$REPARSE_POINT` (tag 0x80000013), **non-resident** | The chunk store's GUID; the stream (ID, sequence number), where its stream map is, its size and a 16-byte digest; the recall bitmap, if any | CRC-32 of the whole; in 0x0103, a CRC-32 per record |
-| Stream map | `ChunkStore\{GUID}.ddp\Stream\{ID}.{GENERATION}.ccc` (the newest generation) | A "Ckhr" header (0x68 bytes) and "Smap": one 64-byte entry per chunk (sequence number, container, offset, end in the file, stored size, digest) | CRC-64 of the header; sequence number, size and digest against the reparse point |
+| Stream map | `ChunkStore\{GUID}.ddp\Stream\{ID}.{GENERATION}.ccc` (the newest generation) | A "Ckhr" header (0x68 bytes) and "Smap": one 64-byte entry per chunk (sequence number, container, offset, end in the file, stored size, digest); a large map continues in further records ([large files](#large-files)) | CRC-64 of the header; sequence number, size and digest against the reparse point |
 | Redirection table | Same file, at 0x3000: "Rrtl", then (sequence number, offset) pairs from 0x3020 | Where a stream map is now, if it moved | CRC-64 of the header |
 | Chunk | `ChunkStore\{GUID}.ddp\Data\{ID}.{GENERATION}.ccc` | A "Ckhr" header (0x58 bytes: compression method at 0x20, digest at 0x28), then the chunk | CRC-64 of the header; sequence number, size and digest against the stream map entry; **the digest is the first 32 bytes of the chunk's SHA-512** |
 
@@ -67,14 +67,23 @@ change (Windows' earlier hash), a record of earlier contents.
 
 - **Server 2022:** the bitmap is in the reparse data (`RbRp`): 4,092 bytes of bits and a CRC-32 of them. The 4 KiB
   write at 3 MiB set bit 768 alone.
-- **Server 2016:** the bitmap in the reparse data has depth 1: its bit 0 says that page 0 of a second-level bitmap
-  exists, in `ChunkStore\{GUID}.ddp\COW\{STREAM}\{SEQUENCE}.00.RB`. That file starts with a page "RkBm" (the stream,
-  the sequence number and the file's digest), then two slots per bitmap page; the slot whose CRC-32 holds has bit
-  768 set.
-- **Server 2012 R2:** the same two levels, the top in the reparse data (0x0201) and page 0 in the same `COW` file,
-  but the slot whose CRC-32 holds has bits 6144-6151 set: one bit per 512 bytes. Nothing in the reparse data or the
-  `COW` file was found to give the unit, so it is taken from this volume; the rebuilt file matching Windows' hash, and
-  its earlier version matching the earlier hash, check it.
+- **Server 2016:** the bitmap is in `ChunkStore\{GUID}.ddp\COW\{STREAM}\{SEQUENCE}.00.RB`, and the bitmap in the
+  reparse data says where. That file is two copies of a header page "RkBm" (the stream, the sequence number, a
+  counter), slots 0 and 1, then two slots per bitmap page: page p in slots 2 + 2p and 3 + 2p, one of them current.
+  Bit b of the reparse data's bitmap says that page b / 2 is current in slot b + 2. The 4 KiB write at 3 MiB set bit
+  0 there and bit 768 in slot 2; the writes at 20 MiB and 200 MiB of a 300 MiB file (`dedup-recall-2016`) set bits 0
+  and 2, and the pages in slots 2 and 4 have bits 5120 and 18464 (page 1 starts at unit 32,736). The type-3 value
+  beside the unit was 1 in both cases, so it says "in the COW file", not how many pages.
+- **Server 2012 R2:** the same layout, the top bitmap in the reparse data (0x0201), but one bit per 512 bytes: the
+  4 KiB write at 3 MiB set bits 6144-6151 of page 0; the writes at 20 MiB and 200 MiB set top bits 2 and 24, slots 4
+  and 26, pages 1 and 12 (16 MiB of units per page). Here the recall value was 1 and 2 with one and two pages.
+  Nothing in the reparse data or the `COW` file was found to give the unit, so it is taken from these volumes; every
+  rebuilt file matching Windows' hash, and its earlier version matching the earlier hash, check it. On the first
+  volume the second header copy failed its CRC-32 and on the second it held: a reader looking for "the slot whose
+  CRC-32 holds" among slots 1 and 2 (as ours did before) is right only by chance.
+- On the 2016 volume a second `COW` file belongs to the first stream of `huge.bin`, which was never written to: one
+  page, in slot 34, with 32,224 bits set. The file's reparse data names no recall bitmap, so nothing reads it; what
+  writes it was not found.
 - Cloud Disk Explorer reads that earlier version: `cat --before-recall`, and `cp` exports it as
   `NAME[before-recall]` (the index marks such files; `find --with recalled`). On every volume its SHA-256 is the
   one Windows gave `text.txt` before the write. Only the units the bitmap marks differ, so it shows exactly what
@@ -82,8 +91,25 @@ change (Windows' earlier hash), a record of earlier contents.
 - NTFS allocated 64 KiB for the 4 KiB written (a sparse file's allocation unit), and the other 60 KiB read as zeros:
   the allocation does not say what was recalled, the bitmap does. Taking the allocated clusters gave the wrong hash.
 
-One second-level page covers about 128 MiB. Cloud Disk Explorer refuses a 2016-style recall past that (no sample of
-the next pages), and a depth over 1.
+A recall bitmap in the reparse data of 0x0103 (2019 and later) covers 128 MiB of 4 KiB units; how those versions
+record a write past that was not tested, and a 0x0103 record naming COW pages is refused.
+
+## Large files
+
+A stream map holds 64 bytes per chunk, so a large file's map is large: 3 GiB of the test data was 36,865 or 36,867
+chunks (`dedup-recall-*`, `huge.bin`). The two versions tested split it differently:
+
+- **Server 2016** gives the file three stream references in its reparse data (one type-8 entry of 192 bytes), each
+  for 1 GiB of the file, the first in a second stream container (stream ID 0x20000). Each is an ordinary stream.
+- **Server 2012 R2** gives it one reference, whose map is a chain of three segments: stream map records with the next
+  sequence numbers (2, 3, 4; 16,384, 16,384 and 4,097 chunks), each starting at the next 4 KiB boundary after the one
+  before. The reference holds the number of segments (at 16 in the 64-byte entry; 1 for every other file) and the size
+  of the last; each later segment's header holds the previous segment's sequence number, stream ID and offset at 0x28
+  (zeros in a first segment), and all of them the stream's digest at 0x38. Chunk end offsets run on across segments.
+
+Cloud Disk Explorer reads both: several references in order (a gap between them is refused), and a chain by finding
+each segment after the one before and checking that it points back at it; the segments together are bounded by the
+stream map limit. `cdexp dedup` lists a chain as one stream.
 
 ## What the chunk store keeps after a delete
 
@@ -115,9 +141,9 @@ all four versions, including the file optimized again after an edit and the part
 
 ## Not covered
 
-- Recall bitmaps past their first page (128 MiB on Server 2016, 16 MiB on 2012 R2), and 0x0201 layouts other than
-  the two seen.
-- Files whose data is split over several stream references (the format allows it; the 64 MiB test file had one).
+- A write past 128 MiB on Server 2019 and later (their bitmap in the reparse data covers 128 MiB); 0x0201 layouts
+  other than the two seen.
+- A file with a stream map chain on 2016, or several references on 2012 R2 (each version did the other there).
 - Volumes from Windows Server 2012 (not offered by Azure any more), and the Hyper-V and backup usage types.
 - Chunks that no stream map names any more (after a garbage collection that removed the stream maps but not
   yet every chunk) are not listed. Streams no file names are, and earlier versions of recalled ranges are read

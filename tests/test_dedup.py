@@ -90,7 +90,7 @@ def test_reparse_data_and_recall(images, version):
     # says so; on 2012 R2 and 2016 the reparse data marks page 0 of a bitmap kept in the chunk store's COW folder,
     # whose bits are 512-byte units on 2012 R2 (6144-6151).
     text = reparse("text.txt")
-    assert text.recall_depth == (1 if version in ("2012r2", "2016") else 0)
+    assert text.recall_pages == (1 if version in ("2012r2", "2016") else 0)
     contents = files.open_entry(_volume(images[version]), {"ref": fs.mft.get("text.txt").segment,
                                                            "reparse_tag": dedup.TAG, "size": 6 << 20})[0]
     assert contents.recalled == (list(range(6144, 6152)) if version == "2012r2" else [768])
@@ -175,9 +175,9 @@ def test_0201_layouts_not_seen_are_refused(images):
 
     with pytest.raises(dedup.DedupError, match="a layout not seen yet"):   # an extra entry's worth of bytes
         dedup.parse_reparse(_reparse(with_length(plain + bytes(64))))
-    with pytest.raises(dedup.DedupError, match="recall depth 1"):          # a depth without a bitmap
+    with pytest.raises(dedup.DedupError, match="1 recall bitmap pages without"):   # pages without a bitmap
         dedup.parse_reparse(_reparse(plain[:20] + struct.pack("<I", 1) + plain[24:]))
-    with pytest.raises(dedup.DedupError, match="recall depth 0"):          # a bitmap without a depth
+    with pytest.raises(dedup.DedupError, match="0 recall bitmap pages with a"):   # a bitmap without pages
         dedup.parse_reparse(_reparse(recalled[:20] + struct.pack("<I", 0) + recalled[24:]))
     with pytest.raises(dedup.DedupError, match="length field"):
         dedup.parse_reparse(_reparse(plain[:2] + struct.pack("<H", 0x80) + plain[4:]))
@@ -405,3 +405,102 @@ def test_only_well_formed_container_names_are_read():
     for name in ("00010000.0000000g.ccc", "00010000.00000001.ccc/../x", "0001000.00000001.ccc", "x.00000001.ccc",
                  "00010000.00000001.ccc.ccc", "00010000.00000001.ccc\n"):
         assert not dedup._CONTAINER.fullmatch(name), name
+
+
+# -- Writes far into a file, and a file too large for one stream map --------------------------------------------
+#
+# tests/fixtures/dedup-recall-{2012r2,2016}.vhd.xz (tests/azure/seed-dedup-recall.ps1): 5 GiB volumes, schedules off.
+# big.bin (300 MiB, one random 1 MiB block repeated) was written to after optimization, 4 KiB at 20 MiB and at
+# 200 MiB: past the first page of a recall bitmap kept in COW\...RB (16 MiB of 512-byte units on 2012 R2, 128 MiB of
+# 4 KiB units on 2016). huge.bin (3 GiB of the same block) is too large for one stream map: 2016 names three streams
+# of 1 GiB in its reparse data, 2012 R2 one stream whose map is a chain of three segments.
+
+RECALL = ("2012r2", "2016")
+RECALL_MANIFESTS = {v: json.loads((FIXTURES / f"dedup-recall-{v}.json").read_text(encoding="utf-8-sig"))
+                    for v in RECALL}
+
+
+@pytest.fixture(scope="module")
+def recall_images(tmp_path_factory):
+    d = tmp_path_factory.mktemp("dedup-recall")
+    return {v: _unpack(f"dedup-recall-{v}.vhd.xz", d / f"dedup-recall-{v}.vhd") for v in RECALL}
+
+
+def _recall(version, phase):
+    return {f["path"]: f for f in RECALL_MANIFESTS[version]["phases"][phase]["files"]}
+
+
+def _sha256(fh) -> str:
+    digest = hashlib.sha256()
+    while block := fh.read(16 << 20):
+        digest.update(block)
+    return digest.hexdigest()
+
+
+def _open(volume, name, size, **kwargs):
+    return files.open_entry(volume, {"ref": volume.fs.mft.get(name).segment, "reparse_tag": dedup.TAG,
+                                     "size": size}, **kwargs)[0]
+
+
+@pytest.mark.parametrize("version", RECALL)
+def test_writes_past_the_first_recall_bitmap_page(recall_images, version):
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    volume = _volume(recall_images[version])
+    final, optimized = _recall(version, "final")["/big.bin"], _recall(version, "optimized")["/big.bin"]
+    contents = _open(volume, "big.bin", final["size"])
+    assert _sha256(contents) == final["sha256"]
+    assert contents.recalled_ranges() == [(20 << 20, (20 << 20) + 4096), (200 << 20, (200 << 20) + 4096)]
+    # The bitmap in the reparse data names the current copy of each COW page: bit b, slot b + 2, page b // 2.
+    reparse = dedup.parse_reparse(volume.fs.mft.get("big.bin").open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
+    top = [i * 8 + b for i, byte in enumerate(reparse.recall_bitmap[:-4]) for b in range(8) if byte >> b & 1]
+    assert top == {"2012r2": [2, 24], "2016": [0, 2]}[version]
+    assert _sha256(_open(volume, "big.bin", final["size"], before_recall=True)) == optimized["sha256"]
+
+
+@pytest.mark.parametrize("version", RECALL)
+def test_a_file_over_several_streams_or_stream_map_segments(recall_images, env, version, capsys):
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    volume = _volume(recall_images[version])
+    final = _recall(version, "final")["/huge.bin"]
+    assert _sha256(_open(volume, "huge.bin", final["size"])) == final["sha256"]
+    reparse = dedup.parse_reparse(volume.fs.mft.get("huge.bin").open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
+    if version == "2016":
+        assert [(r.begin, r.end, r.segments) for r in reparse.refs] == [(i << 30, (i + 1) << 30, 1) for i in range(3)]
+    else:
+        assert [(r.begin, r.end, r.segments) for r in reparse.refs] == [(0, 3 << 30, 3)]
+    # The listing names every stream, a chained stream map once, and rebuilds none (all in use).
+    rows = _dedup_rows(recall_images[version], capsys)
+    assert {r["status"] for r in rows} == {"in use"}
+    assert sorted(r["files"] for r in rows) == ["/big.bin"] + ["/huge.bin"] * len(reparse.refs)
+    assert sum(int(r["chunks"]) for r in rows if r["files"] == "/huge.bin") == {"2012r2": 36865, "2016": 36867}[version]
+
+
+def test_a_stream_map_segment_must_point_back_at_the_one_before(recall_images, tmp_path):
+    """2012 R2's huge.bin: its second segment's back pointer changed, the chain is refused, not read past."""
+    image = tmp_path / "damaged.vhd"
+    image.write_bytes(recall_images["2012r2"].read_bytes())
+    fs = _volume(image).fs
+    store = next(iter(dedup.chunk_stores(fs)))
+    path = f"{store.path}/Stream/00010000.00000001.ccc"
+    head = bytearray(fs.mft.get(path).open().read()[0x13e000:0x13e000 + 0x68])
+    assert head[:4] == b"Ckhr" and struct.unpack_from("<I", head, 0x28)[0] == 2   # it points back at segment 2
+    struct.pack_into("<I", head, 0x28, 1)                                          # now at segment 1
+    struct.pack_into("<Q", head, 0x60, dedup._crc64(bytes(head[:0x60])))           # and its CRC-64 still holds
+    _patch(image, path, 0x13e000, bytes(head))
+    volume = _volume(image)
+    with pytest.raises(files.ContentsUnavailable, match="stream map 3 is not the one the file names"):
+        _open(volume, "huge.bin", 3 << 30).read(1)
+
+
+def test_a_stream_map_chain_is_bounded_in_total():
+    """Each segment may be up to the stream map limit, the chain together no more."""
+    ref = dedup.StreamRef(2, 0x10000, 0x3d4b0, 262216, bytes(16), 3 << 30, 0, segments=3)
+    store = dedup.ChunkStore.__new__(dedup.ChunkStore)
+    sizes = iter([8, dedup._SMAP_MAX])   # an empty first segment, then one that takes the chain over the limit
+    store._container = lambda folder, prefix: "s"
+    store._segment = lambda *a: (0, 0x68, next(sizes))
+    store._read = lambda path, offset, size: b"Smap" + bytes(4)
+    with pytest.raises(dedup.DedupError, match="over"):
+        store.stream_map(ref)
