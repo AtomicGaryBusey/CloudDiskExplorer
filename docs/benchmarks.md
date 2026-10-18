@@ -121,6 +121,21 @@ time. calibre's total time (5.9-14.2 s) is dominated by opening the image on tha
 between runs to compare; the index build time and the bytes are steady. Most vendor DMGs are still HFS+ (of nine
 tried on 2026-10-18, calibre's and Apple's SF Pro font image were APFS).
 
+## Rock Ridge continuation areas (2026-10-18)
+
+pycdlib reads each Rock Ridge continuation area (CE) with a read of its own, after the directories. To see whether
+a planner for them would help, a tree of 6,000 files in 40 folders, each with a 210-character name (so every file's
+Rock Ridge entries continue in a CE area: 6,001 of them), was mastered with xorriso 1.5.4 (`-as mkisofs -R -J
+-joliet-long`) and with genisoimage (Debian 12), and indexed cold from this Mac with 200 ms added to every request:
+
+| Image | Entries | Index built (after opening) | Requests, downloaded |
+|---|---|---|---|
+| xorriso, 16.4 MB | 6,040 | 0.1 s (1.7 s in all) | 7, 4.7 MiB |
+| genisoimage, 16.6 MB | 6,040 | 0.1 s | 5, 4.8 MiB |
+
+Both tools write the continuation areas in a block right after the directories, so the 1 MiB read-ahead that
+brings the directories brings them too (6,259 cache hits). No planner was built for them.
+
 ## Reproducing
 
 ```sh

@@ -135,8 +135,9 @@ Requested by the owner (2026-10-13). **Measured and done for ISO 9660/Joliet and
 of large public images over HTTPS was mostly round trips; planners cut LibreOffice's DMG from 16.3 s to 7.2 s and
 Ubuntu's server ISO from 4.9 s to 2.4 s ([benchmarks](docs/benchmarks.md#optical-and-apple-images-over-https-prefetch-planners-2026-10-14)).
 Not needed for UDF (a 6 GB Windows ISO indexes in 7 requests). APFS done 2026-10-18 (object map and file system
-tree, a level per batch; [benchmarks](docs/benchmarks.md#apfs-prefetch-planner-2026-10-18)). Still open: Rock Ridge
-continuation areas (CE), which pycdlib still reads one by one (none of the measured images needed many).
+tree, a level per batch; [benchmarks](docs/benchmarks.md#apfs-prefetch-planner-2026-10-18)). Rock Ridge continuation
+areas (CE): measured 2026-10-18 and not needed, since xorriso and genisoimage both put them right after the
+directories, where the read-ahead already has them ([benchmarks](docs/benchmarks.md#rock-ridge-continuation-areas-2026-10-18)).
 
 ## Research
 
