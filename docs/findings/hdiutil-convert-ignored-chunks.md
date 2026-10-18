@@ -70,6 +70,20 @@ We call it a bug in hdiutil, not a quirk of the format:
   would be a documented or at least consistent rule, such as "ignored chunks are left as they were in the target
   file".
 
+## Other output formats
+
+The same marked images converted to every format `hdiutil convert` writes, each read back attached:
+
+| Output | Stale bytes |
+|---|---|
+| UDTO (raw) | the trailing `Apple_Free` gap (25,080 to 25,083) |
+| UDRW (read-write UDIF) | that gap, and also the small ignored chunks inside the HFS+ partition in the last window (25,072 to 25,077 and 25,079): unused space inside the file system |
+| UDRO, UDCO, UDZO, UDBZ, ULFO, ULMO, UDSP (sparse image), UDSB (sparse bundle) | none: zeros, as attached |
+
+So only the two uncompressed outputs are affected, and UDRW puts the copies inside a partition too. Larger ignored
+ranges inside the partition, even ones reaching into the last window, came out as zeros in both. The copies were
+always the same image's data from 4 MiB earlier.
+
 ## Security: tested, no leak found
 
 The question was whether the stale bytes can come from outside the image being converted, which would make this
@@ -79,15 +93,19 @@ a data-disclosure issue rather than a correctness bug. Tested 2026-10-18, macOS 
 |---|---|
 | Nothing in the image ever fills the gap's buffer position (the source chunk ignored; the whole HFS+ partition ignored; everything from sector 8,000 on ignored) | zeros |
 | Converted right after other images, repeatedly | zeros or this image's own data; never another image's |
-| The image's table (plist) padded with 1, 4, 8 and 32 MiB of a marker string, parsed and freed before the buffer exists | marker absent; first-window gap zeros |
-| Output written to an HFS+ volume holding a deleted 250 MiB file of a marker, including an image whose whole 4 MiB windows are never written | marker absent; unwritten windows read zeros |
-| Output written to exFAT | the conversion fails partway, so no output to leak into |
+| The image's table (plist) padded with 1, 4, 8 and 32 MiB of a marker string, parsed and freed before the buffer exists; all eleven output formats | marker absent everywhere; first-window gap zeros |
+| Encrypted outputs (AES-256; UDRW, UDRO, UDZO, UDSP, UDSB) searched for plaintext | none: no marked sectors, no file text, no plist marker, no passphrase |
+| Output (UDTO and UDRW) written to fresh APFS and HFS+ volumes, each holding a deleted 200 MiB file of a marker that is confirmed still on the volume (about 4 million copies), including an image whose whole 4 MiB windows are never written | marker absent; unwritten windows read zeros |
+| Output written to exFAT or FAT32 | the conversion fails partway, so there is no output to leak into |
 
 So in every case the stale bytes were the same image's own decoded content from 4 MiB earlier, or zeros. They come
 from content that anyone holding the image already has. No trust boundary is crossed, so we treat this as a
-correctness (integrity) bug, not a security vulnerability. Not checked: output formats other than UDTO, encrypted
-sources or outputs, and APFS destinations other than the scratch volume the tests ran on. Not reported to Apple yet:
-whether to report it is the owner's call.
+correctness (integrity) bug, not a security vulnerability.
+
+Not tested: **encrypted sources.** On macOS 27.0.1, `hdiutil convert` asks for an encrypted source's passphrase in
+the system password window (SecurityAgent) and ignores `-stdinpass` and `-passphrase` for it, so it cannot be
+scripted. Network destinations (SMB) were not tried either. Not reported to Apple yet: whether to report it is the
+owner's call.
 
 ## Consequences
 
@@ -99,7 +117,8 @@ whether to report it is the owner's call.
   - has a different hash from the attached disk, from Cloud Disk Explorer's reading of the DMG, and probably from
     other tools that treat ignored chunks as zeros. A mismatch is not proof that either side is wrong;
   - can carry a copy of a 4 MiB-earlier fragment, up to the size of the trailing gap (a few sectors here), outside
-    every partition. A carver run over the raw image would "find" data in unpartitioned space that the image does not
+    every partition. A UDRW conversion can also put copies in small unused ranges inside a partition. A carver
+    run over the raw image would "find" data in unpartitioned space that the image does not
     hold there. It is a duplicate, not deleted or hidden data.
 - The fixtures `make-floppy.sh` and `tests/conftest.py`'s `fat_image` are converted with UDTO. Those raw files are
   test inputs, read for their files, not references for the DMG, so the conversion cannot make a test pass wrongly.
@@ -116,7 +135,7 @@ whether to report it is the owner's call.
 - **`diskutil image create from --format RAW`** gave the right bytes in the one case tried, so it is a usable raw
   conversion. One case is not a proof, so the attached disk stays the reference.
 - **Not** `hdiutil convert -format UDTO`, for whole-disk hashes. Files read from a
-  converted image are fine: the stale bytes lie outside every partition.
+  converted image are fine: the stale bytes lie outside every partition (UDTO) or in ranges the image marks as unused (UDRW).
 
 ## Reproduce
 
