@@ -5,6 +5,17 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Encrypted DMGs, sparse images and sparse bundles
+- Images made with `hdiutil create -encryption` (AES-128 and AES-256) are read (`cdexp/applecrypt.py`): `cdexp unlock
+  DISK -v image` checks the password against the image's passphrase key entries and saves it (0600), and every command
+  then decrypts the image as it reads it, about 140 MiB/s. Before, they were refused. Checked byte for byte against
+  macOS's attached reading on a compressed, a read-write and a sparse image and a sparse bundle with a deleted and a
+  shortened band (`dmg-encrypted.tar.xz`). The header's numbers (iterations, sizes, ciphers) are checked before any
+  work; 3DES-wrapped keys and certificate-only images are refused (none seen). The GUI answers `image_locked` with the
+  command to run; it has no unlock form for images yet.
+- **Fixed:** reading a file from an HFS+ volume in a sparse bundle failed (`'SparseBundleDisk' object has no attribute
+  'prefetch_ranges'`); the bundle fixture of 2eac356 was APFS, which does not take that path.
+
 ### Apple sparse images, sparse bundles and segmented DMGs
 - `.sparseimage` and `.sparsebundle` are read (`cdexp/applesparse.py`): a sparse image's band table over its
   headers, the first and the continuation ones (whose different layout was found on hdiutil's images), and a sparse
@@ -12,7 +23,7 @@ measured and validated.
   it; one never written reads as zeros). Segmented DMGs (`hdiutil segment`) open from `X.dmg` with their
   `X.NNN.dmgpart` files beside it, every part's trailer checked (number, count, segment ID); a chunk straddling
   two parts is read across them. Before, all three were refused. Each disk is byte-identical to the attached
-  image as macOS reads it (`dmg-sparse.tar.xz`). Encrypted sparse bundles are refused.
+  image as macOS reads it (`dmg-sparse.tar.xz`). Encrypted sparse bundles were refused (read since; above).
 - Found: `hdiutil convert -format UDTO` writes stale bytes into a UDZO image's "ignored" ranges, where macOS's
   attached disk (and Cloud Disk Explorer) read zeros; the new checks compare with the attached disk
   ([docs/findings/hdiutil-convert-ignored-chunks.md](docs/findings/hdiutil-convert-ignored-chunks.md)).

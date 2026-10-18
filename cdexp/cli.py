@@ -219,11 +219,47 @@ def resolve_source(name: str) -> str:
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
 
 
-def open_any(source: str):
+def _image_password(keys: dict | None) -> str | None:
+    from .applecrypt import IMAGE_LABEL
+
+    return ((keys or {}).get(IMAGE_LABEL) or {}).get("password")
+
+
+def _decrypted(disk, password: str | None):
+    """An encrypted Apple disk image (DMG or sparse image) as its decrypted data; any other disk unchanged."""
+    from . import applecrypt
+
+    header = applecrypt.read_header(disk)
+    if not applecrypt.is_encrypted(header):
+        return disk
+    if password is None:
+        disk.close()
+        raise applecrypt.ImageLocked(f"an encrypted Apple disk image ({applecrypt.describe_header(header)}): unlock "
+                                     f"it with `cdexp unlock DISK -v {applecrypt.IMAGE_LABEL}`", header)
+    try:
+        return applecrypt.EncryptedImage(disk, applecrypt.AppleCipher(header, password))
+    except applecrypt.AppleCryptError as exc:
+        disk.close()
+        raise SystemExit(f"encrypted Apple disk image: {exc}")
+
+
+def _say_encrypted(inner, disk):
+    """`inner`, read from the decrypted data `disk` of an encrypted image, describes itself as encrypted too."""
+    from .applecrypt import EncryptedImage
+
+    if inner is not disk and isinstance(disk, EncryptedImage):
+        plain = inner.describe
+        inner.describe = lambda: f"{plain()}, encrypted (AES-{disk.cipher.bits})"
+    return inner
+
+
+def open_any(source: str, keys: dict | None = None):
     """Open a disk source: URL, image path, "spaces:A+B[#Space]" (a Storage Spaces virtual disk),
     "optical:DATA[+CUE|MDS][#TRACK]" (a raw CD image and its descriptor) or "chain:CHILD+PARENT[+...]" (a
     differencing VHD or VHDX chain, child first) or "inner:SOURCE#[VOLUME:]PATH" (a file inside another source,
-    such as a VHD in a zip). VHDX, dynamic VHD and DMG files are opened as the disk inside."""
+    such as a VHD in a zip). VHDX, dynamic VHD and DMG files are opened as the disk inside. `keys` are the disk's
+    saved keys (load_keys): an encrypted Apple disk image needs its password there, under "image"."""
+    password = _image_password(keys)
     if source.startswith("inner:"):
         disk = _open_inner(source)
         try:
@@ -234,6 +270,7 @@ def open_any(source: str):
         if inner is None:
             from . import ewf, udif
 
+            disk = _decrypted(disk, password)
             if ewf.is_ewf(disk):
                 inner = _open_ewf(source, disk, nested=True)
             elif udif.is_udif(disk):
@@ -267,7 +304,7 @@ def open_any(source: str):
 
     if applesparse.is_sparse_bundle(source):   # a .sparsebundle folder, or its Info.plist (a path or URL)
         try:
-            return applesparse.SparseBundleDisk(source, _band_opener(source))
+            return applesparse.SparseBundleDisk(source, _band_opener(source), password=password)
         except applesparse.SparseError as exc:
             raise SystemExit(f"sparse bundle: {exc}")
     if source.startswith("chain:"):  # a differencing chain given explicitly: chain:CHILD+PARENT[+...]
@@ -292,13 +329,14 @@ def open_any(source: str):
         raise SystemExit(str(exc))
     if inner is not None:
         return inner
+    disk = _decrypted(disk, password)   # an encrypted DMG or sparse image: what is inside is one of the others
     reason = udif.encrypted_reason(disk)
     if reason:
         disk.close()
         raise SystemExit(f"DMG: {reason}")
     if applesparse.is_sparse_image(disk):   # a .sparseimage: the disk in bands, only those written stored
         try:
-            return applesparse.SparseImageDisk(disk)
+            return _say_encrypted(applesparse.SparseImageDisk(disk), disk)
         except applesparse.SparseError as exc:
             disk.close()
             raise SystemExit(f"sparse image: {exc}")
@@ -316,11 +354,11 @@ def open_any(source: str):
             except (OSError, RemoteError) as exc:
                 raise SystemExit(f"DMG: a {count}-part segmented image, but a part is missing or unreadable: {exc}")
         try:
-            return udif.UdifDisk(disk)
+            return _say_encrypted(udif.UdifDisk(disk), disk)
         except udif.UdifError as exc:
             disk.close()
             raise SystemExit(f"DMG: {exc}")
-    return _open_floppy(disk)
+    return _say_encrypted(_open_floppy(disk), disk)
 
 
 def _band_opener(source: str):
@@ -608,8 +646,13 @@ class Session:
 
     def __init__(self, args, need_volume=True):
         self.source = resolve_source(args.disk)
-        self.disk = open_any(self.source)
         self.keys = load_keys(args.disk)
+        from .applecrypt import ImageLocked
+
+        try:
+            self.disk = open_any(self.source, self.keys)
+        except ImageLocked as exc:
+            raise SystemExit(str(exc).replace("DISK", _describe(args.disk))) from None   # never a SAS token
         self.volume = None
         if need_volume:
             try:
@@ -1511,20 +1554,20 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     log(str(session.disk.stats))
     return len(targets) - copied
 
-def _read_password(args) -> list[str]:
-    """Archive passwords: from a file or standard input (one per line, tried in order: members of one archive can
-    have different passwords), or one typed at a prompt. Never taken as a command-line argument, which other users
-    and shell histories can see."""
+def _read_password(args, what: str = "archive") -> list[str]:
+    """Archive or image passwords: from a file or standard input (one per line, tried in order: members of one
+    archive can have different passwords), or one typed at a prompt. Never taken as a command-line argument, which
+    other users and shell histories can see."""
     if args.password_file:
         lines = Path(args.password_file).expanduser().read_text(encoding="utf-8").splitlines()
     elif args.password_stdin:
         lines = [line.rstrip("\r\n") for line in sys.stdin]
     elif not sys.stdin.isatty():
-        raise SystemExit("give the archive password with --password-file FILE or --password-stdin")
+        raise SystemExit(f"give the {what} password with --password-file FILE or --password-stdin")
     else:
         import getpass
 
-        lines = [getpass.getpass("archive password: ")]
+        lines = [getpass.getpass(f"{what} password: ")]
     passwords = [line for line in lines if line]
     if not passwords:
         raise SystemExit("no password given")
@@ -1547,10 +1590,50 @@ def _unlock_archive(args, disk, vol) -> None:
     disk.close()
 
 
+def _unlock_image(args, source: str) -> None:
+    """Check and save the password of an encrypted Apple disk image (DMG, sparse image, sparse bundle)."""
+    from .applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked
+
+    try:
+        disk = open_any(source)   # without keys: an encrypted image is refused, with its header
+    except ImageLocked as exc:
+        header = exc.header
+    else:
+        disk.close()
+        raise SystemExit(f"{_describe(args.disk)} is not an encrypted Apple disk image; -v {IMAGE_LABEL} is for those")
+    problem = None
+    for password in _read_password(args, "image"):
+        try:
+            AppleCipher(header, password)
+        except AppleCryptError as exc:
+            problem = exc
+            continue
+        key = {"password": password}
+        disk = open_any(source, {IMAGE_LABEL: key})
+        try:
+            labels = [v.label for v in volumes(disk, detect=False)]
+            log(f"unlocked: {disk.describe()}; volumes {', '.join(map(_printable, labels)) or 'none found'}")
+        finally:
+            disk.close()
+        log(f"password saved to {save_key(args.disk, IMAGE_LABEL, key)} (mode 0600)")
+        return
+    raise SystemExit(f"encrypted Apple disk image: {problem}")
+
+
 def cmd_unlock(args):
-    """Verify and save a key for an encrypted volume (BitLocker or LUKS), or the password of an archive."""
+    """Verify and save a key for an encrypted volume (BitLocker or LUKS), the password of an archive, or the password
+    of an encrypted Apple disk image (`-v image`)."""
+    from .applecrypt import IMAGE_LABEL, ImageLocked
+
     source = resolve_source(args.disk)
-    disk = open_any(source)
+    if args.volume == IMAGE_LABEL:
+        return _unlock_image(args, source)
+    try:
+        disk = open_any(source, load_keys(args.disk))
+    except ImageLocked:
+        shown = _describe(args.disk)   # never a SAS token
+        raise SystemExit(f"{shown} is an encrypted Apple disk image; unlock it first with "
+                         f"`cdexp unlock {shown} -v {IMAGE_LABEL}`")
     vols = {v.label: v for v in volumes(disk, detect=False)}
     vol = vols.get(args.volume)
     if vol is None:
@@ -1558,7 +1641,8 @@ def cmd_unlock(args):
     if (vol.tree or "").startswith("archive:"):
         return _unlock_archive(args, disk, vol)
     if args.password_file or args.password_stdin:
-        raise SystemExit("--password-file and --password-stdin are for archives; this volume is not one")
+        raise SystemExit("--password-file and --password-stdin are for archives and encrypted Apple disk images "
+                         "(-v image); this volume is neither")
     vol.encryption = detect_encryption(vol.fh)
     header_ref = None
     if vol.encryption == "bitlocker":
@@ -3004,17 +3088,21 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--no-streams", action="store_true",
                    help="NTFS: skip alternate data streams (exported by default as NAME[STREAM])")
 
-    p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume, or an archive's password")
+    p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume, an archive's password, "
+                                      "or an encrypted Apple disk image's password (-v image)")
     p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
-    p.add_argument("-v", "--volume", required=True, help="volume label from `info`")
+    p.add_argument("-v", "--volume", required=True,
+                   help="volume label from `info`; `image` for an encrypted DMG, sparse image or sparse bundle")
     p.add_argument("--bek", help="BitLocker external key file (.BEK)")
     p.add_argument("--recovery-password", help="BitLocker 48-digit recovery password")
     p.add_argument("--passphrase", help="LUKS passphrase")
     p.add_argument("--password-file", metavar="FILE",
-                   help="archives (zip, 7z, RAR): a file holding the password, or several, one per line (without these "
-                        "two options, one password is asked for at a prompt)")
+                   help="archives (zip, 7z, RAR) and encrypted Apple disk images (-v image): a file holding the "
+                        "password, or several, one per line (without these two options, one password is asked for at "
+                        "a prompt)")
     p.add_argument("--password-stdin", action="store_true",
-                   help="archives: read the password (or several, one per line) from standard input")
+                   help="archives and encrypted Apple disk images: read the password (or several, one per line) "
+                        "from standard input")
     p.add_argument("--keyfile", help="LUKS key file")
     p.add_argument("--keyvault", action="store_true", help="fetch the Azure Disk Encryption key from Key Vault")
     p.add_argument("--snapshot", help="with --keyvault: snapshot name or ID (default: from `azure open`)")

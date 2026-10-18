@@ -135,7 +135,17 @@ fills a UDZO image's "ignored" chunks with stale bytes (4 sectors copied from 4 
 run) where the attached disk reads zeros, as Cloud Disk Explorer does; whole-disk checks now use the attached
 device. Details, conditions and consequences: [hdiutil-convert-ignored-chunks.md](../findings/hdiutil-convert-ignored-chunks.md).
 
-Not verified or not built: encrypted DMGs, APFS volumes and sparse bundles, DMGs with only a resource fork (very old images), HFS+ resource forks and extended
+Encrypted DMGs, sparse images and sparse bundles (2026-10-18, `cdexp/applecrypt.py`): the "encrcdsa" version 2
+format (VileFault, vfdecrypt) as hdiutil writes it on macOS 27: PBKDF2-SHA1 unwraps an AES-192-wrapped key blob (the
+data key, an HMAC-SHA1 key and "CKIE"), and the data is AES-CBC per 512-byte block, each IV from an HMAC of the
+block's number. Found on the way: the unwrapped blob ends "CKIE" with a NUL; an encrypted read-write image holds the
+disk itself (no UDIF inside); in a sparse bundle each band file is encrypted on its own, its blocks numbered from 0
+(numbering them by their place in the disk decrypts band 0 only), and a band missing or cut short still reads as zeros
+past what is there. Each decrypted disk (AES-128 and -256; UDZO, read-write, sparse image, sparse bundle with a
+deleted and a shortened band) is byte-identical to the attached image as macOS reads it.
+
+Not verified or not built: encrypted APFS volumes, keys wrapped with 3DES (older images) or opening by certificate,
+DMGs with only a resource fork (very old images), HFS+ resource forks and extended
 attributes in the index, APFS snapshots, Macs' real system disks (Data/System volume groups, firmlinks).
 
 ## Step 4, part 1 as built: NRG and CloneCD

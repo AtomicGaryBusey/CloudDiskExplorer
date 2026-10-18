@@ -13,7 +13,8 @@ Both keep the disk in bands (1 MiB and 8 MiB by default) and store only the band
 - A sparse bundle is a folder: Info.plist (`band-size`, `size`, the bundle type) and bands/, one file per band named
   by its number in hexadecimal; a band file that is missing, or shorter than a band, reads as zeros past its end. It
   is opened from the folder or from its Info.plist (a URL works too: the bands are its siblings under bands/).
-  An encrypted bundle (its token file holds the key material) is refused.
+  An encrypted bundle's token file holds the encryption header, and each band file is encrypted on its own, its
+  blocks numbered from 0 (cdexp/applecrypt.py); a band never written still reads as zeros.
 
 Each was checked against the image as macOS attaches it, the whole disk byte for byte (tests/test_dmg.py); not
 against `hdiutil convert -format UDTO`, which writes stale bytes in places (docs/findings/hdiutil-convert-ignored-chunks.md).
@@ -93,6 +94,11 @@ class _BandDisk(io.RawIOBase):
 
     def _read_band(self, n: int, inside: int, length: int) -> bytes:
         raise NotImplementedError
+
+    def prefetch_ranges(self, ranges, progress=None) -> int:
+        """Nothing fetched ahead (a sparse bundle's bands are separate files); every disk has this, callers rely
+        on it (an HFS+ volume's file reads did not have it before 2026-10-18)."""
+        return 0
 
 
 class SparseImageDisk(_BandDisk):
@@ -198,9 +204,10 @@ class SparseImageDisk(_BandDisk):
 
 class SparseBundleDisk(_BandDisk):
     """The disk inside a .sparsebundle, from its Info.plist (a path or URL; a local bundle folder works too).
-    `open_band(source)` opens a band (a path or URL) as a file object, or returns None when it does not exist."""
+    `open_band(source)` opens a band (a path or URL) as a file object, or returns None when it does not exist.
+    `password` decrypts an encrypted bundle; without it one is refused with applecrypt.ImageLocked."""
 
-    def __init__(self, info: str, open_band, max_open: int = 16):
+    def __init__(self, info: str, open_band, max_open: int = 16, password: str | None = None):
         from .parts import sibling
 
         from .blob import Stats
@@ -234,16 +241,28 @@ class SparseBundleDisk(_BandDisk):
         if not isinstance(band, int) or not isinstance(size, int) or not 0 < band <= MAX_BAND \
                 or not 0 < size <= MAX_SIZE or band % SECTOR or size % SECTOR:
             raise SparseError(f"sparse bundle of {size} bytes in bands of {band}")
+        from . import applecrypt
+
+        self._cipher = None
         token = opened(sibling(info, "token"))
         if token is not None:
             try:
-                token.seek(0)
-                encrypted = bool(token.read(8))
+                header = applecrypt.read_header(token)
             finally:
                 token.close()
-            if encrypted:
-                raise SparseError("an encrypted sparse bundle (its token file holds the key material): not "
-                                  "supported yet")
+            if header and not applecrypt.is_encrypted(header):
+                raise SparseError("a sparse bundle whose token file is not an encryption header (encrcdsa)")
+            if header:
+                if password is None:
+                    raise applecrypt.ImageLocked(f"an encrypted sparse bundle ({applecrypt.describe_header(header)}): "
+                                                 f"unlock it with `cdexp unlock DISK -v image`", header)
+                try:
+                    self._cipher = applecrypt.AppleCipher(header, password)
+                except applecrypt.AppleCryptError as exc:
+                    raise SparseError(f"encrypted sparse bundle: {exc}") from None
+                if band % self._cipher.block:
+                    raise SparseError(f"an encrypted sparse bundle of {band}-byte bands in "
+                                      f"{self._cipher.block}-byte blocks")
         super().__init__(size, band)
         self._open_band = opened
         self._band_path = lambda n: sibling(info, f"bands/{n:x}")
@@ -252,7 +271,8 @@ class SparseBundleDisk(_BandDisk):
         self.missing = 0
 
     def describe(self) -> str:
-        return f"Apple sparse bundle, {self.size / (1 << 30):.2f} GiB, {self.band >> 20} MiB bands"
+        encrypted = f", encrypted (AES-{self._cipher.bits})" if self._cipher else ""
+        return f"Apple sparse bundle, {self.size / (1 << 30):.2f} GiB, {self.band >> 20} MiB bands{encrypted}"
 
     def _handle(self, n: int):
         if n in self._open:
@@ -272,8 +292,15 @@ class SparseBundleDisk(_BandDisk):
         fh = self._handle(n)
         if fh is None:
             return b""
-        fh.seek(inside)
-        return fh.read(length)
+        if self._cipher is None:
+            fh.seek(inside)
+            return fh.read(length)
+        block = self._cipher.block   # whole blocks, numbered from the band's start (each band is encrypted alone)
+        start = inside // block * block
+        fh.seek(start)
+        data = fh.read(-(-(inside + length) // block) * block - start)
+        plain = self._cipher.decrypt(start // block, data[:len(data) // block * block])
+        return plain[inside - start:inside - start + length]
 
     def close(self):
         opened = getattr(self, "_open", {})   # not there when the bundle was refused while being opened

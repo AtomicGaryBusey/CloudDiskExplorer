@@ -961,7 +961,7 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
             name, _, label = spec.rpartition(":") if ":" in spec and not spec.startswith(("http:", "https:")) \
                 else (spec, "", "")
             name = name or spec
-            other = cli.open_any(cli.resolve_source(name))
+            other = cli.open_any(cli.resolve_source(name), cli.load_keys(name))
             opened.append(other)
             # The name labels the copy in the report: never a SAS token.
             shown = redact(name) if name.startswith(("http:", "https:")) else name

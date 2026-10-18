@@ -130,7 +130,7 @@ def encrypted_reason(fh) -> str | None:
     fh.seek(0)
     head = fh.read(8)
     if head[:8] == b"encrcdsa":
-        return "an encrypted DMG (encrcdsa, AES): not supported yet"
+        return "an encrypted DMG (encrcdsa, AES): unlock it with `cdexp unlock DISK -v image`"
     if head[:4] == b"AEA1":
         return "an Apple Encrypted Archive (AEA): not supported yet"
     return None

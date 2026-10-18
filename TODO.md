@@ -117,8 +117,10 @@ and real UDF 2.50 metadata-partition media (Blu-ray).
 Step 2 done (2026-10-13): BIN/CUE and MDF/MDS. Still open there: real Alcohol-written MDS files,
 multi-FILE cue sheets from real rips. (CD-Extra second-session data: done in step 4 for MDS and CCD.)
 Step 3 done (2026-10-13): DMG with HFS+ and APFS; sparse images, sparse bundles and segmented DMGs on 2026-10-18
-(each disk checked whole against macOS's own reading of the attached image). Still open there: encrypted DMGs and
-APFS volumes, encrypted sparse bundles, resource forks/xattrs, real Mac system disks.
+(each disk checked whole against macOS's own reading of the attached image); encrypted DMGs, sparse images and sparse
+bundles on 2026-10-18 (`cdexp unlock DISK -v image`; checked the same way). Still open there: an image unlock form in
+the GUI (the GUI says to use the CLI), keys wrapped with 3DES or opening by certificate (no sample), encrypted APFS
+volumes, resource forks/xattrs, real Mac system disks.
 Step 4: NRG and CCD done (2026-10-13), and later-session data tracks (CD-Extra) for MDS and CCD, then NRG and
 CUE (2026-10-17; a cue sheet's sessions need a FILE per session, as in redump's dumps). Still to do: a real
 multi-session NRG or cue sheet from Nero, ImgBurn or redump to check against (the test images are our own, read the

@@ -2,7 +2,8 @@
 (cdexp/apple.py: HFS+, APFS).
 
 Fixtures from tests/fixtures/make-dmg.sh (macOS hdiutil): HFS+ with zlib, ADC and bzip2 chunks, APFS with
-LZFSE and LZMA chunks, and an AES-encrypted image. On 2026-10-13 the decompressed disks of twelve such images
+LZFSE and LZMA chunks, and an AES-encrypted image (and make-dmg-encrypted.sh: encrypted DMGs, sparse images and
+sparse bundles; see the section below). On 2026-10-13 the decompressed disks of twelve such images
 (six chunk formats x HFS+/APFS) were byte-identical to hdiutil's own raw conversion (UDTO). The sparse and
 segmented images of make-dmg-sparse.sh are checked against the attached image instead, since that conversion fills
 "ignored" chunks with stale bytes (docs/findings/hdiutil-convert-ignored-chunks.md).
@@ -28,7 +29,7 @@ pytest.importorskip("pyfshfs")
 pytest.importorskip("dissect.apfs")
 pytest.importorskip("lzfse")
 
-from cdexp import applesparse, cli, files, index, udif  # noqa: E402
+from cdexp import applecrypt, applesparse, cli, files, index, udif  # noqa: E402
 from cdexp.disk import get_volume, volumes  # noqa: E402
 
 from test_gui import env, server, vol_url  # noqa: E402,F401 (fixtures)
@@ -65,8 +66,8 @@ def test_apfs_volumes_are_listed_with_names(env):  # noqa: F811
     assert any("APFS container" in v.description for v in vols)
 
 
-def test_encrypted_dmg_is_refused_with_a_reason(env):  # noqa: F811
-    with pytest.raises(SystemExit, match="encrypted DMG"):
+def test_encrypted_dmg_without_its_password_says_how_to_unlock_it(env):  # noqa: F811
+    with pytest.raises(applecrypt.ImageLocked, match=r"encrypted Apple disk image \(AES-128\).*cdexp unlock DISK -v image"):
         cli.open_any(str(FIXTURES / "dmg-encrypted.dmg"))
 
 
@@ -403,3 +404,112 @@ def test_sparse_bundle_over_https_reads_missing_bands_as_zeros(sparse_dir, env):
         assert disk.stats.requests > 0
     finally:
         server.shutdown()
+
+
+# -- Encrypted images --------------------------------------------------------------------------------------------
+#
+# tests/fixtures/dmg-encrypted.tar.xz (make-dmg-encrypted.sh, hdiutil create -encryption, test-only password): an
+# AES-256 UDZO image, an AES-128 read-write image, an AES-256 sparse image in 4 KiB bands and an AES-256 sparse bundle
+# with one band deleted and one cut short. dmg-encrypted.json has each disk as macOS reads it attached (with the
+# password on standard input) and the tree's SHA-256s; dmg-encrypted.dmg (make-dmg.sh, password "test") is in it too.
+
+ENCRYPTED = json.loads((FIXTURES / "dmg-encrypted.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def encrypted_dir(tmp_path_factory):
+    out = tmp_path_factory.mktemp("dmg-encrypted")
+    with lzma.open(FIXTURES / "dmg-encrypted.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(out, filter="data")
+    shutil.copy(FIXTURES / "dmg-encrypted.dmg", out)
+    return out
+
+
+@pytest.mark.parametrize("name", list(ENCRYPTED["images"]))
+def test_encrypted_images_decrypt_as_macos_reads_them(encrypted_dir, name, env, tmp_path):  # noqa: F811
+    want = ENCRYPTED["images"][name]
+    password = want.get("password", ENCRYPTED["password"])
+    disk = cli.open_any(str(encrypted_dir / name), {"image": {"password": password}})
+    assert "encrypted (AES-" in disk.describe()
+    assert disk.size == want["raw_size"] and _whole(disk) == want["raw_sha256"]
+    if name == "dmg-encrypted.dmg":   # make-dmg.sh's tree, checked with the other DMGs
+        return
+    volume = get_volume(disk, next(v.label for v in volumes(disk) if v.fs_type == "hfs"))
+    db = tmp_path / "index.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    for path, sha in ENCRYPTED["files"].items():
+        entry = idx.lookup(path)
+        assert entry is not None, f"{name}: {path!r} missing"
+        assert hashlib.sha256(b"".join(files.stream(volume, disk, entry))).hexdigest() == sha, f"{name}: {path!r}"
+
+
+def test_encrypted_images_refuse_a_wrong_password_and_name_the_way_in(encrypted_dir, env):  # noqa: F811
+    for name in ("e256-udzo.dmg", "e256-hfs.sparseimage", "e256-hfs.sparsebundle"):
+        with pytest.raises(applecrypt.ImageLocked, match="AES-256.*cdexp unlock DISK -v image"):
+            cli.open_any(str(encrypted_dir / name))
+        with pytest.raises(SystemExit, match="does not unlock this image"):
+            cli.open_any(str(encrypted_dir / name), {"image": {"password": "wrong"}})
+
+
+def test_unlock_an_encrypted_image_from_the_cli(encrypted_dir, env, monkeypatch, capsys):  # noqa: F811
+    cli.main(["add", "sealed", str(encrypted_dir / "e256-hfs.sparsebundle")])
+    with pytest.raises(SystemExit, match="cdexp unlock sealed -v image"):
+        cli.main(["ls", "sealed", "/"])
+    with pytest.raises(SystemExit, match="unlock it first with `cdexp unlock sealed -v image`"):
+        cli.main(["unlock", "sealed", "-v", "0", "--passphrase", "x"])
+    monkeypatch.setattr("sys.stdin", io.StringIO("wrong\n"))
+    with pytest.raises(SystemExit, match="does not unlock"):
+        cli.main(["unlock", "sealed", "-v", "image", "--password-stdin"])
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"wrong\n{ENCRYPTED['password']}\n"))   # tried in order
+    cli.main(["unlock", "sealed", "-v", "image", "--password-stdin"])
+    saved = json.loads(next((env / "config" / "keys").glob("*.json")).read_text(encoding="utf-8"))
+    assert saved["volumes"]["image"] == {"password": ENCRYPTED["password"]}
+    capsys.readouterr()
+    cli.main(["cat", "sealed", "/hello.txt"])
+    assert capsys.readouterr().out == "hello encrypted\n"
+    cli.main(["add", "plain", str(FIXTURES / "dmg-hfs-zlib.dmg")])
+    monkeypatch.setattr("sys.stdin", io.StringIO("x\n"))
+    with pytest.raises(SystemExit, match="not an encrypted Apple disk image"):
+        cli.main(["unlock", "plain", "-v", "image", "--password-stdin"])
+
+
+def test_gui_says_an_encrypted_image_is_locked(encrypted_dir, env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "gui-sealed", "url": str(encrypted_dir / "e256-udzo.dmg")}, expect=201)
+    body = server.json("GET", "/api/disks/gui-sealed", expect=423)
+    assert body["code"] == "image_locked" and body["unlock"] == "cdexp unlock gui-sealed -v image"
+    cli.save_key("gui-sealed", "image", {"password": ENCRYPTED["password"]})   # as `cdexp unlock` does
+    vols = server.json("GET", "/api/disks/gui-sealed")["volumes"]
+    assert any(v["fs_type"] == "hfs" for v in vols)
+
+
+def _header(encrypted_dir, name="e256-udzo.dmg") -> bytearray:
+    with open(encrypted_dir / name, "rb") as fh:
+        return bytearray(applecrypt.read_header(fh))
+
+
+def test_crafted_encryption_headers_are_refused(encrypted_dir):
+    """Every field that steers the work (the iteration count, sizes, ciphers) is checked before it is used."""
+    head = _header(encrypted_dir)
+    entry = struct.unpack_from(">Q", head, 0x50)[0]
+    cases = {
+        "version 1": (8, ">I", 1),
+        "cipher 0x00000011": (0x14, ">I", 17),
+        "7-byte blocks": (0x34, ">I", 7),
+        "1000 key entries": (0x48, ">I", 1000),
+        "4000000000 iterations": (entry + 8, ">I", 4_000_000_000),
+        "33-byte salt": (entry + 12, ">I", 33),
+        "wrapped with 3DES": (entry + 88, ">I", 17),
+        "no passphrase key entry": (0x4C, ">I", 2),
+    }
+    for message, (at, fmt, value) in cases.items():
+        crafted = bytearray(head)
+        struct.pack_into(fmt, crafted, at, value)
+        with pytest.raises(applecrypt.AppleCryptError) as raised:
+            applecrypt.AppleCipher(bytes(crafted), ENCRYPTED["password"])
+        assert message in str(raised.value), message
+    # a key entry that points past the header is not read
+    crafted = bytearray(head)
+    struct.pack_into(">Q", crafted, 0x50, len(head))
+    with pytest.raises(applecrypt.AppleCryptError, match="shorter than its fields"):
+        applecrypt.AppleCipher(bytes(crafted), ENCRYPTED["password"])

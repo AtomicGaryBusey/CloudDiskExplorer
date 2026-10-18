@@ -659,8 +659,13 @@ class Library:
             if sources[name].startswith("@") and not source.startswith(("http://", "https://")):
                 # The file did not hold a URL. Don't treat its contents as a path (or echo them).
                 raise ApiError(502, f"the file saved for {name!r} does not contain an http(s) URL", "open_failed")
+            from ..applecrypt import IMAGE_LABEL, ImageLocked
+
             try:
-                disk = cli.open_any(source)
+                disk = cli.open_any(source, cli.load_keys(name))
+            except ImageLocked as exc:
+                raise ApiError(423, f"{scrub(exc).replace('DISK', name)} (from a terminal: the GUI has no image "
+                                    f"unlock yet)", "image_locked", unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
             except SystemExit as exc:
                 raise ApiError(404, scrub(exc), "no_disk") from None
             except Exception as exc:

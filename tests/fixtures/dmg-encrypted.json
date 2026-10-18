@@ -1,0 +1,31 @@
+{
+  "password": "cdexp-test-only",
+  "files": {
+    "/hello.txt": "e55b40b1c3f88502910063b5a952be0bbe500275ca34d2620d81d288ed99fb3d",
+    "/random.bin": "17f4eac03b7ba48830523881f5de6458e5c5f4a193a954f639ae21d732c93764",
+    "/sub/nested.txt": "370a8c04b8a65bb4494275eec227f1b694db04c76da6b0b8ae88ed1ab19790a3"
+  },
+  "images": {
+    "e256-udzo.dmg": {
+      "raw_size": 2012672,
+      "raw_sha256": "dc60b3e585799fbe708414e211c7eec8f0c6443b7c367262c1c5b27808f9abaa"
+    },
+    "e128-udrw.dmg": {
+      "raw_size": 1048576,
+      "raw_sha256": "76c9bf0e3e1409584930e046faee6b95c2a68fe12cdb9c4fe54fbb6896d6d971"
+    },
+    "e256-hfs.sparseimage": {
+      "raw_size": 2097152,
+      "raw_sha256": "594ae9f16d02673f0295a5e75c0f9c949236b9f341b1f77295a97bda8edb3350"
+    },
+    "e256-hfs.sparsebundle": {
+      "raw_size": 4194304,
+      "raw_sha256": "ba9eb98a647972d82f4a714f5752c2ae66dc4bc83c7be0bde825b05c0b4ae7ca"
+    },
+    "dmg-encrypted.dmg": {
+      "raw_size": 2136064,
+      "raw_sha256": "ccd9830ed9bd6bccfcaf12d22b794c38153b5809dde249f8392df6cdb197917c",
+      "password": "test"
+    }
+  }
+}

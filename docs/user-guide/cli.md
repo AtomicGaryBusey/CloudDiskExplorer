@@ -198,8 +198,9 @@ replaying them before reading; Cloud Disk Explorer replays them in memory and ne
 copy is crash-consistent at best.
 
 A DMG (Apple disk image) is recognized by the `koly` trailer at its end, whatever its source, and the
-disk inside it is opened instead. An encrypted DMG stops the command with
-`DMG: an encrypted DMG (encrcdsa, AES): not supported yet`.
+disk inside it is opened instead. An encrypted DMG, sparse image or sparse bundle stops the command with
+`an encrypted Apple disk image (AES-256): unlock it with ...`, naming the `cdexp unlock NAME -v image` command, until
+its password is saved (see [unlock](#unlock)); then it opens like an unencrypted one.
 
 Otherwise the command fails with `unknown disk 'NAME'; add it with ...`.
 
@@ -363,7 +364,8 @@ and a **sparse bundle** open the same way; give a bundle as its folder or as the
 (`https://.../Disk.sparsebundle/Info.plist?SAS`), and its band files are read from `bands/` beside it, a band that
 was never written (missing, or a 404) reading as zeros. A **segmented DMG** (`hdiutil segment`) is opened from its
 first part, `X.dmg`, with `X.002.dmgpart` ... beside it; each part's trailer must name it, in order, with one
-segment ID. Not yet: encrypted DMGs, APFS volumes and sparse bundles.
+segment ID. Encrypted ones (`hdiutil create -encryption`, AES-128 or AES-256) open once their password is saved with
+`cdexp unlock NAME -v image` (see [unlock](#unlock)). Not yet: encrypted APFS volumes.
 
 Volume labels that contain `:` or `/` are fine on the command line. A label of plain letters, digits, `.` and
 `-` names its index file as it is (`index-0.sqlite`); any other label is written with `_` for the other
@@ -1915,15 +1917,38 @@ to stderr.
 
 ### unlock
 
-Verify a key for a BitLocker or LUKS volume, or the password of an archive, and save it, so other commands (and
-the GUI) can read the volume.
+Verify a key for a BitLocker or LUKS volume, the password of an archive, or the password of an encrypted Apple disk
+image, and save it, so other commands (and the GUI) can read the volume.
 
 ```
 cdexp unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase PASSPHRASE
                        | --keyfile FILE | --keyvault [--snapshot SNAPSHOT] | --vault VAULT)
                        [--header LABEL:PATH] DISK
 cdexp unlock -v 0 [--password-file FILE | --password-stdin] ARCHIVE
+cdexp unlock -v image [--password-file FILE | --password-stdin] DISK
 ```
+
+**An encrypted Apple disk image** (a DMG, sparse image or sparse bundle made with `hdiutil create -encryption`,
+AES-128 or AES-256) is unlocked as a whole, before any volume, with the label `image`. The password is read as an
+archive's is (from `FILE`, standard input, or a prompt; never an argument), checked against the image's passphrase
+key entries, and saved with mode 0600. Every command then decrypts the image as it reads it, and the volumes inside
+can be listed, indexed and read like any other (a BitLocker or LUKS volume inside would be unlocked by its own label
+as usual):
+
+```sh
+cdexp add evidence /cases/42/Laptop.sparsebundle
+cdexp unlock evidence -v image --password-file case42.pw
+# unlocked: Apple sparse bundle, 0.50 GiB, 8 MiB bands, encrypted (AES-256); volumes 0
+# password saved to ~/.config/clouddiskexplorer/keys/....json (mode 0600)
+cdexp ls evidence /
+```
+
+Only the encrypted image is read; decryption happens on your machine, at about 140 MiB/s. Before a password is tried,
+the header's numbers are checked: version 2, AES, blocks of 16 bytes to 1 MiB, at most 64 key entries and 10 million
+PBKDF2 iterations (hdiutil uses 300,000 to 500,000). Images whose key is wrapped with 3DES (said to be used by older
+macOS versions) and images that open only with a certificate are refused with the reason, as no sample has been seen.
+Each decrypted disk was checked byte for byte against macOS's own reading of the attached image
+(`tests/fixtures/make-dmg-encrypted.sh`).
 
 For an archive (zip encrypted with ZipCrypto or WinZip AES, 7z with AES-256, RAR 3/4 or RAR 5 with AES, file
 lists too), the passwords are read from `FILE` or standard input, one per line and tried in order (members of
@@ -1959,8 +1984,8 @@ certificate-only archives are listed with the reason, not decrypted (no sample t
 | `--keyvault` | both | Fetch the Azure Disk Encryption secret for the snapshot from Key Vault, using `az` |
 | `--snapshot SNAPSHOT` | `--keyvault` | Snapshot name or resource ID. Default: the snapshot recorded by `azure open` for this `DISK` name. |
 | `--vault VAULT` | both | Try every Azure Disk Encryption secret in the Key Vault `VAULT` until one unlocks the volume. For volumes whose snapshot carries no encryption settings. |
-| `--password-file FILE` | archives | The archive's passwords, one per line of `FILE` |
-| `--password-stdin` | archives | The archive's passwords, one per line of standard input. Without either option one password is asked for at a prompt |
+| `--password-file FILE` | archives, `-v image` | The passwords, one per line of `FILE` |
+| `--password-stdin` | archives, `-v image` | The passwords, one per line of standard input. Without either option one password is asked for at a prompt |
 | `--header LABEL:PATH` | LUKS | A detached LUKS header: the file `PATH` on volume `LABEL` of the same disk. Found automatically for Azure Disk Encryption, so you normally leave it out. With `--header`, the volume is treated as LUKS. |
 
 If several key options are given, the first in the order above is used.
@@ -2723,7 +2748,7 @@ These are current behaviors to be aware of:
   earlier contents of a file written to since it was optimized are kept in the
   chunk store and can be read (`cat --before-recall`). See [findings](../findings/data-deduplication.md).
 - **Cloud placeholder** files are reported as unreadable (their data is elsewhere).
-- **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, encrypted DMGs, APFS volumes and sparse bundles are not read yet. Images written by
+- **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, and encrypted APFS volumes are not read yet. Images written by
   Alcohol 120%, Nero, CloneCD or DiscJuggler themselves have not been tested; their formats were checked against CDEmu's
   libmirage.
 - **Google Cloud:** a disk left by a reader that reached its time limit is billed until `gcp close` or

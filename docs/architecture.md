@@ -179,8 +179,13 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
   VHDX, VHD and DMG checks. Inside `inner:`, only a one-segment E01 can be read. `ewf.refusal` names L01 and
   EWF2 images, which are refused. The image's `evidence` (case details, stored hashes, unread sectors) feeds
   `cli.evidence_lines` (`info`, the GUI's layout) and `ops.run_check_image` (`check-image`).
+- An encrypted Apple disk image (an `encrcdsa` header at its start: DMG or sparse image) is first wrapped in
+  `applecrypt.EncryptedImage` with the password saved under the disk's `image` key (`cli._decrypted`); without one,
+  `applecrypt.ImageLocked` (a SystemExit) carries the header for `cdexp unlock DISK -v image` to check a password
+  against. An encrypted sparse bundle's header is its `token` file, and `applesparse.SparseBundleDisk` decrypts each
+  band itself. `open_any(source, keys)` takes the disk's saved keys for this.
 - Any source whose last 512 bytes are a UDIF `koly` trailer is wrapped in `udif.UdifDisk` (an Apple disk
-  image); an encrypted DMG (`encrcdsa`, `AEA1`) is refused with the reason.
+  image); an Apple Encrypted Archive (`AEA1`) is refused with the reason.
 - An ImageDisk (`.imd`) or Teledisk (`.td0`) floppy image is read as the sector image inside it
   (`floppy.open_container`, `_open_floppy`).
 

@@ -499,8 +499,10 @@ with range support); only the parts you browse are read.
 - **DMG** images are decompressed chunk by chunk as they are read. Inside, an **HFS+** volume shows as
   `HFS+`, and each volume of an **APFS** container as its own volume `LABEL:apfsN` (the container
   partition is marked `(APFS container)`; the volume's name is in its description). These need the
-  optional `[apple]` install extra. An encrypted DMG cannot be opened (the disk shows
-  "DMG: an encrypted DMG ..."); an encrypted APFS volume is listed, marked not readable yet.
+  optional `[apple]` install extra. An encrypted DMG, sparse image or sparse bundle opens once its password is saved
+  with `cdexp unlock NAME -v image` in a terminal (the GUI has no form for it yet; until then the disk shows "an
+  encrypted Apple disk image ... unlock it with cdexp unlock NAME -v image"); an encrypted APFS volume is listed,
+  marked not readable yet.
 
 Details, verification and what is not supported yet: [cli.md](cli.md) and
 [design/optical-and-apple-images.md](../design/optical-and-apple-images.md).
@@ -714,7 +716,7 @@ See [SECURITY.md](../../SECURITY.md) for the full threat model.
 | "This page needs its session link" | The tab has no token. Use the link from the current `cdexp gui` run, or restart it. |
 | "Cannot reach the Cloud Disk Explorer server. Is it still running?" | The server stopped. Restart `cdexp gui` and open the new link. |
 | A disk shows "Can't open: ..." | The disk overview's hint depends on the error. An Azure SAS URL expired or is wrong: renew it (`cdexp azure renew NAME`) or add the disk again under the same name with a new URL. An EBS snapshot (`EBS` or `aws:` in the error): the AWS sign-in expired; run `aws login` (or `aws sso login`). A Google Cloud disk (`gcp`, `IAP` or `reader VM` in the error): check that gcloud is signed in and the reader VM is running (Google deletes it at its time limit; open the snapshot again). Or the image path no longer exists. Then **Refresh** (or click the error). |
-| "DMG: an encrypted DMG ..." | Encrypted DMGs are not supported yet. |
+| "an encrypted Apple disk image ..." | Save its password from a terminal with `cdexp unlock NAME -v image`, then **Refresh** the disk. |
 | Reads fail on a disk that opened earlier in this session | The SAS URL probably expired. Renew it (`cdexp azure renew NAME`) or add the disk again under the same name, then choose **Refresh** on the disk. **Refresh** re-reads the source URL and reopens the disk, unless an index build or export on that disk is running. |
 | An unlocked volume still shows as locked | Choose **Refresh** on the disk (for example after `cdexp unlock` on the command line). If it is still locked, the saved key no longer unlocks the volume: unlock it again. |
 | "too many failed unlock attempts for volume ...; try again in N s" | 5 attempts with a wrong key failed within a minute. Wait the number of seconds shown, then check the key and try again. |
