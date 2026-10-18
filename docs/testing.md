@@ -407,6 +407,32 @@ through the reader `gcp open` started for it.
 | `test_volcheck.py` | `check-volume`: the backup boot sector and clusters `$BadClus` marks bad (on changed copies of `ntfs-tricks.img.gz`) |
 | `test_vssfix.py` | dissect.volume VSS: a shadow copy without a previous bitmap reads unchanged blocks from the volume |
 
+## GUI checks in a browser
+
+`tests/test_gui.py` drives the GUI's HTTP API; what a person sees is checked in a headless browser with Playwright
+(in the `dev` extras), the standard way for any GUI change since 2026-10-18. Once per machine:
+
+```sh
+uv pip install --python .venv/bin/python playwright
+.venv/bin/python -m playwright install chromium     # a headless Chromium, about 100 MB in ~/Library/Caches/ms-playwright
+```
+
+Start the GUI on throwaway folders, so no saved disk or key is touched, and read its URL (with the session token)
+from its output:
+
+```sh
+CDEXP_CONFIG=$TMP/config CDEXP_CACHE=$TMP/cache cdexp gui --no-browser > $TMP/gui.log 2>&1 &
+```
+
+Then a short script opens the URL, works the screens the way a person would (`get_by_role("button", name=...)`,
+`get_by_label("Image password")`), saves a screenshot at each step and prints the console's errors. Look at the
+screenshots: tests catch wrong data, the screenshots catch what tests do not (a cut-off button, an alarming
+message). A 1400 x 900 window with the properties pane open is a good default, being narrow enough to show layout
+problems. Stop the GUI afterwards.
+
+What it found on 2026-10-18: the volume table cut off its last button in a pane under 640 px wide, and the tree
+said "Can't open" for an image that was only locked.
+
 ## Cloud integration checks
 
 The checks below were run by hand against real cloud resources; no automated test reaches a cloud
