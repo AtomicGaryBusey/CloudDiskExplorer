@@ -11,7 +11,7 @@
 // placed by their `placement` (GET /api/disks). With "Show all Azure resources" on, everything the
 // `az login` account can see is listed too, loaded as each level is expanded, and can be opened from
 // here (`cdexp azure open`). Azure returns names with varying case, so grouping ignores case.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import {
   Button,
@@ -85,6 +85,7 @@ import {
   type VolumeInfo,
 } from "./api";
 import { AnalyzeMenuItems } from "./AnalysisDialogs";
+import { ContextMenuAt, isMenuShortcut, menuPoint, pointUnder, type MenuPoint } from "./ContextMenu";
 import { displayName, formatBytes, fsLabel, printable } from "./format";
 import { OpenTargetDialog, PlaceDialog, StorageKeyDialog, type OpenTarget } from "./TreeDialogs";
 
@@ -139,7 +140,27 @@ function better(current: string | undefined, candidate: string): string {
   return !/[a-z]/.test(current) && /[a-z]/.test(candidate) ? candidate : current;
 }
 
-function ItemMenu({ children }: { children: React.ReactNode }) {
+/** The tree's open right-click menu (which item, and where), shared with every ItemMenu without threading props. */
+const TreeMenuContext = createContext<{ open: { id: string; at: MenuPoint } | null; close: () => void }>({
+  open: null,
+  close: () => undefined,
+});
+
+/** An item's actions: under its "..." button, and the same ones at the pointer on a right-click (Shift+F10, the
+ *  Menu key) on the item itself (its layout calls the tree's openMenu(id)). */
+function ItemMenu({ id, children }: { id: string; children: React.ReactNode }) {
+  const { open, close } = useContext(TreeMenuContext);
+  return (
+    <>
+      <ItemButtonMenu>{children}</ItemButtonMenu>
+      <ContextMenuAt at={open?.id === id ? open.at : null} onClose={close} label="Item actions">
+        {children}
+      </ContextMenuAt>
+    </>
+  );
+}
+
+function ItemButtonMenu({ children }: { children: React.ReactNode }) {
   return (
     <Menu positioning="below-end">
       <MenuTrigger disableButtonEnhancement>
@@ -293,6 +314,21 @@ function buildGroups(saved: DiskSummary[], browse: SubData | null): Map<string, 
 export function ExplorerTree(props: Props) {
   const { disks, diskInfo, activeLocation } = props;
   const [openItems, setOpenItems] = useState<Set<string>>(new Set(["azure", "local", "web", "unplaced", "other"]));
+  // The right-click menu: which item it belongs to and where it opened (an item's ItemMenu shows it).
+  const [menu, setMenu] = useState<{ id: string; at: MenuPoint } | null>(null);
+  const openMenu = (id: string) => (e: React.MouseEvent) => setMenu({ id, at: menuPoint(e) });
+  // Shift+F10 on a focused tree item (the Menu key arrives as a contextmenu event and goes through openMenu).
+  const onTreeKey = (e: React.KeyboardEvent) => {
+    if (!isMenuShortcut(e)) return;
+    const item = (e.target as Element).closest("[role=treeitem]");
+    const id = item?.getAttribute("data-fui-tree-item-value");
+    const at = pointUnder(item?.firstElementChild ?? item);
+    if (id && at) {
+      e.preventDefault();
+      setMenu({ id, at });
+    }
+  };
+  const menuContext = useMemo(() => ({ open: menu, close: () => setMenu(null) }), [menu]);
   const [folders, setFolders] = useState<Record<string, FolderState>>({});
   const [folderMore, setFolderMore] = useState<Record<string, boolean>>({});
   const [browseAll, setBrowseAll] = useState(() => localStorage.getItem(BROWSE_KEY) !== "added");
@@ -564,8 +600,9 @@ export function ExplorerTree(props: Props) {
             iconBefore={open ? <FolderOpen20Filled className="icon-folder" /> : <Folder20Filled className="icon-folder" />}
             onClick={() => props.onOpenFolder(disk, volume, entry.path)}
             onAuxClick={(e) => e.button === 1 && props.onOpenFolder(disk, volume, entry.path, true)}
+            onContextMenu={openMenu(id)}
             actions={
-              <ItemMenu>
+              <ItemMenu id={id}>
                 <MenuItem icon={<Open16Regular />} onClick={() => props.onOpenFolder(disk, volume, entry.path, true)}>
                   Open in new tab
                 </MenuItem>
@@ -601,8 +638,9 @@ export function ExplorerTree(props: Props) {
           onClick={() =>
             locked ? props.onUnlock(disk, v) : openable && props.onOpenFolder(disk, v.label, "/")
           }
+          onContextMenu={openMenu(id)}
           actions={
-            <ItemMenu>
+            <ItemMenu id={id}>
               {locked && (
                 <MenuItem icon={<LockOpen16Regular />} onClick={() => props.onUnlock(disk, v)}>
                   Unlock…
@@ -676,8 +714,9 @@ export function ExplorerTree(props: Props) {
         <TreeItemLayout
           iconBefore={icon ?? <HardDrive20Regular />}
           onClick={() => props.onOpenDisk(d.name)}
+          onContextMenu={openMenu(id)}
           actions={
-            <ItemMenu>
+            <ItemMenu id={id}>
               <MenuItem icon={<Info16Regular />} onClick={() => props.onOpenDisk(d.name)}>
                 Open overview
               </MenuItem>
@@ -786,8 +825,9 @@ export function ExplorerTree(props: Props) {
         <TreeItemLayout
           iconBefore={kindIcon(item.kind)}
           onDoubleClick={open}
+          onContextMenu={openMenu(nodeId("R", sub, item.key))}
           actions={
-            <ItemMenu>
+            <ItemMenu id={nodeId("R", sub, item.key)}>
               <MenuItem icon={item.kind === "disk" ? <Camera16Regular /> : <Open16Regular />} onClick={open}>
                 {verb}
               </MenuItem>
@@ -817,7 +857,7 @@ export function ExplorerTree(props: Props) {
 
   const branch = (value: string, icon: React.ReactElement, label: React.ReactNode, children: () => React.ReactNode, actions?: React.ReactElement) => (
     <TreeItem key={value} itemType="branch" value={value}>
-      <TreeItemLayout iconBefore={icon} actions={actions}>
+      <TreeItemLayout iconBefore={icon} actions={actions} onContextMenu={actions ? openMenu(value) : undefined}>
         {label}
       </TreeItemLayout>
       {openItems.has(value) && <Tree>{children()}</Tree>}
@@ -919,7 +959,7 @@ export function ExplorerTree(props: Props) {
         return items;
       },
       sub ? (
-        <ItemMenu>
+        <ItemMenu id={value}>
           {held ? (
             <MenuItem
               icon={<Key16Regular />}
@@ -1133,7 +1173,8 @@ export function ExplorerTree(props: Props) {
     list.length > 0 && branch(value, icon, label, () => list.map((d) => renderDisk(d, diskIcon)));
 
   return (
-    <nav className="sidebar" style={{ width: props.width }} aria-label="Explorer">
+    <TreeMenuContext.Provider value={menuContext}>
+    <nav className="sidebar" style={{ width: props.width }} aria-label="Explorer" onKeyDown={onTreeKey}>
       <div className="pane-header">
         Explorer
         <span className="spacer" />
@@ -1226,5 +1267,6 @@ export function ExplorerTree(props: Props) {
         />
       )}
     </nav>
+    </TreeMenuContext.Provider>
   );
 }

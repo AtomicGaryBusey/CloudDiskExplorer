@@ -18,7 +18,7 @@ export interface ResultsTabState {
 
 const PAGE = 500;
 
-const FORMAT_LABELS: Record<ResultFormat, string> = {
+export const FORMAT_LABELS: Record<ResultFormat, string> = {
   csv: "CSV",
   json: "JSON",
   bodyfile: "bodyfile",

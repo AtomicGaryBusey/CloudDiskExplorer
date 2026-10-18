@@ -7,6 +7,8 @@ import {
   Button,
   Dropdown,
   Menu,
+  MenuDivider,
+  MenuItem,
   MenuList,
   MenuPopover,
   MenuTrigger,
@@ -25,22 +27,28 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowClockwise20Regular,
+  ArrowDownload16Regular,
   ArrowDownload20Regular,
+  ArrowExportLtr16Regular,
   ArrowExportLtr20Regular,
   ArrowLeft20Regular,
   ArrowRight20Regular,
   ArrowUp20Regular,
   Beaker20Regular,
+  Copy16Regular,
   Copy20Regular,
   DatabaseSearchRegular,
   Delete20Regular,
   Dismiss16Regular,
+  FolderOpen16Regular,
   HardDrive20Regular,
+  Info16Regular,
   PanelRight20Regular,
   WarningRegular,
 } from "@fluentui/react-icons";
 import { api, ApiError, entryKey, FIND_FILTERS, startDownload, type AnalysisKind, type Entry, type FindFilter, type Job, type VolumeInfo } from "./api";
 import { AnalyzeMenuItems } from "./AnalysisDialogs";
+import { ContextMenuAt, type MenuPoint } from "./ContextMenu";
 import { FileGrid, sortEntries, type SortState } from "./FileGrid";
 import { displayName, fsLabel, formatBytes, formatCount, parentPath, printable } from "./format";
 
@@ -184,17 +192,86 @@ export function FolderView(props: Props) {
     }
   };
 
-  const copyPath = async () => {
-    const paths = selectedEntries.length ? selectedEntries.map((e) => e.path) : [tab.path];
+  // The right-click menu: the entries it applies to, and where it opened.
+  const [menu, setMenu] = useState<{ entries: Entry[]; at: MenuPoint } | null>(null);
+
+  const downloadVariant = async (entry: Entry, variant: "slack" | "record-slack", what: string) => {
+    try {
+      await startDownload(tab.disk, tab.volume, entry, "", variant);
+      notify(`Downloading the ${what} of ${entry.name}`, "info");
+    } catch (e) {
+      notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error");
+    }
+  };
+
+  const copyPath = async (chosen: Entry[] = selectedEntries) => {
+    const paths = chosen.length ? chosen.map((e) => e.path) : [tab.path];
     // The escaped form, as shown and as cdexp accepts it typed back: it holds no line break or control
     // character, so one path per line stays unambiguous and nothing pasted can run as a command.
     const text = paths.map(printable).join("\n");
     try {
       await navigator.clipboard.writeText(text);
-      notify(selectedEntries.length > 1 ? `Copied ${selectedEntries.length} paths` : `Copied ${text}`, "success");
+      notify(chosen.length > 1 ? `Copied ${chosen.length} paths` : `Copied ${text}`, "success");
     } catch {
       notify("Could not access the clipboard", "error");
     }
+  };
+
+  const ItemActions = () => {
+    const chosen = menu?.entries ?? [];
+    const one = chosen.length === 1 ? chosen[0] : null;
+    const ntfs = volumeInfo?.fs_type === "ntfs";
+    const plain = one && !one.stream && one.ref !== null && one.ref !== undefined;   // an NTFS file or folder itself
+    return (
+      <>
+        {one && one.kind === "dir" && !one.stream && (
+          <MenuItem icon={<FolderOpen16Regular />} onClick={() => props.onNavigate(one.path)}>
+            Open
+          </MenuItem>
+        )}
+        {one && (one.kind !== "dir" || one.stream) && (
+          <MenuItem icon={<ArrowDownload16Regular />} onClick={() => download(one)}>
+            Download
+          </MenuItem>
+        )}
+        {ntfs && plain && one.kind === "file" && (
+          <MenuItem icon={<ArrowDownload16Regular />} onClick={() => downloadVariant(one, "slack", "file slack")}>
+            Download file slack
+          </MenuItem>
+        )}
+        {ntfs && plain && (one.kind === "file" || one.kind === "dir") && (
+          <MenuItem icon={<ArrowDownload16Regular />} onClick={() => downloadVariant(one, "record-slack", "MFT record slack")}>
+            Download MFT record slack
+          </MenuItem>
+        )}
+        {one && <MenuDivider />}
+        <MenuItem icon={<ArrowExportLtr16Regular />} onClick={() => props.onExport(chosen)}>
+          {chosen.length > 1 ? `Export ${chosen.length} items…` : "Export…"}
+        </MenuItem>
+        <MenuItem icon={<Copy16Regular />} onClick={() => copyPath(chosen)}>
+          {chosen.length > 1 ? "Copy paths" : "Copy path"}
+        </MenuItem>
+        {search && one && (
+          <MenuItem
+            icon={<FolderOpen16Regular />}
+            onClick={() => {
+              setSearch(null);
+              props.onNavigate(parentPath(one.path));
+            }}
+          >
+            Show in folder
+          </MenuItem>
+        )}
+        {one && (
+          <>
+            <MenuDivider />
+            <MenuItem icon={<Info16Regular />} onClick={() => !props.propertiesOpen && props.onToggleProperties()}>
+              Properties
+            </MenuItem>
+          </>
+        )}
+      </>
+    );
   };
 
   const runSearch = async (raw: string, filter: FindFilter | "" = findWith) => {
@@ -278,7 +355,7 @@ export function FolderView(props: Props) {
               <span className="cmd-label">Export</span>
             </ToolbarButton>
           </Tooltip>
-          <ToolbarButton aria-label="Copy path" title="Copy path" icon={<Copy20Regular />} onClick={copyPath}>
+          <ToolbarButton aria-label="Copy path" title="Copy path" icon={<Copy20Regular />} onClick={() => copyPath()}>
             <span className="cmd-label">Copy path</span>
           </ToolbarButton>
           <Menu>
@@ -465,8 +542,12 @@ export function FolderView(props: Props) {
             }}
             onOpen={open}
             onUp={atRoot ? undefined : () => props.onNavigate(parentPath(tab.path))}
+            onContextMenu={(chosen, at) => setMenu({ entries: chosen, at })}
           />
         )}
+        <ContextMenuAt at={menu?.at ?? null} onClose={() => setMenu(null)} label="Item actions">
+          {menu && <ItemActions />}
+        </ContextMenuAt>
       </div>
       <div className="statusbar" role="status">
         {!error && entries !== null && (

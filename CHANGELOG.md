@@ -6,6 +6,12 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### GUI, checked in a browser
+- Right-click menus (the owner's request): on a file or folder in the grid and in search results (Open or Download,
+  the two NTFS slack downloads, Export…, Copy path, Show in folder, Properties; Export N items… and Copy paths for a
+  selection), on every Explorer tree item that has a ... menu (the same items), and on a job in Activities (Open
+  results, Save as, Cancel, Copy output folder path, Copy message). Shift+F10 and the Menu key open them under the
+  focused item; Escape returns the focus where it was. Checked with Playwright, the file slack picked from the menu
+  byte-identical to `cdexp cat --slack`.
 - A sweep of every screen at 1400 x 900 and 1100 x 750 (Playwright) found and fixed: the folder toolbar hid **Show
   deleted** and **Properties** whenever its pane was narrow (the toolbar clipped its buttons, and focusing one shifted
   back/forward/up out of sight); the command bar now wraps instead. The volume table drops its Description in a

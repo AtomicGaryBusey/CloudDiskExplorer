@@ -11,6 +11,7 @@ import {
   Link20Regular,
 } from "@fluentui/react-icons";
 import { entryKey, type Entry } from "./api";
+import { isMenuShortcut, menuPoint, pointUnder, type MenuPoint } from "./ContextMenu";
 import { ambiguousName, displayName, formatBytes, formatTime, kindLabel, printable } from "./format";
 
 export type SortColumn = "name" | "size" | "mtime" | "btime" | "kind" | "deleted" | "path";
@@ -86,9 +87,11 @@ interface Props {
   showPath?: boolean;
   emptyText: string;
   label: string;
+  /** A right-click (or Shift+F10, the Menu key) on rows: the entries it applies to and where to show the menu. */
+  onContextMenu?: (entries: Entry[], at: MenuPoint) => void;
 }
 
-export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp, showPath, emptyText, label }: Props) {
+export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp, showPath, emptyText, label, onContextMenu }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
@@ -206,7 +209,27 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
     [rows, selected, onSelect, scrollIntoView],
   );
 
+  // The menu acts on the selection when the row is part of it, else on that row alone (selected first, as file
+  // managers do).
+  const contextAt = (index: number, at: MenuPoint) => {
+    if (!onContextMenu || !rows[index]) return;
+    const key = entryKey(rows[index]);
+    if (selected.has(key)) {
+      onContextMenu(rows.filter((r) => selected.has(entryKey(r))), at);
+    } else {
+      selectIndex(index, "single");
+      onContextMenu([rows[index]], at);
+    }
+  };
+
   const onKeyDown = (ev: React.KeyboardEvent) => {
+    if (isMenuShortcut(ev) && onContextMenu && rows.length) {
+      ev.preventDefault();
+      const row = scroller.current?.querySelector(`[aria-rowindex="${focus + 2}"]`);
+      const at = pointUnder(row);
+      if (at) contextAt(focus, at);
+      return;
+    }
     const page = Math.max(1, Math.floor(height / ROW) - 1);
     const mode = ev.shiftKey ? "range" : "single";
     const moves: Record<string, number> = {
@@ -262,6 +285,15 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
       tabIndex={0}
       onScroll={(e) => setScrollTop((e.target as HTMLDivElement).scrollTop)}
       onKeyDown={onKeyDown}
+      onContextMenu={(e) => {
+        // Reaches here from the Menu key (the grid has the focus; Chrome gives the grid's centre as the point) or a
+        // click below the last row: the focused row, its menu under it.
+        if (!onContextMenu || !rows.length) return;
+        e.preventDefault();
+        e.stopPropagation();   // or the menu opened here sees the same event as a click outside it, and closes
+        const row = scroller.current?.querySelector(`[aria-rowindex="${focus + 2}"]`);
+        contextAt(focus, pointUnder(row) ?? menuPoint(e));
+      }}
     >
       <div className="grid-header" role="row" aria-rowindex={1} style={{ width: totalWidth }}>
         {columns.map((c) => {
@@ -307,6 +339,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
                   selectIndex(index, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "single");
                 }}
                 onDoubleClick={() => onOpen(entry)}
+                onContextMenu={(e) => contextAt(index, menuPoint(e))}
               >
                 {columns.map((c) => (
                   <div

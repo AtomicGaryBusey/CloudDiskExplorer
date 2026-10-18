@@ -218,6 +218,20 @@ name among the rest.
 | Open a folder, or download a file | Double-click | Enter |
 | Up one level | | Backspace |
 | Back, Forward | | Alt+Left, Alt+Right |
+| The item's menu | Right-click | Shift+F10, or the Menu key |
+
+**Right-click menus.** A right-click on an item opens its menu at the pointer; Shift+F10 or the Menu key opens it
+under the focused item, and Escape closes it and returns the focus where it was. A right-click on an item that is not
+selected selects it first; on one that is, the menu applies to the whole selection.
+
+| Where | The menu |
+|---|---|
+| A file or folder in the grid (and search results) | Open (folder) or Download (file); for an NTFS item, Download file slack and Download MFT record slack; Export…; Copy path; Show in folder (search results); Properties. With several selected: Export N items… and Copy paths |
+| A disk, volume, folder or cloud item in the Explorer tree | The same items as its ... button: for a disk, Open overview, Refresh, Check disk…, Page ranges…, Remove from list; for a volume, Unlock… or Open in new tab, Build index, Analyze |
+| A job in Activities | Open results and Save as (an analysis), Cancel (running), Copy output folder path (an export), Copy message |
+
+The rarer downloads (raw past the valid data length, before recall, a directory's hidden $DATA) stay in the
+Properties pane, which has the file's full details.
 
 ### Properties pane
 

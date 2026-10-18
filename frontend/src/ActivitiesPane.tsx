@@ -1,5 +1,7 @@
-import { Button, ProgressBar, Spinner, Tooltip } from "@fluentui/react-components";
+import { Button, MenuDivider, MenuItem, ProgressBar, Spinner, Tooltip } from "@fluentui/react-components";
+import { useState } from "react";
 import {
+  Save16Regular,
   CheckmarkCircle20Filled,
   ChevronDown20Regular,
   ChevronUp20Regular,
@@ -9,7 +11,9 @@ import {
   ErrorCircle20Filled,
   Stop16Regular,
 } from "@fluentui/react-icons";
-import { api, type Job } from "./api";
+import { api, saveResult, type Job } from "./api";
+import { ContextMenuAt, isMenuShortcut, menuPoint, pointUnder, type MenuPoint } from "./ContextMenu";
+import { FORMAT_LABELS } from "./ResultsView";
 import { printable } from "./format";
 
 interface Props {
@@ -42,6 +46,16 @@ function elapsed(job: Job): string {
 
 export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpenResults, notify }: Props) {
   const running = jobs.filter((j) => j.status === "running").length;
+  // The right-click menu on a job: which one, and where it opened.
+  const [menu, setMenu] = useState<{ job: Job; at: MenuPoint } | null>(null);
+  const copy = async (text: string, what: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify(`Copied ${what}`, "success");
+    } catch {
+      notify("Could not access the clipboard", "error");
+    }
+  };
   const ordered = [...jobs].sort((a, b) => b.started - a.started);
   return (
     <section className="activities" style={{ height: open ? height : 32 }} aria-label="Activities">
@@ -77,7 +91,20 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpen
             <div className="grid-empty">No activities. Index builds, exports and analyses appear here.</div>
           )}
           {ordered.map((job) => (
-            <div className="activity" role="listitem" key={job.id}>
+            <div
+              className="activity"
+              role="listitem"
+              key={job.id}
+              tabIndex={0}
+              onContextMenu={(e) => setMenu({ job, at: menuPoint(e) })}
+              onKeyDown={(e) => {
+                const at = isMenuShortcut(e) ? pointUnder(e.currentTarget) : null;
+                if (at) {
+                  e.preventDefault();
+                  setMenu({ job, at });
+                }
+              }}
+            >
               <StatusIcon job={job} />
               <span className="title" title={printable(job.title)}>
                 {printable(job.title)}
@@ -127,6 +154,52 @@ export function ActivitiesPane({ jobs, open, height, onToggle, onChanged, onOpen
           ))}
         </div>
       )}
+      <ContextMenuAt at={menu?.at ?? null} onClose={() => setMenu(null)} label="Activity actions">
+        {menu && (
+          <>
+            {menu.job.kind === "analysis" && menu.job.status === "done" && (
+              <MenuItem icon={<Open16Regular />} onClick={() => onOpenResults(menu.job)}>
+                Open results
+              </MenuItem>
+            )}
+            {menu.job.status === "done" &&
+              (menu.job.result?.formats ?? []).map((f) => (
+                <MenuItem
+                  key={f}
+                  icon={<Save16Regular />}
+                  onClick={() =>
+                    saveResult(menu.job.id, f).then(
+                      () => notify(`Saving results as ${FORMAT_LABELS[f]}`, "info"),
+                      (e) => notify(`Save failed: ${e instanceof Error ? e.message : e}`, "error"),
+                    )
+                  }
+                >
+                  Save as {FORMAT_LABELS[f]}
+                </MenuItem>
+              ))}
+            {menu.job.status === "running" && menu.job.cancellable && (
+              <MenuItem
+                icon={<Stop16Regular />}
+                onClick={async () => {
+                  await api.cancelJob(menu.job.id);
+                  onChanged();
+                }}
+              >
+                Cancel
+              </MenuItem>
+            )}
+            {menu.job.output && (
+              <MenuItem icon={<Copy16Regular />} onClick={() => copy(menu.job.output!, menu.job.output!)}>
+                Copy output folder path
+              </MenuItem>
+            )}
+            <MenuDivider />
+            <MenuItem icon={<Copy16Regular />} onClick={() => copy(`${menu.job.title}\n${menu.job.message}`, "the message")}>
+              Copy message
+            </MenuItem>
+          </>
+        )}
+      </ContextMenuAt>
     </section>
   );
 }
