@@ -105,7 +105,7 @@ partitions are small, so this has a low priority.
   runs when the volume is listed, not when it is opened, and stops at 256 MiB of nodes (whatever the block size)
   and a million object map entries.
   `tests/test_dmg.py` checks that listing a volume afterwards reads no B-tree node the planner did not fetch.
-  Measured in [benchmarks](../benchmarks.md#apfs-prefetch-planner-2026-10-18).
+  Measured in [benchmarks](../benchmarks.md#apfs-prefetch-planner-2026-10-17).
 
 ## Content prefetch
 

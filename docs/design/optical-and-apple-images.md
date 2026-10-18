@@ -125,7 +125,7 @@ Verified with CD-Extra images (an audio track in session 1, a file system master
 `xorriso -as mkisofs -C 0,11700` in session 2) as MDF/MDS and IMG/CCD: libmirage places the descriptor at
 sector 11716, and every file reads back.
 
-**NRG and CUE (2026-10-18).** A Nero image has a CUEX (or, in v1 images, CUES) and a DAOX (DAOI) chunk per
+**NRG and CUE (2026-10-17).** A Nero image has a CUEX (or, in v1 images, CUES) and a DAOX (DAOI) chunk per
 session, found by their order, as libmirage finds them; the cue point of each track's index 1 is its sector on
 the disc. In a cue sheet, `REM SESSION n` starts a session; libmirage reads it only with a FILE per session (with
 one FILE across sessions it reads each track as the whole file), and so does Cloud Disk Explorer, refusing one

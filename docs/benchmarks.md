@@ -104,7 +104,7 @@ pulled 1 MiB of read-ahead each time. The Debian DVD's directories are 12.8 MiB;
 server takes 3.9 s, so its index is now bound by the transfer, not by round trips. UDF images already read in a
 few requests (the Windows ISO: 7), so UDF has no planner.
 
-## APFS prefetch planner (2026-10-18)
+## APFS prefetch planner (2026-10-17)
 
 Index of an APFS volume in a DMG, cold cache each time, planner off and on alternately (`cdexp index URL -v
 0:apfs0`); "index built" is the time `cdexp` reports for building the index after the image is open. Warm deletes
@@ -119,9 +119,9 @@ Without the planner, about 6 s of the large image's 11.3 s was waiting for the t
 1 s. The download halves because nodes are fetched once, where node-by-node reading pulled 1 MiB of read-ahead each
 time. calibre's total time (5.9-14.2 s) is dominated by opening the image on that server, and varied too much
 between runs to compare; the index build time and the bytes are steady. Most vendor DMGs are still HFS+ (of nine
-tried on 2026-10-18, calibre's and Apple's SF Pro font image were APFS).
+tried on 2026-10-17, calibre's and Apple's SF Pro font image were APFS).
 
-## Rock Ridge continuation areas (2026-10-18)
+## Rock Ridge continuation areas (2026-10-17)
 
 pycdlib reads each Rock Ridge continuation area (CE) with a read of its own, after the directories. To see whether
 a planner for them would help, a tree of 6,000 files in 40 folders, each with a 210-character name (so every file's

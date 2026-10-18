@@ -30,10 +30,10 @@ Done 2026-10-17: the XFS planner fetches B+tree-format directories' extent trees
 (`docs/design/metadata-prefetch.md`).
 
 Done 2026-10-17: Windows Data Deduplication (`cdexp/dedup.py`; [findings](docs/findings/data-deduplication.md)), checked
-on Server 2012 R2, 2016, 2019, 2022 and 2025 (2012 R2 writes reparse format 0x0201, read since 2026-10-18), with the fix
+on Server 2012 R2, 2016, 2019, 2022 and 2025 (2012 R2 writes reparse format 0x0201, read since 2026-10-17), with the fix
 for deduplicated files exported as zeros. Writes past a recall bitmap's first page, and files over several streams or a
-chained stream map, read since 2026-10-18 (checked on 2012 R2 and 2016). Still open there: a write past 128 MiB on 2019
-and later; Server 2012 (not offered by Azure; skipped by the owner on 2026-10-18); chunks that no stream map names.
+chained stream map, read since 2026-10-17 (checked on 2012 R2 and 2016). Still open there: a write past 128 MiB on 2019
+and later; Server 2012 (not offered by Azure; skipped by the owner on 2026-10-17); chunks that no stream map names.
 Earlier versions of recalled ranges are read (`cat --before-recall`), and streams no file names are listed and rebuilt
 (`cdexp dedup`), since 2026-10-17.
 
@@ -114,7 +114,7 @@ multi-FILE cue sheets from real rips. (CD-Extra second-session data: done in ste
 Step 3 done (2026-10-13): DMG with HFS+ and APFS. Still open there: encrypted DMGs and APFS volumes, sparse
 images and bundles, multi-segment DMGs, resource forks/xattrs, real Mac system disks.
 Step 4: NRG and CCD done (2026-10-13), and later-session data tracks (CD-Extra) for MDS and CCD, then NRG and
-CUE (2026-10-18; a cue sheet's sessions need a FILE per session, as in redump's dumps). Still to do: a real
+CUE (2026-10-17; a cue sheet's sessions need a FILE per session, as in redump's dumps). Still to do: a real
 multi-session NRG or cue sheet from Nero, ImgBurn or redump to check against (the test images are our own, read the
 same way by libmirage). CDI: the owner decided (2026-10-13) to wait for a real sample (a file made
 with DiscJuggler, or a freely licensed homebrew disc) and build it then, tested against real output; the
@@ -135,10 +135,10 @@ Each row says what is done; the rest was not researched or tested yet.
 Requested by the owner (2026-10-13). **Measured and done for ISO 9660/Joliet and HFS+ (2026-10-14)**: cold indexing
 of large public images over HTTPS was mostly round trips; planners cut LibreOffice's DMG from 16.3 s to 7.2 s and
 Ubuntu's server ISO from 4.9 s to 2.4 s ([benchmarks](docs/benchmarks.md#optical-and-apple-images-over-https-prefetch-planners-2026-10-14)).
-Not needed for UDF (a 6 GB Windows ISO indexes in 7 requests). APFS done 2026-10-18 (object map and file system
-tree, a level per batch; [benchmarks](docs/benchmarks.md#apfs-prefetch-planner-2026-10-18)). Rock Ridge continuation
-areas (CE): measured 2026-10-18 and not needed, since xorriso and genisoimage both put them right after the
-directories, where the read-ahead already has them ([benchmarks](docs/benchmarks.md#rock-ridge-continuation-areas-2026-10-18)).
+Not needed for UDF (a 6 GB Windows ISO indexes in 7 requests). APFS done 2026-10-17 (object map and file system
+tree, a level per batch; [benchmarks](docs/benchmarks.md#apfs-prefetch-planner-2026-10-17)). Rock Ridge continuation
+areas (CE): measured 2026-10-17 and not needed, since xorriso and genisoimage both put them right after the
+directories, where the read-ahead already has them ([benchmarks](docs/benchmarks.md#rock-ridge-continuation-areas-2026-10-17)).
 
 ## Research
 

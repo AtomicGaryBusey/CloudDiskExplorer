@@ -174,7 +174,7 @@ ground truth:
 that script would prove little. `tests/fixtures/rawcd-libmirage.py` reads every one of them with CDEmu's libmirage 3.3.3
 (openSUSE Tumbleweed packages `libmirage-3_3`, `typelib-1_0-libmirage-3_2`, `python3-gobject`), printing the track
 layout, the sector holding the ISO 9660 descriptor, and libmirage's own EDC/ECC verification. On 2026-10-13 every CD
-image had the descriptor at sector 16 (11716 for the CD-Extra images; the NRG and CUE ones too, from 2026-10-18) and
+image had the descriptor at sector 16 (11716 for the CD-Extra images; the NRG and CUE ones too, from 2026-10-17) and
 verified EDC/ECC. The check corrected the generator three times (Nero stores track 1's pregap and needs CUEX/CUES
 chunks; v1 cue points are MSF; Alcohol records a 150-sector pregap and session starts at index 0), and twice more for
 the multi-session NRG and CUE (Nero stores each track's pregap, the audio track's too; libmirage reads a cue sheet's
