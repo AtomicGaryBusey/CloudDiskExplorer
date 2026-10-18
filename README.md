@@ -212,7 +212,11 @@ its log: they are replayed in memory, as the specification requires, and the ima
 ```sh
 cdexp info vm.vhdx                                    # parents beside it are found
 cdexp add vm 'chain:checkpoint.avhdx+vm.vhdx'         # or give the chain, child first
+cdexp info shared.vhds                                # a Hyper-V VHD Set: the .avhdx it names, beside it
 ```
+
+A Hyper-V VHD Set (`.vhds`, a guest cluster's shared disk) opens as the disk in the `.avhdx` it names, read like any
+other; checked on sets Windows 11 made. Sets with checkpoints need cluster storage to make and have not been seen.
 
 EnCase images (EWF-E01, `.E01`): the disk inside is read chunk by chunk, so only the chunks a read touches are
 fetched. The other segment files (`.E02`, ...) are found beside the first, locally or at the same URL with the same

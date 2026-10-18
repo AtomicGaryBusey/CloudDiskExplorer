@@ -165,6 +165,9 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
   as a `CookedDisk` of 2048-byte data sectors (a later-session track as a `SessionView` of the disc's
   address space).
 - `chain:CHILD+PARENT[+...]`: a differencing VHD or VHDX chain given explicitly (`_open_chain`).
+- A source that starts with `vhdsetv1` (a Hyper-V VHD Set) names the file that holds its disk
+  (`vhdset.current_file`: the newer of its two `shdr` headers that passes its CRC-32C, then a plain `.avhdx`/`.vhdx`
+  name); that file, beside the set, is opened through `_open_parent`, with its own parents if any.
 - A source that starts with `vhdxfile` is wrapped in `vhdx.VhdxDisk`, one that ends in a dynamic or
   differencing VHD footer in `vhd.VhdDisk` (`_open_container`). Both read through their block allocation
   tables; a differencing disk's parent is opened from its relative locator (`_open_parent`, through

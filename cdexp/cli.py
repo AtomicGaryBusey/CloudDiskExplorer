@@ -320,8 +320,24 @@ def open_any(source: str, keys: dict | None = None):
 
         if not found and ewf.is_ewf(disk):   # an EnCase image: the disk is inside its segment files
             return _open_ewf(source, disk)
-    from . import udif
+    from . import udif, vhdset
 
+    if vhdset.is_vhd_set(disk):   # a Hyper-V VHD Set: the disk is in the .avhdx it names, beside it
+        try:
+            name = vhdset.current_file(disk)
+        except vhdset.VhdSetError as exc:
+            raise SystemExit(f"VHD Set: {exc}")
+        finally:
+            disk.close()
+        from .parts import sibling
+
+        try:
+            inner = _open_parent(sibling(source, name))
+        except ContainerError as exc:
+            raise SystemExit(f"VHD Set: its current file {name}: {exc}")
+        held = inner.describe
+        inner.describe = lambda: f"Hyper-V VHD Set, current file {name}; {held()}"
+        return inner
     try:  # a VHDX or a dynamic/differencing VHD: the disk is inside, in blocks (partly in parents, if differencing)
         inner = _open_container(disk, source, opener=_parent_opener(source))
     except ContainerError as exc:

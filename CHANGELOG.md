@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Hyper-V VHD Sets
+- A `.vhds` file opens as the disk in the `.avhdx` it names, beside it (locally or at the same URL), with that file's
+  parents when it is a differencing disk (`cdexp/vhdset.py`). Before, it was taken for a raw disk with nothing on it.
+  The format is undocumented: two `shdr` headers (CRC-32C, the newer valid one used) point at the current file's name;
+  the name must be a plain `.avhdx`/`.vhdx` file name. Checked on a set Windows 11 made (`vhds-win11.tar.xz`, every
+  file matching Windows' hashes). Sets with checkpoints could not be made there (Hyper-V shares a set's disk only on
+  cluster storage) and are read through the chain without a Windows check.
+
 ### Encrypted DMGs, sparse images and sparse bundles
 - Images made with `hdiutil create -encryption` (AES-128 and AES-256) are read (`cdexp/applecrypt.py`): `cdexp unlock
   DISK -v image` checks the password against the image's passphrase key entries and saves it (0600), and every command

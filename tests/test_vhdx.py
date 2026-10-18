@@ -423,3 +423,89 @@ def test_hyperv_checkpoint_refused_when_its_parent_changed(checkpoints, tmp_path
     (tmp_path / "base.vhdx").write_bytes(base)
     with pytest.raises(SystemExit, match=r"DataWriteGuid \{00000000-0000-0000-0000-000000000000\} does not match"):
         cli.open_any(str(child))
+
+
+# -- Hyper-V VHD Sets (.vhds) ----------------------------------------------------------------------------------
+#
+# tests/fixtures/vhds-win11.tar.xz (tests/azure/seed-vhd-set.ps1, the same Windows 11 VM): set.vhds as New-VHD made it,
+# and the .avhdx it names, written to through Mount-VHD of the set (NTFS: a.txt, keep.bin, gone.txt). Checkpoints of a
+# set need storage that can share a disk, which Windows 11 has not (vhds-win11.json, "checkpoints"), so a set with
+# checkpoints is made here by pointing a set's header at Hyper-V's own checkpoint chain (avhdx-win11.tar.xz).
+
+VHDS = json.loads((FIXTURES / "vhds-win11.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def vhd_set(tmp_path_factory):
+    out = tmp_path_factory.mktemp("vhds")
+    with lzma.open(FIXTURES / "vhds-win11.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(out, filter="data")
+    return out
+
+
+def _files_with_sizes(disk) -> dict:
+    [volume] = [v for v in volumes(disk) if v.fs_type == "ntfs"]
+    root = volume.fs.mft.get("/")
+    out = {}
+    for name in root.listdir():
+        if name.startswith("$") or name in (".", "System Volume Information"):
+            continue
+        data = volume.fs.mft.get("/" + name).open().read()
+        out["/" + name] = (len(data), hashlib.sha256(data).hexdigest())
+    return out
+
+
+def test_vhd_set_reads_as_windows_wrote_it(vhd_set):
+    want = VHDS["steps"]["base"]
+    for f in want["folder"]:   # the files are Windows' own
+        assert hashlib.sha256((vhd_set / f["file"]).read_bytes()).hexdigest() == f["sha256"]
+    disk = cli.open_any(str(vhd_set / "set.vhds"))
+    current = next(f["file"] for f in want["folder"] if f["file"].endswith(".avhdx"))
+    assert disk.describe().startswith(f"Hyper-V VHD Set, current file {current}; VHDX, dynamic")
+    assert disk.size == want["set"]["size"]
+    assert _files_with_sizes(disk) == {f["path"]: (f["size"], f["sha256"]) for f in want["files"]}
+    assert "does not support virtual hard disk sharing" in VHDS["checkpoints"]
+
+
+def _set_header(data: bytearray, at: int, name: str, sequence: int, offset: int = 0x40000) -> None:
+    """Point the set header at `at` to `name` (written at `offset`), with `sequence` and a good CRC-32C."""
+    raw = name.encode("utf-16-le")
+    data[offset:offset + 1024] = bytes(1024)
+    data[offset:offset + len(raw)] = raw
+    struct.pack_into("<Q", data, at + 8, sequence)
+    struct.pack_into("<II", data, at + 0x1C, offset, len(raw))
+    struct.pack_into("<I", data, at + 0x14, 0)
+    struct.pack_into("<I", data, at + 0x14, crc32c(bytes(data[at:at + 4096])))
+
+
+def test_vhd_set_takes_the_newer_valid_header_and_reads_a_checkpoint_chain(vhd_set, checkpoints, tmp_path):
+    """A set whose current file is a differencing .avhdx reads through its parents, as after Hyper-V checkpoints.
+    The newer header (by sequence) wins; one that fails its checksum is passed over for the other."""
+    for f in checkpoints.iterdir():
+        (tmp_path / f.name).write_bytes(f.read_bytes())
+    second = AVHDX["steps"]["second"]
+    data = bytearray((vhd_set / "set.vhds").read_bytes())
+    _set_header(data, 0x10000, "missing.avhdx", 1, offset=0x41000)
+    _set_header(data, 0x20000, second["disk"]["file"], 7)
+    (tmp_path / "set.vhds").write_bytes(data)
+    assert _files_with_sizes(cli.open_any(str(tmp_path / "set.vhds"))) == {f["path"]: (f["size"], f["sha256"]) for f in second["files"]}
+    data[0x20000 + 0x30] ^= 1   # the newer header damaged: the older one names a file that is not there
+    (tmp_path / "set.vhds").write_bytes(data)
+    with pytest.raises(SystemExit, match="VHD Set: its current file missing.avhdx: .*No such file"):
+        cli.open_any(str(tmp_path / "set.vhds"))
+    data[0x10000 + 0x30] ^= 1
+    (tmp_path / "set.vhds").write_bytes(data)
+    with pytest.raises(SystemExit, match="fails its checksum.*fails its checksum"):
+        cli.open_any(str(tmp_path / "set.vhds"))
+
+
+@pytest.mark.parametrize("name", ["..\\set.avhdx", "../set.avhdx", "/etc/hosts.avhdx", "sub\\x.avhdx", "x.vhds",
+                                  "notes.txt", "..avhdx", "C:x.avhdx"])
+def test_vhd_set_names_only_a_plain_vhdx_file_beside_it(vhd_set, tmp_path, name):
+    """The name comes from the evidence: a path, "..", another kind of file or a drive is refused, not followed."""
+    data = bytearray((vhd_set / "set.vhds").read_bytes())
+    for at in (0x10000, 0x20000):
+        _set_header(data, at, name, at >> 16)
+    (tmp_path / "set.vhds").write_bytes(data)
+    with pytest.raises(SystemExit, match="not a plain .avhdx or .vhdx file name"):
+        cli.open_any(str(tmp_path / "set.vhds"))

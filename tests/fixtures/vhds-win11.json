@@ -1,0 +1,46 @@
+{
+  "tag": "win11",
+  "windows": "\r\nCaption                  Version    BuildNumber OSArchitecture      \r\n-------                  -------    ----------- --------------      \r\nMicrosoft Windows 11 Pro 10.0.26200 26200       ARM 64-bit Processor\r\n\r\n\r\n",
+  "steps": {
+    "base": {
+      "files": [
+        {
+          "path": "/a.txt",
+          "size": 15,
+          "sha256": "ca65d46b178e9fe7515515db35bfdceb99586babcf89f4a85a0fc1ba1211db09"
+        },
+        {
+          "path": "/gone.txt",
+          "size": 36,
+          "sha256": "7e660d9fa2f2749278af4ae2407d579c741bee72c80049ac7b62f27a4be4fa07"
+        },
+        {
+          "path": "/keep.bin",
+          "size": 262144,
+          "sha256": "61206bf20aee32f42cab59f2d0a2e8bd3be6e403fa52cc2f0b7eb303b33aa315"
+        }
+      ],
+      "set": {
+        "size": 67108864,
+        "type": "Dynamic",
+        "logical_sector": 512,
+        "block": 33554432,
+        "all_paths": [],
+        "snapshots": []
+      },
+      "folder": [
+        {
+          "file": "set.vhds",
+          "size": 266240,
+          "sha256": "88a4b8dea08de0de1368a16686fb5b7e9aad0c54247cb71e7b2f8e9bcafbc34b"
+        },
+        {
+          "file": "set_f97f736e-3736-4f3b-b73b-0a53fdefb628.avhdx",
+          "size": 71303168,
+          "sha256": "5710f5ee7501f92107751598d37ff21e2a8ef18c200ceec20ca6d3d4cb8a8416"
+        }
+      ]
+    }
+  },
+  "checkpoints": "not made: Failed to add device 'Virtual Hard Disk'. The storage where the virtual hard disk is located does not support virtual hard disk sharing."
+}
