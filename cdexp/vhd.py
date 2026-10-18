@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import errno
 import io
+import os
 import struct
 import sys
 import threading
@@ -63,6 +64,35 @@ def relative_candidate(source: str, rel: str) -> str | None:
     return normpath(join(dirname(source), rel))
 
 
+def file_name(path: str) -> str | None:
+    """The last part of a locator path, Windows or POSIX: a plain file name, or None (".", "..", a drive, empty)."""
+    name = path.replace("\\", "/").rstrip("/").rpartition("/")[2]
+    return name if name and name not in (".", "..") and ":" not in name and "\0" not in name else None
+
+
+def in_folder(folder: str, name: str) -> str:
+    """The file `name` in `folder`: a local folder, or a URL's folder (its query kept, as for a blob's SAS)."""
+    if folder.startswith(("http://", "https://")):
+        parts = urlsplit(folder)
+        return urlunsplit(parts._replace(path=parts.path.rstrip("/") + "/" + name))
+    return os.path.join(folder, name)
+
+
+def parent_search(source: str, relative: str | None, paths, folders=()) -> list[str]:
+    """Where a differencing disk's parent may be, in order: where its relative locator points (beside `source`),
+    then the file name of each locator path beside `source`, then that name in each of `folders` (parents:). Only
+    file names are taken from absolute paths, never the paths: they name the machine the disk came from."""
+    out = []
+    if relative and source:
+        out.append(relative_candidate(source, relative))
+    names = [n for n in (file_name(p) for p in paths if p) if n]
+    for name in dict.fromkeys(names):
+        if source:
+            out.append(relative_candidate(source, name))   # None for ebs:// and gcp://, which have no folder
+        out.extend(in_folder(folder, name) for folder in folders)
+    return [c for c in dict.fromkeys(out) if c]
+
+
 def _checksum_ok(raw: bytes, at: int) -> bool:
     stored, = struct.unpack_from(">I", raw, at)
     total = sum(raw) - sum(raw[at:at + 4])
@@ -89,9 +119,10 @@ def sparse_type(fh) -> int | None:
 class VhdDisk(io.RawIOBase):
     """The virtual disk inside a dynamic or differencing VHD, as a seekable file object."""
 
-    def __init__(self, fh, source: str = "", opener=None, parent=None):
+    def __init__(self, fh, source: str = "", opener=None, parent=None, search=()):
         self.fh = fh
         self.source = source
+        self.search = tuple(search)   # folders to look for the parent in too (parents:)
         self.parent = None
         self.lock = threading.Lock()
         fh.seek(0, io.SEEK_END)
@@ -160,11 +191,8 @@ class VhdDisk(io.RawIOBase):
         return data
 
     def parent_candidates(self) -> list[str]:
-        rel = self.locators.get("W2ru")
-        if not rel or not self.source:
-            return []
-        candidate = relative_candidate(self.source, rel)
-        return [candidate] if candidate else []
+        return parent_search(self.source, self.locators.get("W2ru"),
+                             [*self.locators.values(), self.parent_name], self.search)
 
     def _open_parent(self, opener):
         errors = []
@@ -175,7 +203,8 @@ class VhdDisk(io.RawIOBase):
                 errors.append(f"{clip(candidate)}: {clip(str(exc), 2000)}")
         names = ", ".join(f"{k}={clip(v)}" for k, v in self.locators.items()) or clip(self.parent_name) or "no path"
         raise VhdError("a differencing VHD whose parent could not be opened (" + ("; ".join(errors) or
-                       "no relative path") + f"); it names {names}; give the parent explicitly as chain:CHILD+PARENT")
+                       "no relative path") + f"); it names {names}; give a folder to look in as parents:DIR#CHILD, "
+                       "or the parent itself as chain:CHILD+PARENT")
 
     def _bitmap(self, block: int, sector_offset: int) -> bytes:
         bitmap = self._bitmaps.get(block)

@@ -310,7 +310,8 @@ def test_explicit_chains_and_wrong_parents(windows, images, tmp_path):
         cli.open_any(f"chain:{d / 'child.vhdx'}")
     lonely = tmp_path / "child.vhdx"
     lonely.write_bytes((d / "child.vhdx").read_bytes())
-    with pytest.raises(SystemExit, match=r"parent could not be opened .*give the parent explicitly as chain:CHILD\+PARENT"):
+    with pytest.raises(SystemExit, match=r"parent could not be opened .*parents:DIR#CHILD, or the parent itself as "
+                                         r"chain:CHILD\+PARENT"):
         cli.open_any(str(lonely))
 
 
@@ -509,3 +510,72 @@ def test_vhd_set_names_only_a_plain_vhdx_file_beside_it(vhd_set, tmp_path, name)
     (tmp_path / "set.vhds").write_bytes(data)
     with pytest.raises(SystemExit, match="not a plain .avhdx or .vhdx file name"):
         cli.open_any(str(tmp_path / "set.vhds"))
+
+
+# -- Parents looked for by file name and in given folders (parents:DIR#CHILD) -----------------------------------
+
+
+def _split_chain(checkpoints, tmp_path):
+    """Hyper-V's checkpoint chain with the newest .avhdx in child/ and the rest in vms/."""
+    child, vms = tmp_path / "child", tmp_path / "vms"
+    child.mkdir()
+    vms.mkdir()
+    newest = AVHDX["steps"]["second"]["disk"]["file"]
+    for f in checkpoints.iterdir():
+        ((child if f.name == newest else vms) / f.name).write_bytes(f.read_bytes())
+    return child / newest, vms
+
+
+def test_parents_folder_finds_a_chain_kept_elsewhere(checkpoints, tmp_path, env):  # noqa: F811
+    child, vms = _split_chain(checkpoints, tmp_path)
+    with pytest.raises(SystemExit, match=r"give a folder to look in as parents:DIR#CHILD"):
+        cli.open_any(str(child))
+    disk = cli.open_any(f"parents:{tmp_path / 'nothing-here'}+{vms}#{child}")   # folders tried in order
+    assert disk.describe().endswith("2 parents")   # the grandparent too, from the same folder
+    want = AVHDX["steps"]["second"]["files"]
+    [volume] = [v for v in volumes(disk) if v.fs_type == "ntfs"]
+    for f in want:
+        data = volume.fs.mft.get(f["path"]).open().read()
+        assert hashlib.sha256(data).hexdigest() == f["sha256"], f["path"]
+    cli.main(["add", "split", f"parents:{vms}#{child}"])   # saved, and named in any command
+    cli.main(["info", "split"])
+    for bad in ("parents:#x.avhdx", f"parents:{vms}", f"parents:{vms}#chain:{child}+{child}"):
+        with pytest.raises(SystemExit, match="parents:DIR"):
+            cli.open_any(bad)
+
+
+def test_parent_found_by_its_file_name_beside_the_child(checkpoints, tmp_path):
+    """A relative locator that misses (here ".\\" made "x\\", as when a chain is copied flat into one folder) is
+    followed by the locators' file name beside the child; the parent is still checked (DataWriteGuid)."""
+    for f in checkpoints.iterdir():
+        (tmp_path / f.name).write_bytes(f.read_bytes())
+    first = AVHDX["steps"]["first"]["disk"]["file"]
+    data = bytearray((tmp_path / first).read_bytes())
+    relative = ".\\base.vhdx".encode("utf-16-le")
+    assert data.count(relative) == 1
+    data[data.index(relative):data.index(relative) + 2] = "x".encode("utf-16-le")
+    (tmp_path / first).write_bytes(data)
+    disk = cli.open_any(str(tmp_path / first))
+    assert disk.locator["relative_path"] == "x\\base.vhdx" and disk.describe().endswith("1 parent")
+
+
+def test_parent_search_takes_only_file_names_from_locator_paths():
+    assert vhd.file_name("C:\\VMs\\Disks\\base.vhdx") == "base.vhdx"
+    assert vhd.file_name("\\\\server\\share\\p.vhdx") == "p.vhdx"
+    assert [vhd.file_name(p) for p in ("..", "C:", "C:\\", "a/..", "", "x\0y")] == [None] * 6
+    found = vhd.parent_search("/cases/child.avhdx", "..\\..\\etc\\x.vhdx",
+                              ["C:\\Windows\\..\\..\\etc\\passwd", "/etc/shadow", "\\\\?\\Volume{1}\\p.vhdx"],
+                              ["/cases/vms", "https://acct.blob.core.windows.net/c/sub/?sv=1&sig=S"])
+    assert found == ["/etc/x.vhdx",   # a relative locator is resolved as before (here, two folders up)
+                     "/cases/passwd", "/cases/vms/passwd", "https://acct.blob.core.windows.net/c/sub/passwd?sv=1&sig=S",
+                     "/cases/shadow", "/cases/vms/shadow", "https://acct.blob.core.windows.net/c/sub/shadow?sv=1&sig=S",
+                     "/cases/p.vhdx", "/cases/vms/p.vhdx", "https://acct.blob.core.windows.net/c/sub/p.vhdx?sv=1&sig=S"]
+    assert vhd.parent_search("ebs://snap-1", None, ["C:\\x\\p.vhdx"]) == []   # no folder of files to look in
+
+
+def test_parents_source_hides_sas_tokens_and_is_checked_in_the_gui(env, server):  # noqa: F811
+    shown = cli._describe("parents:https://a.blob.core.windows.net/c/?sig=SECRET+/vms#https://a.blob.core.windows.net/c/x.avhdx?sig=SECRET")
+    assert "SECRET" not in shown and shown.startswith("parents:https://a.blob.core.windows.net/c/") and "#https://" in shown
+    for bad in ("parents:#x.avhdx", "parents:/vms", "parents:/a++/b#x.avhdx", "parents:/my vms#x.avhdx"):
+        server.json("POST", "/api/disks", {"name": "bad", "url": bad}, expect=400)
+    server.json("POST", "/api/disks", {"name": "good", "url": "parents:/vms+/more#/cases/x.avhdx"}, expect=201)

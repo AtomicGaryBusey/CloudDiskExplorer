@@ -343,14 +343,14 @@ Request body:
 | Field | Rules |
 |---|---|
 | `name` | 1 to 100 characters, with no `/`, `\` or control characters (after trimming whitespace) |
-| `url` | One of: an `http://` or `https://` URL; `@PATH` where `PATH` (with `~` expanded) is a readable file containing a single URL with no whitespace; the path of an existing local file (an image: raw, VHD, ISO/UDF, raw CD, DMG); `ebs://SNAPSHOT?region=R&profile=P` (checked for a valid snapshot ID); `optical:DATA[+DESCRIPTOR][#TRACK]`; or `chain:`, `parts:`, `spaces:` and `inner:` sources, as in [cli.md](../user-guide/cli.md#the-disk-argument) (not empty, no whitespace; the parts are resolved when the disk is opened). `gcp://` sources are refused: `gcp open` makes them, with the reader VM's token |
+| `url` | One of: an `http://` or `https://` URL; `@PATH` where `PATH` (with `~` expanded) is a readable file containing a single URL with no whitespace; the path of an existing local file (an image: raw, VHD, ISO/UDF, raw CD, DMG); `ebs://SNAPSHOT?region=R&profile=P` (checked for a valid snapshot ID); `optical:DATA[+DESCRIPTOR][#TRACK]`; or `chain:`, `parents:`, `parts:`, `spaces:` and `inner:` sources, as in [cli.md](../user-guide/cli.md#the-disk-argument) (not empty, no whitespace; the parts are resolved when the disk is opened). `gcp://` sources are refused: `gcp open` makes them, with the reader VM's token |
 
 Response `201`: `{"name": "web01", "description": "https://.../abcd"}`
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `bad_name` | Missing or invalid name |
-| 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, an invalid `ebs://` source, an empty `optical:`, `chain:`, `parts:`, `spaces:` or `inner:` source, a `gcp://` source, a path that is neither an existing file nor a sparse bundle folder, or the configuration could not be written |
+| 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, an invalid `ebs://` source, an empty `optical:`, `chain:`, `parents:`, `parts:`, `spaces:` or `inner:` source, a `gcp://` source, a path that is neither an existing file nor a sparse bundle folder, or the configuration could not be written |
 | 409 | `cloud_opened` | The name was made by `azure open`, `aws open` or `gcp open`; close it with that cloud's `close` first |
 
 The contents of an `@` file are never included in a response, including errors. The URL is not

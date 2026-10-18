@@ -205,7 +205,8 @@ Virtual hard disks: a fixed VHD is a raw disk with a footer; dynamic and differe
 of VHDX (fixed, dynamic, differencing; 512-byte or 4 KiB sectors) are read through their block allocation
 tables, so only the blocks a read touches are fetched. A differencing disk's parent is found from the
 relative path it records (a file beside it, or a blob beside it in the same container with the same SAS
-query), or named with `chain:CHILD+PARENT[+GRANDPARENT...]`; a parent whose ID does not match the child is
+query), by the file name its locators give beside the child (a chain copied flat into one folder), in folders
+named with `parents:DIR[+DIR...]#CHILD`, or named with `chain:CHILD+PARENT[+GRANDPARENT...]`; a parent whose ID does not match the child is
 refused. A VHDX not closed cleanly (copied while attached, or from a crashed host) has metadata writes in
 its log: they are replayed in memory, as the specification requires, and the image is never written to.
 

@@ -213,7 +213,8 @@ def resolve_source(name: str) -> str:
         value = sources[name]
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return Path(value[1:]).read_text(encoding="utf-8").strip() if value.startswith("@") else value
-    if name.startswith(("http://", "https://", "ebs://", "gcp://", "spaces:", "optical:", "chain:", "inner:", "parts:")) \
+    if name.startswith(("http://", "https://", "ebs://", "gcp://", "spaces:", "optical:", "chain:", "inner:", "parts:",
+                        "parents:")) \
             or Path(name).exists():
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
@@ -260,6 +261,17 @@ def open_any(source: str, keys: dict | None = None):
     such as a VHD in a zip). VHDX, dynamic VHD and DMG files are opened as the disk inside. `keys` are the disk's
     saved keys (load_keys): an encrypted Apple disk image needs its password there, under "image"."""
     password = _image_password(keys)
+    search: list[str] = []
+    if source.startswith("parents:"):   # parents:DIR[+DIR...]#CHILD: folders to look for its parents in too
+        folders, sep, child = source[len("parents:"):].partition("#")
+        search = [f for f in folders.split("+") if f]
+        if not sep or not search or not child:
+            raise SystemExit("parents:DIR[+DIR...]#CHILD: the folders (paths or URLs) to look for a differencing "
+                             "disk's parents in, then the disk")
+        source = resolve_source(child)
+        if source.startswith(("parents:", "chain:", "inner:", "parts:", "spaces:", "optical:")):
+            raise SystemExit("parents:DIR#CHILD: the child is a VHD, VHDX or VHD Set file or URL (or a saved name "
+                             "for one)")
     if source.startswith("inner:"):
         disk = _open_inner(source)
         try:
@@ -332,14 +344,14 @@ def open_any(source: str, keys: dict | None = None):
         from .parts import sibling
 
         try:
-            inner = _open_parent(sibling(source, name))
+            inner = _open_parent(sibling(source, name), search=search)
         except ContainerError as exc:
             raise SystemExit(f"VHD Set: its current file {name}: {exc}")
         held = inner.describe
         inner.describe = lambda: f"Hyper-V VHD Set, current file {name}; {held()}"
         return inner
     try:  # a VHDX or a dynamic/differencing VHD: the disk is inside, in blocks (partly in parents, if differencing)
-        inner = _open_container(disk, source, opener=_parent_opener(source))
+        inner = _open_container(disk, source, opener=_parent_opener(source, search=search), search=search)
     except ContainerError as exc:
         disk.close()
         raise SystemExit(str(exc))
@@ -551,15 +563,16 @@ class ContainerError(Exception):
     pass
 
 
-def _open_container(disk, source: str, opener=None, parent=None):
-    """The disk inside a VHDX or a dynamic/differencing VHD, or None if `disk` is neither."""
+def _open_container(disk, source: str, opener=None, parent=None, search=()):
+    """The disk inside a VHDX or a dynamic/differencing VHD, or None if `disk` is neither. `search`: folders to look
+    for a differencing disk's parent in, besides where its locators point (parents:DIR#CHILD)."""
     from . import vhd, vhdx
 
     try:
         if vhdx.is_vhdx(disk):
-            return vhdx.VhdxDisk(disk, source, opener=opener, parent=parent)
+            return vhdx.VhdxDisk(disk, source, opener=opener, parent=parent, search=search)
         if vhd.sparse_type(disk):
-            return vhd.VhdDisk(disk, source, opener=opener, parent=parent)
+            return vhd.VhdDisk(disk, source, opener=opener, parent=parent, search=search)
     except vhdx.VhdxError as exc:
         raise ContainerError(f"VHDX: {exc}") from None
     except vhd.VhdError as exc:
@@ -593,13 +606,13 @@ def _chain_key(source: str):
         return os.path.realpath(source)
 
 
-def _parent_opener(child: str, seen: tuple = ()):
+def _parent_opener(child: str, seen: tuple = (), search=()):
     """The opener a differencing disk uses for the parent its locator names, knowing the chain so far."""
     seen = seen + (_chain_key(child),)
-    return lambda source: _open_parent(source, seen)
+    return lambda source: _open_parent(source, seen, search)
 
 
-def _open_parent(source: str, seen: tuple = ()):
+def _open_parent(source: str, seen: tuple = (), search=()):
     """Open the parent of a differencing VHD or VHDX (and, recursively, its own parent). The locators come from the
     evidence: a parent already in the chain (a loop), a chain deeper than MAX_CHAIN, and anything local that is
     not a regular file (a FIFO or a terminal would block) are refused."""
@@ -617,7 +630,7 @@ def _open_parent(source: str, seen: tuple = ()):
             raise ContainerError(f"{source}: not a regular file, so not a differencing disk's parent")
     disk = open_source(source, cache_dir=CACHE)
     try:
-        inner = _open_container(disk, source, opener=_parent_opener(source, seen))
+        inner = _open_container(disk, source, opener=_parent_opener(source, seen, search), search=search)
     except ContainerError:
         disk.close()
         raise
@@ -943,7 +956,8 @@ def cmd_add(args):
         path = Path(url[1:]).expanduser().resolve()
         path.read_text(encoding="utf-8")  # fail now if unreadable
         url = f"@{path}"
-    elif not url.startswith(("http://", "https://", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:")):
+    elif not url.startswith(("http://", "https://", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:",
+                             "parents:")):
         url = str(Path(url).expanduser().resolve())
     sources = _load_sources()
     sources[args.name] = url
@@ -957,6 +971,9 @@ def _describe(value: str) -> str:
     if value.startswith("inner:"):
         outer, _, selector = value[len("inner:"):].rpartition("#")
         return f"inner:{_describe(outer)}#{selector}"
+    if value.startswith("parents:"):   # folders, then the child: each URL redacted
+        folders, sep, child = value[len("parents:"):].partition("#")
+        return "parents:" + "+".join(_describe(f) for f in folders.split("+")) + (f"#{_describe(child)}" if sep else "")
     for prefix in ("chain:", "optical:", "spaces:", "parts:"):  # chains of names, paths and URLs: redact each URL
         if value.startswith(prefix):
             return prefix + "+".join(_describe(part) for part in value[len(prefix):].split("+"))
@@ -3023,7 +3040,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     def disk_command(name, func, help, volume=True):
         p = sub.add_parser(name, help=help)
-        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
         if volume:
             p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
         p.set_defaults(func=func)
@@ -3106,7 +3123,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume, an archive's password, "
                                       "or an encrypted Apple disk image's password (-v image)")
-    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
     p.add_argument("-v", "--volume", required=True,
                    help="volume label from `info`; `image` for an encrypted DMG, sparse image or sparse bundle")
     p.add_argument("--bek", help="BitLocker external key file (.BEK)")
@@ -3128,7 +3145,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_unlock)
 
     p = sub.add_parser("collect", help="collect a built-in artifact set (Windows/Linux triage, Azure agent)")
-    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
     p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
     p.add_argument("-o", "--output", help="output directory")
     p.add_argument("-t", "--target", action="append", help="target name (repeatable; default by filesystem)")

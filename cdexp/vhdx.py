@@ -33,7 +33,7 @@ from array import array
 from collections import OrderedDict
 
 from .refs.minstore import crc32c
-from .vhd import clip, relative_candidate
+from .vhd import clip, parent_search
 
 MB = 1 << 20
 SIGNATURE = b"vhdxfile"
@@ -103,9 +103,10 @@ class _LogOverlay:
 class VhdxDisk(io.RawIOBase):
     """The virtual disk inside a VHDX, as a seekable file object."""
 
-    def __init__(self, fh, source: str = "", opener=None, parent=None, cache_blocks: int = 16):
+    def __init__(self, fh, source: str = "", opener=None, parent=None, cache_blocks: int = 16, search=()):
         self.fh = fh
         self.source = source
+        self.search = tuple(search)   # folders to look for the parent in too (parents:)
         self.parent = None
         self.lock = threading.Lock()
         fh.seek(0)
@@ -330,9 +331,8 @@ class VhdxDisk(io.RawIOBase):
     # -- the parent ------------------------------------------------------------------------------------
 
     def parent_candidates(self) -> list[str]:
-        rel = self.locator.get("relative_path")
-        candidate = relative_candidate(self.source, rel) if rel and self.source else None
-        return [candidate] if candidate else []
+        return parent_search(self.source, self.locator.get("relative_path"),
+                             [v for k, v in self.locator.items() if k.endswith("path")], self.search)
 
     def _open_parent(self, opener):
         errors = []
@@ -343,8 +343,8 @@ class VhdxDisk(io.RawIOBase):
                 errors.append(f"{clip(candidate)}: {clip(str(exc), 2000)}")
         paths = ", ".join(f"{clip(k, 40)}={clip(v)}" for k, v in self.locator.items() if k.endswith("path"))
         raise VhdxError("a differencing VHDX whose parent could not be opened (" + ("; ".join(errors) or "no "
-                        "relative path") + f"); its locator names {paths or 'no path'}; give the parent "
-                        "explicitly as chain:CHILD+PARENT")
+                        "relative path") + f"); its locator names {paths or 'no path'}; give a folder to look in as "
+                        "parents:DIR#CHILD, or the parent itself as chain:CHILD+PARENT")
 
     def _check_parent(self, parent):
         # Hyper-V writes parent_linkage2 as the zero GUID: never a match, or a parent with a zero DataWriteGuid

@@ -179,6 +179,11 @@ class App:
             if len(parts) < 2 or not all(parts) or any(c.isspace() for c in url):
                 raise ApiError(400, "chain:CHILD+PARENT[+...]: a differencing VHD or VHDX chain, child first; saved "
                                     "names, URLs or paths", "bad_url")
+        elif url.startswith("parents:"):
+            folders, sep, child = url[len("parents:"):].partition("#")
+            if not sep or not child or not all(folders.split("+")) or any(c.isspace() for c in url):
+                raise ApiError(400, "parents:DIR[+DIR...]#CHILD: folders (paths or URLs) to look for a differencing "
+                                    "disk's parents in, then the disk; saved name, URL or path", "bad_url")
         elif url.startswith("parts:"):
             pieces = url[len("parts:"):].split("+")
             if len(pieces) < 2 or not all(pieces):

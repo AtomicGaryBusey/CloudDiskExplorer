@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Differencing disks: parents found by file name, and in named folders
+- When the relative locator misses, the file name each locator gives (the relative path, `absolute_win32_path`,
+  `volume_path`, a VHD's parent name) is tried beside the child, so a chain copied flat into one folder opens as it
+  is. `parents:DIR[+DIR...]#CHILD` names folders (paths or URLs; a saved name works for the child) to look in too,
+  for the parent and every grandparent. Only file names are taken from absolute paths. Before, a child whose relative
+  path did not fit had to be given with every parent in `chain:`.
+
 ### Hyper-V VHD Sets
 - A `.vhds` file opens as the disk in the `.avhdx` it names, beside it (locally or at the same URL), with that file's
   parents when it is a differencing disk (`cdexp/vhdset.py`). Before, it was taken for a raw disk with nothing on it.

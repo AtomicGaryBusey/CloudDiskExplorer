@@ -155,6 +155,8 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
    mirror. See [Storage Spaces](#storage-spaces).
 6. `chain:CHILD+PARENT[+GRANDPARENT...]`: a differencing VHD or VHDX and its parents, child first, each a
    `DISK` argument. Needed only when the parents are not beside the child. See [VHD and VHDX](#vhd-and-vhdx).
+   `parents:DIR[+DIR...]#CHILD` instead names folders (paths or URLs) to look for the parents in, by the file
+   names their locators give, so a whole chain kept elsewhere is found without naming each disk.
 7. `optical:DATA[+DESCRIPTOR][#TRACK]`: a raw CD image and its CUE sheet, MDS or CCD descriptor, each
    itself a `DISK` argument (saved name, URL or path). See
    [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images).
@@ -180,12 +182,20 @@ A differencing disk (a Hyper-V checkpoint's `.avhdx`, a child VHD) holds only wh
 its parent. The parent is looked for where the child's relative locator points: beside a local file, or beside
 the child's blob in the same container, with the same SAS query. The locators come from the evidence, so an
 absolute locator path is never followed, a local parent must be a regular file, and a chain stops at 64 disks
-or at a disk that is already in it (the locators loop). If the parent is somewhere else, name the chain:
+or at a disk that is already in it (the locators loop). When the relative path misses, the file name each locator
+gives (relative, `absolute_win32_path`, `volume_path`, a VHD's parent name) is tried beside the child: a chain copied
+flat into one folder opens as it is. Only that file name is taken from an absolute path, never the path, which names
+the machine the disk came from. If the parents are in another folder, name it, or name the chain:
 
 ```sh
+cdexp add vm 'parents:/cases/42/vms#checkpoint.avhdx'          # look there too (each parent and grandparent)
+cdexp add vm 'parents:/cases/42/vms+/cases/42/old#checkpoint.avhdx'   # several folders, tried in order
+cdexp add vm 'parents:https://acct.blob.core.windows.net/vms/?SAS#child-blob'   # a URL's folder, its query kept
 cdexp add vm 'chain:checkpoint.avhdx+vm.vhdx'                  # paths, URLs or saved names, child first
 cdexp add vm 'chain:child-blob+parent-blob'
 ```
+
+A parent found this way is checked as any other: it must be the child's parent by identity (below).
 
 A **Hyper-V VHD Set** (`.vhds`, the shared disk of a guest cluster) holds no data itself: it names the `.avhdx` that
 does, beside it (locally, or at the same URL with the same query), and that file is opened as above, with its parents
