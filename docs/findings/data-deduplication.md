@@ -3,16 +3,17 @@
 Data Deduplication (Windows Server 2012 and later) cuts files into chunks, keeps each distinct chunk once in a chunk
 store, and replaces each file's data with a reparse point. Cloud Disk Explorer rebuilds such files from the chunk
 store (`cdexp/dedup.py`). Microsoft does not document the format. This page records what we found on volumes that
-Windows Server 2016, 2019, 2022 and 2025 deduplicated, and how it compares with the two public readers.
+Windows Server 2012 R2, 2016, 2019, 2022 and 2025 deduplicated, and how it compares with the two public readers.
 
 ## Sources
 
-- **Our test volumes** (2026-10-17): `tests/azure/seed-dedup.ps1` on Azure VMs with Windows Server 2016 (build 14393),
+- **Our test volumes** (2026-10-17 and 18): `tests/azure/seed-dedup.ps1` on Azure VMs with Windows Server 2012 R2 (build
+  9600; Azure no longer offers it as such, so Microsoft's HPC Pack 2016 compute-node image built on it), 2016 (14393),
   2019 (17763), 2022 (20348) and 2025 (26100). Each volume is 1 GiB of NTFS with eight files (random, copied, edited,
   text, one random block repeated 64 times, a file under the 32 KiB minimum, a nested file, a deleted file), optimized,
   then edited and optimized again with garbage collection, then edited once more. Windows' SHA-256 of every file after
   each step is in `tests/fixtures/dedup-VERSION.json`. 2019 and 2025 wrote what 2022 wrote: reparse format 0x0103 with
-  the recall bitmap inline, and a chunk store with the same files; no 0x0201 on any of them.
+  the recall bitmap inline, and a chunk store with the same files. 2012 R2 writes 0x0201 (below).
 - **Jean-Pierre André's ntfs-3g deduplication plugin** (`dedup.c`, GPLv2+, 2016-2018): reparse formats 0x0102 and
   0x0201, the stream and data containers, the redirection table, and the plain LZ77 compression.
 - **Stefano Moioli's ManagedDedup** (`DedupReparsePointParser.cs`, MPL-2.0, January 2026): reparse format 0x0103,
@@ -32,14 +33,19 @@ describes the layout without byte offsets.
 | Redirection table | Same file, at 0x3000: "Rrtl", then (sequence number, offset) pairs from 0x3020 | Where a stream map is now, if it moved | CRC-64 of the header |
 | Chunk | `ChunkStore\{GUID}.ddp\Data\{ID}.{GENERATION}.ccc` | A "Ckhr" header (0x58 bytes: compression method at 0x20, digest at 0x28), then the chunk | CRC-64 of the header; sequence number, size and digest against the stream map entry; **the digest is the first 32 bytes of the chunk's SHA-512** |
 
-- **Reparse formats.** Server 2016 writes 0x0102: after the format, length and an entry count, a table of
-  (type, size, offset) entries. Type 9 is the store GUID, type 8 of 64 bytes the stream reference, type 8 of 4,096
-  bytes the recall bitmap, and the two type-3 values are the recall unit (2^12) and the bitmap's depth. André reads
-  the same data at fixed offsets. Server 2022 writes 0x0103: records "FeRp" (file), "RbRp" (recall) and "DdRp"
-  (dedup), each a magic, a CRC-32 of the rest, and a table of (type, size, offset) entries, offsets from the record's
-  start. Moioli's parser reads these; it does not know the recall bitmap entry. André's 0x0201 (a short format) was
-  not seen.
-- **Non-resident.** Every deduplicated file on both volumes has a non-resident `$REPARSE_POINT`, even at 264 bytes.
+- **Reparse formats.** Server 2016 writes 0x0102: after the format, length and an entry count, a table of (type, size,
+  offset) entries. Type 9 is the store GUID, type 8 of 64 bytes the stream reference, type 8 of 4,096 bytes the recall
+  bitmap, and the two type-3 values are the recall unit (2^12) and the bitmap's depth. André reads the same data at
+  fixed offsets. Server 2022 writes 0x0103: records "FeRp" (file), "RbRp" (recall) and "DdRp" (dedup), each a magic, a
+  CRC-32 of the rest, and a table of (type, size, offset) entries, offsets from the record's start. Moioli's parser
+  reads these; it does not know the recall bitmap entry. Server 2012 R2 writes 0x0201, a fixed layout (offsets from the
+  format): the size of the file at 8 (its one stream covers all of it), two recall fields at 16 (0 and 0 when nothing
+  was recalled; 0x129 and 1, the depth, on the recalled file; 0x129 is not explained), the store GUID at 24, a time at
+  48, and the 64-byte stream reference at 56 with a **32-byte digest** where 0x0102 has a 16-byte digest, the end and
+  the begin (the stream map's header holds the same 32 bytes at 0x38). A recalled file adds a 4 KiB first-level bitmap
+  before the CRC-32. Two 32-bit values at 40 (0x400040, and 0x40 or 0x1040 with the bitmap) are not explained either.
+  Only these two lengths (124 and 4,220 bytes) are read.
+- **Non-resident.** Every deduplicated file on the test volumes has a non-resident `$REPARSE_POINT`, even at 264 bytes.
   Cloud Disk Explorer read reparse tags from resident attributes only, so until 2026-10-17 it did not see the tag,
   and exported deduplicated files as their sparse `$DATA`: all zeros, with no error. The index now reads non-resident
   reparse points, and reading a file checks its MFT record for a reparse point the index does not know.
@@ -49,15 +55,15 @@ describes the layout without byte offsets.
 - **Compression.** Text chunks used method 2, plain LZ77 ("XPRESS", [MS-XCA] 2.4); random chunks were stored as they
   are (stored size equal to their size). Methods 1 (LZNT1) and 3 (XPRESS Huffman) are decoded but were not seen;
   the SHA-512 digest checks them as well.
-- **Same chunks on both versions.** The same files were cut into the same chunks, at the same offsets, by 2016 and
-  2022.
+- **Same chunks across versions.** The same files were cut into the same chunks (the same ends and digests), by
+  2012 R2, 2016 and 2022 (2012 R2 and 2016 compared chunk by chunk).
 
 ## Files written to after optimization
 
 Writing to a deduplicated file does not undo it: Windows recalls the written range into the file's own clusters
-and records it in a bitmap, one bit per 4 KiB. The rest of the file stays in the chunk store, **as it was before the
-write**: on both volumes the chunk store still held `text.txt` as it was before its last change (Windows' earlier
-hash), a record of earlier contents.
+and records it in a bitmap, one bit per 4 KiB (512 bytes on 2012 R2). The rest of the file stays in the chunk store,
+**as it was before the write**: on every volume the chunk store still held `text.txt` as it was before its last
+change (Windows' earlier hash), a record of earlier contents.
 
 - **Server 2022:** the bitmap is in the reparse data (`RbRp`): 4,092 bytes of bits and a CRC-32 of them. The 4 KiB
   write at 3 MiB set bit 768 alone.
@@ -65,8 +71,12 @@ hash), a record of earlier contents.
   exists, in `ChunkStore\{GUID}.ddp\COW\{STREAM}\{SEQUENCE}.00.RB`. That file starts with a page "RkBm" (the stream,
   the sequence number and the file's digest), then two slots per bitmap page; the slot whose CRC-32 holds has bit
   768 set.
+- **Server 2012 R2:** the same two levels, the top in the reparse data (0x0201) and page 0 in the same `COW` file,
+  but the slot whose CRC-32 holds has bits 6144-6151 set: one bit per 512 bytes. Nothing in the reparse data or the
+  `COW` file was found to give the unit, so it is taken from this volume; the rebuilt file matching Windows' hash, and
+  its earlier version matching the earlier hash, check it.
 - Cloud Disk Explorer reads that earlier version: `cat --before-recall`, and `cp` exports it as
-  `NAME[before-recall]` (the index marks such files; `find --with recalled`). On both volumes its SHA-256 is the
+  `NAME[before-recall]` (the index marks such files; `find --with recalled`). On every volume its SHA-256 is the
   one Windows gave `text.txt` before the write. Only the units the bitmap marks differ, so it shows exactly what
   the writes replaced.
 - NTFS allocated 64 KiB for the 4 KiB written (a sparse file's allocation unit), and the other 60 KiB read as zeros:
@@ -105,9 +115,10 @@ all four versions, including the file optimized again after an edit and the part
 
 ## Not covered
 
-- Reparse format 0x0201, and recall bitmaps deeper than one page past 128 MiB on Server 2016.
+- Recall bitmaps past their first page (128 MiB on Server 2016, 16 MiB on 2012 R2), and 0x0201 layouts other than
+  the two seen.
 - Files whose data is split over several stream references (the format allows it; the 64 MiB test file had one).
-- Volumes from Windows Server 2012 and 2012 R2, and the Hyper-V and backup usage types.
+- Volumes from Windows Server 2012 (not offered by Azure any more), and the Hyper-V and backup usage types.
 - Chunks that no stream map names any more (after a garbage collection that removed the stream maps but not
   yet every chunk) are not listed. Streams no file names are, and earlier versions of recalled ranges are read
   (see above).

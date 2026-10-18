@@ -1,6 +1,6 @@
 # Build DIR\dedup-TAG.vhd: a 1 GiB NTFS volume (label DEDUP) whose files Windows Data Deduplication has optimized,
 # and DIR\dedup-TAG.json: Windows' manifest of it, for tests/test_dedup.py. Run as SYSTEM through
-# tests/azure/launch-task.py on Windows Server 2016 or later with a data volume for DIR:
+# tests/azure/launch-task.py on Windows Server 2012 R2 or later with a data volume for DIR:
 #   python3 tests/azure/launch-task.py tests/azure/seed-dedup.ps1 W:\fixtures seed-dedup "-Dir W:\fixtures -Tag 2022"
 #
 # Files (contents from a seeded generator, so every run writes the same bytes):
@@ -29,6 +29,8 @@ Step "start"
 
 $feature = Install-WindowsFeature FS-Data-Deduplication
 Step "dedup feature: success $($feature.Success), restart needed $($feature.RestartNeeded)"
+# Server 2012 R2 needs a restart before the Deduplication module loads: restart the VM and launch again.
+if ("$($feature.RestartNeeded)" -eq "Yes") { throw "the dedup feature needs a restart: restart and launch again" }
 Import-Module Deduplication
 
 function Invoke-DiskPart([string]$text) {

@@ -1,7 +1,7 @@
 """Windows Data Deduplication (cdexp/dedup.py): deduplicated files rebuilt from the chunk store.
 
-tests/fixtures/dedup-{2016,2019,2022,2025}.vhd.xz: 1 GiB NTFS volumes that Windows Server 2016, 2019, 2022 and
-2025 deduplicated, made by tests/azure/seed-dedup.ps1 (free clusters zeroed afterwards with
+tests/fixtures/dedup-{2012r2,2016,2019,2022,2025}.vhd.xz: 1 GiB NTFS volumes that Windows Server 2012 R2, 2016,
+2019, 2022 and 2025 deduplicated, made by tests/azure/seed-dedup.ps1 (free clusters zeroed afterwards with
 tests/fixtures/zero-free-clusters.py). The .json files beside them are Windows' manifests: every file's
 SHA-256 as Windows read it, after each optimization and at the end. In the end state random-copy.bin has been
 optimized again after an edit, and text.txt was written to after the last optimization, so it is partly recalled.
@@ -25,7 +25,7 @@ from cdexp.disk import volumes
 
 from test_floppy import FIXTURES
 
-VERSIONS = ("2016", "2019", "2022", "2025")
+VERSIONS = ("2012r2", "2016", "2019", "2022", "2025")
 MANIFESTS = {v: json.loads((FIXTURES / f"dedup-{v}.json").read_text(encoding="utf-8-sig")) for v in VERSIONS}
 
 
@@ -83,16 +83,17 @@ def test_reparse_data_and_recall(images, version):
         return dedup.parse_reparse(fs.mft.get(name).open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
 
     random = reparse("random.bin")
-    assert random.format == (0x0102 if version == "2016" else 0x0103)
+    assert random.format == {"2012r2": 0x0201, "2016": 0x0102}.get(version, 0x0103)
     assert [(r.stream_id, r.sequence, r.begin, r.end) for r in random.refs] == [(0x10000, 1, 0, 8 << 20)]
     assert random.recall_bitmap is None
     # The edit after the last optimization: 4 KiB at 3 MiB, unit 768. From 2019 on the bitmap in the reparse data
-    # says so; on 2016 the reparse data marks page 0 of a bitmap kept in the chunk store's COW folder.
+    # says so; on 2012 R2 and 2016 the reparse data marks page 0 of a bitmap kept in the chunk store's COW folder,
+    # whose bits are 512-byte units on 2012 R2 (6144-6151).
     text = reparse("text.txt")
-    assert text.recall_depth == (1 if version == "2016" else 0)
+    assert text.recall_depth == (1 if version in ("2012r2", "2016") else 0)
     contents = files.open_entry(_volume(images[version]), {"ref": fs.mft.get("text.txt").segment,
                                                            "reparse_tag": dedup.TAG, "size": 6 << 20})[0]
-    assert contents.recalled == [768]
+    assert contents.recalled == (list(range(6144, 6152)) if version == "2012r2" else [768])
     # Without the recalled unit, the chunk store still has the file as it was before the edit.
     before = [f for f in MANIFESTS[version]["phases"]["reoptimized"]["files"] if f["path"] == "/text.txt"][0]
     contents.recalled = []
@@ -143,16 +144,43 @@ def test_damage_is_reported_not_returned(images, tmp_path, what):
         files.open_entry(volume, entry)[0].read()
 
 
+def _reparse(data: bytes) -> bytes:
+    """A reparse point around `data` (without its CRC-32), with the CRC-32 it needs."""
+    data += struct.pack("<I", zlib.crc32(data))
+    return struct.pack("<IHH", dedup.TAG, len(data), 0) + data
+
+
 def test_reparse_data_is_checked():
-    value = bytearray(struct.pack("<IHH", dedup.TAG, 12, 0) + struct.pack("<HH", 0x0201, 12) + bytes(4))
-    value += struct.pack("<I", __import__("zlib").crc32(bytes(value[8:16])))
-    with pytest.raises(dedup.DedupError, match="format 0x0201"):
+    value = bytearray(_reparse(struct.pack("<HH", 0x0301, 12) + bytes(4)))
+    with pytest.raises(dedup.DedupError, match="format 0x0301: not supported"):
         dedup.parse_reparse(bytes(value))
     value[12] ^= 1
     with pytest.raises(dedup.DedupError, match="CRC-32"):
         dedup.parse_reparse(bytes(value))
     with pytest.raises(dedup.DedupError):
         dedup.parse_reparse(b"\x13\x00\x00\x80" + bytes(4))
+
+
+def test_0201_layouts_not_seen_are_refused(images):
+    """Format 0x0201 (2012 R2): only the two layouts seen are read, and only 512-byte recall units with them."""
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    fs = _volume(images["2012r2"]).fs
+    plain = fs.mft.get("random.bin").open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read()[8:-4]
+    recalled = fs.mft.get("text.txt").open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read()[8:-4]
+    assert dedup.parse_reparse(_reparse(plain)).recall_shift == 9
+
+    def with_length(data):
+        return data[:2] + struct.pack("<H", len(data) + 4) + data[4:]
+
+    with pytest.raises(dedup.DedupError, match="a layout not seen yet"):   # an extra entry's worth of bytes
+        dedup.parse_reparse(_reparse(with_length(plain + bytes(64))))
+    with pytest.raises(dedup.DedupError, match="recall depth 1"):          # a depth without a bitmap
+        dedup.parse_reparse(_reparse(plain[:20] + struct.pack("<I", 1) + plain[24:]))
+    with pytest.raises(dedup.DedupError, match="recall depth 0"):          # a bitmap without a depth
+        dedup.parse_reparse(_reparse(recalled[:20] + struct.pack("<I", 0) + recalled[24:]))
+    with pytest.raises(dedup.DedupError, match="length field"):
+        dedup.parse_reparse(_reparse(plain[:2] + struct.pack("<H", 0x80) + plain[4:]))
 
 
 def test_malformed_reparse_data_only_raises_dedup_error(images):

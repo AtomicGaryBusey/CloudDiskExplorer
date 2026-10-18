@@ -10,8 +10,10 @@ measured and validated.
   structure checked (CRC-32s, CRC-64s, sequence numbers) and every chunk against its digest, the first 32 bytes of its
   SHA-512 (`cdexp/dedup.py`). Files written to after they were optimized are part in the chunk store and part recalled
   into the file; the recall bitmaps (in the reparse data on Server 2019+, in a `COW` file on 2016) say which 4 KiB units
-  come from where. Checked on volumes Windows Server 2016, 2019, 2022 and 2025 deduplicated: every file matches Windows'
-  SHA-256 (`tests/test_dedup.py`; [findings](docs/findings/data-deduplication.md)).
+  come from where. Checked on volumes Windows Server 2012 R2, 2016, 2019, 2022 and 2025 deduplicated: every file matches
+  Windows' SHA-256 (`tests/test_dedup.py`; [findings](docs/findings/data-deduplication.md)).
+- Reparse format 0x0201, which Windows Server 2012 R2 writes, is read: a fixed layout with a 32-byte stream digest,
+  and a recall bitmap in 512-byte units over two levels, as on 2016. Layouts other than the two seen are refused.
 - **Fixed: deduplicated files were exported as all zeros.** Windows stores their reparse point non-resident, and
   the index read reparse tags from resident attributes only, so these files looked like ordinary sparse files and
   their contents were read as zeros, with no error (the documented "clear error" never happened). The index now
@@ -25,7 +27,7 @@ measured and validated.
 - `cdexp dedup` (and **Deduplication…** in the GUI's Analyze menu) lists every stream in the chunk store and the files
   that name it, and rebuilds the streams no file names: files deleted, or rewritten and optimized again, since the last
   garbage collection. Windows' delete log in the store marks them `deleted`; `--extract` writes them out with a
-  manifest. On test volumes from Server 2016, 2019, 2022 and 2025 with garbage collection off
+  manifest. On test volumes from Server 2012 R2, 2016, 2019, 2022 and 2025 with garbage collection off
   (`tests/azure/seed-dedup-orphans.ps1`), three deleted files and a rewritten one were rebuilt, each matching the hash
   Windows gave it before.
 - `tests/fixtures/zero-free-clusters.py` keeps a GPT disk's partition table (it zeroed everything before the

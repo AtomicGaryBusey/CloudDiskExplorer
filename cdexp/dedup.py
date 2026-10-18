@@ -6,16 +6,17 @@ file's data with a reparse point (tag 0x80000013) and sparse, unallocated cluste
 following the reparse data to a stream map and the stream map to the chunks:
 
 - The reparse data names the chunk store, a stream (its ID and sequence number) and where its stream map is.
-  Format 0x0102 (Windows Server 2012 R2, 2016) is a table of typed entries; 0x0103 (2019 and later) nests
-  records "FeRp", "RbRp" and "DdRp", each with a CRC-32 of its contents. Both end in a CRC-32 of the whole.
+  Format 0x0201 (Windows Server 2012 R2) is a fixed layout; 0x0102 (2016) is a table of typed entries; 0x0103
+  (2019 and later) nests records "FeRp", "RbRp" and "DdRp", each with a CRC-32 of its contents. All end in a
+  CRC-32 of the whole.
 - `Stream\\{ID}.{GENERATION}.ccc` holds the stream maps: a "Ckhr" header, then "Smap" and one 64-byte entry per
   chunk (its container, offset, the end of the chunk in the file, its stored size and digest). A redirection
   table ("Rrtl", at 0x3000) gives the current offset of a stream map that has moved.
 - `Data\\{ID}.{GENERATION}.ccc` holds the chunks: a "Ckhr" header, then the chunk, compressed (LZNT1, XPRESS,
   XPRESS Huffman) unless compressing did not shrink it.
-- A file written to after it was optimized is "partly recalled": the 4 KiB units written since are in the
-  file's own clusters, and a bitmap says which they are, in the reparse data (2019 and later) or, with one more
-  level, in `COW\\{STREAM}\\{SEQUENCE}.00.RB` (2016). The chunk store still holds those units as they were
+- A file written to after it was optimized is "partly recalled": the 4 KiB units (512 bytes on 2012 R2) written since
+  are in the file's own clusters, and a bitmap says which they are, in the reparse data (2019 and later) or, with one
+  more level, in `COW\\{STREAM}\\{SEQUENCE}.00.RB` (2012 R2, 2016). The chunk store still holds those units as they were
   before the write: open_file(..., before_recall=True) reads the file from the chunk store alone.
 
 Everything is checked: each header's CRC-64 (the CRC-64/NVME polynomial from zero), each record's CRC-32, that the
@@ -25,7 +26,7 @@ bytes of its SHA-512. A file that cannot be rebuilt exactly raises DedupError; i
 Layouts: Jean-Pierre André's ntfs-3g deduplication plugin (dedup.c, GPLv2+, 2016-2018) and Stefano Moioli's
 ManagedDedup parser (MPL-2.0, 2026), both used as references only; github.com/smx-smx/ntfs-3g-dedup-plugin. The
 SHA-512 digests, the recall bitmaps and the COW bitmap file were found on our test volumes. Checked against
-volumes made by Windows Server 2016, 2019, 2022 and 2025 (tests/fixtures/dedup-*.vhd.xz).
+volumes made by Windows Server 2012 R2, 2016, 2019, 2022 and 2025 (tests/fixtures/dedup-*.vhd.xz).
 """
 
 from __future__ import annotations
@@ -46,7 +47,8 @@ TAG = 0x80000013
 STORE = "System Volume Information/Dedup/ChunkStore"
 _ENTRY = struct.Struct("<IIIIIIII16sQQ")    # a stream reference: 64 bytes
 _SMAP_ENTRY = struct.Struct("<IIIIQ32sII")  # a stream map entry: 64 bytes
-_UNIT_SHIFT = 12                            # recall bitmaps: one bit per 4 KiB
+_UNIT_SHIFT = 12                            # recall bitmaps: one bit per 4 KiB (0x0201: per 512 bytes)
+_UNIT_SHIFT_0201 = 9
 _BITMAP = 4096                              # a bitmap page: 4,092 bytes of bits and a CRC-32
 _CHUNK_CACHE = 8
 _CHUNK_MAX = 1 << 20                        # a chunk's size, stored or not (Windows' are 32-128 KiB)
@@ -89,6 +91,7 @@ class Reparse:
     recall_shift: int = _UNIT_SHIFT
     recall_depth: int = 0
     recall_bitmap: bytes | None = None   # the bitmap in the reparse data (one 4 KiB page), if the file was recalled
+    recall_shift_seen: tuple[int, ...] = (_UNIT_SHIFT,)   # the unit sizes seen with this format
 
     @property
     def partly_recalled(self) -> bool:
@@ -132,6 +135,30 @@ def _table_0102(body: bytes) -> Reparse:
         raise DedupError("reparse data without a chunk store or a stream")
     shift, depth = (small + [_UNIT_SHIFT, 0])[:2]
     return Reparse(0x0102, _guid(guid), refs, shift, depth, bitmap)
+
+
+_HEAD_0201 = struct.Struct("<HHIQII16sII8s")   # format, length, 0; size; recall (?, depth); store; ?, ?; time
+_ENTRY_0201 = struct.Struct("<IIIIIIII32s")      # a stream reference: as 0x0102's, with a 32-byte digest instead
+                                                 # of the digest, end and begin
+
+
+def _fixed_0201(body: bytes) -> Reparse:
+    """Format 0x0201 (Windows Server 2012 R2): a fixed header, one stream reference, and, if the file was written to
+    after it was optimized, a 4 KiB first-level recall bitmap. The file's data is one stream from 0 to its size. The
+    digest is the one at 0x38 in the stream map's header (32 bytes there too). The recall bitmap counts 512-byte
+    units: a 4 KiB write at 3 MiB marked bits 6144-6151 on our test volume."""
+    if len(body) not in (_HEAD_0201.size + _ENTRY_0201.size, _HEAD_0201.size + _ENTRY_0201.size + _BITMAP):
+        raise DedupError(f"reparse data format 0x0201: {len(body)} bytes, a layout not seen yet")
+    _fmt, length, _zero, size, _recall, depth, guid, _a, _b, _time = _HEAD_0201.unpack_from(body)
+    if length != len(body) + 4:
+        raise DedupError("reparse data: length field does not match")
+    bitmap = body[-_BITMAP:] if len(body) > _HEAD_0201.size + _ENTRY_0201.size else None
+    # Seen: no bitmap and both recall fields zero, or a bitmap and depth 1 (its bits name pages of the COW file).
+    if (bitmap is None) != (depth == 0) or depth > 1:
+        raise DedupError(f"reparse data format 0x0201: recall depth {depth}, a layout not seen yet")
+    sequence, stream_id, offset, _u, _n, _cap, smap_size, _item, digest = _ENTRY_0201.unpack_from(body, _HEAD_0201.size)
+    ref = StreamRef(sequence, stream_id, offset, smap_size, digest[:16], size, 0)
+    return Reparse(0x0201, _guid(guid), [ref], _UNIT_SHIFT_0201, depth, bitmap, (_UNIT_SHIFT_0201,))
 
 
 def _record(blob: bytes, magic: bytes) -> list[tuple[int, bytes]]:
@@ -191,10 +218,12 @@ def _parse_reparse(value: bytes) -> Reparse:
         parsed = _table_0102(data[:-4])
     elif fmt == 0x0103:
         parsed = _records_0103(data[4:-4])
+    elif fmt == 0x0201:
+        parsed = _fixed_0201(data[:-4])
     else:
         raise DedupError(f"reparse data format {fmt:#06x}: not supported (no sample of it to check against)")
-    if parsed.recall_shift != _UNIT_SHIFT:
-        raise DedupError(f"recall unit 2^{parsed.recall_shift}: not supported (only 4 KiB units were seen)")
+    if parsed.recall_shift not in parsed.recall_shift_seen:
+        raise DedupError(f"recall unit 2^{parsed.recall_shift}: not supported (not seen with format {fmt:#06x})")
     return parsed
 
 
@@ -487,10 +516,11 @@ def _bits(page: bytes) -> list[int]:
 
 
 class DedupFile(io.RawIOBase):
-    """A deduplicated file's contents: chunks from the store, and recalled 4 KiB units from the file itself."""
+    """A deduplicated file's contents: chunks from the store, and recalled units from the file itself."""
 
     def __init__(self, store: ChunkStore, reparse: Reparse, size: int, local, before_recall: bool = False):
         self.store, self.size, self.local, self._pos = store, size, local, 0
+        self.shift = reparse.recall_shift
         self.chunks: list[_Chunk] = []
         starts = []
         for ref in sorted(reparse.refs, key=lambda r: r.begin):
@@ -507,7 +537,7 @@ class DedupFile(io.RawIOBase):
         self.recalled = [] if before_recall else self._recalled(reparse)
 
     def _recalled(self, reparse: Reparse) -> list[int]:
-        """The recalled 4 KiB units, by number."""
+        """The recalled units (4 KiB, or 512 bytes with format 0x0201), by number."""
         if reparse.recall_bitmap is None:
             if reparse.recall_depth:
                 raise DedupError("partly recalled, but the reparse data has no recall bitmap")
@@ -517,11 +547,12 @@ class DedupFile(io.RawIOBase):
             units = top
         elif reparse.recall_depth == 1:
             if any(page != 0 for page in top):
-                raise DedupError("partly recalled past the first 128 MiB: that bitmap layout was not seen yet")
+                raise DedupError("partly recalled past the first page of the recall bitmap (128 MiB, or 16 MiB with "
+                                 "format 0x0201): that bitmap layout was not seen yet")
             units = [u for page in top for u in _bits(self.store.recall_page(reparse.refs[0], page))]
         else:
             raise DedupError(f"recall bitmap depth {reparse.recall_depth}: not supported")
-        if units and units[-1] << _UNIT_SHIFT >= self.size:
+        if units and units[-1] << self.shift >= self.size:
             raise DedupError("recall bitmap marks units past the end of the file")
         return units
 
@@ -529,7 +560,7 @@ class DedupFile(io.RawIOBase):
         """The recalled units as (start, end) byte ranges, adjacent units joined; the last ends at the file's size."""
         ranges: list[tuple[int, int]] = []
         for number in self.recalled:
-            start, end = number << _UNIT_SHIFT, min(self.size, (number + 1) << _UNIT_SHIFT)
+            start, end = number << self.shift, min(self.size, (number + 1) << self.shift)
             if ranges and ranges[-1][1] == start:
                 ranges[-1] = (ranges[-1][0], end)
             else:
@@ -574,8 +605,8 @@ class DedupFile(io.RawIOBase):
             data = bytearray(self._from_store(start, end))
         except _MALFORMED as exc:
             raise DedupError(f"chunk store malformed ({type(exc).__name__})") from None
-        unit = 1 << _UNIT_SHIFT
-        first = bisect.bisect_left(self.recalled, start >> _UNIT_SHIFT)
+        unit = 1 << self.shift
+        first = bisect.bisect_left(self.recalled, start >> self.shift)
         for number in self.recalled[first:]:
             lo, hi = max(start, number * unit), min(end, (number + 1) * unit)
             if lo >= end:
