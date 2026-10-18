@@ -28,7 +28,8 @@ from ..index import SCHEMA, Index
 from .. import seeking
 
 
-_ENCRYPTION_NAMES = {"bitlocker": "BitLocker", "luks": "LUKS", "archive": "password-protected archive"}
+_ENCRYPTION_NAMES = {"bitlocker": "BitLocker", "luks": "LUKS", "archive": "password-protected archive",
+                     "apfs": "FileVault (APFS)"}
 
 
 class ApiError(Exception):
@@ -289,9 +290,13 @@ class VolumeState:
                             raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; "
                                                 "unlock it again", "locked") from None
                     vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
-                    from ..disk import apply_archive_password
+                    from ..disk import apply_saved_password
 
-                    apply_archive_password(vol, saved)
+                    apply_saved_password(vol, saved)
+                    if getattr(vol.fh, "cdexp_encrypted", None) == "apfs" and vol.fs is None:
+                        raise ApiError(423, f"volume {self.label} is an encrypted APFS volume; unlock it with Unlock… "
+                                            f"in the GUI or `cdexp unlock {self.disk_state.name} -v {self.label}`",
+                                       "locked")
                     if vol.encryption:
                         self.disk_state.remember(self.label, vol.encryption, vol.fs_type)
                     self.volume = vol
@@ -401,6 +406,8 @@ class DiskState:
             vol = next((v for v in volumes(view, detect=False) if v.label == label), None)
             if vol is None:
                 raise ApiError(404, f"no volume {label!r}", "no_volume")
+            if (vol.tree or "").startswith("apfs:"):
+                return self._unlock_apfs(vol, label, password)
             if not (vol.tree or "").startswith("archive:"):
                 raise ApiError(409, f"volume {label} is not an archive", "not_encrypted")
             try:
@@ -416,6 +423,44 @@ class DiskState:
             cli.save_key(self.name, label, {"password": password})
         self.invalidate(label)
         return {"unlocked": True, "encryption": "archive", "fs_type": "archive"}
+
+    def _unlock_apfs(self, vol, label: str, password: str) -> dict:
+        """An encrypted APFS volume's password or recovery key (call with unlock_lock held): checked, then saved."""
+        from ..apple import AppleError, ApfsFS, ApfsWrongPassword
+
+        detect_filesystem(vol.fh, vol.tree)
+        if getattr(vol.fh, "cdexp_encrypted", None) != "apfs":
+            raise ApiError(409, f"volume {label} is an APFS volume that is not encrypted", "not_encrypted")
+        try:
+            ApfsFS(vol.fh, int(vol.tree[5:]), password=password)
+        except ApfsWrongPassword:
+            self._failures.setdefault(label, []).append(time.monotonic())
+            raise ApiError(422, "the password does not unlock this APFS volume", "bad_key") from None
+        except AppleError as exc:   # the volume's own reason; never holds the password
+            raise ApiError(422, f"this APFS volume cannot be unlocked: {exc}", "unsupported") from None
+        self._failures.pop(label, None)
+        from .. import cli
+
+        cli.save_key(self.name, label, {"password": password})
+        self.invalidate(label)
+        return {"unlocked": True, "encryption": "apfs", "fs_type": "apfs"}
+
+    def _apfs_state(self, vol, keys: dict):
+        """(encryption, locked, fs_type, description) of an APFS volume: "apfs" and locked when it is encrypted and no
+        saved password opens it."""
+        if getattr(vol.fh, "cdexp_encrypted", None) != "apfs":
+            return None, False, vol.fs_type, vol.description
+        from ..apple import AppleError, ApfsFS
+
+        password = keys.get(vol.label, {}).get("password")
+        if password is not None:
+            try:
+                ApfsFS(vol.fh, int(vol.tree[5:]), password=password)
+                return "apfs", False, "apfs", f"{vol.description} (unlocked with the saved password)"
+            except AppleError:
+                pass
+        return ("apfs", True, None, f"{vol.description}, locked: unlock it here or run "
+                                    f"`cdexp unlock {self.name} -v {vol.label}`")
 
     def _archive_state(self, vol, keys: dict):
         """(encryption, locked, fs_type, description) of an archive volume: "archive" when it is password-protected
@@ -524,8 +569,9 @@ class DiskState:
                 known = self._known()
                 all_vols = volumes(view)
                 for vol in all_vols:
-                    if (vol.tree or "").startswith("archive:"):
-                        encryption, locked, fs_type, description = self._archive_state(vol, keys)
+                    if (vol.tree or "").startswith(("archive:", "apfs:")):
+                        state = self._archive_state if vol.tree.startswith("archive:") else self._apfs_state
+                        encryption, locked, fs_type, description = state(vol, keys)
                         vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
                                      "description": description, "offset": vol.offset, "encryption": encryption,
                                      "key_saved": vol.label in keys, "locked": locked})

@@ -1147,6 +1147,8 @@ def cmd_info(args):
         where = f"@{vol.offset}" if vol.offset is not None else ""
         kind = vol.fs_type or "-"
         encryption = detect_encryption(vol.fh) if not vol.fs_type else None
+        if not vol.fs_type and getattr(vol.fh, "cdexp_encrypted", None) == "apfs":
+            encryption = "apfs"   # encrypted inside the file system (FileVault)
         if not vol.fs_type and not encryption and vol.size > 2 << 30:
             if detached is ...:
                 detached = find_detached_header(all_vols)
@@ -1639,6 +1641,26 @@ def _unlock_archive(args, disk, vol) -> None:
     disk.close()
 
 
+def _unlock_apfs(args, disk, vol) -> None:
+    """Check and save the password (or recovery key) of an encrypted APFS volume."""
+    from .apple import AppleError, ApfsFS, ApfsWrongPassword
+
+    passwords = [args.passphrase] if args.passphrase else _read_password(args, "APFS volume")
+    for password in passwords:
+        try:
+            fs = ApfsFS(vol.fh, int(vol.tree[5:]), password=password)
+        except ApfsWrongPassword:
+            continue
+        except AppleError as exc:   # the volume's own reason (no key in the container, too much key derivation)
+            raise SystemExit(f"volume {args.volume}: {exc}")
+        path = save_key(args.disk, args.volume, {"password": password})
+        log(f"unlocked: {fs.describe()}")
+        log(f"password saved to {path} (mode 0600)")
+        disk.close()
+        return
+    raise SystemExit(f"volume {args.volume}: the password does not unlock this APFS volume")
+
+
 def _unlock_image(args, source: str) -> None:
     """Check and save the password of an encrypted Apple disk image (DMG, sparse image, sparse bundle)."""
     from .applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked
@@ -1689,6 +1711,11 @@ def cmd_unlock(args):
         raise SystemExit(f"no volume {args.volume!r}; available: {', '.join(map(_printable, vols))}")
     if (vol.tree or "").startswith("archive:"):
         return _unlock_archive(args, disk, vol)
+    if (vol.tree or "").startswith("apfs:"):
+        detect_filesystem(vol.fh, vol.tree)
+        if getattr(vol.fh, "cdexp_encrypted", None) != "apfs":
+            raise SystemExit(f"volume {args.volume} is an APFS volume that is not encrypted")
+        return _unlock_apfs(args, disk, vol)
     if args.password_file or args.password_stdin:
         raise SystemExit("--password-file and --password-stdin are for archives and encrypted Apple disk images "
                          "(-v image); this volume is neither")
@@ -3144,13 +3171,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="volume label from `info`; `image` for an encrypted DMG, sparse image or sparse bundle")
     p.add_argument("--bek", help="BitLocker external key file (.BEK)")
     p.add_argument("--recovery-password", help="BitLocker 48-digit recovery password")
-    p.add_argument("--passphrase", help="LUKS passphrase")
+    p.add_argument("--passphrase", help="LUKS passphrase, or an encrypted APFS volume's password or recovery key")
     p.add_argument("--password-file", metavar="FILE",
-                   help="archives (zip, 7z, RAR) and encrypted Apple disk images (-v image): a file holding the "
+                   help="archives (zip, 7z, RAR), encrypted Apple disk images (-v image) and encrypted APFS volumes: a file holding the "
                         "password, or several, one per line (without these two options, one password is asked for at "
                         "a prompt)")
     p.add_argument("--password-stdin", action="store_true",
-                   help="archives and encrypted Apple disk images: read the password (or several, one per line) "
+                   help="archives, encrypted Apple disk images and encrypted APFS volumes: read the password (or several, one per line) "
                         "from standard input")
     p.add_argument("--keyfile", help="LUKS key file")
     p.add_argument("--keyvault", action="store_true", help="fetch the Azure Disk Encryption key from Key Vault")

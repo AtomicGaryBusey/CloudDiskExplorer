@@ -271,7 +271,9 @@ the usable size is the footer's current size; otherwise the whole file.
   labeled `lvm:VG/LV` and read through dissect's LV stream. A linear LV in one segment on a single
   PV also gets an absolute `offset`, computed from the PV's `pe_start` and the extent number.
 - Inside each partition, an APFS container (`NXSB` at byte 32) gets one more volume per APFS volume,
-  labeled `LABEL:apfsN`, with `tree = "apfs:N"`; an encrypted APFS volume is listed with its reason.
+  labeled `LABEL:apfsN`, with `tree = "apfs:N"`. An encrypted one (FileVault) is detected without a filesystem and
+  `fh.cdexp_encrypted = "apfs"`; `apply_saved_password` opens it with the password `cdexp unlock` saved
+  (`apple.unlock_apfs`: the keybag's PBKDF2 iteration counts are bounded first, then dissect.apfs unwraps the key).
 - An optical image (`optical.trees`: ISO 9660 `CD001`, Joliet escape sequences, Rock Ridge `SP` in the
   root record, UDF `NSR02/NSR03`) gets one volume per directory tree over the whole image, best first:
   `0`, `0:rockridge`, `0:joliet`, `0:iso9660` (or `iso`, `iso:...` next to the partitions of a hybrid ISO),
@@ -285,7 +287,7 @@ the usable size is the footer's current size; otherwise the whole file.
   `.bz2`, `.xz` or `.zst` file, an ADF or D64 disk image) found by `archive.locate` is volume `0`, with
   `tree = "archive:FORMAT"`; a self-extracting archive's volume starts after the program in front of it.
 - With `detect=True`, `detect_filesystem(fh, vol.tree)` is run on every volume. A volume that is
-  recognized but cannot be read yet (encrypted APFS, ...) gets the reason appended to its
+  recognized but cannot be read yet (a parity space, ...) gets the reason appended to its
   description (`fh.cdexp_unreadable`).
 
 A `Volume` has `label`, `offset` (absolute, or `None`), `size`, `description`, `fh` (its file

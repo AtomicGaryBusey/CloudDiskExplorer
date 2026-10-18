@@ -144,7 +144,12 @@ disk itself (no UDIF inside); in a sparse bundle each band file is encrypted on 
 past what is there. Each decrypted disk (AES-128 and -256; UDZO, read-write, sparse image, sparse bundle with a
 deleted and a shortened band) is byte-identical to the attached image as macOS reads it.
 
-Not verified or not built: encrypted APFS volumes, keys wrapped with 3DES (older images) or opening by certificate,
+Encrypted APFS volumes (FileVault, software encryption, as `diskutil apfs addVolume -stdinpassphrase` makes them) open
+with their password or recovery key through dissect.apfs, with the keybag's PBKDF2 work bounded first and AES-XTS
+through `fastcrypto` (about 190 MiB/s against dissect's 10); checked against a volume macOS wrote
+(`tests/fixtures/make-apfs-encrypted.sh`). The recovery key was not tested: no sample was made.
+
+Not verified or not built: volumes encrypted by a Mac's own hardware (their key is not in the image), keys wrapped with 3DES (older images) or opening by certificate,
 DMGs with only a resource fork (very old images), HFS+ resource forks and extended
 attributes in the index, APFS snapshots, Macs' real system disks (Data/System volume groups, firmlinks).
 

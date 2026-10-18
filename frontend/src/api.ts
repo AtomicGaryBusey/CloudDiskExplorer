@@ -124,8 +124,9 @@ export interface VolumeInfo {
   description: string;
   offset: number | null;
   indexed: boolean;
-  /** "bitlocker" or "luks" for an encrypted volume, "archive" for a password-protected archive, else null. */
-  encryption: "bitlocker" | "luks" | "archive" | null;
+  /** "bitlocker" or "luks" for an encrypted volume, "archive" for a password-protected archive, "apfs" for an encrypted
+   *  APFS volume (FileVault), else null. */
+  encryption: "bitlocker" | "luks" | "archive" | "apfs" | null;
   /** A key is saved for this volume (by Unlock… or `cdexp unlock`). */
   key_saved: boolean;
   /** Encrypted, and no saved key unlocks it: it cannot be opened or indexed until unlocked. */

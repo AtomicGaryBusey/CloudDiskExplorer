@@ -23,6 +23,20 @@ class AppleError(Exception):
     pass
 
 
+class ApfsLocked(AppleError):
+    """An encrypted APFS volume opened without a password."""
+
+
+class ApfsWrongPassword(AppleError):
+    """An encrypted APFS volume's password (or recovery key) unwraps none of its keys."""
+
+
+# The key-derivation work an APFS volume keybag may ask for: its unlock records' iteration counts come from the
+# evidence. macOS writes about 100,000 to 1,000,000 per record.
+MAX_KEK_ITERATIONS = 10_000_000
+MAX_KEK_ITERATIONS_TOTAL = 20_000_000
+
+
 @dataclass
 class Entry:
     path: str
@@ -197,26 +211,55 @@ class HfsFS:
 
 # -- APFS ---------------------------------------------------------------------------------------------
 
-def apfs_volumes(fh) -> list[tuple[int, str, str | None]]:
-    """(index, name, why it cannot be read or None) of each volume in an APFS container."""
+def apfs_volumes(fh) -> list[tuple[int, str, str | None, bool, str | None]]:
+    """(index, name, why it cannot be read or None, encrypted, password hint) of each volume in an APFS container."""
     try:
         from dissect.apfs import APFS
     except ImportError:
-        return [(0, "", 'APFS needs dissect.apfs (pip install "CloudDiskExplorer[apple]")')]
+        return [(0, "", 'APFS needs dissect.apfs (pip install "CloudDiskExplorer[apple]")', False, None)]
     fh.seek(0)
     container = APFS(fh)
     out = []
     for i, volume in enumerate(container.volumes):
         name = escape_lone_surrogates(volume.name or "")
-        why = "an encrypted APFS volume: not supported yet" if volume.is_encrypted else None
-        out.append((i, name, why))
+        hint = None
+        if volume.is_encrypted:
+            try:
+                hint = volume.password_hint
+            except Exception:   # a damaged keybag: no hint, and the unlock says why
+                hint = None
+        out.append((i, name, None, bool(volume.is_encrypted), escape_lone_surrogates(hint) if hint else None))
     return out
+
+
+def unlock_apfs(volume, password: str) -> None:
+    """Unlock an encrypted APFS volume (dissect.apfs) with its password or recovery key, after checking the key
+    derivation its keybag asks for: each record and all of them together bounded, as the evidence sets them."""
+    keybag = volume.keybag
+    if keybag is None or volume.container.keybag.vek(volume.object.apfs_vol_uuid) is None:
+        raise AppleError("an encrypted APFS volume whose container keybag holds no key for it (one kept by a Mac's own "
+                         "hardware is not in the image)")
+    total = 0
+    for kek in keybag.keks():
+        iterations = int(kek["blob"]["iterations"].native)
+        if iterations > MAX_KEK_ITERATIONS:
+            raise AppleError(f"an APFS unlock record asking for {iterations} PBKDF2 iterations: more than macOS writes")
+        total += iterations
+    if total > MAX_KEK_ITERATIONS_TOTAL:
+        raise AppleError(f"APFS unlock records asking for {total} PBKDF2 iterations in all: more than macOS writes")
+    from . import fastcrypto
+
+    fastcrypto.patch()   # native AES-XTS for dissect's cipher: about 190 MiB/s here, against 10 without
+    try:
+        volume.unlock(password)
+    except Exception:   # dissect's own text could hold nothing secret, but the cause is always this one
+        raise ApfsWrongPassword("the password does not unlock this APFS volume") from None
 
 
 class ApfsFS:
     fs_type = "apfs"
 
-    def __init__(self, fh, index: int):
+    def __init__(self, fh, index: int, password: str | None = None):
         try:
             from dissect.apfs import APFS
         except ImportError:
@@ -227,8 +270,11 @@ class ApfsFS:
             self.volume = list(self.container.volumes)[index]
         except Exception as exc:
             raise AppleError(f"not a readable APFS volume: {exc}") from None
-        if self.volume.is_encrypted:
-            raise AppleError("an encrypted APFS volume: not supported yet")
+        self.encrypted = bool(self.volume.is_encrypted)
+        if self.encrypted:
+            if password is None:
+                raise ApfsLocked("an encrypted APFS volume (FileVault): locked")
+            unlock_apfs(self.volume, password)
         self.fh, self.index = fh, index
         self.label = escape_lone_surrogates(self.volume.name or "")
         self._entries: list[Entry] | None = None
@@ -237,7 +283,8 @@ class ApfsFS:
 
     def describe(self) -> str:
         role = getattr(self.volume, "role", None)
-        return f"APFS volume {self.label!r}" + (f" (role {role})" if role else "")
+        return (f"APFS volume {self.label!r}" + (f" (role {role})" if role else "")
+                + (", encrypted (FileVault), unlocked" if self.encrypted else ""))
 
     def entries(self) -> list[Entry]:
         # A directory record whose inode is missing (or any unreadable record) is counted and skipped.

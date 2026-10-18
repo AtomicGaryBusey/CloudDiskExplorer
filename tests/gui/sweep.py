@@ -71,6 +71,9 @@ class Sweep:
         enc = img / "encrypted"
         with lzma.open(FIXTURES / "dmg-encrypted.tar.xz") as src, tarfile.open(fileobj=src) as tar:
             tar.extractall(enc, filter="data")
+        with lzma.open(FIXTURES / "apfs-encrypted.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+            tar.extractall(img, filter="data")
+        self.apfs_password = json.loads((FIXTURES / "apfs-encrypted.json").read_text(encoding="utf-8"))["password"]
         chain = img / "chain"
         with lzma.open(FIXTURES / "avhdx-win11.tar.xz") as src, tarfile.open(fileobj=src) as tar:
             tar.extractall(chain / "vms", filter="data")
@@ -84,7 +87,8 @@ class Sweep:
         return {"meta": str(img / "ntfs-meta.img"), "history": str(img / "history.vhd"), "emoji": str(img / "emoji.img"),
                 "luks": str(img / "luks2.img"), "sealed-7z": str(img / "encrypted-names.7z"),
                 "locked-dmg": str(enc / "e256-udzo.dmg"), "bundle": str(enc / "e256-hfs.sparsebundle"),
-                "split-chain": f"parents:{chain / 'vms'}#{chain / 'child' / newest}"}
+                "split-chain": f"parents:{chain / 'vms'}#{chain / 'child' / newest}",
+                "mac": str(img / "apfs-encrypted.sparseimage")}
 
     def start_gui(self):
         self.gui = subprocess.Popen([str(CDEXP), "gui", "--no-browser"], env=self.env, cwd=REPO, text=True,
@@ -268,6 +272,31 @@ class Sweep:
         self.shot(page, "image-unlocked")
         self.record("unlocks", "the encrypted DMG unlocks", page.get_by_text("encrypted (AES-256)").count() > 0)
 
+    def step_apfs_unlock(self, page):
+        self.open_disk(page, "mac")
+        if page.get_by_text("unlocked with the saved password").count():   # by an earlier window size's run
+            self.shot(page, "apfs-already-unlocked")
+            self.record("apfs-unlock", "the volume stays unlocked with the saved password", True)
+            return
+        self.shot(page, "apfs-locked")
+        self.record("apfs-unlock", "the encrypted APFS volume shows as locked, with its hint",
+                    page.get_by_text("FileVault, locked").count() > 0 and page.get_by_text("test hint").count() > 0)
+        page.get_by_role("button", name="Unlock…").first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "apfs-dialog")
+        dialog = page.get_by_role("dialog")
+        self.record("apfs-unlock", "its dialog asks for a password or recovery key, nothing else",
+                    dialog.get_by_text("Unlock APFS volume").count() > 0 and dialog.get_by_role("radio").count() == 0)
+        dialog.locator("input[type=password]").first.fill("wrong-guess")
+        dialog.get_by_role("button", name="Unlock").click()
+        page.wait_for_timeout(1500)
+        self.record("apfs-unlock", "a wrong password is refused", dialog.get_by_text("does not unlock").count() > 0)
+        dialog.locator("input[type=password]").first.fill(self.apfs_password)
+        dialog.get_by_role("button", name="Unlock").click()
+        page.wait_for_timeout(2500)
+        self.shot(page, "apfs-unlocked")
+        self.record("apfs-unlock", "the volume unlocks and opens", page.get_by_text("unlocked with the saved password").count() > 0)
+
     def step_disks(self, page):
         for disk in ("emoji", "history", "bundle", "split-chain"):
             page.goto(self.url)
@@ -418,7 +447,7 @@ class Sweep:
             page.wait_for_timeout(6000)
             self.shot(page, "panel-" + panel.lower().replace(" ", "-"))
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

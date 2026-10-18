@@ -30,7 +30,7 @@ class Volume:
     fh: io.RawIOBase = field(repr=False)
     fs_type: str | None = None
     fs: object = field(default=None, repr=False)
-    encryption: str | None = None    # "bitlocker" or "luks" when the volume is encrypted
+    encryption: str | None = None    # "bitlocker", "luks" or "apfs" (FileVault, in the file system) when encrypted
     unlocked: bool = False
     tree: str | None = None          # optical images: which directory tree (optical.TREES)
 
@@ -115,10 +115,13 @@ def detect_filesystem(fh, tree: str | None = None):
             fh.cdexp_unreadable = str(exc)
             return None, None
     if tree is not None and tree.startswith("apfs:"):
-        from .apple import AppleError, ApfsFS
+        from .apple import AppleError, ApfsFS, ApfsLocked
 
         try:
             return "apfs", ApfsFS(fh, int(tree[5:]))
+        except ApfsLocked:
+            fh.cdexp_encrypted = "apfs"   # opened with its password by apply_saved_password
+            return None, None
         except (AppleError, ValueError, IndexError) as exc:
             fh.cdexp_unreadable = str(exc)
             return None, None
@@ -461,9 +464,10 @@ def _apfs_volumes(container: "Volume") -> list:
         container.fh.seek(0)
     container.description += " (APFS container)"
     out = []
-    for index, name, why in found:
-        vol = Volume(f"{container.label}:apfs{index}", container.offset, container.size,
-                     f"APFS volume {name!r}" + (f" (not readable yet: {why})" if why else ""),
+    for index, name, why, encrypted, hint in found:
+        description = f"APFS volume {name!r}" + (", encrypted (FileVault)" if encrypted else "") + \
+            (f", password hint {hint!r}" if hint else "") + (f" (not readable yet: {why})" if why else "")
+        vol = Volume(f"{container.label}:apfs{index}", container.offset, container.size, description,
                      SubFile(container.fh, 0, container.size) if not isinstance(container.fh, SubFile) else
                      SubFile(container.fh.parent, container.fh.offset, container.size))
         vol.tree = f"apfs:{index}"
@@ -471,18 +475,26 @@ def _apfs_volumes(container: "Volume") -> list:
     return out
 
 
-def apply_archive_password(vol: Volume, saved: dict | None) -> None:
-    """Reopen an archive volume with the password(s) `cdexp unlock` saved: an encrypted file list, or encrypted
-    members."""
+def apply_saved_password(vol: Volume, saved: dict | None) -> None:
+    """Reopen a volume encrypted at the file system's level with the password(s) `cdexp unlock` saved: an archive (an
+    encrypted file list, or encrypted members) or an encrypted APFS volume."""
     password = (saved or {}).get("passwords") or (saved or {}).get("password")
-    if password is None or not (vol.tree or "").startswith("archive:"):
+    if password is None:
         return
-    from .archive import ArchiveError, open_archive
+    if (vol.tree or "").startswith("archive:"):
+        from .archive import ArchiveError, open_archive
 
-    try:
-        vol.fs_type, vol.fs = "archive", open_archive(vol.fh, vol.tree[len("archive:"):], password=password)
-    except ArchiveError as exc:
-        vol.fh.cdexp_unreadable = str(exc)
+        try:
+            vol.fs_type, vol.fs = "archive", open_archive(vol.fh, vol.tree[len("archive:"):], password=password)
+        except ArchiveError as exc:
+            vol.fh.cdexp_unreadable = str(exc)
+    elif (vol.tree or "").startswith("apfs:") and vol.fs is None:
+        from .apple import AppleError, ApfsFS
+
+        try:
+            vol.fs_type, vol.fs = "apfs", ApfsFS(vol.fh, int(vol.tree[5:]), password=password)
+        except AppleError as exc:
+            vol.fh.cdexp_unreadable = str(exc)
 
 
 def _layout_cache(disk):
@@ -777,7 +789,11 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
             else:
                 return f"{vol.encryption}:locked"
         vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
-        apply_archive_password(vol, keys.get(vol.label))
+        apply_saved_password(vol, keys.get(vol.label))
+        if getattr(vol.fh, "cdexp_encrypted", None) == "apfs":   # encrypted inside the file system: its password opens it
+            vol.encryption, vol.unlocked = "apfs", vol.fs is not None
+            if not vol.unlocked:
+                return "apfs:locked"
         kind = vol.fs_type
         return f"{vol.encryption}:{kind}" if vol.encryption else kind
 

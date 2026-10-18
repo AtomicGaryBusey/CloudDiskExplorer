@@ -192,8 +192,9 @@ a 201 MiB compressed DMG over HTTP fetched 3.1 MiB. Sparse images (`.sparseimage
 `.sparsebundle` folder, or its `Info.plist` path or URL; bands are fetched beside it) and segmented DMGs (`X.dmg` with
 its `X.002.dmgpart` ... beside it) are read too. Encrypted DMGs, sparse images and sparse bundles (AES-128 and
 AES-256, as `hdiutil create -encryption` makes them) open once their password is saved with `cdexp unlock DISK -v
-image`; each decrypted disk was checked byte for byte against macOS's own reading of the attached image. Not yet:
-encrypted APFS volumes (refused with a reason).
+image`; each decrypted disk was checked byte for byte against macOS's own reading of the attached image. Encrypted
+APFS volumes (FileVault) are listed with their password hint and open once their password or recovery key is saved
+with `cdexp unlock DISK -v LABEL`.
 
 Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files,
 DOS 1.x floppies that have no BIOS parameter block, Atari ST disks (`.st`, `.msa`), Amiga disks and hard-disk files

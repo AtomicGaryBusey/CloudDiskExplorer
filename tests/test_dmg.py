@@ -559,3 +559,116 @@ def test_block_numbers_use_all_32_bits_and_no_more(encrypted_dir):
     assert len(cipher.decrypt(0xFFFFFFFF, bytes(cipher.block))) == cipher.block   # the last number there is
     with pytest.raises(applecrypt.AppleCryptError, match="past 32 bits"):
         cipher.decrypt(0xFFFFFFFF, bytes(2 * cipher.block))
+
+
+# -- Encrypted APFS volumes (FileVault) ---------------------------------------------------------------------------
+#
+# tests/fixtures/apfs-encrypted.tar.xz (make-apfs-encrypted.sh, macOS diskutil): an APFS container in a sparse image with
+# a plain volume and one macOS encrypted (`diskutil apfs addVolume -stdinpassphrase`, test-only password, a hint), the
+# same tree copied into each through macOS. apfs-encrypted.json has the tree's SHA-256s, the password and the hint.
+
+APFS_ENC = json.loads((FIXTURES / "apfs-encrypted.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def apfs_encrypted(tmp_path_factory):
+    out = tmp_path_factory.mktemp("apfs-encrypted")
+    with lzma.open(FIXTURES / "apfs-encrypted.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(out, filter="data")
+    return out / "apfs-encrypted.sparseimage"
+
+
+def _tree(volume, disk, tmp_path) -> dict:
+    db = tmp_path / f"index-{volume.label.replace(':', '_')}.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    out = {}
+    for path in APFS_ENC["files"]:
+        entry = idx.lookup(path)
+        out[path] = hashlib.sha256(b"".join(files.stream(volume, disk, entry))).hexdigest() if entry else None
+    return out
+
+
+def test_encrypted_apfs_volume_is_listed_locked_with_its_hint(apfs_encrypted, env):  # noqa: F811
+    disk = cli.open_any(str(apfs_encrypted))
+    listed = {v.label: v for v in volumes(disk)}
+    plain = next(v for v in listed.values() if "'PLAIN'" in v.description)
+    sealed = next(v for v in listed.values() if "'ENC'" in v.description)
+    assert plain.fs_type == "apfs" and "encrypted" not in plain.description
+    assert sealed.fs_type is None
+    assert f"encrypted (FileVault), password hint {APFS_ENC['hint']!r}" in sealed.description
+    locked = get_volume(disk, sealed.label)
+    assert (locked.encryption, locked.unlocked, locked.fs) == ("apfs", False, None)
+    from cdexp.apple import ApfsFS, ApfsWrongPassword
+
+    with pytest.raises(ApfsWrongPassword, match="the password does not unlock this APFS volume"):
+        ApfsFS(locked.fh, int(locked.tree[5:]), password="wrong")
+
+
+def test_unlock_an_encrypted_apfs_volume_from_the_cli(apfs_encrypted, env, monkeypatch, capsys, tmp_path):  # noqa: F811
+    cli.main(["add", "mac", str(apfs_encrypted)])
+    disk = cli.open_any(str(apfs_encrypted))
+    label = next(v.label for v in volumes(disk) if "'ENC'" in v.description)
+    plain = next(v.label for v in volumes(disk) if "'PLAIN'" in v.description)
+    with pytest.raises(SystemExit, match=rf"apfs-encrypted; unlock it first with `cdexp unlock mac -v {label}"):
+        cli.main(["ls", "mac", "-v", label, "/"])
+    monkeypatch.setattr("sys.stdin", io.StringIO("wrong\n"))
+    with pytest.raises(SystemExit, match="the password does not unlock this APFS volume"):
+        cli.main(["unlock", "mac", "-v", label, "--password-stdin"])
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"wrong\n{APFS_ENC['password']}\n"))   # tried in order
+    cli.main(["unlock", "mac", "-v", label, "--password-stdin"])
+    with pytest.raises(SystemExit, match="is an APFS volume that is not encrypted"):
+        cli.main(["unlock", "mac", "-v", plain, "--passphrase", "x"])
+    keys = cli.load_keys("mac")
+    unlocked = get_volume(disk, label, keys=keys)
+    assert (unlocked.encryption, unlocked.unlocked, unlocked.fs_type) == ("apfs", True, "apfs")
+    assert _tree(unlocked, disk, tmp_path) == APFS_ENC["files"]               # as macOS wrote them, encrypted
+    assert _tree(get_volume(disk, plain), disk, tmp_path) == APFS_ENC["files"]  # and the plain volume beside it
+    capsys.readouterr()
+    cli.main(["info", "mac"])
+    assert "apfs (key saved)" in capsys.readouterr().out
+
+
+def test_gui_unlocks_an_encrypted_apfs_volume(apfs_encrypted, env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "gui-mac", "url": str(apfs_encrypted)}, expect=201)
+    vols = server.json("GET", "/api/disks/gui-mac")["volumes"]
+    sealed = next(v for v in vols if "'ENC'" in v["description"])
+    assert sealed["encryption"] == "apfs" and sealed["locked"] and APFS_ENC["hint"] in sealed["description"]
+    base = f"/api/disks/gui-mac/volumes/{sealed['label']}"
+    assert server.json("GET", f"{base}/ls?path=/", expect=423)["code"] == "locked"
+    assert server.json("POST", f"{base}/unlock", {"password": "wrong-guess"}, expect=422)["code"] == "bad_key"
+    assert server.json("POST", f"{base}/unlock", {"password": APFS_ENC["password"]})["encryption"] == "apfs"
+    vols = server.json("GET", "/api/disks/gui-mac")["volumes"]
+    sealed = next(v for v in vols if "'ENC'" in v["description"])
+    assert sealed["fs_type"] == "apfs" and not sealed["locked"] and "unlocked with the saved password" in sealed["description"]
+    bodies = b"".join(server.bodies)
+    assert APFS_ENC["password"].encode() not in bodies and b"wrong-guess" not in bodies
+    plain = next(v for v in vols if "'PLAIN'" in v["description"])
+    server.json("POST", f"/api/disks/gui-mac/volumes/{plain['label']}/unlock", {"password": "x"}, expect=409)
+
+
+def test_apfs_key_derivation_is_bounded_before_any_work():
+    """The unlock records' iteration counts come from the evidence: one record, or all together, past the bound is
+    refused before a password is tried."""
+    from types import SimpleNamespace
+
+    from cdexp import apple
+
+    def volume(*counts):
+        keks = [{"blob": {"iterations": SimpleNamespace(native=n)}} for n in counts]
+        tried = []
+        keybag = SimpleNamespace(keks=lambda: iter(keks))
+        container = SimpleNamespace(keybag=SimpleNamespace(vek=lambda _u: object()))
+        return SimpleNamespace(keybag=keybag, container=container, object=SimpleNamespace(apfs_vol_uuid=b"u"),
+                               unlock=lambda p: tried.append(p)), tried
+
+    v, tried = volume(apple.MAX_KEK_ITERATIONS + 1)
+    with pytest.raises(apple.AppleError, match="PBKDF2 iterations: more than macOS writes"):
+        apple.unlock_apfs(v, "pw")
+    v, tried = volume(apple.MAX_KEK_ITERATIONS, apple.MAX_KEK_ITERATIONS, 1)
+    with pytest.raises(apple.AppleError, match="iterations in all"):
+        apple.unlock_apfs(v, "pw")
+    assert tried == []   # refused before the password was used
+    v, tried = volume(500_000, 500_000)
+    apple.unlock_apfs(v, "pw")
+    assert tried == ["pw"]

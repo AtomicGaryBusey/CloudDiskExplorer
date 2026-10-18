@@ -255,7 +255,7 @@ key for it.
 Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in that order), plus ISO
 9660 (with Joliet and Rock Ridge), UDF and APFS on the volumes described above. A volume that is
 recognized but cannot be read says why in `info`, for example
-`APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
+`(not readable yet: a parity space: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
 browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
 journal is read by `journal`); a ReFS volume whose metadata cannot be
 read is listed with the reason, for example `ReFS 3.7, 64 KiB clusters, serial ...: metadata unreadable (...)`,
@@ -383,7 +383,8 @@ and a **sparse bundle** open the same way; give a bundle as its folder or as the
 was never written (missing, or a 404) reading as zeros. A **segmented DMG** (`hdiutil segment`) is opened from its
 first part, `X.dmg`, with `X.002.dmgpart` ... beside it; each part's trailer must name it, in order, with one
 segment ID. Encrypted ones (`hdiutil create -encryption`, AES-128 or AES-256) open once their password is saved with
-`cdexp unlock NAME -v image` (see [unlock](#unlock)). Not yet: encrypted APFS volumes.
+`cdexp unlock NAME -v image` (see [unlock](#unlock)). An encrypted APFS volume (FileVault) is listed as `apfs
+(locked)` with its password hint, and opens once `cdexp unlock NAME -v LABEL` has saved its password.
 
 Volume labels that contain `:` or `/` are fine on the command line. A label of plain letters, digits, `.` and
 `-` names its index file as it is (`index-0.sqlite`); any other label is written with `_` for the other
@@ -1935,8 +1936,8 @@ to stderr.
 
 ### unlock
 
-Verify a key for a BitLocker or LUKS volume, the password of an archive, or the password of an encrypted Apple disk
-image, and save it, so other commands (and the GUI) can read the volume.
+Verify a key for a BitLocker or LUKS volume, the password of an archive, the password of an encrypted Apple disk
+image, or the password of an encrypted APFS volume, and save it, so other commands (and the GUI) can read the volume.
 
 ```
 cdexp unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase PASSPHRASE
@@ -1944,6 +1945,21 @@ cdexp unlock -v LABEL (--bek FILE | --recovery-password PASSWORD | --passphrase 
                        [--header LABEL:PATH] DISK
 cdexp unlock -v 0 [--password-file FILE | --password-stdin] ARCHIVE
 cdexp unlock -v image [--password-file FILE | --password-stdin] DISK
+cdexp unlock -v LABEL [--password-file FILE | --password-stdin | --passphrase PASSWORD] DISK   # an APFS volume
+```
+
+**An encrypted APFS volume** (FileVault: `info` shows `apfs (locked)` and the volume's password hint) opens with its
+password, or its recovery key, read as an archive's is (one per line, tried in order, or at a prompt). It is checked
+against the volume's keybag and saved with mode 0600; every command then reads the volume, decrypting on your machine
+(about 190 MiB/s). Before a password is tried, the PBKDF2 work the keybag asks for is checked: at most 10 million
+iterations per unlock record and 20 million in all (macOS writes about 100,000 to 1,000,000). A volume whose key is
+kept by a Mac's own hardware is refused with the reason. Checked against a volume macOS encrypted
+(`tests/fixtures/make-apfs-encrypted.sh`); the recovery key was not tested.
+
+```sh
+cdexp info mac          # [0:apfs1] 1.2G apfs (locked) APFS volume 'ENC', encrypted (FileVault), password hint '...'
+cdexp unlock mac -v 0:apfs1 --password-file mac.pw
+cdexp ls mac -v 0:apfs1 /
 ```
 
 **An encrypted Apple disk image** (a DMG, sparse image or sparse bundle made with `hdiutil create -encryption`,
@@ -2768,7 +2784,7 @@ These are current behaviors to be aware of:
   earlier contents of a file written to since it was optimized are kept in the
   chunk store and can be read (`cat --before-recall`). See [findings](../findings/data-deduplication.md).
 - **Cloud placeholder** files are reported as unreadable (their data is elsewhere).
-- **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, and encrypted APFS volumes are not read yet. Images written by
+- **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, and APFS volumes encrypted by a Mac's own hardware are not read. Images written by
   Alcohol 120%, Nero, CloneCD or DiscJuggler themselves have not been tested; their formats were checked against CDEmu's
   libmirage.
 - **Google Cloud:** a disk left by a reader that reached its time limit is billed until `gcp close` or

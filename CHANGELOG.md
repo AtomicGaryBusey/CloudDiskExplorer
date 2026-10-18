@@ -5,9 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Encrypted APFS volumes
+- An encrypted APFS volume (FileVault) is listed with its password hint as `apfs (locked)`, and opens once
+  `cdexp unlock DISK -v LABEL` (or Unlock… in the GUI) has checked and saved its password or recovery key (0600). The
+  keybag's PBKDF2 work is bounded before a password is tried; decryption uses native AES-XTS. Checked against a volume
+  macOS encrypted (`tests/fixtures/make-apfs-encrypted.sh`, 200 KB). The GUI sweep has an APFS unlock step.
+
 ### GUI, checked in a browser
 - `tests/gui/sweep.py`: the browser sweep as one command (its own test disks, the GUI on throwaway folders, both
-  window sizes, 127 checks, contact sheets and a JSON report; `--clouds` for the read-only cloud views).
+  window sizes, 135 checks, contact sheets and a JSON report; `--clouds` for the read-only cloud views).
 - **Fixed:** Copy message and Copy output folder path on a job copied the text unescaped; they now copy what is
   shown, escaped as Copy path does (a name from the evidence can hold control characters).
 - Right-click menus (the owner's request): on a file or folder in the grid and in search results (Open or Download,

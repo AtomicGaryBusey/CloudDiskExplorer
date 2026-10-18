@@ -685,8 +685,9 @@ export function ExplorerTree(props: Props) {
             <span>
               {/^\d+$/.test(v.label) ? `Volume ${v.label}` : printable(v.label)}
               <span className="tree-secondary">
-                {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : v.encryption === "archive" ? "Archive" : "LUKS"}, locked`
+                {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : v.encryption === "archive" ? "Archive" : v.encryption === "apfs" ? "FileVault" : "LUKS"}, locked`
                   : v.encryption === "archive" ? `${fsLabel(v.fs_type)}, password-protected`
+                  : v.encryption === "apfs" ? `${fsLabel(v.fs_type)}, FileVault`
                   : v.encryption ? `${v.encryption === "bitlocker" ? "BitLocker" : "LUKS"} → ${fsLabel(v.fs_type)}` : fsLabel(v.fs_type)} ·{" "}
                 {formatBytes(v.size)}
                 {openable && !v.indexed && " · not indexed"}

@@ -119,7 +119,7 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
                   {locked && <LockClosed16Regular className="icon-locked" aria-label="Locked" />} {printable(v.label)}
                 </td>
                 <td style={{ padding: "6px 12px 6px 0" }}>
-                  {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : v.encryption === "archive" ? "Archive" : "LUKS"}, locked` : fsLabel(v.fs_type)}
+                  {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : v.encryption === "archive" ? "Archive" : v.encryption === "apfs" ? "FileVault" : "LUKS"}, locked` : fsLabel(v.fs_type)}
                 </td>
                 <td style={{ padding: "6px 12px 6px 0", textAlign: "right" }}>{formatBytes(v.size)}</td>
                 <td className="col-desc" style={{ padding: "6px 12px 6px 0" }}>{printable(v.description)}</td>

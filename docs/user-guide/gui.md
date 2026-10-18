@@ -160,7 +160,7 @@ and below each disk, as before: volumes → the filesystem root → folders.
   [Optical and Apple disk images](#optical-and-apple-disk-images)), the filesystem, the size, and
   `not indexed` if there is no index yet. Hover for the partition description and offset. A volume
   whose filesystem was recognized but cannot be read yet shows `unknown`, and its description ends
-  with the reason, for example `(not readable yet: an encrypted APFS volume: not supported yet)`.
+  with the reason, for example `(not readable yet: a parity space: not supported yet)`.
 - **ReFS** volumes (1.2, and 3.4 to 3.14) are browsed like NTFS ones. The properties panel shows the file ID as
   Windows reports it (`0x702:0x2`, directory and file) and the named streams; a ReFS volume whose
   metadata cannot be read shows `ReFS` with the reason in its description.
@@ -517,7 +517,8 @@ with range support); only the parts you browse are read.
   password in the **Image password** field on the disk's page and choose **Unlock**. Cloud Disk Explorer checks it
   against the image, saves it with 0600 permissions (as `cdexp unlock NAME -v image` does) and opens the disk. Five
   wrong passwords in a minute make it wait. A sparse bundle is added by its folder (or its `Info.plist`). An
-  encrypted APFS volume is listed, marked not readable yet.
+  encrypted APFS volume (FileVault) shows `FileVault, locked` with its password hint; Unlock… asks for its password
+  or recovery key, checks it against the volume's keybag and saves it (0600).
 
 Details, verification and what is not supported yet: [cli.md](cli.md) and
 [design/optical-and-apple-images.md](../design/optical-and-apple-images.md).

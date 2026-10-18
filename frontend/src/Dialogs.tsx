@@ -280,7 +280,7 @@ export function UnlockDialog({
   useEffect(() => {
     if (request) {
       // Key Vault first only for a disk in Azure; a local or other cloud's image starts at its password.
-      setMethod(request.volume.encryption === "archive" || !request.azure ? "secret" : "keyvault");
+      setMethod(["archive", "apfs"].includes(request.volume.encryption ?? "") || !request.azure ? "secret" : "keyvault");
       setSecret("");
       setFile(null);
       setSnapshot("");
@@ -294,9 +294,11 @@ export function UnlockDialog({
   if (!request) return null;
   const bitlocker = request.volume.encryption === "bitlocker";
   const archive = request.volume.encryption === "archive";
+  const apfs = request.volume.encryption === "apfs";   // FileVault: a password or the recovery key, nothing else
+  const passwordOnly = archive || apfs;
   const what = bitlocker ? "BitLocker" : "LUKS";
   const fileLabel = bitlocker ? "BEK file" : "Key file";
-  const secretLabel = bitlocker ? "Recovery password" : archive ? "Password" : "Passphrase";
+  const secretLabel = bitlocker ? "Recovery password" : archive ? "Password" : apfs ? "Password or recovery key" : "Passphrase";
   const fileTooBig = !!file && file.size > MAX_KEY_FILE;
   const ready =
     method === "keyvault" ? true : method === "file" ? !!file && file.size > 0 && !fileTooBig : secret.length > 0;
@@ -322,9 +324,9 @@ export function UnlockDialog({
         const data = await fileToBase64(file!);
         body = bitlocker ? { bek_base64: data } : { keyfile_base64: data };
       } else {
-        body = bitlocker ? { recovery_password: secret.trim() } : archive ? { password: secret } : { passphrase: secret };
+        body = bitlocker ? { recovery_password: secret.trim() } : passwordOnly ? { password: secret } : { passphrase: secret };
       }
-      if (!bitlocker && !archive && header.trim()) body = { ...body, header: header.trim() };
+      if (!bitlocker && !passwordOnly && header.trim()) body = { ...body, header: header.trim() };
       const result = await api.unlock(request.disk, request.volume.label, body);
       setSecret("");
       setFile(null);
@@ -349,7 +351,7 @@ export function UnlockDialog({
           }}
         >
           <DialogBody>
-            <DialogTitle>{archive ? "Archive password" : `Unlock ${what} volume`}</DialogTitle>
+            <DialogTitle>{archive ? "Archive password" : apfs ? "Unlock APFS volume" : `Unlock ${what} volume`}</DialogTitle>
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               {archive ? (
                 <span>
@@ -357,6 +359,13 @@ export function UnlockDialog({
                   (zip ZipCrypto or AES, 7z AES, RAR 3/4 or 5 AES). Cloud Disk Explorer checks the password on an encrypted member (or the
                   encrypted file list), then saves it with 0600 permissions, as{" "}
                   <span className="mono">cdexp unlock --password-file</span> does. Decryption happens on this computer.
+                </span>
+              ) : apfs ? (
+                <span>
+                  Volume <b className="mono">{request.volume.label}</b> on {request.disk} is an encrypted APFS volume
+                  (FileVault): {printable(request.volume.description)}. Enter its password, or the recovery key. Cloud Disk
+                  Explorer checks it against the volume&apos;s keybag, then saves it with 0600 permissions, as{" "}
+                  <span className="mono">cdexp unlock</span> does. Decryption happens on this computer.
                 </span>
               ) : (
               <span>
@@ -366,7 +375,7 @@ export function UnlockDialog({
                 this computer; only ciphertext is downloaded.
               </span>
               )}
-              {!archive && (
+              {!passwordOnly && (
               <Field label="Key source">
                 <RadioGroup value={method} onChange={(_, d) => setMethod(d.value as UnlockMethod)} disabled={busy}>
                   <Radio value="keyvault" label="Azure Key Vault (Azure Disk Encryption)" />
@@ -443,7 +452,7 @@ export function UnlockDialog({
                   />
                 </Field>
               )}
-              {!bitlocker && !archive && (
+              {!bitlocker && !passwordOnly && (
                 <Field
                   label="Detached header (optional, --header)"
                   hint="LABEL:PATH of a LUKS header kept in a file on another volume of this disk, e.g. 1:/luks/osluksheader. Usually found automatically."

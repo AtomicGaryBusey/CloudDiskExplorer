@@ -1,0 +1,10 @@
+{
+  "password": "cdexp-test-only",
+  "hint": "test hint",
+  "files": {
+    "/hello.txt": "db789085f0a86b35fe7183dcae4bb451f6cc9d7ee7f8459666b6312fc35cddbe",
+    "/random.bin": "98a10cffda48e14c5b4194ca88a4190bb7fe4297330bb3abc179ac6ecb6362bf",
+    "/sub/nested.txt": "370a8c04b8a65bb4494275eec227f1b694db04c76da6b0b8ae88ed1ab19790a3",
+    "/sub/rocket 🚀.txt": "5312b0b582d805303c95d7e2b1bc6fad70e04b3dde5413aae758b68767b06ada"
+  }
+}
