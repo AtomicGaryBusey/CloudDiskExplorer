@@ -579,3 +579,30 @@ def test_parents_source_hides_sas_tokens_and_is_checked_in_the_gui(env, server):
     for bad in ("parents:#x.avhdx", "parents:/vms", "parents:/a++/b#x.avhdx", "parents:/my vms#x.avhdx"):
         server.json("POST", "/api/disks", {"name": "bad", "url": bad}, expect=400)
     server.json("POST", "/api/disks", {"name": "good", "url": "parents:/vms+/more#/cases/x.avhdx"}, expect=201)
+
+
+def test_a_local_index_is_not_reused_once_a_parent_or_the_child_changes(checkpoints, tmp_path, env):  # noqa: F811
+    """The local cache folder (and so the index) is keyed on the child and on every parent opened, wherever found:
+    here in a parents: folder. Before, a parents: source was keyed on its text alone, and a chain on its child."""
+    import os
+
+    from cdexp.gui.state import index_path
+
+    child, vms = _split_chain(checkpoints, tmp_path)
+    source = f"parents:{vms}#{child}"
+
+    def where():
+        disk = cli.open_any(source)
+        try:
+            return index_path(source, disk, "0")
+        finally:
+            disk.close()
+
+    first = where()
+    assert where() == first                                   # stable while nothing changes
+    base = vms / "base.vhdx"
+    os.utime(base, ns=(base.stat().st_atime_ns, base.stat().st_mtime_ns + 10**9))   # the grandparent replaced
+    second = where()
+    assert second != first
+    os.utime(child, ns=(child.stat().st_atime_ns, child.stat().st_mtime_ns + 10**9))  # the child replaced
+    assert where() not in (first, second)

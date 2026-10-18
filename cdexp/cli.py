@@ -541,6 +541,9 @@ def _local_identity(source: str) -> str:
     if source.startswith("inner:"):   # the outer source's identity, plus the file inside it
         outer, _, selector = source[len("inner:"):].rpartition("#")
         return f"inner:{_local_identity(outer)}#{selector}"
+    if source.startswith("parents:"):   # the child's identity; the parents found are added by _chain_identity
+        folders, _, child = source[len("parents:"):].partition("#")
+        return f"parents:{folders}#{_local_identity(child)}"
     for prefix in ("chain:", "spaces:", "optical:", "parts:"):
         if source.startswith(prefix):
             body, _, selector = source[len(prefix):].partition("#")
@@ -557,6 +560,19 @@ def _local_identity(source: str) -> str:
         else:
             out.append(redact(part) if part.startswith(("http://", "https://")) else part)
     return "+".join(out) + (f"#{selector}" if selector else "")
+
+
+def _chain_identity(disk) -> str:
+    """The parents a differencing disk actually opened, each as _local_identity gives it: a local index built on a
+    chain is not reused once a parent is replaced, wherever the parent was found (beside the child, a parents:
+    folder, a VHD Set's .avhdx)."""
+    out, layer = [], getattr(disk, "parent", None)
+    while layer is not None and len(out) < MAX_CHAIN:
+        source = getattr(layer, "source", "")
+        if source:
+            out.append(_local_identity(source))
+        layer = getattr(layer, "parent", None)
+    return "".join(f"<{part}" for part in out)
 
 
 class ContainerError(Exception):
@@ -699,7 +715,7 @@ class Session:
         if self.disk.cache_path is not None:
             base = self.disk.cache_path
         else:
-            key = hashlib.sha256(_local_identity(self.source).encode())
+            key = hashlib.sha256((_local_identity(self.source) + _chain_identity(self.disk)).encode())
             base = CACHE / f"local-{key.hexdigest()[:24]}"
             base.mkdir(parents=True, exist_ok=True)
         return base / index_file_name(self.volume.label)

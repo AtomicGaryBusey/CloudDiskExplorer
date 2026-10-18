@@ -11,6 +11,9 @@ measured and validated.
   is. `parents:DIR[+DIR...]#CHILD` names folders (paths or URLs; a saved name works for the child) to look in too,
   for the parent and every grandparent. Only file names are taken from absolute paths. Before, a child whose relative
   path did not fit had to be given with every parent in `chain:`.
+- **Fixed:** a local index is keyed on the child and on every parent actually opened (found beside it, in a
+  `parents:` folder or through a VHD Set), so it is not reused once a parent is replaced. Before, a `parents:`
+  source was keyed on its text and a chain on its child alone. Local differencing chains index once more.
 
 ### Hyper-V VHD Sets
 - A `.vhds` file opens as the disk in the `.avhdx` it names, beside it (locally or at the same URL), with that file's
