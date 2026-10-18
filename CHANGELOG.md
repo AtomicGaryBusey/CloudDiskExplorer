@@ -21,6 +21,10 @@ measured and validated.
   three) and a stream map that continues in further segments (2012 R2 chains three, each pointing back at the one
   before) are read, and `cdexp dedup` lists a chain as one stream. Before, these files were refused. Every file
   matches Windows' hash, and the earlier version of a file written to at 20 MiB and 200 MiB its hash from before.
+- Writes past 128 MiB on Server 2019 (`dedup-recall-2019`): the 0x0103 reparse data then names a recall bitmap in a
+  `COW` file, as on 2016 (its header gives the sequence number before the stream ID), and a large file has several
+  stream references in its `DdRp` record. Both were refused before; every file now matches Windows' hash, including
+  a write at 2.5 GiB of a 3 GiB file and the earlier versions of the files written to.
 - **Fixed: deduplicated files were exported as all zeros.** Windows stores their reparse point non-resident, and
   the index read reparse tags from resident attributes only, so these files looked like ordinary sparse files and
   their contents were read as zeros, with no error (the documented "clear error" never happened). The index now

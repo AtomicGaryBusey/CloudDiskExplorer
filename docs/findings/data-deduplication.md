@@ -91,16 +91,24 @@ change (Windows' earlier hash), a record of earlier contents.
 - NTFS allocated 64 KiB for the 4 KiB written (a sparse file's allocation unit), and the other 60 KiB read as zeros:
   the allocation does not say what was recalled, the bitmap does. Taking the allocated clusters gave the wrong hash.
 
-A recall bitmap in the reparse data of 0x0103 (2019 and later) covers 128 MiB of 4 KiB units; how those versions
-record a write past that was not tested, and a 0x0103 record naming COW pages is refused.
+- **Server 2019, past 128 MiB** (`dedup-recall-2019`): the 0x0103 bitmap in the reparse data covers 128 MiB of 4 KiB
+  units, and a write past that moves the bitmap into a `COW` file laid out as 2016's: the writes at 20 MiB and 200 MiB
+  set top bits 0 and 2, slots 2 and 4 held bits 5120 and 18464, and the `RbRp` value beside the unit became 1. The
+  `RkBm` header gives the sequence number before the stream ID (2016: the stream first) and, at 0x20, the 16 bytes
+  of the `RbRp` record's type-12 value. A 4 KiB write at 2.5 GiB of the 3 GiB `huge.bin` set top bit 40 alone (page
+  20, slot 42) in the `COW` file of the file's first stream, though the write falls in the third: the bitmap covers
+  the file, not a stream. Every file and its earlier version matched Windows' hashes. Server 2022 and 2025 write the
+  same 0x0103 records and were not run this way.
 
 ## Large files
 
 A stream map holds 64 bytes per chunk, so a large file's map is large: 3 GiB of the test data was 36,865 or 36,867
-chunks (`dedup-recall-*`, `huge.bin`). The two versions tested split it differently:
+chunks (`dedup-recall-*`, `huge.bin`). The versions tested split it in two ways:
 
 - **Server 2016** gives the file three stream references in its reparse data (one type-8 entry of 192 bytes), each
   for 1 GiB of the file, the first in a second stream container (stream ID 0x20000). Each is an ordinary stream.
+  **Server 2019** does the same in its `DdRp` record (a type-13 value of 192 bytes; 12,289 chunks each), the streams
+  in containers 0x20000, 0x10000 and 0x20000.
 - **Server 2012 R2** gives it one reference, whose map is a chain of three segments: stream map records with the next
   sequence numbers (2, 3, 4; 16,384, 16,384 and 4,097 chunks), each starting at the next 4 KiB boundary after the one
   before. The reference holds the number of segments (at 16 in the 64-byte entry; 1 for every other file) and the size
@@ -141,7 +149,7 @@ all four versions, including the file optimized again after an edit and the part
 
 ## Not covered
 
-- A write past 128 MiB on Server 2019 and later (their bitmap in the reparse data covers 128 MiB); 0x0201 layouts
+- Writes past 128 MiB on Server 2022 and 2025 (checked on 2019, whose 0x0103 records they share); 0x0201 layouts
   other than the two seen.
 - A file with a stream map chain on 2016, or several references on 2012 R2 (each version did the other there).
 - Volumes from Windows Server 2012 (not offered by Azure any more), and the Hyper-V and backup usage types.

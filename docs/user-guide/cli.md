@@ -2711,8 +2711,8 @@ These are current behaviors to be aware of:
   (`in_checkpoint = no`).
 - **Data Deduplication:** deduplicated files are rebuilt from the chunk store (reparse formats 0x0201, Windows Server
   2012 R2; 0x0102, 2016; and 0x0103, 2019 and later; checked on 2012 R2, 2016, 2019, 2022 and 2025), large files over
-  several streams or a chained stream map included. A write past 128 MiB on 2019 and later was not tested, and a record
-  of it in a form not seen is refused. The earlier contents of a file written to since it was optimized are kept in the
+  several streams or a chained stream map included, and writes far into a file (past 128 MiB on 2016 and 2019). The
+  earlier contents of a file written to since it was optimized are kept in the
   chunk store and can be read (`cat --before-recall`). See [findings](../findings/data-deduplication.md).
 - **Cloud placeholder** files are reported as unreadable (their data is elsewhere).
 - **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, UDF sparable partitions and named

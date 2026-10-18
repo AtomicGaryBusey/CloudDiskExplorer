@@ -409,13 +409,15 @@ def test_only_well_formed_container_names_are_read():
 
 # -- Writes far into a file, and a file too large for one stream map --------------------------------------------
 #
-# tests/fixtures/dedup-recall-{2012r2,2016}.vhd.xz (tests/azure/seed-dedup-recall.ps1): 5 GiB volumes, schedules off.
-# big.bin (300 MiB, one random 1 MiB block repeated) was written to after optimization, 4 KiB at 20 MiB and at
+# tests/fixtures/dedup-recall-{2012r2,2016,2019}.vhd.xz (tests/azure/seed-dedup-recall.ps1): 5 GiB volumes, schedules
+# off. big.bin (300 MiB, one random 1 MiB block repeated) was written to after optimization, 4 KiB at 20 MiB and at
 # 200 MiB: past the first page of a recall bitmap kept in COW\...RB (16 MiB of 512-byte units on 2012 R2, 128 MiB of
-# 4 KiB units on 2016). huge.bin (3 GiB of the same block) is too large for one stream map: 2016 names three streams
-# of 1 GiB in its reparse data, 2012 R2 one stream whose map is a chain of three segments.
+# 4 KiB units on 2016 and 2019). huge.bin (3 GiB of the same block) is too large for one stream map: 2016 and 2019
+# name three streams of 1 GiB in their reparse data, 2012 R2 one stream whose map is a chain of three segments. On
+# 2019 only (the seed's later version), huge.bin was also written to at 2.5 GiB: page 20 of its bitmap, in the third
+# stream.
 
-RECALL = ("2012r2", "2016")
+RECALL = ("2012r2", "2016", "2019")
 RECALL_MANIFESTS = {v: json.loads((FIXTURES / f"dedup-recall-{v}.json").read_text(encoding="utf-8-sig"))
                     for v in RECALL}
 
@@ -454,7 +456,7 @@ def test_writes_past_the_first_recall_bitmap_page(recall_images, version):
     # The bitmap in the reparse data names the current copy of each COW page: bit b, slot b + 2, page b // 2.
     reparse = dedup.parse_reparse(volume.fs.mft.get("big.bin").open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
     top = [i * 8 + b for i, byte in enumerate(reparse.recall_bitmap[:-4]) for b in range(8) if byte >> b & 1]
-    assert top == {"2012r2": [2, 24], "2016": [0, 2]}[version]
+    assert top == {"2012r2": [2, 24], "2016": [0, 2], "2019": [0, 2]}[version]
     assert _sha256(_open(volume, "big.bin", final["size"], before_recall=True)) == optimized["sha256"]
 
 
@@ -466,7 +468,7 @@ def test_a_file_over_several_streams_or_stream_map_segments(recall_images, env, 
     final = _recall(version, "final")["/huge.bin"]
     assert _sha256(_open(volume, "huge.bin", final["size"])) == final["sha256"]
     reparse = dedup.parse_reparse(volume.fs.mft.get("huge.bin").open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
-    if version == "2016":
+    if version != "2012r2":
         assert [(r.begin, r.end, r.segments) for r in reparse.refs] == [(i << 30, (i + 1) << 30, 1) for i in range(3)]
     else:
         assert [(r.begin, r.end, r.segments) for r in reparse.refs] == [(0, 3 << 30, 3)]
@@ -474,7 +476,51 @@ def test_a_file_over_several_streams_or_stream_map_segments(recall_images, env, 
     rows = _dedup_rows(recall_images[version], capsys)
     assert {r["status"] for r in rows} == {"in use"}
     assert sorted(r["files"] for r in rows) == ["/big.bin"] + ["/huge.bin"] * len(reparse.refs)
-    assert sum(int(r["chunks"]) for r in rows if r["files"] == "/huge.bin") == {"2012r2": 36865, "2016": 36867}[version]
+    chunks = {"2012r2": 36865, "2016": 36867, "2019": 36867}[version]
+    assert sum(int(r["chunks"]) for r in rows if r["files"] == "/huge.bin") == chunks
+
+
+def test_a_far_write_in_a_later_stream_on_2019(recall_images):
+    """huge.bin on 2019, 4 KiB written at 2.5 GiB: bit 40 of the reparse data's bitmap names slot 42 (page 20) of the
+    COW file of the first stream, though the write is in the third; that file's header gives the sequence number
+    before the stream (2016's the other way round)."""
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    volume = _volume(recall_images["2019"])
+    final, optimized = _recall("2019", "final")["/huge.bin"], _recall("2019", "optimized")["/huge.bin"]
+    contents = _open(volume, "huge.bin", final["size"])
+    assert _sha256(contents) == final["sha256"]
+    assert contents.recalled_ranges() == [(2560 << 20, (2560 << 20) + 4096)]
+    reparse = dedup.parse_reparse(volume.fs.mft.get("huge.bin").open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
+    top = [i * 8 + b for i, byte in enumerate(reparse.recall_bitmap[:-4]) for b in range(8) if byte >> b & 1]
+    assert top == [40] and reparse.recall_pages == 1
+    assert _sha256(_open(volume, "huge.bin", final["size"], before_recall=True)) == optimized["sha256"]
+    # The header must name the file's first stream, in 0x0103's order.
+    store = dedup.ChunkStore(volume.fs, reparse.store)
+    assert dedup._page(store.recall_slot(reparse.refs[0], 42, 0x0103))
+    with pytest.raises(dedup.DedupError, match="does not belong"):
+        store.recall_slot(reparse.refs[0], 42, 0x0102)
+
+
+def test_a_0103_recall_value_not_seen_is_refused(recall_images):
+    """0x0103's RbRp value beside the unit was 0 (bitmap in the reparse data) or 1 (in the COW file); 2 is refused,
+    with every CRC-32 (RbRp, FeRp, the whole) made to hold, so only the value is wrong."""
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    volume = _volume(recall_images["2019"])
+    raw = bytearray(volume.fs.mft.get("big.bin").open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
+    assert dedup.parse_reparse(bytes(raw)).recall_pages == 1
+    body = 12                                       # tag, length, reserved; then format and size (4 bytes)
+    fe_entries = dedup._record(bytes(raw[body:-4]), b"FeRp")
+    rb = bytes(raw[body:-4]).index(fe_entries[7][1]) + body
+    _, size, offset = struct.unpack_from("<HHI", raw, rb + 16 + 8 * 2)
+    struct.pack_into("<I", raw, rb + offset, 2)
+    rb_len = len(fe_entries[7][1])
+    struct.pack_into("<I", raw, rb + 4, zlib.crc32(raw[rb + 8:rb + rb_len]))
+    struct.pack_into("<I", raw, body + 4, zlib.crc32(raw[body + 8:-4]))
+    struct.pack_into("<I", raw, len(raw) - 4, zlib.crc32(raw[8:-4]))
+    with pytest.raises(dedup.DedupError, match="recall value 2: not seen"):
+        dedup.parse_reparse(bytes(raw))
 
 
 def test_a_stream_map_segment_must_point_back_at_the_one_before(recall_images, tmp_path):
@@ -533,7 +579,7 @@ def test_a_recall_page_past_the_end_of_the_file_is_refused_before_it_is_read(rec
     reparse.recall_bitmap = bytes(top)
     read = []
     original = store.recall_slot
-    store.recall_slot = lambda ref, slot: read.append(slot) or original(ref, slot)
+    store.recall_slot = lambda ref, slot, *args: read.append(slot) or original(ref, slot, *args)
     with pytest.raises(dedup.DedupError, match="past the end of the file"):
         dedup.DedupFile(store, reparse, 300 << 20, None)
     assert all(slot < 800 for slot in read)

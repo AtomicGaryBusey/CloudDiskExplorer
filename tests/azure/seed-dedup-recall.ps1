@@ -7,7 +7,9 @@
 # random 1 MiB block, from a seeded generator, repeated: the chunk store keeps a few chunks, so the fixture is small):
 #   big.bin    300 MiB; after optimization 4 KiB written at 20 MiB and at 200 MiB: past the first page of a recall
 #              bitmap (128 MiB of 4 KiB units on 2016; 16 MiB of 512-byte units on 2012 R2)
-#   huge.bin   3 GiB: whether Windows splits a large file over several stream references
+#   huge.bin   3 GiB: whether Windows splits a large file over several stream references; 4 KiB written at 2.5 GiB
+#              after optimization (a far page of the recall bitmap, in a later stream; not in the 2012 R2 and 2016
+#              fixtures, made before this write was added)
 #   small.txt  a file under the minimum size, as a control
 # Phases: "optimized" (every file, its SHA-256 and reparse data, after optimization) and "final" (after the writes).
 # The manifest also has Get-DedupStatus, Get-DedupVolume and Get-DedupMetadata, the Windows build, a listing of the
@@ -135,13 +137,19 @@ function Write-At($path, [long]$offset, [byte[]]$bytes) {
 }
 Write-At "X:\big.bin" (20MB) ([Seed]::Random(22, 4KB))
 Write-At "X:\big.bin" (200MB) ([Seed]::Random(23, 4KB))
+Write-At "X:\huge.bin" (2560MB) ([Seed]::Random(24, 4KB))
 Step "written to after optimization"
 $manifest.phases["final"] = [ordered]@{ files = @(Files); dedup = Status }
 Step "manifest taken"
 
 Write-VolumeCache X
 Invoke-DiskPart "select vdisk file=`"$vhd`"`r`ndetach vdisk" | Out-Null
-$manifest["vhd_sha256"] = (Get-FileHash $vhd -Algorithm SHA256).Hash.ToLower()
+# In 1 MiB reads: Get-FileHash reads 4 KiB at a time, which a small data disk's IOPS limit may make slow.
+$in = New-Object IO.FileStream($vhd, "Open", "Read", "Read", 1MB)
+$sha = [Security.Cryptography.SHA256]::Create()
+$manifest["vhd_sha256"] = ([BitConverter]::ToString($sha.ComputeHash($in)) -replace "-", "").ToLower()
+$in.Close()
+Step "VHD hashed"
 $manifest | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Dir "dedup-recall-$Tag.json") -Encoding UTF8
 Write-VolumeCache ($Dir.Substring(0, 1))
 Step "done"

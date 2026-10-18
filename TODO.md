@@ -32,8 +32,8 @@ Done 2026-10-17: the XFS planner fetches B+tree-format directories' extent trees
 Done 2026-10-17: Windows Data Deduplication (`cdexp/dedup.py`; [findings](docs/findings/data-deduplication.md)), checked
 on Server 2012 R2, 2016, 2019, 2022 and 2025 (2012 R2 writes reparse format 0x0201, read since 2026-10-17), with the fix
 for deduplicated files exported as zeros. Writes past a recall bitmap's first page, and files over several streams or a
-chained stream map, read since 2026-10-17 (checked on 2012 R2 and 2016). Still open there: a write past 128 MiB on 2019
-and later; Server 2012 (not offered by Azure; skipped by the owner on 2026-10-17); chunks that no stream map names.
+chained stream map, read since 2026-10-17 (checked on 2012 R2, 2016 and 2019; on 2019 a write past 128 MiB moves the
+bitmap into a `COW` file as on 2016). Still open there: Server 2012 (not offered by Azure; skipped by the owner on 2026-10-17); chunks that no stream map names.
 Earlier versions of recalled ranges are read (`cat --before-recall`), and streams no file names are listed and rebuilt
 (`cdexp dedup`), since 2026-10-17.
 
