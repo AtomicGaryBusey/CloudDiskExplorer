@@ -10,8 +10,8 @@ measured and validated.
   DISK -v image` checks the password against the image's passphrase key entries and saves it (0600), and every command
   then decrypts the image as it reads it, about 140 MiB/s. Before, they were refused. Checked byte for byte against
   macOS's attached reading on a compressed, a read-write and a sparse image and a sparse bundle with a deleted and a
-  shortened band (`dmg-encrypted.tar.xz`). The header's numbers (iterations, sizes, ciphers) are checked before any
-  work; 3DES-wrapped keys and certificate-only images are refused (none seen). The GUI answers `image_locked` with the
+  shortened band (`dmg-encrypted.tar.xz`). The header's numbers (iterations, per entry and for all entries together,
+  sizes, ciphers) are checked before any work; 3DES-wrapped keys and certificate-only images are refused (none seen). The GUI answers `image_locked` with the
   command to run; it has no unlock form for images yet.
 - **Fixed:** reading a file from an HFS+ volume in a sparse bundle failed (`'SparseBundleDisk' object has no attribute
   'prefetch_ranges'`); the bundle fixture of 2eac356 was APFS, which does not take that path.

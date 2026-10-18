@@ -508,6 +508,25 @@ def test_crafted_encryption_headers_are_refused(encrypted_dir):
         with pytest.raises(applecrypt.AppleCryptError) as raised:
             applecrypt.AppleCipher(bytes(crafted), ENCRYPTED["password"])
         assert message in str(raised.value), message
+    # many passphrase entries: each tried once, and their PBKDF2 work bounded together. The slots are copied to the
+    # header's end first: the entry table grows over where the first slot was.
+    def with_entries(slots: list[bytes], table: list[int]) -> bytes:
+        crafted, at = bytearray(head), []
+        for slot in slots:
+            at.append(len(crafted))
+            crafted += slot
+        struct.pack_into(">I", crafted, 0x48, len(table))
+        for k, n in enumerate(table):
+            struct.pack_into(">IQQ", crafted, 0x4C + 20 * k, 1, at[n], 616)
+        return bytes(crafted)
+
+    real = bytes(head[entry:entry + 616])
+    costly = bytearray(real)
+    struct.pack_into(">I", costly, 8, applecrypt.MAX_ITERATIONS)   # wrong for the key, but within each entry's cap
+    with pytest.raises(applecrypt.AppleCryptError, match="more than 20000000 PBKDF2 iterations in all"):
+        applecrypt.AppleCipher(with_entries([bytes(costly)] * 3, [0, 1, 2]), ENCRYPTED["password"])
+    # 64 entries naming one slot (the real one, last): tried once, and it unlocks
+    assert applecrypt.AppleCipher(with_entries([real], [0] * 64), ENCRYPTED["password"]).bits == 256
     # a key entry that points past the header is not read
     crafted = bytearray(head)
     struct.pack_into(">Q", crafted, 0x50, len(head))

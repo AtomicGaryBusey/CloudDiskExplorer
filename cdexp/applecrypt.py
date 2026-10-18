@@ -40,6 +40,7 @@ PBKDF2 = 103
 PASSPHRASE = 1
 MAX_ENTRIES = 64
 MAX_ITERATIONS = 10_000_000      # hdiutil uses about 300,000 to 500,000; a crafted count must not stall the open
+MAX_TOTAL_ITERATIONS = 20_000_000   # all passphrase entries together, per password tried (about 6 s of PBKDF2)
 MAX_BLOCK = 1 << 20
 MAX_HEADER = 1 << 20
 IMAGE_LABEL = "image"            # the label a saved image password goes under (`cdexp unlock DISK -v image`)
@@ -89,16 +90,23 @@ class AppleCipher:
         if not 16 <= self.block <= MAX_BLOCK or self.block % 16 or not 0 < count <= MAX_ENTRIES:
             raise AppleCryptError(f"encrypted image with {self.block}-byte blocks and {count} key entries")
         self.bits = bits
-        found_passphrase = False
-        problem = None
+        entries, spent = [], 0   # each distinct passphrase entry once; their PBKDF2 work bounded together, up front
         for k in range(count):
             if HEADER + 20 * (k + 1) > len(head):
                 break
             kind, offset, length = struct.unpack_from(">IQQ", head, HEADER + 20 * k)
-            if kind != PASSPHRASE:
+            if kind != PASSPHRASE or (offset, length) in [(o, n) for o, n, _ in entries]:
                 continue
-            found_passphrase = True
             entry = head[offset:offset + length] if offset + length <= len(head) else b""
+            iterations = struct.unpack_from(">I", entry, 8)[0] if len(entry) >= 12 else 0
+            if iterations <= MAX_ITERATIONS:   # more than that: _unwrap refuses the entry by itself
+                spent += iterations
+            entries.append((offset, length, entry))
+        if spent > MAX_TOTAL_ITERATIONS:
+            raise AppleCryptError(f"passphrase key entries asking for more than {MAX_TOTAL_ITERATIONS} PBKDF2 "
+                                  f"iterations in all: not what hdiutil writes")
+        problem = None
+        for _, _, entry in entries:
             try:
                 keys = _unwrap(entry, password, bits)
             except AppleCryptError as exc:
@@ -110,7 +118,7 @@ class AppleCipher:
                 return
         if problem is not None:
             raise problem
-        if not found_passphrase:
+        if not entries:
             raise AppleCryptError("no passphrase key entry (the image opens with a certificate or key only)")
         raise AppleCryptError("the password does not unlock this image")
 
