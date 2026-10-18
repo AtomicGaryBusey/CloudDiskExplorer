@@ -1353,14 +1353,14 @@ def cmd_cat(args):
     session.close()
 
 
-def _with_streams(rows, streams: bool = True) -> list:
+def _with_streams(rows, streams: bool = True, fs_type: str = "ntfs") -> list:
     """(entry, stream) export targets: each file's contents, then every row's alternate data streams."""
     targets = []
     for row in rows:
         if files.exported_as_file(row):
             targets.append((row, ""))
         if streams:
-            targets.extend((row, name) for name in files.exportable_streams(row))
+            targets.extend((row, name) for name in files.exportable_streams(row, fs_type))
             targets.extend((row, name) for name in files.exportable_extras(row))
     return targets
 
@@ -1377,11 +1377,11 @@ def cmd_cp(args):
                 raise SystemExit(f"{path} is a directory (use -r)")
             # Directories are not files, but their alternate data streams are (C:\Windows\Tracing:x.dll).
             rows = [entry, *session.index.walk(entry["path"])]
-            targets.extend(_with_streams(rows, streams=not args.no_streams))
+            targets.extend(_with_streams(rows, streams=not args.no_streams, fs_type=session.volume.fs_type))
         elif stream:
             targets.append((entry, stream))
         else:
-            targets.extend(_with_streams([entry], streams=not args.no_streams))
+            targets.extend(_with_streams([entry], streams=not args.no_streams, fs_type=session.volume.fs_type))
     if not args.deleted:
         # Deleted entries are skipped in recursive copies unless --deleted, but an entry named
         # explicitly (a path or @N) is always copied.

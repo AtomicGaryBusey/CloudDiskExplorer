@@ -13,6 +13,7 @@
 #   sub\nested.txt     two streams, "Zone.Identifier" (as a browser writes it) and "ström 🚀" (a non-ASCII name)
 #   gone.txt           a file whose stream "removed" was deleted again (Remove-Item -Stream)
 #   plain.txt          no named streams, as a control
+#   U:\ (the root)     a stream "rootnote" on the root directory itself
 # The manifest lists, per volume, every file and directory with each stream's name, length and SHA-256 (the unnamed
 # stream as ""), and the VHD's SHA-256 after it was detached. Get-Item -Stream * lists no streams of a directory on
 # UDF, so sub's stream is read by name. Saved with a UTF-8 BOM: Windows PowerShell 5.1 reads a script without one
@@ -118,6 +119,7 @@ assign letter=U
     Write-Stream "U:\gone.txt" "removed" ([Text.Encoding]::ASCII.GetBytes("deleted again`r`n"))
     Remove-Item -LiteralPath "U:\gone.txt" -Stream "removed"
     [IO.File]::WriteAllText("U:\plain.txt", "no streams`r`n")
+    Write-Stream "U:\" "rootnote" ([Text.Encoding]::ASCII.GetBytes("a stream on the root directory`r`n"))
     Step "files written on UDF $revision"
 
     $manifest.volumes[$r] = [ordered]@{
@@ -126,6 +128,8 @@ assign letter=U
         fsutil = (fsutil fsinfo volumeinfo U: | Out-String)
         files = @(Streams "U:\")
     }
+    $root = [byte[]](Get-Content -LiteralPath "U:\" -Stream "rootnote" -Encoding Byte -Raw)   # read by name, as sub's
+    $manifest.volumes[$r]["root_streams"] = @([ordered]@{ name = "rootnote"; length = $root.Length; sha256 = (Sha256 $root) })
     Write-VolumeCache U
     Invoke-DiskPart "select vdisk file=`"$vhd`"`r`ndetach vdisk" | Out-Null
     # In 1 MiB reads: Get-FileHash reads 4 KiB at a time.

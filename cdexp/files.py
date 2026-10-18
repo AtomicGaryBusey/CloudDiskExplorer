@@ -182,7 +182,8 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         from .udf import UdfError
 
         try:
-            found = fs.entry(entry["ref"])
+            fs.entries()
+            found = fs.root_entry if entry["path"] == "/" else fs.entry(entry["ref"])
             fh = fs.open_stream(found, stream)
         except UdfError as exc:
             raise ValueError(str(exc)) from None
@@ -301,20 +302,23 @@ def exported_as_file(entry) -> bool:
     return kind == "file" or (kind == "symlink" and tag == 0)
 
 
-def exportable_streams(entry) -> list[str]:
-    """Names of the NTFS alternate data streams to export along with an entry (file or directory).
+def exportable_streams(entry, fs_type: str = "ntfs") -> list[str]:
+    """Names of the alternate data streams (NTFS, ReFS; UDF named streams) to export along with an entry (file or
+    directory).
 
     Streams hide data that a plain copy misses: a DLL in a directory stream (C:\\Windows\\Tracing:x.dll),
     an upload saved as a stream (uploads:foo.ps1), Zone.Identifier marks. NTFS system files are
     skipped, because their streams can span the whole volume ($BadClus:$Bad) or are metadata
-    ($Secure:$SDS); name one explicitly (for example /$Extend/$UsnJrnl:$J) to export it.
+    ($Secure:$SDS); name one explicitly (for example /$Extend/$UsnJrnl:$J) to export it. That rule is NTFS's
+    alone: on other file systems a small `ref` is no system file (UDF numbers entries in walk order).
     """
     raw = entry["streams"] if "streams" in entry.keys() else None
     streams = json.loads(raw) if raw else {}
     if not streams:
         return []
     path = entry["path"]
-    if (entry["ref"] is not None and entry["ref"] < 24 and path != "/") or path.startswith("/$Extend/"):
+    if fs_type == "ntfs" and ((entry["ref"] is not None and entry["ref"] < 24 and path != "/")
+                              or path.startswith("/$Extend/")):
         return []
     return sorted(streams)
 

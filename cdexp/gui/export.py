@@ -31,6 +31,8 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
     several entries sharing a path.
     """
     targets = []
+    with state.fs_lock:
+        fs_type = state.open_volume().fs_type   # NTFS alone skips system files' streams (exportable_streams)
     with state.index_lock:
         index = state.require_index()
         for item in items:
@@ -57,8 +59,8 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
                 # Alternate data streams (also on directories) are exported as NAME[STREAM], as by `cdexp cp`
                 # (not with streams=False, which is `cp --no-streams`).
                 if streams:
-                    targets.extend({**dict(row), "_stream": name}
-                                   for name in [*files.exportable_streams(row), *files.exportable_extras(row)])
+                    names = [*files.exportable_streams(row, fs_type), *files.exportable_extras(row)]
+                    targets.extend({**dict(row), "_stream": name} for name in names)
     return targets
 
 

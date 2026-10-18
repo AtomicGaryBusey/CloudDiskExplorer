@@ -40,7 +40,7 @@ def images(tmp_path_factory):
     work = tmp_path_factory.mktemp("optical")
     out = {}
     for name in ("optical-mac.iso", "optical-xorriso.iso", "optical-udf.img", "optical-vat.img",
-                 "optical-sparable.img"):
+                 "optical-sparable.img", "optical-macfork.iso"):
         with gzip.open(FIXTURES / f"{name}.gz") as src, open(work / name, "wb") as dst:
             fixturecopy.copyfileobj(src, dst)
         out[name.split("-")[1].split(".")[0]] = work / name
@@ -169,7 +169,8 @@ def test_udf_sparable_refuses_an_entry_that_is_not_a_packet(images, tmp_path):
 
 # udf-streams-win11-{201,250}.vhd.xz (tests/azure/seed-udf-streams.ps1 on Windows 11 under Parallels): 64 MiB MBR disks
 # whose partition Windows formatted as UDF 2.01 and 2.50 (512-byte blocks; 2.50 with a metadata partition), with
-# alternate data streams on files and a directory, which Windows keeps as UDF named streams, and one removed again.
+# alternate data streams on files, a directory and the root, which Windows keeps as UDF named streams, and one
+# removed again.
 UDF_STREAMS = json.loads((FIXTURES / "udf-streams-win11.json").read_text(encoding="utf-8-sig"))
 
 
@@ -205,6 +206,12 @@ def test_udf_named_streams_match_windows(windows_udf, revision, tmp_path):
             assert hashlib.sha256(fh.read()).hexdigest() == s["sha256"], (f["path"], s["name"])
             checked += 1
     assert checked == 11   # six files' data, five named streams (one empty), the directory's stream
+    # The root directory's own stream, which `cat /:rootnote` reads.
+    want = UDF_STREAMS["volumes"][revision]["root_streams"]
+    root = idx.lookup("/")
+    assert json.loads(root["streams"]) == {s["name"]: s["length"] for s in want}
+    fh, _, _ = files.open_entry(volume, root, stream="rootnote")
+    assert hashlib.sha256(fh.read()).hexdigest() == want[0]["sha256"]
     # A stream removed with Remove-Item -Stream leaves its identifier, marked deleted, with no file entry: listed
     # by the reader as deleted, never in the index's readable streams.
     gone = next(e for e in volume.fs.entries() if e.path == "/gone.txt")
@@ -212,7 +219,7 @@ def test_udf_named_streams_match_windows(windows_udf, revision, tmp_path):
     assert idx.lookup("/gone.txt")["streams"] is None
 
 
-def test_udf_named_streams_in_the_cli(windows_udf, env, capfdbinary):  # noqa: F811
+def test_udf_named_streams_in_the_cli(windows_udf, env, tmp_path, capfdbinary):  # noqa: F811
     image = str(windows_udf["250"])
     cli.main(["cat", image, "/sub:dirnote"])
     assert capfdbinary.readouterr().out == b"a stream on a directory\r\n"
@@ -223,6 +230,13 @@ def test_udf_named_streams_in_the_cli(windows_udf, env, capfdbinary):  # noqa: F
     assert "/sub/nested.txt:ström 🚀" in out and "/random.bin:empty" in out and ":removed" not in out
     with pytest.raises(SystemExit, match="has no stream 'nope'; streams: note"):
         cli.main(["cat", image, "/hello.txt:nope"])
+    # cp -r exports every stream as NAME[STREAM], the root's and those of entries numbered below 24 included (that
+    # rule skips NTFS system files' streams; it once skipped these too).
+    out = tmp_path / "out"
+    cli.main(["cp", image, "/", "-r", "-o", str(out)])
+    exported = sorted(str(p.relative_to(out)) for p in out.rglob("*[[]*]"))
+    assert exported == ["[rootnote]", "hello.txt[note]", "random.bin[big]", "random.bin[empty]",
+                        "sub/nested.txt[Zone.Identifier]", "sub/nested.txt[ström 🚀]", "sub[dirnote]"]
 
 
 def _efe_of_size(data, size: int) -> int:
@@ -272,11 +286,11 @@ def test_udf_stream_directory_named_by_two_files(windows_udf, tmp_path, monkeypa
     assert [s.name for s in entries["/random.bin"].streams] == ["note"]
     assert fs.problems == ["/random.bin names the stream directory of /hello.txt; both list its streams"]
 
-    monkeypatch.setattr(udf, "MAX_VOLUME_STREAMS", 1)
+    monkeypatch.setattr(udf, "MAX_VOLUME_STREAMS", 2)   # the root directory's stream and hello.txt's
     fs = _udf_of(data, tmp_path / "capped.vhd")
     entries = {e.path: e for e in fs.entries()}
     assert entries["/hello.txt"].streams and entries["/random.bin"].streams == []
-    assert "/random.bin: its named streams are not listed (over 1 on the volume)" in fs.problems
+    assert "/random.bin: its named streams are not listed (over 2 on the volume)" in fs.problems
 
 
 def test_udf_stream_directory_that_fails_is_read_once(windows_udf, tmp_path):
@@ -299,6 +313,38 @@ def test_udf_stream_directory_that_fails_is_read_once(windows_udf, tmp_path):
     with pytest.raises(UdfError, match="has file type 4, not 13"):
         fs._streams(hello, "/again.txt", False)
     assert read.count(root[1]) == 1
+
+
+def test_udf_macintosh_resource_forks(images, env, tmp_path, capfdbinary):  # noqa: F811
+    """optical-macfork.iso (make-optical.sh macfork, hdiutil): resource forks kept as "*UDF Mac ResourceFork"
+    extended attributes, listed as a stream "rsrc" and read in place, a 300 KiB one included; a file with Finder
+    information and no fork has none."""
+    random.seed(5)
+    big = random.randbytes(300 * 1024 + 7)
+    disk, volume, idx = _open(images["macfork"], "0", tmp_path)
+    assert json.loads(idx.lookup("/small.txt")["streams"]) == {"rsrc": 11}
+    assert json.loads(idx.lookup("/big.txt")["streams"]) == {"rsrc": len(big)}
+    assert idx.lookup("/finder.txt")["streams"] is None
+    fh, runs, _ = files.open_entry(volume, idx.lookup("/big.txt"), stream="rsrc")
+    assert fh.read() == big   # (runs: prefetch hints, only whole sectors; the fork starts mid-sector)
+    cli.main(["cat", str(images["macfork"]), "/small.txt:rsrc"])
+    assert capfdbinary.readouterr().out == b"small fork\n"
+    out = tmp_path / "out"
+    cli.main(["cp", str(images["macfork"]), "/big.txt", "-o", str(out)])
+    assert (out / "big.txt[rsrc]").read_bytes() == big and (out / "big.txt").read_bytes() == b"big\n"
+
+
+def test_udf_resource_fork_attribute_must_fit(images, tmp_path):
+    """A resource fork attribute whose length says more than the attribute holds is refused, not read past."""
+    data = bytearray(images["macfork"].read_bytes())
+    at = data.find(b"*UDF Mac ResourceFork", data.find(b"*UDF Mac ResourceFork") + 1)   # small.txt's (the second)
+    attribute = at - 17
+    struct.pack_into("<I", data, attribute + 12, 4096)   # its implementation use length
+    image = tmp_path / "bad.iso"
+    image.write_bytes(data)
+    fs = volumes(LocalDisk(str(image)))[0].fs
+    with pytest.raises(UdfError, match="resource fork of 4096 bytes in an attribute of 64"):
+        fs.entries()
 
 
 def test_udf_problems_are_capped():

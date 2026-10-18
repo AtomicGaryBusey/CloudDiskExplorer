@@ -937,7 +937,10 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     fs = volume.fs
     log(f"reading the {fs.describe()}")
     entries = fs.entries()
-    rows = [("/", None, "", "dir", 0, None, 0, None, None, None, None, None, None, None, None, None)]
+    root = getattr(fs, "root_entry", None)   # UDF: the root directory's own named streams
+    root_streams = {st.name: st.size for st in getattr(root, "streams", ()) if not st.deleted}
+    rows = [("/", None, "", "dir", 0, None, 0, None, None, None, None, None, None, None,
+             json.dumps(root_streams) if root_streams else None, None)]
     # The readers escape '/' and NUL in each name (names.escape_component) before joining, so the last '/' of a
     # path always ends its parent's path.
     escaped = too_deep = 0

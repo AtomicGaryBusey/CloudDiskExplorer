@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the optical fixtures (tests/test_optical.py). Two parts:
+# Build the optical fixtures (tests/test_optical.py). Four parts:
 #  1. On macOS (hdiutil): optical-mac.iso.gz, a UDF + Joliet + ISO 9660 hybrid (emoji stored as UTF-16
 #     surrogate pairs, as Windows and macOS write them):  bash tests/fixtures/make-optical.sh mac
 #  2. In Docker (xorriso, the Linux UDF driver, mkudffs):
@@ -11,6 +11,9 @@
 #     by the kernel, then two packets remapped to the spare area by udf-spare-packets.py (the one holding the file
 #     set descriptor and root directory, and one in the middle of random.bin); the kernel must read every file the
 #     same through the sparing table, or the build fails.
+#  4. On macOS with `macfork`: optical-macfork.iso.gz, UDF 2.01 from hdiutil with Macintosh resource forks (kept as
+#     "*UDF Mac ResourceFork" extended attributes): an 11-byte one, a 300 KiB one (random, seeded), and a file with
+#     Finder information but no fork.
 set -euo pipefail
 tree() {  # the same small tree for every image; each file holds known content
   mkdir -p "$1/sub"
@@ -66,5 +69,14 @@ PY
   umount "$W/m"
   diff "$W/want" "$W/got" && echo "the kernel reads every file the same through the sparing table"
   gzip -9 -c "$W/s.img" > /out/optical-sparable.img.gz ;;
-*) echo "usage: $0 mac|linux|sparable" >&2; exit 2 ;;
+macfork)
+  W=$(mktemp -d); mkdir "$W/src"
+  printf 'small fork data\n' > "$W/src/small.txt" && printf 'small fork\n' > "$W/src/small.txt/..namedfork/rsrc"
+  printf 'big\n' > "$W/src/big.txt"
+  python3 -c "import random; random.seed(5); open('$W/src/big.txt/..namedfork/rsrc','wb').write(random.randbytes(300*1024+7))"
+  printf 'finder info only\n' > "$W/src/finder.txt"
+  xattr -wx com.apple.FinderInfo "5445585474747874000000000000000000000000000000000000000000000000" "$W/src/finder.txt"
+  hdiutil makehybrid -quiet -udf -udf-version 2.01 -default-volume-name MACFORK -o "$W/f.iso" "$W/src"
+  gzip -9 -c "$W/f.iso" > "$(dirname "$0")/optical-macfork.iso.gz" ;;
+*) echo "usage: $0 mac|linux|sparable|macfork" >&2; exit 2 ;;
 esac

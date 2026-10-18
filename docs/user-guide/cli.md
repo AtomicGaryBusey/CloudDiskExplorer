@@ -329,8 +329,10 @@ files, deleted file identifiers (listed as deleted), the metadata partition of U
 virtual (VAT) partition of burned CD-R, DVD-R and BD-R discs, and the sparable partitions of rewritable
 CD-RW and DVD-RW discs (packets the drive moved are read from the spare area). Named streams (UDF 2.00+, which
 Windows writes for alternate data streams) are listed and read as on NTFS (`cat PATH:STREAM`, `NAME[STREAM]` in
-`cp`), on files and directories; a stream removed in Windows leaves a deleted identifier, which is not listed. A
-UDF volume in a hard disk partition (Windows' `format /FS:UDF`, 512-byte blocks) is found like any other.
+`cp`), on files, directories and the root directory; a stream removed in Windows leaves a deleted identifier,
+which is not listed. A Macintosh resource fork that macOS wrote to UDF (as an extended attribute) is listed as a
+stream named `rsrc` (`cat FILE:rsrc`, `FILE[rsrc]` in `cp`). A UDF volume in a hard disk partition (Windows'
+`format /FS:UDF`, 512-byte blocks) is found like any other.
 
 **Raw CD images** hold 2352-byte sectors (sometimes 2448 or 2368, with subchannel data), modes 1 and 2
 form 1. A single data track is recognized from its sector sync patterns, so a `.bin`, `.mdf` or `.img`

@@ -81,8 +81,17 @@ bundles (many files, so a folder of blobs), and any of the MDF/MDS, NRG, CCD, CD
   made two such volumes on Windows 11 (run under Parallels with `prlctl exec`): `diskpart format fs=udf revision=2.01`
   and `2.50` on a 64 MiB VHD, 512-byte blocks in an MBR partition. Every stream, including an empty one, one on a
   directory and one with a non-ASCII name, matches Windows' SHA-256. Windows' `Get-Item -Stream *` lists no streams
-  of a directory on UDF; the seed reads that one by name. macOS (`hdiutil makehybrid -udf`) writes no named
-  streams: it keeps a resource fork as a "*UDF Mac ResourceFork" extended attribute, which is not read.
+  of a directory on UDF; the seed reads that one by name. The root directory's own stream (`rootnote`, added
+  2026-10-18) is in the root's stream directory, like any directory's.
+- Macintosh resource forks (2026-10-18): macOS (`hdiutil makehybrid -udf`, UDF 1.50, 2.01 and 2.50 alike) writes
+  no named streams and no Extended File Entries; a resource fork goes in the file's extended attribute file (the
+  ICB at 112 of a File Entry, file type 8): an extended attribute header descriptor (tag 262), then implementation
+  use attributes, "*UDF FreeEASpace" padding before a large fork, then "*UDF Mac ResourceFork": a 2-byte header
+  checksum and the fork, as many bytes as the attribute's implementation use length (11 and 307,207 seen; that
+  length leaves out the checksum). The file entry's own "*UDF Mac FinderInfo" attribute ends with the fork's
+  length, twice. Cloud Disk Explorer lists the fork as a stream named `rsrc` (as macOS's `..namedfork/rsrc`) and
+  reads it in place; `optical-macfork.iso.gz` (`make-optical.sh macfork`) has an 11-byte and a 300 KiB fork, both
+  read back byte for byte. Finder information itself is not shown.
 
 ## Step 2 as built: raw CD images
 

@@ -12,8 +12,10 @@ recorded, unrecorded and sparse extents (the last two read as zeros), File Ident
 CD-R/DVD-R/BD-R media: a Virtual Allocation Table, UDF 1.50 and 2.00+, maps virtual blocks to recorded
 ones), sparable partitions (rewritable CD-RW/DVD-RW: a sparing table maps each packet the drive moved
 to its replacement in the spare area, UDF 2.2.12), and named streams (UDF 2.00+: an Extended File Entry's
-stream directory lists them, as Windows writes alternate data streams). Not read: the root directory's own
-streams and the file set's system stream directory.
+stream directory lists them, as Windows writes alternate data streams), the root directory's included, and
+Macintosh resource forks kept as a "*UDF Mac ResourceFork" extended attribute in a file's extended attribute
+file (as macOS's hdiutil writes them, UDF 1.50 to 2.50), listed as a stream named "rsrc". Not read: the file
+set's system stream directory, and Finder information.
 """
 
 from __future__ import annotations
@@ -31,7 +33,10 @@ from .names import escape_component, escape_lone_surrogates
 
 TAG_AVDP, TAG_PD, TAG_LVD, TAG_TD = 2, 5, 6, 8
 TAG_FSD, TAG_FID, TAG_AED, TAG_FE, TAG_EFE = 256, 257, 258, 261, 266
-FILE_DIR, FILE_FILE, FILE_SYMLINK, FILE_STREAM_DIR = 4, 5, 12, 13
+FILE_DIR, FILE_FILE, FILE_SYMLINK, FILE_EA, FILE_STREAM_DIR = 4, 5, 12, 8, 13
+EA_IMPLEMENTATION = 2048     # an implementation use extended attribute (ECMA-167 4/14.10.8)
+RESOURCE_FORK = "rsrc"       # the name a Macintosh resource fork is listed under, as macOS's ..namedfork/rsrc
+MAX_ATTRIBUTES = 4096        # extended attributes looked at in one extended attribute file
 CHAR_HIDDEN, CHAR_DIR, CHAR_DELETED, CHAR_PARENT = 1, 2, 4, 8
 MAX_DEPTH = 256
 MAX_DIRECTORY = 256 << 20  # recorded bytes of one directory's data; real directories are far smaller
@@ -107,6 +112,22 @@ def _dstring_name(raw: bytes) -> str:
 MAX_PROBLEMS = 50
 
 
+def _slice_runs(runs, start: int, length: int) -> list:
+    """The (offset or None, length) runs of `length` bytes from byte `start` of the data `runs` describe."""
+    out, position = [], 0
+    for offset, size in runs:
+        if length <= 0:
+            break
+        if position + size > start:
+            skip = max(0, start - position)
+            take = min(size - skip, length)
+            out.append((None if offset is None else offset + skip, take))
+            length -= take
+            start += take
+        position += size
+    return out
+
+
 def _note(problems: list, text: str) -> None:
     """Keep the first problems found in a walk (index.py logs them), and a note that there were more."""
     if len(problems) < MAX_PROBLEMS:
@@ -132,6 +153,7 @@ class UdfFS:
         self.block = self._find_anchor()
         self._read_volume_descriptors()
         self._entries: list[Entry] | None = None
+        self.root_entry: Entry | None = None     # the root directory, with its named streams (set by entries())
         # Stream directories read, by byte offset: (the first path that names it, its streams). Windows gives each
         # file its own; one named by several files is parsed once, its list shared, and the sharing reported.
         self._stream_dirs: dict[int, tuple[str, list[Stream]]] = {}
@@ -474,6 +496,9 @@ class UdfFS:
         if self._entries is None:
             out: list[Entry] = []
             fe, ref = self._file_entry(self.root)
+            # The root directory itself, which is not one of the entries: its named streams (Windows writes them
+            # in its stream directory, as for any directory).
+            self.root_entry = Entry("/", "", "dir", 0, streams=self._streams(fe, "/", False))
             self._walk(fe, ref, "/", out, {self._address(self.root[2], self.root[1])}, 0)
             if self._shared_stream_dirs > 5:
                 _note(self.problems, f"{self._shared_stream_dirs} entries name a stream directory another names too")
@@ -544,7 +569,7 @@ class UdfFS:
                           ctime=_timestamp(child_fe[96:108])))
             if file_type == FILE_DIR or characteristics & CHAR_DIR:
                 out.append(Entry(child, name, "dir", 0, attributes=characteristics, deleted=deleted, **times))
-                out[-1].streams = self._streams(child_fe, child, deleted)
+                out[-1].streams = self._all_streams(child_fe, child, deleted)
                 # The resolved byte offset, not (block, partition map): several maps (or VAT entries) can
                 # name the same block, which would otherwise walk one directory again at every depth.
                 key = self._address(icb[2], icb[1])
@@ -554,7 +579,7 @@ class UdfFS:
                 continue
             entry = Entry(child, name, "symlink" if file_type == FILE_SYMLINK else "file", info_len,
                           attributes=characteristics, deleted=deleted, **times)
-            entry.streams = self._streams(child_fe, child, deleted)
+            entry.streams = self._all_streams(child_fe, child, deleted)
             try:
                 entry.runs, entry.embedded = self._data(child_fe, child_ref)
             except UdfError:
@@ -624,6 +649,69 @@ class UdfFS:
             out.append(Stream(name, size, stream_runs, stream_embedded, deleted=gone))
         self._stream_dirs[key] = (path, out)   # only once read: a damaged one claims nothing
         return self._listed(out, path)
+
+    def _all_streams(self, fe: bytes, path: str, deleted: bool) -> list[Stream]:
+        """Named streams and a resource fork. The named streams' list is returned as is when there is no fork: one
+        shared by several files (see _streams) stays shared."""
+        streams = self._streams(fe, path, deleted)
+        fork = self._resource_fork(fe, path, deleted)
+        return streams + fork if fork else streams
+
+    def _resource_fork(self, fe: bytes, path: str, deleted: bool) -> list[Stream]:
+        """A Macintosh resource fork kept as an extended attribute, as macOS's hdiutil writes one (UDF 1.50 to 2.50,
+        in plain File Entries): the entry's extended attribute ICB names an extended attribute file (file type 8),
+        whose extended attribute header descriptor (tag 262) is followed by implementation use attributes; the one
+        identified "*UDF Mac ResourceFork" holds a 2-byte header checksum, then the fork, as many bytes as its
+        implementation use length says. Read in place, from the file's runs."""
+        icb = struct.unpack_from("<IIH", fe, 136 if _tag(fe) == TAG_EFE else 112)
+        if not icb[0] & 0x3FFFFFFF:
+            return []
+        try:
+            xfe, xref = self._file_entry(icb)
+            if xfe[27] != FILE_EA:
+                raise UdfError(f"{path}: the extended attribute file's entry has file type {xfe[27]}, not 8")
+            runs, embedded = self._data(xfe, xref)
+            from .optical import RunStream
+
+            size, = struct.unpack_from("<Q", xfe, 56)
+            stream = io.BytesIO(embedded) if embedded is not None else RunStream(self.fh, runs, size)
+
+            def read(offset: int, length: int) -> bytes:
+                stream.seek(offset)
+                data = stream.read(length)
+                if len(data) != length:
+                    raise UdfError(f"{path}: the extended attribute file ends at {offset + len(data)}")
+                return data
+
+            header = read(0, 24)
+            if _tag(header) != 262:
+                raise UdfError(f"{path}: no extended attribute header descriptor in its extended attribute file")
+            implementation, application = struct.unpack_from("<II", header, 16)
+            end = min(application, size)
+            at = 24 if implementation < 24 else implementation
+            for _ in range(MAX_ATTRIBUTES):
+                if at + 48 > end:
+                    break
+                attribute = read(at, 48)
+                kind, = struct.unpack_from("<I", attribute)
+                length, used = struct.unpack_from("<II", attribute, 8)
+                if length < 48 or at + length > end:
+                    break
+                if kind == EA_IMPLEMENTATION and attribute[17:40].rstrip(b"\x00") == b"*UDF Mac ResourceFork":
+                    if 50 + used > length:
+                        raise UdfError(f"{path}: resource fork of {used} bytes in an attribute of {length}")
+                    start = at + 50   # after the attribute's 48 bytes and the header checksum
+                    if embedded is not None:
+                        fork = Stream(RESOURCE_FORK, used, embedded=embedded[start:start + used])
+                    else:
+                        fork = Stream(RESOURCE_FORK, used, runs=_slice_runs(runs, start, used))
+                    return self._listed([fork], path)
+                at += length
+        except UdfError:
+            if deleted:
+                return []
+            raise
+        return []
 
     def _listed(self, streams: list[Stream], path: str) -> list[Stream]:
         """`streams` (shared, never copied), unless listing them would pass MAX_VOLUME_STREAMS for the volume."""

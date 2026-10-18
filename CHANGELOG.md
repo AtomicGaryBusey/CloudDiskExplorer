@@ -372,6 +372,11 @@ A review of how hostile evidence, other local users and cloud accounts could att
 - NRG and CloneCD (step 4, part 1): Nero images (v1 NERO/DAOI/CUES and v2 NER5/DAOX/CUEX, track-at-once ETNF/ETN2 too) open on their own, from the chunk list at their end; CloneCD `.img` opens alone or as `optical:IMG+CCD` for multi-track discs. Checked against libmirage, which twice corrected the test-image generator (Nero stores track 1's pregap and needs cue chunks; Alcohol records a 150-sector pregap).
 
 - Multi-session CDs (step 4, part 2): a data track in a later session (CD-Extra) is presented as the whole disc's address space, so its ISO 9660 addresses, counted from the start of the disc, resolve. Its start sector comes from the MDS or CCD; CloneCD offsets now follow the per-session layout libmirage uses (gaps between sessions are not stored). Verified with CD-Extra images (a session-2 file system mastered by xorriso for sector 11700) in MDS and CloneCD form: libmirage finds the descriptor at sector 11716, and every file reads back.
+- UDF: the root directory's own named streams are read (`cat /:STREAM`), and Macintosh resource forks as macOS's
+  hdiutil writes them to UDF (a "*UDF Mac ResourceFork" extended attribute) are listed as a stream `rsrc` and read
+  in place. **Fixed:** `cp -r`, `collect` and GUI exports skipped the streams of entries numbered below 24 on every
+  file system, a rule meant for NTFS system files; on UDF, where entries are numbered in walk order, that dropped
+  the first files' named streams. It now applies to NTFS only.
 - UDF named streams are read: Windows keeps alternate data streams on UDF 2.01+ as named streams, and they are now
   listed and read as NTFS ones are (`cat PATH:STREAM`, `find`, `cp` as `NAME[STREAM]`, the GUI), on files and
   directories. A UDF volume in a hard disk partition (Windows' `format /FS:UDF`) is now found; before, only optical

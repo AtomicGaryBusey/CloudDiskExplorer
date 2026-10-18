@@ -1184,7 +1184,8 @@ def select_collect(session, opts) -> tuple[list[str], list, int, str]:
         if not opts.no_streams:  # e.g. Zone.Identifier on downloads, or data hidden in a stream
             expanded, seen = [], set()
             for entry, stream in selected:
-                for item in [(entry, stream)] if stream else cli._with_streams([entry]):
+                for item in [(entry, stream)] if stream else cli._with_streams([entry],
+                                                                                fs_type=session.volume.fs_type):
                     if (item[0]["id"], item[1]) not in seen:
                         seen.add((item[0]["id"], item[1]))
                         expanded.append(item)
