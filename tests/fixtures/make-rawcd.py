@@ -13,9 +13,11 @@ Writes, per ECMA-130 (sync, BCD address header, EDC, Reed-Solomon P and Q parity
   raw.nrg           Nero v2 (NER5, DAOX): one raw MODE1/2352 track
   old.nrg           Nero v1 (NERO, DAOI): one 2048-byte MODE1 track
   clone.img/.ccd/.sub  CloneCD: raw data track 1, audio track 2, 96 bytes of subchannel per sector
-  extra.img/.ccd/.sub, extra.mdf/.mds  CD-Extra (with SESSION2_ISO, mastered for sector START, e.g. by
-                    `xorriso -as mkisofs -C 0,START`): session 1 an audio track, session 2 the data track,
-                    whose addresses count from the start of the disc
+  extra.img/.ccd/.sub, extra.mdf/.mds, extra.nrg, extra.cue + extra-1.bin, extra-2.bin  CD-Extra (with
+                    SESSION2_ISO, mastered for sector START, e.g. by `xorriso -as mkisofs -C 0,START`): session 1
+                    an audio track, session 2 the data track, whose addresses count from the start of the disc.
+                    extra.cue is laid out as redump's dumps are: a FILE per track and REM SESSION lines; the gap
+                    between the sessions and session 2's pregap are not in the files
 The MDS layout follows the field notes in CDEmu's libmirage (image-mds.h). tests/rawcd-libmirage.py
 reads every image back with libmirage as an independent check.
 """
@@ -184,6 +186,36 @@ def nrg(data: bytes, sector_size: int, mode_code: int, new: bool = True) -> byte
     return pregap + data + bytes(chunks) + footer
 
 
+def nrg_sessions(music: bytes, data: bytes, start: int) -> bytes:
+    """A Nero v2 CD-Extra image: session 1 the audio track, session 2 the data track, each with its 150-sector pregap
+    stored before it (Nero stores pregaps). Each session has its own CUEX and DAOX chunk, in order (libmirage finds
+    them so); a CUEX gives sectors on the disc: session 2's lead-in at its track's index 0, which libmirage takes to
+    end the 11,250 sectors of lead-out and lead-in after session 1's lead-out."""
+    n_audio, n_data = len(music) // 2352, len(data) // 2352
+    pregap = b"".join(mode1(lba, bytes(2048)) for lba in range(start - 150, start))
+    layout = [  # (cue points, mode code, pregap, data); offsets follow in the file
+        ([(0x01, 0x00, 0x00, -150), (0x01, 0x01, 0x00, -150), (0x01, 0x01, 0x01, 0), (0x01, 0xAA, 0x01, n_audio)],
+         0x07, bytes(150 * 2352), music),
+        ([(0x41, 0x00, 0x00, start - 150), (0x41, 0x02, 0x00, start - 150), (0x41, 0x02, 0x01, start),
+          (0x41, 0xAA, 0x01, start + n_data)], 0x05, pregap, data)]
+    chunks, offset, number = bytearray(), 0, 1
+    for cues, mode_code, gap, body_data in layout:
+        body = b"".join(struct.pack(">BBBBi", a, tr, ix, 0, sector) for a, tr, ix, sector in cues)
+        chunks += b"CUEX" + struct.pack(">I", len(body)) + body
+        header = struct.pack(">I", 0) + b"0" * 13 + bytes([0, 0, 1, number, number])  # TOC type, first, last
+        track = b" " * 12 + struct.pack(">HBBH", 2352, mode_code, 0, 0)
+        track += struct.pack(">QQQ", offset, offset + len(gap), offset + len(gap) + len(body_data))
+        body = header + track
+        chunks += b"DAOX" + struct.pack(">I", len(body)) + body
+        offset += len(gap) + len(body_data)
+        number += 1
+    for _ in layout:
+        chunks += b"SINF" + struct.pack(">I", 4) + struct.pack(">I", 1)
+    chunks += b"MTYP" + struct.pack(">I", 4) + struct.pack(">I", 1)
+    chunks += b"END!" + struct.pack(">I", 0)
+    return bytes(150 * 2352) + music + pregap + data + bytes(chunks) + b"NER5" + struct.pack(">Q", offset)
+
+
 def ccd(n_data: int, n_audio: int) -> str:
     entries = [(0xA0, 0x04, 1), (0xA1, 0x00, 2), (0xA2, 0x00, n_data + n_audio), (1, 0x04, 0), (2, 0x00, n_data)]
     out = ["[CloneCD]", "Version=3", "", "[Disc]", f"TocEntries={len(entries)}", "Sessions=1", "DataTracksScrambled=0",
@@ -222,6 +254,12 @@ def cd_extra(outdir: Path, iso2: bytes, start: int, audio_sectors: int) -> None:
     raw_audio = b"".join(music[i * 2352:(i + 1) * 2352] + sub for i in range(audio_sectors))
     raw_data = b"".join(data[i * 2352:(i + 1) * 2352] + sub for i in range(n))
     (outdir / "extra.mdf").write_bytes(raw_audio + raw_data)
+    (outdir / "extra-1.bin").write_bytes(music)
+    (outdir / "extra-2.bin").write_bytes(data)
+    (outdir / "extra.cue").write_text(
+        'REM SESSION 01\nFILE "extra-1.bin" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n'
+        'REM SESSION 02\nFILE "extra-2.bin" BINARY\n  TRACK 02 MODE1/2352\n    INDEX 01 00:00:00\n')
+    (outdir / "extra.nrg").write_bytes(nrg_sessions(music, data, start))
     (outdir / "extra.mds").write_bytes(mds_sessions(
         [[(1, 0xA9, 0x08, 2448, 0, 0, audio_sectors, 150)],
          [(2, 0xAA, 0x08, 2448, start, len(raw_audio), n, 150)]], 0x00))

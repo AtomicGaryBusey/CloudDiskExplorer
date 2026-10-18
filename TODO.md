@@ -112,8 +112,10 @@ Step 2 done (2026-10-13): BIN/CUE and MDF/MDS. Still open there: real Alcohol-wr
 multi-FILE cue sheets from real rips. (CD-Extra second-session data: done in step 4 for MDS and CCD.)
 Step 3 done (2026-10-13): DMG with HFS+ and APFS. Still open there: encrypted DMGs and APFS volumes, sparse
 images and bundles, multi-segment DMGs, resource forks/xattrs, real Mac system disks.
-Step 4: NRG and CCD done (2026-10-13), and later-session data tracks (CD-Extra) for MDS and CCD. Still to
-do: multi-session NRG and CUE. CDI: the owner decided (2026-10-13) to wait for a real sample (a file made
+Step 4: NRG and CCD done (2026-10-13), and later-session data tracks (CD-Extra) for MDS and CCD, then NRG and
+CUE (2026-10-18; a cue sheet's sessions need a FILE per session, as in redump's dumps). Still to do: a real
+multi-session NRG or cue sheet from Nero, ImgBurn or redump to check against (the test images are our own, read the
+same way by libmirage). CDI: the owner decided (2026-10-13) to wait for a real sample (a file made
 with DiscJuggler, or a freely licensed homebrew disc) and build it then, tested against real output; the
 format is only partly reverse-engineered (libmirage's notes), so it is not built from those alone.
 

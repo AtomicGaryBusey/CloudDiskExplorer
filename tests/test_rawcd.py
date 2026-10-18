@@ -126,16 +126,66 @@ def test_gui_adds_an_optical_source(raw, server):  # noqa: F811
     assert layout["volumes"][0]["fs_type"] == "iso9660"
 
 
-@pytest.mark.parametrize("data,descriptor", [("extra.img", "extra.ccd"), ("extra.mdf", "extra.mds")])
+@pytest.mark.parametrize("data,descriptor", [("extra.img", "extra.ccd"), ("extra.mdf", "extra.mds"),
+                                             ("extra.nrg", None), ("extra-2.bin", "extra.cue")])
 def test_cd_extra_data_in_the_second_session(raw, env, data, descriptor, capfdbinary):
     """Session 1 audio, session 2 data at sector 11700, its ISO 9660 addresses counted from the start of the
-    disc (libmirage read both images with the descriptor at sector 11716)."""
-    source = f"optical:{raw / data}+{raw / descriptor}"
+    disc (libmirage read all four images with the descriptor at sector 11716: CloneCD, Alcohol, Nero with a
+    CUEX and DAOX chunk per session, and a redump-style cue sheet with a FILE per track)."""
+    source = f"optical:{raw / data}" + (f"+{raw / descriptor}" if descriptor else "")
     _check(source, capfdbinary)
     cli.main(["cat", source, "-v", "0", "/hello.txt"])
     assert capfdbinary.readouterr().out == b"hello extra\n"
     disk = cli.open_any(source)
     assert disk.track.lba == 11700 and isinstance(disk.view, rawcd.SessionView)
+
+
+def test_cd_extra_nero_image_alone(raw, env, capfdbinary):
+    """A Nero image opened as a plain file: its later-session data track is found and read in the disc's
+    address space too."""
+    _check(str(raw / "extra.nrg"), capfdbinary)
+    track, = [t for t in rawcd.nrg_tracks(LocalDisk(str(raw / "extra.nrg"))) if t.mode != "audio"]
+    assert (track.number, track.lba) == (2, 11700)
+
+
+def _cue_tracks(text, sizes):
+    return {t.number: t for _, ts in rawcd.parse_cue(text, sizes.get) for t in ts}
+
+
+def test_cue_sessions_place_each_track_on_the_disc():
+    head = 'REM SESSION 01\nFILE "a.bin" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n'
+    sizes = {"a.bin": 300 * 2352, "b.bin": 1000 * 2352, "c.bin": 50 * 2352}
+    # Without INDEX 00 or PREGAP, the pregap is not in the file: 300 + 11,250 + 150.
+    tracks = _cue_tracks(head + 'REM SESSION 02\nFILE "b.bin" BINARY\n  TRACK 02 MODE1/2352\n    INDEX 01 00:00:00\n'
+                         'REM SESSION 03\nFILE "c.bin" BINARY\n  TRACK 03 MODE1/2352\n    INDEX 01 00:00:00\n', sizes)
+    assert [(t.session, t.lba) for t in tracks.values()] == [(1, 0), (2, 11700), (3, 11700 + 1000 + 6750 + 150)]
+    # The pregap in the file (INDEX 00), or stated (PREGAP): the session's region starts at 300 + 11,250.
+    stored = _cue_tracks(head + 'REM SESSION 02\nFILE "b.bin" BINARY\n  TRACK 02 MODE1/2352\n'
+                         '    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n', sizes)
+    stated = _cue_tracks(head + 'REM SESSION 02\nFILE "b.bin" BINARY\n  TRACK 02 MODE1/2352\n'
+                         '    PREGAP 00:03:00\n    INDEX 01 00:00:00\n', sizes)
+    assert stored[2].lba == 11700 and stored[2].offset == 150 * 2352 and stated[2].lba == 11550 + 225
+    # A single-session sheet is unchanged: no sizes needed, no addresses given.
+    assert _cue_tracks(head, {})[1].lba == 0
+
+
+@pytest.mark.parametrize("text,match", [
+    ('REM SESSION 01\nFILE "a.bin" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n'
+     'REM SESSION 02\n  TRACK 02 MODE1/2352\n    INDEX 01 00:04:00\n', "holds tracks of two sessions"),
+    ('REM SESSION 01\nFILE "a.bin" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n'
+     'REM SESSION 03\nFILE "b.bin" BINARY\n  TRACK 02 MODE1/2352\n    INDEX 01 00:00:00\n', "go from 1 to 3"),
+    ('REM SESSION 01\nFILE "a.bin" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n'
+     'REM SESSION 02\nFILE "gone.bin" BINARY\n  TRACK 02 MODE1/2352\n    INDEX 01 00:00:00\n'
+     'REM SESSION 03\nFILE "b.bin" BINARY\n  TRACK 03 MODE1/2352\n    INDEX 01 00:00:00\n', "gone.bin is not known")])
+def test_cue_sessions_that_cannot_be_placed_are_refused(text, match):
+    with pytest.raises(rawcd.RawCdError, match=match):
+        rawcd.parse_cue(text, {"a.bin": 300 * 2352, "b.bin": 2352}.get)
+
+
+def test_cue_files_are_found_next_to_the_data_file():
+    assert rawcd._sibling("https://h.example/c/disc%20(Track%2012).bin?sv=1&sig=x", "disc (Track 01).bin") == \
+        "https://h.example/c/disc%20%28Track%2001%29.bin?sv=1&sig=x"
+    assert rawcd._sibling("/data/cd/track12.bin", "sub\\track01.bin") == "/data/cd/track01.bin"
 
 
 def test_session_view_mirrors_the_descriptor_area():

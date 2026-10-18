@@ -379,20 +379,24 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             result.append(vol)
     if not partitions and not found_trees and not archive:
         # A raw CD image (BIN, MDF: 2352-byte sectors) holds its file system in the sectors' data bytes.
-        from .rawcd import CookedStream, detect as detect_raw, nrg_tracks
+        from .rawcd import CookedStream, SessionView, detect as detect_raw, nrg_tracks
 
         try:  # a Nero image says where its data track is; other raw images are recognized by their sync
             nrg = [t for t in (nrg_tracks(SubFile(disk, 0, disk.size)) or []) if t.mode != "audio"]
             raw_track = nrg[0] if nrg else detect_raw(SubFile(disk, 0, usable))
         except Exception:
             raw_track = None
-        cooked = CookedStream(SubFile(disk, 0, usable), raw_track) if raw_track else None
+        def cooked_track():   # a track in a later session: the disc's address space, which its file system counts in
+            stream = CookedStream(SubFile(disk, 0, usable), raw_track)
+            return SessionView(stream, raw_track.lba) if raw_track.lba > 0 else stream
+
+        cooked = cooked_track() if raw_track else None
         raw_trees = optical_trees(cooked) if cooked is not None and cooked.size >= 64 * 2048 else []
         for n, tree in enumerate(raw_trees):
             label = "0" if n == 0 else f"0:{tree}"
             what = f"{raw_track.sector_size}-byte {raw_track.mode} sectors"
             vol = Volume(label, None, cooked.size, f"{TREE_NAMES[tree]} tree of the raw CD image ({what})",
-                         CookedStream(SubFile(disk, 0, usable), raw_track))
+                         cooked_track())
             vol.tree = tree
             result.append(vol)
         if not raw_trees:

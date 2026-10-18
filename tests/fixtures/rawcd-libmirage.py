@@ -14,7 +14,8 @@ Mirage.initialize()
 d = sys.argv[1]
 for name, files in (("single", ["single.cue"]), ("mixed", ["mixed.cue"]), ("xa", ["xa.cue"]),
                     ("sub", ["sub.mds"]), ("dvd", ["dvd.mds"]), ("raw.nrg", ["raw.nrg"]), ("old.nrg", ["old.nrg"]),
-                    ("clone", ["clone.ccd"]), ("extra.ccd", ["extra.ccd"]), ("extra.mds", ["extra.mds"])):
+                    ("clone", ["clone.ccd"]), ("extra.ccd", ["extra.ccd"]), ("extra.mds", ["extra.mds"]),
+                    ("extra.nrg", ["extra.nrg"]), ("extra.cue", ["extra.cue"])):
     ctx = Mirage.Context()
     try:
         disc = ctx.load_image([f"{d}/{f}" for f in files])

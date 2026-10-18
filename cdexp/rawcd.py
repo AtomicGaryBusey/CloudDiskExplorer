@@ -13,9 +13,10 @@ multi-track discs, the CUE sheet, MDS or CCD descriptor says where the data trac
 end, so it opens on its own. The MDS and NRG layouts follow the format notes in CDEmu's libmirage
 (GPL-2.0, consulted as documentation); no code was taken from it.
 
-A data track in a later session (CD-Extra, Dreamcast) holds a file system whose sector addresses count
-from the start of the disc: such a track is presented as the whole disc's address space (SessionView), so
-the ISO 9660 reader finds its descriptors and every directory and file where the addresses say.
+A data track in a later session (CD-Extra, Dreamcast) holds a file system whose sector addresses count from the start of
+the disc: such a track is presented as the whole disc's address space (SessionView), so the ISO 9660 reader finds its
+descriptors and every directory and file where the addresses say. Its sector on the disc comes from the MDS, the CCD, an
+NRG's cue points, or a cue sheet's REM SESSION lines (parse_cue).
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ class Track:
     data_offset: int = 16     # where the 2048 data bytes start inside a raw sector
     begin: int | None = None  # byte offset where the track's region starts (its pregap, index 0)
     lba: int = 0              # absolute sector address of the track's index 1 on the disc
+    session: int = 1
 
 
 def detect(fh, offset: int = 0) -> Track | None:
@@ -134,24 +136,43 @@ def _msf(text: str) -> int:
     return (m * 60 + s) * 75 + f
 
 
-def parse_cue(text: str) -> list[tuple[str, list[Track]]]:
-    """FILE groups of tracks, with each track's byte offset inside its file (index 1)."""
+# Between sessions, not stored in a cue sheet's files: the lead-out of the session before (6,750 sectors after the
+# first, 2,250 after later ones) and the next lead-in (4,500).
+_SESSION_GAP = {2: 6750 + 4500}
+_LATER_SESSION_GAP = 2250 + 4500
+
+
+def parse_cue(text: str, sizes=None) -> list[tuple[str, list[Track]]]:
+    """FILE groups of tracks, with each track's byte offset inside its file (index 1).
+
+    Several sessions ("REM SESSION n", as redump's dumps of CD-Extra discs have, a FILE per track) also give each
+    track its sector on the disc (lba), which a file system in a later session counts from. That needs the size
+    of each FILE before: `sizes(name)` returns it in bytes. A session's first track starts after the gap between
+    sessions; without an INDEX 00 or PREGAP its 150-sector pregap is not in the file (as libmirage reads it). A
+    FILE holding tracks of two sessions is refused: where the gap falls in it is not said."""
     files: list[tuple[str, list]] = []
     current = None
+    session = 1
     for line in text.splitlines():
         words = line.strip()
         if not words:
             continue
         upper = words.upper()
-        if upper.startswith("FILE "):
+        m = re.match(r"REM\s+SESSION\s+(\d+)$", upper)
+        if m:
+            session = int(m[1])
+        elif upper.startswith("FILE "):
             m = re.match(r'FILE\s+"([^"]*)"|FILE\s+(\S+)', words, re.IGNORECASE)
             files.append(((m[1] if m[1] is not None else m[2]) if m else "", []))
         elif upper.startswith("TRACK ") and files:
             parts = words.split()
             kind = parts[2].upper() if len(parts) > 2 else "AUDIO"
             size, mode, data_offset = _CUE_SIZES.get(kind, (2352, kind.lower(), 16))
-            current = {"number": int(parts[1]), "mode": mode, "size": size, "data_offset": data_offset, "index": {}}
+            current = {"number": int(parts[1]), "mode": mode, "size": size, "data_offset": data_offset, "index": {},
+                       "session": session, "pregap": None}
             files[-1][1].append(current)
+        elif upper.startswith("PREGAP ") and current is not None:
+            current["pregap"] = _msf(words.split()[1])
         elif upper.startswith("INDEX ") and current is not None:
             parts = words.split()
             current["index"][int(parts[1])] = _msf(parts[2])
@@ -167,12 +188,53 @@ def parse_cue(text: str) -> list[tuple[str, list[Track]]]:
                 offset_bytes = begin * t["size"]
             start = offset_bytes + (t["index"].get(1, begin) - begin) * t["size"]
             prev_frame, prev_size = begin, t["size"]
-            result.append(Track(t["number"], t["mode"], start, t["size"], None, t["data_offset"], offset_bytes))
+            result.append(Track(t["number"], t["mode"], start, t["size"], None, t["data_offset"], offset_bytes,
+                                session=t["session"]))
         for i, track in enumerate(result[:-1]):  # a track ends where the next one's region (pregap) begins
             nxt = result[i + 1]
             track.sectors = max(0, (nxt.begin - track.offset) // track.sector_size)
         out.append((name, result))
+    if any(t["session"] > 1 for _, tracks in files for t in tracks):
+        _place_sessions(files, out, sizes)
     return out
+
+
+def _place_sessions(files, out, sizes) -> None:
+    """Each track's sector on the disc, for a cue sheet with sessions: FILEs follow one another on the disc, and a
+    new session begins after the gap between sessions."""
+    if sizes is None:
+        raise RawCdError("a cue sheet with several sessions needs the sizes of its files")
+    file_start = session_end = None
+    session = 0
+    for (name, raw), (_, tracks) in zip(files, out):
+        if not tracks:
+            continue
+        if len({t["session"] for t in raw}) > 1:
+            raise RawCdError(f"the cue sheet's FILE {name} holds tracks of two sessions: where the gap between them "
+                             "falls in it is not said (a FILE per session or per track is read)")
+        first, number = raw[0], raw[0]["session"]
+        index1 = first["index"].get(1, first["index"].get(0, 0))
+        if session_end is None:            # the disc's first track: its index 1 is sector 0
+            file_start = -index1
+        elif number != session:
+            if number != session + 1:
+                raise RawCdError(f"the cue sheet's sessions go from {session} to {number}")
+            region = session_end + _SESSION_GAP.get(number, _LATER_SESSION_GAP)
+            if 0 in first["index"]:
+                file_start = region - first["index"][0]
+            else:
+                file_start = region + (first["pregap"] if first["pregap"] is not None else 150) - index1
+        else:
+            file_start = session_end
+        session = number
+        size = sizes(name)
+        if size is None:
+            raise RawCdError(f"the size of the cue sheet's FILE {name} is not known")
+        last = tracks[-1]
+        last_frame = raw[-1]["index"].get(0, raw[-1]["index"].get(1, 0))
+        for t, track in zip(raw, tracks):
+            track.lba = file_start + t["index"].get(1, t["index"].get(0, 0))
+        session_end = file_start + last_frame + max(0, size - last.begin) // last.sector_size
 
 
 _MDS_MODES = {0: "mode2", 1: "audio", 2: "mode1", 3: "mode2", 4: "mode2form1", 5: "mode2form2", 7: "mode2"}
@@ -229,6 +291,7 @@ def nrg_tracks(fh) -> list[Track] | None:
     fh.seek(start)
     data = fh.read(end - start)
     tracks, pos = [], 0
+    index1: dict[int, int] = {}   # track number -> its index 1's sector on the disc, from CUEX (LBA) or CUES (MSF)
     while pos + 8 <= len(data):
         ident, length = data[pos:pos + 4], struct.unpack_from(">I", data, pos + 4)[0]
         body = data[pos + 8:pos + 8 + length]
@@ -255,9 +318,23 @@ def nrg_tracks(fh) -> list[Track] | None:
                     offset, length_, mode_code = struct.unpack_from(">I", block)[0], struct.unpack_from(">I", block, 4)[0], block[11]
                 mode, sector_size, data_offset = _NRG_MODES.get(mode_code, ("unknown", 2352, 16))
                 tracks.append(Track(len(tracks) + 1, mode, offset, sector_size, length_ // sector_size, data_offset))
+        elif ident in (b"CUEX", b"CUES"):
+            for k in range(len(body) // 8):
+                cue = body[8 * k:8 * k + 8]
+                track_bcd, index_bcd = cue[1], cue[2]
+                number = (track_bcd >> 4) * 10 + (track_bcd & 0xF)
+                if index_bcd != 1 or not 0 < number < 100:
+                    continue
+                if ident == b"CUEX":
+                    sector, = struct.unpack_from(">i", cue, 4)
+                else:
+                    sector = (cue[5] * 60 + cue[6]) * 75 + cue[7] - 150
+                index1.setdefault(number, sector)
         elif ident == b"END!":
             break
         pos += 8 + length
+    for track in tracks:
+        track.lba = max(0, index1.get(track.number, 0))
     return tracks or None
 
 
@@ -410,6 +487,19 @@ class CookedDisk(io.RawIOBase):
             super().close()
 
 
+def _sibling(source: str, name: str) -> str:
+    """The file `name` (from a cue sheet) next to `source`: in the same folder, or at the same URL with the last
+    path segment replaced (the query, such as a container SAS, kept)."""
+    from urllib.parse import quote, urlsplit, urlunsplit
+
+    name = name.replace("\\", "/").rsplit("/", 1)[-1]
+    if "://" in source:
+        parts = urlsplit(source)
+        path = parts.path.rsplit("/", 1)[0] + "/" + quote(name)
+        return urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
+    return str(Path(source).parent / name)
+
+
 def open_optical(spec: str, resolve, open_disk, cache_dir=None) -> CookedDisk:
     """Open "optical:DATA[+DESCRIPTOR][#TRACK]": the data file (BIN/MDF), its CUE or MDS, and which track
     (default: the first data track)."""
@@ -433,7 +523,18 @@ def open_optical(spec: str, resolve, open_disk, cache_dir=None) -> CookedDisk:
         elif b"[CloneCD]" in raw[:64] or b"[Disc]" in raw[:256]:
             tracks = parse_ccd(raw.decode("utf-8", "replace"))
         else:
-            groups = parse_cue(raw.decode("utf-8", "replace"))
+            def size_of(name: str) -> int | None:
+                sibling = _sibling(data_source, name)
+                try:
+                    other = open_disk(sibling, cache_dir=cache_dir)
+                except Exception:
+                    return None
+                try:
+                    return other.size
+                finally:
+                    other.close()
+
+            groups = parse_cue(raw.decode("utf-8", "replace"), size_of)
             base = Path(data_source.split("?")[0]).name.lower()
             match = [t for name, ts in groups if Path(name).name.lower() == base for t in ts]
             tracks = match or (groups[0][1] if len(groups) == 1 else [])

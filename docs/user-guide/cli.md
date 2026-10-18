@@ -344,9 +344,12 @@ cdexp add second 'optical:disc.mdf+disc.mds#2'      # track 2 instead of the fir
 
 Each part is a saved name, URL or path; in Azure, each blob needs its own SAS. A data track in a later
 session (CD-Extra) is read with its addresses counted from the start of the disc, as written: its start
-comes from the MDS or CCD. Choosing an audio track stops with
-`optical: track 2 is an audio track: it holds no file system to browse`. Not yet: CDI (DiscJuggler),
-multi-session NRG and CUE sheets.
+comes from the MDS or CCD, from an NRG's cue points (a Nero image also opens on its own), or from a cue sheet
+with `REM SESSION` lines and a FILE per session or per track, as redump's dumps have (`optical:DATA.bin+DISC.cue`,
+DATA being the data track's file; the sizes of the files before it are read from the same folder or URL). A
+cue sheet whose sessions share one FILE is refused, since where the gap between them falls is not said. Choosing
+an audio track stops with `optical: track 2 is an audio track: it holds no file system to browse`. Not yet: CDI
+(DiscJuggler).
 
 **DMG (Apple disk images).** The chunk table at the end of the file is read first, then only the chunks a
 read touches are fetched and decompressed (raw, ADC, zlib, bzip2, LZFSE, LZMA; each chunk is capped at
@@ -2712,10 +2715,10 @@ These are current behaviors to be aware of:
   written to since it was optimized are kept in the chunk store and can be read (`cat --before-recall`). See
   [findings](../findings/data-deduplication.md).
 - **Cloud placeholder** files are reported as unreadable (their data is elsewhere).
-- **Optical and Apple images:** CDI, multi-session NRG and CUE, UDF sparable partitions and named
-  streams, encrypted DMGs and APFS volumes, sparse DMGs and multi-segment DMGs are not read yet. Images
-  written by Alcohol 120%, Nero, CloneCD or DiscJuggler themselves have not been tested; their formats
-  were checked against CDEmu's libmirage.
+- **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, UDF sparable partitions and named
+  streams, encrypted DMGs and APFS volumes, sparse DMGs and multi-segment DMGs are not read yet. Images written by
+  Alcohol 120%, Nero, CloneCD or DiscJuggler themselves have not been tested; their formats were checked against CDEmu's
+  libmirage.
 - **Google Cloud:** a disk left by a reader that reached its time limit is billed until `gcp close` or
   `gcp cleanup --yes`. Google Cloud does not say which parts of a disk were written, so unwritten
   regions are read rather than skipped.

@@ -123,7 +123,19 @@ per-session layout (the lead-out and lead-in between sessions are not stored in 
 
 Verified with CD-Extra images (an audio track in session 1, a file system mastered by
 `xorriso -as mkisofs -C 0,11700` in session 2) as MDF/MDS and IMG/CCD: libmirage places the descriptor at
-sector 11716, and every file reads back. Not covered: multi-session NRG and CUE sheets.
+sector 11716, and every file reads back.
+
+**NRG and CUE (2026-10-18).** A Nero image has a CUEX (or, in v1 images, CUES) and a DAOX (DAOI) chunk per
+session, found by their order, as libmirage finds them; the cue point of each track's index 1 is its sector on
+the disc. In a cue sheet, `REM SESSION n` starts a session; libmirage reads it only with a FILE per session (with
+one FILE across sessions it reads each track as the whole file), and so does Cloud Disk Explorer, refusing one
+FILE across sessions. Files follow one another on the disc; a session starts 11,250 sectors after the one before
+ends (6,750 sectors of lead-out after the first session, 2,250 after later ones, and 4,500 of lead-in), and its
+first track's index 1 150 sectors later, unless the file holds that pregap (INDEX 00) or PREGAP states its length.
+There the two differ: libmirage adds its 150 sectors on top, which would move a file system mastered for the
+sector in the file, so Cloud Disk Explorer does not. A cue sheet has no sizes, so those of the files before the
+data track's are read next to it (the same folder, or the same URL with its query). libmirage reads the NRG and
+CUE CD-Extra images with the descriptor at 11716.
 
 ## CDI: not built
 
