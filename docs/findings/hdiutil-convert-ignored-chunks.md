@@ -30,18 +30,32 @@ converted the same image correctly: its raw output matches the attached disk, wi
 defect is in hdiutil's own conversion path, which macOS 27.0.1 still ships (`/usr/bin/hdiutil`) and which scripts,
 forensic guides and older tools still call.
 
-## When it happens, as far as checked
+## How it happens
 
-- The other ignored chunks of the same image, inside the HFS+ partition at 25,072 to 25,079, convert to zeros, even
-  though the sectors 4 MiB before them hold data. So it is not simply "every ignored chunk gets whatever a reused
-  4 MiB buffer held".
-- In all three images checked, the copied-into blkx was the trailing `Apple_Free` partition, which consists of
-  nothing but one ignored chunk. Our working hypothesis, **not proven**, is that hdiutil does not clear its output
-  buffer for a blkx partition that has no stored chunks, and that the buffer last held the data 4 MiB earlier.
-- The twelve images from 2026-10-13 (`make-dmg.sh`: UDRO, UDCO, UDZO, UDBZ, ULFO, ULMO, each with HFS+ and APFS)
-  have the same trailing `Apple_Free` chunk, and their conversions matched the attached disk. That fits the
-  hypothesis without proving it. In the HFS+ images the chunk lies in the first 4 MiB, where nothing came before it.
-  In the APFS images the sector 4 MiB earlier was zero, so a copy would look like zeros.
+`hdiutil convert -debug` and a series of crafted images show the mechanism. The images were built by rewriting the
+image's chunks with marked sectors (`IMAGE sector N`), so every output sector names where it came from.
+
+- hdiutil does the conversion in its own process, with the old DiskImages framework (`CUDIFDiskImage`,
+  `_buildRawImage`), not in the shared `diskimagesiod` daemon. Each run starts fresh.
+- The output file is pre-allocated to the full size with `skipZeroing YES`.
+- Each blkx partition is decoded into a 4 MiB staging buffer, and each 4 MiB window of the disk is written out in one
+  run, from the window's start to the last byte written in it. Ignored and zero chunks inside a data partition are
+  written as zeros.
+- A blkx partition with no stored chunks (the `Apple_Free` gaps) is "read" but nothing is written into the buffer.
+  If such a gap lies inside a window that has data after it (here the backup GPT, 25,084 to 25,116), the window is
+  written with the gap included. The gap then carries whatever that buffer position held for the previous window,
+  which is exactly 4 MiB earlier on the disk.
+
+Checked:
+
+- With every sector marked, the gap was a copy of that image's own sector 16,888.
+- When the chunk holding sector 16,888 was made "ignored", the gap was zeros.
+- The trigger needs a real partition map. With the GPT sectors replaced, hdiutil takes another path and the gap is
+  zeros. That is why images crafted from scratch without a GPT did not reproduce it.
+- In the first window the buffer is new and zeroed. The 34-to-39 gap after the primary GPT has always been zeros.
+
+The twelve images from 2026-10-13 fit this. In the HFS+ images the trailing gap is in the first window. In the APFS
+images the position 4 MiB earlier was zero.
 
 ## Bug or quirk
 
@@ -51,14 +65,29 @@ We call it a bug in hdiutil, not a quirk of the format:
   image. `attach` reads zeros, and `convert` writes other bytes, which are copied from elsewhere in the disk, not
   from anything the chunk says. A format conversion that adds content no reader of the source sees is not lossless,
   whatever "ignored" means.
-- Bytes copied from a stale position are the mark of a buffer that was not cleared, and that is a defect. A quirk
+- Bytes copied from a stale position are the mark of a buffer that was not cleared, and that is a defect (see
+  How it happens). A quirk
   would be a documented or at least consistent rule, such as "ignored chunks are left as they were in the target
   file".
 
-In what we saw, the copied bytes came from the same image, so nothing leaked from outside it. We have not tested
-whether the stale buffer can ever hold data from outside the image, for example from an earlier image in the same
-conversion or from memory hdiutil never initialized. If it could, this would be a disclosure issue worth reporting to
-Apple, not just a correctness bug. Not reported to Apple yet: whether to report it is the owner's call.
+## Security: tested, no leak found
+
+The question was whether the stale bytes can come from outside the image being converted, which would make this
+a data-disclosure issue rather than a correctness bug. Tested 2026-10-18, macOS 27.0.1:
+
+| Test | Result |
+|---|---|
+| Nothing in the image ever fills the gap's buffer position (the source chunk ignored; the whole HFS+ partition ignored; everything from sector 8,000 on ignored) | zeros |
+| Converted right after other images, repeatedly | zeros or this image's own data; never another image's |
+| The image's table (plist) padded with 1, 4, 8 and 32 MiB of a marker string, parsed and freed before the buffer exists | marker absent; first-window gap zeros |
+| Output written to an HFS+ volume holding a deleted 250 MiB file of a marker, including an image whose whole 4 MiB windows are never written | marker absent; unwritten windows read zeros |
+| Output written to exFAT | the conversion fails partway, so no output to leak into |
+
+So in every case the stale bytes were the same image's own decoded content from 4 MiB earlier, or zeros. They come
+from content that anyone holding the image already has. No trust boundary is crossed, so we treat this as a
+correctness (integrity) bug, not a security vulnerability. Not checked: output formats other than UDTO, encrypted
+sources or outputs, and APFS destinations other than the scratch volume the tests ran on. Not reported to Apple yet:
+whether to report it is the owner's call.
 
 ## Consequences
 
