@@ -196,7 +196,9 @@ docker run --rm -v "$PWD/OUT:/w/out" -v "$PWD/tests/fixtures:/w/t" opensuse/tumb
 **hdiutil as ground truth for DMGs.** Twelve images from `hdiutil create` (UDRO, UDCO, UDZO, UDBZ, ULFO,
 ULMO, each with HFS+ and APFS) decompressed through `udif.UdifDisk` byte-identical to
 `hdiutil convert -format UDTO` (checked by hand on 2026-10-13, and again after the decompression caps of
-commit ae3a28c).
+commit ae3a28c). Since 2026-10-18 the reference for a whole disk is the image attached without mounting, its raw
+device read whole: the conversion can write stale bytes into an image's trailing free space, where the attached
+disk reads zeros ([findings/hdiutil-convert-ignored-chunks.md](findings/hdiutil-convert-ignored-chunks.md)).
 
 ## What each test file covers
 

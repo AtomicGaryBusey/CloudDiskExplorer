@@ -15,7 +15,8 @@ Both keep the disk in bands (1 MiB and 8 MiB by default) and store only the band
   is opened from the folder or from its Info.plist (a URL works too: the bands are its siblings under bands/).
   An encrypted bundle (its token file holds the key material) is refused.
 
-Each was checked against `hdiutil convert -format UDTO`, the whole disk byte for byte (tests/test_dmg.py).
+Each was checked against the image as macOS attaches it, the whole disk byte for byte (tests/test_dmg.py); not
+against `hdiutil convert -format UDTO`, which writes stale bytes in places (docs/findings/hdiutil-convert-ignored-chunks.md).
 """
 
 from __future__ import annotations

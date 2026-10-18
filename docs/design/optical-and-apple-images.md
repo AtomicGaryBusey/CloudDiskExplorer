@@ -133,7 +133,7 @@ header only). A segmented image's chunk offsets run across the parts' data forks
 two parts. Found along the way: `hdiutil convert -format UDTO`, the reference used for the twelve images above,
 fills a UDZO image's "ignored" chunks with stale bytes (4 sectors copied from 4 MiB earlier, the same on every
 run) where the attached disk reads zeros, as Cloud Disk Explorer does; whole-disk checks now use the attached
-device.
+device. Details, conditions and consequences: [hdiutil-convert-ignored-chunks.md](../findings/hdiutil-convert-ignored-chunks.md).
 
 Not verified or not built: encrypted DMGs, APFS volumes and sparse bundles, DMGs with only a resource fork (very old images), HFS+ resource forks and extended
 attributes in the index, APFS snapshots, Macs' real system disks (Data/System volume groups, firmlinks).

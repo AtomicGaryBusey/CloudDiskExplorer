@@ -5,7 +5,7 @@ Fixtures from tests/fixtures/make-dmg.sh (macOS hdiutil): HFS+ with zlib, ADC an
 LZFSE and LZMA chunks, and an AES-encrypted image. On 2026-10-13 the decompressed disks of twelve such images
 (six chunk formats x HFS+/APFS) were byte-identical to hdiutil's own raw conversion (UDTO). The sparse and
 segmented images of make-dmg-sparse.sh are checked against the attached image instead, since that conversion fills
-"ignored" chunks with stale bytes (see the section below).
+"ignored" chunks with stale bytes (docs/findings/hdiutil-convert-ignored-chunks.md).
 """
 
 import hashlib
@@ -219,7 +219,8 @@ def test_apfs_planner_is_bounded_on_a_crafted_tree(monkeypatch):
 # tests/fixtures/dmg-sparse.tar.xz (make-dmg-sparse.sh, hdiutil): an HFS+ sparse image in 4 KiB bands (its band table
 # over four headers), an APFS sparse image in 1 MiB bands, an APFS sparse bundle in 1 MiB bands with most band files
 # never written, and a UDZO image cut by `hdiutil segment` into four parts. dmg-sparse.json has the tree's SHA-256s
-# and each image's whole disk as hdiutil's own raw conversion (UDTO) gives it.
+# and each image's whole disk as macOS reads it attached (not hdiutil's raw conversion, UDTO: see
+# docs/findings/hdiutil-convert-ignored-chunks.md).
 
 SPARSE = json.loads((FIXTURES / "dmg-sparse.json").read_text(encoding="utf-8"))
 SPARSE_FS = {"sparse-hfs-4k.sparseimage": "hfs", "sparse-apfs.sparseimage": "apfs",
@@ -246,7 +247,7 @@ def _whole(disk) -> str:
 
 @pytest.mark.parametrize("name", list(SPARSE_FS))
 def test_sparse_and_segmented_disks_match_hdiutil(sparse_dir, name, env, tmp_path):  # noqa: F811
-    """The whole disk, byte for byte as hdiutil converts it, and every file of the tree written into it."""
+    """The whole disk, byte for byte as macOS reads it attached, and every file of the tree written into it."""
     disk = cli.open_any(str(sparse_dir / name))
     want = SPARSE["images"][name]
     assert disk.size == want["raw_size"] and _whole(disk) == want["raw_sha256"]

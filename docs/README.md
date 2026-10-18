@@ -60,6 +60,7 @@ pages below.
 | [findings/azure-undocumented-disk-structures.md](findings/azure-undocumented-disk-structures.md) | Finding: an identifier at 64 KiB and a boot prefetch list ("VhdePref") that Azure marketplace images carry outside their partitions, undocumented; how they were traced |
 | [findings/refs-1x-2x-prior-work.md](findings/refs-1x-2x-prior-work.md) | Finding: what was published on ReFS 1.x and 2.x before us, checked statement by statement against our reader; two of our statements corrected; ReFS 1.1 checked on Ballenthin's 2012 images |
 | [findings/storage-spaces.md](findings/storage-spaces.md) | Finding: the Windows Storage Spaces on-disk format (simple and mirror spaces), reverse-engineered |
+| [findings/hdiutil-convert-ignored-chunks.md](findings/hdiutil-convert-ignored-chunks.md) | Finding: `hdiutil convert -format UDTO` writes stale bytes (copied from 4 MiB earlier) into a DMG's trailing free space, where the attached disk reads zeros; why the attached disk is the reference |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
 | [TODO.md](../TODO.md) | The backlog: upstream reports to consider, feature candidates from the coverage reviews, open research questions |
 | [research-log.md](research-log.md) | What was tried, measured and learned while building Cloud Disk Explorer, including all performance figures |

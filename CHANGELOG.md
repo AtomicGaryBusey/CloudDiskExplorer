@@ -14,7 +14,8 @@ measured and validated.
   two parts is read across them. Before, all three were refused. Each disk is byte-identical to the attached
   image as macOS reads it (`dmg-sparse.tar.xz`). Encrypted sparse bundles are refused.
 - Found: `hdiutil convert -format UDTO` writes stale bytes into a UDZO image's "ignored" ranges, where macOS's
-  attached disk (and Cloud Disk Explorer) read zeros; the new checks compare with the attached disk.
+  attached disk (and Cloud Disk Explorer) read zeros; the new checks compare with the attached disk
+  ([docs/findings/hdiutil-convert-ignored-chunks.md](docs/findings/hdiutil-convert-ignored-chunks.md)).
 
 ### VHDX: Hyper-V checkpoints
 - Checked on `.avhdx` files Hyper-V's own Checkpoint-VM made (two checkpoints of a VM's disk, each written to

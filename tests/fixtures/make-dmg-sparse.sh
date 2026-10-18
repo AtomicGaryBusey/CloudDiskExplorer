@@ -9,8 +9,10 @@
 #                               200 KiB (the tree compresses to about 640 KB: four parts)
 # Each image's files are written through macOS (hdiutil attach, cp); dmg-sparse.json has the tree's SHA-256s and,
 # per image, the SHA-256 of the whole disk as macOS reads it: attached without mounting, its raw device read whole.
-# Not `hdiutil convert -format UDTO`: that fills a UDZO image's "ignored" chunks with stale bytes (here 4 sectors
-# copied from 4 MiB earlier, the same on every run), where the attached disk reads zeros.
+# Not `hdiutil convert -format UDTO`: it fills the trailing Apple_Free partition's "ignored" chunk with stale bytes
+# (here 4 sectors copied from 4 MiB earlier, the same on every run), where the attached disk reads zeros
+# (docs/findings/hdiutil-convert-ignored-chunks.md). macOS 27 calls `hdiutil attach` deprecated; if it goes, use
+# `diskutil image attach --noMount --readOnly`.
 set -euo pipefail
 out="$(cd "$(dirname "$0")" && pwd)"
 W=$(mktemp -d); mkdir -p "$W/src/sub" "$W/img"
