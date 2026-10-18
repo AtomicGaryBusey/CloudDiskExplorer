@@ -78,7 +78,8 @@ _BTREE_HEADER = 56            # obj_phys_t (32 bytes) and the B-tree node header
 _BTREE_INFO = 40              # btree_info_t, at the end of a root node
 _BTNODE_ROOT, _BTNODE_LEAF, _BTNODE_FIXED = 0x1, 0x2, 0x4
 _OBJ_PHYSICAL = 0x40000000
-_APFS_MAX_NODES = 65536       # 256 MiB of 4 KiB nodes: past that, the walk reads the rest itself
+_APFS_MAX_BYTES = 256 << 20   # of nodes fetched (65,536 of 4 KiB): past that, the walk reads the rest itself
+_APFS_MAX_MAPPINGS = 1 << 20  # object map entries kept; a crafted map could name millions
 _APFS_MAX_DEPTH = 16
 
 
@@ -101,7 +102,8 @@ def _btree_records(node: bytes):
     keys = _BTREE_HEADER + toc_off + toc_len
     values_end = len(node) - (_BTREE_INFO if flags & _BTNODE_ROOT else 0)
     records = []
-    for i in range(min(count, toc_len // (4 if fixed else 8))):
+    entry = 4 if fixed else 8
+    for i in range(min(count, toc_len // entry, max(0, values_end - toc) // entry)):
         if fixed:   # fixed sizes (the object map): 16-byte keys, 16-byte leaf values, 8-byte child pointers
             k_off, v_off = struct.unpack_from("<HH", node, toc + 4 * i)
             k_len, v_len = 16, 8 if level else 16
@@ -120,7 +122,7 @@ def apfs_metadata(fh, container, volume) -> int:
     block = container.block_size
     if not 4096 <= block <= 65536:
         return 0
-    fetched = 0
+    budget, fetched = _APFS_MAX_BYTES // block, 0
 
     def read(address: int) -> bytes:
         fh.seek(address * block)
@@ -130,13 +132,13 @@ def apfs_metadata(fh, container, volume) -> int:
         nonlocal fetched
         level, seen = sorted(set(roots)), set()
         for _ in range(_APFS_MAX_DEPTH):
-            level = [a for a in level if a and a not in seen][:_APFS_MAX_NODES - fetched]
+            level = [a for a in level if a and a not in seen][:budget - fetched]
             if not level:
                 return
             seen.update(level)
             _fetch(fh, [(a * block, block) for a in level])
             fetched += len(level)
-            children = []
+            children: set[int] = set()   # never more than the next level may fetch
             for address in level:
                 parsed = _btree_values(read(address))
                 if parsed is None:
@@ -145,11 +147,11 @@ def apfs_metadata(fh, container, volume) -> int:
                 for key, value in records:
                     if depth:
                         child = child_address(value)
-                        if child:
-                            children.append(child)
+                        if child and child not in seen and len(children) < budget - fetched:
+                            children.add(child)
                     else:
                         on_leaf(key, value)
-            level = sorted(set(children))
+            level = sorted(children)
 
     sb = volume.object
     omap_block = read(sb.apfs_omap_oid)
@@ -161,6 +163,8 @@ def apfs_metadata(fh, container, volume) -> int:
         if len(key) == 16 and len(value) == 16:
             oid, xid = struct.unpack("<QQ", key)
             address, = struct.unpack_from("<Q", value, 8)
+            if oid not in newest and len(newest) >= _APFS_MAX_MAPPINGS:
+                return
             if xid <= volume.xid and xid >= newest.get(oid, (-1, 0))[0]:
                 newest[oid] = (xid, address)
 

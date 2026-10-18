@@ -158,3 +158,44 @@ def test_apfs_planner_survives_damaged_nodes():
         parsed = planners._btree_values(bytes(node))
         assert parsed is None or isinstance(parsed[1], list)
     assert planners._btree_values(b"short") is None
+
+
+def test_apfs_planner_is_bounded_on_a_crafted_tree(monkeypatch):
+    """Every node an index node pointing at 500 new nodes: the planner fetches at most its byte budget of nodes,
+    whatever the block size, and never holds more children than it may still fetch."""
+    import io
+    import struct
+    from types import SimpleNamespace
+
+    from cdexp import planners
+
+    class Fanout(io.RawIOBase):
+        def __init__(self, block):
+            self.block, self.pos = block, 0
+
+        def seek(self, pos, whence=0):
+            self.pos = pos
+            return pos
+
+        def read(self, n=-1):
+            address = self.pos // self.block
+            node = bytearray(self.block)
+            # a fixed-size index node (level 1) of 500 child pointers, each to a block not seen before
+            struct.pack_into("<HHIHH", node, 32, planners._BTNODE_FIXED, 1, 500, 0, 4 * 500)
+            for i in range(500):
+                struct.pack_into("<HH", node, 56 + 4 * i, 16 * i, 8 * (i + 1))
+                struct.pack_into("<Q", node, self.block - 8 * (i + 1), (address * 500 + i + 1) % (1 << 40))
+            struct.pack_into("<Q", node, 48, 1)   # the object map's tree, when read as an omap_phys
+            return bytes(node)
+
+    monkeypatch.setattr(planners, "_APFS_MAX_BYTES", 8 << 20)   # 2,048 nodes of 4 KiB, 128 of 64 KiB
+    for block in (4096, 65536):
+        fetched, largest = [], []
+        monkeypatch.setattr(planners, "_fetch", lambda fh, ranges: (fetched.append(len(ranges)),
+                                                                    largest.append(len(ranges))))
+        container = SimpleNamespace(block_size=block)
+        volume = SimpleNamespace(xid=1, object=SimpleNamespace(apfs_omap_oid=1, apfs_root_tree_oid=1,
+                                                               apfs_root_tree_type=planners._OBJ_PHYSICAL))
+        total = planners.apfs_metadata(Fanout(block), container, volume)
+        assert total == sum(fetched) <= planners._APFS_MAX_BYTES // block
+        assert total == planners._APFS_MAX_BYTES // block   # it did reach the budget, and stopped there

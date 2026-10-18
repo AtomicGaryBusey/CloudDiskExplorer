@@ -102,7 +102,8 @@ partitions are small, so this has a low priority.
   directory and looks up each inode. The planner fetches the volume's object map (a physical B-tree) one level per
   batch, then the file system tree one level per batch, mapping its virtual child pointers to blocks through the
   object map (the newest mapping not after the volume's transaction; a sealed volume's physical tree directly). It
-  runs when the volume is listed, not when it is opened, and stops at 65,536 nodes (256 MiB of 4 KiB nodes).
+  runs when the volume is listed, not when it is opened, and stops at 256 MiB of nodes (whatever the block size)
+  and a million object map entries.
   `tests/test_dmg.py` checks that listing a volume afterwards reads no B-tree node the planner did not fetch.
   Measured in [benchmarks](../benchmarks.md#apfs-prefetch-planner-2026-10-18).
 
