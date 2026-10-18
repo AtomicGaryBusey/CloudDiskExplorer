@@ -229,6 +229,8 @@ export function ExportDialog({
 export interface UnlockRequest {
   disk: string;
   volume: VolumeInfo;
+  /** The disk is in Azure: Key Vault (Azure Disk Encryption) is the likely key source, so it is offered first. */
+  azure?: boolean;
 }
 
 type UnlockMethod = "keyvault" | "file" | "secret";
@@ -264,7 +266,8 @@ export function UnlockDialog({
 
   useEffect(() => {
     if (request) {
-      setMethod(request.volume.encryption === "archive" ? "secret" : "keyvault");
+      // Key Vault first only for a disk in Azure; a local or other cloud's image starts at its password.
+      setMethod(request.volume.encryption === "archive" || !request.azure ? "secret" : "keyvault");
       setSecret("");
       setFile(null);
       setSnapshot("");

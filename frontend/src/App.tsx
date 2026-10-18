@@ -161,6 +161,8 @@ function Explorer() {
     }
   }, [notify]);
 
+  const inAzure = (name: string) => disks?.find((d) => d.name === name)?.placement?.cloud === "azure";
+
   const loadDisk = useCallback(async (name: string, force = false) => {
     setDiskInfo((d) => (force || !(name in d) ? { ...d, [name]: "loading" } : d));
     try {
@@ -495,7 +497,7 @@ function Explorer() {
           onOpenDisk={openDisk}
           onOpenFolder={openFolder}
           onBuildIndex={buildIndex}
-          onUnlock={(disk, volume) => setUnlockRequest({ disk, volume })}
+          onUnlock={(disk, volume) => setUnlockRequest({ disk, volume, azure: inAzure(disk) })}
           onAddDisk={() => setAddOpen(true)}
           onAzureJob={(job) => {
             setActivitiesOpen(true);
@@ -552,7 +554,7 @@ function Explorer() {
                       jobs={jobs}
                       onOpenVolume={(label) => openFolder(t.disk, label, "/")}
                       onBuildIndex={(label) => buildIndex(t.disk, label)}
-                      onUnlock={(volume) => setUnlockRequest({ disk: t.disk, volume })}
+                      onUnlock={(volume) => setUnlockRequest({ disk: t.disk, volume, azure: inAzure(t.disk) })}
                       onRetry={() => loadDisk(t.disk, true)}
                       onPageRanges={() => requestAnalysis(t.disk, null, "pageranges")}
                       onCheckDisk={() => requestAnalysis(t.disk, null, "check-disk")}

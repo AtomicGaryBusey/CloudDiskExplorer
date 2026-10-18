@@ -6,6 +6,12 @@ First development version. See [docs/research-log.md](docs/research-log.md) for 
 measured and validated.
 
 ### GUI, checked in a browser
+- A sweep of every screen at 1400 x 900 and 1100 x 750 (Playwright) found and fixed: the folder toolbar hid **Show
+  deleted** and **Properties** whenever its pane was narrow (the toolbar clipped its buttons, and focusing one shifted
+  back/forward/up out of sight); the command bar now wraps instead. The volume table drops its Description in a
+  narrow pane (the properties pane lists it) and shows its buttons as icons in a very narrow one. The unlock dialog
+  opened on Azure Key Vault for any disk; it now does so only for a disk in Azure, and starts at the password or
+  passphrase otherwise. Long messages (a cloud CLI's error with URLs) wrap inside their bar.
 - The image unlock, a sparse bundle added by its folder and a `parents:` source were driven end to end in headless
   Chromium (Playwright). Fixed on the way: a locked image showed in the tree as "Can't open" (now "Locked", with a
   lock icon); the inline error began in lower case; the volume table's last button (**Build index**) was cut off

@@ -579,9 +579,17 @@ body {
 .editor {
   container-type: inline-size;
 }
+/* Nothing in the command bar is hidden: with the labels collapsed the buttons still needed more room than a narrow
+   editor gives (376 of 267 px at 1400 px with properties open), and Show deleted and Properties were out of sight. */
+.commandbar {
+  flex-wrap: wrap;            /* the filter and search move to a second row before the buttons are squeezed */
+  row-gap: 2px;
+}
 .commandbar .fui-Toolbar {
-  flex-wrap: nowrap;
-  overflow: hidden;
+  flex: 1 0 auto;             /* never narrower than its buttons */
+  max-width: 100%;
+  flex-wrap: wrap;            /* and in a very narrow editor the buttons themselves wrap */
+  overflow: visible;
 }
 @container (max-width: 1000px) {
   .cmd-label {
@@ -716,4 +724,28 @@ body {
   display: flex;
   gap: 4px;
   align-items: start;
+}
+
+/* Messages can carry long URLs and paths (a cloud CLI's error): wrap them inside the bar rather than run past it. */
+.fui-MessageBarBody {
+  overflow-wrap: anywhere;
+}
+
+/* A narrow editor drops the volume table's Description (the properties pane lists it) so the buttons stay in view. */
+@container (max-width: 560px) {
+  .volumes-table .col-desc {
+    display: none;
+  }
+}
+/* Narrower still (both side panes open in a small window): the volume buttons show their icons only (they keep
+   their names as aria-label and tooltip). */
+@container (max-width: 420px) {
+  .volumes-table .vol-label {
+    display: none;
+  }
+  .volumes-table .fui-Button {
+    min-width: 0;
+    padding-left: 4px;
+    padding-right: 4px;
+  }
 }
