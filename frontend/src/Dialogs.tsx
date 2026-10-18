@@ -16,7 +16,7 @@ import {
   RadioGroup,
   Spinner,
 } from "@fluentui/react-components";
-import { DocumentRegular, LockOpen20Regular } from "@fluentui/react-icons";
+import { DocumentRegular, Eye16Regular, EyeOff16Regular, LockOpen20Regular } from "@fluentui/react-icons";
 import {
   ApiError,
   api,
@@ -40,6 +40,7 @@ export function AddDiskDialog({
 }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
+  const [showUrl, setShowUrl] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -47,6 +48,7 @@ export function AddDiskDialog({
     if (open) {
       setName("");
       setUrl("");
+      setShowUrl(false);   // masked again each time the dialog opens
       setError(null);
     }
   }, [open]);
@@ -78,19 +80,30 @@ export function AddDiskDialog({
             <DialogTitle>Add disk</DialogTitle>
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <span>
-                Connect to a disk snapshot through a read-only SAS URL. Cloud Disk Explorer reads only the parts it needs, using
-                HTTP range requests, and never writes to the disk.
+                Connect to a disk snapshot through a read-only SAS URL, or open a local image. Cloud Disk Explorer reads only
+                the parts it needs, using HTTP range requests for a URL, and never writes to the disk.
               </span>
               <Field label="Display name" required hint="A short name, e.g. web01-os">
                 <Input value={name} onChange={(_, d) => setName(d.value)} autoFocus maxLength={100} />
               </Field>
               <Field
-                label="SAS URL"
+                label="SAS URL or path"
                 required
                 hint="Paste the URL, or enter @/path/to/file.sas to read it from a file (so a renewed SAS is picked up), or the path of a local image or archive (raw, VHD, VHDX, ISO, DMG, a floppy image or ImageDisk/Teledisk file, zip, tar.gz, 7z, cab, rar, ...). A differencing VHD or VHDX finds its parent beside it; otherwise enter chain:CHILD+PARENT. For a disk image inside an archive or another disk, enter inner:SOURCE#/path/to/image. A split archive or image (X.001, X.z01 and X.zip, X.part1.rar) is found from its first part, or enter parts:FIRST+SECOND+.... The URL is stored with 0600 permissions and is never shown again."
               >
                 <Input
-                  type="password"
+                  type={showUrl ? "text" : "password"}
+                  contentAfter={
+                    // Masked by default (a SAS URL is a secret); shown on request, e.g. to check a typed path.
+                    <Button
+                      appearance="transparent"
+                      size="small"
+                      icon={showUrl ? <EyeOff16Regular /> : <Eye16Regular />}
+                      aria-label={showUrl ? "Hide the URL or path" : "Show the URL or path"}
+                      title={showUrl ? "Hide" : "Show"}
+                      onClick={() => setShowUrl((s) => !s)}
+                    />
+                  }
                   value={url}
                   onChange={(_, d) => setUrl(d.value)}
                   autoComplete="off"

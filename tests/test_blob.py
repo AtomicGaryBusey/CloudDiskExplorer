@@ -78,3 +78,18 @@ def test_legacy_chunk_cache_is_adopted(tmp_path, range_server):
     (directory / "chunks.bitmap").write_bytes(bytes([0b0101]))  # chunks 0 and 2 present
     store = PageStore(directory, 4 * 1024 * 1024, 64 * 1024)
     assert all(store.has(p) for p in range(0, 16)) and not store.has(16) and store.has(32) and not store.has(48)
+
+
+def test_connection_failures_are_described_in_words(monkeypatch):
+    """A host that does not resolve, or refuses: a plain message, not urllib3's exception chain; no SAS in it."""
+    import pytest
+
+    from cdexp import blob
+
+    monkeypatch.setattr(blob.time, "sleep", lambda _s: None)   # the retries' back-off
+    with pytest.raises(blob.RemoteError) as raised:
+        RemoteDisk("https://example.invalid/disk.vhd?sig=SECRET")
+    assert "cannot resolve host example.invalid" in str(raised.value)
+    assert "SECRET" not in str(raised.value) and "HTTPSConnectionPool" not in str(raised.value)
+    with pytest.raises(blob.RemoteError, match="127.0.0.1 refused the connection"):
+        RemoteDisk("http://127.0.0.1:9/disk.vhd")

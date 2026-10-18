@@ -12,6 +12,12 @@ measured and validated.
   narrow pane (the properties pane lists it) and shows its buttons as icons in a very narrow one. The unlock dialog
   opened on Azure Key Vault for any disk; it now does so only for a disk in Azure, and starts at the password or
   passphrase otherwise. Long messages (a cloud CLI's error with URLs) wrap inside their bar.
+- The sweep extended (downloads, export, Azure browsing, every Add disk source form): a file, its file slack and its
+  MFT record slack download byte-identical to `cdexp cat`; an export's files, an `$EA` stream among them, match its
+  manifest and `cdexp cat`. Fixed: a host that does not resolve, or refuses, was reported as urllib3's exception
+  chain (now "cannot resolve host example.invalid (check the URL, the network or DNS)", "... refused the
+  connection", "... did not answer in time"); the Add disk field was labelled "SAS URL" and always masked, so a
+  typed path could not be read back (now "SAS URL or path", masked by default with a show/hide toggle).
 - The image unlock, a sparse bundle added by its folder and a `parents:` source were driven end to end in headless
   Chromium (Playwright). Fixed on the way: a locked image showed in the tree as "Can't open" (now "Locked", with a
   lock icon); the inline error began in lower case; the volume table's last button (**Build index**) was cut off

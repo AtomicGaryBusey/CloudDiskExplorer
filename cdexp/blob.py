@@ -183,6 +183,22 @@ class PageStore:
             self.data.close()
 
 
+def _plain_failure(exc: Exception, host: str) -> str | None:
+    """A connection failure in words (what requests says is a chain of urllib3 exceptions, with the pool's
+    internals); None for anything else, whose own text is kept."""
+    text = str(exc)
+    if isinstance(exc, requests.Timeout):
+        return f"{host} did not answer in time"
+    if "NameResolutionError" in text or "Failed to resolve" in text or "nodename nor servname" in text \
+            or "Name or service not known" in text or "getaddrinfo failed" in text:
+        return f"cannot resolve host {host} (check the URL, the network or DNS)"
+    if "Connection refused" in text or "ConnectionRefusedError" in text:
+        return f"{host} refused the connection"
+    if isinstance(exc, requests.exceptions.SSLError):
+        return f"the TLS connection to {host} failed (a proxy or certificate problem?)"
+    return None
+
+
 class RemoteDisk(io.RawIOBase):
     """Seekable, read-only file object over a blob SAS URL (or any HTTP server with Range support)."""
 
@@ -332,7 +348,8 @@ class RemoteDisk(io.RawIOBase):
                         self.stats.bytes += len(response.content) if method == "GET" else 0
                     return response
             except requests.RequestException as exc:
-                last_error = scrub(f"{type(exc).__name__}: {exc}")
+                last_error = _plain_failure(exc, urlsplit(self.url).hostname or target) or \
+                    scrub(f"{type(exc).__name__}: {exc}")
                 if query:   # whatever the credential is called, the URL's own query never reaches a message
                     last_error = last_error.replace(query, "<redacted>")
                 if attempt == RETRIES - 1:
