@@ -256,19 +256,36 @@ def test_udf_stream_directory_must_be_one(windows_udf, tmp_path):
         _udf_of(data, tmp_path / "bad.vhd").entries()
 
 
-def test_udf_stream_directory_belongs_to_one_file(windows_udf, tmp_path):
-    """random.bin made to name hello.txt's stream directory: the streams are listed with hello.txt only (copying
-    them to every file that names the directory would multiply them), and the index's log says so."""
+def test_udf_stream_directory_named_by_two_files(windows_udf, tmp_path, monkeypatch):
+    """random.bin made to name hello.txt's stream directory: both list its streams (neither hides the other's, a
+    deleted file's included), from one list parsed once, and the sharing is reported. Listing is capped over the
+    volume, so files sharing one large directory cannot multiply it into the index."""
+    from cdexp import udf
+
     data = bytearray(windows_udf["201"].read_bytes())
     hello, random_bin = _efe_of_size(data, 11), _efe_of_size(data, len(RANDOM))
     data[random_bin + 152:random_bin + 168] = data[hello + 152:hello + 168]
     _retag(data, random_bin)
     fs = _udf_of(data, tmp_path / "shared.vhd")
     entries = {e.path: e for e in fs.entries()}
-    assert [s.name for s in entries["/hello.txt"].streams] == ["note"]
-    assert entries["/random.bin"].streams == []
-    assert fs.problems == ["/random.bin names the stream directory of /hello.txt: its streams are listed with that "
-                           "one only"]
+    assert entries["/hello.txt"].streams is entries["/random.bin"].streams
+    assert [s.name for s in entries["/random.bin"].streams] == ["note"]
+    assert fs.problems == ["/random.bin names the stream directory of /hello.txt; both list its streams"]
+
+    monkeypatch.setattr(udf, "MAX_VOLUME_STREAMS", 1)
+    fs = _udf_of(data, tmp_path / "capped.vhd")
+    entries = {e.path: e for e in fs.entries()}
+    assert entries["/hello.txt"].streams and entries["/random.bin"].streams == []
+    assert "/random.bin: its named streams are not listed (over 1 on the volume)" in fs.problems
+
+
+def test_udf_problems_are_capped():
+    from cdexp import udf
+
+    problems = []
+    for i in range(udf.MAX_PROBLEMS + 10):
+        udf._note(problems, f"problem {i}")
+    assert len(problems) == udf.MAX_PROBLEMS + 1 and problems[-1] == "more problems not listed"
 
 
 def test_udf_named_streams_are_capped_per_directory(windows_udf, tmp_path, monkeypatch):

@@ -38,6 +38,7 @@ MAX_DIRECTORY = 256 << 20  # recorded bytes of one directory's data; real direct
 MAX_SYMLINK = 1 << 20      # bytes of a symbolic link's path components read for its target
 FID_MAX = 38 + 0xFFFF + 0xFF  # the largest File Identifier Descriptor (implementation use + name)
 MAX_STREAMS = 4096            # named streams listed per stream directory (Windows' files have a few)
+MAX_VOLUME_STREAMS = 1 << 20  # named streams listed over the volume: bounds the index when files share a directory
 SPARING_FREE = 0xFFFFFFF0     # sparing table entries from here on are free (0xFFFFFFFF) or defective packets
 
 
@@ -103,6 +104,17 @@ def _dstring_name(raw: bytes) -> str:
     return body.decode("latin-1")
 
 
+MAX_PROBLEMS = 50
+
+
+def _note(problems: list, text: str) -> None:
+    """Keep the first problems found in a walk (index.py logs them), and a note that there were more."""
+    if len(problems) < MAX_PROBLEMS:
+        problems.append(text)
+    elif len(problems) == MAX_PROBLEMS:
+        problems.append("more problems not listed")
+
+
 def _tag(raw: bytes) -> int | None:
     """The descriptor tag identifier, if the tag's checksum holds."""
     if len(raw) < 16:
@@ -120,8 +132,12 @@ class UdfFS:
         self.block = self._find_anchor()
         self._read_volume_descriptors()
         self._entries: list[Entry] | None = None
-        self._stream_dirs: dict[int, str] = {}   # stream directories read (byte offset): the path that names it
-        self.problems: list[str] = []            # shown when the volume is indexed
+        # Stream directories read, by byte offset: (the first path that names it, its streams). Windows gives each
+        # file its own; one named by several files is parsed once, its list shared, and the sharing reported.
+        self._stream_dirs: dict[int, tuple[str, list[Stream]]] = {}
+        self._streams_listed = 0
+        self._shared_stream_dirs = 0
+        self.problems: list[str] = []            # shown when the volume is indexed (at most MAX_PROBLEMS)
 
     # -- low level ------------------------------------------------------------------------------
 
@@ -458,6 +474,8 @@ class UdfFS:
             out: list[Entry] = []
             fe, ref = self._file_entry(self.root)
             self._walk(fe, ref, "/", out, {self._address(self.root[2], self.root[1])}, 0)
+            if self._shared_stream_dirs > 5:
+                _note(self.problems, f"{self._shared_stream_dirs} entries name a stream directory another names too")
             for i, e in enumerate(out):
                 e.ref = i + 1
             self._entries = out
@@ -556,14 +574,13 @@ class UdfFS:
         if not icb[0] & 0x3FFFFFFF:
             return []
         try:
-            # A stream directory belongs to one file, as Windows writes them: a crafted image could name one large
-            # one from every file, and copying its streams to each would multiply them.
             key = self._address(icb[2], icb[1])
             if key in self._stream_dirs:
-                self.problems.append(f"{path} names the stream directory of {self._stream_dirs[key]}: its streams "
-                                     f"are listed with that one only")
-                return []
-            self._stream_dirs[key] = path
+                first, streams = self._stream_dirs[key]
+                self._shared_stream_dirs += 1
+                if self._shared_stream_dirs <= 5:
+                    _note(self.problems, f"{path} names the stream directory of {first}; both list its streams")
+                return self._listed(streams, path)
             sfe, sref = self._file_entry(icb)
             if sfe[27] != FILE_STREAM_DIR:
                 raise UdfError(f"{path}: the stream directory's file entry has file type {sfe[27]}, not 13")
@@ -585,7 +602,7 @@ class UdfFS:
             if characteristics & CHAR_PARENT:
                 continue
             if len(out) == MAX_STREAMS:
-                self.problems.append(f"{path}: more than {MAX_STREAMS} named streams; the rest are not listed")
+                _note(self.problems, f"{path}: more than {MAX_STREAMS} named streams; the rest are not listed")
                 break
             gone = bool(characteristics & CHAR_DELETED)
             try:
@@ -598,7 +615,16 @@ class UdfFS:
                 raise
             size, = struct.unpack_from("<Q", stream_fe, 56)
             out.append(Stream(name, size, stream_runs, stream_embedded, deleted=gone))
-        return out
+        self._stream_dirs[key] = (path, out)   # only once read: a damaged one claims nothing
+        return self._listed(out, path)
+
+    def _listed(self, streams: list[Stream], path: str) -> list[Stream]:
+        """`streams` (shared, never copied), unless listing them would pass MAX_VOLUME_STREAMS for the volume."""
+        if self._streams_listed + len(streams) > MAX_VOLUME_STREAMS:
+            _note(self.problems, f"{path}: its named streams are not listed (over {MAX_VOLUME_STREAMS} on the volume)")
+            return []
+        self._streams_listed += len(streams)
+        return streams
 
     def open_stream(self, entry: Entry, name: str):
         """A named stream of `entry`, read like a file's data."""
