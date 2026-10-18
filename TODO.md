@@ -93,8 +93,8 @@ snapshot (`gcp-snapshot:PROJECT/ID`), so opening the same snapshot again reuses 
   its use first.
 - Browse Cloud Storage buckets for disk images, like `azure blobs`. A signed Cloud Storage URL opens as an HTTPS
   source (checked live 2026-10-16).
-- Test resources in the owner's test project: disk `cdexp-test-multifs` and snapshot
-  `cdexp-test-multifs-snap` (1 GiB, the multi-filesystem fixture).
+- Test resources: none kept. The disk `cdexp-test-multifs` and snapshot `cdexp-test-multifs-snap` were deleted
+  on 2026-10-18 (the owner wants no recurring spend); make them again from the multi-filesystem fixture to test live.
 
 ## Optical disc images and Apple disk images
 
