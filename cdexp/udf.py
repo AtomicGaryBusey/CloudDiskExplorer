@@ -37,6 +37,7 @@ MAX_DEPTH = 256
 MAX_DIRECTORY = 256 << 20  # recorded bytes of one directory's data; real directories are far smaller
 MAX_SYMLINK = 1 << 20      # bytes of a symbolic link's path components read for its target
 FID_MAX = 38 + 0xFFFF + 0xFF  # the largest File Identifier Descriptor (implementation use + name)
+MAX_STREAMS = 4096            # named streams listed per stream directory (Windows' files have a few)
 SPARING_FREE = 0xFFFFFFF0     # sparing table entries from here on are free (0xFFFFFFFF) or defective packets
 
 
@@ -119,7 +120,8 @@ class UdfFS:
         self.block = self._find_anchor()
         self._read_volume_descriptors()
         self._entries: list[Entry] | None = None
-        self._stream_dirs: dict[int, list[Stream]] = {}   # stream directories read, by byte offset
+        self._stream_dirs: dict[int, str] = {}   # stream directories read (byte offset): the path that names it
+        self.problems: list[str] = []            # shown when the volume is indexed
 
     # -- low level ------------------------------------------------------------------------------
 
@@ -554,10 +556,14 @@ class UdfFS:
         if not icb[0] & 0x3FFFFFFF:
             return []
         try:
-            # Each stream directory is read once: a crafted image could name one large one from every file.
+            # A stream directory belongs to one file, as Windows writes them: a crafted image could name one large
+            # one from every file, and copying its streams to each would multiply them.
             key = self._address(icb[2], icb[1])
             if key in self._stream_dirs:
-                return list(self._stream_dirs[key])
+                self.problems.append(f"{path} names the stream directory of {self._stream_dirs[key]}: its streams "
+                                     f"are listed with that one only")
+                return []
+            self._stream_dirs[key] = path
             sfe, sref = self._file_entry(icb)
             if sfe[27] != FILE_STREAM_DIR:
                 raise UdfError(f"{path}: the stream directory's file entry has file type {sfe[27]}, not 13")
@@ -578,6 +584,9 @@ class UdfFS:
             pos += (38 + l_iu + l_fi + 3) & ~3
             if characteristics & CHAR_PARENT:
                 continue
+            if len(out) == MAX_STREAMS:
+                self.problems.append(f"{path}: more than {MAX_STREAMS} named streams; the rest are not listed")
+                break
             gone = bool(characteristics & CHAR_DELETED)
             try:
                 stream_fe, stream_ref = self._file_entry(sicb)
@@ -589,8 +598,7 @@ class UdfFS:
                 raise
             size, = struct.unpack_from("<Q", stream_fe, 56)
             out.append(Stream(name, size, stream_runs, stream_embedded, deleted=gone))
-        self._stream_dirs[key] = out
-        return list(out)
+        return out
 
     def open_stream(self, entry: Entry, name: str):
         """A named stream of `entry`, read like a file's data."""

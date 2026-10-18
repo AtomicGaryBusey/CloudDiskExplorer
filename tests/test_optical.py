@@ -256,21 +256,29 @@ def test_udf_stream_directory_must_be_one(windows_udf, tmp_path):
         _udf_of(data, tmp_path / "bad.vhd").entries()
 
 
-def test_udf_stream_directory_shared_by_two_files_is_read_once(windows_udf, tmp_path):
-    """random.bin made to name hello.txt's stream directory: both list its stream, and it is parsed once."""
+def test_udf_stream_directory_belongs_to_one_file(windows_udf, tmp_path):
+    """random.bin made to name hello.txt's stream directory: the streams are listed with hello.txt only (copying
+    them to every file that names the directory would multiply them), and the index's log says so."""
     data = bytearray(windows_udf["201"].read_bytes())
     hello, random_bin = _efe_of_size(data, 11), _efe_of_size(data, len(RANDOM))
     data[random_bin + 152:random_bin + 168] = data[hello + 152:hello + 168]
     _retag(data, random_bin)
     fs = _udf_of(data, tmp_path / "shared.vhd")
-    read = []
-    original = fs._read_recorded
-    fs._read_recorded = lambda *args: read.append(args[3]) or original(*args)
     entries = {e.path: e for e in fs.entries()}
     assert [s.name for s in entries["/hello.txt"].streams] == ["note"]
-    assert [s.name for s in entries["/random.bin"].streams] == ["note"]
-    # Four stream directories parsed: hello.txt's (now shared), sub's, nested.txt's and gone.txt's.
-    assert sum(what.startswith("stream directory") for what in read) == 4
+    assert entries["/random.bin"].streams == []
+    assert fs.problems == ["/random.bin names the stream directory of /hello.txt: its streams are listed with that "
+                           "one only"]
+
+
+def test_udf_named_streams_are_capped_per_directory(windows_udf, tmp_path, monkeypatch):
+    from cdexp import udf
+
+    monkeypatch.setattr(udf, "MAX_STREAMS", 1)
+    fs = [v for v in volumes(LocalDisk(str(windows_udf["201"]))) if v.fs_type == "udf"][0].fs
+    entries = {e.path: e for e in fs.entries()}
+    assert [s.name for s in entries["/random.bin"].streams] == ["big"]
+    assert "/random.bin: more than 1 named streams; the rest are not listed" in fs.problems
 
 
 def test_run_stream_with_unrecorded_extents():
