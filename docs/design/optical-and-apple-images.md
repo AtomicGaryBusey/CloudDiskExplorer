@@ -66,7 +66,23 @@ bundles (many files, so a folder of blobs), and any of the MDF/MDS, NRG, CCD, CD
   1,167 entries, `setup.exe` and `bootmgr.efi` well-formed with their Authenticode blocks, `install.wim`
   header with 4 images; 6.8 MiB fetched).
 - Not verified: a VAT image with files, a UDF 2.50 metadata partition holding files (hdiutil wrote type 1
-  maps even when asked for 2.50; mkudffs made a VAT instead), sparable partitions (refused with a reason).
+  maps even when asked for 2.50; mkudffs made a VAT instead), a sparable image from a real drive.
+- Sparable partitions (2026-10-17): the sparing table (UDF 2.2.12; the copy whose CRC holds with the highest
+  sequence number) maps each moved packet's first block to its place in the spare area, and an extent that crosses a
+  moved packet is split there. Checked on `optical-sparable.img` (`make-optical.sh sparable`): mkudffs's CD-RW
+  layout written by the Linux driver, then two packets moved by `udf-spare-packets.py` (the file set descriptor's
+  and one in the middle of a file), their old blocks overwritten with 0xEE. The kernel read every file the same
+  through the table before the image was kept; Cloud Disk Explorer reads the same files.
+- Named streams (2026-10-17): Windows keeps alternate data streams on UDF 2.01 and 2.50 as named streams. Each file
+  or directory with streams has an Extended File Entry whose stream directory ICB (at 152) names a file entry of
+  type 13, a directory of file identifiers, one per stream, each naming the stream's own file entry (type 5); on
+  2.50 these are in the metadata partition like other entries. `Remove-Item -Stream` leaves the identifier, marked
+  deleted, with its ICB zeroed, and the stream directory, now empty of live streams. `tests/azure/seed-udf-streams.ps1`
+  made two such volumes on Windows 11 (run under Parallels with `prlctl exec`): `diskpart format fs=udf revision=2.01`
+  and `2.50` on a 64 MiB VHD, 512-byte blocks in an MBR partition. Every stream, including an empty one, one on a
+  directory and one with a non-ASCII name, matches Windows' SHA-256. Windows' `Get-Item -Stream *` lists no streams
+  of a directory on UDF; the seed reads that one by name. macOS (`hdiutil makehybrid -udf`) writes no named
+  streams: it keeps a resource fork as a "*UDF Mac ResourceFork" extended attribute, which is not read.
 
 ## Step 2 as built: raw CD images
 

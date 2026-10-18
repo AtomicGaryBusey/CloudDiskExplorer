@@ -236,8 +236,7 @@ key for it.
 Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in that order), plus ISO
 9660 (with Joliet and Rock Ridge), UDF and APFS on the volumes described above. A volume that is
 recognized but cannot be read says why in `info`, for example
-`UDF tree of the optical image (not readable yet: *UDF Sparable Partition partitions are not supported yet)`
-or `APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
+`APFS volume 'Data' (not readable yet: an encrypted APFS volume: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
 browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
 journal is read by `journal`); a ReFS volume whose metadata cannot be
 read is listed with the reason, for example `ReFS 3.7, 64 KiB clusters, serial ...: metadata unreadable (...)`,
@@ -327,8 +326,11 @@ cdexp ls ubuntu -v iso:joliet /
 
 UDF covers File and Extended File Entries, small files stored inside their entry, fragmented and sparse
 files, deleted file identifiers (listed as deleted), the metadata partition of UDF 2.50+, and the
-virtual (VAT) partition of burned CD-R, DVD-R and BD-R discs. Not yet: sparable partitions (rewritable
-DVD-RW/CD-RW) and named streams.
+virtual (VAT) partition of burned CD-R, DVD-R and BD-R discs, and the sparable partitions of rewritable
+CD-RW and DVD-RW discs (packets the drive moved are read from the spare area). Named streams (UDF 2.00+, which
+Windows writes for alternate data streams) are listed and read as on NTFS (`cat PATH:STREAM`, `NAME[STREAM]` in
+`cp`), on files and directories; a stream removed in Windows leaves a deleted identifier, which is not listed. A
+UDF volume in a hard disk partition (Windows' `format /FS:UDF`, 512-byte blocks) is found like any other.
 
 **Raw CD images** hold 2352-byte sectors (sometimes 2448 or 2368, with subchannel data), modes 1 and 2
 form 1. A single data track is recognized from its sector sync patterns, so a `.bin`, `.mdf` or `.img`
@@ -523,7 +525,7 @@ filesystem.
 |---|---|---|
 | `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
 | `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume; FAT: the byte offset of its 8.3 directory entry in the volume) is `N`. |
-| `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS only: the alternate data stream `STREAM` of `PATH`. `PATH` may also be `@N`. |
+| `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS and ReFS: the alternate data stream `STREAM` of `PATH`; UDF: its named stream (as Windows writes alternate data streams on UDF 2.01+). `PATH` may also be `@N`. |
 | `PATH::$DATA`, `PATH:STREAM:$DATA` | `/boot.ini::$DATA` | The Windows forms of the same: the main stream, and a named stream. |
 | `PATH:NAME:$TYPE` | `/Windows:$I30:$INDEX_ALLOCATION` | NTFS only, `cat` only: the raw contents of an attribute of type `$TYPE` (for example `$INDEX_ALLOCATION`, `$REPARSE_POINT`, `$LOGGED_UTILITY_STREAM`). `NAME` may be empty (`PATH::$REPARSE_POINT`). Useful for carving INDX slack. |
 | `\xNN`, `\uNNNN`, `\UNNNNNNNN` | `/Docs/report.doc:\x05SummaryInformation` | A character given as 2, 4 or 8 hex digits, in a path or a stream name. Cloud Disk Explorer prints names that contain non-printable characters in this form (see [Output conventions](#output-conventions)), so you can type them back. Some NTFS stream names start with a control character. |
@@ -2715,8 +2717,7 @@ These are current behaviors to be aware of:
   earlier contents of a file written to since it was optimized are kept in the
   chunk store and can be read (`cat --before-recall`). See [findings](../findings/data-deduplication.md).
 - **Cloud placeholder** files are reported as unreadable (their data is elsewhere).
-- **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, UDF sparable partitions and named
-  streams, encrypted DMGs and APFS volumes, sparse DMGs and multi-segment DMGs are not read yet. Images written by
+- **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, encrypted DMGs and APFS volumes, sparse DMGs and multi-segment DMGs are not read yet. Images written by
   Alcohol 120%, Nero, CloneCD or DiscJuggler themselves have not been tested; their formats were checked against CDEmu's
   libmirage.
 - **Google Cloud:** a disk left by a reader that reached its time limit is billed until `gcp close` or

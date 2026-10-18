@@ -372,6 +372,17 @@ A review of how hostile evidence, other local users and cloud accounts could att
 - NRG and CloneCD (step 4, part 1): Nero images (v1 NERO/DAOI/CUES and v2 NER5/DAOX/CUEX, track-at-once ETNF/ETN2 too) open on their own, from the chunk list at their end; CloneCD `.img` opens alone or as `optical:IMG+CCD` for multi-track discs. Checked against libmirage, which twice corrected the test-image generator (Nero stores track 1's pregap and needs cue chunks; Alcohol records a 150-sector pregap).
 
 - Multi-session CDs (step 4, part 2): a data track in a later session (CD-Extra) is presented as the whole disc's address space, so its ISO 9660 addresses, counted from the start of the disc, resolve. Its start sector comes from the MDS or CCD; CloneCD offsets now follow the per-session layout libmirage uses (gaps between sessions are not stored). Verified with CD-Extra images (a session-2 file system mastered by xorriso for sector 11700) in MDS and CloneCD form: libmirage finds the descriptor at sector 11716, and every file reads back.
+- UDF named streams are read: Windows keeps alternate data streams on UDF 2.01+ as named streams, and they are now
+  listed and read as NTFS ones are (`cat PATH:STREAM`, `find`, `cp` as `NAME[STREAM]`, the GUI), on files and
+  directories. A UDF volume in a hard disk partition (Windows' `format /FS:UDF`) is now found; before, only optical
+  images were tried. Checked on UDF 2.01 and 2.50 volumes Windows 11 formatted (2.50 with its metadata partition):
+  every stream matches Windows' SHA-256. A stream removed in Windows leaves a deleted identifier, which the reader
+  keeps apart. Indexes are rebuilt once (schema 14).
+- UDF sparable partitions (rewritable CD-RW and DVD-RW discs) are read: the sparing table's moved packets are read
+  from the spare area, and a file's extent that crosses one is split there. The copy of the table whose CRC holds
+  and whose sequence number is highest is used; an entry that is not a whole packet is refused. Checked against the
+  Linux UDF driver on a CD-RW image from mkudffs with two packets moved (`optical-sparable.img.gz`). They were
+  refused before.
 - Multi-session NRG and CUE: a Nero image's later-session data track gets its sector on the disc from the cue points (CUEX, or CUES in v1 images), also when the image is opened on its own; a cue sheet with `REM SESSION` lines and a FILE per session or per track (redump's layout) places each session after the 11,250 sectors of lead-out and lead-in (6,750 after later sessions) and a 150-sector pregap not in the file, reading the earlier files' sizes from next to the data file. libmirage reads the new CD-Extra test images (Nero with a CUEX and DAOX chunk per session, and the cue sheet) with the descriptor at sector 11716, as it does the MDS and CloneCD ones. Where the file holds the pregap itself (INDEX 00) libmirage adds the 150 sectors again and Cloud Disk Explorer does not; a cue sheet with two sessions in one FILE is refused (libmirage reads each track as the whole file there).
 
 ### Names

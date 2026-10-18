@@ -225,9 +225,10 @@ cdexp check-image case.E01                            # every chunk checked; MD5
 ```
 
 UDF is read by Cloud Disk Explorer's own reader (UDF 1.02-2.60: embedded, fragmented and sparse files,
-deleted entries, metadata partitions, and the virtual partitions of burned CD-R/DVD-R/BD-R discs); ISO
-9660, Joliet and Rock Ridge by [pycdlib](https://github.com/clalancette/pycdlib). Not yet: sparable
-partitions (rewritable DVD-RW/CD-RW) and UDF named streams. Tested on the Ubuntu 24.04.5 server ISO (336
+deleted entries, metadata partitions, the virtual partitions of burned CD-R/DVD-R/BD-R discs, and the
+sparable partitions of rewritable CD-RW/DVD-RW discs); ISO 9660, Joliet and Rock Ridge by
+[pycdlib](https://github.com/clalancette/pycdlib). UDF named streams are read as alternate data streams, checked on
+UDF 2.01 and 2.50 volumes Windows 11 wrote. Tested on the Ubuntu 24.04.5 server ISO (336
 files against its `md5sum.txt`) and the Windows Server 2025 evaluation ISO, both read over HTTP from their
 publishers; see [docs/design/optical-and-apple-images.md](docs/design/optical-and-apple-images.md).
 

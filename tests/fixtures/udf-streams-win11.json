@@ -1,0 +1,216 @@
+﻿{
+    "tag":  "win11",
+    "windows":  "\r\nCaption                  Version    BuildNumber\r\n-------                  -------    -----------\r\nMicrosoft Windows 11 Pro 10.0.26200 26200      \r\n\r\n\r\n",
+    "volumes":  {
+                    "201":  {
+                                "revision":  "2.01",
+                                "filesystem":  "\r\n\r\nOperationalStatus     : OK\r\nHealthStatus          : Healthy\r\nDriveType             : Fixed\r\nFileSystemType        : Unknown\r\nDedupMode             : NotAvailable\r\nReFSDedupMode         : NotAvailable\r\nObjectId              : {1}\\\\ALEXHARMONFF99\\root/Microsoft/Windows/Storage/Providers_v2\\WSP_Volume.ObjectId=\"{a54a3f52-\r\n                        b6ac-11ef-ba3a-806e6f6e6963}:VO:\\\\?\\Volume{c730887d-0000-0000-0000-010000000000}\\\"\r\nPassThroughClass      : \r\nPassThroughIds        : \r\nPassThroughNamespace  : \r\nPassThroughServer     : \r\nUniqueId              : \\\\?\\Volume{c730887d-0000-0000-0000-010000000000}\\\r\nAllocationUnitSize    : 512\r\nDriveLetter           : U\r\nFileSystem            : UDF\r\nFileSystemLabel       : UDF201\r\nPath                  : \\\\?\\Volume{c730887d-0000-0000-0000-010000000000}\\\r\nSize                  : 65699840\r\nSizeRemaining         : 65364480\r\nPSComputerName        : \r\nCimClass              : ROOT/Microsoft/Windows/Storage:MSFT_Volume\r\nCimInstanceProperties : {ObjectId, PassThroughClass, PassThroughIds, PassThroughNamespace...}\r\nCimSystemProperties   : Microsoft.Management.Infrastructure.CimSystemProperties\r\n\r\n\r\n\r\n",
+                                "fsutil":  "Volume Name : UDF201\r\nVolume Serial Number : 0xae40c9b5\r\nMax Component Length : 254\r\nFile System Name : UDF\r\nIs ReadWrite\r\nIs Thinly-Provisioned\r\nSupports Case-sensitive filenames\r\nPreserves Case of filenames\r\nSupports Unicode in filenames\r\nReturns Handle Close Result Information\r\nSupports Named Streams\r\nSupports Hard Links\r\n",
+                                "files":  [
+                                              {
+                                                  "path":  "/gone.txt",
+                                                  "directory":  false,
+                                                  "attributes":  "Archive",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "",
+                                                                      "length":  24,
+                                                                      "sha256":  "ad84b664c7f4b1224bf366d134be1060b19737f75eabb1a9147d3408f3f935cd"
+                                                                  }
+                                                              ]
+                                              },
+                                              {
+                                                  "path":  "/hello.txt",
+                                                  "directory":  false,
+                                                  "attributes":  "Archive",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "",
+                                                                      "length":  11,
+                                                                      "sha256":  "bd765a5f93fd72b6b17bdb683873b1364b50426f810b003278563cec58936fa0"
+                                                                  },
+                                                                  {
+                                                                      "name":  "note",
+                                                                      "length":  16,
+                                                                      "sha256":  "38d7c7f82caa08f000439d7aac0c0b8bbc1d031b0c4db6168f018e7853bde685"
+                                                                  }
+                                                              ]
+                                              },
+                                              {
+                                                  "path":  "/plain.txt",
+                                                  "directory":  false,
+                                                  "attributes":  "Archive",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "",
+                                                                      "length":  12,
+                                                                      "sha256":  "cb8146c31d26db6dad818988587a5fc52d38747ff49a0882ddc996168457e46b"
+                                                                  }
+                                                              ]
+                                              },
+                                              {
+                                                  "path":  "/random.bin",
+                                                  "directory":  false,
+                                                  "attributes":  "Archive",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "",
+                                                                      "length":  204803,
+                                                                      "sha256":  "4481a4add65bd6d7f18c6118cf9ec7a7c2b3a53a0f0408453033cc65c63f7ac7"
+                                                                  },
+                                                                  {
+                                                                      "name":  "big",
+                                                                      "length":  102401,
+                                                                      "sha256":  "9697b9dc7d3d9a4c85df2053981c0e352accba2e0c03b44779125644529b4c41"
+                                                                  },
+                                                                  {
+                                                                      "name":  "empty",
+                                                                      "length":  0,
+                                                                      "sha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                                  }
+                                                              ]
+                                              },
+                                              {
+                                                  "path":  "/sub",
+                                                  "directory":  true,
+                                                  "attributes":  "Directory",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "dirnote",
+                                                                      "length":  25,
+                                                                      "sha256":  "89d99d28e1b5755327018c6e2c69bda8ed5005ad95c9b026003b326f4b1f0589"
+                                                                  }
+                                                              ]
+                                              },
+                                              {
+                                                  "path":  "/sub/nested.txt",
+                                                  "directory":  false,
+                                                  "attributes":  "Archive",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "",
+                                                                      "length":  8,
+                                                                      "sha256":  "37f77d12d8aef5f696669e387eafc38d57ae38644f142c31d1064d4d41ffd7a1"
+                                                                  },
+                                                                  {
+                                                                      "name":  "Zone.Identifier",
+                                                                      "length":  26,
+                                                                      "sha256":  "eacd09517ce90d34ba562171d15ac40d302f0e691b439f91be1b6406e25f5913"
+                                                                  },
+                                                                  {
+                                                                      "name":  "ström 🚀",
+                                                                      "length":  23,
+                                                                      "sha256":  "007859345787bd7c825f206c5224f2de0b3539c0cb94bce532746ec8c91b3b72"
+                                                                  }
+                                                              ]
+                                              }
+                                          ],
+                                "vhd_sha256":  "69fbd96d9fd2cf44ef1c9f4722d3e8d584e7b3d6f40ffd5c709327e62be5ba5a"
+                            },
+                    "250":  {
+                                "revision":  "2.50",
+                                "filesystem":  "\r\n\r\nOperationalStatus     : OK\r\nHealthStatus          : Healthy\r\nDriveType             : Fixed\r\nFileSystemType        : Unknown\r\nDedupMode             : NotAvailable\r\nReFSDedupMode         : NotAvailable\r\nObjectId              : {1}\\\\ALEXHARMONFF99\\root/Microsoft/Windows/Storage/Providers_v2\\WSP_Volume.ObjectId=\"{a54a3f52-\r\n                        b6ac-11ef-ba3a-806e6f6e6963}:VO:\\\\?\\Volume{c7308850-0000-0000-0000-010000000000}\\\"\r\nPassThroughClass      : \r\nPassThroughIds        : \r\nPassThroughNamespace  : \r\nPassThroughServer     : \r\nUniqueId              : \\\\?\\Volume{c7308850-0000-0000-0000-010000000000}\\\r\nAllocationUnitSize    : 512\r\nDriveLetter           : U\r\nFileSystem            : UDF\r\nFileSystemLabel       : UDF250\r\nPath                  : \\\\?\\Volume{c7308850-0000-0000-0000-010000000000}\\\r\nSize                  : 65699840\r\nSizeRemaining         : 64324096\r\nPSComputerName        : \r\nCimClass              : ROOT/Microsoft/Windows/Storage:MSFT_Volume\r\nCimInstanceProperties : {ObjectId, PassThroughClass, PassThroughIds, PassThroughNamespace...}\r\nCimSystemProperties   : Microsoft.Management.Infrastructure.CimSystemProperties\r\n\r\n\r\n\r\n",
+                                "fsutil":  "Volume Name : UDF250\r\nVolume Serial Number : 0xae461e69\r\nMax Component Length : 254\r\nFile System Name : UDF\r\nIs ReadWrite\r\nIs Thinly-Provisioned\r\nSupports Case-sensitive filenames\r\nPreserves Case of filenames\r\nSupports Unicode in filenames\r\nReturns Handle Close Result Information\r\nSupports Named Streams\r\nSupports Hard Links\r\n",
+                                "files":  [
+                                              {
+                                                  "path":  "/gone.txt",
+                                                  "directory":  false,
+                                                  "attributes":  "Archive",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "",
+                                                                      "length":  24,
+                                                                      "sha256":  "ad84b664c7f4b1224bf366d134be1060b19737f75eabb1a9147d3408f3f935cd"
+                                                                  }
+                                                              ]
+                                              },
+                                              {
+                                                  "path":  "/hello.txt",
+                                                  "directory":  false,
+                                                  "attributes":  "Archive",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "",
+                                                                      "length":  11,
+                                                                      "sha256":  "bd765a5f93fd72b6b17bdb683873b1364b50426f810b003278563cec58936fa0"
+                                                                  },
+                                                                  {
+                                                                      "name":  "note",
+                                                                      "length":  16,
+                                                                      "sha256":  "38d7c7f82caa08f000439d7aac0c0b8bbc1d031b0c4db6168f018e7853bde685"
+                                                                  }
+                                                              ]
+                                              },
+                                              {
+                                                  "path":  "/plain.txt",
+                                                  "directory":  false,
+                                                  "attributes":  "Archive",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "",
+                                                                      "length":  12,
+                                                                      "sha256":  "cb8146c31d26db6dad818988587a5fc52d38747ff49a0882ddc996168457e46b"
+                                                                  }
+                                                              ]
+                                              },
+                                              {
+                                                  "path":  "/random.bin",
+                                                  "directory":  false,
+                                                  "attributes":  "Archive",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "",
+                                                                      "length":  204803,
+                                                                      "sha256":  "4481a4add65bd6d7f18c6118cf9ec7a7c2b3a53a0f0408453033cc65c63f7ac7"
+                                                                  },
+                                                                  {
+                                                                      "name":  "big",
+                                                                      "length":  102401,
+                                                                      "sha256":  "9697b9dc7d3d9a4c85df2053981c0e352accba2e0c03b44779125644529b4c41"
+                                                                  },
+                                                                  {
+                                                                      "name":  "empty",
+                                                                      "length":  0,
+                                                                      "sha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                                                  }
+                                                              ]
+                                              },
+                                              {
+                                                  "path":  "/sub",
+                                                  "directory":  true,
+                                                  "attributes":  "Directory",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "dirnote",
+                                                                      "length":  25,
+                                                                      "sha256":  "89d99d28e1b5755327018c6e2c69bda8ed5005ad95c9b026003b326f4b1f0589"
+                                                                  }
+                                                              ]
+                                              },
+                                              {
+                                                  "path":  "/sub/nested.txt",
+                                                  "directory":  false,
+                                                  "attributes":  "Archive",
+                                                  "streams":  [
+                                                                  {
+                                                                      "name":  "",
+                                                                      "length":  8,
+                                                                      "sha256":  "37f77d12d8aef5f696669e387eafc38d57ae38644f142c31d1064d4d41ffd7a1"
+                                                                  },
+                                                                  {
+                                                                      "name":  "Zone.Identifier",
+                                                                      "length":  26,
+                                                                      "sha256":  "eacd09517ce90d34ba562171d15ac40d302f0e691b439f91be1b6406e25f5913"
+                                                                  },
+                                                                  {
+                                                                      "name":  "ström 🚀",
+                                                                      "length":  23,
+                                                                      "sha256":  "007859345787bd7c825f206c5224f2de0b3539c0cb94bce532746ec8c91b3b72"
+                                                                  }
+                                                              ]
+                                              }
+                                          ],
+                                "vhd_sha256":  "d72fb43c7c7325692a9ea5e962d445ff23c2e5664136af811f255865954d8639"
+                            }
+                }
+}

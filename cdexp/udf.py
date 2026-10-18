@@ -8,14 +8,18 @@ Covered: the anchor at sector 256 (block sizes 512-4096), the volume descriptor 
 logical volume descriptors, type 1 and metadata partition maps), the file set descriptor, File Entries and
 Extended File Entries, short/long/extended/embedded allocation descriptors with continuation extents,
 recorded, unrecorded and sparse extents (the last two read as zeros), File Identifier Descriptors with
-8-bit and 16-bit names, deleted identifiers (listed as deleted), and virtual partitions (write-once
+8-bit and 16-bit names, deleted identifiers (listed as deleted), virtual partitions (write-once
 CD-R/DVD-R/BD-R media: a Virtual Allocation Table, UDF 1.50 and 2.00+, maps virtual blocks to recorded
-ones). Not yet: sparable partitions (rewritable DVD-RW/CD-RW in restricted-overwrite mode) and named
-streams; such images raise UdfError.
+ones), sparable partitions (rewritable CD-RW/DVD-RW: a sparing table maps each packet the drive moved
+to its replacement in the spare area, UDF 2.2.12), and named streams (UDF 2.00+: an Extended File Entry's
+stream directory lists them, as Windows writes alternate data streams). Not read: the root directory's own
+streams and the file set's system stream directory.
 """
 
 from __future__ import annotations
 
+import binascii
+import bisect
 import io
 import struct
 import sys
@@ -27,16 +31,27 @@ from .names import escape_component, escape_lone_surrogates
 
 TAG_AVDP, TAG_PD, TAG_LVD, TAG_TD = 2, 5, 6, 8
 TAG_FSD, TAG_FID, TAG_AED, TAG_FE, TAG_EFE = 256, 257, 258, 261, 266
-FILE_DIR, FILE_FILE, FILE_SYMLINK = 4, 5, 12
+FILE_DIR, FILE_FILE, FILE_SYMLINK, FILE_STREAM_DIR = 4, 5, 12, 13
 CHAR_HIDDEN, CHAR_DIR, CHAR_DELETED, CHAR_PARENT = 1, 2, 4, 8
 MAX_DEPTH = 256
 MAX_DIRECTORY = 256 << 20  # recorded bytes of one directory's data; real directories are far smaller
 MAX_SYMLINK = 1 << 20      # bytes of a symbolic link's path components read for its target
 FID_MAX = 38 + 0xFFFF + 0xFF  # the largest File Identifier Descriptor (implementation use + name)
+SPARING_FREE = 0xFFFFFFF0     # sparing table entries from here on are free (0xFFFFFFFF) or defective packets
 
 
 class UdfError(Exception):
     pass
+
+
+@dataclass
+class Stream:
+    """A named stream (UDF 2.00+): its own file entry, listed in the stream directory of the file it belongs to."""
+    name: str
+    size: int
+    runs: list = field(default_factory=list)
+    embedded: bytes | None = None
+    deleted: bool = False                      # its identifier is marked deleted: listed, not readable
 
 
 @dataclass
@@ -55,6 +70,7 @@ class Entry:
     deleted: bool = False
     ref: int = 0
     embedded: bytes | None = None
+    streams: list[Stream] = field(default_factory=list)
 
 
 def _ns(dt):
@@ -103,6 +119,7 @@ class UdfFS:
         self.block = self._find_anchor()
         self._read_volume_descriptors()
         self._entries: list[Entry] | None = None
+        self._stream_dirs: dict[int, list[Stream]] = {}   # stream directories read, by byte offset
 
     # -- low level ------------------------------------------------------------------------------
 
@@ -152,7 +169,7 @@ class UdfFS:
             raise UdfError(f"logical block size {block_size} differs from the sector size {self.block}")
         fsd_len, fsd_lbn, fsd_part = struct.unpack_from("<IIH", lvd, 248)
         map_count, = struct.unpack_from("<I", lvd, 268)
-        maps, pos = [], 440
+        maps, pos, sparable = [], 440, []
         for _ in range(map_count):
             kind, size = lvd[pos], lvd[pos + 1]
             if kind == 1:
@@ -165,12 +182,18 @@ class UdfFS:
                     maps.append(("metadata", number, location))
                 elif ident.startswith(b"*UDF Virtual Partition"):
                     maps.append(("virtual", number))
+                elif ident.startswith(b"*UDF Sparable Partition"):
+                    maps.append(("type1", number))   # blocks as in a type 1 map, through the sparing table
+                    sparable.append((number, lvd[pos:pos + size]))
                 else:
                     raise UdfError(f"{ident.decode('ascii', 'replace')} partitions are not supported yet")
             else:
                 raise UdfError(f"unknown partition map type {kind}")
             pos += size
         self.maps = maps
+        self._sparing: dict[int, tuple[int, dict[int, int], list[int]]] = {}
+        for number, raw in sparable:
+            self._sparing[number] = self._read_sparing_table(raw)
         self._vat: array | None = None
         if any(m[0] == "virtual" for m in maps):
             self._vat = self._read_vat(next(m[1] for m in maps if m[0] == "virtual"))
@@ -185,6 +208,51 @@ class UdfFS:
         if _tag(fsd) != TAG_FSD:
             raise UdfError("no file set descriptor")
         self.root = struct.unpack_from("<IIH", fsd, 400)
+
+    def _read_sparing_table(self, raw: bytes) -> tuple[int, dict[int, int], list[int]]:
+        """(packet length, {first block of a moved packet: its first sector in the spare area}, the moved packets
+        sorted) of a sparable partition map (UDF 2.2.9). The map names up to four copies of the sparing table
+        (2.2.12): tag identifier 0, "*UDF Sparing Table", then (original location, mapped location) entries in
+        order of original location. The valid copy with the highest sequence number is used."""
+        if len(raw) < 48:
+            raise UdfError("sparable partition map too short")
+        packet, count = struct.unpack_from("<HB", raw, 40)
+        size, = struct.unpack_from("<I", raw, 44)
+        if not packet or packet & (packet - 1) or not 1 <= count <= 4 or len(raw) < 48 + 4 * count:
+            raise UdfError(f"sparable partition map: packets of {packet} blocks, {count} sparing tables")
+        if not 56 <= size <= 56 + 8 * 0xFFFF:
+            raise UdfError(f"sparing table of {size} bytes")
+        best = None
+        for location in struct.unpack_from(f"<{count}I", raw, 48):
+            try:
+                table = self._read(location * self.block, (size + self.block - 1) // self.block * self.block)
+            except (UdfError, OSError):
+                continue
+            if _tag(table) != 0 or not table[17:40].startswith(b"*UDF Sparing Table"):
+                continue
+            length, = struct.unpack_from("<H", table, 10)
+            # The descriptor CRC: CRC-ITU-T from zero (ECMA-167 7.2.6), which is crc_hqx.
+            crc, = struct.unpack_from("<H", table, 8)
+            if 16 + length > len(table) or binascii.crc_hqx(table[16:16 + length], 0) != crc:
+                continue
+            entries, = struct.unpack_from("<H", table, 48)
+            sequence, = struct.unpack_from("<I", table, 52)
+            if 56 + 8 * entries > len(table):
+                continue
+            if best is None or sequence > best[0]:
+                best = (sequence, table, entries)
+        if best is None:
+            raise UdfError("sparable partition: no valid sparing table")
+        _, table, entries = best
+        moved = {}
+        for i in range(entries):
+            original, mapped = struct.unpack_from("<II", table, 56 + 8 * i)
+            if original >= SPARING_FREE:
+                continue
+            if original % packet or original in moved:
+                raise UdfError(f"sparing table: entry for block {original}, not one packet of {packet} blocks")
+            moved[original] = mapped
+        return packet, moved, sorted(moved)
 
     def _read_vat(self, partition_number: int) -> array:
         """The Virtual Allocation Table: the file entry recorded last on the medium (UDF 2.2.11).
@@ -251,7 +319,32 @@ class UdfFS:
     def _physical(self, partition_number: int, lbn: int) -> int:
         if partition_number not in self.partition_starts:
             raise UdfError(f"no partition {partition_number}")
+        sparing = self._sparing.get(partition_number)
+        if sparing:
+            packet = lbn - lbn % sparing[0]
+            if packet in sparing[1]:   # the packet was moved: its blocks are at the mapped sector, in order
+                return (sparing[1][packet] + lbn - packet) * self.block
         return (self.partition_starts[partition_number] + lbn) * self.block
+
+    def _physical_runs(self, partition_number: int, lbn: int, length: int) -> list[tuple[int, int]]:
+        """(byte offset, length) runs of `length` bytes from block `lbn` of a partition: one run, unless the
+        extent crosses packets a sparing table moved."""
+        sparing = self._sparing.get(partition_number)
+        if not sparing or not sparing[2]:
+            return [(self._physical(partition_number, lbn), length)]
+        packet, _, moved = sparing
+        runs, at = [], lbn
+        i = bisect.bisect_left(moved, lbn - lbn % packet)
+        while length > 0:
+            if i < len(moved) and moved[i] <= at:   # inside a moved packet: to its end
+                take = min(length, (moved[i] + packet - at) * self.block)
+                i += 1
+            else:                                   # in place: up to the next moved packet
+                take = length if i == len(moved) else min(length, (moved[i] - at) * self.block)
+            runs.append((self._physical(partition_number, at), take))
+            length -= take
+            at += take // self.block
+        return runs
 
     def _address(self, partref: int, lbn: int) -> int:
         """Byte offset in the volume of logical block `lbn` of partition map `partref`."""
@@ -290,6 +383,13 @@ class UdfFS:
                 return self._physical(physical_partition, lbn)
             return self._address(ref, lbn)
 
+        def place_runs(lbn, ref, length):
+            if physical_partition is not None:
+                return self._physical_runs(physical_partition, lbn, length)
+            if ref < len(self.maps) and self.maps[ref][0] == "type1":
+                return self._physical_runs(self.maps[ref][1], lbn, length)
+            return [(self._address(ref, lbn), length)]
+
         runs, remaining, guard = [], info_len, 0
         while True:
             next_extent = None
@@ -312,7 +412,7 @@ class UdfFS:
                     break
                 take = min(length, remaining)
                 if take > 0:
-                    runs.append((place(lbn, ref) if extent_type == 0 else None, take))
+                    runs.extend(place_runs(lbn, ref, take) if extent_type == 0 else [(None, take)])
                     remaining -= take
             if next_extent is None or remaining <= 0:
                 break
@@ -423,6 +523,7 @@ class UdfFS:
                           ctime=_timestamp(child_fe[96:108])))
             if file_type == FILE_DIR or characteristics & CHAR_DIR:
                 out.append(Entry(child, name, "dir", 0, attributes=characteristics, deleted=deleted, **times))
+                out[-1].streams = self._streams(child_fe, child, deleted)
                 # The resolved byte offset, not (block, partition map): several maps (or VAT entries) can
                 # name the same block, which would otherwise walk one directory again at every depth.
                 key = self._address(icb[2], icb[1])
@@ -432,6 +533,7 @@ class UdfFS:
                 continue
             entry = Entry(child, name, "symlink" if file_type == FILE_SYMLINK else "file", info_len,
                           attributes=characteristics, deleted=deleted, **times)
+            entry.streams = self._streams(child_fe, child, deleted)
             try:
                 entry.runs, entry.embedded = self._data(child_fe, child_ref)
             except UdfError:
@@ -440,6 +542,66 @@ class UdfFS:
             if file_type == FILE_SYMLINK:
                 entry.link = self._symlink(self._read_recorded(entry.runs, entry.embedded, None, "link"))
             out.append(entry)
+
+    def _streams(self, fe: bytes, path: str, deleted: bool) -> list[Stream]:
+        """The named streams of a file or directory: the stream directory its Extended File Entry names (ECMA-167
+        4/14.17, UDF 3.3.5), a directory of file identifiers, each naming a stream's own file entry. A stream whose
+        identifier is marked deleted (Windows leaves one when a stream is removed, its entry address zeroed) is
+        listed as deleted. A deleted file's streams are read as far as they still can be."""
+        if _tag(fe) != TAG_EFE:
+            return []
+        icb = struct.unpack_from("<IIH", fe, 152)
+        if not icb[0] & 0x3FFFFFFF:
+            return []
+        try:
+            # Each stream directory is read once: a crafted image could name one large one from every file.
+            key = self._address(icb[2], icb[1])
+            if key in self._stream_dirs:
+                return list(self._stream_dirs[key])
+            sfe, sref = self._file_entry(icb)
+            if sfe[27] != FILE_STREAM_DIR:
+                raise UdfError(f"{path}: the stream directory's file entry has file type {sfe[27]}, not 13")
+            runs, embedded = self._data(sfe, sref)
+            data = self._read_recorded(runs, embedded, MAX_DIRECTORY, f"stream directory of {path}")
+        except UdfError:
+            if deleted:
+                return []
+            raise
+        out, pos = [], 0
+        while pos + 38 <= len(data):
+            if _tag(data[pos:pos + 16]) != TAG_FID:
+                break
+            characteristics, l_fi = data[pos + 18], data[pos + 19]
+            sicb = struct.unpack_from("<IIH", data, pos + 20)
+            l_iu, = struct.unpack_from("<H", data, pos + 36)
+            name = escape_lone_surrogates(_dstring_name(data[pos + 38 + l_iu:pos + 38 + l_iu + l_fi]))
+            pos += (38 + l_iu + l_fi + 3) & ~3
+            if characteristics & CHAR_PARENT:
+                continue
+            gone = bool(characteristics & CHAR_DELETED)
+            try:
+                stream_fe, stream_ref = self._file_entry(sicb)
+                stream_runs, stream_embedded = self._data(stream_fe, stream_ref)
+            except UdfError:
+                if gone or deleted:
+                    out.append(Stream(name, 0, deleted=True))
+                    continue
+                raise
+            size, = struct.unpack_from("<Q", stream_fe, 56)
+            out.append(Stream(name, size, stream_runs, stream_embedded, deleted=gone))
+        self._stream_dirs[key] = out
+        return list(out)
+
+    def open_stream(self, entry: Entry, name: str):
+        """A named stream of `entry`, read like a file's data."""
+        found = next((s for s in entry.streams if s.name == name and not s.deleted), None)
+        if found is None:
+            raise UdfError(f"no stream named {name!r}")
+        if found.embedded is not None:
+            return io.BytesIO(found.embedded[:found.size])
+        from .optical import RunStream
+
+        return RunStream(self.fh, found.runs, found.size)
 
     @staticmethod
     def _symlink(data: bytes) -> str:

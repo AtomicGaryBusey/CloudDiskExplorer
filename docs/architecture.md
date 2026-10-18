@@ -277,7 +277,7 @@ the usable size is the footer's current size; otherwise the whole file.
   `.bz2`, `.xz` or `.zst` file, an ADF or D64 disk image) found by `archive.locate` is volume `0`, with
   `tree = "archive:FORMAT"`; a self-extracting archive's volume starts after the program in front of it.
 - With `detect=True`, `detect_filesystem(fh, vol.tree)` is run on every volume. A volume that is
-  recognized but cannot be read yet (sparable UDF, encrypted APFS, ...) gets the reason appended to its
+  recognized but cannot be read yet (encrypted APFS, ...) gets the reason appended to its
   description (`fh.cdexp_unreadable`).
 
 A `Volume` has `label`, `offset` (absolute, or `None`), `size`, `description`, `fh` (its file

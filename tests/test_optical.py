@@ -6,10 +6,14 @@ driver (small files embedded in their file entries, a deleted file) and an empty
 virtual partition with a Virtual Allocation Table). Every tree is its own volume.
 """
 
+import binascii
 import gzip
 import hashlib
 import io
+import json
+import lzma
 import random
+import struct
 from pathlib import Path
 from urllib.parse import quote
 
@@ -19,6 +23,7 @@ from cdexp import cli, files, index
 from cdexp.blob import LocalDisk
 from cdexp.disk import get_volume, volumes
 from cdexp.optical import RunStream
+from cdexp.udf import UdfError, UdfFS
 
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 import fixturecopy
@@ -34,7 +39,8 @@ CONTENT = {"/hello.txt": b"hello optical\n", "/random.bin": RANDOM, "/sub/nested
 def images(tmp_path_factory):
     work = tmp_path_factory.mktemp("optical")
     out = {}
-    for name in ("optical-mac.iso", "optical-xorriso.iso", "optical-udf.img", "optical-vat.img"):
+    for name in ("optical-mac.iso", "optical-xorriso.iso", "optical-udf.img", "optical-vat.img",
+                 "optical-sparable.img"):
         with gzip.open(FIXTURES / f"{name}.gz") as src, open(work / name, "wb") as dst:
             fixturecopy.copyfileobj(src, dst)
         out[name.split("-")[1].split(".")[0]] = work / name
@@ -62,10 +68,11 @@ def test_each_tree_is_a_volume(images):
     assert labels["mac"] == [("0", "udf"), ("0:rockridge", "iso9660"), ("0:joliet", "iso9660"),
                              ("0:iso9660", "iso9660")]
     assert labels["xorriso"] == [("0", "iso9660"), ("0:joliet", "iso9660"), ("0:iso9660", "iso9660")]
-    assert labels["udf"] == [("0", "udf")] and labels["vat"] == [("0", "udf")]
+    assert labels["udf"] == labels["vat"] == labels["sparable"] == [("0", "udf")]
 
 
-@pytest.mark.parametrize("image,label", [("mac", "0"), ("mac", "0:joliet"), ("xorriso", "0"), ("udf", "0")])
+@pytest.mark.parametrize("image,label", [("mac", "0"), ("mac", "0:joliet"), ("xorriso", "0"), ("udf", "0"),
+                                         ("sparable", "0")])
 def test_every_file_reads_back(images, image, label, tmp_path):
     disk, volume, idx = _open(images[image], label, tmp_path)
     for path, content in CONTENT.items():
@@ -97,6 +104,173 @@ def test_udf_virtual_partition(images):
     fs = volume.fs
     assert ("virtual", 0) in fs.maps and fs.label == "VATDVDR"
     assert fs.entries() == []  # an empty file system, its root found through the VAT
+
+
+# optical-sparable.img (make-optical.sh sparable): a CD-RW file system the Linux driver wrote, then packets 0 (the
+# file set descriptor and root directory) and 128 (random.bin's 100 KiB mark) moved to the spare area at sectors 288
+# and 320, their old blocks overwritten with 0xEE; the kernel read every file the same through the sparing table.
+SPARABLE_START = 1312   # the partition's first sector
+SPARING_TABLES = (160, 8160)
+
+
+def test_udf_sparable_partition(images, tmp_path):
+    fs = volumes(LocalDisk(str(images["sparable"])))[0].fs
+    assert fs.label == "SPARCDRW" and fs.maps == [("type1", 0)]
+    packet, moved, _ = fs._sparing[0]
+    assert packet == 32 and moved == {0: 288, 128: 320}
+    # The kernel wrote random.bin as blocks 102-127 and 129-203 (128 held something else); the second extent
+    # becomes two runs: the rest of packet 128 in the spare area (from sector 320 + 1), then in place from block 160.
+    runs = {e.path: e for e in fs.entries()}["/random.bin"].runs
+    assert [offset // 2048 for offset, _ in runs] == [SPARABLE_START + 102, 321, SPARABLE_START + 160]
+    assert sum(length for _, length in runs) == len(RANDOM)
+    with open(images["sparable"], "rb") as f:   # the packet's old place holds 0xEE: only the table gives the data
+        f.seek((SPARABLE_START + 128) * 2048)
+        assert f.read(2048) == b"\xEE" * 2048
+
+
+def _sparable_copy(images, tmp_path, change):
+    image = tmp_path / "sparable.img"
+    data = bytearray(images["sparable"].read_bytes())
+    change(data)
+    image.write_bytes(data)
+    return image
+
+
+def test_udf_sparable_uses_a_valid_copy_of_the_sparing_table(images, tmp_path):
+    def damage_first(data):
+        data[SPARING_TABLES[0] * 2048 + 60] ^= 1   # an entry: the CRC no longer holds
+
+    fs = volumes(LocalDisk(str(_sparable_copy(images, tmp_path, damage_first))))[0].fs
+    assert fs._sparing[0][1] == {0: 288, 128: 320}
+    assert {e.path for e in fs.entries()} >= set(CONTENT)
+
+    def damage_both(data):
+        for table in SPARING_TABLES:
+            data[table * 2048 + 60] ^= 1
+
+    with open(_sparable_copy(images, tmp_path, damage_both), "rb") as f:
+        with pytest.raises(UdfError, match="no valid sparing table"):
+            UdfFS(f)
+
+
+def test_udf_sparable_refuses_an_entry_that_is_not_a_packet(images, tmp_path):
+    def unaligned(data):
+        for table in SPARING_TABLES:
+            at = table * 2048
+            struct.pack_into("<I", data, at + 56, 5)   # the first entry: block 5, inside packet 0
+            length, = struct.unpack_from("<H", data, at + 10)
+            struct.pack_into("<H", data, at + 8, binascii.crc_hqx(bytes(data[at + 16:at + 16 + length]), 0))
+            data[at + 4] = sum(data[at + i] for i in range(16) if i != 4) & 0xFF
+
+    with open(_sparable_copy(images, tmp_path, unaligned), "rb") as f:
+        with pytest.raises(UdfError, match="not one packet of 32 blocks"):
+            UdfFS(f)
+
+
+# udf-streams-win11-{201,250}.vhd.xz (tests/azure/seed-udf-streams.ps1 on Windows 11 under Parallels): 64 MiB MBR disks
+# whose partition Windows formatted as UDF 2.01 and 2.50 (512-byte blocks; 2.50 with a metadata partition), with
+# alternate data streams on files and a directory, which Windows keeps as UDF named streams, and one removed again.
+UDF_STREAMS = json.loads((FIXTURES / "udf-streams-win11.json").read_text(encoding="utf-8-sig"))
+
+
+@pytest.fixture(scope="module")
+def windows_udf(tmp_path_factory):
+    work = tmp_path_factory.mktemp("udf-streams")
+    out = {}
+    for revision in ("201", "250"):
+        with lzma.open(FIXTURES / f"udf-streams-win11-{revision}.vhd.xz") as src, \
+                open(work / f"udf-{revision}.vhd", "wb") as dst:
+            fixturecopy.copyfileobj(src, dst)
+        out[revision] = work / f"udf-{revision}.vhd"
+    return out
+
+
+@pytest.mark.parametrize("revision", ["201", "250"])
+def test_udf_named_streams_match_windows(windows_udf, revision, tmp_path):
+    """Every stream of every file and directory, read through the index as `cat PATH:STREAM` reads it, against
+    Windows' SHA-256; the volume is found inside an MBR partition (UDF on a hard disk)."""
+    disk = LocalDisk(str(windows_udf[revision]))
+    [volume] = [v for v in volumes(disk) if v.fs_type == "udf"]
+    assert volume.offset == 65536 and volume.fs.block == 512
+    assert [m[0] for m in volume.fs.maps] == (["type1"] if revision == "201" else ["type1", "metadata"])
+    db = tmp_path / "udf.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    checked = 0
+    for f in UDF_STREAMS["volumes"][revision]["files"]:
+        row = idx.lookup(f["path"])
+        assert json.loads(row["streams"] or "{}") == {s["name"]: s["length"] for s in f["streams"] if s["name"]}
+        for s in f["streams"]:
+            fh, _, _ = files.open_entry(volume, row, stream=s["name"])
+            assert hashlib.sha256(fh.read()).hexdigest() == s["sha256"], (f["path"], s["name"])
+            checked += 1
+    assert checked == 11   # six files' data, five named streams (one empty), the directory's stream
+    # A stream removed with Remove-Item -Stream leaves its identifier, marked deleted, with no file entry: listed
+    # by the reader as deleted, never in the index's readable streams.
+    gone = next(e for e in volume.fs.entries() if e.path == "/gone.txt")
+    assert [(s.name, s.deleted) for s in gone.streams] == [("removed", True)]
+    assert idx.lookup("/gone.txt")["streams"] is None
+
+
+def test_udf_named_streams_in_the_cli(windows_udf, env, capfdbinary):  # noqa: F811
+    image = str(windows_udf["250"])
+    cli.main(["cat", image, "/sub:dirnote"])
+    assert capfdbinary.readouterr().out == b"a stream on a directory\r\n"
+    cli.main(["cat", image, "/sub/nested.txt:Zone.Identifier"])
+    assert capfdbinary.readouterr().out == b"[ZoneTransfer]\r\nZoneId=3\r\n"
+    cli.main(["find", image, "*"])
+    out = capfdbinary.readouterr().out.decode()
+    assert "/sub/nested.txt:ström 🚀" in out and "/random.bin:empty" in out and ":removed" not in out
+    with pytest.raises(SystemExit, match="has no stream 'nope'; streams: note"):
+        cli.main(["cat", image, "/hello.txt:nope"])
+
+
+def _efe_of_size(data, size: int) -> int:
+    """The byte offset of the Extended File Entry (tag 266) of `size` bytes that names a stream directory."""
+    for at in range(65536, len(data) - 512, 512):
+        if data[at:at + 2] == b"\x0a\x01" and struct.unpack_from("<Q", data, at + 56)[0] == size \
+                and struct.unpack_from("<I", data, at + 152)[0]:
+            return at
+    raise AssertionError(f"no file entry of {size} bytes with streams")
+
+
+def _retag(data, at: int) -> None:
+    length, = struct.unpack_from("<H", data, at + 10)
+    struct.pack_into("<H", data, at + 8, binascii.crc_hqx(bytes(data[at + 16:at + 16 + length]), 0))
+    data[at + 4] = sum(data[at + i] for i in range(16) if i != 4) & 0xFF
+
+
+def _udf_of(data, path):
+    path.write_bytes(data)
+    return [v for v in volumes(LocalDisk(str(path))) if v.fs_type == "udf"][0].fs
+
+
+def test_udf_stream_directory_must_be_one(windows_udf, tmp_path):
+    """A file entry naming, as its stream directory, an entry that is not one (file type 13) is refused."""
+    data = bytearray(windows_udf["201"].read_bytes())
+    root = _udf_of(data, tmp_path / "ok.vhd").root
+    at = _efe_of_size(data, 11)   # hello.txt
+    struct.pack_into("<I", data, at + 156, root[1])   # its stream directory: the root directory's entry
+    _retag(data, at)
+    with pytest.raises(UdfError, match="has file type 4, not 13"):
+        _udf_of(data, tmp_path / "bad.vhd").entries()
+
+
+def test_udf_stream_directory_shared_by_two_files_is_read_once(windows_udf, tmp_path):
+    """random.bin made to name hello.txt's stream directory: both list its stream, and it is parsed once."""
+    data = bytearray(windows_udf["201"].read_bytes())
+    hello, random_bin = _efe_of_size(data, 11), _efe_of_size(data, len(RANDOM))
+    data[random_bin + 152:random_bin + 168] = data[hello + 152:hello + 168]
+    _retag(data, random_bin)
+    fs = _udf_of(data, tmp_path / "shared.vhd")
+    read = []
+    original = fs._read_recorded
+    fs._read_recorded = lambda *args: read.append(args[3]) or original(*args)
+    entries = {e.path: e for e in fs.entries()}
+    assert [s.name for s in entries["/hello.txt"].streams] == ["note"]
+    assert [s.name for s in entries["/random.bin"].streams] == ["note"]
+    # Four stream directories parsed: hello.txt's (now shared), sub's, nested.txt's and gone.txt's.
+    assert sum(what.startswith("stream directory") for what in read) == 4
 
 
 def test_run_stream_with_unrecorded_extents():

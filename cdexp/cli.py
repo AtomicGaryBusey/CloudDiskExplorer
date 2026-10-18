@@ -642,7 +642,8 @@ class Session:
                     or self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive))
 
     def entry_and_stream(self, path: str):
-        """Resolve PATH, or on NTFS and ReFS the Windows stream syntax NAME:STREAM[:$TYPE] (ReFS: $DATA only).
+        """Resolve PATH, or on NTFS, ReFS and UDF the Windows stream syntax NAME:STREAM[:$TYPE] (ReFS and UDF: $DATA
+        only; UDF's are its named streams).
 
         Returns (entry, stream name, attribute type or None). Examples: "f::$DATA" (main stream),
         "f:Zone.Identifier", "f:Zone.Identifier:$DATA", "dir:$I30:$INDEX_ALLOCATION" (raw directory
@@ -651,7 +652,7 @@ class Session:
         """
         if re.fullmatch(r"@\d+", path) or self._exists(path):
             return self.entry(path), "", None
-        if self.volume.fs_type in ("ntfs", "refs"):
+        if self.volume.fs_type in ("ntfs", "refs", "udf"):
             prefix, _, last = path.rpartition("/")
             prefix = prefix + "/" if path.startswith("/") or prefix else ""
             for i, ch in enumerate(last):

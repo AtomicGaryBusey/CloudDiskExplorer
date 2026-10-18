@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS entries (
     btime INTEGER, mtime INTEGER, ctime INTEGER, atime INTEGER,      -- ns since epoch
     fn_btime INTEGER, fn_mtime INTEGER,                              -- NTFS $FILE_NAME times
     link TEXT,
-    streams TEXT,                -- JSON {name: size} of NTFS alternate data streams
+    streams TEXT,                -- JSON {name: size} of NTFS/ReFS alternate data streams, UDF named streams
     attributes INTEGER,          -- NTFS $STANDARD_INFORMATION file attributes
     reparse_tag INTEGER,         -- NTFS reparse tag (0 for an Interix symlink)
     ntfs TEXT,                   -- JSON: 8.3 short name, security ID, object ID, EA size, TxF (NTFS only)
@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "13"  # 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
+SCHEMA_VERSION = "14"  # 14: UDF named streams indexed; 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 
@@ -947,8 +947,11 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
             continue
         escaped += "\\x2f" in e.name or "\\x00" in e.name
         parent = e.path.rsplit("/", 1)[0] or "/"
+        # UDF named streams, as NTFS alternate data streams are kept: {name: size} (deleted ones are not readable)
+        streams = {st.name: st.size for st in getattr(e, "streams", ()) if not st.deleted}
         rows.append((e.path, parent, e.name, e.kind, e.size, e.ref, int(getattr(e, "deleted", False)), e.btime,
-                     e.mtime, e.ctime, e.atime, None, None, e.link, None, e.attributes))
+                     e.mtime, e.ctime, e.atime, None, None, e.link, json.dumps(streams) if streams else None,
+                     e.attributes))
     index._insert(rows)
     log(f"indexed {len(entries)} entries")
     if escaped:

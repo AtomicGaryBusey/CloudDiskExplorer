@@ -190,6 +190,15 @@ def detect_filesystem(fh, tree: str | None = None):
         fh.cdexp_unreadable = str(exc)
     except OSError:
         pass
+    from .udf import UdfError, UdfFS
+
+    try:   # UDF on a hard disk partition, as Windows formats it (`format /FS:UDF`; 512-byte blocks)
+        return "udf", UdfFS(fh)
+    except UdfError as exc:
+        if not str(exc).startswith("no UDF anchor"):
+            fh.cdexp_unreadable = str(exc)
+    except OSError:
+        pass
     from .refs import open_refs
 
     refs = open_refs(fh)  # a RefsFS, or the boot record's facts with why the metadata cannot be read

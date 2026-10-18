@@ -177,8 +177,20 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         return fh, runs, fs.cluster_size
     if volume.fs_type == "refs":
         return _open_refs(fs, entry, stream)
+    if stream and volume.fs_type == "udf":
+        from .optical import SECTOR
+        from .udf import UdfError
+
+        try:
+            found = fs.entry(entry["ref"])
+            fh = fs.open_stream(found, stream)
+        except UdfError as exc:
+            raise ValueError(str(exc)) from None
+        named = next(s for s in found.streams if s.name == stream and not s.deleted)
+        return fh, [(offset // SECTOR, -(-length // SECTOR)) for offset, length in named.runs
+                    if offset is not None and offset % SECTOR == 0], SECTOR
     if stream:
-        raise ValueError("alternate data streams exist only on NTFS and ReFS")
+        raise ValueError("alternate data streams exist only on NTFS and ReFS, and named streams on UDF")
     if volume.fs_type == "archive":
         from .archive import ArchiveError
 

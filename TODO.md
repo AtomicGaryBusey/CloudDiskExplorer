@@ -106,8 +106,12 @@ range reads ([docs/design/optical-and-apple-images.md](docs/design/optical-and-a
 all read test images, emoji names included; a 201 MiB DMG gave up one small file for 4.1 MiB downloaded.
 Plan: ISO/UDF first, then BIN/CUE and MDF/MDS (own parsers), DMG (own UDIF reader or libmodi), then NRG,
 CCD, CDI.
-Step 1 done (2026-10-13): ISO 9660/Joliet/Rock Ridge and UDF. Still open there: sparable partitions,
-UDF named streams, a VAT image with files (burned by Windows), Rock Ridge relocated deep directories,
+Step 1 done (2026-10-13): ISO 9660/Joliet/Rock Ridge and UDF; sparable partitions (CD-RW/DVD-RW) on 2026-10-17,
+checked against the Linux driver on a mkudffs image with two packets moved; named streams and UDF in a hard disk
+partition on 2026-10-17, checked on UDF 2.01 and 2.50 volumes Windows 11 formatted (2.50 with a metadata partition,
+so that is checked on Windows' own output too). Not read: the root directory's own streams and the system stream
+directory (none on Windows' volumes). Still open there: a sparable image from
+a real drive, a VAT image with files (burned by Windows), Rock Ridge relocated deep directories,
 and real UDF 2.50 metadata-partition media (Blu-ray).
 Step 2 done (2026-10-13): BIN/CUE and MDF/MDS. Still open there: real Alcohol-written MDS files,
 multi-FILE cue sheets from real rips. (CD-Extra second-session data: done in step 4 for MDS and CCD.)
