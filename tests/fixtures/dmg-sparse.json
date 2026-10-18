@@ -1,0 +1,26 @@
+{
+  "files": {
+    "/hello.txt": "21dc5fac18a343127d2d3e7a352297549439f8b416ac066a09f99c5cd8532de9",
+    "/lines.txt": "05c7d43df1373d7e74d24c491798459604825c263cf15d7622d55c3d5d736870",
+    "/random.bin": "636aa9c0a0eb45b0b1b8ae4264b3ec5c6fbc7784785b0bfd966ab40fd336cd2b",
+    "/sub/nested.txt": "370a8c04b8a65bb4494275eec227f1b694db04c76da6b0b8ae88ed1ab19790a3"
+  },
+  "images": {
+    "sparse-hfs-4k.sparseimage": {
+      "raw_size": 25165824,
+      "raw_sha256": "1e10a23b3c76c573b8daa05b9f3d8656b71f0cd6ad0590d9d07c10cbc654e943"
+    },
+    "sparse-apfs.sparseimage": {
+      "raw_size": 25165824,
+      "raw_sha256": "c6598b48b38a49cc9492c57f42e85aa72a4fd7ff1935e80f043b08910afb21a3"
+    },
+    "bundle-apfs.sparsebundle": {
+      "raw_size": 33554432,
+      "raw_sha256": "fe75c6cf0b6d908d05476636ff81781ddb438b18cf29cbdd9ce2735db0a87c49"
+    },
+    "segmented.dmg": {
+      "raw_size": 12859904,
+      "raw_sha256": "c69fe33d3f3f52b91e31e0f1ceade62e40e8e462e61223e5fbba2dd71d6c24ea"
+    }
+  }
+}

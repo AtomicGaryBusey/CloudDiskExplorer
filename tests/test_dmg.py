@@ -1,12 +1,24 @@
-"""Apple disk images (cdexp/udif.py) and the file systems inside (cdexp/apple.py: HFS+, APFS).
+"""Apple disk images (cdexp/udif.py; sparse images and bundles, cdexp/applesparse.py) and the file systems inside
+(cdexp/apple.py: HFS+, APFS).
 
 Fixtures from tests/fixtures/make-dmg.sh (macOS hdiutil): HFS+ with zlib, ADC and bzip2 chunks, APFS with
 LZFSE and LZMA chunks, and an AES-encrypted image. On 2026-10-13 the decompressed disks of twelve such images
-(six chunk formats x HFS+/APFS) were byte-identical to hdiutil's own raw conversion (UDTO).
+(six chunk formats x HFS+/APFS) were byte-identical to hdiutil's own raw conversion (UDTO). The sparse and
+segmented images of make-dmg-sparse.sh are checked against the attached image instead, since that conversion fills
+"ignored" chunks with stale bytes (see the section below).
 """
 
 import hashlib
+import http.server
+import io
+import json
+import lzma
 import random
+import re
+import shutil
+import struct
+import tarfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -199,3 +211,158 @@ def test_apfs_planner_is_bounded_on_a_crafted_tree(monkeypatch):
         total = planners.apfs_metadata(Fanout(block), container, volume)
         assert total == sum(fetched) <= planners._APFS_MAX_BYTES // block
         assert total == planners._APFS_MAX_BYTES // block   # it did reach the budget, and stopped there
+
+
+# -- Sparse images, sparse bundles and segmented images -------------------------------------------------------
+#
+# tests/fixtures/dmg-sparse.tar.xz (make-dmg-sparse.sh, hdiutil): an HFS+ sparse image in 4 KiB bands (its band table
+# over four headers), an APFS sparse image in 1 MiB bands, an APFS sparse bundle in 1 MiB bands with most band files
+# never written, and a UDZO image cut by `hdiutil segment` into four parts. dmg-sparse.json has the tree's SHA-256s
+# and each image's whole disk as hdiutil's own raw conversion (UDTO) gives it.
+
+SPARSE = json.loads((FIXTURES / "dmg-sparse.json").read_text(encoding="utf-8"))
+SPARSE_FS = {"sparse-hfs-4k.sparseimage": "hfs", "sparse-apfs.sparseimage": "apfs",
+             "bundle-apfs.sparsebundle": "apfs", "segmented.dmg": "hfs"}
+
+
+@pytest.fixture(scope="module")
+def sparse_dir(tmp_path_factory):
+    out = tmp_path_factory.mktemp("dmg-sparse")
+    with lzma.open(FIXTURES / "dmg-sparse.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(out, filter="data")
+    return out
+
+
+def _whole(disk) -> str:
+    digest, position = hashlib.sha256(), 0
+    while position < disk.size:
+        disk.seek(position)
+        block = disk.read(min(1 << 20, disk.size - position))
+        digest.update(block)
+        position += len(block)
+    return digest.hexdigest()
+
+
+@pytest.mark.parametrize("name", list(SPARSE_FS))
+def test_sparse_and_segmented_disks_match_hdiutil(sparse_dir, name, env, tmp_path):  # noqa: F811
+    """The whole disk, byte for byte as hdiutil converts it, and every file of the tree written into it."""
+    disk = cli.open_any(str(sparse_dir / name))
+    want = SPARSE["images"][name]
+    assert disk.size == want["raw_size"] and _whole(disk) == want["raw_sha256"]
+    label = next(v.label for v in volumes(disk) if v.fs_type == SPARSE_FS[name])
+    volume = get_volume(disk, label)
+    db = tmp_path / "index.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    for path, sha in SPARSE["files"].items():
+        entry = idx.lookup(path)
+        assert entry is not None, f"{name}: {path!r} missing"
+        assert hashlib.sha256(b"".join(files.stream(volume, disk, entry))).hexdigest() == sha, f"{name}: {path!r}"
+
+
+def test_sparse_image_headers_and_bundle_bands(sparse_dir):
+    from cdexp import applesparse
+
+    image = applesparse.SparseImageDisk(open(sparse_dir / "sparse-hfs-4k.sparseimage", "rb"))
+    assert image.band == 4096 and len(image.slots) > 3 * 1008   # past the first header's 1,008 entries, and more
+    bundle = cli.open_any(str(sparse_dir / "bundle-apfs.sparsebundle" / "Info.plist"))   # from its Info.plist too
+    assert isinstance(bundle, applesparse.SparseBundleDisk) and bundle.band == 1 << 20
+    stored = {int(p.name, 16) for p in (sparse_dir / "bundle-apfs.sparsebundle" / "bands").iterdir()}
+    assert len(stored) < bundle.size // bundle.band   # most bands never written: they read as zeros
+    gap = next(n for n in range(bundle.size // bundle.band) if n not in stored)
+    bundle.seek(gap * bundle.band)
+    assert bundle.read(bundle.band) == bytes(bundle.band) and bundle.missing >= 1
+
+
+def test_sparse_image_refuses_a_crafted_band_table(sparse_dir, tmp_path):
+    from cdexp import applesparse
+
+    data = bytearray((sparse_dir / "sparse-apfs.sparseimage").read_bytes())
+    data[0x40:0x44] = struct.pack(">I", 1 << 30)   # band 1,073,741,824 of a 24 MiB disk
+    with pytest.raises(applesparse.SparseError, match="band 1073741824 of 24"):
+        applesparse.SparseImageDisk(io.BytesIO(bytes(data)))
+    data = bytearray((sparse_dir / "sparse-hfs-4k.sparseimage").read_bytes())
+    first_next, = struct.unpack_from(">Q", data, 0x14)
+    struct.pack_into(">Q", data, first_next + 0x0C, first_next)   # the second header names itself as the next
+    with pytest.raises(applesparse.SparseError, match="seen before"):
+        applesparse.SparseImageDisk(io.BytesIO(bytes(data)))
+    data = bytearray((sparse_dir / "sparse-apfs.sparseimage").read_bytes())
+    struct.pack_into(">I", data, 0x44, 1)   # band 1 named in two slots
+    with pytest.raises(applesparse.SparseError, match="named twice"):
+        applesparse.SparseImageDisk(io.BytesIO(bytes(data)))
+
+
+def test_encrypted_sparse_bundle_is_refused(sparse_dir, tmp_path, env):  # noqa: F811
+    bundle = tmp_path / "enc.sparsebundle"
+    shutil.copytree(sparse_dir / "bundle-apfs.sparsebundle", bundle)
+    (bundle / "token").write_bytes(b"encrcdsa" + bytes(56))
+    with pytest.raises(SystemExit, match="encrypted sparse bundle"):
+        cli.open_any(str(bundle))
+
+
+def test_segmented_dmg_needs_every_part_in_order(sparse_dir, tmp_path, env):  # noqa: F811
+    disk = cli.open_any(str(sparse_dir / "segmented.dmg"))
+    assert "split into 4 parts" in disk.fh.describe()
+    work = tmp_path / "parts"
+    shutil.copytree(sparse_dir, work)
+    (work / "segmented.003.dmgpart").unlink()
+    with pytest.raises(SystemExit, match="4-part segmented image, but a part is missing"):
+        cli.open_any(str(work / "segmented.dmg"))
+    with pytest.raises(SystemExit, match="open the first part"):
+        cli.open_any(str(sparse_dir / "segmented.002.dmgpart"))
+    swapped = "+".join(str(sparse_dir / n) for n in ("segmented.dmg", "segmented.003.dmgpart",
+                                                     "segmented.002.dmgpart", "segmented.004.dmgpart"))
+    with pytest.raises(SystemExit, match="part 2 of the set is segment 3 of 4"):
+        cli.open_any(f"parts:{swapped}")
+
+
+class _FolderHandler(http.server.BaseHTTPRequestHandler):
+    """A folder over HTTP with Range support; a missing file is a 404, as a blob store answers."""
+
+    root: Path = None
+
+    def log_message(self, *args):
+        pass
+
+    def _file(self):
+        path = (self.root / self.path.split("?", 1)[0].lstrip("/")).resolve()
+        return path if path.is_file() and self.root in path.parents else None
+
+    def do_HEAD(self):
+        path = self._file()
+        self.send_response(200 if path else 404)
+        if path:
+            self.send_header("Content-Length", str(path.stat().st_size))
+            self.send_header("ETag", '"test"')
+        self.end_headers()
+
+    def do_GET(self):
+        path = self._file()
+        if path is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        start, end = (int(x) for x in re.match(r"bytes=(\d+)-(\d+)", self.headers["Range"]).groups())
+        with open(path, "rb") as f:
+            f.seek(start)
+            data = f.read(end - start + 1)
+        self.send_response(206)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", '"test"')
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def test_sparse_bundle_over_https_reads_missing_bands_as_zeros(sparse_dir, env):  # noqa: F811
+    """From its Info.plist's URL, the bands are fetched beside it; one never written is a 404, read as zeros."""
+    handler = type("Handler", (_FolderHandler,), {"root": sparse_dir.resolve()})
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/bundle-apfs.sparsebundle/Info.plist?sv=test&sig=SECRET"
+        disk = cli.open_any(url)
+        want = SPARSE["images"]["bundle-apfs.sparsebundle"]
+        assert _whole(disk) == want["raw_sha256"] and disk.missing >= 1
+        assert disk.stats.requests > 0
+    finally:
+        server.shutdown()

@@ -188,8 +188,10 @@ Apple disk images (DMG) work the same way: the chunk tables are read from the en
 the compressed chunks a read touches are fetched and decompressed (raw, ADC, zlib, bzip2, LZFSE, LZMA).
 Inside, HFS+ is read with libfshfs and APFS with dissect.apfs; each volume of an APFS container is its own
 volume (`0:apfs0`, ...). Install with `pip install "CloudDiskExplorer[apple]"`. Reading one small file from
-a 201 MiB compressed DMG over HTTP fetched 3.1 MiB. Not yet: encrypted DMGs and APFS volumes (refused
-with a reason), sparse images and bundles, multi-segment DMGs.
+a 201 MiB compressed DMG over HTTP fetched 3.1 MiB. Sparse images (`.sparseimage`), sparse bundles (the
+`.sparsebundle` folder, or its `Info.plist` path or URL; bands are fetched beside it) and segmented DMGs (`X.dmg` with
+its `X.002.dmgpart` ... beside it) are read too. Not yet: encrypted DMGs, APFS volumes and sparse bundles (refused
+with a reason).
 
 Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files,
 DOS 1.x floppies that have no BIOS parameter block, Atari ST disks (`.st`, `.msa`), Amiga disks and hard-disk files

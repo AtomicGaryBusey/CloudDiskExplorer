@@ -358,8 +358,12 @@ an audio track stops with `optical: track 2 is an audio track: it holds no file 
 **DMG (Apple disk images).** The chunk table at the end of the file is read first, then only the chunks a
 read touches are fetched and decompressed (raw, ADC, zlib, bzip2, LZFSE, LZMA; each chunk is capped at
 its declared size). Inside is an ordinary partition map (GPT or Apple Partition Map) with HFS+ (read
-with libfshfs) or APFS (read with dissect.apfs), which need the `apple` extra. Not yet: encrypted DMGs and
-APFS volumes, sparse images and bundles, multi-segment DMGs.
+with libfshfs) or APFS (read with dissect.apfs), which need the `apple` extra. A **sparse image** (`.sparseimage`)
+and a **sparse bundle** open the same way; give a bundle as its folder or as the path or URL of its `Info.plist`
+(`https://.../Disk.sparsebundle/Info.plist?SAS`), and its band files are read from `bands/` beside it, a band that
+was never written (missing, or a 404) reading as zeros. A **segmented DMG** (`hdiutil segment`) is opened from its
+first part, `X.dmg`, with `X.002.dmgpart` ... beside it; each part's trailer must name it, in order, with one
+segment ID. Not yet: encrypted DMGs, APFS volumes and sparse bundles.
 
 Volume labels that contain `:` or `/` are fine on the command line. A label of plain letters, digits, `.` and
 `-` names its index file as it is (`index-0.sqlite`); any other label is written with `_` for the other
@@ -2719,7 +2723,7 @@ These are current behaviors to be aware of:
   earlier contents of a file written to since it was optimized are kept in the
   chunk store and can be read (`cat --before-recall`). See [findings](../findings/data-deduplication.md).
 - **Cloud placeholder** files are reported as unreadable (their data is elsewhere).
-- **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, encrypted DMGs and APFS volumes, sparse DMGs and multi-segment DMGs are not read yet. Images written by
+- **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, encrypted DMGs, APFS volumes and sparse bundles are not read yet. Images written by
   Alcohol 120%, Nero, CloneCD or DiscJuggler themselves have not been tested; their formats were checked against CDEmu's
   libmirage.
 - **Google Cloud:** a disk left by a reader that reached its time limit is billed until `gcp close` or

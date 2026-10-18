@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import files
-from .blob import redact, scrub
+from .blob import RemoteError, redact, scrub
 from .disk import (UnlockError, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
                    open_source, read_footer, resolve_key, unlock, volumes)
 from .index import build_index, open_index
@@ -263,6 +263,13 @@ def open_any(source: str):
             return spaces.open_space(source, resolve_source, _open_unwrapped, cache_dir=CACHE)
         except (spaces.SpacesError, ContainerError) as exc:
             raise SystemExit(f"storage spaces: {exc}")
+    from . import applesparse
+
+    if applesparse.is_sparse_bundle(source):   # a .sparsebundle folder, or its Info.plist (a path or URL)
+        try:
+            return applesparse.SparseBundleDisk(source, _band_opener(source))
+        except applesparse.SparseError as exc:
+            raise SystemExit(f"sparse bundle: {exc}")
     if source.startswith("chain:"):  # a differencing chain given explicitly: chain:CHILD+PARENT[+...]
         return _open_chain([resolve_source(part) for part in source[6:].split("+")])
     if source.startswith("parts:"):  # a split set given explicitly: parts:FIRST+SECOND[+...]
@@ -289,13 +296,49 @@ def open_any(source: str):
     if reason:
         disk.close()
         raise SystemExit(f"DMG: {reason}")
+    if applesparse.is_sparse_image(disk):   # a .sparseimage: the disk in bands, only those written stored
+        try:
+            return applesparse.SparseImageDisk(disk)
+        except applesparse.SparseError as exc:
+            disk.close()
+            raise SystemExit(f"sparse image: {exc}")
     if udif.is_udif(disk):  # an Apple disk image: the disk is inside, in (compressed) chunks
+        count = udif.segment_count(disk)
+        if count > 1 and not source.startswith("parts:") and getattr(disk, "boundaries", None) is None:
+            # The first of a segmented image (hdiutil segment): its .dmgpart files are beside it.
+            names = udif.segment_names(source, count)
+            disk.close()
+            if names is None:
+                raise SystemExit(f"DMG: segment of a {count}-part image; open the first part (X.dmg), with its "
+                                 f".dmgpart files beside it, or give them as parts:X.dmg+X.002.dmgpart+...")
+            try:
+                disk = _open_parts(names)
+            except (OSError, RemoteError) as exc:
+                raise SystemExit(f"DMG: a {count}-part segmented image, but a part is missing or unreadable: {exc}")
         try:
             return udif.UdifDisk(disk)
         except udif.UdifError as exc:
             disk.close()
             raise SystemExit(f"DMG: {exc}")
     return _open_floppy(disk)
+
+
+def _band_opener(source: str):
+    """Opens a sparse bundle's files (Info.plist, token, bands/N) beside `source`: None for one that does not exist
+    (a band never written), anything else an error."""
+    from .applesparse import local_band_opener
+
+    if not source.startswith(("http://", "https://")):
+        return local_band_opener
+
+    def remote(path: str):
+        try:
+            return open_source(path, cache_dir=CACHE)
+        except RemoteError as exc:
+            if getattr(exc, "status", None) == 404:
+                return None
+            raise
+    return remote
 
 
 def _open_ewf(source: str, first, nested: bool = False):

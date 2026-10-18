@@ -7,8 +7,12 @@ or compressed with ADC, zlib, bzip2, LZFSE or LZMA. A read finds the chunks it o
 the most recent ones. The disk inside then has its own partition map (GPT or Apple Partition Map) and
 file systems (HFS+, APFS, FAT, ...), opened as usual.
 
-Not yet: encrypted images ("encrcdsa", AEA), multi-segment images (.dmgpart), sparse images and sparse
-bundles; these raise UdifError with a reason.
+A segmented image (`hdiutil segment`: X.dmg, X.002.dmgpart, ...) is read as one: each segment ends with its own
+koly trailer (its number, the count, and a segment ID all share), and the first's property list gives chunk offsets
+into the segments' data forks taken end to end. Its parts are found beside the first (segment_names), only when
+its trailer says there are more than one. Sparse images and bundles are applesparse.py's.
+
+Not yet: encrypted images ("encrcdsa", AEA); these raise UdifError with a reason.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from dataclasses import dataclass
 
 SECTOR = 512
 KOLY = 512
+MAX_SEGMENTS = 9999
 ZERO, RAW, IGNORE = 0x00000000, 0x00000001, 0x00000002
 ADC, ZLIB, BZIP2, LZFSE, LZMA = 0x80000004, 0x80000005, 0x80000006, 0x80000007, 0x80000008
 COMMENT, END = 0x7FFFFFFE, 0xFFFFFFFF
@@ -58,6 +63,67 @@ def is_udif(fh) -> bool:
         return fh.read(4) == b"koly"
     except OSError:
         return False
+
+
+def segment_count(fh) -> int:
+    """How many segments the UDIF image `fh` ends with says there are (1 for an image in one file)."""
+    try:
+        fh.seek(0, io.SEEK_END)
+        end = fh.tell()
+        fh.seek(end - KOLY)
+        koly = fh.read(KOLY)
+    except OSError:
+        return 1
+    if len(koly) < KOLY or koly[:4] != b"koly":
+        return 1
+    return max(1, struct.unpack_from(">I", koly, 0x3C)[0])
+
+
+def segment_names(source: str, count: int) -> list[str] | None:
+    """The parts of a segmented image whose first segment is `source` (X.dmg): X.002.dmgpart to X.NNN.dmgpart, as
+    hdiutil segment names them, beside it; None when `source` is not named X.dmg."""
+    from .parts import sibling, _split_name
+
+    _, name = _split_name(source)
+    name = name.split("?", 1)[0]
+    if not name.lower().endswith(".dmg") or not 1 < count <= MAX_SEGMENTS:
+        return None
+    stem = name[:-4]
+    return [source] + [sibling(source, f"{stem}.{n:03d}.dmgpart") for n in range(2, count + 1)]
+
+
+def _segments(fh, count: int):
+    """(the first segment's trailer, the data fork pieces) of a segmented image open as a set of its parts (a
+    ConcatDisk): each part ends with a koly trailer naming it segment n of `count`, all with one segment ID; each
+    part's data fork, at its own offsets, continues the one before."""
+    from .parts import boundaries_of
+
+    bounds = boundaries_of(fh)
+    if not bounds or len(bounds) != count:
+        found = len(bounds) if bounds else 1
+        raise UdifError(f"a segmented DMG of {count} segments, {found} found: its .dmgpart files must be beside it "
+                        f"(X.002.dmgpart ...)")
+    first, pieces, ident, position = None, [], None, 0
+    for n, (start, size) in enumerate(bounds, 1):
+        if size < KOLY:
+            raise UdifError(f"segment {n} is too short for a trailer")
+        fh.seek(start + size - KOLY)
+        koly = fh.read(KOLY)
+        if koly[:4] != b"koly":
+            raise UdifError(f"segment {n} has no UDIF trailer (koly)")
+        fork, fork_length = struct.unpack_from(">QQ", koly, 0x18)
+        segment, segments = struct.unpack_from(">II", koly, 0x38)
+        if (segment, segments) != (n, count) or (ident is not None and koly[0x40:0x50] != ident):
+            raise UdifError(f"part {n} of the set is segment {segment} of {segments}"
+                            + (", of another image (its segment ID differs)" if (segment, segments) == (n, count)
+                               else f", not {n} of {count}"))
+        if fork + fork_length > size - KOLY:
+            raise UdifError(f"segment {n}'s data fork runs past its trailer")
+        ident = koly[0x40:0x50]
+        first = first or koly
+        pieces.append((position, start + fork, fork_length))
+        position += fork_length
+    return first, pieces
 
 
 def encrypted_reason(fh) -> str | None:
@@ -169,8 +235,11 @@ class UdifDisk(io.RawIOBase):
             raise UdifError("no UDIF trailer (koly)")
         data_fork, = struct.unpack_from(">Q", koly, 0x18)
         segment, segments = struct.unpack_from(">II", koly, 0x38)
-        if segments > 1:
-            raise UdifError(f"segment {segment} of a {segments}-part image: multi-segment DMGs are not supported yet")
+        # The data fork, as (where it starts in the chunk offsets, where in fh, length): one piece, or one a segment.
+        self._fork: list[tuple[int, int, int]] = [(0, data_fork, end - data_fork)]
+        if segments > 1 or segment > 1:
+            koly, self._fork = _segments(fh, segments)
+            data_fork = 0
         xml_offset, xml_length = struct.unpack_from(">QQ", koly, 0xD8)
         self.sector_count, = struct.unpack_from(">Q", koly, 0x1EC)
         if not xml_length:
@@ -196,6 +265,7 @@ class UdifDisk(io.RawIOBase):
                 if kind in (COMMENT, END) or not sectors:
                     continue
                 chunks.append(Chunk(first + sector, sectors, kind, data_fork + data_offset + offset, length))
+        self._fork_starts = [piece[0] for piece in self._fork]
         if not chunks:
             raise UdifError("no blkx chunk table")
         chunks.sort(key=lambda c: c.sector)
@@ -220,6 +290,21 @@ class UdifDisk(io.RawIOBase):
 
     # -- reading ------------------------------------------------------------------------------------
 
+    def _in_file(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """Where `length` bytes of the data fork from `offset` are in the file(s): one range, or one per segment."""
+        out = []
+        while length > 0:
+            i = bisect_right(self._fork_starts, offset) - 1
+            if i < 0:
+                break
+            start, at, size = self._fork[i]
+            take = min(length, start + size - offset)
+            if take <= 0:
+                break
+            out.append((at + offset - start, take))
+            offset, length = offset + take, length - take
+        return out
+
     def _chunk_at(self, sector: int) -> int | None:
         i = bisect_right(self._starts, sector) - 1
         if i >= 0 and sector < self.chunks[i].sector + self.chunks[i].sectors:
@@ -238,8 +323,10 @@ class UdifDisk(io.RawIOBase):
         if size > MAX_CHUNK or c.length > MAX_CHUNK + (1 << 20):   # stored as well as compressed: both are built whole
             raise UdifError(f"a {NAMES.get(c.kind, hex(c.kind))} chunk of {size} bytes ({c.length} stored) is larger "
                             f"than any hdiutil writes; refused (at most {MAX_CHUNK >> 20} MiB)")
-        self.fh.seek(c.offset)
-        raw = self.fh.read(c.length)
+        raw = b""
+        for start, length in self._in_file(c.offset, c.length):   # a chunk may span two segments
+            self.fh.seek(start)
+            raw += self.fh.read(length)
         if len(raw) < c.length:
             raise UdifError(f"short read of a chunk at {c.offset}")
         data = raw if c.kind == RAW else _decompress(c.kind, raw, size)
@@ -261,8 +348,8 @@ class UdifDisk(io.RawIOBase):
             while i is not None and i < len(self.chunks) and self.chunks[i].sector <= last:
                 wanted.add(i)
                 i += 1
-        raw = [(self.chunks[i].offset, self.chunks[i].length) for i in sorted(wanted)
-               if self.chunks[i].kind not in (ZERO, IGNORE)]
+        raw = [piece for i in sorted(wanted) if self.chunks[i].kind not in (ZERO, IGNORE)
+               for piece in self._in_file(self.chunks[i].offset, self.chunks[i].length)]
         return self.fh.prefetch_ranges(raw, progress) if raw and hasattr(self.fh, "prefetch_ranges") else 0
 
     def readable(self):

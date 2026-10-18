@@ -5,6 +5,17 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Apple sparse images, sparse bundles and segmented DMGs
+- `.sparseimage` and `.sparsebundle` are read (`cdexp/applesparse.py`): a sparse image's band table over its
+  headers, the first and the continuation ones (whose different layout was found on hdiutil's images), and a sparse
+  bundle's `Info.plist` and `bands/`, from its folder or from its `Info.plist`'s path or URL (bands fetched beside
+  it; one never written reads as zeros). Segmented DMGs (`hdiutil segment`) open from `X.dmg` with their
+  `X.NNN.dmgpart` files beside it, every part's trailer checked (number, count, segment ID); a chunk straddling
+  two parts is read across them. Before, all three were refused. Each disk is byte-identical to the attached
+  image as macOS reads it (`dmg-sparse.tar.xz`). Encrypted sparse bundles are refused.
+- Found: `hdiutil convert -format UDTO` writes stale bytes into a UDZO image's "ignored" ranges, where macOS's
+  attached disk (and Cloud Disk Explorer) read zeros; the new checks compare with the attached disk.
+
 ### VHDX: Hyper-V checkpoints
 - Checked on `.avhdx` files Hyper-V's own Checkpoint-VM made (two checkpoints of a VM's disk, each written to
   through Mount-VHD; Windows 11 ARM64 in Parallels with Hyper-V enabled): every disk of the chain reads as Windows
