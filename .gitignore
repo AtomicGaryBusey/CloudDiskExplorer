@@ -23,3 +23,6 @@ uv.lock
 
 # CodeGraph index (local only)
 .codegraph/
+
+# Drafts of reports to vendors (Apple, Microsoft, ...) and their repro scripts: filed by the owner, kept local.
+vendor-reports/
