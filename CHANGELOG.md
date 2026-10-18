@@ -75,6 +75,10 @@ measured and validated.
   block by block for each directory. Test image: `tests/fixtures/make-xfs-btree-dirs.sh` (one- and two-level
   trees). With 200 ms per request its two such directories planned in 14.1 s instead of 14.9-15.9 s; the saving
   grows with the number of such directories, since without the batches each costs a round trip per tree block.
+- APFS prefetch planner (`cdexp/planners.py`): the volume's object map, then its file system tree, one B-tree level
+  per batch, before dissect.apfs walks the tree a node at a time. A 40,869-entry APFS DMG with 200 ms per request
+  indexed in 7.9-8.2 s instead of 13.0-13.1 s, downloading 10.6 MiB instead of 20.1 MiB; calibre's 1.2 GB DMG over
+  HTTPS built its index in 1.8-2.2 s instead of 3.1-4.3 s (`docs/benchmarks.md`). The indexes are identical.
 
 ### AWS and Google Cloud artifact sets checked on real guests
 - On 2026-10-16, Amazon Linux 2023 and Windows Server 2022 on EC2 (after user data and a Run Command), and Debian 12

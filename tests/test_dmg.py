@@ -112,3 +112,49 @@ def test_hfs_planner_reads_the_catalog_extents():
     disk = cli.open_any(str(FIXTURES / "dmg-hfs-zlib.dmg"))
     volume = get_volume(disk, "auto")
     assert volume.fs_type == "hfs" and hfs_metadata(volume.fh) > 0
+
+
+def test_apfs_planner_fetches_every_node_the_walk_reads(monkeypatch):
+    """The object map and file system tree, a level per batch: listing the volume afterwards reads no B-tree node
+    the planner did not fetch."""
+    from cdexp import planners
+
+    disk = cli.open_any(str(FIXTURES / "dmg-apfs-lzfse.dmg"))
+    volume = get_volume(disk, next(v.label for v in volumes(disk) if v.fs_type == "apfs"))
+    fs = volume.fs
+    block = fs.container.block_size
+    fetched, batches = set(), []
+
+    def record(fh, ranges):
+        batches.append(len(ranges))
+        fetched.update(offset // block for offset, _ in ranges)
+
+    monkeypatch.setattr(planners, "_fetch", record)
+    assert planners.apfs_metadata(fs.fh, fs.container, fs.volume) == len(fetched) > 0
+    assert len(batches) >= 2   # the object map's levels, then the file system tree's
+
+    nodes = set()
+    read_block = fs.container._read_block
+
+    def watch(address, count=1):
+        data = read_block(address, count)
+        if int.from_bytes(data[24:26], "little") in (2, 3):   # OBJECT_TYPE_BTREE, OBJECT_TYPE_BTREE_NODE
+            nodes.add(address)
+        return data
+
+    monkeypatch.setattr(fs.container, "_read_block", watch)
+    monkeypatch.setattr(planners, "apfs_metadata", lambda *a: 0)
+    assert {e.path for e in fs.entries()} >= set(CONTENT)
+    assert nodes and nodes <= fetched
+
+
+def test_apfs_planner_survives_damaged_nodes():
+    from cdexp import planners
+
+    rng = random.Random(3)
+    for _ in range(2000):
+        node = bytearray(rng.randbytes(4096))
+        node[32:34] = rng.choice([b"\x00\x00", b"\x07\x00", b"\x03\x00"])   # root/leaf/fixed flags, or none
+        parsed = planners._btree_values(bytes(node))
+        assert parsed is None or isinstance(parsed[1], list)
+    assert planners._btree_values(b"short") is None

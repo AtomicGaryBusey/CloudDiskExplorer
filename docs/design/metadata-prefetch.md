@@ -87,7 +87,7 @@ These still use a plain directory walk. The FAT table is small, but directories 
 chains scattered in the data area. A planner would batch directory clusters level by level. EFI
 partitions are small, so this has a low priority.
 
-## ReFS, ISO 9660 and HFS+
+## ReFS, ISO 9660, HFS+ and APFS
 
 - **ReFS 3.x** (`index._prefetch_refs`): the object table names the root page of every directory table; all
   are fetched in one parallel batch, then their child pages level by level. ReFS 1.x has no planner yet.
@@ -98,6 +98,13 @@ partitions are small, so this has a low priority.
   header gives the extents of the catalog, extents overflow and attributes files. UDF images already read in a
   few requests and have no planner. Measured on public images over HTTPS in
   [benchmarks](../benchmarks.md#optical-and-apple-images-over-https-prefetch-planners-2026-10-14).
+- **APFS** (`planners.apfs_metadata`): dissect.apfs reads the file system tree a node at a time as it lists each
+  directory and looks up each inode. The planner fetches the volume's object map (a physical B-tree) one level per
+  batch, then the file system tree one level per batch, mapping its virtual child pointers to blocks through the
+  object map (the newest mapping not after the volume's transaction; a sealed volume's physical tree directly). It
+  runs when the volume is listed, not when it is opened, and stops at 65,536 nodes (256 MiB of 4 KiB nodes).
+  `tests/test_dmg.py` checks that listing a volume afterwards reads no B-tree node the planner did not fetch.
+  Measured in [benchmarks](../benchmarks.md#apfs-prefetch-planner-2026-10-18).
 
 ## Content prefetch
 

@@ -104,6 +104,23 @@ pulled 1 MiB of read-ahead each time. The Debian DVD's directories are 12.8 MiB;
 server takes 3.9 s, so its index is now bound by the transfer, not by round trips. UDF images already read in a
 few requests (the Windows ISO: 7), so UDF has no planner.
 
+## APFS prefetch planner (2026-10-18)
+
+Index of an APFS volume in a DMG, cold cache each time, planner off and on alternately (`cdexp index URL -v
+0:apfs0`); "index built" is the time `cdexp` reports for building the index after the image is open. Warm deletes
+only the index, so it measures parsing (and LZFSE decompression) alone. Both indexes are identical in every run.
+
+| Image | Entries | Round trip | Planner off | Planner on | Warm |
+|---|---|---|---|---|---|
+| A DMG made with `hdiutil create -fs APFS -format ULFO` from 39,829 small files in 1,000 folders, 175 MB, served from this Mac with 200 ms added to every request (3 runs each) | 40,869 | 0.2 s | 13.0-13.1 s total (index built in 11.3-11.4 s), 20.1 MiB | **7.9-8.2 s** (6.2-6.5 s), 10.6 MiB | 5.2-5.3 s |
+| calibre 7.20.0 for macOS, 1.2 GB, from download.calibre-ebook.com (3 runs each) | 1,664 | 0.51 s | index built in 3.1-4.3 s, 9.6 MiB | **1.8-2.2 s**, 5.7 MiB | 0.2 s |
+
+Without the planner, about 6 s of the large image's 11.3 s was waiting for the tree a node at a time; with it, about
+1 s. The download halves because nodes are fetched once, where node-by-node reading pulled 1 MiB of read-ahead each
+time. calibre's total time (5.9-14.2 s) is dominated by opening the image on that server, and varied too much
+between runs to compare; the index build time and the bytes are steady. Most vendor DMGs are still HFS+ (of nine
+tried on 2026-10-18, calibre's and Apple's SF Pro font image were APFS).
+
 ## Reproducing
 
 ```sh

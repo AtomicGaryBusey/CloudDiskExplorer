@@ -11,6 +11,7 @@ it in parallel batches first:
   batch fetches those sectors, a second the rest of the directories longer than one sector (a directory's length
   is in its own "." record).
 - HFS+: the volume header gives the extents of the catalog, extents overflow and attributes files.
+- APFS: the object map, then the volume's file system tree, one B-tree level per batch.
 
 A planner only fetches; a failure in it costs nothing but the time saved.
 """
@@ -71,6 +72,111 @@ def iso_directories(fh) -> int:
                 longer.append((loc * block + block, length - block))
     _fetch(fh, sorted(longer))
     return len(extents)
+
+
+_BTREE_HEADER = 56            # obj_phys_t (32 bytes) and the B-tree node header
+_BTREE_INFO = 40              # btree_info_t, at the end of a root node
+_BTNODE_ROOT, _BTNODE_LEAF, _BTNODE_FIXED = 0x1, 0x2, 0x4
+_OBJ_PHYSICAL = 0x40000000
+_APFS_MAX_NODES = 65536       # 256 MiB of 4 KiB nodes: past that, the walk reads the rest itself
+_APFS_MAX_DEPTH = 16
+
+
+def _btree_values(node: bytes):
+    """(level, [(key, value), ...]) of an APFS B-tree node, or None if it cannot be one. A damaged node gives short
+    or wrong records, which the caller skips (wrong child pointers cost a wasted fetch, nothing more)."""
+    try:
+        return _btree_records(node)
+    except struct.error:
+        return None
+
+
+def _btree_records(node: bytes):
+    if len(node) < _BTREE_HEADER:
+        return None
+    flags, level, count = struct.unpack_from("<HHI", node, 32)
+    toc_off, toc_len = struct.unpack_from("<HH", node, 40)
+    fixed = flags & _BTNODE_FIXED
+    toc = _BTREE_HEADER + toc_off
+    keys = _BTREE_HEADER + toc_off + toc_len
+    values_end = len(node) - (_BTREE_INFO if flags & _BTNODE_ROOT else 0)
+    records = []
+    for i in range(min(count, toc_len // (4 if fixed else 8))):
+        if fixed:   # fixed sizes (the object map): 16-byte keys, 16-byte leaf values, 8-byte child pointers
+            k_off, v_off = struct.unpack_from("<HH", node, toc + 4 * i)
+            k_len, v_len = 16, 8 if level else 16
+        else:
+            k_off, k_len, v_off, v_len = struct.unpack_from("<HHHH", node, toc + 8 * i)
+        records.append((node[keys + k_off:keys + k_off + k_len], node[values_end - v_off:values_end - v_off + v_len]))
+    return level, records
+
+
+def apfs_metadata(fh, container, volume) -> int:
+    """Prefetch an APFS volume's object map and file system tree, one B-tree level per batch: dissect.apfs walks
+    the tree a node at a time as it lists each directory and looks up each inode. The object map is a physical
+    tree (child pointers are block numbers); the file system tree's child pointers are virtual object IDs, mapped
+    to blocks by the object map (the newest mapping not after the volume's transaction), unless the volume says
+    the tree is physical. Returns the number of nodes fetched."""
+    block = container.block_size
+    if not 4096 <= block <= 65536:
+        return 0
+    fetched = 0
+
+    def read(address: int) -> bytes:
+        fh.seek(address * block)
+        return fh.read(block)
+
+    def walk(roots, child_address, on_leaf) -> None:
+        nonlocal fetched
+        level, seen = sorted(set(roots)), set()
+        for _ in range(_APFS_MAX_DEPTH):
+            level = [a for a in level if a and a not in seen][:_APFS_MAX_NODES - fetched]
+            if not level:
+                return
+            seen.update(level)
+            _fetch(fh, [(a * block, block) for a in level])
+            fetched += len(level)
+            children = []
+            for address in level:
+                parsed = _btree_values(read(address))
+                if parsed is None:
+                    continue
+                depth, records = parsed
+                for key, value in records:
+                    if depth:
+                        child = child_address(value)
+                        if child:
+                            children.append(child)
+                    else:
+                        on_leaf(key, value)
+            level = sorted(set(children))
+
+    sb = volume.object
+    omap_block = read(sb.apfs_omap_oid)
+    if len(omap_block) < 56:
+        return 0
+    newest: dict[int, tuple[int, int]] = {}   # oid -> (xid, block)
+
+    def omap_leaf(key: bytes, value: bytes) -> None:
+        if len(key) == 16 and len(value) == 16:
+            oid, xid = struct.unpack("<QQ", key)
+            address, = struct.unpack_from("<Q", value, 8)
+            if xid <= volume.xid and xid >= newest.get(oid, (-1, 0))[0]:
+                newest[oid] = (xid, address)
+
+    def physical(value: bytes) -> int | None:
+        return struct.unpack_from("<Q", value)[0] if len(value) >= 8 else None
+
+    walk([struct.unpack_from("<Q", omap_block, 48)[0]], physical, omap_leaf)
+
+    def virtual(value: bytes) -> int | None:
+        return newest.get(struct.unpack_from("<Q", value)[0], (0, None))[1] if len(value) >= 8 else None
+
+    tree_physical = bool(sb.apfs_root_tree_type & _OBJ_PHYSICAL)
+    root = sb.apfs_root_tree_oid if tree_physical else virtual(struct.pack("<Q", sb.apfs_root_tree_oid))
+    if root:
+        walk([root], physical if tree_physical else virtual, lambda key, value: None)
+    return fetched
 
 
 def hfs_metadata(fh) -> int:

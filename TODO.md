@@ -132,9 +132,9 @@ Each row says what is done; the rest was not researched or tested yet.
 Requested by the owner (2026-10-13). **Measured and done for ISO 9660/Joliet and HFS+ (2026-10-14)**: cold indexing
 of large public images over HTTPS was mostly round trips; planners cut LibreOffice's DMG from 16.3 s to 7.2 s and
 Ubuntu's server ISO from 4.9 s to 2.4 s ([benchmarks](docs/benchmarks.md#optical-and-apple-images-over-https-prefetch-planners-2026-10-14)).
-Not needed for UDF (a 6 GB Windows ISO indexes in 7 requests). Still open: APFS (measure on a large APFS image
-first; B-tree nodes are known level by level, so batches per level), and Rock Ridge continuation areas (CE), which
-pycdlib still reads one by one (none of the measured images needed many).
+Not needed for UDF (a 6 GB Windows ISO indexes in 7 requests). APFS done 2026-10-18 (object map and file system
+tree, a level per batch; [benchmarks](docs/benchmarks.md#apfs-prefetch-planner-2026-10-18)). Still open: Rock Ridge
+continuation areas (CE), which pycdlib still reads one by one (none of the measured images needed many).
 
 ## Research
 

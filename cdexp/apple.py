@@ -229,7 +229,7 @@ class ApfsFS:
             raise AppleError(f"not a readable APFS volume: {exc}") from None
         if self.volume.is_encrypted:
             raise AppleError("an encrypted APFS volume: not supported yet")
-        self.index = index
+        self.fh, self.index = fh, index
         self.label = escape_lone_surrogates(self.volume.name or "")
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
@@ -242,6 +242,12 @@ class ApfsFS:
     def entries(self) -> list[Entry]:
         # A directory record whose inode is missing (or any unreadable record) is counted and skipped.
         if self._entries is None:
+            try:   # the object map and file system tree, a level per batch, before the walk (planners.py)
+                from .planners import apfs_metadata
+
+                apfs_metadata(self.fh, self.container, self.volume)
+            except Exception:
+                pass
             out: list[Entry] = []
             stack = [("/", self.volume.get("/"))]
             seen = set()
