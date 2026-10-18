@@ -50,6 +50,10 @@ class AppleCryptError(Exception):
     pass
 
 
+class WrongPassword(AppleCryptError):
+    """The image is readable, but the password unwraps none of its passphrase key entries."""
+
+
 class ImageLocked(SystemExit):
     """An encrypted image opened without a (right) password. A SystemExit, as other refusals in `open_any` are;
     `header` is the encryption header, for `cdexp unlock` to check a password against."""
@@ -120,7 +124,7 @@ class AppleCipher:
             raise problem
         if not entries:
             raise AppleCryptError("no passphrase key entry (the image opens with a certificate or key only)")
-        raise AppleCryptError("the password does not unlock this image")
+        raise WrongPassword("the password does not unlock this image")
 
     def iv(self, n: int) -> bytes:
         return hmac.new(self._mac, struct.pack(">I", n), hashlib.sha1).digest()[:16]

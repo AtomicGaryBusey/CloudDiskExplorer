@@ -1,7 +1,7 @@
-import { Button, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
-import { Fragment } from "react";
+import { Button, Field, Input, MessageBar, MessageBarBody, Spinner } from "@fluentui/react-components";
+import { Fragment, useState } from "react";
 import { DataUsage16Regular, DatabaseSearch20Regular, LockClosed16Regular, LockOpen16Regular, Open16Regular } from "@fluentui/react-icons";
-import { isLocked, type Job, type VolumeInfo } from "./api";
+import { api, ApiError, isLocked, type Job, type VolumeInfo } from "./api";
 import type { DiskState } from "./ExplorerTree";
 import { formatBytes, formatCount, fsLabel, printable } from "./format";
 
@@ -25,6 +25,8 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
         <Spinner label={`Opening ${name}…`} />
       </div>
     );
+  if ("error" in state && state.code === "image_locked")
+    return <ImageUnlock name={name} message={state.error} onUnlocked={onRetry} />;
   if ("error" in state)
     return (
       <div className="disk-overview">
@@ -153,6 +155,55 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
           })}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** An encrypted Apple disk image (DMG, sparse image, sparse bundle): its password, checked and saved by the server as
+ *  `cdexp unlock NAME -v image` does. The password is sent once and never shown or kept here after the request. */
+function ImageUnlock({ name, message, onUnlocked }: { name: string; message: string; onUnlocked: () => void }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.unlockImage(name, password);
+      setPassword("");
+      onUnlocked();
+    } catch (e) {
+      const text = e instanceof Error ? e.message : String(e);
+      setError(e instanceof ApiError && e.code === "bad_key" ? `${text}. Check the password and try again.` : text);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="disk-overview">
+      <MessageBar intent="warning">
+        <MessageBarBody>
+          <LockClosed16Regular className="icon-locked" aria-label="Locked" /> {printable(message)}
+        </MessageBarBody>
+      </MessageBar>
+      <p>
+        Cloud Disk Explorer checks the password against the image, then saves it with 0600 permissions, as{" "}
+        <span className="mono">cdexp unlock {printable(name)} -v image</span> does. Decryption happens on this computer.
+      </p>
+      <form
+        style={{ display: "flex", gap: 8, alignItems: "end", maxWidth: 520 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (password && !busy) submit();
+        }}
+      >
+        <Field label="Image password" style={{ flex: 1 }} validationMessage={error ?? undefined}>
+          <Input type="password" value={password} onChange={(_, d) => setPassword(d.value)} autoFocus disabled={busy} />
+        </Field>
+        <Button type="submit" appearance="primary" icon={<LockOpen16Regular />} disabled={!password || busy}>
+          {busy ? "Checking…" : "Unlock"}
+        </Button>
+      </form>
     </div>
   );
 }

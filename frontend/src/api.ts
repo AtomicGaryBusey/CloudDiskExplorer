@@ -438,6 +438,9 @@ export const api = {
     (await call<DiskInfo>("GET", `/api/disks/${enc(name)}${refresh ? "?refresh=1" : ""}`)).data,
   unlock: async (disk: string, volume: string, body: UnlockRequestBody) =>
     (await call<UnlockResult>("POST", `${volBase(disk, volume)}/unlock`, body)).data,
+  /** An encrypted Apple disk image (DMG, sparse image, sparse bundle): checked, then saved like `cdexp unlock -v image`. */
+  unlockImage: async (disk: string, password: string) =>
+    (await call<{ unlocked: boolean }>("POST", `/api/disks/${enc(disk)}/unlock-image`, { password })).data,
   /** One page of a folder (the server's ls_limit entries at most); `more` says further pages follow,
    *  the next starting at offset + the entries returned. */
   ls: async (disk: string, volume: string, path: string, deleted = true, offset = 0) => {

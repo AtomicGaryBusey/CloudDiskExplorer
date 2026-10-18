@@ -87,7 +87,8 @@ import { AnalyzeMenuItems } from "./AnalysisDialogs";
 import { displayName, formatBytes, fsLabel, printable } from "./format";
 import { OpenTargetDialog, PlaceDialog, StorageKeyDialog, type OpenTarget } from "./TreeDialogs";
 
-export type DiskState = DiskInfo | { error: string } | "loading";
+/** A disk that failed to open carries the server's error code too ("image_locked": an encrypted Apple disk image). */
+export type DiskState = DiskInfo | { error: string; code?: string } | "loading";
 
 interface Props {
   disks: DiskSummary[] | null;

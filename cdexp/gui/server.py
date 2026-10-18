@@ -42,7 +42,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .. import __version__, cli, files
+from .. import __version__, applesparse, cli, files
 from ..index import build_index
 from .export import collect_targets, export
 from .analysis import Analyses, clean_stale_results
@@ -205,8 +205,9 @@ class App:
                 parse(url)
             except RemoteError as exc:
                 raise ApiError(400, str(exc), "bad_url") from None
-        elif not url.startswith(("http://", "https://")) and not Path(url).expanduser().is_file():
-            raise ApiError(400, "not a URL or an existing image file", "bad_url")
+        elif not url.startswith(("http://", "https://")) and not Path(url).expanduser().is_file() \
+                and not applesparse.is_sparse_bundle(str(Path(url).expanduser())):   # a .sparsebundle is a folder
+            raise ApiError(400, "not a URL, an existing image file or a sparse bundle folder", "bad_url")
         try:
             cli.cmd_add(SimpleNamespace(name=name, url=url))  # same normalization and 0600 storage as the CLI
         except OSError as exc:
@@ -346,6 +347,22 @@ class App:
         except Exception as exc:
             # Fixed text only: an unexpected exception could carry key material.
             print(cli._printable(f"cdexp gui: unlock {label}: {type(exc).__name__}"), file=sys.stderr)
+            raise ApiError(500, "unlock failed unexpectedly", "internal") from None
+
+    def unlock_image(self, name, body) -> dict:
+        """Check and save an encrypted Apple disk image's password, like `cdexp unlock DISK -v image`."""
+        password = body.get("password") if isinstance(body, dict) else None
+        if set(body or {}) != {"password"} or not isinstance(password, str) or not password \
+                or len(password) > MAX_KEY_TEXT:
+            raise ApiError(400, f"password must be a non-empty string of at most {MAX_KEY_TEXT} characters, given alone",
+                           "bad_request")
+        try:
+            return self.library.unlock_image(name, password)
+        except ApiError:
+            raise
+        except Exception as exc:
+            # Fixed text only: an unexpected exception could carry the password.
+            print(cli._printable(f"cdexp gui: unlock image {name}: {type(exc).__name__}"), file=sys.stderr)
             raise ApiError(500, "unlock failed unexpectedly", "internal") from None
 
     # -- index -------------------------------------------------------------------------------
@@ -990,6 +1007,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.remove_disk(name))
             case ("POST", "disks", name, "volumes", label, "unlock"):
                 return self._json(200, app.unlock(name, label, self._body()))
+            case ("POST", "disks", name, "unlock-image"):
+                return self._json(200, app.unlock_image(name, self._body()))
             case ("POST", "disks", name, "volumes", label, "index"):
                 return self._json(202, app.start_index(name, label, self._body()))
             case ("GET", "disks", name, "volumes", label, "ls"):

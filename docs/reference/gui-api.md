@@ -222,6 +222,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `POST` | [`/api/disks`](#post-apidisks) | 201 | Save a disk |
 | `GET` | [`/api/disks/{disk}`](#get-apidisksdisk) | 200 | Open a disk; layout and volumes |
 | `DELETE` | [`/api/disks/{disk}`](#delete-apidisksdisk) | 200 | Remove a saved disk |
+| `POST` | [`/api/disks/{disk}/unlock-image`](#post-apidisksdiskunlock-image) | 200 | Verify and save an encrypted Apple disk image's password |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/unlock`](#post-apidisksdiskvolumeslabelunlock) | 200 | Verify and save a key for an encrypted volume |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/index`](#post-apidisksdiskvolumeslabelindex) | 202 | Start an index build |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/ls`](#get-apidisksdiskvolumeslabells) | 200 | List a directory |
@@ -349,7 +350,7 @@ Response `201`: `{"name": "web01", "description": "https://.../abcd"}`
 | Status | Code | When |
 |---|---|---|
 | 400 | `bad_name` | Missing or invalid name |
-| 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, an invalid `ebs://` source, an empty `optical:`, `chain:`, `parts:`, `spaces:` or `inner:` source, a `gcp://` source, a path that is not an existing file, or the configuration could not be written |
+| 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, an invalid `ebs://` source, an empty `optical:`, `chain:`, `parts:`, `spaces:` or `inner:` source, a `gcp://` source, a path that is neither an existing file nor a sparse bundle folder, or the configuration could not be written |
 | 409 | `cloud_opened` | The name was made by `azure open`, `aws open` or `gcp open`; close it with that cloud's `close` first |
 
 The contents of an `@` file are never included in a response, including errors. The URL is not
@@ -404,7 +405,9 @@ Response `200`:
 | `volumes[].locked` | `true` for an encrypted volume that cannot be opened: no key is saved, or no filesystem is recorded and the saved key failed when tried. Unlock it with [`POST .../unlock`](#post-apidisksdiskvolumeslabelunlock). |
 | `volumes[].indexed` | `true` if a complete index exists |
 
-Errors: `404 no_disk`, `502 open_failed`, `502 read_failed`.
+Errors: `404 no_disk`, `423 image_locked` (an encrypted DMG, sparse image or sparse bundle with no saved password:
+the body has `unlock`, the equivalent `cdexp unlock NAME -v image` command; give the password with
+[`POST .../unlock-image`](#post-apidisksdiskunlock-image)), `502 open_failed`, `502 read_failed`.
 
 ### DELETE /api/disks/{disk}
 
@@ -415,6 +418,20 @@ Response `200`: `{"removed": "web01"}`
 
 Errors: `404 no_disk`, `409 cloud_opened` (the name was made by `azure open`, `aws open` or `gcp open`:
 close it with that cloud's `close`, which also revokes its access or deletes its reader VM).
+
+### POST /api/disks/{disk}/unlock-image
+
+Verify the password of an encrypted Apple disk image (a DMG, sparse image or sparse bundle made with `hdiutil create
+-encryption`) and save it, like `cdexp unlock NAME -v image` (see [cli.md](../user-guide/cli.md#unlock)). The image is
+unlocked as a whole, before any volume; the disk then opens like an unencrypted one.
+
+Request body: `{"password": "..."}`, a non-empty string of at most 1024 characters, given alone. Response
+`{"unlocked": true, "encryption": "image"}`. The password is never echoed.
+
+Errors: `400 bad_request`, `404 no_disk`, `409 not_encrypted` (the disk is not an encrypted Apple disk image),
+`422 bad_key` (the password unwraps none of the image's passphrase key entries), `422 unsupported` (the image's own
+header is refused: a cipher or key wrapping not seen yet, or more key-derivation work than hdiutil asks for),
+`429 rate_limited` (5 wrong passwords for the disk in 60 s; `retry_after` says how long to wait), `502 open_failed`.
 
 ### POST /api/disks/{disk}/volumes/{label}/unlock
 
@@ -718,6 +735,7 @@ same options, and save their results in the same formats, byte for byte.
 | `cp [-r] [--deleted] [--no-streams]` | Export… | `POST .../export` (`streams`) |
 | `collect [-t] [--deleted] [--no-streams] [--dry-run]` | Collect… | analysis `collect` |
 | `unlock` (all key types, `--header`, `--password-file`) | Unlock…, Archive password… | `POST .../unlock` (`header`, `password`) |
+| `unlock -v image` | Image password (on the locked disk's page) | `POST /api/disks/{disk}/unlock-image` |
 | `diff` | Compare with… | analysis `diff` |
 | `timeline` | Timeline… | analysis `timeline` |
 | `check-volume`, `check-times`, `journal`, `index-slack`, `logfile`, `dedup`, `mlog`, `check-archive` | Analyze menu | analyses of the same names |
@@ -1001,13 +1019,15 @@ Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
 | `no_stream` | 404 | No such alternate data stream |
 | `bad_ticket` | 401 | Download ticket invalid, expired, used, or for another volume |
 | `locked` | 423 | Encrypted volume without a saved key (any volume endpoint except `unlock`), or whose saved key no longer unlocks it (`download`) |
+| `image_locked` | 423 | An encrypted Apple disk image with no saved password (`GET /api/disks/{disk}` and every endpoint that opens the disk); `unlock` names the CLI command |
 | `wrong_method` | 400 | The unlock key field does not suit the volume's encryption |
 | `no_snapshot` | 400 | Key Vault unlock without a snapshot, and none recorded by `cdexp azure open` |
-| `not_encrypted` | 409 | Unlock on a volume that is not BitLocker or LUKS |
+| `not_encrypted` | 409 | Unlock on a volume that is not BitLocker or LUKS; `unlock-image` on a disk that is not an encrypted Apple disk image |
 | `bad_key` | 422, 502 | The key did not unlock the volume, nothing saved (422); a storage account key that is not the secondary (422) or could not be confirmed (502) |
 | `no_vault` | 422 | Key Vault unlock: no ADE settings on the snapshot and no vault found through the VM |
 | `keyvault_failed` | 422, 502 | Key Vault unlock failed: a KEK (422); `az` error or unreadable secret (502) |
-| `rate_limited` | 429 | Too many failed unlock attempts for the volume (`retry_after`: seconds) |
+| `rate_limited` | 429 | Too many failed unlock attempts for the volume, or for the disk's image password (`retry_after`: seconds) |
+| `unsupported` | 422 | `unlock-image`: the image's header is refused (a cipher or key wrapping not seen yet, or too much key-derivation work) |
 | `bad_paths` | 400 | Invalid export `paths` |
 | `bad_output` | 400 | Invalid export `output` |
 | `no_job` | 404 | Unknown job ID |

@@ -27,7 +27,7 @@ import {
   HardDriveRegular,
   LockClosedRegular,
 } from "@fluentui/react-icons";
-import { api, token, type AnalysisKind, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
+import { api, ApiError, token, type AnalysisKind, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
 import { ANALYSIS_TITLES, AnalysisDialog, type AnalysisRequest } from "./AnalysisDialogs";
 import { AboutDialog } from "./AboutDialog";
 import { AzurePanel } from "./AzurePanel";
@@ -168,7 +168,10 @@ function Explorer() {
       const value = await api.disk(name, force);
       setDiskInfo((d) => ({ ...d, [name]: value }));
     } catch (e) {
-      setDiskInfo((d) => ({ ...d, [name]: { error: e instanceof Error ? e.message : String(e) } }));
+      setDiskInfo((d) => ({
+        ...d,
+        [name]: { error: e instanceof Error ? e.message : String(e), code: e instanceof ApiError ? e.code : undefined },
+      }));
     }
   }, []);
 

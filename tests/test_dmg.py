@@ -474,13 +474,31 @@ def test_unlock_an_encrypted_image_from_the_cli(encrypted_dir, env, monkeypatch,
         cli.main(["unlock", "plain", "-v", "image", "--password-stdin"])
 
 
-def test_gui_says_an_encrypted_image_is_locked(encrypted_dir, env, server):  # noqa: F811
+def test_gui_unlocks_an_encrypted_image(encrypted_dir, env, server):  # noqa: F811
     server.json("POST", "/api/disks", {"name": "gui-sealed", "url": str(encrypted_dir / "e256-udzo.dmg")}, expect=201)
     body = server.json("GET", "/api/disks/gui-sealed", expect=423)
-    assert body["code"] == "image_locked" and body["unlock"] == "cdexp unlock gui-sealed -v image"
-    cli.save_key("gui-sealed", "image", {"password": ENCRYPTED["password"]})   # as `cdexp unlock` does
+    assert body["code"] == "image_locked" and "AES-256" in body["error"]
+    assert body["unlock"] == "cdexp unlock gui-sealed -v image"
+    for bad in ({}, {"password": ""}, {"password": 7}, {"password": "x", "other": 1}):
+        server.json("POST", "/api/disks/gui-sealed/unlock-image", bad, expect=400)
+    wrong = server.json("POST", "/api/disks/gui-sealed/unlock-image", {"password": "wrong-guess"}, expect=422)
+    assert wrong["code"] == "bad_key"
+    server.json("POST", "/api/disks/gui-sealed/unlock-image", {"password": ENCRYPTED["password"]}, expect=200)
     vols = server.json("GET", "/api/disks/gui-sealed")["volumes"]
     assert any(v["fs_type"] == "hfs" for v in vols)
+    bodies = b"".join(server.bodies)
+    assert ENCRYPTED["password"].encode() not in bodies and b"wrong-guess" not in bodies
+    saved = cli.load_keys("gui-sealed")["image"]
+    assert saved == {"password": ENCRYPTED["password"]}   # as `cdexp unlock -v image` saves it
+    # a disk that is not an encrypted image, and too many wrong passwords
+    server.json("POST", "/api/disks", {"name": "gui-plain", "url": str(FIXTURES / "dmg-hfs-zlib.dmg")}, expect=201)
+    assert server.json("POST", "/api/disks/gui-plain/unlock-image", {"password": "x"}, expect=409)["code"] == "not_encrypted"
+    server.json("POST", "/api/disks", {"name": "gui-bundle", "url": str(encrypted_dir / "e256-hfs.sparsebundle")},
+                expect=201)
+    for _ in range(5):
+        server.json("POST", "/api/disks/gui-bundle/unlock-image", {"password": "nope"}, expect=422)
+    limited = server.json("POST", "/api/disks/gui-bundle/unlock-image", {"password": ENCRYPTED["password"]}, expect=429)
+    assert limited["code"] == "rate_limited"
 
 
 def _header(encrypted_dir, name="e256-udzo.dmg") -> bytearray:

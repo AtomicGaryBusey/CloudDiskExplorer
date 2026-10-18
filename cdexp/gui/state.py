@@ -633,6 +633,8 @@ class Library:
         self.lock = threading.Lock()
         self._disks: dict[str, DiskState] = {}
         self._opening: dict[str, threading.Lock] = {}
+        self._image_unlock = threading.Lock()
+        self._image_failures: dict[str, list[float]] = {}
 
     def disk(self, name: str) -> DiskState:
         with self.lock:
@@ -645,27 +647,15 @@ class Library:
                 state = self._disks.get(name)
                 if state is not None:
                     return state
-            sources = cli._load_sources()
-            if name not in sources:
-                raise ApiError(404, f"unknown disk {name!r}", "no_disk")
-            source = ""
-            try:
-                source = cli.resolve_source(name)
-            except SystemExit as exc:
-                raise ApiError(404, scrub(exc), "no_disk") from None
-            except Exception:
-                # Never include the exception text: it could quote the referenced file.
-                raise ApiError(502, f"cannot read the URL file saved for {name!r}", "open_failed") from None
-            if sources[name].startswith("@") and not source.startswith(("http://", "https://")):
-                # The file did not hold a URL. Don't treat its contents as a path (or echo them).
-                raise ApiError(502, f"the file saved for {name!r} does not contain an http(s) URL", "open_failed")
-            from ..applecrypt import IMAGE_LABEL, ImageLocked
+            source = self._source(name)
+            from ..applecrypt import IMAGE_LABEL, ImageLocked, describe_header
 
             try:
                 disk = cli.open_any(source, cli.load_keys(name))
             except ImageLocked as exc:
-                raise ApiError(423, f"{scrub(exc).replace('DISK', name)} (from a terminal: the GUI has no image "
-                                    f"unlock yet)", "image_locked", unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
+                raise ApiError(423, f"{name} is an encrypted Apple disk image ({describe_header(exc.header)}): enter its "
+                                    f"password to open it", "image_locked",
+                               unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
             except SystemExit as exc:
                 raise ApiError(404, scrub(exc), "no_disk") from None
             except Exception as exc:
@@ -675,6 +665,62 @@ class Library:
             with self.lock:
                 self._disks[name] = state
             return state
+
+    def _source(self, name: str) -> str:
+        """What a saved name stands for (404 for an unknown name; nothing a referenced file holds is echoed)."""
+        sources = cli._load_sources()
+        if name not in sources:
+            raise ApiError(404, f"unknown disk {name!r}", "no_disk")
+        source = ""
+        try:
+            source = cli.resolve_source(name)
+        except SystemExit as exc:
+            raise ApiError(404, scrub(exc), "no_disk") from None
+        except Exception:
+            # Never include the exception text: it could quote the referenced file.
+            raise ApiError(502, f"cannot read the URL file saved for {name!r}", "open_failed") from None
+        if sources[name].startswith("@") and not source.startswith(("http://", "https://")):
+            # The file did not hold a URL. Don't treat its contents as a path (or echo them).
+            raise ApiError(502, f"the file saved for {name!r} does not contain an http(s) URL", "open_failed")
+        return source
+
+    def unlock_image(self, name: str, password: str) -> dict:
+        """Check an encrypted Apple disk image's password as `cdexp unlock DISK -v image` does, then save it (0600).
+        Failures count against the disk as volume unlocks do; messages never hold the password."""
+        from ..applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked, WrongPassword
+
+        with self._image_unlock:
+            now = time.monotonic()
+            recent = [t for t in self._image_failures.get(name, []) if now - t < UNLOCK_WINDOW]
+            self._image_failures[name] = recent
+            if len(recent) >= UNLOCK_FAILURES:
+                wait = int(UNLOCK_WINDOW - (now - recent[0])) + 1
+                raise ApiError(429, f"too many failed unlock attempts for disk {name}; try again in {wait} s",
+                               "rate_limited", retry_after=wait)
+            source = self._source(name)
+            try:
+                disk = cli.open_any(source)   # without keys: an encrypted image is refused, with its header
+            except ImageLocked as exc:
+                header = exc.header
+            except SystemExit as exc:
+                secret = urlsplit(source).query or None if source.startswith(("http://", "https://")) else None
+                raise ApiError(404, scrub(exc, secret), "no_disk") from None
+            except Exception:
+                raise ApiError(502, f"cannot open disk {name!r}", "open_failed") from None
+            else:
+                disk.close()
+                raise ApiError(409, f"disk {name} is not an encrypted Apple disk image", "not_encrypted")
+            try:
+                AppleCipher(header, password)
+            except WrongPassword:
+                self._image_failures[name].append(time.monotonic())
+                raise ApiError(422, "the password does not unlock this image", "bad_key") from None
+            except AppleCryptError as exc:   # the header's own reason (an unseen cipher, too much work): no password
+                raise ApiError(422, f"this image cannot be unlocked: {exc}", "unsupported") from None
+            self._image_failures.pop(name, None)
+            cli.save_key(name, IMAGE_LABEL, {"password": password})
+        self.forget(name)
+        return {"unlocked": True, "encryption": "image"}
 
     def refresh(self, name: str, busy: bool = False) -> None:
         """Pick up changes made outside the GUI: a renewed or replaced source URL, or a CLI unlock.
