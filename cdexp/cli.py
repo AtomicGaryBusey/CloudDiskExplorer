@@ -773,8 +773,8 @@ class Session:
                     or self.index.lookup_all(_unescape(path), case_insensitive=self.case_insensitive))
 
     def entry_and_stream(self, path: str):
-        """Resolve PATH, or on NTFS, ReFS and UDF the Windows stream syntax NAME:STREAM[:$TYPE] (ReFS and UDF: $DATA
-        only; UDF's are its named streams).
+        """Resolve PATH, or on NTFS, ReFS, UDF, HFS+ and APFS the Windows stream syntax NAME:STREAM[:$TYPE] (ReFS, UDF,
+        HFS+ and APFS: $DATA only; UDF's are its named streams, HFS+ and APFS's extended attributes).
 
         Returns (entry, stream name, attribute type or None). Examples: "f::$DATA" (main stream),
         "f:Zone.Identifier", "f:Zone.Identifier:$DATA", "dir:$I30:$INDEX_ALLOCATION" (raw directory
@@ -783,7 +783,7 @@ class Session:
         """
         if re.fullmatch(r"@\d+", path) or self._exists(path):
             return self.entry(path), "", None
-        if self.volume.fs_type in ("ntfs", "refs", "udf"):
+        if self.volume.fs_type in ("ntfs", "refs", "udf", "hfs", "apfs"):
             prefix, _, last = path.rpartition("/")
             prefix = prefix + "/" if path.startswith("/") or prefix else ""
             for i, ch in enumerate(last):
@@ -938,6 +938,24 @@ _ATTRIBUTE_FLAGS = [(0x1, "read-only"), (0x2, "hidden"), (0x4, "system"), (0x20,
 
 def _attribute_names(value: int) -> list[str]:
     return [name for bit, name in _ATTRIBUTE_FLAGS if value & bit]
+
+
+# What the index's `attributes` column holds besides Windows file attributes (NTFS, ReFS, FAT, exFAT, archives): ISO 9660
+# file flags, UDF file characteristics, and on HFS+ and APFS the POSIX mode.
+_ISO_FLAGS = [(0x01, "hidden"), (0x02, "directory"), (0x04, "associated file"), (0x08, "record format"),
+              (0x10, "permissions in its extended attribute record"), (0x80, "more extents follow")]
+_UDF_FLAGS = [(0x01, "hidden"), (0x02, "directory"), (0x04, "deleted"), (0x08, "parent")]
+
+
+def attribute_names(value: int, fs_type: str | None) -> list[str]:
+    """The `attributes` column as words, read as the file system that wrote it means it."""
+    if fs_type in ("hfs", "apfs"):
+        import stat
+
+        return [f"mode {stat.filemode(value)} ({value & 0o7777:04o})"]
+    if fs_type in ("iso9660", "udf"):
+        return [name for bit, name in (_ISO_FLAGS if fs_type == "iso9660" else _UDF_FLAGS) if value & bit]
+    return _attribute_names(value)
 
 
 def _flag(row) -> str:
@@ -1214,7 +1232,9 @@ def cmd_ls(args):
             print(_shown(row["name"]) + ("/" if row["kind"] == "dir" else ""))
     own = json.loads(entry["streams"] or "{}") if entry["kind"] == "dir" else {}
     if own:  # a directory's own streams never show up as a child (the root's especially)
-        log(f"note: {_shown(entry['path'], path=True)} itself has {len(own)} alternate data stream"
+        noun = {"hfs": "extended attribute", "apfs": "extended attribute", "udf": "named stream"}.get(
+            session.volume.fs_type, "alternate data stream")
+        log(f"note: {_shown(entry['path'], path=True)} itself has {len(own)} {noun}"
             f"{'s' if len(own) > 1 else ''}: {', '.join(map(_printable, own))} (read with cat PATH:STREAM)")
     session.close()
 
@@ -1276,8 +1296,11 @@ def cmd_stat(args):
         if names > 1:
             fields.append(("hard links", f"{names} names for this {'MFT record' if session.volume.fs_type == 'ntfs' else 'file' if session.volume.fs_type == 'refs' else 'inode'}"))
     attributes = row["attributes"] if "attributes" in row.keys() else None
-    if attributes:
-        fields.append(("attributes", f"{attributes:#x} ({', '.join(_attribute_names(attributes)) or 'none'})"))
+    if attributes and session.volume.fs_type in ("hfs", "apfs"):
+        fields.append(("mode", attribute_names(attributes, session.volume.fs_type)[0][len("mode "):]))
+    elif attributes:
+        fields.append(("attributes", f"{attributes:#x} "
+                                     f"({', '.join(attribute_names(attributes, session.volume.fs_type)) or 'none'})"))
     if session.volume.fs_type == "refs" and row["kind"] == "file" and not row["deleted"]:
         from .refs.fs import RefsFS
 
@@ -3162,7 +3185,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("-r", "--recursive", action="store_true")
     p.add_argument("--deleted", action="store_true", help="also extract deleted files (best effort)")
     p.add_argument("--no-streams", action="store_true",
-                   help="NTFS: skip alternate data streams (exported by default as NAME[STREAM])")
+                   help="skip alternate data streams (NTFS, ReFS), named streams (UDF) and extended attributes (HFS+, "
+                        "APFS), exported by default as NAME[STREAM]")
 
     p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume, an archive's password, "
                                       "or an encrypted Apple disk image's password (-v image)")
@@ -3196,7 +3220,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--verbose", action="store_true", help="with --list, show patterns")
     p.add_argument("--dry-run", action="store_true", help="list matching files without copying")
     p.add_argument("--deleted", action="store_true", help="include deleted files")
-    p.add_argument("--no-streams", action="store_true", help="NTFS: skip alternate data streams of collected files")
+    p.add_argument("--no-streams", action="store_true",
+                   help="skip alternate data streams and extended attributes of collected files")
     p.add_argument("--max-size", type=int, default=16 << 30, metavar="BYTES",
                    help="skip (and list) files larger than this; 0 for no limit (default: 16 GiB)")
     p.set_defaults(func=cmd_collect)

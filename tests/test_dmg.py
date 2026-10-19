@@ -726,3 +726,91 @@ def test_apfs_keybag_extents_are_bounded_before_they_are_read(apfs_encrypted):
         apple.unlock_apfs(volume, APFS_ENC["password"])
 
     apple.unlock_apfs(sealed(), APFS_ENC["password"])   # the untouched keybag still opens
+
+
+# -- Extended attributes and resource forks on HFS+ and APFS -------------------------------------------------------
+#
+# tests/fixtures/mac-xattrs.tar.xz (make-mac-xattrs.sh): an HFS+ and an APFS DMG holding the same tree, copied in by
+# macOS: a download's quarantine and where-from attributes, a resource fork, a 20,000-byte attribute, a directory, a
+# symlink and the root with attributes of their own, and two files macOS compressed (one's data in its decmpfs
+# attribute, the other's in its resource fork). mac-xattrs.json is what macOS's `xattr -s` lists on each, with SHA-256s.
+
+MAC_XATTRS = json.loads((FIXTURES / "mac-xattrs.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def mac_xattrs(tmp_path_factory):
+    out = tmp_path_factory.mktemp("mac-xattrs")
+    with lzma.open(FIXTURES / "mac-xattrs.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(out, filter="data")
+    return out
+
+
+@pytest.mark.parametrize("kind", ["hfs", "apfs"])
+def test_extended_attributes_read_as_macos_lists_them(mac_xattrs, kind, tmp_path):
+    """Every path's attributes, the root's and the resource fork included, have the names, sizes and contents macOS
+    lists; the compressed files' internals (decmpfs, their resource fork) and APFS's own (a symlink's target) are not
+    listed, as macOS does not list them, and their data reads decompressed."""
+    want = MAC_XATTRS[kind]
+    disk = cli.open_any(str(mac_xattrs / f"{kind}.dmg"))
+    volume = next(v for v in volumes(disk) if v.fs_type == kind)
+    db = tmp_path / "index.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    for path, attributes in want["xattrs"].items():
+        entry = idx.lookup(path)
+        assert entry is not None, path
+        assert json.loads(entry["streams"] or "{}") == {name: size for name, (size, _) in attributes.items()}, path
+        for name, (size, digest) in attributes.items():
+            data = b"".join(files.stream(volume, disk, entry, size=size, ads=name))
+            assert hashlib.sha256(data).hexdigest() == digest, (path, name)
+    for path, digest in want["data"].items():   # compressed by macOS: on HFS+ these were not listed at all before
+        entry = idx.lookup(path)
+        assert hashlib.sha256(b"".join(files.stream(volume, disk, entry))).hexdigest() == digest, path
+    assert not volume.fs.problems
+
+
+def test_extended_attributes_from_the_cli(mac_xattrs, env, capfdbinary, tmp_path):  # noqa: F811
+    """`cat PATH:NAME` with a name that holds a colon, `ls` naming them, and `cp` writing them as NAME[STREAM]."""
+    want = MAC_XATTRS["apfs"]["xattrs"]
+    cli.main(["add", "macx", str(mac_xattrs / "apfs.dmg")])
+    capfdbinary.readouterr()
+    cli.main(["cat", "macx", "/dl.txt:com.apple.metadata:kMDItemWhereFroms"])
+    where = capfdbinary.readouterr().out
+    assert hashlib.sha256(where).hexdigest() == want["/dl.txt"]["com.apple.metadata:kMDItemWhereFroms"][1]
+    assert b"https://example.com/dl.txt" in where
+    cli.main(["ls", "macx", "/"])
+    err = capfdbinary.readouterr().err
+    assert b"itself has 2 extended attributes" in err and b"user.on-root" in err
+    with pytest.raises(SystemExit, match="has no stream 'nope'"):
+        cli.main(["cat", "macx", "/dl.txt:nope"])
+    out = tmp_path / "out"
+    cli.main(["cp", "macx", "/forked.txt", "-o", str(out)])
+    fork = (out / "forked.txt[com.apple.ResourceFork]").read_bytes()
+    assert fork == bytes(range(256)) * 20 and (out / "forked.txt").read_bytes() == b"data fork\n"
+
+
+def test_gui_downloads_an_extended_attribute(mac_xattrs, env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "gui-x", "url": str(mac_xattrs / "hfs.dmg")}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/gui-x")["volumes"] if v["fs_type"] == "hfs")
+    job = server.json("POST", vol_url("gui-x", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    rows = {row["name"]: row for row in server.json("GET", vol_url("gui-x", label, "ls", path="/"))}
+    want = MAC_XATTRS["hfs"]["xattrs"]["/dl.txt"]
+    assert rows["dl.txt"]["streams"] == {name: size for name, (size, _) in want.items()}
+    response, raw = server.request("GET", vol_url("gui-x", label, "download", path="/dl.txt",
+                                                  stream="com.apple.quarantine"))
+    assert response.status == 200 and hashlib.sha256(raw).hexdigest() == want["com.apple.quarantine"][1]
+    found = server.json("GET", vol_url("gui-x", label, "find", pattern="*quarantine*"))
+    assert [(row["path"], row.get("stream")) for row in found] == [("/dl.txt", "com.apple.quarantine")]
+
+
+def test_attribute_names_cannot_make_directories_on_export(tmp_path):
+    """An attribute name comes from the evidence and may hold '/': it is listed escaped, as file names are, so NAME[STREAM]
+    stays one file under the export folder."""
+    from cdexp.apple import _xattr_name
+
+    assert _xattr_name("a/../../b") == "a\\x2f..\\x2f..\\x2fb"
+    destination = files.safe_destination(tmp_path, {"path": f"/f[{_xattr_name('a/../../b')}]", "ref": 1, "deleted": 0},
+                                         set())
+    assert destination.parent == tmp_path.resolve() and "/" not in destination.name

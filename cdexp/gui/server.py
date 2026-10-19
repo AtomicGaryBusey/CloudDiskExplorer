@@ -427,18 +427,21 @@ class App:
             entry = index.lookup(query.get("path", "/"))
             if entry is None:
                 raise ApiError(404, f"not found: {query.get('path')}", "not_found")
+            fs_type = index.meta().get("fs_type")
             if entry["kind"] != "dir":
-                return [entry_json(entry)], False
+                return [entry_json(entry, fs_type)], False
             rows = index.children(entry["path"], include_deleted, limit=limit + 1, offset=offset)
-            return [entry_json(row) for row in rows[:limit]], len(rows) > limit
+            return [entry_json(row, fs_type) for row in rows[:limit]], len(rows) > limit
 
     def entry(self, name, label, query):
         state = self.volume(name, label)
         with state.index_lock:
-            row = resolve_entry(state.require_index(), query.get("path", "/"), query.get("ref"))
+            index = state.require_index()
+            row = resolve_entry(index, query.get("path", "/"), query.get("ref"))
+            fs_type = index.meta().get("fs_type")
         if row is None:
             raise ApiError(404, f"not found: {query.get('path')}", "not_found")
-        result = entry_json(row)
+        result = entry_json(row, fs_type)
         result["valid_data_length"] = None
         result["dedup"] = None
         if row["kind"] == "file" and row["ref"] is not None and row["size"] and \
@@ -511,7 +514,8 @@ class App:
             streams = iter(()) if filters else \
                 ((row["path"], stream, row) for row, stream in index.find_streams(pattern, include_deleted))
             found = list(itertools.islice(heapq.merge(names, streams, key=lambda item: item[:2]), FIND_LIMIT + 1))
-            results = [{**entry_json(row), "stream": stream} if stream else entry_json(row)
+            fs_type = index.meta().get("fs_type")
+            results = [{**entry_json(row, fs_type), "stream": stream} if stream else entry_json(row, fs_type)
                        for _, stream, row in found[:FIND_LIMIT]]
         return results, len(found) > FIND_LIMIT
 

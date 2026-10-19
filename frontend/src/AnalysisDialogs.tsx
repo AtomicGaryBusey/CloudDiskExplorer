@@ -586,7 +586,7 @@ export function AnalysisDialog({
                   <Checkbox
                     checked={streams}
                     onChange={(_, d) => setStreams(!!d.checked)}
-                    label="Include alternate data streams (clear for --no-streams)"
+                    label="Include alternate data streams and extended attributes (clear for --no-streams)"
                   />
                   <Field
                     label="Skip files larger than, in GiB (--max-size)"

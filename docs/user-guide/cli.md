@@ -386,6 +386,24 @@ segment ID. Encrypted ones (`hdiutil create -encryption`, AES-128 or AES-256) op
 `cdexp unlock NAME -v image` (see [unlock](#unlock)). An encrypted APFS volume (FileVault) is listed as `apfs
 (locked)` with its password hint, and opens once `cdexp unlock NAME -v LABEL` has saved its password.
 
+**Extended attributes** on HFS+ and APFS (files, directories, symlinks and the root directory) are listed and read as
+streams, under the names macOS's `xattr` shows, the resource fork as `com.apple.ResourceFork` (on HFS+ it is a fork
+of its own; macOS lists it the same way). They show in `ls`, are found by `find` (`find mac '*quarantine*'`), read
+with `cat PATH:NAME`, a name with `:` in it included, and copied by `cp` as `NAME[STREAM]`:
+
+```sh
+cdexp cat mac /Users/alice/Downloads/setup.pkg:com.apple.quarantine
+# 0083;6712a3f0;Safari;8C1E2F4A-1111-2222-3333-444455556666
+cdexp cat mac /Users/alice/Downloads/setup.pkg:com.apple.metadata:kMDItemWhereFroms | plutil -p -
+```
+
+As macOS does, a compressed file's own attributes are not listed (`com.apple.decmpfs`, and the resource fork holding
+its compressed data: the file reads decompressed), nor are APFS's (`com.apple.fs.symlink`, a symlink's target). A `/`
+in an attribute's name is shown as `\x2f`, as in file names. `stat` shows the POSIX mode (`mode: -rw-r--r-- (0644)`).
+Checked against what macOS lists on an HFS+ and an APFS volume it wrote (`tests/fixtures/make-mac-xattrs.sh`): every
+name, size and SHA-256. Indexing 40,829 entries over 200 ms requests costs about 0.6 s more on APFS (7.7 s against 7.1 s)
+and 0.1 s on HFS+, with no more downloaded.
+
 Volume labels that contain `:` or `/` are fine on the command line. A label of plain letters, digits, `.` and
 `-` names its index file as it is (`index-0.sqlite`); any other label is written with `_` for the other
 characters and a hash of the whole label (for example `index-lvm_rootvg_rootlv_<hash>.sqlite`), so two labels
@@ -552,7 +570,7 @@ filesystem.
 |---|---|---|
 | `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
 | `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume; FAT: the byte offset of its 8.3 directory entry in the volume) is `N`. |
-| `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS and ReFS: the alternate data stream `STREAM` of `PATH`; UDF: its named stream (as Windows writes alternate data streams on UDF 2.01+). `PATH` may also be `@N`. |
+| `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS and ReFS: the alternate data stream `STREAM` of `PATH`; UDF: its named stream (as Windows writes alternate data streams on UDF 2.01+); HFS+ and APFS: its extended attribute (`setup.pkg:com.apple.quarantine`). `PATH` may also be `@N`. |
 | `PATH::$DATA`, `PATH:STREAM:$DATA` | `/boot.ini::$DATA` | The Windows forms of the same: the main stream, and a named stream. |
 | `PATH:NAME:$TYPE` | `/Windows:$I30:$INDEX_ALLOCATION` | NTFS only, `cat` only: the raw contents of an attribute of type `$TYPE` (for example `$INDEX_ALLOCATION`, `$REPARSE_POINT`, `$LOGGED_UTILITY_STREAM`). `NAME` may be empty (`PATH::$REPARSE_POINT`). Useful for carving INDX slack. |
 | `\xNN`, `\uNNNN`, `\UNNNNNNNN` | `/Docs/report.doc:\x05SummaryInformation` | A character given as 2, 4 or 8 hex digits, in a path or a stream name. Cloud Disk Explorer prints names that contain non-printable characters in this form (see [Output conventions](#output-conventions)), so you can type them back. Some NTFS stream names start with a control character. |

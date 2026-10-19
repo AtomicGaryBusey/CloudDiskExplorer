@@ -1,0 +1,170 @@
+{
+ "hfs": {
+  "xattrs": {
+   "/": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ],
+    "user.on-root": [
+     18,
+     "1bbe7da01761f5a822213a2f6e7fdd9749a30bc61d7308555f0552c36070e389"
+    ]
+   },
+   "/dir": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ],
+    "user.emoji-🚀": [
+     6,
+     "c58dd0a3760008c901839e21a0a5ae6cc92e3765513823ca9553e6ef5f733b36"
+    ]
+   },
+   "/big.txt": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ],
+    "user.big": [
+     20000,
+     "42e8bc96b8eec8c4e5d503483ba0cb843ce95243c8ca8575ffc69cd25d12c61c"
+    ]
+   },
+   "/dl.txt": {
+    "com.apple.metadata:kMDItemWhereFroms": [
+     73,
+     "c08d742145df7a0667ad3c11fa78cccca51a4c8268604d34689108568ec1bc52"
+    ],
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ],
+    "com.apple.quarantine": [
+     51,
+     "a26b36dfed6c75f7e27506154b7f261626cc932170cf542583dd1533d95d8d02"
+    ]
+   },
+   "/forked.txt": {
+    "com.apple.ResourceFork": [
+     5120,
+     "4345361085c730756d843f13849c50a996fe2f1fac3a7ac05fb063bb743a423e"
+    ],
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
+   },
+   "/large.z": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
+   },
+   "/link": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ],
+    "user.onlink": [
+     11,
+     "dd6ed41cfad69fe15b2efb2799cdae3826648c23d33f92274ec17d15fff379ab"
+    ]
+   },
+   "/small.z": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
+   }
+  },
+  "data": {
+   "/small.z": "b5288b13cba973191f1db63a60fa62b2229cacfe1bfceb408d0db92dbb9f4a66",
+   "/large.z": "6c627ad038e4ad14c9a89550f761ddc2bdd08bc62cdfc44f971b8fc8882c0096"
+  }
+ },
+ "apfs": {
+  "xattrs": {
+   "/": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ],
+    "user.on-root": [
+     18,
+     "1bbe7da01761f5a822213a2f6e7fdd9749a30bc61d7308555f0552c36070e389"
+    ]
+   },
+   "/dir": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ],
+    "user.emoji-🚀": [
+     6,
+     "c58dd0a3760008c901839e21a0a5ae6cc92e3765513823ca9553e6ef5f733b36"
+    ]
+   },
+   "/forked.txt": {
+    "com.apple.ResourceFork": [
+     5120,
+     "4345361085c730756d843f13849c50a996fe2f1fac3a7ac05fb063bb743a423e"
+    ],
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
+   },
+   "/dl.txt": {
+    "com.apple.metadata:kMDItemWhereFroms": [
+     73,
+     "c08d742145df7a0667ad3c11fa78cccca51a4c8268604d34689108568ec1bc52"
+    ],
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ],
+    "com.apple.quarantine": [
+     51,
+     "8a8c9bc5cc169311aab6d488cc90a73f65513d2291c39670353ac5567efb17bb"
+    ]
+   },
+   "/big.txt": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ],
+    "user.big": [
+     20000,
+     "42e8bc96b8eec8c4e5d503483ba0cb843ce95243c8ca8575ffc69cd25d12c61c"
+    ]
+   },
+   "/small.z": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
+   },
+   "/link": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ],
+    "user.onlink": [
+     11,
+     "dd6ed41cfad69fe15b2efb2799cdae3826648c23d33f92274ec17d15fff379ab"
+    ]
+   },
+   "/large.z": {
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
+   }
+  },
+  "data": {
+   "/small.z": "b5288b13cba973191f1db63a60fa62b2229cacfe1bfceb408d0db92dbb9f4a66",
+   "/large.z": "6c627ad038e4ad14c9a89550f761ddc2bdd08bc62cdfc44f971b8fc8882c0096"
+  }
+ }
+}

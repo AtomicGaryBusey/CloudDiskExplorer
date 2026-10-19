@@ -68,6 +68,28 @@ def _check_keybags(volume) -> bool:
     return True
 
 
+# Extended attributes are listed as named streams under the names macOS's `xattr` shows, the resource fork included
+# (com.apple.ResourceFork, as macOS lists it on HFS+ and APFS alike). macOS hides a compressed file's decmpfs header and
+# the resource fork that holds its compressed data, and APFS's own (com.apple.fs.symlink: a symlink's target); so are
+# they here, as the file's data already reads through them.
+RESOURCE_FORK = "com.apple.ResourceFork"
+DECMPFS = "com.apple.decmpfs"
+MAX_XATTRS = 4096   # extended attributes listed on one file; a damaged attributes tree is not walked further
+
+
+def _xattr_name(name: str) -> str:
+    """An attribute's name as listed: escaped as file names are ('/' as \\x2f), so that exporting it as NAME[STREAM] never
+    makes a directory of it."""
+    return escape_component(escape_lone_surrogates(name))
+
+
+@dataclass
+class XattrStream:
+    name: str
+    size: int
+    deleted: bool = False
+
+
 @dataclass
 class Entry:
     path: str
@@ -84,6 +106,7 @@ class Entry:
     attributes: int | None = None   # POSIX mode
     deleted: bool = False
     embedded: bytes | None = None
+    streams: list = field(default_factory=list)   # XattrStream: extended attributes and the resource fork
 
 
 def _ns(value) -> int | None:
@@ -185,6 +208,26 @@ class HfsFS:
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self.problems: list[str] = []
+        self.root_entry = Entry("/", "", "dir", 0, 2)   # the root directory's own attributes (catalog ID 2)
+
+    def _xattrs(self, fe, path: str) -> list[XattrStream]:
+        """The extended attributes macOS lists for a catalog entry, and its resource fork."""
+        out = []
+        try:
+            count = min(fe.number_of_extended_attributes, MAX_XATTRS)
+            names = []
+            for i in range(count):
+                attribute = fe.get_extended_attribute(i)
+                names.append((attribute.name or "", attribute.size or 0))
+            compressed = any(name == DECMPFS for name, _ in names)
+            out = [XattrStream(_xattr_name(name), size) for name, size in names if name != DECMPFS]
+            if not compressed and fe.has_resource_fork():
+                fork = fe.get_resource_fork()
+                if fork.size:
+                    out.append(XattrStream(RESOURCE_FORK, fork.size))
+        except Exception as exc:
+            _note(self.problems, f"unreadable extended attributes of {path}: {exc}")
+        return out
 
     def describe(self) -> str:
         return "HFS+" + (f", label {self.label!r}" if self.label else "")
@@ -193,7 +236,9 @@ class HfsFS:
         # One unreadable catalog record (or directory) is counted and skipped, never the end of the walk.
         if self._entries is None:
             out: list[Entry] = []
-            stack = [("/", self.volume.get_root_directory())]
+            root = self.volume.get_root_directory()
+            self.root_entry.streams = self._xattrs(root, "/")
+            stack = [("/", root)]
             seen = set()
             while stack:
                 path, directory = stack.pop()
@@ -216,10 +261,14 @@ class HfsFS:
                         if kind == "symlink":
                             entry.link = fe.symbolic_link_target
                         elif kind == "file":
-                            entry.runs = [(fe.get_extent(e)[0], fe.get_extent(e)[1]) for e in range(fe.number_of_extents)]
+                            try:
+                                entry.runs = [fe.get_extent(e)[:2] for e in range(fe.number_of_extents)]
+                            except Exception:   # a compressed file (decmpfs) has no data extents: read through
+                                entry.runs = []  # libfshfs, which decompresses it, with no prefetch ranges
                     except Exception as exc:
                         _note(self.problems, f"unreadable entry {i} of {path}: {exc}")
                         continue
+                    entry.streams = self._xattrs(fe, child)
                     out.append(entry)
                     self._by_ref.setdefault(entry.ref, entry)
                     if kind == "dir" and fe.identifier not in seen:
@@ -238,6 +287,24 @@ class HfsFS:
     def open(self, entry: Entry):
         fe = self.volume.get_file_entry_by_identifier(entry.ref)
         return _LibyalFile(fe, entry.size)
+
+    def open_stream(self, entry: Entry, name: str):
+        """An extended attribute's value, or the resource fork (com.apple.ResourceFork), read like a file's data."""
+        found = next((s for s in entry.streams if s.name == name), None)
+        if found is None:
+            raise AppleError(f"no extended attribute named {name!r}")
+        try:
+            fe = (self.volume.get_root_directory() if entry is self.root_entry
+                  else self.volume.get_file_entry_by_identifier(entry.ref))
+            for i in range(min(fe.number_of_extended_attributes, MAX_XATTRS)):
+                attribute = fe.get_extended_attribute(i)
+                if _xattr_name(attribute.name or "") == name:
+                    return _LibyalFile(attribute, found.size)
+            if name == RESOURCE_FORK and fe.has_resource_fork():
+                return _LibyalFile(fe.get_resource_fork(), found.size)
+        except Exception as exc:
+            raise AppleError(f"extended attribute {name!r} unreadable: {exc}") from None
+        raise AppleError(f"no extended attribute named {name!r}")
 
 
 # -- APFS ---------------------------------------------------------------------------------------------
@@ -324,6 +391,32 @@ class ApfsFS:
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self.problems: list[str] = []
+        self.root_entry = Entry("/", "", "dir", 0, 2)   # the root directory's own attributes (inode 2)
+
+    def _listed_xattrs(self, node) -> dict:
+        """{name: dissect XAttr} of what macOS lists for an inode."""
+        from dissect.apfs.c_apfs import c_apfs
+
+        found = dict(list(node.xattr.items())[:MAX_XATTRS])
+        compressed = DECMPFS in found
+        return {_xattr_name(name): x for name, x in found.items()
+                if name != DECMPFS and not (compressed and name == RESOURCE_FORK)
+                and c_apfs.XATTR.FILE_SYSTEM_OWNED not in x.flags}
+
+    def _xattrs(self, node, path: str) -> list[XattrStream]:
+        from dissect.apfs.c_apfs import c_apfs
+
+        out = []
+        try:
+            for name, x in self._listed_xattrs(node).items():
+                if c_apfs.XATTR.DATA_STREAM in x.flags:
+                    size = c_apfs.j_xattr_dstream(x.value.xdata).dstream.size
+                else:
+                    size = x.value.xdata_len
+                out.append(XattrStream(name, size))
+        except Exception as exc:
+            _note(self.problems, f"unreadable extended attributes of {path}: {exc}")
+        return out
 
     def describe(self) -> str:
         role = getattr(self.volume, "role", None)
@@ -340,7 +433,9 @@ class ApfsFS:
             except Exception:
                 pass
             out: list[Entry] = []
-            stack = [("/", self.volume.get("/"))]
+            root = self.volume.get("/")
+            self.root_entry.streams = self._xattrs(root, "/")
+            stack = [("/", root)]
             seen = set()
             while stack:
                 path, directory = stack.pop()
@@ -367,6 +462,7 @@ class ApfsFS:
                             entry.link = node.readlink()
                         except Exception:
                             pass
+                    entry.streams = self._xattrs(node, child)
                     out.append(entry)
                     self._by_ref.setdefault(entry.ref, entry)
                     if kind == "dir" and de.file_id not in seen:
@@ -384,3 +480,16 @@ class ApfsFS:
 
     def open(self, entry: Entry):
         return self.volume.inode(entry.ref).open()
+
+    def open_stream(self, entry: Entry, name: str):
+        """An extended attribute's value (com.apple.ResourceFork: the resource fork), read like a file's data."""
+        found = next((s for s in entry.streams if s.name == name), None)
+        if found is None:
+            raise AppleError(f"no extended attribute named {name!r}")
+        try:
+            x = self._listed_xattrs(self.volume.inode(entry.ref)).get(name)
+            if x is not None:
+                return x.open()
+        except Exception as exc:
+            raise AppleError(f"extended attribute {name!r} unreadable: {exc}") from None
+        raise AppleError(f"no extended attribute named {name!r}")

@@ -50,7 +50,7 @@ import { api, ApiError, entryKey, FIND_FILTERS, startDownload, type AnalysisKind
 import { AnalyzeMenuItems } from "./AnalysisDialogs";
 import { ContextMenuAt, type MenuPoint } from "./ContextMenu";
 import { FileGrid, sortEntries, type SortState } from "./FileGrid";
-import { displayName, fsLabel, formatBytes, formatCount, parentPath, printable } from "./format";
+import { displayName, fsLabel, formatBytes, formatCount, parentPath, printable, streamNoun } from "./format";
 
 export interface FolderTabState {
   id: string;
@@ -442,7 +442,7 @@ export function FolderView(props: Props) {
         <div className="search-banner">
           <MessageBar intent="warning">
             <MessageBarBody>
-              This folder itself has {Object.keys(folder.streams).length} alternate data stream(s), which are not
+              This folder itself has {Object.keys(folder.streams).length} {streamNoun(volumeInfo?.fs_type, Object.keys(folder.streams).length !== 1)}, which are not
               listed below:{" "}
               {Object.entries(folder.streams).map(([name, size], i) => (
                 <span key={name}>
@@ -523,6 +523,7 @@ export function FolderView(props: Props) {
           </div>
         ) : (
           <FileGrid
+            fsType={volumeInfo?.fs_type}
             rows={rows}
             sort={sort}
             onSort={setSort}

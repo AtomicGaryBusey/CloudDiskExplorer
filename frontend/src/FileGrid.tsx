@@ -12,7 +12,7 @@ import {
 } from "@fluentui/react-icons";
 import { entryKey, type Entry } from "./api";
 import { isMenuShortcut, menuPoint, pointUnder, type MenuPoint } from "./ContextMenu";
-import { ambiguousName, displayName, formatBytes, formatTime, kindLabel, printable } from "./format";
+import { ambiguousName, displayName, formatBytes, formatTime, kindLabel, printable, streamNoun } from "./format";
 
 export type SortColumn = "name" | "size" | "mtime" | "btime" | "kind" | "deleted" | "path";
 export interface SortState {
@@ -89,9 +89,11 @@ interface Props {
   label: string;
   /** A right-click (or Shift+F10, the Menu key) on rows: the entries it applies to and where to show the menu. */
   onContextMenu?: (entries: Entry[], at: MenuPoint) => void;
+  /** The volume's file system: names the streams in a tooltip. */
+  fsType?: string | null;
 }
 
-export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp, showPath, emptyText, label, onContextMenu }: Props) {
+export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp, showPath, emptyText, label, onContextMenu, fsType }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(400);
@@ -111,7 +113,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
             <span
               className="name-text"
               title={[
-                displayName(e.name) + (e.stream ? `:${printable(e.stream)} (alternate data stream)` : ""),
+                displayName(e.name) + (e.stream ? `:${printable(e.stream)} (${streamNoun(fsType, false)})` : ""),
                 e.deleted ? "deleted; recovered from filesystem metadata" : "",
                 ambiguousName(e.name) ? "the name ends with a dot or space, which Windows tools strip" : "",
               ].filter(Boolean).join("\n")}

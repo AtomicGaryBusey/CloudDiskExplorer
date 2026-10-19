@@ -190,8 +190,18 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         named = next(s for s in found.streams if s.name == stream and not s.deleted)
         return fh, [(offset // SECTOR, -(-length // SECTOR)) for offset, length in named.runs
                     if offset is not None and offset % SECTOR == 0], SECTOR
+    if stream and volume.fs_type in ("hfs", "apfs"):
+        from .apple import AppleError
+
+        try:
+            fs.entries()
+            found = fs.root_entry if entry["path"] == "/" else fs.entry(entry["ref"])
+            return fs.open_stream(found, stream), [], 1   # an extended attribute: read through the reader
+        except AppleError as exc:
+            raise ValueError(str(exc)) from None
     if stream:
-        raise ValueError("alternate data streams exist only on NTFS and ReFS, and named streams on UDF")
+        raise ValueError("alternate data streams exist only on NTFS and ReFS, named streams on UDF, and extended "
+                         "attributes on HFS+ and APFS")
     if volume.fs_type == "archive":
         from .archive import ArchiveError
 
@@ -792,7 +802,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
     copy(stream(volume, disk, entry, size=size, ads=ads))
     notes = []
     attributes = entry["attributes"] if "attributes" in entry.keys() else None
-    if attributes and attributes & 0x4000 and not ads:
+    if attributes and attributes & 0x4000 and not ads and getattr(volume, "fs_type", "ntfs") in ("ntfs", "refs"):
         # EFS encrypts in 512-byte blocks: the last block's ciphertext runs past the file size.
         # Without it the end of the file can never be decrypted, so keep the whole block.
         tail = efs_tail(volume, entry) if volume is not None else b""
@@ -937,7 +947,7 @@ def open_manifest(path):
 def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):
     """Write an EFS file's $EFS attribute next to it as NAME[$EFS]. Returns (path, size, hashes) or None."""
     attributes = entry["attributes"] if "attributes" in entry.keys() else None
-    if not (attributes and attributes & 0x4000):
+    if not (attributes and attributes & 0x4000) or volume.fs_type not in ("ntfs", "refs"):   # elsewhere 0x4000 is not EFS
         return None
     data = efs_metadata(volume, entry)
     if not data:

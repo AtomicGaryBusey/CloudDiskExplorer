@@ -519,6 +519,10 @@ with range support); only the parts you browse are read.
   wrong passwords in a minute make it wait. A sparse bundle is added by its folder (or its `Info.plist`). An
   encrypted APFS volume (FileVault) shows `FileVault, locked` with its password hint; Unlock… asks for its password
   or recovery key, checks it against the volume's keybag and saves it (0600).
+- **Extended attributes** on HFS+ and APFS (`com.apple.quarantine`, `com.apple.metadata:kMDItemWhereFroms`, the
+  resource fork as `com.apple.ResourceFork`, ...) are listed in a file's properties under **Extended attributes**,
+  each with a download button, found by a search, and exported as `NAME[STREAM]`. Properties shows the POSIX
+  **Mode** (`-rw-r--r-- (0644)`) on these volumes.
 
 Details, verification and what is not supported yet: [cli.md](cli.md) and
 [design/optical-and-apple-images.md](../design/optical-and-apple-images.md).

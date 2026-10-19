@@ -218,7 +218,7 @@ export function ExportDialog({
               <Checkbox
                 checked={streams}
                 onChange={(_, data) => setStreams(!!data.checked)}
-                label="Include alternate data streams, as NAME[STREAM] (clear for cp --no-streams)"
+                label="Include alternate data streams and extended attributes, as NAME[STREAM] (clear for cp --no-streams)"
               />
               {error && (
                 <MessageBar intent="error">

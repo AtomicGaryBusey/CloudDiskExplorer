@@ -5,6 +5,19 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Extended attributes on HFS+ and APFS
+- Extended attributes (files, directories, symlinks, the root) and resource forks are listed, searched, read
+  (`cat PATH:NAME`, Properties) and exported (`NAME[STREAM]`) as streams, under the names macOS's `xattr` shows,
+  hiding what macOS hides (a compressed file's decmpfs and resource fork, APFS's symlink target). Checked name, size and
+  SHA-256 against macOS on both (`tests/fixtures/make-mac-xattrs.sh`, 82 KB). Index schema 15.
+- **Fixed:** an HFS+ file compressed by macOS (`ditto --hfsCompression`; common in system and application folders)
+  was left out of the listing, as libfshfs reports no data extents for it; it is listed and reads decompressed.
+- **Fixed:** the GUI and `stat` read the attributes column as Windows attributes everywhere; on HFS+ and APFS it is the
+  POSIX mode (a plain file showed as "system, archive, temporary"), on ISO 9660 and UDF their own flags. The EFS
+  checks (bit 0x4000) now apply to NTFS only.
+- GUI: streams are named by file system (alternate data streams, named streams, extended attributes). The sweep has
+  a Mac attributes step.
+
 ### Encrypted APFS volumes
 - An encrypted APFS volume (FileVault) is listed with its password hint as `apfs (locked)`, and opens once
   `cdexp unlock DISK -v LABEL` (or Unlock… in the GUI) has checked and saved its password or recovery key (0600). The
@@ -15,7 +28,7 @@ measured and validated.
 
 ### GUI, checked in a browser
 - `tests/gui/sweep.py`: the browser sweep as one command (its own test disks, the GUI on throwaway folders, both
-  window sizes, 135 checks, contact sheets and a JSON report; `--clouds` for the read-only cloud views).
+  window sizes, 146 checks, contact sheets and a JSON report; `--clouds` for the read-only cloud views).
 - **Fixed:** Copy message and Copy output folder path on a job copied the text unescaped; they now copy what is
   shown, escaped as Copy path does (a name from the evidence can hold control characters).
 - Right-click menus (the owner's request): on a file or folder in the grid and in search results (Open or Download,

@@ -74,6 +74,8 @@ class Sweep:
         with lzma.open(FIXTURES / "apfs-encrypted.tar.xz") as src, tarfile.open(fileobj=src) as tar:
             tar.extractall(img, filter="data")
         self.apfs_password = json.loads((FIXTURES / "apfs-encrypted.json").read_text(encoding="utf-8"))["password"]
+        with lzma.open(FIXTURES / "mac-xattrs.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+            tar.extractall(img, filter="data")
         chain = img / "chain"
         with lzma.open(FIXTURES / "avhdx-win11.tar.xz") as src, tarfile.open(fileobj=src) as tar:
             tar.extractall(chain / "vms", filter="data")
@@ -88,7 +90,7 @@ class Sweep:
                 "luks": str(img / "luks2.img"), "sealed-7z": str(img / "encrypted-names.7z"),
                 "locked-dmg": str(enc / "e256-udzo.dmg"), "bundle": str(enc / "e256-hfs.sparsebundle"),
                 "split-chain": f"parents:{chain / 'vms'}#{chain / 'child' / newest}",
-                "mac": str(img / "apfs-encrypted.sparseimage")}
+                "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg")}
 
     def start_gui(self):
         self.gui = subprocess.Popen([str(CDEXP), "gui", "--no-browser"], env=self.env, cwd=REPO, text=True,
@@ -134,7 +136,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2")):
+        for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0")):
             self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
         jobs = self.wait_jobs("index")
         bad = [j["title"] for j in jobs if j.get("kind") == "index" and j["status"] != "done"]
@@ -297,6 +299,31 @@ class Sweep:
         self.shot(page, "apfs-unlocked")
         self.record("apfs-unlock", "the volume unlocks and opens", page.get_by_text("unlocked with the saved password").count() > 0)
 
+    def step_mac_xattrs(self, page):
+        self.open_volume(page, "mac-xattrs")
+        self.shot(page, "mac-folder")
+        self.record("mac-xattrs", "the root's own attributes are named as extended attributes",
+                    page.get_by_text("This folder itself has 2 extended attributes").count() > 0)
+        page.get_by_text("dl.txt", exact=True).first.click()
+        page.wait_for_timeout(800)
+        self.shot(page, "mac-properties")
+        self.record("mac-xattrs", "Properties shows the POSIX mode, not Windows attributes",
+                    page.get_by_text("-rw-r--r-- (0644)").count() > 0 and page.get_by_text("system, archive").count() == 0)
+        page.get_by_text("Extended attributes", exact=True).first.scroll_into_view_if_needed()
+        page.wait_for_timeout(300)
+        self.shot(page, "mac-properties-xattrs")
+        self.record("mac-xattrs", "Properties lists a download's extended attributes",
+                    page.get_by_text("Extended attributes", exact=True).count() > 0
+                    and page.get_by_text(":com.apple.quarantine").count() > 0
+                    and page.get_by_text(":com.apple.metadata:kMDItemWhereFroms").count() > 0)
+        box = page.get_by_placeholder("Filter; Enter searches")
+        box.fill("*quarantine*")
+        box.press("Enter")
+        page.wait_for_timeout(1500)
+        self.shot(page, "mac-search")
+        self.record("mac-xattrs", "a search finds the attribute by its name",
+                    page.get_by_text("Search results for").count() > 0 and page.get_by_text("com.apple.quarantine").count() > 0)
+
     def step_disks(self, page):
         for disk in ("emoji", "history", "bundle", "split-chain"):
             page.goto(self.url)
@@ -447,7 +474,7 @@ class Sweep:
             page.wait_for_timeout(6000)
             self.shot(page, "panel-" + panel.lower().replace(" ", "-"))
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

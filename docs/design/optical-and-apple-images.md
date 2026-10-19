@@ -150,8 +150,7 @@ through `fastcrypto` (about 190 MiB/s against dissect's 10); checked against a v
 (`tests/fixtures/make-apfs-encrypted.sh`). The recovery key was not tested: no sample was made.
 
 Not verified or not built: volumes encrypted by a Mac's own hardware (their key is not in the image), keys wrapped with 3DES (older images) or opening by certificate,
-DMGs with only a resource fork (very old images), HFS+ resource forks and extended
-attributes in the index, APFS snapshots, Macs' real system disks (Data/System volume groups, firmlinks).
+DMGs with only a resource fork (very old images), APFS snapshots, Macs' real system disks (Data/System volume groups, firmlinks).
 
 ## Step 4, part 1 as built: NRG and CloneCD
 

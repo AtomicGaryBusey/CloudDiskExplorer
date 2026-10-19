@@ -3,7 +3,7 @@ import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular } from "@fluent
 import type React from "react";
 import { useEffect, useState } from "react";
 import { api, startDownload, type DownloadVariant, type DiskInfo, type Entry, type GuidInfo, type NtfsDetails, type VolumeInfo } from "./api";
-import { displayName, formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable } from "./format";
+import { displayName, formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable, streamNoun } from "./format";
 
 export type PropertiesTarget =
   | { kind: "entry"; disk: string; volume: string; entry: Entry; volumeInfo?: VolumeInfo }
@@ -98,6 +98,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
   const ntfs = volumeInfo?.fs_type === "ntfs";
   const refs = volumeInfo?.fs_type === "refs";
   const archived = volumeInfo?.fs_type === "archive";
+  const mac = volumeInfo?.fs_type === "hfs" || volumeInfo?.fs_type === "apfs";   // attributes hold the POSIX mode
   const refLabel = ntfs ? "MFT record (segment)" : refs ? "File ID (directory:file)" : archived ? "Archive reference" : "Inode";
   // ReFS: the index packs the 128-bit file ID as (directory object ID << 32) | ordinal; @N uses that number.
   const refText = (ref: number) => (refs ? `0x${Math.floor(ref / 2 ** 32).toString(16)}:0x${(ref % 2 ** 32).toString(16)}  (@${ref})` : String(ref));
@@ -157,8 +158,9 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
       {entry.link && <Prop name="Link target" value={printable(entry.link)} mono copy={entry.link} />}
       {entry.attributes && entry.attributes.length > 0 && (
         <Prop
-          name="Attributes"
-          value={entry.attributes.join(", ")}
+          name={mac ? "Mode" : "Attributes"}
+          value={mac ? entry.attributes.join(", ").replace(/^mode /, "") : entry.attributes.join(", ")}
+          mono={mac}
           warn={
             entry.attributes.includes("encrypted (EFS)")
               ? "EFS-encrypted: exports contain ciphertext and the $EFS key blobs, not the plain contents"
@@ -289,7 +291,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
 
       {streams.length > 0 && (
         <>
-          <div className="prop-section">Alternate data streams</div>
+          <div className="prop-section">{streamNoun(volumeInfo?.fs_type).replace(/^./, (c) => c.toUpperCase())}</div>
           {streams.map(([name, size]) => (
             <div className="prop" key={name}>
               <span className="key">:{printable(name)}</span>

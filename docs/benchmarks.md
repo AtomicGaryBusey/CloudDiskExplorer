@@ -136,6 +136,21 @@ Rock Ridge entries continue in a CE area: 6,001 of them), was mastered with xorr
 Both tools write the continuation areas in a block right after the directories, so the 1 MiB read-ahead that
 brings the directories brings them too (6,259 cache hits). No planner was built for them.
 
+## Extended attributes on HFS+ and APFS (2026-10-18)
+
+The cost of listing every file's extended attributes while indexing: cold index (`cdexp index URL -v LABEL`) of two
+ULFO DMGs made with `hdiutil create -srcfolder` from 39,829 small files in 1,000 folders (each file with one
+attribute, `com.apple.provenance`, as macOS adds), served from this Mac with 200 ms added to every request; the code
+before the change against the code after it, alternately, 2 runs each.
+
+| Volume | Entries | Before | After | Downloaded |
+|---|---|---|---|---|
+| APFS, 280 MB DMG | 40,829 | 8.9 s total (index built in 7.1 s) | 9.6 s (7.7 s) | 38.7 MiB both |
+| HFS+, 181 MB DMG | 40,831 | 5.8-5.9 s (0.5 s) | 5.9-6.0 s (0.6 s) | 28.0 MiB both |
+
+No more is downloaded and no more requests are made: the attribute records sit in the trees the planners already
+fetch (APFS's file system tree, HFS+'s attributes file). The 0.6 s on APFS is parsing them.
+
 ## Reproducing
 
 ```sh

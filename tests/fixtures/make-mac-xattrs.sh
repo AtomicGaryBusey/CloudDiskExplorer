@@ -1,0 +1,80 @@
+#!/bin/bash
+# Build tests/fixtures/mac-xattrs.tar.xz and mac-xattrs.json (tests/test_dmg.py). macOS only (hdiutil, xattr, ditto; no
+# administrator rights needed); from the repo root:  bash tests/fixtures/make-mac-xattrs.sh
+#   hfs.dmg, apfs.dmg   40 MB read-write DMGs (GPT), one HFS+ (journaled) and one APFS volume, the same tree copied
+#                       into each through macOS (cp -Rp, which keeps extended attributes and resource forks):
+#     /dl.txt             com.apple.quarantine and com.apple.metadata:kMDItemWhereFroms, as a browser download has
+#     /forked.txt         a 5 KiB resource fork (written through ..namedfork/rsrc)
+#     /big.txt            a 20,000-byte attribute (APFS: in its own data stream; HFS+: in attribute extents)
+#     /dir                a directory with an attribute whose name holds an emoji
+#     /link               a symlink with its own attribute (xattr -s)
+#     /small.z, /large.z  compressed by macOS (ditto --hfsCompression): the first's data inside its decmpfs
+#                         attribute, the second's in its resource fork; macOS lists neither
+#   and the root directory carries an attribute too.
+# mac-xattrs.json: for each image, every path's extended attributes as macOS lists them (`xattr -s`: name, size,
+# SHA-256), and the compressed files' SHA-256s. macOS may add attributes of its own while copying
+# (com.apple.provenance); they are recorded like the others.
+set -euo pipefail
+out="$(cd "$(dirname "$0")" && pwd)"
+W=$(mktemp -d); mkdir -p "$W/src/dir"; cd "$W/src"
+printf 'downloaded\n' > dl.txt
+xattr -w com.apple.quarantine "0083;6712a3f0;Safari;8C1E2F4A-1111-2222-3333-444455556666" dl.txt
+xattr -wx com.apple.metadata:kMDItemWhereFroms "$(printf '<?xml version="1.0"?><plist version="1.0"><array><string>https://example.com/dl.txt</string></array></plist>' \
+  | plutil -convert binary1 -o - - | xxd -p | tr -d '\n')" dl.txt
+printf 'data fork\n' > forked.txt
+python3 -c "open('forked.txt/..namedfork/rsrc', 'wb').write(bytes(range(256)) * 20)"
+printf 'big\n' > big.txt
+xattr -w user.big "$(python3 -c 'print("x" * 20000, end="")')" big.txt
+xattr -w "user.emoji-🚀" rocket dir
+ln -s dl.txt link
+xattr -s -w user.onlink "on the link" link
+cd "$W"
+python3 -c "open('small', 'w').write('compress me ' * 5000)"
+python3 -c "import random; random.seed(5); w = 'alpha beta gamma delta epsilon zeta eta theta'.split(); open('large', 'w').write(' '.join(random.choice(w) for _ in range(60000)))"
+for n in hfs apfs; do
+  fs=$([ $n = hfs ] && echo HFS+J || echo APFS)
+  hdiutil create -quiet -size 40m -fs "$fs" -volname "X$n" -layout GPTSPUD -type UDIF "$n"
+  a=$(hdiutil attach -nobrowse "$n.dmg" 2>/dev/null)
+  mnt=$(echo "$a" | awk -F'\t' '/\/Volumes\//{print $NF}' | sed 's/ *$//')
+  dev=$(echo "$a" | head -1 | awk '{print $1}')
+  [[ "$mnt" == /Volumes/X* ]] || { echo "not mounted: $a" >&2; exit 1; }
+  cp -Rp src/ "$mnt/"
+  xattr -w user.on-root "the root directory" "$mnt"
+  for f in small large; do
+    ditto --hfsCompression "$f" "$mnt/$f.z"
+    ls -lO "$mnt/$f.z" | grep -q compressed || { echo "$f.z was not compressed" >&2; exit 1; }
+  done
+  python3 - "$mnt" > "$n.json" <<'EOF'
+import hashlib, json, os, subprocess, sys
+root = sys.argv[1]
+
+def xattr(*args):
+    return subprocess.run(["xattr", "-s", *args], capture_output=True, check=True).stdout
+
+def listed(path):
+    out = {}
+    for name in xattr(path).decode().splitlines():
+        value = bytes.fromhex(xattr("-px", name, path).decode().replace(" ", "").replace("\n", ""))
+        out[name] = [len(value), hashlib.sha256(value).hexdigest()]
+    return out
+
+paths = {"/": listed(root)}
+for top, dirs, files in os.walk(root):
+    for name in dirs + files:
+        path = os.path.join(top, name)
+        rel = "/" + os.path.relpath(path, root)
+        if not rel.startswith(("/.fseventsd", "/.Trashes", "/.Spotlight", "/.TemporaryItems", "/.HFS+", "/.journal")):
+            paths[rel] = listed(path)
+data = {f"/{f}.z": hashlib.sha256(open(os.path.join(root, f"{f}.z"), "rb").read()).hexdigest() for f in ("small", "large")}
+print(json.dumps({"xattrs": paths, "data": data}, ensure_ascii=False))
+EOF
+  hdiutil detach -quiet "$dev"
+done
+python3 - "$W" > "$out/mac-xattrs.json" <<'EOF'
+import json, sys
+w = sys.argv[1]
+print(json.dumps({n: json.load(open(f"{w}/{n}.json")) for n in ("hfs", "apfs")}, indent=1, ensure_ascii=False))
+EOF
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$W" -cf - hfs.dmg apfs.dmg | xz -9 -T0 > "$out/mac-xattrs.tar.xz"
+rm -rf "${W:?}"
+ls -la "$out/mac-xattrs.tar.xz" "$out/mac-xattrs.json"

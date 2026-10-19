@@ -71,7 +71,7 @@ def iso_time(ns) -> str | None:
     return text + "Z"
 
 
-def entry_json(row) -> dict:
+def entry_json(row, fs_type: str | None = None) -> dict:
     return {
         "path": row["path"],
         "parent_path": row["parent_path"],
@@ -90,7 +90,7 @@ def entry_json(row) -> dict:
         "fn_atime": iso_time(_column(row, "fn_atime")),
         "link": row["link"],
         "streams": _streams(row),  # NTFS alternate data streams: {name: size}
-        "attributes": _attributes(row),
+        "attributes": _attributes(row, fs_type),
         "reparse": _reparse(row),
     }
 
@@ -102,12 +102,13 @@ def _column(row, name):
         return None
 
 
-def _attributes(row) -> list[str] | None:
-    """Windows file attribute names (NTFS, FAT, exFAT), or None if the filesystem has none."""
-    from ..cli import _attribute_names
+def _attributes(row, fs_type: str | None = None) -> list[str] | None:
+    """The attributes column as words (Windows file attributes; the POSIX mode on HFS+ and APFS; ISO 9660 and UDF
+    flags), or None if the filesystem has none."""
+    from ..cli import attribute_names
 
     value = _column(row, "attributes")
-    return _attribute_names(value) if value is not None else None
+    return attribute_names(value, fs_type) if value is not None else None
 
 
 def _reparse(row) -> str | None:

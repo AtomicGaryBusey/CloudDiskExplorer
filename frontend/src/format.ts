@@ -61,6 +61,14 @@ export function fsLabel(fs: string | null): string {
   return { ntfs: "NTFS", ext: "ext2/3/4", xfs: "XFS", fat: "FAT", exfat: "exFAT", refs: "ReFS", iso9660: "ISO 9660", udf: "UDF", hfs: "HFS+", apfs: "APFS", archive: "archive" }[fs] ?? fs;
 }
 
+/** What a file system calls the extra streams of a file: NTFS and ReFS alternate data streams, UDF named streams,
+ *  HFS+ and APFS extended attributes (the resource fork among them). */
+export function streamNoun(fs: string | null | undefined, plural = true): string {
+  const noun =
+    fs === "ntfs" || fs === "refs" ? "alternate data stream" : fs === "udf" ? "named stream" : fs === "hfs" || fs === "apfs" ? "extended attribute" : "stream";
+  return plural ? `${noun}s` : noun;
+}
+
 /** A name that reads like something else: a leading space, or a trailing dot or space ("...", ". ",
  *  "file. ."). Windows strips trailing dots and spaces, so its own tools show another name. */
 export const ambiguousName = (name: string) => name.startsWith(" ") || name.endsWith(".") || name.endsWith(" ");
