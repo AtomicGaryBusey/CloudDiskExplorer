@@ -884,7 +884,7 @@ def test_hfs_fragmented_forks_follow_the_extents_overflow_file(mac_xattrs, tmp_p
 
 
 def test_libfshfs_still_misreads_an_overflowing_resource_fork(mac_xattrs):
-    """A canary for the workaround above: libfshfs (20240119) reads a resource fork past its eighth extent from the data
+    """A canary for the workaround above: libfshfs (20260922) reads a resource fork past its eighth extent from the data
     fork's overflow records, so plain.bin's fork turns into its data at 64 KiB. HfsFS reads such forks from the catalog
     itself. When this fails, libfshfs has been fixed and the workaround (HfsFS._overflowing) can go."""
     disk = cli.open_any(str(mac_xattrs / "hfs-fragmented.dmg"))

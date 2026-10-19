@@ -99,7 +99,7 @@ def hfs_compressed_ids(fh) -> set[int]:
 
 def hfs_catalog_facts(fh) -> tuple[set[int], set[int]]:
     """(IDs marked compressed, IDs whose resource fork continues in the extents overflow file), in one catalog walk.
-    libfshfs (20240119) reads such a resource fork past its eighth extent from the data fork's overflow records: those
+    libfshfs (20260922) reads such a resource fork past its eighth extent from the data fork's overflow records: those
     forks are read here instead (hfs_data_forks)."""
     found, _, overflowing = _hfs_catalog(fh, facts=True)
     return found, overflowing
