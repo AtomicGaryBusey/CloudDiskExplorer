@@ -34,6 +34,10 @@ class GcpError(RuntimeError):
     pass
 
 
+class ComputeDisabled(GcpError):
+    """The project does not have the Compute Engine API enabled."""
+
+
 def gcloud(*args: str, project: str | None = None, json_out: bool = True):
     if shutil.which("gcloud") is None:
         raise GcpError("the Google Cloud CLI (gcloud) is not installed; see https://cloud.google.com/sdk")
@@ -53,6 +57,8 @@ def gcloud(*args: str, project: str | None = None, json_out: bool = True):
             text = " ".join(line.strip(" -") for line in lines[first:first + 4])
         if "auth tokens" in text or "gcloud auth login" in result.stderr:
             text = "gcloud is not signed in (or its token expired): run `gcloud auth login`"
+        elif "Compute Engine API has not been used" in result.stderr:   # gcloud repeats it with a long URL
+            raise ComputeDisabled(f"Compute Engine is not enabled in project {project or '(gcloud default)'}")
         raise GcpError(text.replace("ERROR: ", ""))
     if not json_out:
         return result.stdout

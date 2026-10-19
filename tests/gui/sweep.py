@@ -202,6 +202,19 @@ class Sweep:
         page.wait_for_timeout(800)
         self.shot(page, "export-dialog")
         self.record("export-dialog", "the export dialog opens", page.get_by_role("dialog").count() > 0)
+        font = "el => getComputedStyle(el).fontFamily"
+        mono = page.evaluate("getComputedStyle(document.querySelector('.mono')).fontFamily")
+        path = page.get_by_role("dialog").locator("b", has_text="ea.txt").first
+        self.record("export-dialog", "one file: its path is in the monospace font", path.evaluate(font) == mono)
+        page.keyboard.press("Escape")
+        page.get_by_text("slack.bin", exact=True).first.click(modifiers=["Meta" if sys.platform == "darwin" else "Control"])
+        page.get_by_role("button", name="Export").click()
+        page.wait_for_timeout(600)
+        self.shot(page, "export-dialog-two")
+        count = page.get_by_role("dialog").locator("b", has_text="2 items").first
+        self.record("export-dialog", "two files: \"2 items\" is not in the monospace font",
+                    count.count() > 0 and count.evaluate(font) != mono, count.evaluate(font) if count.count() else "missing")
+        page.keyboard.press("Escape")
 
     def step_analyses(self, page):
         self.open_volume(page, "history")
@@ -473,6 +486,12 @@ class Sweep:
             page.get_by_role("button", name=panel, exact=True).first.click()
             page.wait_for_timeout(6000)
             self.shot(page, "panel-" + panel.lower().replace(" ", "-"))
+        gcp = page.locator("nav.gcp-panel")
+        page.wait_for_function("() => !document.querySelector('nav.gcp-panel .fui-Spinner')", timeout=120000)
+        chosen = gcp.get_by_role("combobox").first.inner_text() if gcp.get_by_role("combobox").count() else ""
+        bars = [b.inner_text() for b in gcp.locator(".fui-MessageBar").all()]
+        self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
+                    not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
     STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "disks", "downloads", "export",
              "add_forms", "menus", "about"]

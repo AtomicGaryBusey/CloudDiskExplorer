@@ -172,10 +172,22 @@ export function ExportDialog({
   if (!request) return null;
   const items = request.entries.length ? request.entries : request.folder ? [request.folder] : [];
   const folders = items.filter((e) => e.kind === "dir" && !e.stream).length;
+  // Only a path is shown in the monospace font; counts and notes are ordinary text.
   const what =
-    items.length === 1
-      ? `${printable(items[0].path)}${items[0].stream ? `:${printable(items[0].stream)}` : items[0].kind === "dir" ? " (with everything under it)" : ""}`
-      : `${items.length} items${folders ? ` (${folders} folder(s), recursively)` : ""}`;
+    items.length === 1 ? (
+      <>
+        <b className="mono">
+          {printable(items[0].path)}
+          {items[0].stream ? `:${printable(items[0].stream)}` : ""}
+        </b>
+        {!items[0].stream && items[0].kind === "dir" ? " (with everything under it)" : ""}
+      </>
+    ) : (
+      <>
+        <b>{items.length} items</b>
+        {folders ? ` (${folders} ${folders === 1 ? "folder" : "folders"}, recursively)` : ""}
+      </>
+    );
 
   const submit = async () => {
     setBusy(true);
@@ -203,7 +215,7 @@ export function ExportDialog({
             <DialogTitle>Export</DialogTitle>
             <DialogContent style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <span>
-                Export <b className="mono">{what}</b> from {request.disk} / volume {request.volume}. Each file gets MD5,
+                Export {what} from {request.disk} / volume {request.volume}. Each file gets MD5,
                 SHA-1 and SHA-256 hashes in <span className="mono">cdexp-manifest.csv</span> (the same format as{" "}
                 <span className="mono">cdexp cp</span>). Existing files are never overwritten.
               </span>

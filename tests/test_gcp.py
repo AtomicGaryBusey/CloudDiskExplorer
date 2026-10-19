@@ -272,3 +272,31 @@ def test_gui_passes_options_and_cleans_up(gui, fake_cloud, monkeypatch):
     assert deleted == [disk] and "s" not in gui.json("GET", "/api/gcp/opened")
     assert all(d["name"] != "s" for d in gui.json("GET", "/api/disks"))
     assert not gcp.token_file(vm).exists()
+
+
+def test_compute_disabled_is_short_and_named(monkeypatch):
+    """gcloud's message for a project without Compute Engine (repeated, with a long URL) becomes one short line, and
+    the GUI gets the code compute_disabled, which it uses to pass over such a project."""
+    import subprocess
+
+    from cdexp.gui.server import _gcp_call
+    from cdexp.gui.state import ApiError
+
+    said = ("Compute Engine API has not been used in project p-1 before or it is disabled. Enable it by visiting "
+            "https://console.developers.google.com/apis/api/compute.googleapis.com/overview?project=p-1 then retry.")
+    stderr = f"ERROR: (gcloud.compute.disks.list) PERMISSION_DENIED: {said} {said}\n"
+    monkeypatch.setattr(gcp.shutil, "which", lambda name: "/usr/bin/gcloud")
+    monkeypatch.setattr(gcp.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 1, stdout="", stderr=stderr))
+    with pytest.raises(gcp.ComputeDisabled, match=r"^Compute Engine is not enabled in project p-1$"):
+        gcp.instances("p-1")
+    with pytest.raises(ApiError) as caught:
+        _gcp_call(lambda: gcp.instances("p-1"))
+    assert caught.value.code == "compute_disabled" and "console.developers" not in caught.value.message
+
+    other = "ERROR: (gcloud.compute.disks.list) PERMISSION_DENIED: Required 'compute.disks.list' permission\n"
+    monkeypatch.setattr(gcp.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 1, stdout="", stderr=other))
+    with pytest.raises(ApiError) as caught:
+        _gcp_call(lambda: gcp.instances("p-1"))
+    assert caught.value.code == "gcp"

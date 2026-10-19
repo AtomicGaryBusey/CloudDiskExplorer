@@ -46,7 +46,11 @@ measured and validated.
 
 ### GUI, checked in a browser
 - `tests/gui/sweep.py`: the browser sweep as one command (its own test disks, the GUI on throwaway folders, both
-  window sizes, 146 checks, contact sheets and a JSON report; `--clouds` for the read-only cloud views).
+  window sizes, 150 checks (156 with `--clouds`), contact sheets and a JSON report; `--clouds` for the read-only cloud views).
+- **Fixed:** the Google Cloud view opened on gcloud's default project even when Compute Engine was not enabled there,
+  starting on a long error; it now opens on the project last chosen, else the default, passing over projects without
+  Compute Engine and saying so. That error is one short line now (`gcp` commands too). The Export dialog no longer
+  shows a count ("2 items") or "(with everything under it)" in the monospace font meant for paths.
 - **Fixed:** Copy message and Copy output folder path on a job copied the text unescaped; they now copy what is
   shown, escaped as Copy path does (a name from the evidence can hold control characters).
 - Right-click menus (the owner's request): on a file or folder in the grid and in search results (Open or Download,

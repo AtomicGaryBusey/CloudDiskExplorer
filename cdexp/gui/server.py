@@ -830,10 +830,12 @@ def _gcp_where(params: dict) -> tuple[str | None, str | None]:
 def _gcp_call(func):
     """Run a gcloud-backed call; its errors become 502 gcp (bad input from the CLI's checks, 400)."""
     from ..blob import RemoteError
-    from ..gcp import GcpError
+    from ..gcp import ComputeDisabled, GcpError
 
     try:
         return func()
+    except ComputeDisabled as exc:
+        raise ApiError(502, scrub(f"gcp: {exc}"), "compute_disabled") from None
     except (GcpError, RemoteError) as exc:
         raise ApiError(502, scrub(f"gcp: {exc}"), "gcp") from None
     except SystemExit as exc:

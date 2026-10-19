@@ -20,11 +20,28 @@ import {
   Tooltip,
 } from "@fluentui/react-components";
 import { ArrowClockwise20Regular, Delete16Regular, Open16Regular, ShieldCheckmark16Regular } from "@fluentui/react-icons";
-import { api, type GcpLeftover, type GcpOpened, type GcpProject, type GcpResource, type Job } from "./api";
+import { api, ApiError, type GcpLeftover, type GcpOpened, type GcpProject, type GcpResource, type Job } from "./api";
 
 type Dialogs = { kind: "open"; resource: GcpResource } | { kind: "close"; name: string; opened: GcpOpened } | { kind: "preserve"; name: string; opened: GcpOpened } | null;
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+// The project last chosen in this browser; the panel opens on it rather than on gcloud's default.
+const PROJECT_KEY = "cdexp.gcp.project";
+const remembered = () => {
+  try {
+    return localStorage.getItem(PROJECT_KEY);
+  } catch {
+    return null;
+  }
+};
+const remember = (id: string) => {
+  try {
+    localStorage.setItem(PROJECT_KEY, id);
+  } catch {
+    /* storage blocked: the panel opens on gcloud's default next time */
+  }
+};
 
 export function GcpPanel({
   width,
@@ -44,6 +61,7 @@ export function GcpPanel({
   const [cleaning, setCleaning] = useState(false);
   const [opened, setOpened] = useState<Record<string, GcpOpened> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [dialog, setDialog] = useState<Dialogs>(null);
 
@@ -55,28 +73,43 @@ export function GcpPanel({
     }
   }, []);
 
-  const loadResources = useCallback(async (id: string) => {
-    if (!id) return;
+  // Whether the project's disks could be listed; false when Compute Engine is not enabled in it.
+  const loadResources = useCallback(async (id: string, quiet = false) => {
+    if (!id) return true;
     setLoading(true);
     setResources(null);
+    setNote(null);
     try {
       setResources((await api.gcpResources(id)).resources);
       setLeftovers(await api.gcpLeftovers(id));
       setError(null);
+      return true;
     } catch (e) {
-      setError(errorText(e));
+      const disabled = e instanceof ApiError && e.code === "compute_disabled";
+      if (!(quiet && disabled)) setError(errorText(e));
+      return !disabled;
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    // Open on the project last chosen here, else gcloud's default, else the first listed, passing over projects
+    // without Compute Engine (a default project often has none) and saying so.
     api.gcpProjects().then(
-      ({ projects: list, default: chosen }) => {
+      async ({ projects: list, default: chosen }) => {
         setProjects(list);
-        const first = chosen ?? list[0]?.id ?? "";
-        setProject(first);
-        loadResources(first);
+        const known = new Set(list.map((p) => p.id));
+        const last = remembered();
+        const order = [...new Set([last && known.has(last) ? last : "", chosen ?? "", ...list.map((p) => p.id)])].filter(Boolean);
+        const skipped: string[] = [];
+        for (const id of order) {
+          setProject(id);
+          if (await loadResources(id, id !== order[order.length - 1])) break;
+          skipped.push(id);
+        }
+        if (skipped.length && skipped.length < order.length)
+          setNote(`Compute Engine is not enabled in ${skipped.join(", ")}, so this shows the next project that has it.`);
       },
       (e) => {
         setProjects([]);
@@ -124,6 +157,13 @@ export function GcpPanel({
           <div className="azure-section">
             <MessageBar intent="error">
               <MessageBarBody>{error}</MessageBarBody>
+            </MessageBar>
+          </div>
+        )}
+        {note && (
+          <div className="azure-section">
+            <MessageBar intent="info">
+              <MessageBarBody>{note}</MessageBarBody>
             </MessageBar>
           </div>
         )}
@@ -203,6 +243,7 @@ export function GcpPanel({
               onOptionSelect={(_, d) => {
                 const id = d.optionValue ?? "";
                 setProject(id);
+                remember(id);
                 loadResources(id);
               }}
             >

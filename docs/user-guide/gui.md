@@ -639,7 +639,8 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
 **reader VM** with a disk made from the snapshot attached read-only, reached through an IAP tunnel (see
 [cli.md](cli.md) and [design/gcp.md](../design/gcp.md)).
 
-- **Project** (`--project`): the projects gcloud can see, with gcloud's default selected. **Disks and
+- **Project** (`--project`): the projects gcloud can see. The view opens on the project last chosen in this
+  browser, else gcloud's default, passing over a project without Compute Engine enabled (a note says which). **Disks and
   snapshots** (`gcp disks`) lists them by VM instance, with zone, size, state, a snapshot's source disk,
   and whether a customer-managed key encrypts it.
 - **Open…** (`gcp open`): a name, and:
