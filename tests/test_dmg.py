@@ -750,7 +750,11 @@ def mac_xattrs(tmp_path_factory):
 def test_extended_attributes_read_as_macos_lists_them(mac_xattrs, kind, tmp_path):
     """Every path's attributes, the root's and the resource fork included, have the names, sizes and contents macOS
     lists; the compressed files' internals (decmpfs, their resource fork) and APFS's own (a symlink's target) are not
-    listed, as macOS does not list them, and their data reads decompressed."""
+    listed, as macOS does not list them, and their data reads decompressed. Two names that would escape alike stay
+    apart, each with its own value; a decmpfs attribute on a file not marked compressed hides nothing, and the file
+    reads as its (empty) data fork, as on macOS."""
+    from cdexp.apple import _xattr_name
+
     want = MAC_XATTRS[kind]
     disk = cli.open_any(str(mac_xattrs / f"{kind}.dmg"))
     volume = next(v for v in volumes(disk) if v.fs_type == kind)
@@ -760,12 +764,15 @@ def test_extended_attributes_read_as_macos_lists_them(mac_xattrs, kind, tmp_path
     for path, attributes in want["xattrs"].items():
         entry = idx.lookup(path)
         assert entry is not None, path
-        assert json.loads(entry["streams"] or "{}") == {name: size for name, (size, _) in attributes.items()}, path
-        for name, (size, digest) in attributes.items():
+        listed = {_xattr_name(name): (size, digest) for name, (size, digest) in attributes.items()}
+        assert len(listed) == len(attributes), path
+        assert json.loads(entry["streams"] or "{}") == {name: size for name, (size, _) in listed.items()}, path
+        for name, (size, digest) in listed.items():
             data = b"".join(files.stream(volume, disk, entry, size=size, ads=name))
             assert hashlib.sha256(data).hexdigest() == digest, (path, name)
     for path, digest in want["data"].items():   # compressed by macOS: on HFS+ these were not listed at all before
         entry = idx.lookup(path)
+        assert entry["size"] == len(b"".join(files.stream(volume, disk, entry))), path
         assert hashlib.sha256(b"".join(files.stream(volume, disk, entry))).hexdigest() == digest, path
     assert not volume.fs.problems
 
@@ -814,3 +821,38 @@ def test_attribute_names_cannot_make_directories_on_export(tmp_path):
     destination = files.safe_destination(tmp_path, {"path": f"/f[{_xattr_name('a/../../b')}]", "ref": 1, "deleted": 0},
                                          set())
     assert destination.parent == tmp_path.resolve() and "/" not in destination.name
+
+
+def test_apfs_attribute_records_read_are_bounded(mac_xattrs, monkeypatch):
+    """At most MAX_XATTRS attribute records are read from the tree for one inode, for its listing, its size and a symlink's
+    target alike (dissect's node.xattr, node.size and readlink read them all first)."""
+    from dissect.apfs.c_apfs import c_apfs
+
+    from cdexp import apple
+
+    monkeypatch.setattr(apple, "MAX_XATTRS", 2)
+    disk = cli.open_any(str(mac_xattrs / "apfs.dmg"))
+    fs = next(v for v in volumes(disk) if v.fs_type == "apfs").fs
+    read: dict[int, int] = {}
+    records = fs.volume._records
+
+    def counting(oid, kind):
+        for item in records(oid, kind):
+            if kind == c_apfs.APFS_TYPE.XATTR:
+                read[oid] = read.get(oid, 0) + 1
+            yield item
+    fs.volume._records = counting
+    entries = {e.path: e for e in fs.entries()}
+    assert len(MAC_XATTRS["apfs"]["xattrs"]["/dl.txt"]) == 3 and len(entries["/dl.txt"].streams) == 2
+    assert read[entries["/dl.txt"].ref] <= 2 and max(read.values()) <= 2
+
+
+def test_hfs_compression_flags_come_from_the_catalog(mac_xattrs):
+    """The catalog's UF_COMPRESSED flags: the two files macOS compressed, not the one with only a decmpfs attribute."""
+    from cdexp.apple import hfs_compressed_ids
+
+    disk = cli.open_any(str(mac_xattrs / "hfs.dmg"))
+    volume = next(v for v in volumes(disk) if v.fs_type == "hfs")
+    marked = hfs_compressed_ids(volume.fh)
+    by_path = {e.path: e.ref for e in volume.fs.entries()}
+    assert {path for path, ref in by_path.items() if ref in marked} == {"/small.z", "/large.z"}

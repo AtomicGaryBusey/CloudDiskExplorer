@@ -31,6 +31,20 @@
      "42e8bc96b8eec8c4e5d503483ba0cb843ce95243c8ca8575ffc69cd25d12c61c"
     ]
    },
+   "/collide.txt": {
+    "a/b": [
+     18,
+     "d66c89101d26c1801876a1ce05223bba789b000d053c2da838e9fb022416f0f6"
+    ],
+    "a\\x2fb": [
+     9,
+     "618b99907c17e502fd56a3367cea5cf654397a2207ab4ff4931a6bc03e066f50"
+    ],
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
+   },
    "/dl.txt": {
     "com.apple.metadata:kMDItemWhereFroms": [
      73,
@@ -42,7 +56,21 @@
     ],
     "com.apple.quarantine": [
      51,
-     "a26b36dfed6c75f7e27506154b7f261626cc932170cf542583dd1533d95d8d02"
+     "cddb4b68a1e574843f82dd01760d435f160b6cda231d523dc228dfd30128b88e"
+    ]
+   },
+   "/fake.txt": {
+    "com.apple.ResourceFork": [
+     3000,
+     "6d2ce5210221f1752dfb8d13586e42df6be0547488b78d7df364c7a1c20fd7a3"
+    ],
+    "com.apple.decmpfs": [
+     22,
+     "b602a96ea3426d4b41a8ed85b14b05531a238b4aaa9ca2415a9fa98528b1fb71"
+    ],
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
     ]
    },
    "/forked.txt": {
@@ -71,6 +99,20 @@
      "dd6ed41cfad69fe15b2efb2799cdae3826648c23d33f92274ec17d15fff379ab"
     ]
    },
+   "/refused.txt": {
+    "com.apple.ResourceFork": [
+     3000,
+     "6d2ce5210221f1752dfb8d13586e42df6be0547488b78d7df364c7a1c20fd7a3"
+    ],
+    "com.apple.decmpfs": [
+     22,
+     "b602a96ea3426d4b41a8ed85b14b05531a238b4aaa9ca2415a9fa98528b1fb71"
+    ],
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
+   },
    "/small.z": {
     "com.apple.provenance": [
      11,
@@ -80,7 +122,9 @@
   },
   "data": {
    "/small.z": "b5288b13cba973191f1db63a60fa62b2229cacfe1bfceb408d0db92dbb9f4a66",
-   "/large.z": "6c627ad038e4ad14c9a89550f761ddc2bdd08bc62cdfc44f971b8fc8882c0096"
+   "/large.z": "6c627ad038e4ad14c9a89550f761ddc2bdd08bc62cdfc44f971b8fc8882c0096",
+   "/fake.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "/refused.txt": "39225f7fb3ad21c37919e5436825dd866c3458d8d621487c11075f2a2c49b5d6"
   }
  },
  "apfs": {
@@ -126,7 +170,7 @@
     ],
     "com.apple.quarantine": [
      51,
-     "8a8c9bc5cc169311aab6d488cc90a73f65513d2291c39670353ac5567efb17bb"
+     "ff25114a6dd9220509fd7fcc67e3fe343f0cda74fbe75b66af04bfb52b801479"
     ]
    },
    "/big.txt": {
@@ -160,11 +204,55 @@
      11,
      "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
     ]
+   },
+   "/fake.txt": {
+    "com.apple.ResourceFork": [
+     3000,
+     "6d2ce5210221f1752dfb8d13586e42df6be0547488b78d7df364c7a1c20fd7a3"
+    ],
+    "com.apple.decmpfs": [
+     22,
+     "b602a96ea3426d4b41a8ed85b14b05531a238b4aaa9ca2415a9fa98528b1fb71"
+    ],
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
+   },
+   "/collide.txt": {
+    "a/b": [
+     18,
+     "d66c89101d26c1801876a1ce05223bba789b000d053c2da838e9fb022416f0f6"
+    ],
+    "a\\x2fb": [
+     9,
+     "618b99907c17e502fd56a3367cea5cf654397a2207ab4ff4931a6bc03e066f50"
+    ],
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
+   },
+   "/refused.txt": {
+    "com.apple.ResourceFork": [
+     3000,
+     "6d2ce5210221f1752dfb8d13586e42df6be0547488b78d7df364c7a1c20fd7a3"
+    ],
+    "com.apple.decmpfs": [
+     22,
+     "b602a96ea3426d4b41a8ed85b14b05531a238b4aaa9ca2415a9fa98528b1fb71"
+    ],
+    "com.apple.provenance": [
+     11,
+     "06d463b397c6f3895aeef356dfe70682f5767e9dd5e8ffe39918e160bd10abc3"
+    ]
    }
   },
   "data": {
    "/small.z": "b5288b13cba973191f1db63a60fa62b2229cacfe1bfceb408d0db92dbb9f4a66",
-   "/large.z": "6c627ad038e4ad14c9a89550f761ddc2bdd08bc62cdfc44f971b8fc8882c0096"
+   "/large.z": "6c627ad038e4ad14c9a89550f761ddc2bdd08bc62cdfc44f971b8fc8882c0096",
+   "/fake.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "/refused.txt": "39225f7fb3ad21c37919e5436825dd866c3458d8d621487c11075f2a2c49b5d6"
   }
  }
 }

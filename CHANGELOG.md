@@ -17,6 +17,12 @@ measured and validated.
   checks (bit 0x4000) now apply to NTFS only.
 - GUI: streams are named by file system (alternate data streams, named streams, extended attributes). The sweep has
   a Mac attributes step.
+- Security review of the above: two names that escaped alike (`a/b` and a literal `a\x2fb`) hid one attribute (APFS)
+  or read the other's bytes (HFS+), now kept apart (`\` escaped as `\x5c`; HFS+ reads by position and checks the size);
+  a decmpfs attribute alone hid itself and the resource fork, now only with the file's `UF_COMPRESSED` flag (HFS+: from
+  the catalog), and such a file reads as its data fork (on HFS+ from its catalog record when libfshfs refuses it, where
+  it was left out of the listing); APFS reads at most 4,096 attribute records per file (one with 100,000 took 1.6 s and
+  220 MB to list, now 0.1 s and 68 MB), for its size and a symlink's target too.
 
 ### Encrypted APFS volumes
 - An encrypted APFS volume (FileVault) is listed with its password hint as `apfs (locked)`, and opens once

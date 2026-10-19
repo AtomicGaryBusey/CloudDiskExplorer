@@ -10,9 +10,14 @@
 #     /link               a symlink with its own attribute (xattr -s)
 #     /small.z, /large.z  compressed by macOS (ditto --hfsCompression): the first's data inside its decmpfs
 #                         attribute, the second's in its resource fork; macOS lists neither
-#   and the root directory carries an attribute too.
+#     /collide.txt        two attributes whose names escape alike unless '\' is escaped too: "a/b" and a literal "a\x2fb"
+#     /fake.txt           empty, not compressed, but with a com.apple.decmpfs attribute (inline data "hello") and a
+#                         3,000-byte resource fork: macOS lists both and reads the file as empty
+#     /refused.txt        the same with data in its data fork ("plain data"), which libfshfs refuses to read; macOS
+#                         reads the data fork
+#   and the root directory carries an attribute too. (Written in place, after the copy: cp would not keep these.)
 # mac-xattrs.json: for each image, every path's extended attributes as macOS lists them (`xattr -s`: name, size,
-# SHA-256), and the compressed files' SHA-256s. macOS may add attributes of its own while copying
+# SHA-256), and the SHA-256s of the compressed files' (and fake.txt's) data as macOS reads it. macOS may add attributes of its own while copying
 # (com.apple.provenance); they are recorded like the others.
 set -euo pipefail
 out="$(cd "$(dirname "$0")" && pwd)"
@@ -44,6 +49,24 @@ for n in hfs apfs; do
     ditto --hfsCompression "$f" "$mnt/$f.z"
     ls -lO "$mnt/$f.z" | grep -q compressed || { echo "$f.z was not compressed" >&2; exit 1; }
   done
+  : > "$mnt/collide.txt"; : > "$mnt/fake.txt"; printf 'plain data\n' > "$mnt/refused.txt"
+  python3 - "$mnt" <<'EOF'
+import ctypes, struct, sys
+libc = ctypes.CDLL(None, use_errno=True)
+
+def setx(path, name, value):
+    if libc.setxattr(f"{sys.argv[1]}/{path}".encode(), name, value, len(value), 0, 0):
+        raise SystemExit(f"setxattr {name!r} on {path}: errno {ctypes.get_errno()}")
+
+setx("collide.txt", b"a/b", b"SLASH-VALUE-LONGER")
+setx("collide.txt", b"a\\x2fb", b"BACKSLASH")
+for name in ("fake.txt", "refused.txt"):
+    setx(name, b"com.apple.decmpfs", b"fpmc" + struct.pack("<IQ", 3, 5) + b"\xffhello")
+EOF
+  for f in fake.txt refused.txt; do
+    python3 -c "open('$mnt/$f/..namedfork/rsrc', 'wb').write(b'R' * 3000)"
+    if ls -lO "$mnt/$f" | grep -q compressed; then echo "$f is marked compressed" >&2; exit 1; fi
+  done
   python3 - "$mnt" > "$n.json" <<'EOF'
 import hashlib, json, os, subprocess, sys
 root = sys.argv[1]
@@ -65,7 +88,7 @@ for top, dirs, files in os.walk(root):
         rel = "/" + os.path.relpath(path, root)
         if not rel.startswith(("/.fseventsd", "/.Trashes", "/.Spotlight", "/.TemporaryItems", "/.HFS+", "/.journal")):
             paths[rel] = listed(path)
-data = {f"/{f}.z": hashlib.sha256(open(os.path.join(root, f"{f}.z"), "rb").read()).hexdigest() for f in ("small", "large")}
+data = {f"/{f}": hashlib.sha256(open(os.path.join(root, f), "rb").read()).hexdigest() for f in ("small.z", "large.z", "fake.txt", "refused.txt")}
 print(json.dumps({"xattrs": paths, "data": data}, ensure_ascii=False))
 EOF
   hdiutil detach -quiet "$dev"

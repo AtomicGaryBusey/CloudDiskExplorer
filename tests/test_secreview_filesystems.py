@@ -103,6 +103,7 @@ def test_apfs_directory_record_without_an_inode_is_skipped_not_fatal():
 
     fs = object.__new__(apple.ApfsFS)
     fs.root_entry, fs._xattrs = apple.Entry("/", "", "dir", 0, 2), lambda *_: []   # attributes: test_dmg.py
+    fs._records, fs._size = lambda node: [], lambda node, records: getattr(node, "size", 0)
     fs.volume = SimpleNamespace(get=lambda path: _ApfsDir([dangling, good]), inode=inode)
     fs._entries, fs._by_ref, fs.problems = None, {}, []
     assert [e.path for e in fs.entries()] == ["/good.txt"]
@@ -122,7 +123,8 @@ def test_hfs_unreadable_catalog_record_is_skipped_not_fatal():
                                    access_time=None, number_of_extents=0)
 
     fs = object.__new__(apple.HfsFS)
-    fs.root_entry, fs._xattrs = apple.Entry("/", "", "dir", 0, 2), lambda *_: []   # attributes: test_dmg.py
+    fs.root_entry, fs._xattrs = apple.Entry("/", "", "dir", 0, 2), lambda *_, **__: []   # attributes: test_dmg.py
+    fs._forks, fs._resource_forks, fs.compressed = {}, {}, set()
     fs.volume = SimpleNamespace(get_root_directory=lambda: Dir())
     fs._entries, fs._by_ref, fs.problems = None, {}, []
     assert [e.path for e in fs.entries()] == ["/ok.txt"]

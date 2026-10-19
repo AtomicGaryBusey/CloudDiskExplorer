@@ -398,8 +398,11 @@ cdexp cat mac /Users/alice/Downloads/setup.pkg:com.apple.metadata:kMDItemWhereFr
 ```
 
 As macOS does, a compressed file's own attributes are not listed (`com.apple.decmpfs`, and the resource fork holding
-its compressed data: the file reads decompressed), nor are APFS's (`com.apple.fs.symlink`, a symlink's target). A `/`
-in an attribute's name is shown as `\x2f`, as in file names. `stat` shows the POSIX mode (`mode: -rw-r--r-- (0644)`).
+its compressed data: the file reads decompressed), nor are APFS's (`com.apple.fs.symlink`, a symlink's target).
+Compressed means marked so (the `UF_COMPRESSED` flag, read on HFS+ from the catalog): a decmpfs attribute on a file not
+marked compressed hides nothing, and the file reads as its data fork, as on macOS (on HFS+ such a file, which libfshfs
+refuses, is read from its catalog record's extents). A `/` in an attribute's name is shown as `\x2f`, as in file names,
+and a `\` as `\x5c`, so two names never look alike. At most 4,096 attributes are read for one file. `stat` shows the POSIX mode (`mode: -rw-r--r-- (0644)`).
 Checked against what macOS lists on an HFS+ and an APFS volume it wrote (`tests/fixtures/make-mac-xattrs.sh`): every
 name, size and SHA-256. Indexing 40,829 entries over 200 ms requests costs about 0.6 s more on APFS (7.7 s against 7.1 s)
 and 0.1 s on HFS+, with no more downloaded.
