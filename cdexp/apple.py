@@ -116,17 +116,30 @@ MAX_FORK_EXTENTS = 1 << 16   # extents of one fork followed through the extents 
 
 
 def _hfs_read(fh, block: int, extents: list[tuple[int, int]], logical: int, what: str):
-    """read(offset, length) of a special file (the catalog, the extents overflow file) through its extents."""
+    """read(offset, length) of a special file (the catalog, the extents overflow file) through its extents. The extents
+    can number MAX_FORK_EXTENTS, from the evidence: each read finds its first one by bisection, not a scan."""
+    import bisect
+
+    starts, position = [], 0   # each extent's offset in the file
+    for _, count in extents:
+        starts.append(position)
+        position += count * block
+
     def read(offset: int, length: int) -> bytes:
-        out, position = b"", 0
-        for start, count in extents:
-            size = count * block
-            if offset < position + size and offset + length > position:
-                lo = max(offset, position)
-                hi = min(offset + length, position + size)
-                fh.seek(start * block + lo - position)
-                out += fh.read(hi - lo)
-            position += size
+        pieces, want, end = [], offset, offset + length
+        i = max(bisect.bisect_right(starts, offset) - 1, 0)
+        while want < end and i < len(extents):
+            start, count = extents[i]
+            lo, hi = max(want, starts[i]), min(end, starts[i] + count * block)
+            if lo < hi:
+                fh.seek(start * block + lo - starts[i])
+                piece = fh.read(hi - lo)
+                pieces.append(piece)
+                want = lo + len(piece)
+                if len(piece) != hi - lo:
+                    break
+            i += 1
+        out = b"".join(pieces)
         if len(out) != length:
             raise AppleError(f"the {what} ends at {offset + len(out)}")
         return out

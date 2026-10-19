@@ -896,3 +896,35 @@ def test_libfshfs_still_misreads_an_overflowing_resource_fork(mac_xattrs):
     data = fork.read_buffer(fork.size)
     assert hashlib.sha256(data).hexdigest() != MAC_XATTRS["hfs-fragmented"]["/plain.bin"]["rsrc"]
     assert b"plain data" in data[65536:65536 + 64] and b"plain data" not in data[:65536]
+
+
+def test_hfs_special_file_reads_bisect_their_extents():
+    """A catalog's extents come from the evidence (up to MAX_FORK_EXTENTS through the extents overflow file): a read
+    looks only at the extents it touches, found by bisection, not at every extent before them, and returns the bytes in
+    order across them."""
+    from cdexp.apple import AppleError, MAX_FORK_EXTENTS, _hfs_read
+
+    block = 512
+    image = bytes(range(256)) * (2 * MAX_FORK_EXTENTS * block // 256)
+
+    class Looked(list):   # counts the extents a read looks at
+        looked = 0
+
+        def __iter__(self):
+            for item in super().__iter__():
+                Looked.looked += 1
+                yield item
+
+        def __getitem__(self, i):
+            Looked.looked += 1
+            return super().__getitem__(i)
+
+    extents = Looked((2 * n + 1, 1) for n in range(MAX_FORK_EXTENTS - 1))   # every other block of the image
+    read = _hfs_read(io.BytesIO(image), block, extents, len(extents) * block, "catalog")
+    Looked.looked = 0
+    at = (len(extents) - 3) * block + 100
+    data = read(at, 2 * block)
+    want = b"".join(image[(2 * n + 1) * block:(2 * n + 2) * block] for n in range(len(extents) - 3, len(extents)))
+    assert data == want[100:100 + 2 * block] and Looked.looked <= 4
+    with pytest.raises(AppleError, match="the catalog ends at"):
+        read(len(extents) * block - 10, 20)

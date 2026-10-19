@@ -28,6 +28,8 @@ measured and validated.
   read wrongly from there on, the data fork's bytes in its place (a libfshfs bug, kept in TODO's upstream list with a
   canary test); such forks are read from the catalog. Checked on files macOS fragmented over 38 (data) and 26 (resource fork) extents
   (`hfs-fragmented.dmg`, 104 KB fixture in all).
+  The catalog's extents come from the evidence (up to 65,536): each node read finds its first extent by bisection, not
+  a scan (an automated review's finding).
 
 ### Encrypted APFS volumes
 - An encrypted APFS volume (FileVault) is listed with its password hint as `apfs (locked)`, and opens once
