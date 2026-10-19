@@ -151,6 +151,10 @@ before the change against the code after it, alternately, 2 runs each.
 No more is downloaded and no more requests are made: the attribute records sit in the trees the planners already
 fetch (APFS's file system tree, HFS+'s attributes file). The 0.6 s on APFS is parsing them.
 
+The HFS+ catalog walk added later (which files are marked compressed, and which resource forks continue in the extents
+overflow file), the same way, 3 runs each: 5.8-5.9 s total before, 6.0-6.1 s after, index built in 0.6 s both, 26.6
+MiB downloaded both; the catalog is in the planner's prefetch.
+
 ## Reproducing
 
 ```sh

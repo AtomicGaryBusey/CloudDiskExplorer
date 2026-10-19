@@ -56,7 +56,7 @@
     ],
     "com.apple.quarantine": [
      51,
-     "cddb4b68a1e574843f82dd01760d435f160b6cda231d523dc228dfd30128b88e"
+     "011867ba5cfda5b5d04de33304c6f67814dd8ee173d4a371b12a34c22d5eb50c"
     ]
    },
    "/fake.txt": {
@@ -170,7 +170,7 @@
     ],
     "com.apple.quarantine": [
      51,
-     "ff25114a6dd9220509fd7fcc67e3fe343f0cda74fbe75b66af04bfb52b801479"
+     "dbe1f6975a2a72ca6a1d7a8239c77026b1cf25b89a868f22dd7ddd83aaa2785f"
     ]
    },
    "/big.txt": {
@@ -253,6 +253,16 @@
    "/large.z": "6c627ad038e4ad14c9a89550f761ddc2bdd08bc62cdfc44f971b8fc8882c0096",
    "/fake.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
    "/refused.txt": "39225f7fb3ad21c37919e5436825dd866c3458d8d621487c11075f2a2c49b5d6"
+  }
+ },
+ "hfs-fragmented": {
+  "/plain.bin": {
+   "data": "f23ce9b62165bad9fbc336a680017f960796e6b590d7b2a2c9b1d2839f59214e",
+   "rsrc": "fd8334da1970f35b70e2908450dd5803d813446ca7970e629c153d5c31ab26fb"
+  },
+  "/refused.bin": {
+   "data": "19c6b31f9e15d368195e073f1d3f8a4af19dfb6e13901fee5e81341b0aa90fe3",
+   "rsrc": "458275f299f2e8d9ba3883a2956cba195f6914803a842f9d3ea8df0191210eb6"
   }
  }
 }

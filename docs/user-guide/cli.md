@@ -401,7 +401,10 @@ As macOS does, a compressed file's own attributes are not listed (`com.apple.dec
 its compressed data: the file reads decompressed), nor are APFS's (`com.apple.fs.symlink`, a symlink's target).
 Compressed means marked so (the `UF_COMPRESSED` flag, read on HFS+ from the catalog): a decmpfs attribute on a file not
 marked compressed hides nothing, and the file reads as its data fork, as on macOS (on HFS+ such a file, which libfshfs
-refuses, is read from its catalog record's extents). A `/` in an attribute's name is shown as `\x2f`, as in file names,
+refuses, is read from its catalog record's extents and the extents overflow file). A resource fork in more than eight
+pieces, which libfshfs reads wrongly from there on (it takes the data fork's overflow extents), is read the same way.
+The catalog is read once when an HFS+ volume opens (40,831 entries over 200 ms requests: about 0.15 s more, nothing more
+downloaded). A `/` in an attribute's name is shown as `\x2f`, as in file names,
 and a `\` as `\x5c`, so two names never look alike. At most 4,096 attributes are read for one file. `stat` shows the POSIX mode (`mode: -rw-r--r-- (0644)`).
 Checked against what macOS lists on an HFS+ and an APFS volume it wrote (`tests/fixtures/make-mac-xattrs.sh`): every
 name, size and SHA-256. Indexing 40,829 entries over 200 ms requests costs about 0.6 s more on APFS (7.7 s against 7.1 s)

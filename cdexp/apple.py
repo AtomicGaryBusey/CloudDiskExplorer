@@ -97,26 +97,27 @@ def hfs_compressed_ids(fh) -> set[int]:
     return _hfs_catalog(fh)[0]
 
 
-def hfs_data_forks(fh, ids: set[int]) -> dict[int, tuple[tuple, tuple]]:
-    """{catalog ID: (data fork, resource fork)} of these files, each (logical size, [(byte offset, byte length)] of its
-    first eight extents), from their catalog records: for a file libfshfs refuses (a decmpfs attribute, not marked
-    compressed, with data in its data fork), which macOS reads as plain data."""
+def hfs_catalog_facts(fh) -> tuple[set[int], set[int]]:
+    """(IDs marked compressed, IDs whose resource fork continues in the extents overflow file), in one catalog walk.
+    libfshfs (20240119) reads such a resource fork past its eighth extent from the data fork's overflow records: those
+    forks are read here instead (hfs_data_forks)."""
+    found, _, overflowing = _hfs_catalog(fh, facts=True)
+    return found, overflowing
+
+
+def hfs_data_forks(fh, ids: set[int]) -> dict[int, tuple]:
+    """{catalog ID: (data fork, resource fork)} of these files, each (logical size, [(byte offset, byte length)]) with
+    the extents the extents overflow file holds for it, or None when they cannot all be found: for a file libfshfs
+    refuses (a decmpfs attribute, not marked compressed, with data in its data fork), which macOS reads as plain data."""
     return _hfs_catalog(fh, ids)[1]
 
 
-def _hfs_catalog(fh, forks_of: set[int] | None = None):
-    """(IDs marked UF_COMPRESSED, {ID: data fork} for `forks_of`), from the catalog's leaf nodes in their chain."""
-    fh.seek(1024)
-    header = fh.read(512)
-    if len(header) < 512 or header[:2] not in (b"H+", b"HX"):
-        raise AppleError("no HFS+ volume header")
-    block, = struct.unpack_from(">I", header, 0x28)
-    logical, = struct.unpack_from(">Q", header, 0x110)
-    extents = [struct.unpack_from(">II", header, 0x120 + 8 * n) for n in range(8)]
-    if not block or sum(count for _, count in extents) * block < logical:
-        raise AppleError("the catalog continues in the extents overflow file")
+MAX_FORK_EXTENTS = 1 << 16   # extents of one fork followed through the extents overflow file
 
-    def read(offset: int, length: int) -> bytes:   # from the catalog file's own extents
+
+def _hfs_read(fh, block: int, extents: list[tuple[int, int]], logical: int, what: str):
+    """read(offset, length) of a special file (the catalog, the extents overflow file) through its extents."""
+    def read(offset: int, length: int) -> bytes:
         out, position = b"", 0
         for start, count in extents:
             size = count * block
@@ -127,45 +128,117 @@ def _hfs_catalog(fh, forks_of: set[int] | None = None):
                 out += fh.read(hi - lo)
             position += size
         if len(out) != length:
-            raise AppleError(f"the catalog ends at {offset + len(out)}")
+            raise AppleError(f"the {what} ends at {offset + len(out)}")
         return out
+    return read
 
+
+def _hfs_leaf_records(read, logical: int, what: str):
+    """(node bytes, key offset, key length, record offset) of each record in a B-tree's leaf nodes, following the leaf
+    chain from the header's first leaf (freed nodes keep stale records, so the nodes are not scanned in order)."""
     head = read(0, 512)
     first_leaf, = struct.unpack_from(">I", head, 14 + 10)
     node_size, = struct.unpack_from(">H", head, 14 + 18)
     if node_size < 512 or node_size & (node_size - 1):
-        raise AppleError(f"catalog node size {node_size}")
+        raise AppleError(f"{what} node size {node_size}")
     nodes = logical // node_size
-    found, forks, seen, node = set(), {}, set(), first_leaf
+    seen, node = set(), first_leaf
     while node and len(seen) < min(nodes, MAX_CATALOG_NODES):
         if node in seen or node >= nodes:
-            raise AppleError(f"catalog leaf chain loops or leaves the catalog at node {node}")
+            raise AppleError(f"{what} leaf chain loops or leaves the file at node {node}")
         seen.add(node)
         data = read(node * node_size, node_size)
         next_node, = struct.unpack_from(">I", data, 0)
         kind, count = struct.unpack_from(">bxH", data, 8)
         if kind != -1:
-            raise AppleError(f"catalog node {node} in the leaf chain is not a leaf")
+            raise AppleError(f"{what} node {node} in the leaf chain is not a leaf")
         for i in range(min(count, node_size // 2)):
             at, = struct.unpack_from(">H", data, node_size - 2 * (i + 1))
             if at + 2 > node_size:
                 continue
             key_length, = struct.unpack_from(">H", data, at)
-            record = at + 2 + key_length
-            if record + 42 <= node_size and struct.unpack_from(">h", data, record)[0] == 2:   # a file record
-                file_id, = struct.unpack_from(">I", data, record + 8)
-                if data[record + 41] & UF_COMPRESSED:
-                    found.add(file_id)
-                if forks_of and file_id in forks_of and record + 248 <= node_size:   # HFSPlusForkData at 88, 168
-
-                    def fork(at):
-                        size, = struct.unpack_from(">Q", data, record + at)
-                        return size, [(start * block, count * block) for start, count in
-                                      (struct.unpack_from(">II", data, record + at + 16 + 8 * n) for n in range(8))
-                                      if count]
-                    forks[file_id] = (fork(88), fork(168))
+            yield data, at + 2, key_length, at + 2 + key_length
         node = next_node
-    return found, forks
+
+
+def _hfs_fork(data: bytes, at: int) -> tuple[int, list[tuple[int, int]]]:
+    """An HFSPlusForkData: (logical size, [(start block, block count)] of its eight extents)."""
+    size, = struct.unpack_from(">Q", data, at)
+    return size, [extent for extent in (struct.unpack_from(">II", data, at + 16 + 8 * n) for n in range(8)) if extent[1]]
+
+
+def _hfs_overflow(fh, block: int, header: bytes, wanted: set[tuple[int, int]]) -> dict:
+    """{(fork type, file ID): [(start block in the fork, [(start block, block count)] * 8)]} from the extents overflow
+    file's leaf records (HFSPlusExtentKey: fork type 0 data / 0xFF resource, file ID, start block in the fork)."""
+    logical, extents = _hfs_fork(header, 0xC0)
+    read = _hfs_read(fh, block, extents, logical, "extents overflow file")
+    found: dict = {}
+    for data, key, key_length, record in _hfs_leaf_records(read, logical, "extents overflow file"):
+        if key_length < 10 or record + 64 > len(data):
+            continue
+        fork_type, file_id, first = struct.unpack_from(">BxII", data, key)
+        if (fork_type, file_id) in wanted:
+            found.setdefault((fork_type, file_id), []).append(
+                (first, [e for e in (struct.unpack_from(">II", data, record + 8 * n) for n in range(8)) if e[1]]))
+    return found
+
+
+def _hfs_complete(fork, overflow_records, block: int) -> list[tuple[int, int]] | None:
+    """A fork's extents, those in the extents overflow file after its own eight: each record must start where the
+    extents before it end. None if they do not reach the fork's size."""
+    size, extents = fork
+    extents = list(extents)
+    covered = sum(count for _, count in extents)
+    for first, more in sorted(overflow_records or []):
+        if covered * block >= size:
+            break
+        if first != covered or len(extents) + len(more) > MAX_FORK_EXTENTS:
+            return None
+        extents += more
+        covered += sum(count for _, count in more)
+    return extents if covered * block >= size else None
+
+
+def _hfs_catalog(fh, forks_of: set[int] | None = None, facts: bool = False):
+    """(IDs marked UF_COMPRESSED, {ID: (data fork, resource fork)} for `forks_of`, each (size, [(byte offset, byte
+    length)]) or None when its extents cannot all be found), from the catalog's leaf records; the catalog's own extents,
+    and the forks', continued from the extents overflow file where they do not fit their eight."""
+    fh.seek(1024)
+    header = fh.read(512)
+    if len(header) < 512 or header[:2] not in (b"H+", b"HX"):
+        raise AppleError("no HFS+ volume header")
+    block, = struct.unpack_from(">I", header, 0x28)
+    if not block:
+        raise AppleError("no allocation block size")
+    catalog = _hfs_fork(header, 0x110)
+    extents = _hfs_complete(catalog, None, block)
+    if extents is None:   # the catalog (file ID 4) continues in the extents overflow file
+        extents = _hfs_complete(catalog, _hfs_overflow(fh, block, header, {(0, 4)}).get((0, 4)), block)
+        if extents is None:
+            raise AppleError("the catalog's extents are not all in the extents overflow file")
+    read = _hfs_read(fh, block, extents, catalog[0], "catalog")
+    found, raw, overflowing = set(), {}, set()
+    for data, _, _, record in _hfs_leaf_records(read, catalog[0], "catalog"):
+        if record + 42 <= len(data) and struct.unpack_from(">h", data, record)[0] == 2:   # a file record
+            file_id, = struct.unpack_from(">I", data, record + 8)
+            if data[record + 41] & UF_COMPRESSED:
+                found.add(file_id)
+            if facts and record + 248 <= len(data) and _hfs_complete(_hfs_fork(data, record + 168), None, block) is None:
+                overflowing.add(file_id)
+            if forks_of and file_id in forks_of and record + 248 <= len(data):   # HFSPlusForkData at 88 and 168
+                raw[file_id] = (_hfs_fork(data, record + 88), _hfs_fork(data, record + 168))
+    wanted = {(kind, file_id) for file_id, both in raw.items() for kind, fork in zip((0, 0xFF), both)
+              if _hfs_complete(fork, None, block) is None}
+    overflow = _hfs_overflow(fh, block, header, wanted) if wanted else {}
+    forks = {}
+    for file_id, both in raw.items():
+        out = []
+        for kind, fork in zip((0, 0xFF), both):
+            complete = _hfs_complete(fork, overflow.get((kind, file_id)), block)
+            out.append(None if complete is None else
+                       (fork[0], [(start * block, count * block) for start, count in complete]))
+        forks[file_id] = tuple(out)
+    return (found, forks, overflowing) if facts else (found, forks)
 
 
 @dataclass
@@ -296,9 +369,10 @@ class HfsFS:
         self.problems: list[str] = []
         self.root_entry = Entry("/", "", "dir", 0, 2)   # the root directory's own attributes (catalog ID 2)
         self._forks: dict[int, tuple | None] = {}       # files libfshfs refuses, read from their catalog records
-        self._resource_forks: dict[int, tuple] = {}     # and their resource forks
+        self._resource_forks: dict[int, tuple | None] = {}   # theirs, and those libfshfs would read wrongly
+        self._overflowing: set[int] = set()   # resource forks past their eighth extent: read here, not by libfshfs
         try:
-            self.compressed: set[int] | None = hfs_compressed_ids(fh)
+            self.compressed, self._overflowing = hfs_catalog_facts(fh)
         except (AppleError, OSError, struct.error) as exc:
             self.compressed = None   # every attribute is then listed, as `xattr -l` would show a file not compressed
             _note(self.problems, f"which files are compressed is unknown ({exc}): their decmpfs attribute and resource "
@@ -385,35 +459,46 @@ class HfsFS:
                     if kind == "dir" and fe.identifier not in seen:
                         seen.add(fe.identifier)
                         stack.append((child, fe))
-            if self._forks:
+            if self._forks or self._overflowing:
                 self._read_forks(out)
             self._entries = out
         return self._entries
 
     def _read_forks(self, entries: list[Entry]) -> None:
-        """Size and runs of the files libfshfs refused, from their catalog records' data forks."""
+        """Size and runs of the files libfshfs refused, from their catalog records' data forks, and of the resource
+        forks that continue in the extents overflow file (which libfshfs reads wrongly)."""
+        wanted = set(self._forks) | self._overflowing
         try:
-            forks = hfs_data_forks(self.fh, set(self._forks))
+            forks = hfs_data_forks(self.fh, wanted)
         except (AppleError, OSError, struct.error) as exc:
             forks = {}
-            _note(self.problems, f"catalog unreadable for {len(self._forks)} files libfshfs refuses: {exc}")
+            _note(self.problems, f"catalog unreadable for {len(wanted)} files: {exc}")
         for entry in entries:
+            if entry.ref in self._overflowing and entry.ref not in self._forks:
+                resource = (forks.get(entry.ref) or (None, None))[1]
+                if resource is not None:
+                    self._resource_forks[entry.ref] = resource
+                elif any(s.name == RESOURCE_FORK for s in entry.streams):
+                    self._resource_forks[entry.ref] = None   # not read wrongly through libfshfs either
+                    _note(self.problems, f"{entry.path}: resource fork extents not all found; not read")
+                continue
             if entry.ref not in self._forks:
                 continue
             both = forks.get(entry.ref)
             if both is None:
                 _note(self.problems, f"{entry.path}: no data fork in the catalog; its data is not read")
                 continue
-            (size, runs), resource = both
-            if resource[0]:   # libfshfs refuses the resource fork too; listed as on any file
+            data_fork, resource = both
+            if resource is None:
+                _note(self.problems, f"{entry.path}: resource fork extents not all found; not read")
+            elif resource[0]:   # libfshfs refuses the resource fork too; listed as on any file
                 entry.streams.append(XattrStream(RESOURCE_FORK, resource[0]))
-                if sum(length for _, length in resource[1]) >= resource[0]:
-                    self._resource_forks[entry.ref] = resource
-            entry.size = size
-            if sum(length for _, length in runs) < size:
-                _note(self.problems, f"{entry.path}: data fork continues in the extents overflow file; not read")
+                self._resource_forks[entry.ref] = resource
+            if data_fork is None:
+                _note(self.problems, f"{entry.path}: data fork extents not all found; its data is not read")
                 continue
-            entry.runs, self._forks[entry.ref] = runs, (size, runs)
+            entry.size = data_fork[0]
+            entry.runs, self._forks[entry.ref] = data_fork[1], data_fork
 
     def entry(self, ref: int) -> Entry:
         self.entries()
@@ -441,10 +526,14 @@ class HfsFS:
         found = next((s for s in entry.streams if s.name == name), None)
         if found is None:
             raise AppleError(f"no extended attribute named {name!r}")
-        if found.slot is None and entry.ref in self._resource_forks:   # a refused file's, from the catalog
+        if found.slot is None and entry.ref in self._resource_forks:   # from the catalog (see _read_forks)
             from .optical import RunStream
 
+            if self._resource_forks[entry.ref] is None:
+                raise AppleError(f"{entry.path}: resource fork not readable (see the volume's problems)")
             size, runs = self._resource_forks[entry.ref]
+            if size != found.size:
+                raise AppleError(f"{entry.path}: resource fork is not the one listed")
             return RunStream(self.fh, runs, size)
         try:
             fe = (self.volume.get_root_directory() if entry is self.root_entry

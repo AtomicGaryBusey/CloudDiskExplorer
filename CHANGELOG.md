@@ -23,6 +23,11 @@ measured and validated.
   the catalog), and such a file reads as its data fork (on HFS+ from its catalog record when libfshfs refuses it, where
   it was left out of the listing); APFS reads at most 4,096 attribute records per file (one with 100,000 took 1.6 s and
   220 MB to list, now 0.1 s and 68 MB), for its size and a symlink's target too.
+- HFS+ forks in more than eight pieces: a file libfshfs refuses is read through the catalog and the extents overflow
+  file, both forks (and the catalog itself, should it continue there). **Fixed:** a resource fork past its eighth extent
+  read wrongly from there on, the data fork's bytes in its place (a libfshfs bug, kept in TODO's upstream list with a
+  canary test); such forks are read from the catalog. Checked on files macOS fragmented over 38 (data) and 26 (resource fork) extents
+  (`hfs-fragmented.dmg`, 104 KB fixture in all).
 
 ### Encrypted APFS volumes
 - An encrypted APFS volume (FileVault) is listed with its password hint as `apfs (locked)`, and opens once

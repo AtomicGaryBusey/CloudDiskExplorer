@@ -856,3 +856,43 @@ def test_hfs_compression_flags_come_from_the_catalog(mac_xattrs):
     marked = hfs_compressed_ids(volume.fh)
     by_path = {e.path: e.ref for e in volume.fs.entries()}
     assert {path for path, ref in by_path.items() if ref in marked} == {"/small.z", "/large.z"}
+
+
+def test_hfs_fragmented_forks_follow_the_extents_overflow_file(mac_xattrs, tmp_path):
+    """hfs-fragmented.dmg: files macOS scattered over more than the eight extents a catalog record holds. plain.bin is
+    read by libfshfs; refused.bin, which libfshfs refuses (a decmpfs attribute, not compressed), through the catalog and
+    the extents overflow file: both forks of both files as macOS read them."""
+    from cdexp.apple import RESOURCE_FORK, hfs_data_forks
+
+    want = MAC_XATTRS["hfs-fragmented"]
+    disk = cli.open_any(str(mac_xattrs / "hfs-fragmented.dmg"))
+    volume = next(v for v in volumes(disk) if v.fs_type == "hfs")
+    db = tmp_path / "index.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    for path, digests in want.items():
+        entry = idx.lookup(path)
+        streams = json.loads(entry["streams"])
+        data = b"".join(files.stream(volume, disk, entry))
+        fork = b"".join(files.stream(volume, disk, entry, size=streams[RESOURCE_FORK], ads=RESOURCE_FORK))
+        assert (hashlib.sha256(data).hexdigest(), hashlib.sha256(fork).hexdigest()) == \
+            (digests["data"], digests["rsrc"]), path
+    refused = idx.lookup("/refused.bin")
+    data_fork, resource_fork = hfs_data_forks(volume.fh, {refused["ref"]})[refused["ref"]]
+    assert len(data_fork[1]) > 8 and len(resource_fork[1]) > 8   # past the catalog record's own eight
+    assert not volume.fs.problems
+
+
+def test_libfshfs_still_misreads_an_overflowing_resource_fork(mac_xattrs):
+    """A canary for the workaround above: libfshfs (20240119) reads a resource fork past its eighth extent from the data
+    fork's overflow records, so plain.bin's fork turns into its data at 64 KiB. HfsFS reads such forks from the catalog
+    itself. When this fails, libfshfs has been fixed and the workaround (HfsFS._overflowing) can go."""
+    disk = cli.open_any(str(mac_xattrs / "hfs-fragmented.dmg"))
+    fs = next(v for v in volumes(disk) if v.fs_type == "hfs").fs
+    root = fs.volume.get_root_directory()
+    fe = next(e for e in (root.get_sub_file_entry(i) for i in range(root.number_of_sub_file_entries))
+              if e.name == "plain.bin")
+    fork = fe.get_resource_fork()
+    data = fork.read_buffer(fork.size)
+    assert hashlib.sha256(data).hexdigest() != MAC_XATTRS["hfs-fragmented"]["/plain.bin"]["rsrc"]
+    assert b"plain data" in data[65536:65536 + 64] and b"plain data" not in data[:65536]
