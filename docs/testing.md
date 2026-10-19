@@ -436,6 +436,19 @@ what tests do not, such as an alarming message. The output goes to `.cache/gui-s
 `--out` says otherwise; `--keep` keeps the test disks and the GUI's folders. The session token is read from the GUI's
 output and never printed, and `--clouds` only lists and expands, with the machine's own az, aws and gcloud sign-ins.
 
+What a browser does with a download that fails part way (the server can only end a chunked response early once
+its headers are sent; `test_secreview_gui.py` checks that it does) is checked separately, in each engine:
+
+```sh
+.venv/bin/python tests/gui/download_failure.py         # chromium,firefox,webkit
+```
+
+It serves a 3 MiB download that then fails as a read error would, and the same 3 MiB completed, and checks that the
+first is reported as failed with no file kept and the second is saved whole. It needs `python -m playwright install
+firefox webkit` as well (Chromium, Firefox and WebKit together took 593 MB here). WebKit is Safari's engine, not the
+Safari app. Results are in [research-log.md](research-log.md) section 25; Playwright's Firefox does not start on
+macOS 27.0.1.
+
 What it found on 2026-10-18, all fixed: the folder toolbar hid Show deleted and Properties in a narrow pane; the volume
 table cut off its buttons; the tree said "Can't open" for an image that was only locked; the unlock dialog started at
 Azure Key Vault for local disks; long cloud errors ran off their panel; an unresolvable host was reported as urllib3's

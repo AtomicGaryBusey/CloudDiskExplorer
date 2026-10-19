@@ -71,8 +71,10 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
 
 ## GUI
 
-- What Firefox and Safari do with a download that fails part-way: not checked (the GUI's downloads were checked in
-  Chrome).
+- What Firefox and the Safari app do with a download that fails part-way: not checked. Chromium and WebKit report it
+  as failed and keep nothing (`tests/gui/download_failure.py`, 2026-10-18). Playwright's Firefox 157 does not start
+  on macOS 27.0.1 ("Could not find profile folder"); rerun `--browsers firefox` after a Playwright update. The Safari
+  app needs `safaridriver --enable` and Allow Remote Automation, the owner's settings.
 
 ## AWS support
 

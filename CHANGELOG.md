@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### A failed download in other browsers
+- `tests/gui/download_failure.py`: a GUI download that fails part way is reported as failed with nothing kept in
+  Chromium 156 and WebKit 27.2 (Safari's engine), and a complete one is saved whole. Firefox is not checked:
+  Playwright's Firefox 157 does not start on macOS 27.0.1.
+
 ### Extended attributes on HFS+ and APFS
 - Extended attributes (files, directories, symlinks, the root) and resource forks are listed, searched, read
   (`cat PATH:NAME`, Properties) and exported (`NAME[STREAM]`) as streams, under the names macOS's `xattr` shows,

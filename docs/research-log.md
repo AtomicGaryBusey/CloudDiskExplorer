@@ -465,6 +465,19 @@ and its line, and timestamped progress, which is how the crash was traced (Windo
   `canceled` with no file saved, and the second as `completed` at its full 3 MiB (the DevTools protocol's
   `Browser.downloadProgress`). Firefox could not be driven headless here (it saved neither download), so it is
   not checked; Safari was not tried.
+
+  Again on 2026-10-18 and 2026-10-19, with `tests/gui/download_failure.py` and Playwright 1.64's engines, the
+  download started from an `<a download>` on the GUI's own page:
+  - Chromium 156.0.8078.4: the failed download reported as `canceled`, nothing kept; the control saved whole
+    (3,145,728 bytes).
+  - WebKit 27.2 (Safari's engine, not the Safari app): reported as failed ("The network connection was lost."),
+    nothing kept; the control saved whole.
+  - Firefox: not checked. Playwright's patched Firefox 157.0 exits at start with "Could not find profile folder" on
+    macOS 27.0.1, whether started by Playwright or by hand, sandboxed or not, with the profile under `/var/folders`
+    or a plain path, or given through `XRE_PROFILE_PATH`. The installed Firefox 148.0 starts with the same kind of
+    profile folder, so the fault is in that build on this macOS, not in the check; Playwright cannot drive a stock
+    Firefox.
+  - The Safari app needs `safaridriver --enable` and Develop > Allow Remote Automation, which were not turned on.
 - **GRUB 2's core.img block list, from a real install** (2026-10-15). Debian 10's official `nocloud` image
   (checked against Debian's SHA512SUMS) has GRUB 2 in a BIOS boot partition: `diskboot.img` at LBA 2048 ends
   with the block list next LBA 2049, 109 sectors, segment 0x820, and the image's `core.img` ends exactly
