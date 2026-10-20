@@ -1219,6 +1219,20 @@ def cmd_info(args):
                           f"{_printable(vol.label)}, created {_time(created)}")
         except (UnlockError, KeyError, SystemExit):
             continue
+    # APFS snapshots (listed for a locked volume too: the snapshot list is not encrypted).
+    for vol in all_vols:
+        if not (vol.tree or "").startswith("apfs:"):
+            continue
+        from .apple import apfs_snapshots
+
+        try:
+            snaps = apfs_snapshots(vol.fh, int(vol.tree[5:]))
+        except Exception as exc:
+            _out(f"  [{_printable(vol.label)}] snapshots not readable: {_printable(str(exc))[:200]}")
+            continue
+        for number, name, created, _xid in snaps:
+            _out(f"  [{_printable(vol.label)}@snap{number}] APFS snapshot {_printable(name)!r} of volume "
+                 f"{_printable(vol.label)}, created {_time(created)}")
     log(str(disk.stats))
     session.close()
 

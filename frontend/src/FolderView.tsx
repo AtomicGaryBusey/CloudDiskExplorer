@@ -442,8 +442,8 @@ export function FolderView(props: Props) {
         <div className="search-banner">
           <MessageBar intent="warning">
             <MessageBarBody>
-              This folder itself has {Object.keys(folder.streams).length} {streamNoun(volumeInfo?.fs_type, Object.keys(folder.streams).length !== 1)}, which are not
-              listed below:{" "}
+              This folder itself has {Object.keys(folder.streams).length} {streamNoun(volumeInfo?.fs_type, Object.keys(folder.streams).length !== 1)}, which{" "}
+              {Object.keys(folder.streams).length === 1 ? "is" : "are"} not listed below:{" "}
               {Object.entries(folder.streams).map(([name, size], i) => (
                 <span key={name}>
                   {i > 0 && ", "}

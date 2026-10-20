@@ -776,6 +776,22 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
                 shadow.fs_type, shadow.fs = detect_filesystem(shadow.fh)
                 return shadow
         raise KeyError(f"volume {base_label} has no shadow copy {number}")
+    if "@snap" in label:
+        # An APFS snapshot: LABEL@snapN (N counts from the oldest), opened with the volume's saved password if any.
+        from .apple import AppleError, ApfsFS
+
+        base_label, _, number = label.partition("@snap")
+        base = next((v for v in volumes(disk, detect=False) if v.label == base_label), None)
+        if base is None or not (base.tree or "").startswith("apfs:") or not number.isdigit():
+            raise KeyError(f"no volume {label!r}: snapshots are of APFS volumes, as LABEL@snapN")
+        try:
+            fs = ApfsFS(base.fh, int(base.tree[5:]), password=(keys.get(base_label) or {}).get("password"),
+                        snapshot=int(number))
+        except AppleError as exc:
+            raise KeyError(f"volume {base_label}: {exc}") from None
+        snap = Volume(label, base.offset, base.size, f"{fs.describe()} of volume {base_label}", base.fh)
+        snap.tree, snap.fs_type, snap.fs = base.tree, "apfs", fs
+        return snap
     vols = volumes(disk, detect=False)
     cache = _layout_cache(disk)
     known = json.loads(cache.read_text(encoding="utf-8")) if cache and cache.exists() else {}

@@ -256,15 +256,17 @@ class VolumeState:
 
     def open_volume(self):
         """The parsed volume (call with fs_lock held)."""
-        if self.volume is None and "@vss" in self.label:
+        if self.volume is None and ("@vss" in self.label or "@snap" in self.label):
             from .. import cli
             from ..disk import get_volume
 
             try:
                 self.volume = get_volume(DiskView(self.disk_state.disk), self.label,
                                          keys=cli.load_keys(self.disk_state.name))
-            except (KeyError, UnlockError):
-                raise ApiError(404, f"no shadow copy {self.label!r}", "no_volume") from None
+            except (KeyError, UnlockError) as exc:
+                if "@vss" in self.label:
+                    raise ApiError(404, f"no shadow copy {self.label!r}", "no_volume") from None
+                raise ApiError(404, f"cannot open {self.label!r}: {str(exc).strip(chr(39))}", "no_volume") from None
             return self.volume
         if self.volume is None:
             view = DiskView(self.disk_state.disk)
@@ -598,6 +600,7 @@ class DiskState:
                                  "encryption": encryption, "key_saved": bool(encryption and vol.label in keys),
                                  "locked": locked})
                 vols += self._shadow_volumes(view, vols, keys)
+                vols += self._apfs_snapshots(view, vols)
                 self._layout = {
                     "size": disk.size,
                     "vhd": {"type": footer.disk_type, "size": footer.current_size} if footer else None,
@@ -629,6 +632,29 @@ class DiskState:
                                   "offset": None, "encryption": None, "key_saved": False, "locked": False})
             except Exception:
                 continue  # shadow copies are a bonus: never fail the layout because of them
+        return extra
+
+    def _apfs_snapshots(self, view, vols: list) -> list:
+        """APFS snapshots, as extra volumes LABEL@snapN (oldest first); locked with their volume."""
+        from ..apple import apfs_snapshots
+
+        extra = []
+        apfs = {info["label"]: info for info in vols if info["fs_type"] == "apfs" or info.get("encryption") == "apfs"}
+        for vol in volumes(view, detect=False) if apfs else []:
+            info = apfs.get(vol.label)
+            if info is None or not (vol.tree or "").startswith("apfs:"):
+                continue
+            try:
+                for number, name, created, _xid in apfs_snapshots(vol.fh, int(vol.tree[5:])):
+                    extra.append({"label": f"{info['label']}@snap{number}", "size": info["size"], "fs_type": "apfs",
+                                  "description": f"APFS snapshot {name!r} of volume {info['label']}, created "
+                                                 f"{iso_time(created) or 'unknown'}"
+                                                 + (f"; unlock volume {info['label']} to read it"
+                                                    if info.get("locked") else ""),
+                                  "offset": None, "encryption": info.get("encryption"),
+                                  "key_saved": info.get("key_saved", False), "locked": info.get("locked", False)})
+            except Exception:
+                continue  # snapshots are a bonus: never fail the layout because of them
         return extra
 
     def _probe(self, vol, encryption: str, key: dict) -> str:

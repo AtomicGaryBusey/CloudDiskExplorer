@@ -195,7 +195,12 @@ its `X.002.dmgpart` ... beside it) are read too. Encrypted DMGs, sparse images a
 AES-256, as `hdiutil create -encryption` makes them) open once their password is saved with `cdexp unlock DISK -v
 image`; each decrypted disk was checked byte for byte against macOS's own reading of the attached image. Encrypted
 APFS volumes (FileVault) are listed with their password hint and open once their password or recovery key is saved
-with `cdexp unlock DISK -v LABEL`.
+with `cdexp unlock DISK -v LABEL`. FileVault on a Mac with Apple silicon or a T2 chip (a virtual Mac's too) ties the
+keys to the Mac's Secure Enclave: such a volume cannot be unlocked from its disk, and cdexp says so. APFS snapshots
+(Time Machine's local snapshots, the sealed system volume's) are listed under their volume and open as `LABEL@snapN`,
+oldest first, each as the volume was then (`cdexp diff` compares two); a FileVault volume's snapshots open with its
+saved password. Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
+own reading.
 
 Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files,
 DOS 1.x floppies that have no BIOS parameter block, Atari ST disks (`.st`, `.msa`), Amiga disks and hard-disk files

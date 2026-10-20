@@ -636,7 +636,48 @@ checkpoint) stays in the file, named by no slot.
 Every step read as Windows saw it on both versions, and each snapshot's `.avhdx`, opened with its parents, read as the
 disk did when that checkpoint was taken.
 
-## 32. Open questions
+## 32. A Mac system disk: APFS snapshots, the system volume, FileVault (2026-10-20)
+
+A virtual Mac in Parallels 27 on this Apple-silicon laptop, macOS 27.0.1 (26A434) installed from Apple's restore
+image for virtual Macs (`VirtualMac2,1` in Apple's IPSW catalog, 26.6 GB, every file's CRC checked; the restore checks
+Apple's signatures). The VM and the image were deleted after. Its disk is a plain `.hds` file inside the `.hdd`
+bundle, read as a raw image: three APFS containers (iBoot system, the main one, recovery), as on a real Mac.
+
+**Snapshots.** A setup script in the VM wrote test files and took two Time Machine local snapshots
+(`tmutil localsnapshot`) with changes in between and after. Mounting a snapshot to read it is refused to the
+Parallels Tools session (`System Policy: deny fs-snapshot-mount`): it needs Full Disk Access, which a Terminal was
+given. cdexp lists the volume's snapshots from its snapshot metadata tree with name, transaction and creation time,
+and opens each as `LABEL@snapN` (dissect.apfs's `Snapshot.open()`; the object map read is the live volume's, as the
+superblock copy in a snapshot may name blocks reused since). Every test file in each snapshot and in the live volume
+matched macOS's mounted reading. macOS later purged one of the two snapshots; the list read from the disk followed.
+
+A fixture small enough to commit: Time Machine snapshots a disk image's APFS volume too, once its default exclusion is
+removed (`tmutil removeexclusion -v`), though `tmutil setdestination` on a disk image failed (error 45).
+`apfs-snapshots.tar.xz` (334 KB) is a 40 MB image with two snapshots made that way.
+
+**The system volume.** The sealed system snapshot (`com.apple.os.update-...`) and the live system volume open the
+same way. Hashing every file both ways: macOS inside the VM hashed 341,185 files on `/`, cdexp 311,248 in the
+snapshot; the 310,958 both have match, 310,676 the first time. Before that, `/usr/lib/dyld` read empty: dissect.apfs
+1.1's `FileStream._read` advances by the whole read rather than by what the extent gave, so a read crossing an extent
+boundary skips data. dyld's LZVN resource fork has a chunk across its first extent boundary; Apple's own
+libcompression rejected the bytes read there too, so the decoders were not at fault. Fixed upstream (7195ff5bab),
+unreleased; `cdexp/apfsfix.py` reads as that commit does. The 282 other files failed on an empty B-tree node
+(dissect never sets its search result there): the VM was running and decrypting the same container during that
+30-minute run, a stop having been cancelled; all 282 read and matched when read again. Most likely blocks were
+rewritten under the reader; not proven. The empty-node case is now "not found". cdexp's decoding is pure Python
+(dissect.util's LZVN and LZFSE), about 10 MB/s.
+
+**FileVault.** Turned on with `fdesetup enable` (the account from 1Password, the recovery key to a 0600 file never
+shown). Neither the account password nor the recovery key unlocks the Data volume from the disk. Its unlock records
+carry flags (0x49; the volume key 0x29) and HMACs that do not verify with the documented software key, where
+`diskutil`'s software-encrypted volumes have flags 0 and verify: the keys are wrapped with the (virtual) Secure
+Enclave's, as Apple documents for Apple silicon and T2 Macs. cdexp now says so instead of "the password does not
+unlock this APFS volume". The recovery key of a volume encrypted in software (an Intel Mac without T2) is still
+untested. With FileVault turned off again (`fdesetup disable`, which decrypted the volume), the Data volume and its
+snapshots read without a key, as checked above; `fdesetup` reported encryption in progress when it was turned on, so it
+was most likely not encrypted before either (not read then).
+
+## 33. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

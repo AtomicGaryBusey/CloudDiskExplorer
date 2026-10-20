@@ -258,9 +258,10 @@ class App:
         info = next((v for v in self._layout(name)["volumes"] if v["label"] == label), None)
         if info is None:
             raise ApiError(404, f"no volume {label!r} on {name!r}", "no_volume")
-        if info.get("locked") and not allow_locked and label not in cli.load_keys(name):
-            raise ApiError(423, f"volume {label} is {info['encryption']}-encrypted; unlock it with Unlock… in the "
-                                f"GUI or `cdexp unlock {name} -v {label} ...`", "locked")
+        base = label.partition("@snap")[0]   # an APFS snapshot is locked with its volume, and unlocked by it
+        if info.get("locked") and not allow_locked and base not in cli.load_keys(name):
+            raise ApiError(423, f"volume {base} is {info['encryption']}-encrypted; unlock it with Unlock… in the "
+                                f"GUI or `cdexp unlock {name} -v {base} ...`", "locked")
         return self.library.disk(name).volume(label)
 
     # -- unlocking ---------------------------------------------------------------------------
@@ -271,6 +272,7 @@ class App:
         Key material is never echoed: every error message here is fixed text.
         """
         self.volume(name, label, allow_locked=True)  # 404 for unknown disks and volumes
+        label = label.partition("@snap")[0]   # an APFS snapshot's key is its volume's
         if "password" in body:   # an archive's password (zip, 7z), as `cdexp unlock --password-file`
             password = body["password"]
             if set(body) != {"password"} or not isinstance(password, str) or not password or len(password) > MAX_KEY_TEXT:

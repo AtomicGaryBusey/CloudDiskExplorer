@@ -586,6 +586,47 @@ def apfs_volumes(fh) -> list[tuple[int, str, str | None, bool, str | None]]:
     return out
 
 
+MAX_SNAPSHOTS = 1 << 12   # snapshots listed of one volume (macOS keeps at most a few hundred)
+
+
+def _snapshots(volume) -> list:
+    """dissect's Snapshots of an APFS volume, oldest (lowest transaction) first, at most MAX_SNAPSHOTS."""
+    import itertools
+
+    from dissect.apfs.c_apfs import c_apfs
+    from dissect.apfs.cursor import Cursor
+    from dissect.apfs.objects.fs import Snapshot
+    from dissect.apfs.util import parse_fs_object_key
+
+    if not volume.object.apfs_snap_meta_tree_oid:
+        return []
+    found = []
+    for key, value in itertools.islice(Cursor(volume.snap_meta_tree).walk(), 4 * MAX_SNAPSHOTS):
+        xid, kind = parse_fs_object_key(key)
+        if kind == c_apfs.APFS_TYPE.SNAP_METADATA:
+            found.append(Snapshot(volume, xid, value))
+            if len(found) == MAX_SNAPSHOTS:
+                break
+    return sorted(found, key=lambda s: s.xid)
+
+
+def apfs_snapshots(fh, index: int) -> list[tuple[int, str, int | None, int]]:
+    """(number from 1, oldest first; name; creation time in ns since 1970 or None; transaction) of each snapshot of
+    volume `index` of an APFS container. The list is not encrypted, so a locked volume's snapshots are listed too."""
+    from dissect.apfs import APFS
+
+    fh.seek(0)
+    volume = list(APFS(fh).volumes)[index]
+    out = []
+    for n, snap in enumerate(_snapshots(volume), 1):
+        try:
+            name = escape_lone_surrogates(snap.name)
+        except UnicodeDecodeError:
+            name = escape_lone_surrogates(snap.value.name.rstrip(b"\0").decode("utf-8", "surrogateescape"))
+        out.append((n, name, snap.value.create_time or None, snap.xid))
+    return out
+
+
 def unlock_apfs(volume, password: str) -> None:
     """Unlock an encrypted APFS volume (dissect.apfs) with its password or recovery key, after checking the key
     derivation its keybag asks for: each record and all of them together bounded, as the evidence sets them."""
@@ -614,6 +655,16 @@ def unlock_apfs(volume, password: str) -> None:
         total += iterations
     if total > MAX_KEK_ITERATIONS_TOTAL:
         raise AppleError(f"APFS unlock records asking for {total} PBKDF2 iterations in all: more than macOS writes")
+    try:
+        verified = any(kek.verify() for kek in keks)
+    except Exception as exc:
+        raise AppleError(f"a damaged APFS keybag: {exc}") from None
+    if keks and not verified:
+        # A record wrapped in software carries an HMAC its own salt checks (macOS's diskutil and hdiutil write these).
+        # FileVault on a Mac with Apple silicon or a T2 chip, a virtual Mac's included, wraps them with a key of its
+        # Secure Enclave: none checks, and neither the password nor the recovery key unwraps one from the disk alone.
+        raise AppleError("an encrypted APFS volume whose keys are tied to the Mac that encrypted it (its Secure "
+                         "Enclave): neither its password nor its recovery key unlocks it from the disk alone")
     from . import fastcrypto
 
     fastcrypto.patch()   # native AES-XTS for dissect's cipher: about 190 MiB/s here, against 10 without
@@ -626,11 +677,16 @@ def unlock_apfs(volume, password: str) -> None:
 class ApfsFS:
     fs_type = "apfs"
 
-    def __init__(self, fh, index: int, password: str | None = None):
+    def __init__(self, fh, index: int, password: str | None = None, snapshot: int | None = None):
+        """Volume `index` of the container, or its snapshot number `snapshot` (from 1, oldest first): the volume as it
+        was then, read through its object map at the snapshot's transaction."""
         try:
             from dissect.apfs import APFS
         except ImportError:
             raise AppleError('APFS needs dissect.apfs (pip install "CloudDiskExplorer[apple]")') from None
+        from . import apfsfix
+
+        apfsfix.patch()   # dissect.apfs 1.1 misreads a read that crosses from one extent into the next
         fh.seek(0)
         try:
             self.container = APFS(fh)
@@ -642,6 +698,19 @@ class ApfsFS:
             if password is None:
                 raise ApfsLocked("an encrypted APFS volume (FileVault): locked")
             unlock_apfs(self.volume, password)
+        if snapshot is not None:
+            try:
+                snaps = _snapshots(self.volume)
+                if not 1 <= snapshot <= len(snaps):
+                    raise AppleError(f"no snapshot {snapshot} (it has {len(snaps)})")
+                live, self.volume = self.volume, snaps[snapshot - 1].open()
+            except AppleError:
+                raise
+            except Exception as exc:
+                raise AppleError(f"snapshot {snapshot} not readable: {exc}") from None
+            self.volume._cipher = live._cipher     # the snapshot's data is encrypted with the volume's key
+        self._live_omap = live.object.apfs_omap_oid if snapshot is not None else None
+        self.snapshot = snapshot
         self.fh, self.index = fh, index
         self.label = escape_lone_surrogates(self.volume.name or "")
         self._entries: list[Entry] | None = None
@@ -702,6 +771,7 @@ class ApfsFS:
     def describe(self) -> str:
         role = getattr(self.volume, "role", None)
         return (f"APFS volume {self.label!r}" + (f" (role {role})" if role else "")
+                + (f", snapshot {self.snapshot}" if self.snapshot is not None else "")
                 + (", encrypted (FileVault), unlocked" if self.encrypted else ""))
 
     def entries(self) -> list[Entry]:
@@ -710,7 +780,7 @@ class ApfsFS:
             try:   # the object map and file system tree, a level per batch, before the walk (planners.py)
                 from .planners import apfs_metadata
 
-                apfs_metadata(self.fh, self.container, self.volume)
+                apfs_metadata(self.fh, self.container, self.volume, self._live_omap)
             except Exception:
                 pass
             out: list[Entry] = []

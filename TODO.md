@@ -13,6 +13,8 @@ maintainer's (the project owner's) decision first.
 | [libfshfs](https://github.com/libyal/libfshfs) | A resource fork past its eighth extent is read from the data fork's extents overflow records (the fork type in the key is not matched): the fork's bytes from there on are the data fork's, with no error, and the fork reports the data fork's extent count. libfshfs 20260922 | `tests/fixtures/make-mac-xattrs.sh` (`hfs-fragmented.dmg`, `plain.bin`: its fork turns into its data at 64 KiB); canary `tests/test_dmg.py::test_libfshfs_still_misreads_an_overflowing_resource_fork`; workaround: `HfsFS` reads such forks from the catalog itself | Kept to consider; not filed |
 | [libfshfs](https://github.com/libyal/libfshfs) | Decompresses any file with a `com.apple.decmpfs` attribute, ignoring the `UF_COMPRESSED` flag macOS goes by, and refuses one with data in its data fork; the flag is not exposed either | `make-mac-xattrs.sh` (`fake.txt`, `refused.txt`, `refused.bin`); workaround: `apple.hfs_catalog_facts` | Kept to consider; not filed |
 | [dissect.apfs](https://github.com/fox-it/dissect.apfs) | `INode.size` takes the size from any `com.apple.decmpfs` attribute, compressed or not (`open()` checks the flag, so the two disagree), and reads all of an inode's attributes to do so | `make-mac-xattrs.sh` (`fake.txt` on APFS: size 5, reads 0 bytes); workaround: `ApfsFS._size` | Kept to consider; not filed |
+| [dissect.apfs](https://github.com/fox-it/dissect.apfs) | `FileStream._read` advances by the whole read, not by what the extent gave, so a read that starts inside one extent and runs into the next skips the start of the next: wrong data, or a compressed file that fails to decompress (`/usr/lib/dyld` on macOS 27: "Invalid match distance"). dissect.apfs 1.1 | `tests/test_apfsfix.py`; workaround `cdexp/apfsfix.py` | Fixed upstream in 7195ff5bab ("Fix reading large extents (#7)"), not yet released; drop the workaround after the release |
+| [dissect.apfs](https://github.com/fox-it/dissect.apfs) | `BTree._node_search` on a node with no keys raises `UnboundLocalError` (its result is never set); an empty tree's root has none. Seen on a disk read while macOS wrote to it | `tests/test_apfsfix.py`; workaround `cdexp/apfsfix.py` (finds nothing) | Kept to consider; not filed |
 | [dissect.fat](https://github.com/fox-it/dissect.fat) | Ignores the DIR_NTRes case bits (0x08, 0x10), so a lower-case 8.3 name such as `agent.log` shows as `AGENT.LOG` | `tests/test_fat_names.py`; workaround `cdexp/fatfix.py` | Kept to consider; not filed |
 | [dissect.fat](https://github.com/fox-it/dissect.fat) | `iterdir()` of the root yields the volume label entry; callers must check `is_volume_id()` | `tests/test_emoji.py` (`EMOJIFAT` was listed as a file) | Possibly by design; not filed |
 | [dissect.ntfs](https://github.com/fox-it/dissect.ntfs), [dissect.volume](https://github.com/fox-it/dissect.volume), [dissect.xfs](https://github.com/fox-it/dissect.xfs), [dissect.util](https://github.com/fox-it/dissect.util) | Pull requests for the issues already filed (#60, #67, #55, #144; evidence on dissect.ntfs#59) | Our workarounds in `cdexp/*fix.py` | Issues filed; pull requests need Fox-IT's CLA |
@@ -123,18 +125,23 @@ multi-FILE cue sheets from real rips. (CD-Extra second-session data: done in ste
 Step 3 done (2026-10-13): DMG with HFS+ and APFS; sparse images, sparse bundles and segmented DMGs on 2026-10-18
 (each disk checked whole against macOS's own reading of the attached image); encrypted DMGs, sparse images and sparse
 bundles on 2026-10-18 (`cdexp unlock DISK -v image`, and the GUI's Image password; checked the same way). Still open
-there: keys wrapped with 3DES or opening by certificate (no sample), real Mac system disks. Extended attributes and
+there: keys wrapped with 3DES or opening by certificate (no sample). Extended attributes and
 resource forks on HFS+ and APFS done 2026-10-18 (with compressed HFS+ files, which were left out of the listing).
-Encrypted APFS volumes (FileVault) done 2026-10-18; the recovery key is untested (no sample): macOS makes a personal
-recovery key only for a FileVault startup volume (`fdesetup changerecovery`, as root), so a sample needs the macOS VM
-of "real Mac system disks". dissect.apfs tries every unlock record of the volume with the string given, the recovery
-key's included, so it is expected to work; not shown. An HFS+ catalog continuing in the extents overflow file: checked
-2026-10-19 on a volume macOS wrote (`make-hfs-catalog-overflow.sh`). APFS snapshots: not read yet (dissect.apfs lists and opens
-them). No test volume: on macOS 27 `fs_snapshot_create` is refused even to root on a disk image of our own (it needs an
-Apple-private entitlement; `apfs_systemsnapshot` and `bless --create-snapshot` need Authenticated Root Volume disabled,
-and `tmutil localsnapshot` snapshots every volume in the Time Machine set), and Apple's cryptex images have none (checked
-2026-10-20). A snapshot made by macOS needs the macOS VM of "real Mac system disks". A bare APFS container (no partition
-map) read since 2026-10-20.
+Encrypted APFS volumes (FileVault) done 2026-10-18. An HFS+ catalog continuing in the extents overflow file: checked
+2026-10-19 on a volume macOS wrote (`make-hfs-catalog-overflow.sh`). A bare APFS container (no partition map) read since
+2026-10-20. **2026-10-20, a Mac system disk** (macOS 27.0.1 in a Parallels virtual Mac on Apple silicon, deleted
+after): every file of the sealed system volume's snapshot that both sides read, 310,676, matches macOS's own hashes
+inside the VM, after fixing a dissect.apfs read across extents (`cdexp/apfsfix.py`). **APFS snapshots** are read
+(`LABEL@snapN`, oldest first): Time Machine local snapshots of the Data volume checked against macOS's mounted
+reading, and `apfs-snapshots.tar.xz`, a 40 MB image with two snapshots macOS took (`make-apfs-snapshots.sh`: Time
+Machine snapshots a disk image's volume once its exclusion is removed; `fs_snapshot_create` itself needs an
+Apple-private entitlement even as root). **FileVault on that Mac cannot be read from its disk, by design**: the
+unlock records are wrapped with a key of its (virtual) Secure Enclave, so neither the password nor the recovery key
+`fdesetup` wrote unlocks them, and cdexp says so. Still open: a recovery key for a volume encrypted in software (a
+startup volume of an Intel Mac without a T2 chip: no sample here), keys wrapped with 3DES or opening by certificate
+(no sample). LZVN and LZFSE are decoded in pure Python (dissect.util): about 10 MB/s, so a whole system volume takes
+30 minutes to hash; a native decoder would help (the `lzfse` package's LZVN path refused a raw decmpfs chunk wrapped
+in a `bvxn` block, not looked into).
 Step 4: NRG and CCD done (2026-10-13), and later-session data tracks (CD-Extra) for MDS and CCD, then NRG and
 CUE (2026-10-17; a cue sheet's sessions need a FILE per session, as in redump's dumps). Still to do: a real
 multi-session NRG or cue sheet from Nero, ImgBurn or redump to check against (the test images are our own, read the

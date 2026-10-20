@@ -5,6 +5,22 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### APFS snapshots, and a Mac system disk
+- **New:** APFS snapshots (Time Machine's local snapshots, a sealed system volume's) are listed under their volume in
+  `info` and the GUI, with name and creation time, and open as `LABEL@snapN`, oldest first, as the volume was then:
+  `ls`, `cat`, `cp`, `diff` between two, the GUI. A FileVault volume's snapshots open with its saved password; while
+  it is locked they are listed locked, and Unlock… on one unlocks the volume. Checked on a macOS 27 virtual Mac
+  (Time Machine snapshots of its Data volume) and on `apfs-snapshots.tar.xz`, an image with two snapshots macOS took:
+  every file as macOS read it.
+- **Fixed:** a read crossing from one APFS extent into the next skipped data (a dissect.apfs 1.1 bug, fixed upstream
+  but not released): large or fragmented files read wrong, and compressed ones failed ("Invalid match distance"), such
+  as `/usr/lib/dyld` on macOS 27. With the fix, all 310,676 files of a macOS 27 system volume that cdexp and macOS
+  both read match. An empty B-tree node no longer ends a read with an internal error.
+- FileVault on a Mac with Apple silicon or a T2 chip (a virtual Mac's too) cannot be unlocked from the disk: the keys
+  are tied to its Secure Enclave. Such a volume is now said to be so, rather than "the password does not unlock".
+- GUI: a long volume label (`0:apfs0@snap1`) wraps before its `@` instead of pushing the buttons out of a narrow pane;
+  "1 extended attribute, which is not listed below".
+
 ### A bare APFS container
 - **Fixed:** an APFS container with no partition map around it (a `dd` of a Mac's container disk, `/dev/diskN`, or one of
   Apple's cryptex images) was listed as a whole disk with no file system; its volumes are now listed and read. Checked

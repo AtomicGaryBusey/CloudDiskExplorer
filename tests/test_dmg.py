@@ -663,6 +663,27 @@ def test_gui_unlocks_an_encrypted_apfs_volume(apfs_encrypted, env, server):  # n
     server.json("POST", f"/api/disks/gui-mac/volumes/{plain['label']}/unlock", {"password": "x"}, expect=409)
 
 
+def test_gui_snapshot_of_a_locked_apfs_volume_is_unlocked_by_its_volume(apfs_encrypted, env, server, monkeypatch):  # noqa: F811
+    """A locked volume's snapshots are listed locked; the message names the volume to unlock, and Unlock… on a
+    snapshot unlocks its volume. (No fixture has an encrypted volume with snapshots: the list is stood in for.)"""
+    from cdexp import apple
+
+    real = apple.apfs_snapshots
+    monkeypatch.setattr(apple, "apfs_snapshots", lambda fh, index: real(fh, index) or [(1, "stand-in", None, 9)])
+    server.json("POST", "/api/disks", {"name": "gui-locked-snaps", "url": str(apfs_encrypted)}, expect=201)
+    vols = server.json("GET", "/api/disks/gui-locked-snaps")["volumes"]
+    sealed = next(v for v in vols if "'ENC'" in v["description"])["label"]
+    snap = next(v for v in vols if v["label"] == f"{sealed}@snap1")
+    assert snap["locked"] and f"unlock volume {sealed} to read it" in snap["description"]
+    base = f"/api/disks/gui-locked-snaps/volumes/{sealed}@snap1"
+    locked = server.json("GET", f"{base}/ls?path=/", expect=423)
+    assert f"-v {sealed} ..." in locked["error"] and "@snap" not in locked["error"]
+    assert server.json("POST", f"{base}/unlock", {"password": APFS_ENC["password"]})["encryption"] == "apfs"
+    vols = server.json("GET", "/api/disks/gui-locked-snaps")["volumes"]
+    assert not next(v for v in vols if v["label"] == sealed)["locked"]
+    assert not next(v for v in vols if v["label"] == f"{sealed}@snap1")["locked"]
+
+
 def test_apfs_key_derivation_is_bounded_before_any_work(monkeypatch):
     """The unlock records' iteration counts come from the evidence: one record, or all together, past the bound is
     refused before a password is tried."""
@@ -672,8 +693,14 @@ def test_apfs_key_derivation_is_bounded_before_any_work(monkeypatch):
 
     monkeypatch.setattr(apple, "_check_keybags", lambda _v: True)   # the extents: test_apfs_keybag_extents_...
 
+    class Kek(dict):
+        verified = True
+
+        def verify(self):
+            return self.verified
+
     def volume(*counts):
-        keks = [{"blob": {"iterations": SimpleNamespace(native=n)}} for n in counts]
+        keks = [Kek(blob={"iterations": SimpleNamespace(native=n)}) for n in counts]
         tried = []
         keybag = SimpleNamespace(keks=lambda: iter(keks))
         container = SimpleNamespace(keybag=SimpleNamespace(vek=lambda _u: object()))
@@ -697,6 +724,128 @@ def test_apfs_key_derivation_is_bounded_before_any_work(monkeypatch):
     v, tried = volume(500_000, 500_000)
     apple.unlock_apfs(v, "pw")
     assert tried == ["pw"]
+
+
+def test_apfs_keys_tied_to_a_secure_enclave_are_said_so(monkeypatch):
+    """FileVault on a Mac with Apple silicon or a T2 chip (a virtual Mac's too: macOS 27 in Parallels) wraps the unlock
+    records with a key of its Secure Enclave: none passes the HMAC that a record wrapped in software carries, and the
+    right password and recovery key both fail. That is said, rather than "the password does not unlock" it."""
+    from types import SimpleNamespace
+
+    from cdexp import apple
+
+    monkeypatch.setattr(apple, "_check_keybags", lambda _v: True)
+    blob = {"blob": {"iterations": SimpleNamespace(native=500_000)}}
+    tried = []
+
+    class Kek(dict):
+        def __init__(self, verified):
+            super().__init__(blob)
+            self.verified = verified
+
+        def verify(self):
+            return self.verified
+
+    def volume(*verified):
+        keks = [Kek(v) for v in verified]
+        return SimpleNamespace(keybag=SimpleNamespace(keks=lambda: iter(keks)),
+                               container=SimpleNamespace(keybag=SimpleNamespace(vek=lambda _u: object())),
+                               object=SimpleNamespace(apfs_vol_uuid=b"u"), unlock=tried.append)
+
+    with pytest.raises(apple.AppleError, match="tied to the Mac that encrypted it .its Secure Enclave."):
+        apple.unlock_apfs(volume(False, False), "pw")
+    assert tried == []
+    apple.unlock_apfs(volume(False, True), "pw")    # one record a password can open is enough to try
+    assert tried == ["pw"]
+
+
+# -- APFS snapshots ------------------------------------------------------------------------------------------------
+#
+# tests/fixtures/apfs-snapshots.tar.xz (make-apfs-snapshots.sh, in a macOS 27 virtual Mac): a 40 MB APFS disk image
+# whose volume has two Time Machine local snapshots macOS took, with files changed, removed and added in between and
+# after. apfs-snapshots.json has what macOS read in each snapshot (mounted read-only) and in the live volume.
+
+APFS_SNAP = json.loads((FIXTURES / "apfs-snapshots.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def apfs_snapshots(tmp_path_factory):
+    out = tmp_path_factory.mktemp("apfs-snapshots")
+    with lzma.open(FIXTURES / "apfs-snapshots.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(out, filter="data")
+    return out / "apfs-snapshots.dmg"
+
+
+def _files(volume, disk, tmp_path) -> dict:
+    """{path: SHA-256} of every file in a volume but macOS's own .fseventsd."""
+    db = tmp_path / f"index-{volume.label.replace(':', '_').replace('@', '_')}.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    paths = [e.path for e in volume.fs.entries() if e.kind == "file" and not e.path.startswith("/.fseventsd/")]
+    return {p: hashlib.sha256(b"".join(files.stream(volume, disk, idx.lookup(p)))).hexdigest() for p in paths}
+
+
+def test_apfs_snapshots_are_listed_oldest_first(apfs_snapshots, capsys):
+    from cdexp.apple import apfs_snapshots as listed
+
+    disk = cli.open_any(str(apfs_snapshots))
+    volume = next(v for v in volumes(disk) if f"'{APFS_SNAP['volume']}'" in v.description)
+    found = listed(volume.fh, int(volume.tree[5:]))
+    assert [(n, name, xid) for n, name, _, xid in found] == [
+        (i, s["name"], s["xid"]) for i, s in enumerate(APFS_SNAP["snapshots"], 1)]
+    assert all(created for _, _, created, _ in found)
+    cli.main(["info", str(apfs_snapshots)])
+    out = capsys.readouterr().out
+    assert (f"[{volume.label}@snap2] APFS snapshot '{APFS_SNAP['snapshots'][1]['name']}' of volume {volume.label}, "
+            "created 2026-10-20T20:03:46Z") in out
+
+
+def test_each_apfs_snapshot_reads_as_macos_read_it(apfs_snapshots, tmp_path):
+    disk = cli.open_any(str(apfs_snapshots))
+    label = next(v.label for v in volumes(disk) if f"'{APFS_SNAP['volume']}'" in v.description)
+    for n, snap in enumerate(APFS_SNAP["snapshots"], 1):
+        volume = get_volume(disk, f"{label}@snap{n}")
+        assert volume.fs.describe() == f"APFS volume {APFS_SNAP['volume']!r}, snapshot {n}"
+        assert _files(volume, disk, tmp_path) == snap["files"]
+    assert _files(get_volume(disk, label), disk, tmp_path) == APFS_SNAP["live"]
+    with pytest.raises(KeyError, match="no snapshot 3 .it has 2."):
+        get_volume(disk, f"{label}@snap3")
+
+
+def test_apfs_snapshots_from_the_cli(apfs_snapshots, env, capsysbinary):  # noqa: F811
+    cli.main(["add", "snaps", str(apfs_snapshots)])
+    disk = cli.open_any(str(apfs_snapshots))
+    label = next(v.label for v in volumes(disk) if f"'{APFS_SNAP['volume']}'" in v.description)
+    x = APFS_SNAP["xattr"]
+    capsysbinary.readouterr()
+    cli.main(["cat", "snaps", "-v", f"{label}@snap1", f"{x['path']}:{x['name']}"])
+    assert capsysbinary.readouterr().out == x["value"].encode()
+    big = {}
+    for n in (1, 2):
+        cli.main(["cat", "snaps", "-v", f"{label}@snap{n}", "/docs/big.bin"])
+        big[n] = capsysbinary.readouterr().out
+    start, end = APFS_SNAP["big_bin_changed"]
+    changed = [i for i, (a, b) in enumerate(zip(big[1], big[2])) if a != b]
+    assert len(big[1]) == len(big[2]) == 300000 and start <= changed[0] and changed[-1] < end
+    cli.main(["diff", "snaps", "snaps", "-a", f"{label}@snap1", "-b", f"{label}@snap2"])
+    captured = capsysbinary.readouterr()
+    out = captured.out.decode()
+    assert "1 added, 1 removed, 2 modified" in captured.err.decode()
+    assert "- /gone.txt" in out and "+ /new.txt" in out and "M /a.txt" in out and "M /docs/big.bin" in out
+
+
+def test_gui_lists_and_reads_apfs_snapshots(apfs_snapshots, env, server):  # noqa: F811
+    server.json("POST", "/api/disks", {"name": "gui-snaps", "url": str(apfs_snapshots)}, expect=201)
+    vols = server.json("GET", "/api/disks/gui-snaps")["volumes"]
+    snaps = [v for v in vols if "@snap" in v["label"]]
+    assert [APFS_SNAP["snapshots"][i]["name"] in s["description"] for i, s in enumerate(snaps)] == [True, True]
+    label = snaps[0]["label"]
+    job = server.json("POST", f"/api/disks/gui-snaps/volumes/{label}/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    names = {row["name"] for row in server.json("GET", vol_url("gui-snaps", label, "ls", path="/"))}
+    assert {"a.txt", "gone.txt", "docs"} <= names and "new.txt" not in names
+    response, raw = server.request("GET", vol_url("gui-snaps", label, "download", path="/a.txt"))
+    assert response.status == 200 and hashlib.sha256(raw).hexdigest() == APFS_SNAP["snapshots"][0]["files"]["/a.txt"]
 
 
 def test_apfs_keybag_extents_are_bounded_before_they_are_read(apfs_encrypted):

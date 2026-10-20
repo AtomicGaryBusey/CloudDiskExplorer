@@ -116,7 +116,11 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
             return (
               <tr key={v.label} style={{ borderTop: "1px solid var(--colorNeutralStroke2)" }}>
                 <td style={{ padding: "6px 12px 6px 0" }} className="mono">
-                  {locked && <LockClosed16Regular className="icon-locked" aria-label="Locked" />} {printable(v.label)}
+                  {locked && <LockClosed16Regular className="icon-locked" aria-label="Locked" />}{" "}
+                  {/* A snapshot's label (0:apfs0@snap1) may break before its "@" in a narrow pane. */}
+                  {printable(v.label).split("@").map((part, i) => (
+                    <span key={i}>{i > 0 && <><wbr />@</>}{part}</span>
+                  ))}
                 </td>
                 <td style={{ padding: "6px 12px 6px 0" }}>
                   {locked ? `${v.encryption === "bitlocker" ? "BitLocker" : v.encryption === "archive" ? "Archive" : v.encryption === "apfs" ? "FileVault" : "LUKS"}, locked` : fsLabel(v.fs_type)}

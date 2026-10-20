@@ -113,12 +113,14 @@ def _btree_records(node: bytes):
     return level, records
 
 
-def apfs_metadata(fh, container, volume) -> int:
+def apfs_metadata(fh, container, volume, omap_oid: int | None = None) -> int:
     """Prefetch an APFS volume's object map and file system tree, one B-tree level per batch: dissect.apfs walks
     the tree a node at a time as it lists each directory and looks up each inode. The object map is a physical
     tree (child pointers are block numbers); the file system tree's child pointers are virtual object IDs, mapped
     to blocks by the object map (the newest mapping not after the volume's transaction), unless the volume says
-    the tree is physical. Returns the number of nodes fetched."""
+    the tree is physical. `omap_oid` is the object map to read instead of the volume's own: a snapshot's superblock
+    copy names the object map as it was then, whose block may since have been reused; the live one maps the snapshot's
+    transaction too. Returns the number of nodes fetched."""
     block = container.block_size
     if not 4096 <= block <= 65536:
         return 0
@@ -154,7 +156,7 @@ def apfs_metadata(fh, container, volume) -> int:
             level = sorted(children)
 
     sb = volume.object
-    omap_block = read(sb.apfs_omap_oid)
+    omap_block = read(omap_oid or sb.apfs_omap_oid)
     if len(omap_block) < 56:
         return 0
     newest: dict[int, tuple[int, int]] = {}   # oid -> (xid, block)

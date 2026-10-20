@@ -1,0 +1,31 @@
+{
+  "volume": "SnapFix",
+  "snapshots": [
+    {
+      "name": "com.apple.TimeMachine.2026-10-20-130340.local",
+      "xid": 5,
+      "files": {
+        "/a.txt": "dbcdb1f658e3f2220d1c09474ff99a91b2b19a0bf81e6cde1a3814d5bc35c6d9",
+        "/gone.txt": "e83b60886c9ebe3ac99d1c61cac7e379c67e0dbb6330b736ff57a434c077a492",
+        "/docs/big.bin": "6ffefb0b42d6c9ab84e2cd39357c04b4e612564e173e0d6505d7ba522c2628f4",
+        "/docs/kept.txt": "78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b"
+      }
+    },
+    {
+      "name": "com.apple.TimeMachine.2026-10-20-130346.local",
+      "xid": 7,
+      "files": {
+        "/a.txt": "ef9a1e40cca329a5df259547dfd70c843e9a508270771089b33ea8addf023b3b",
+        "/new.txt": "7027ac226ceb236afb2afec8aa46227c376b18c813ab95c32f5f41cd2af341bb",
+        "/docs/big.bin": "e0714eabd768bbaf77a96192b48c66a0612b96b699dcb2643919d881aa227068",
+        "/docs/kept.txt": "78051faade059d70866df6a3fb83ef348721fd74a87e93ef95c493f87d0d236b"
+      }
+    }
+  ],
+  "live": {
+    "/a.txt": "a1638690a3482f0eda45aa1819e8a0b568ca496c2f394e26f79c6fe805af10e3",
+    "/new.txt": "7027ac226ceb236afb2afec8aa46227c376b18c813ab95c32f5f41cd2af341bb"
+  },
+  "xattr": {"path": "/a.txt", "name": "com.example.note", "value": "first"},
+  "big_bin_changed": [40960, 61440]
+}
