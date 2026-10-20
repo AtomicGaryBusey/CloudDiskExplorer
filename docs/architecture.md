@@ -230,8 +230,11 @@ waited for, not fetched twice (`_inflight` events). A response must be `206` wit
 requested length.
 
 **Retries and errors.** Each request is tried up to 5 times, with backoff of 0.5, 1, 2 and 4
-seconds. `429`, `500` and `503` responses and network errors (`requests.RequestException`) are
-retried. Any other status of 400 or more fails at once, without retries. Failures raise
+seconds, or as long as a `Retry-After` in seconds asks (at most 60). `408`, `429`, `500`, `502`, `503`
+and `504` responses (those Azure's own SDKs retry) and network errors (`requests.RequestException`,
+which includes a body cut short) are retried. Any other status of 400 or more fails at once, without
+retries. A file `cp` cannot read is named on standard error, left out of the manifest and removed,
+and `cp` exits 1 (`tests/test_blob.py`). Failures raise
 `blob.RemoteError` (an `OSError`), whose message never contains a SAS token: it names the URL
 without its query string, adds a hint for 403 (`the SAS may have expired or been revoked`) and
 404 (`blob not found`) and 412 (`the blob changed since it was opened`), and passes `requests` exception

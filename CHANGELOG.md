@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Remote reads: more retries
+- HTTP 408, 502 and 504 are retried like 429, 500 and 503 (Azure's own SDKs retry them; a gateway's 502 used to end
+  the read at once), and a `Retry-After` in seconds is waited for (at most 60 s) instead of the usual back-off.
+- Checked how `cp` behaves when a remote source fails part way (after an export from an Azure snapshot appeared to
+  skip a file: its error and exit status had been cut off by `| tail -1`): a failed file is named, removed and left
+  out of the manifest, and `cp` exits 1; a body cut short and transient errors are retried. Tests for all of it.
+
 ### VHD Sets with checkpoints; dedup far writes on Server 2022 and 2025
 - **Fixed:** a Hyper-V VHD Set with checkpoints could not be opened ("the set header names its current file with 0
   bytes at 0"). The set header holds a table of slots, reused out of order; the current file's name was read from the

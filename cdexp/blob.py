@@ -42,6 +42,10 @@ READAHEAD = 1 << 20
 MAX_REQUEST = 4 << 20
 DEFAULT_WORKERS = 16
 RETRIES = 5
+# Answers worth another try, as Azure's own SDKs retry them: a timeout, throttling, and a server or gateway that failed
+# for now. A Retry-After in seconds is waited for (up to MAX_RETRY_AFTER) instead of the usual back-off.
+RETRY_STATUS = (408, 429, 500, 502, 503, 504)
+MAX_RETRY_AFTER = 60
 PREFETCH_BATCH = 1 << 16   # pages per prefetch pass (4 GiB at 64 KiB), so a huge range never becomes one huge set
 
 
@@ -321,12 +325,16 @@ class RemoteDisk(io.RawIOBase):
         for attempt in range(RETRIES):
             start = time.perf_counter()
             status = None
+            wait = 0.5 * 2**attempt
             try:
                 proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None
                 response = self._session.request(method, url or self.url, headers=headers, timeout=(10, 30))
                 status = response.status_code
-                if status in (429, 500, 503) and attempt < RETRIES - 1:
+                if status in RETRY_STATUS and attempt < RETRIES - 1:
                     last_error = f"HTTP {status}"
+                    after = response.headers.get("Retry-After", "")
+                    if after.isdigit():
+                        wait = min(int(after), MAX_RETRY_AFTER)
                 elif status >= 400:
                     hint = {403: " (the SAS or signed URL may have expired or been revoked)", 404: " (blob not found)",
                             412: " (the blob changed since it was opened: its ETag is no longer the one read first)",
@@ -356,7 +364,7 @@ class RemoteDisk(io.RawIOBase):
                     raise RemoteError(f"request to {target} failed: {last_error}") from None
             finally:
                 self._log(method, byte_range, status, time.perf_counter() - start, headers)
-            time.sleep(0.5 * 2**attempt)
+            time.sleep(wait)
         raise RemoteError(f"giving up on {target} after {RETRIES} attempts: {last_error}")
 
     def _log(self, method, byte_range, status, seconds, headers):

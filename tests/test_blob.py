@@ -93,3 +93,130 @@ def test_connection_failures_are_described_in_words(monkeypatch):
     assert "SECRET" not in str(raised.value) and "HTTPSConnectionPool" not in str(raised.value)
     with pytest.raises(blob.RemoteError, match="127.0.0.1 refused the connection"):
         RemoteDisk("http://127.0.0.1:9/disk.vhd")
+
+
+def _faulty_server(path, fault):
+    """Serve `path` with Range support; fault(n, range) for the nth GET (from 1) returns None to answer normally, an
+    HTTP status (with Retry-After: 1 for 429) to fail it, or "cut" to send half the body and close the connection."""
+    import http.server
+    import re
+    import threading
+
+    gets = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(path.stat().st_size))
+            self.end_headers()
+
+        def do_GET(self):
+            gets.append(self.headers.get("Range"))
+            what = fault(len(gets), self.headers.get("Range"))
+            start, end = map(int, re.match(r"bytes=(\d+)-(\d+)", self.headers["Range"]).groups())
+            data = path.read_bytes()[start:end + 1]
+            if isinstance(what, int):
+                self.send_response(what)
+                if what == 429:
+                    self.send_header("Retry-After", "1")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(206)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            if what == "cut":
+                self.wfile.write(data[:len(data) // 2])
+                self.wfile.flush()
+                self.connection.shutdown(2)
+                return
+            self.wfile.write(data)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_port}/disk.img", gets
+
+
+def test_transient_failures_are_retried_and_a_cut_body_is_not_data(tmp_path, monkeypatch):
+    """Throttling (429, waiting as long as its Retry-After says), a timeout (408), a failing gateway or server (502,
+    503, 504) and a body cut short are each tried again; the bytes read are the image's."""
+    from cdexp import blob
+
+    waits = []
+    monkeypatch.setattr(blob.time, "sleep", waits.append)
+    data = os.urandom(3 * 1024 * 1024 + 5)
+    image = tmp_path / "img"
+    image.write_bytes(data)
+    plan, faulted = [429, 408, 502, 503, "cut", 504], {}
+
+    def fault(n, byte_range):   # the first attempt at each of six ranges fails, one way each; its retry succeeds
+        if byte_range not in faulted and len(faulted) < len(plan):
+            faulted[byte_range] = plan[len(faulted)]
+            return faulted[byte_range]
+        return None
+    server, url, gets = _faulty_server(image, fault)
+    try:
+        disk = RemoteDisk(url, cache_dir=tmp_path / "cache", page=64 * 1024, readahead=256 * 1024)
+        for offset, length in [(0, 300_000), (1_000_000, 1_500_000), (len(data) - 10, 10)]:
+            disk.seek(offset)
+            assert disk.read(length) == data[offset:offset + length]
+        disk.close()
+    finally:
+        server.shutdown()
+    assert list(faulted.values()) == plan and len(gets) >= len(faulted) * 2
+    assert 1 in waits   # 429's Retry-After: 1, in place of the 0.5 s back-off
+
+
+def test_a_lasting_failure_is_reported_after_the_retries(tmp_path, monkeypatch):
+    import pytest
+
+    from cdexp import blob
+
+    monkeypatch.setattr(blob.time, "sleep", lambda _s: None)
+    image = tmp_path / "img"
+    image.write_bytes(os.urandom(1024 * 1024))
+    server, url, gets = _faulty_server(image, lambda n, r: 502)
+    try:
+        disk = RemoteDisk(url, cache_dir=tmp_path / "cache", page=64 * 1024)
+        with pytest.raises(blob.RemoteError, match="HTTP 502"):
+            disk.read(4096)
+    finally:
+        server.shutdown()
+    assert len(gets) == blob.RETRIES
+
+
+def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fat_image, capsys):
+    """A source that stops answering part way through a copy: the file read before is kept and in the manifest, the
+    one that failed is named, left out of the manifest and removed, and cp exits 1. (A run whose messages and exit
+    status are thrown away, as `| tail -1` does, can look like a copy that skipped a file without a word.)"""
+    import csv
+
+    import pytest
+
+    from cdexp import blob, cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(blob.time, "sleep", lambda _s: None)
+    dead = []
+    server, url, gets = _faulty_server(fat_image, lambda n, r: 500 if dead else None)
+    out = tmp_path / "out"
+    try:
+        cli.main(["cat", url, "/Windows/System32/hello.txt"])   # indexed and read while the source answers: cached
+        capsys.readouterr()
+        dead.append(True)
+        with pytest.raises(SystemExit) as exited:
+            cli.main(["cp", url, "/Windows/System32/hello.txt", "/big.bin", "-o", str(out)])
+    finally:
+        server.shutdown()
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert "! /big.bin: HTTP 500" in err and "the partial copy was removed" in err
+    assert "warning: 1 file(s) failed" in err
+    rows = list(csv.DictReader(open(out / "cdexp-manifest.csv", encoding="utf-8")))
+    assert [r["path"] for r in rows] == ["/Windows/System32/hello.txt"]
+    assert (out / "Windows" / "System32" / "hello.txt").read_text() == "hello from fat\n"
+    assert not (out / "big.bin").exists()
