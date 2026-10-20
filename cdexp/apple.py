@@ -4,8 +4,7 @@ HFS+ (and HFS) is read with libfshfs by Joachim Metz (LGPL-3.0, "experimental");
 for it. APFS is read with dissect.apfs by Fox-IT (AGPL-3.0). An APFS container usually holds several volumes
 (a Mac's system disk: Macintosh HD, Data, Preboot, Recovery, VM); each is listed as its own volume.
 
-Both are optional (`pip install "CloudDiskExplorer[apple]"`). Not yet: HFS+ resource forks and extended
-attributes in the index, encrypted APFS volumes (listed with a reason), APFS snapshots.
+Both are optional (`pip install "CloudDiskExplorer[apple]"`). Not yet: APFS snapshots.
 """
 
 from __future__ import annotations

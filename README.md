@@ -187,7 +187,8 @@ cdexp add clone 'optical:disc.img+disc.ccd'           # CloneCD; a Nero .nrg ope
 Apple disk images (DMG) work the same way: the chunk tables are read from the end of the file and only
 the compressed chunks a read touches are fetched and decompressed (raw, ADC, zlib, bzip2, LZFSE, LZMA).
 Inside, HFS+ is read with libfshfs and APFS with dissect.apfs; each volume of an APFS container is its own
-volume (`0:apfs0`, ...). Install with `pip install "CloudDiskExplorer[apple]"`. Reading one small file from
+volume (`0:apfs0`, ...), also in a bare container with no partition map (a `dd` of a Mac's container disk).
+Install with `pip install "CloudDiskExplorer[apple]"`. Reading one small file from
 a 201 MiB compressed DMG over HTTP fetched 3.1 MiB. Sparse images (`.sparseimage`), sparse bundles (the
 `.sparsebundle` folder, or its `Info.plist` path or URL; bands are fetched beside it) and segmented DMGs (`X.dmg` with
 its `X.002.dmgpart` ... beside it) are read too. Encrypted DMGs, sparse images and sparse bundles (AES-128 and

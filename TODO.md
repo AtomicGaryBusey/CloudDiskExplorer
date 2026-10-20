@@ -129,7 +129,12 @@ Encrypted APFS volumes (FileVault) done 2026-10-18; the recovery key is untested
 recovery key only for a FileVault startup volume (`fdesetup changerecovery`, as root), so a sample needs the macOS VM
 of "real Mac system disks". dissect.apfs tries every unlock record of the volume with the string given, the recovery
 key's included, so it is expected to work; not shown. An HFS+ catalog continuing in the extents overflow file: checked
-2026-10-19 on a volume macOS wrote (`make-hfs-catalog-overflow.sh`).
+2026-10-19 on a volume macOS wrote (`make-hfs-catalog-overflow.sh`). APFS snapshots: not read yet (dissect.apfs lists and opens
+them). No test volume: on macOS 27 `fs_snapshot_create` is refused even to root on a disk image of our own (it needs an
+Apple-private entitlement; `apfs_systemsnapshot` and `bless --create-snapshot` need Authenticated Root Volume disabled,
+and `tmutil localsnapshot` snapshots every volume in the Time Machine set), and Apple's cryptex images have none (checked
+2026-10-20). A snapshot made by macOS needs the macOS VM of "real Mac system disks". A bare APFS container (no partition
+map) read since 2026-10-20.
 Step 4: NRG and CCD done (2026-10-13), and later-session data tracks (CD-Extra) for MDS and CCD, then NRG and
 CUE (2026-10-17; a cue sheet's sessions need a FILE per session, as in redump's dumps). Still to do: a real
 multi-session NRG or cue sheet from Nero, ImgBurn or redump to check against (the test images are our own, read the

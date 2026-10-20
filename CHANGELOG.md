@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### A bare APFS container
+- **Fixed:** an APFS container with no partition map around it (a `dd` of a Mac's container disk, `/dev/diskN`, or one of
+  Apple's cryptex images) was listed as a whole disk with no file system; its volumes are now listed and read. Checked
+  on two of Apple's cryptex images from this Mac (sealed volumes, 15 and 359 files): every file matches macOS's reading
+  of the attached image.
+
 ### Remote reads: more retries
 - HTTP 408, 502 and 504 are retried like 429, 500 and 503 (Azure's own SDKs retry them; a gateway's 502 used to end
   the read at once), and a `Retry-After` in seconds is waited for (at most 60 s) instead of the usual back-off.

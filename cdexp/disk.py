@@ -414,6 +414,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         if not raw_trees:
             what = f"whole disk (partition table not readable: {problem})" if problem else "whole disk"
             result.append(Volume("0", 0, usable, what, SubFile(disk, 0, usable)))
+            # A bare APFS container (a dd of a Mac's container disk, Apple's cryptex images): its volumes
+            result.extend(_apfs_volumes(result[-1]))
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
         desc = f"type={part.type}{name}"

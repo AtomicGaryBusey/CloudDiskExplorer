@@ -66,6 +66,22 @@ def test_apfs_volumes_are_listed_with_names(env):  # noqa: F811
     assert any("APFS container" in v.description for v in vols)
 
 
+def test_a_bare_apfs_container_lists_its_volumes(env, tmp_path):  # noqa: F811
+    # No partition map: a dd of a Mac's APFS container disk (/dev/diskN), or one of Apple's cryptex images.
+    container = next(v for v in volumes(cli.open_any(str(FIXTURES / "dmg-apfs-lzfse.dmg"))) if "APFS container" in
+                     v.description)
+    container.fh.seek(0)
+    (tmp_path / "container.img").write_bytes(container.fh.read(container.size))
+    disk = cli.open_any(str(tmp_path / "container.img"))
+    apfs = [v for v in volumes(disk) if v.fs_type == "apfs"]
+    assert [v.label for v in apfs] == ["0:apfs0"] and "TULFO" in apfs[0].description
+    volume = get_volume(disk, "0:apfs0")
+    index.build_index(volume, disk, tmp_path / "index.db", log=lambda *_: None)
+    idx = index.open_index(tmp_path / "index.db")
+    for path, content in CONTENT.items():
+        assert b"".join(files.stream(volume, disk, idx.lookup(path))) == content, path
+
+
 def test_encrypted_dmg_without_its_password_says_how_to_unlock_it(env):  # noqa: F811
     with pytest.raises(applecrypt.ImageLocked, match=r"encrypted Apple disk image \(AES-128\).*cdexp unlock DISK -v image"):
         cli.open_any(str(FIXTURES / "dmg-encrypted.dmg"))
