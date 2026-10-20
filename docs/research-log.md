@@ -583,7 +583,28 @@ reparse data, the stream maps and the chunks. What the test volumes added:
 
 Every file on both volumes matched Windows' hash. Details: [findings](findings/data-deduplication.md).
 
-## 30. Open questions
+## 30. An HFS+ catalog in the extents overflow file (2026-10-19)
+
+A volume header holds eight extents of the catalog; past them, the catalog's extents are in the extents overflow file
+under file ID 4. That case is reached when the catalog grows on a volume whose free space is in small pieces. Made with
+macOS only (`tests/fixtures/make-hfs-catalog-overflow.sh`): a 16 MB HFS+ volume filled with 4 KiB files, every other
+one deleted, then 6,000 empty files with long names. The catalog grew to 1,159 blocks, 317 of them in the header's
+eight extents and the rest in 106 overflow records (842 extents).
+
+- libfshfs (20260922) lists all 7,826 names and reads every file as macOS does.
+- cdexp's own catalog walk (the compression flags, the forks libfshfs refuses) takes the overflow path and reads all
+  7,826 file records.
+- The prefetch planner fetched only the header's extents. It now reads the overflow records too: indexing the volume
+  over HTTP took 5 requests (8.9 MiB) instead of 10 (9.4 MiB). The difference is small here because the whole volume
+  is 16 MB and the cache's reads cover most of it; a large volume was not measured.
+
+`newfs_hfs -c c=N` (a small catalog clump), the obvious way to force this, made volumes macOS would not mount
+("no mountable file systems"), whatever N; hence the fragmentation.
+
+The APFS recovery key, the other untested path, stays untested: `fdesetup` makes a personal recovery key only for a
+FileVault startup volume (as root), which a disk image is not.
+
+## 31. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

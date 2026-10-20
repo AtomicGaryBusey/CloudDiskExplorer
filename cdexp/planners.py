@@ -184,8 +184,11 @@ def apfs_metadata(fh, container, volume) -> int:
 
 
 def hfs_metadata(fh) -> int:
-    """Prefetch the HFS+ catalog, extents overflow and attributes files from the volume header's extents. Returns
-    the bytes asked for."""
+    """Prefetch the HFS+ catalog, extents overflow and attributes files from the volume header's extents, then the
+    catalog's and attributes file's extents past the header's eight, from the extents overflow file just fetched (a
+    full, fragmented volume grows its catalog a block at a time). Returns the bytes asked for."""
+    from .apple import AppleError, _hfs_complete, _hfs_fork, _hfs_overflow
+
     fh.seek(1024)
     header = fh.read(512)
     if len(header) < 512 or header[:2] not in (b"H+", b"HX"):
@@ -200,4 +203,16 @@ def hfs_metadata(fh) -> int:
             if count:
                 ranges.append((start * block, count * block))
     _fetch(fh, ranges)
-    return sum(length for _, length in ranges)
+    spilled = {(0, file_id): _hfs_fork(header, at) for file_id, at in ((4, 0x110), (8, 0x160))}
+    spilled = {key: fork for key, fork in spilled.items() if fork[0] and _hfs_complete(fork, None, block) is None}
+    more = []
+    if spilled:
+        try:
+            found = _hfs_overflow(fh, block, header, set(spilled))
+        except (AppleError, OSError, struct.error):
+            found = {}
+        for key, fork in spilled.items():
+            extents = _hfs_complete(fork, found.get(key), block)   # consistent, and no further than the file's size
+            more += [(start * block, count * block) for start, count in (extents or [])[len(fork[1]):]]
+    _fetch(fh, more)
+    return sum(length for _, length in ranges + more)

@@ -147,7 +147,9 @@ deleted and a shortened band) is byte-identical to the attached image as macOS r
 Encrypted APFS volumes (FileVault, software encryption, as `diskutil apfs addVolume -stdinpassphrase` makes them) open
 with their password or recovery key through dissect.apfs, with the keybag's PBKDF2 work bounded first and AES-XTS
 through `fastcrypto` (about 190 MiB/s against dissect's 10); checked against a volume macOS wrote
-(`tests/fixtures/make-apfs-encrypted.sh`). The recovery key was not tested: no sample was made.
+(`tests/fixtures/make-apfs-encrypted.sh`). The recovery key was not tested: macOS makes one only for a FileVault
+startup volume, so no sample was made. dissect.apfs tries the string given against every unlock record, the recovery
+key's among them.
 
 Not verified or not built: volumes encrypted by a Mac's own hardware (their key is not in the image), keys wrapped with 3DES (older images) or opening by certificate,
 DMGs with only a resource fork (very old images), APFS snapshots, Macs' real system disks (Data/System volume groups, firmlinks).
@@ -230,7 +232,10 @@ planners (`cdexp/planners.py`) now fetch the metadata in parallel before the rea
   those sectors; a second fetches the rest of every directory longer than one sector (its length is in its "."
   record). Runs before pycdlib opens the image.
 - HFS+: the volume header's extents of the catalog, extents overflow and attributes files, in one batch (in a DMG,
-  mapped to the compressed chunks behind them). Runs before libfshfs opens the volume.
+  mapped to the compressed chunks behind them); then, from the extents overflow file just fetched, the catalog's and
+  attributes file's extents past the header's eight (a full, fragmented volume grows its catalog a block at a time),
+  each only as far as the file's size. Runs before libfshfs opens the volume. On the 16 MB test volume whose catalog
+  continues there, indexing over HTTP took 5 requests instead of 10; a large volume was not measured.
 
 Not planned, after measuring: UDF (a 6 GB Windows ISO indexes in 7 requests). Not measured: APFS (no large public
 APFS image was at hand); its B-tree nodes are known level by level only, so a planner would batch per level.

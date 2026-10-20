@@ -898,6 +898,70 @@ def test_libfshfs_still_misreads_an_overflowing_resource_fork(mac_xattrs):
     assert b"plain data" in data[65536:65536 + 64] and b"plain data" not in data[:65536]
 
 
+# tests/fixtures/hfs-catalog-overflow.tar.xz (make-hfs-catalog-overflow.sh): an HFS+ volume macOS filled, fragmented and
+# then filled with names, so that its catalog has more extents than the volume header's eight and continues in the
+# extents overflow file. hfs-catalog-overflow.json is what macOS listed and read.
+CATALOG_OVERFLOW = json.loads((FIXTURES / "hfs-catalog-overflow.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def catalog_overflow(tmp_path_factory):
+    out = tmp_path_factory.mktemp("hfs-catalog-overflow")
+    with lzma.open(FIXTURES / "hfs-catalog-overflow.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(out, filter="data")
+    disk = cli.open_any(str(out / "hfs-catalog-overflow.dmg"))
+    return disk, next(v for v in volumes(disk) if v.fs_type == "hfs")
+
+
+def _catalog_extents(fh):
+    """The catalog's extents as macOS wrote them: the header's eight, then the extents overflow file's (file ID 4)."""
+    from cdexp.apple import _hfs_complete, _hfs_fork, _hfs_overflow
+
+    fh.seek(1024)
+    header = fh.read(512)
+    block, = struct.unpack_from(">I", header, 0x28)
+    catalog = _hfs_fork(header, 0x110)
+    return block, catalog, _hfs_complete(catalog, _hfs_overflow(fh, block, header, {(0, 4)}).get((0, 4)), block)
+
+
+def test_hfs_catalog_in_the_extents_overflow_file(catalog_overflow, tmp_path):
+    """A catalog past its eight extents: every name macOS listed, and every file's contents as macOS read them, through
+    libfshfs (the listing) and through cdexp's own catalog walk (the compression flags), with no problem reported."""
+    disk, volume = catalog_overflow
+    want = CATALOG_OVERFLOW
+    block, catalog, extents = _catalog_extents(volume.fh)
+    held = sum(count for _, count in catalog[1])
+    assert (held, sum(count for _, count in extents)) == (want["catalog_blocks"]["in_header"],
+                                                        want["catalog_blocks"]["total"])
+    assert held * block < catalog[0]   # the header alone does not reach the catalog's end
+    db = tmp_path / "index.db"
+    index.build_index(volume, disk, db, log=lambda *_: None)
+    idx = index.open_index(db)
+    names = sorted(row["name"] for row in idx.children("/") if row["name"].startswith(("fill", "name-")))
+    digest = lambda lines: hashlib.sha256("\n".join(lines).encode()).hexdigest()
+    assert (len(names), digest(names)) == (want["names"], want["listing"])
+    contents = [f"{n} {hashlib.sha256(b''.join(files.stream(volume, disk, idx.lookup('/' + n)))).hexdigest()}"
+                for n in names]
+    assert digest(contents) == want["contents"]
+    assert volume.fs.compressed == set() and not volume.fs.problems   # the catalog walked to its end
+
+
+def test_hfs_planner_fetches_the_catalog_past_its_eight_extents(catalog_overflow, monkeypatch):
+    """The prefetch covers every block of a catalog that continues in the extents overflow file, not only the blocks
+    the volume header lists, and no more than the catalog's size."""
+    from cdexp import planners
+
+    _, volume = catalog_overflow
+    block, catalog, extents = _catalog_extents(volume.fh)
+    fetched = []
+    monkeypatch.setattr(planners, "_fetch", lambda fh, ranges: fetched.extend(ranges))
+    planners.hfs_metadata(volume.fh)
+    blocks = {(offset + n) // block for offset, length in fetched for n in range(0, length, block)}
+    wanted = {start + n for start, count in extents for n in range(count)}
+    in_header = {start + n for start, count in catalog[1] for n in range(count)}
+    assert wanted - in_header and wanted <= blocks
+
+
 def test_hfs_special_file_reads_bisect_their_extents():
     """A catalog's extents come from the evidence (up to MAX_FORK_EXTENTS through the extents overflow file): a read
     looks only at the extents it touches, found by bisection, not at every extent before them, and returns the bytes in

@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### An HFS+ catalog past its eight extents
+- Checked on a volume macOS filled, fragmented and filled with names (`tests/fixtures/make-hfs-catalog-overflow.sh`,
+  233 KB): its catalog continues in the extents overflow file (317 of 1,159 blocks in the header). Every name and every
+  file's contents match what macOS listed and read, through libfshfs and through cdexp's own catalog walk.
+- The HFS+ prefetch also fetches the catalog's and attributes file's extents held in the extents overflow file, not only
+  the header's eight (5 requests instead of 10 to index that volume over HTTP).
+
 ### A failed download in other browsers
 - `tests/gui/download_failure.py`: a GUI download that fails part way is reported as failed with nothing kept in
   Chromium 156 and WebKit 27.2 (Safari's engine), and a complete one is saved whole. Firefox is not checked:

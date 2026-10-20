@@ -125,7 +125,11 @@ Step 3 done (2026-10-13): DMG with HFS+ and APFS; sparse images, sparse bundles 
 bundles on 2026-10-18 (`cdexp unlock DISK -v image`, and the GUI's Image password; checked the same way). Still open
 there: keys wrapped with 3DES or opening by certificate (no sample), real Mac system disks. Extended attributes and
 resource forks on HFS+ and APFS done 2026-10-18 (with compressed HFS+ files, which were left out of the listing).
-Encrypted APFS volumes (FileVault) done 2026-10-18; the recovery key is untested (no sample).
+Encrypted APFS volumes (FileVault) done 2026-10-18; the recovery key is untested (no sample): macOS makes a personal
+recovery key only for a FileVault startup volume (`fdesetup changerecovery`, as root), so a sample needs the macOS VM
+of "real Mac system disks". dissect.apfs tries every unlock record of the volume with the string given, the recovery
+key's included, so it is expected to work; not shown. An HFS+ catalog continuing in the extents overflow file: checked
+2026-10-19 on a volume macOS wrote (`make-hfs-catalog-overflow.sh`).
 Step 4: NRG and CCD done (2026-10-13), and later-session data tracks (CD-Extra) for MDS and CCD, then NRG and
 CUE (2026-10-17; a cue sheet's sessions need a FILE per session, as in redump's dumps). Still to do: a real
 multi-session NRG or cue sheet from Nero, ImgBurn or redump to check against (the test images are our own, read the
