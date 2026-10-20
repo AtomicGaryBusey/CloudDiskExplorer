@@ -417,7 +417,7 @@ def test_only_well_formed_container_names_are_read():
 # 2019 only (the seed's later version), huge.bin was also written to at 2.5 GiB: page 20 of its bitmap, in the third
 # stream.
 
-RECALL = ("2012r2", "2016", "2019")
+RECALL = ("2012r2", "2016", "2019", "2022", "2025")
 RECALL_MANIFESTS = {v: json.loads((FIXTURES / f"dedup-recall-{v}.json").read_text(encoding="utf-8-sig"))
                     for v in RECALL}
 
@@ -456,7 +456,7 @@ def test_writes_past_the_first_recall_bitmap_page(recall_images, version):
     # The bitmap in the reparse data names the current copy of each COW page: bit b, slot b + 2, page b // 2.
     reparse = dedup.parse_reparse(volume.fs.mft.get("big.bin").open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read())
     top = [i * 8 + b for i, byte in enumerate(reparse.recall_bitmap[:-4]) for b in range(8) if byte >> b & 1]
-    assert top == {"2012r2": [2, 24], "2016": [0, 2], "2019": [0, 2]}[version]
+    assert top == {"2012r2": [2, 24], "2016": [0, 2], "2019": [0, 2], "2022": [0, 2], "2025": [0, 2]}[version]
     assert _sha256(_open(volume, "big.bin", final["size"], before_recall=True)) == optimized["sha256"]
 
 
@@ -476,18 +476,19 @@ def test_a_file_over_several_streams_or_stream_map_segments(recall_images, env, 
     rows = _dedup_rows(recall_images[version], capsys)
     assert {r["status"] for r in rows} == {"in use"}
     assert sorted(r["files"] for r in rows) == ["/big.bin"] + ["/huge.bin"] * len(reparse.refs)
-    chunks = {"2012r2": 36865, "2016": 36867, "2019": 36867}[version]
+    chunks = {"2012r2": 36865, "2016": 36867, "2019": 36867, "2022": 36867, "2025": 36867}[version]
     assert sum(int(r["chunks"]) for r in rows if r["files"] == "/huge.bin") == chunks
 
 
-def test_a_far_write_in_a_later_stream_on_2019(recall_images):
-    """huge.bin on 2019, 4 KiB written at 2.5 GiB: bit 40 of the reparse data's bitmap names slot 42 (page 20) of the
+@pytest.mark.parametrize("version", ["2019", "2022", "2025"])
+def test_a_far_write_in_a_later_stream(recall_images, version):
+    """huge.bin on 2019 (and 2022 and 2025, which write the same), 4 KiB written at 2.5 GiB: bit 40 of the reparse data's bitmap names slot 42 (page 20) of the
     COW file of the first stream, though the write is in the third; that file's header gives the sequence number
     before the stream (2016's the other way round)."""
     from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
 
-    volume = _volume(recall_images["2019"])
-    final, optimized = _recall("2019", "final")["/huge.bin"], _recall("2019", "optimized")["/huge.bin"]
+    volume = _volume(recall_images[version])
+    final, optimized = _recall(version, "final")["/huge.bin"], _recall(version, "optimized")["/huge.bin"]
     contents = _open(volume, "huge.bin", final["size"])
     assert _sha256(contents) == final["sha256"]
     assert contents.recalled_ranges() == [(2560 << 20, (2560 << 20) + 4096)]

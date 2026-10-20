@@ -199,11 +199,14 @@ A parent found this way is checked as any other: it must be the child's parent b
 
 A **Hyper-V VHD Set** (`.vhds`, the shared disk of a guest cluster) holds no data itself: it names the `.avhdx` that
 does, beside it (locally, or at the same URL with the same query), and that file is opened as above, with its parents
-if checkpoints were taken. `info` shows `image: Hyper-V VHD Set, current file NAME.avhdx; VHDX, dynamic, ...`. The
-name comes from the evidence, so it must be a plain `.avhdx` or `.vhdx` file name: a path, `..` or a drive is
-refused. The set's two headers are checked (CRC-32C) and the newer valid one is used. Checked on sets Windows 11 made
-(`New-VHD x.vhds`, written through Mount-VHD); a set with checkpoints could not be made there (Hyper-V shares a set's
-disk only on cluster storage), so it is read through the chain as described, not checked against Windows.
+if checkpoints were taken. `info` shows `image: Hyper-V VHD Set, current file NAME.avhdx, N snapshots; VHDX, ...`
+and a `snapshot:` line for each checkpoint: its ID (as `Get-VHDSet` lists it), when it was taken, and the `.avhdx`
+that holds it. Open that file (with its parents beside it) to read the disk as it was at that checkpoint. Names come
+from the evidence, so each must be a plain `.avhdx` or `.vhdx` file name: a path, `..` or a drive is refused. The
+set's two headers are checked (CRC-32C) and the newer valid one is used; a damaged snapshot record is reported
+(`snapshots: unreadable`) without stopping the set's disk from being read. Checked on sets Windows 11 made (no
+checkpoints: Windows 11 cannot share a set's disk) and on sets with two checkpoints that Windows Server 2022 and 2025
+made: every step and every snapshot read as Windows saw them.
 
 A parent whose identity does not match the child's record of it (the VHDX DataWriteGuid, the VHD unique ID)
 is refused: the parent was changed after the child was made, or it is another disk. A differencing VHDX whose

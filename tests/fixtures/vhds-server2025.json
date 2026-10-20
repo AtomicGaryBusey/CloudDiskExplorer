@@ -1,0 +1,257 @@
+{
+ "tag": "server2025",
+ "windows": "\r\nCaption                                  Version    BuildNumber OSArchitecture\r\n-------                                  -------    ----------- --------------\r\nMicrosoft Windows Server 2025 Datacenter 10.0.26100 26100       64-bit        \r\n\r\n\r\n",
+ "steps": {
+  "base": {
+   "files": [
+    {
+     "path": "/a.txt",
+     "size": 15,
+     "sha256": "ca65d46b178e9fe7515515db35bfdceb99586babcf89f4a85a0fc1ba1211db09"
+    },
+    {
+     "path": "/gone.txt",
+     "size": 36,
+     "sha256": "7e660d9fa2f2749278af4ae2407d579c741bee72c80049ac7b62f27a4be4fa07"
+    },
+    {
+     "path": "/keep.bin",
+     "size": 262144,
+     "sha256": "61206bf20aee32f42cab59f2d0a2e8bd3be6e403fa52cc2f0b7eb303b33aa315"
+    }
+   ],
+   "set": {
+    "size": 67108864,
+    "type": "Dynamic",
+    "logical_sector": 512,
+    "block": 33554432,
+    "all_paths": [],
+    "snapshots": []
+   },
+   "folder": [
+    {
+     "file": "set.vhds",
+     "size": 266240,
+     "sha256": "261d2bafa1732b734187e7c4e41d6dba93bca74761f93c052cc25764cac26a07"
+    },
+    {
+     "file": "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx",
+     "size": 71303168,
+     "sha256": "db9ba624034599e989a4d676b6314843bb9b3be60199384919efc8f8078fd685"
+    }
+   ]
+  },
+  "after-first-checkpoint": {
+   "set": {
+    "size": 67108864,
+    "type": "Differencing",
+    "logical_sector": 512,
+    "block": 2097152,
+    "all_paths": [],
+    "snapshots": [
+     {
+      "id": "0B9244A9-B4C2-4D22-A122-9468FC77B0B1",
+      "path": "set.vhds",
+      "parent": [
+       "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx"
+      ],
+      "created": ""
+     }
+    ]
+   },
+   "folder": [
+    {
+     "file": "set.vhds",
+     "size": 278528,
+     "sha256": "a776dee89224abf2680a187419278d2d5c603fcb73e3517105d221dccda4d58a"
+    },
+    {
+     "file": "set_a67943ba-b07f-4c9a-8e8a-84a86defe7b8.avhdx",
+     "size": 4194304,
+     "sha256": "1c88789dd32568ad3c9b0ce233e0a56d57f3bbf728062e03b0c9ae7d2d179c14"
+    },
+    {
+     "file": "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx",
+     "size": 71303168,
+     "sha256": "db9ba624034599e989a4d676b6314843bb9b3be60199384919efc8f8078fd685"
+    }
+   ]
+  },
+  "first": {
+   "files": [
+    {
+     "path": "/a.txt",
+     "size": 52,
+     "sha256": "2129f801875a61beae835443a8a28fc0b85e1f813a8325b9fc95b5eae8e662f5"
+    },
+    {
+     "path": "/b.txt",
+     "size": 34,
+     "sha256": "a1e6f241eaf1b454de8c44502cbf304afde97986dafe0e8bf33b4b387f058c70"
+    },
+    {
+     "path": "/keep.bin",
+     "size": 262144,
+     "sha256": "61206bf20aee32f42cab59f2d0a2e8bd3be6e403fa52cc2f0b7eb303b33aa315"
+    }
+   ],
+   "set": {
+    "size": 67108864,
+    "type": "Differencing",
+    "logical_sector": 512,
+    "block": 2097152,
+    "all_paths": [],
+    "snapshots": [
+     {
+      "id": "0B9244A9-B4C2-4D22-A122-9468FC77B0B1",
+      "path": "set.vhds",
+      "parent": [
+       "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx"
+      ],
+      "created": ""
+     }
+    ]
+   },
+   "folder": [
+    {
+     "file": "set.vhds",
+     "size": 278528,
+     "sha256": "a776dee89224abf2680a187419278d2d5c603fcb73e3517105d221dccda4d58a"
+    },
+    {
+     "file": "set_a67943ba-b07f-4c9a-8e8a-84a86defe7b8.avhdx",
+     "size": 11534336,
+     "sha256": "897bf94daaaa73001ae5c4bc19591d177981a6cbb39b3063029c86bb77ea4a2c"
+    },
+    {
+     "file": "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx",
+     "size": 71303168,
+     "sha256": "db9ba624034599e989a4d676b6314843bb9b3be60199384919efc8f8078fd685"
+    }
+   ]
+  },
+  "after-second-checkpoint": {
+   "set": {
+    "size": 67108864,
+    "type": "Differencing",
+    "logical_sector": 512,
+    "block": 2097152,
+    "all_paths": [],
+    "snapshots": [
+     {
+      "id": "9BD77374-E7BB-4D9B-A3F0-433FBDFC54B1",
+      "path": "set.vhds",
+      "parent": [
+       "set_a67943ba-b07f-4c9a-8e8a-84a86defe7b8.avhdx",
+       "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx"
+      ],
+      "created": ""
+     },
+     {
+      "id": "0B9244A9-B4C2-4D22-A122-9468FC77B0B1",
+      "path": "set.vhds",
+      "parent": [
+       "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx"
+      ],
+      "created": ""
+     }
+    ]
+   },
+   "folder": [
+    {
+     "file": "set.vhds",
+     "size": 282624,
+     "sha256": "94792d8a0f0ef55d9391da37febef89b926683efdba12d0a7c313ec1b7c1ce83"
+    },
+    {
+     "file": "set_501ab9f4-075c-49c1-b233-5774980a7fbf.avhdx",
+     "size": 4194304,
+     "sha256": "09d1c7da30357fb66302d91fdd2ca93fe0967cc90678fbc9d5350ff1754dc0af"
+    },
+    {
+     "file": "set_a67943ba-b07f-4c9a-8e8a-84a86defe7b8.avhdx",
+     "size": 11534336,
+     "sha256": "897bf94daaaa73001ae5c4bc19591d177981a6cbb39b3063029c86bb77ea4a2c"
+    },
+    {
+     "file": "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx",
+     "size": 71303168,
+     "sha256": "db9ba624034599e989a4d676b6314843bb9b3be60199384919efc8f8078fd685"
+    }
+   ]
+  },
+  "second": {
+   "files": [
+    {
+     "path": "/a.txt",
+     "size": 52,
+     "sha256": "2129f801875a61beae835443a8a28fc0b85e1f813a8325b9fc95b5eae8e662f5"
+    },
+    {
+     "path": "/b.txt",
+     "size": 34,
+     "sha256": "a1e6f241eaf1b454de8c44502cbf304afde97986dafe0e8bf33b4b387f058c70"
+    },
+    {
+     "path": "/c.bin",
+     "size": 1048581,
+     "sha256": "64e79f214a0bdd10d6e31624645d91313f00b091aef3aa364633698802db0da0"
+    },
+    {
+     "path": "/keep.bin",
+     "size": 262144,
+     "sha256": "7e9fc7f045f81e7bb2eb54414b3ca91931db5d95fbac295d3677eccacabe0878"
+    }
+   ],
+   "set": {
+    "size": 67108864,
+    "type": "Differencing",
+    "logical_sector": 512,
+    "block": 2097152,
+    "all_paths": [],
+    "snapshots": [
+     {
+      "id": "9BD77374-E7BB-4D9B-A3F0-433FBDFC54B1",
+      "path": "set.vhds",
+      "parent": [
+       "set_a67943ba-b07f-4c9a-8e8a-84a86defe7b8.avhdx",
+       "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx"
+      ],
+      "created": ""
+     },
+     {
+      "id": "0B9244A9-B4C2-4D22-A122-9468FC77B0B1",
+      "path": "set.vhds",
+      "parent": [
+       "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx"
+      ],
+      "created": ""
+     }
+    ]
+   },
+   "folder": [
+    {
+     "file": "set.vhds",
+     "size": 282624,
+     "sha256": "94792d8a0f0ef55d9391da37febef89b926683efdba12d0a7c313ec1b7c1ce83"
+    },
+    {
+     "file": "set_501ab9f4-075c-49c1-b233-5774980a7fbf.avhdx",
+     "size": 15728640,
+     "sha256": "31d89846fcadda4ba6b3434928eda7cb96101ed38a41b56784e519c49f4b77bf"
+    },
+    {
+     "file": "set_a67943ba-b07f-4c9a-8e8a-84a86defe7b8.avhdx",
+     "size": 11534336,
+     "sha256": "897bf94daaaa73001ae5c4bc19591d177981a6cbb39b3063029c86bb77ea4a2c"
+    },
+    {
+     "file": "set_d8041ff9-b950-4d1d-8184-4903e6076e75.avhdx",
+     "size": 71303168,
+     "sha256": "db9ba624034599e989a4d676b6314843bb9b3be60199384919efc8f8078fd685"
+    }
+   ]
+  }
+ },
+ "svhdxflt": "fltmc exited 1: Attach failed with error: 0x801f0012\r\nAn instance already exists with this name on the volume specified."
+}

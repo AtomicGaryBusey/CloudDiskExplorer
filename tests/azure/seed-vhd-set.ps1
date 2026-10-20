@@ -1,7 +1,9 @@
 # Build DIR\vhds-TAG\: a VHD Set (.vhds) and the .avhdx files Hyper-V's checkpoints make of it, and DIR\vhds-TAG.json,
 # Windows' manifest of the files at each step, for tests/test_vhdx.py.
-# Run as SYSTEM (or an administrator) on Windows with Hyper-V enabled; the fixtures came from the owner's Windows 11
-# Parallels VM (Hyper-V enabled, Parallels' nested virtualization on), through `prlctl exec ... powershell -File`.
+# Run as SYSTEM (or an administrator) on Windows with Hyper-V enabled: the owner's Windows 11 Parallels VM (Hyper-V
+# enabled, Parallels' nested virtualization on), through `prlctl exec ... powershell -File`, made the base step only;
+# Windows Server (Azure, nested virtualization, through tests/azure/launch-task.py) makes them all, with Server's
+# shared VHDX filter (svhdxflt) attached to the set's volume first, as a standalone host needs it.
 #
 # Steps (the VM is never started: Hyper-V checkpoints a stopped VM all the same). On storage that cannot share a disk
 # (Windows 11's local volumes) only step 1 is made, and the manifest's "checkpoints" says why:
@@ -9,6 +11,9 @@
 #   2. a generation 2 VM with set.vhds as a shared drive (SCSI, persistent reservations); checkpoint "first"
 #   3. through the set (Mount-VHD set.vhds): a.txt rewritten, b.txt added, gone.txt deleted
 #   4. checkpoint "second", then 5. through the set: c.bin (1 MiB + 5, seeded random), 4 KiB of keep.bin at 64 KiB
+# A VM with a shared drive takes no standard or production checkpoint, only one of a "checkpoint collection": each
+# checkpoint is a recovery checkpoint of a VM group holding the VM, as backup software takes it (Hyper-V names it
+# after the group and keeps change tracking, .rct and .mrt, beside each .avhdx).
 # After each step the manifest has the files with their SHA-256, the set's own view (Get-VHD, Get-VHDSet and each
 # snapshot's Get-VHDSnapshot), and the SHA-256 of every file in the folder; each step's files are copied to
 # DIR\vhds-TAG-STEP before the next (Hyper-V rewrites set.vhds in place), and before the VM is removed.
@@ -19,7 +24,9 @@ $work = Join-Path $Dir "vhds-$Tag"
 $progress = Join-Path $Dir "vhds-$Tag.progress"
 function Step($what) { Add-Content $progress ("{0} {1}" -f (Get-Date).ToUniversalTime().ToString("o"), $what) }
 $vmName = "cdexp-vhds-$Tag"
+$groupName = "$vmName-group"
 if (Get-VM -Name $vmName -ErrorAction SilentlyContinue) { Remove-VM -Name $vmName -Force }
+Get-VMGroup -Name $groupName -ErrorAction SilentlyContinue | Remove-VMGroup -Force
 if (Test-Path $work) {
     Get-ChildItem $work -Include *.vhds, *.avhdx -Recurse | ForEach-Object { Dismount-VHD -Path $_.FullName -ErrorAction SilentlyContinue }
     Remove-Item -Recurse -Force $work
@@ -111,6 +118,14 @@ Step "base written"
 # 2. A VM with the set as a shared drive, and the first checkpoint. A set can only be attached shared, which needs
 # storage that supports it (a cluster shared volume, or the svhdxflt filter on the volume; Windows 11 has neither):
 # where it cannot be, the manifest says why and ends with the base step.
+# Server's shared VHDX filter, attached to the set's volume, lets a standalone host share the set (a cluster shared
+# volume has it already). Its driver comes with the Failover-Clustering feature (no cluster is made); Windows 11 has
+# no such filter. What fltmc said goes in the manifest.
+$ErrorActionPreference = "Continue"
+& fltmc.exe load svhdxflt 2>&1 | Out-Null   # already loaded, or not installed: the attach says which
+$attached = (& fltmc.exe attach svhdxflt (Split-Path $work -Qualifier) 2>&1 | Out-String).Trim()
+$manifest["svhdxflt"] = "fltmc exited $LASTEXITCODE" + $(if ($attached) { ": $attached" } else { "" })
+$ErrorActionPreference = "Stop"
 New-VM -Name $vmName -Generation 2 -MemoryStartupBytes 512MB -NoVHD -Path $work | Out-Null
 try {
     Add-VMHardDiskDrive -VMName $vmName -Path $set -SupportPersistentReservations
@@ -121,7 +136,26 @@ try {
     Step "done (base only)"
     return
 }
-Checkpoint-VM -Name $vmName -SnapshotName "first"
+$group = New-VMGroup -Name $groupName -GroupType VMCollectionType
+Add-VMGroupMember -VMGroup $group -VM (Get-VM -Name $vmName)
+
+function Checkpoint-Set([string]$label) {
+    # A recovery checkpoint of the VM group (WMI: Msvm_CollectionSnapshotService.CreateSnapshot, type 32768;
+    # Checkpoint-VM refuses a VM with a shared drive, and a collection refuses a full snapshot, type 2).
+    $ns = "root\virtualization\v2"
+    $svc = Get-CimInstance -Namespace $ns -ClassName Msvm_CollectionSnapshotService
+    $collection = Get-CimInstance -Namespace $ns -ClassName Msvm_VirtualSystemCollection | Where-Object ElementName -eq $groupName
+    $r = Invoke-CimMethod -InputObject $svc -MethodName CreateSnapshot -Arguments @{ Collection = $collection; SnapshotType = [uint16]32768 }
+    if ($r.ReturnValue -eq 4096) {
+        $job = Get-CimInstance -InputObject $r.Job
+        while ($job.JobState -in 3, 4) { Start-Sleep -Seconds 1; $job = Get-CimInstance -InputObject $r.Job }
+        if ($job.JobState -ne 7) { throw "checkpoint ${label}: job state $($job.JobState): $($job.ErrorDescription)" }
+    } elseif ($r.ReturnValue -ne 0) {
+        throw "checkpoint ${label}: CreateSnapshot returned $($r.ReturnValue)"
+    }
+}
+
+Checkpoint-Set "first"
 Start-Sleep -Seconds 3
 $manifest.steps["after-first-checkpoint"] = [ordered]@{ set = (SetView $set); folder = (Folder "checkpoint1") }
 Step "checkpoint first"
@@ -138,7 +172,7 @@ $manifest.steps["first"] = [ordered]@{ files = $files; set = (SetView $set); fol
 Step "first written"
 
 # 4. The second checkpoint, and 5. changes through the set.
-Checkpoint-VM -Name $vmName -SnapshotName "second"
+Checkpoint-Set "second"
 Start-Sleep -Seconds 3
 $manifest.steps["after-second-checkpoint"] = [ordered]@{ set = (SetView $set); folder = (Folder "checkpoint2") }
 Step "checkpoint second"
@@ -156,5 +190,6 @@ $manifest.steps["second"] = [ordered]@{ files = $files; set = (SetView $set); fo
 Step "second written"
 
 Remove-VM -Name $vmName -Force
+Remove-VMGroup -Name $groupName -Force
 $manifest | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $Dir "vhds-$Tag.json") -Encoding UTF8
 Step "done"

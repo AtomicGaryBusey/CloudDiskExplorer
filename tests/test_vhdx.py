@@ -462,7 +462,7 @@ def test_vhd_set_reads_as_windows_wrote_it(vhd_set):
         assert hashlib.sha256((vhd_set / f["file"]).read_bytes()).hexdigest() == f["sha256"]
     disk = cli.open_any(str(vhd_set / "set.vhds"))
     current = next(f["file"] for f in want["folder"] if f["file"].endswith(".avhdx"))
-    assert disk.describe().startswith(f"Hyper-V VHD Set, current file {current}; VHDX, dynamic")
+    assert disk.describe().startswith(f"Hyper-V VHD Set, current file {current}, 0 snapshots; VHDX, dynamic")
     assert disk.size == want["set"]["size"]
     assert _files_with_sizes(disk) == {f["path"]: (f["size"], f["sha256"]) for f in want["files"]}
     assert "does not support virtual hard disk sharing" in VHDS["checkpoints"]
@@ -509,6 +509,135 @@ def test_vhd_set_names_only_a_plain_vhdx_file_beside_it(vhd_set, tmp_path, name)
         _set_header(data, at, name, at >> 16)
     (tmp_path / "set.vhds").write_bytes(data)
     with pytest.raises(SystemExit, match="not a plain .avhdx or .vhdx file name"):
+        cli.open_any(str(tmp_path / "set.vhds"))
+
+
+# tests/fixtures/vhds-server2022/2025.tar.xz (tests/azure/seed-vhd-set.ps1 on Azure VMs, nested Hyper-V, the shared
+# VHDX filter attached): sets with checkpoints, which Hyper-V takes of a VM sharing the set only as recovery
+# checkpoints of a VM group. Two steps of each: just after the first checkpoint ("checkpoint1": the current file named
+# in the header's fourth slot), and after the second and more writes ("second": two snapshots, slots reused, a record
+# no slot names). vhds-serverNNNN.json is Windows' view after every step.
+
+SERVER_SETS = ("server2022", "server2025")
+SERVER = {tag: json.loads((FIXTURES / f"vhds-{tag}.json").read_text(encoding="utf-8")) for tag in SERVER_SETS}
+
+
+@pytest.fixture(scope="module")
+def server_sets(tmp_path_factory):
+    out = tmp_path_factory.mktemp("vhds-server")
+    for tag in SERVER_SETS:
+        with lzma.open(FIXTURES / f"vhds-{tag}.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+            tar.extractall(out, filter="data")
+    return out
+
+
+def _steps_files(tag, step):
+    return {f["path"]: (f["size"], f["sha256"]) for f in SERVER[tag]["steps"][step]["files"]}
+
+
+@pytest.mark.parametrize("tag", SERVER_SETS)
+def test_vhd_set_with_checkpoints_reads_as_windows_saw_it(server_sets, tag):
+    """After each checkpoint the set reads as Windows saw it then; its snapshots are those Windows lists, and each
+    one's .avhdx (read with its parents) is the disk as it was when that checkpoint was taken."""
+    from cdexp.vhdset import snapshots
+
+    for folder, step, state in (("checkpoint1", "after-first-checkpoint", "base"), ("second", "second", "second")):
+        where = server_sets / f"vhds-{tag}-{folder}"
+        for f in SERVER[tag]["steps"][step]["folder"]:   # the files are Windows' own
+            assert hashlib.sha256((where / f["file"]).read_bytes()).hexdigest() == f["sha256"]
+        disk = cli.open_any(str(where / "set.vhds"))
+        windows = SERVER[tag]["steps"][step]["set"]["snapshots"]
+        assert disk.describe().startswith(f"Hyper-V VHD Set, current file ") and f", {len(windows)} snapshot" in disk.describe()
+        assert _files_with_sizes(disk) == _steps_files(tag, state)
+        with open(where / "set.vhds", "rb") as fh:
+            found = snapshots(fh)
+        assert sorted(s.id for s in found) == sorted(s["id"] for s in windows)
+    earlier = sorted(found, key=lambda s: s.created)
+    assert [_files_with_sizes(cli.open_any(str(where / s.file))) for s in earlier] == \
+        [_steps_files(tag, "base"), _steps_files(tag, "first")]
+    assert all(s.rct_id and s.rct_id.startswith("rctX:") for s in found)
+
+
+@pytest.mark.parametrize("tag", SERVER_SETS)
+def test_vhd_set_snapshots_in_info(server_sets, tag, capsys):
+    where = server_sets / f"vhds-{tag}-second"
+    lines = [k for k, v in cli.evidence_lines(cli.open_any(str(where / "set.vhds")))]
+    assert lines == ["snapshot", "snapshot"]
+
+
+def _server_set(server_sets, tag="server2022", folder="second") -> bytearray:
+    return bytearray((server_sets / f"vhds-{tag}-{folder}" / "set.vhds").read_bytes())
+
+
+def _rewrite(data: bytearray, path, header_edit=None) -> None:
+    """Write `data` with both set headers' checksums made to hold (after `header_edit(data, at)` on each)."""
+    for at in (0x10000, 0x20000):
+        if header_edit:
+            header_edit(data, at)
+        struct.pack_into("<I", data, at + 0x14, 0)
+        struct.pack_into("<I", data, at + 0x14, crc32c(bytes(data[at:at + 4096])))
+    path.write_bytes(data)
+
+
+def _snapshot_slots(data: bytearray, at: int = 0x20000) -> list[int]:
+    return [s for s in range(0x18, 4096 - 27, 28) if struct.unpack_from("<I", data, at + s)[0] == 0x2003]
+
+
+@pytest.mark.parametrize("damage, message", [
+    ("count", "items in a 4096-byte record"),
+    ("item", "outside its record"),
+    ("id", "its record is of another snapshot"),
+    ("name", "not a plain .avhdx or .vhdx file name"),
+    ("signature", "no snapshot record"),
+    ("length", "a record of"),
+])
+def test_vhd_set_damaged_snapshot_record_is_reported_not_followed(server_sets, tmp_path, damage, message):
+    """A snapshot record comes from the evidence: one that is damaged is reported (info) and its file not named, and
+    the set's disk is still read (its current file does not depend on it)."""
+    from cdexp.vhdset import VhdSetError, snapshots
+
+    for f in (server_sets / "vhds-server2022-second").iterdir():
+        (tmp_path / f.name).write_bytes(f.read_bytes())
+    data = _server_set(server_sets)
+    slot = _snapshot_slots(data)[0]
+    record, = struct.unpack_from("<I", data, 0x20000 + slot + 4)
+    if damage == "count":
+        struct.pack_into("<H", data, record + 0x0A, 200)
+    elif damage == "item":
+        struct.pack_into("<I", data, record + 0x20 + 3 * 32 + 16, 4090)   # the file name's value at 4090
+    elif damage == "id":
+        data[record + 0xC0] ^= 1
+    elif damage == "name":
+        name_at, = struct.unpack_from("<I", data, record + 0x20 + 3 * 32 + 16)
+        data[record + name_at:record + name_at + 6] = "..\\".encode("utf-16-le")
+    elif damage == "signature":
+        data[record:record + 8] = b"snapshoT"
+    elif damage == "length":
+        _rewrite(data, tmp_path / "set.vhds", lambda d, at: struct.pack_into("<I", d, at + slot + 8, 1 << 20))
+    if damage != "length":
+        _rewrite(data, tmp_path / "set.vhds")
+    with open(tmp_path / "set.vhds", "rb") as fh, pytest.raises(VhdSetError, match=message):
+        snapshots(fh)
+    disk = cli.open_any(str(tmp_path / "set.vhds"))
+    assert "snapshots unreadable" in disk.describe()
+    assert cli.evidence_lines(disk)[0][0] == "snapshots"
+    assert _files_with_sizes(disk) == _steps_files("server2022", "second")
+
+
+def test_vhd_set_with_no_or_two_current_files_is_refused(server_sets, tmp_path):
+    from cdexp.vhdset import CURRENT
+
+    data = _server_set(server_sets)
+    current = [s for s in range(0x18, 4096 - 27, 28) if struct.unpack_from("<I", data, 0x20000 + s)[0] == CURRENT]
+    assert current and current[0] != 0x18   # the slot table is used out of order: not always the first slot
+    _rewrite(data, tmp_path / "set.vhds", lambda d, at: struct.pack_into("<I", d, at + current[0], 0))
+    with pytest.raises(SystemExit, match="names 0 current files"):
+        cli.open_any(str(tmp_path / "set.vhds"))
+    data = _server_set(server_sets)
+    def second_name(d, at):   # the same name in a free slot too
+        d[at + 0x18:at + 0x18 + 28] = d[at + current[0]:at + current[0] + 28]
+    _rewrite(data, tmp_path / "set.vhds", second_name)
+    with pytest.raises(SystemExit, match="names 2 current files"):
         cli.open_any(str(tmp_path / "set.vhds"))
 
 

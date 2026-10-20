@@ -337,6 +337,10 @@ def open_any(source: str, keys: dict | None = None):
     if vhdset.is_vhd_set(disk):   # a Hyper-V VHD Set: the disk is in the .avhdx it names, beside it
         try:
             name = vhdset.current_file(disk)
+            try:   # what the checkpoints are, for `info`; a damaged record does not stop the disk being read
+                snapshots = vhdset.snapshots(disk)
+            except vhdset.VhdSetError as exc:
+                snapshots = str(exc)
         except vhdset.VhdSetError as exc:
             raise SystemExit(f"VHD Set: {exc}")
         finally:
@@ -348,7 +352,10 @@ def open_any(source: str, keys: dict | None = None):
         except ContainerError as exc:
             raise SystemExit(f"VHD Set: its current file {name}: {exc}")
         held = inner.describe
-        inner.describe = lambda: f"Hyper-V VHD Set, current file {name}; {held()}"
+        count = "snapshots unreadable" if isinstance(snapshots, str) else \
+            f"{len(snapshots)} snapshot{'' if len(snapshots) == 1 else 's'}"
+        inner.describe = lambda: f"Hyper-V VHD Set, current file {name}, {count}; {held()}"
+        inner.vhd_set_snapshots = snapshots
         return inner
     try:  # a VHDX or a dynamic/differencing VHD: the disk is inside, in blocks (partly in parents, if differencing)
         inner = _open_container(disk, source, opener=_parent_opener(source, search=search), search=search)
@@ -494,7 +501,14 @@ def _open_inner(source: str):
 
 def evidence_lines(disk) -> list[tuple[str, str]]:
     """What an EnCase image records about its acquisition, for `info` and the GUI: case details, segment files,
-    the stored hashes, and the sectors that could not be read. Empty for other sources."""
+    the stored hashes, and the sectors that could not be read; a VHD Set's snapshots, each with the .avhdx that
+    holds it (open that file to read the disk as it was). Empty for other sources."""
+    snapshots = getattr(disk, "vhd_set_snapshots", None)
+    if isinstance(snapshots, str):
+        return [("snapshots", f"unreadable: {_printable(snapshots)}")]
+    if snapshots is not None:
+        return [("snapshot", f"{s.id}, {_time(s.created) if s.created is not None else 'time unknown'}, in {s.file}")
+                for s in snapshots]
     evidence = getattr(disk, "evidence", None)
     if evidence is None:
         return []

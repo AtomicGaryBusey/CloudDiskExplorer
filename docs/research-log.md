@@ -604,7 +604,39 @@ eight extents and the rest in 106 overflow records (842 extents).
 The APFS recovery key, the other untested path, stays untested: `fdesetup` makes a personal recovery key only for a
 FileVault startup volume (as root), which a disk image is not.
 
-## 31. Open questions
+## 31. VHD Sets with checkpoints, and dedup far writes, on Server 2022 and 2025 (2026-10-20)
+
+Two Azure VMs (Standard_D2s_v3, security type Standard for nested virtualization, westus2), one each of Server 2022
+and 2025, about an hour in all; deleted with their disks, network and snapshots after the files were copied out and
+checked against Windows' hashes.
+
+**Dedup.** `seed-dedup-recall.ps1` as on 2019: both versions wrote format 0x0103 with the same recall bitmap bits
+(0 and 2 for `big.bin`, 40 alone for the far write in `huge.bin`'s third stream), three 1 GiB stream references and
+36,867 chunks. The reader read every file and its earlier version as Windows hashed them, unchanged.
+
+**VHD Sets.** What it took for Hyper-V to checkpoint a set outside a cluster:
+- Hyper-V attaches a `.vhds` only as a shared drive, which needs the shared VHDX filter on the volume. On Server it
+  comes with the Failover-Clustering feature (no cluster is made; without the feature `fltmc attach svhdxflt`
+  answers "could not find the filter"). Attached to the volume, the drive is accepted.
+- `Checkpoint-VM` then refuses: "one or more shareable VHDX are attached and this is not part of a checkpoint
+  collection". A VM group (`New-VMGroup -GroupType VMCollectionType`) and WMI's
+  `Msvm_CollectionSnapshotService.CreateSnapshot` take one: type 2 (full) is not supported (32770), type 32768
+  (recovery, as backup software takes them) is. Each made a new `.avhdx` with `.rct` and `.mrt` files beside it and
+  rewrote the set.
+
+What the sets showed, and what the reader got wrong: the set header is not a single name field but a table of 28-byte
+slots from 0x18 (type, offset, length, GUID). Type 7 names the current file; type 0x2003 is a snapshot, its GUID the
+ID `Get-VHDSet` reports, pointing at a 4 KiB "snapshot" record. The table is used out of order (the name was in the
+fourth slot after the first checkpoint, the fifth after the second), so the reader, which read the name from the
+first slot, refused every set with a checkpoint. A record holds key-value items keyed by GUID: the snapshot ID, a
+creation time (FILETIME; a few seconds before the seed logged each checkpoint), the `.avhdx` that holds the
+snapshot, its resilient change tracking ID, and one GUID not identified. A freed record (0x40000 after the second
+checkpoint) stays in the file, named by no slot.
+
+Every step read as Windows saw it on both versions, and each snapshot's `.avhdx`, opened with its parents, read as the
+disk did when that checkpoint was taken.
+
+## 32. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

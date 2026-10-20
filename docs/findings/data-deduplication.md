@@ -97,8 +97,10 @@ change (Windows' earlier hash), a record of earlier contents.
   `RkBm` header gives the sequence number before the stream ID (2016: the stream first) and, at 0x20, the 16 bytes
   of the `RbRp` record's type-12 value. A 4 KiB write at 2.5 GiB of the 3 GiB `huge.bin` set top bit 40 alone (page
   20, slot 42) in the `COW` file of the file's first stream, though the write falls in the third: the bitmap covers
-  the file, not a stream. Every file and its earlier version matched Windows' hashes. Server 2022 and 2025 write the
-  same 0x0103 records and were not run this way.
+  the file, not a stream. Every file and its earlier version matched Windows' hashes. Server 2022 and 2025
+  (2026-10-20, the same seed) wrote the same: format 0x0103, top bits 0 and 2 for the writes in `big.bin`, bit 40 alone
+  for the far write in `huge.bin`'s third stream, three 1 GiB stream references, 36,867 chunks; every file and its
+  earlier version matched Windows' hashes with the reader unchanged.
 
 ## Large files
 
@@ -149,8 +151,7 @@ all four versions, including the file optimized again after an edit and the part
 
 ## Not covered
 
-- Writes past 128 MiB on Server 2022 and 2025 (checked on 2019, whose 0x0103 records they share); 0x0201 layouts
-  other than the two seen.
+- 0x0201 layouts other than the two seen.
 - A file with a stream map chain on 2016, or several references on 2012 R2 (each version did the other there).
 - Volumes from Windows Server 2012 (not offered by Azure any more), and the Hyper-V and backup usage types.
 - Chunks that no stream map names any more (after a garbage collection that removed the stream maps but not

@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### VHD Sets with checkpoints; dedup far writes on Server 2022 and 2025
+- **Fixed:** a Hyper-V VHD Set with checkpoints could not be opened ("the set header names its current file with 0
+  bytes at 0"). The set header holds a table of slots, reused out of order; the current file's name was read from the
+  first. Now the slot that names it is found, and `info` lists the set's snapshots (ID, time, and the `.avhdx` that
+  holds each: open it to read the disk as it was then). Checked on sets Windows Server 2022 and 2025 made with two
+  checkpoints (Azure; Hyper-V takes them of a VM sharing the set only as recovery checkpoints of a VM group): every
+  step and both snapshots read as Windows saw them. A damaged snapshot record is reported, not followed.
+- Data Deduplication: writes past the first recall bitmap page and in a later stream, on Server 2022 and 2025, read
+  unchanged and match Windows (the same 0x0103 records as 2019).
+
 ### An HFS+ catalog past its eight extents
 - Checked on a volume macOS filled, fragmented and filled with names (`tests/fixtures/make-hfs-catalog-overflow.sh`,
   233 KB): its catalog continues in the extents overflow file (317 of 1,159 blocks in the header). Every name and every
