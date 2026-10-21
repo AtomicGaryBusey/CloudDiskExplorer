@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Narrower searches
+- **New:** `find --deleted-only`, `--under PATH`, `--kind KIND` and `--exclude PATTERN`, and the same as the GUI API's
+  `deleted=only`, `under`, `kind` and `exclude`. They are applied as the index is read, so the GUI's 5,000-result
+  limit now counts only real matches: before, a search filtered afterwards on a real volume (NIST's Hacking Case) came
+  back cut short, and a count of deleted entries read "at least 0".
+
 ### Shadow copies read as libvshadow reads them
 - **Fixed:** three bugs in dissect.volume's Volume Shadow Copy reader, each giving a shadow copy wrong contents with no
   error. Found on NIST CFReDS's NPS 2011 Drug Traffic image (18 shadow copies), where the five newest could not be

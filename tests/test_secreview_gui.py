@@ -309,3 +309,49 @@ def test_the_same_lvm_name_on_two_partitions_gets_two_labels_and_two_indexes(mon
     second = diskmod.get_volume(blob, "lvm:vg0/root@p1")
     assert second.offset == 4096 * 512 and "partition 0" in second.description
     assert cli.index_file_name("lvm:vg0/root") != cli.index_file_name("lvm:vg0/root@p1")
+
+
+def _mixed_index(tmp_path):
+    """2,000 live files in /a, then (later in path order) 5 deleted files and a folder in /z, on NTFS."""
+    index = Index(tmp_path / "mixed.sqlite")
+    blank = (None,) * 7
+    rows = [("/", None, "", "dir", 0, 5, 0, *blank), ("/a", "/", "a", "dir", 0, 6, 0, *blank),
+            ("/z", "/", "z", "dir", 0, 7, 0, *blank), ("/z/sub", "/z", "sub", "dir", 0, 8, 0, *blank)]
+    rows += [(f"/a/f{i:06}", "/a", f"f{i:06}", "file", 0, 100 + i, 0, *blank) for i in range(2000)]
+    rows += [(f"/z/gone{i}.doc", "/z", f"gone{i}.doc", "file", 0, 5000 + i, 1, *blank) for i in range(5)]
+    index._insert(rows)
+    index._finish({"fs_type": "ntfs"})
+    index.db.close()
+    return SharedIndex(tmp_path / "mixed.sqlite")
+
+
+def test_find_filters_before_the_limit(tmp_path, monkeypatch):
+    """deleted=only, under, kind and exclude are applied while reading, so the limit counts only real matches. Before,
+    the 2,000 live files filled the limit and a client filtering afterwards found "at least 0" deleted entries."""
+    monkeypatch.setattr(gui_server, "FIND_LIMIT", 50)
+    app = _app_over(_mixed_index(tmp_path))
+    rows, truncated = app.find("d", "0", {"pattern": "*", "deleted": "only"})
+    assert not truncated and [r["name"] for r in rows] == [f"gone{i}.doc" for i in range(5)]
+    rows, truncated = app.find("d", "0", {"pattern": "*", "under": "/Z"})   # NTFS: any case
+    assert not truncated and len(rows) == 6 and all(r["path"].startswith("/z/") for r in rows)
+    rows, truncated = app.find("d", "0", {"pattern": "*", "kind": "dir"})
+    assert not truncated and [r["path"] for r in rows] == ["/", "/a", "/z", "/z/sub"]   # "*" matches the root too
+    rows, truncated = app.find("d", "0", {"pattern": "*", "exclude": "/a*"})
+    assert not truncated and [r["path"] for r in rows][:3] == ["/", "/z", "/z/gone0.doc"]
+    rows, truncated = app.find("d", "0", {"pattern": "*", "deleted": "0", "under": "/z"})
+    assert not truncated and [r["path"] for r in rows] == ["/z/sub"]
+    for bad in ({"deleted": "2"}, {"kind": "file,disk"}):
+        with pytest.raises(gui_server.ApiError):
+            app.find("d", "0", {"pattern": "*", **bad})
+
+
+def test_find_filter_rules():
+    from cdexp.cli import find_filter
+
+    row = lambda path, kind="file": {"path": path, "kind": kind}  # noqa: E731
+    inside = find_filter(under="/Users/Alice")
+    assert inside(row("/Users/Alice/x")) and not inside(row("/Users/Alice")) and not inside(row("/Users/AliceB/x"))
+    assert not inside(row("/users/alice/x")) and find_filter(under="/Users/Alice", case_insensitive=True)(row("/users/alice/x"))
+    assert find_filter(under="/")(row("/anything"))
+    skip = find_filter(exclude=["/.Spotlight-V100*", "*.tmp"])
+    assert not skip(row("/.Spotlight-V100/Store")) and not skip(row("/a/B.TMP")) and skip(row("/a/b.txt"))

@@ -572,14 +572,23 @@ Search the whole volume by name.
 | Query parameter | Default | Meaning |
 |---|---|---|
 | `pattern` | required | Name pattern. `*` matches any run of characters, `?` one character, everything else is literal. Matched against the name, and against alternate data streams' names (`NAME:STREAM` matches set `stream` in the entry), ignoring the case of ASCII letters. Surrounding whitespace is trimmed. |
-| `deleted` | `1` | `0` to leave out deleted entries |
+| `deleted` | `1` | `0` to leave out deleted entries, `only` for deleted entries only |
+| `under` | none | Only entries inside this folder (not the folder itself). Compared ignoring case on NTFS, FAT, exFAT and ReFS |
+| `kind` | none | Only entries of these kinds, comma-separated: `file`, `dir`, `symlink`, `junction`, `other` |
+| `exclude` | none | Leave out entries whose whole path matches this pattern (`*` and `?`, ignoring ASCII case): `/.Spotlight-V100*` leaves out that folder and everything in it |
+| `with` | none | Only entries that have all of these, comma-separated: the `--with` values of [`cdexp find`](../user-guide/cli.md#find). Lists entries, not streams |
 
-Response `200`: an array of up to 5000 [Entry](#entry) objects, sorted by path. The response header
+The pattern is matched against each name, and separately against each stream's name: `*:*` matches
+only names that contain a colon, not `NAME:STREAM`.
+
+Response `200`: an array of up to 5000 [Entry](#entry) objects, sorted by path. Every filter is applied
+before that limit, so the limit counts only entries that pass them all. The response header
 `X-Cdexp-Truncated` is `1` if more entries matched, else `0`.
 
 The frontend wraps plain text as `*TEXT*` before calling this endpoint; the API does not.
 
-Errors: common volume errors, `409 not_indexed`, `400 bad_pattern` (empty), `400 bad_request` (an unknown `with` filter).
+Errors: common volume errors, `409 not_indexed`, `400 bad_pattern` (empty), `400 bad_request` (an unknown `with`
+filter or `kind`, or a `deleted` value other than `0`, `1` or `only`).
 
 ### POST /api/disks/{disk}/volumes/{label}/download-ticket
 

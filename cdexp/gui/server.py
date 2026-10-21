@@ -514,17 +514,25 @@ class App:
         pattern = query.get("pattern", "").strip() or ("*" if filters else "")
         if not pattern:
             raise ApiError(400, "pattern is required", "bad_pattern")
-        include_deleted = query.get("deleted", "1") != "0"
+        if query.get("deleted", "1") not in ("0", "1", "only"):
+            raise ApiError(400, "deleted must be 0, 1 or only", "bad_request")
+        deleted = {"include_deleted": query.get("deleted", "1") != "0", "only_deleted": query.get("deleted") == "only"}
+        kinds = [k for k in query.get("kind", "").split(",") if k]
+        if set(kinds) - set(cli.FIND_KINDS):
+            raise ApiError(400, f"kind must be among {', '.join(cli.FIND_KINDS)}", "bad_request")
+        exclude = query.get("exclude", "").strip()
         with state.index_lock:
             index = state.require_index()
+            keep = cli.find_filter(query.get("under"), kinds, [exclude] if exclude else (),
+                                   index.meta().get("fs_type") in ("ntfs", "fat", "exfat", "refs"))
             # Both queries come in path order, so merging them keeps the results in order, and reading
-            # stops after FIND_LIMIT + 1 however many entries match ('*' matches them all).
-            names = ((row["path"], "", row) for row in index.find(pattern, include_deleted)
-                     if all(cli.WITH_FILTERS[f](row) for f in filters))
+            # stops after FIND_LIMIT + 1 entries that pass every filter ('*' matches them all).
+            names = ((row["path"], "", row) for row in index.find(pattern, **deleted)
+                     if keep(row) and all(cli.WITH_FILTERS[f](row) for f in filters))
             # Alternate data stream names match too (*.dll finds C:\Windows\Tracing:x.dll); such a
             # result is the owning entry plus "stream". `find --with` lists entries, not streams.
             streams = iter(()) if filters else \
-                ((row["path"], stream, row) for row, stream in index.find_streams(pattern, include_deleted))
+                ((row["path"], stream, row) for row, stream in index.find_streams(pattern, **deleted) if keep(row))
             found = list(itertools.islice(heapq.merge(names, streams, key=lambda item: item[:2]), FIND_LIMIT + 1))
             fs_type = index.meta().get("fs_type")
             results = [{**entry_json(row, fs_type), "stream": stream} if stream else entry_json(row, fs_type)

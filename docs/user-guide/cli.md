@@ -1006,8 +1006,17 @@ Find entries whose **name** (not path) matches a pattern, and NTFS alternate dat
 stream name matches it.
 
 ```
-cdexp find [-v LABEL] [--no-deleted] [--with WHAT ...] DISK PATTERN
+cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIND ...]
+           [--exclude PATTERN ...] [--with WHAT ...] DISK PATTERN
 ```
+
+| Option | Keeps |
+|---|---|
+| `--no-deleted` | Entries that are not deleted |
+| `--deleted-only` | Deleted entries only |
+| `--under PATH` | Entries inside the folder `PATH` (ignoring case on NTFS, FAT, exFAT and ReFS) |
+| `--kind KIND` | Entries of this kind: `file`, `dir`, `symlink`, `junction` or `other` (repeatable) |
+| `--exclude PATTERN` | Entries whose whole path does **not** match `PATTERN` (`*` and `?`, repeatable): `--exclude '/.Spotlight-V100*'` |
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
 Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so your shell does not

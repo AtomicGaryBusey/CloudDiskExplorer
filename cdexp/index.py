@@ -175,19 +175,23 @@ class Index:
                 if row["kind"] == "dir":
                     stack.append(row["path"])
 
-    def find(self, pattern: str, include_deleted: bool = True):
+    def find(self, pattern: str, include_deleted: bool = True, only_deleted: bool = False):
         query = "SELECT * FROM entries WHERE name LIKE ? ESCAPE '\\'"
-        if not include_deleted:
+        if only_deleted:
+            query += " AND deleted = 1"
+        elif not include_deleted:
             query += " AND deleted = 0"
         like = pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").replace("*", "%").replace("?", "_")
         return self.db.execute(query + " ORDER BY path", (like,))  # a cursor: callers may stop early
 
-    def find_streams(self, pattern: str, include_deleted: bool = True):
+    def find_streams(self, pattern: str, include_deleted: bool = True, only_deleted: bool = False):
         """(entry, stream name) for NTFS alternate data streams whose name matches a * and ? pattern."""
         regex = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
                            re.IGNORECASE | re.DOTALL)
         query = "SELECT * FROM entries WHERE streams IS NOT NULL AND streams != '{}'"
-        if not include_deleted:
+        if only_deleted:
+            query += " AND deleted = 1"
+        elif not include_deleted:
             query += " AND deleted = 0"
         for row in self.db.execute(query + " ORDER BY path"):
             for name in sorted(json.loads(row["streams"])):  # in (path, name) order, like find

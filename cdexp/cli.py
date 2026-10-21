@@ -1534,11 +1534,37 @@ def _markers(row) -> str:
     return f"  [{', '.join(marks)}]" if marks else ""
 
 
+FIND_KINDS = ("file", "dir", "symlink", "junction", "other")
+
+
+def find_filter(under: str | None = None, kinds=None, exclude=(), case_insensitive: bool = False):
+    """`find`'s --under, --kind and --exclude as one test on index rows, applied as rows are read (so before any
+    limit on the number of results). `under` keeps entries inside that folder, compared ignoring case where the file
+    system does; `exclude` patterns (* and ?, ignoring ASCII case, as the name pattern) are matched against the whole
+    path, so '/.Spotlight-V100*' leaves out a folder and everything in it."""
+    tests = []
+    prefix = "/" + under.strip("/") if under and under.strip("/") else None
+    if prefix:
+        fold = str.casefold if case_insensitive else str
+        inside = fold(prefix) + "/"
+        tests.append(lambda row: fold(row["path"]).startswith(inside))
+    if kinds:
+        wanted = set(kinds)
+        tests.append(lambda row: row["kind"] in wanted)
+    for pattern in exclude or ():
+        regex = re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
+                           re.IGNORECASE | re.DOTALL)
+        tests.append(lambda row, regex=regex: not regex.fullmatch(row["path"]))
+    return lambda row: all(test(row) for test in tests)
+
+
 def cmd_find(args):
     session = Session(args)
-    found = [(row["path"], row, None) for row in session.index.find(args.pattern, include_deleted=not args.no_deleted)]
+    keep = find_filter(args.under, args.kind, args.exclude, session.case_insensitive)
+    deleted = {"include_deleted": not args.no_deleted, "only_deleted": args.deleted_only}
+    found = [(row["path"], row, None) for row in session.index.find(args.pattern, **deleted) if keep(row)]
     # Alternate data stream names match too: *.dll finds C:\Windows\Tracing:x.dll.
-    found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, not args.no_deleted)]
+    found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, **deleted) if keep(row)]
     for name in args.with_ or []:
         found = [item for item in found if item[2] is None and WITH_FILTERS[name](item[1])]
     for _, row, stream in sorted(found, key=lambda item: (item[0], item[2] or "")):
@@ -3241,7 +3267,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = disk_command("find", cmd_find, "find entries by name (wildcards * and ?)")
     p.add_argument("pattern")
-    p.add_argument("--no-deleted", action="store_true")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--no-deleted", action="store_true", help="leave out deleted entries")
+    which.add_argument("--deleted-only", action="store_true", help="only deleted entries")
+    p.add_argument("--under", metavar="PATH", help="only entries inside this folder")
+    p.add_argument("--kind", action="append", choices=FIND_KINDS, help="only entries of this kind (repeatable)")
+    p.add_argument("--exclude", action="append", metavar="PATTERN",
+                   help="leave out entries whose whole path matches (* and ?; repeatable), e.g. '/.Spotlight-V100*'")
     p.add_argument("--with", dest="with_", action="append", choices=sorted(WITH_FILTERS),
                    help="only entries that have this (repeatable; all must match). NTFS: extended attributes, "
                         "a TxF marker, an object ID, an 8.3 short name, or one not derived from the long name; "

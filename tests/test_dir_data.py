@@ -133,3 +133,16 @@ def test_the_gui_shows_downloads_and_exports_it(env, image, tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_find_filters_on_the_command_line(image, env):
+    """find --deleted-only, --under, --kind and --exclude, on a real NTFS image."""
+    every = _out(["find", str(image), "*"]).splitlines()
+    gone = _out(["find", str(image), "*", "--deleted-only"]).splitlines()
+    assert gone and all("@" in line for line in gone) and len(gone) < len(every)
+    folders = _out(["find", str(image), "*", "--kind", "dir"]).splitlines()
+    assert folders and all(line.startswith("d") for line in folders)
+    under = _out(["find", str(image), "*", "--under", "/OTHER"]).splitlines()   # NTFS: any case
+    assert under and all(" /other/" in line for line in under)
+    rest = _out(["find", str(image), "*", "--exclude", "/other*"]).splitlines()
+    assert not any(" /other" in line for line in rest) and len(rest) == len(every) - len(under) - 1
