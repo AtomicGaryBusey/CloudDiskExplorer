@@ -30,6 +30,7 @@ From the [coverage reviews](docs/forensics/coverage-reviews.md):
 | Candidate | Source |
 |---|---|
 | EFS decryption from the volume's own key material, given the user's password (DPAPI master keys, private keys). **Backlogged** by the owner on 2026-10-16: not now | ntfstool `efs.*` |
+| TrueCrypt and VeraCrypt volumes, given the password: a container file (or a partition) opened as a volume, as BitLocker and LUKS are. The header has no signature until decrypted (512 bytes; PBKDF2 with RIPEMD-160, SHA-512 or Whirlpool for TrueCrypt, plus SHA-256 and Streebog and more iterations for VeraCrypt; AES, Serpent, Twofish and their cascades in XTS; "TRUE"/"VERA" once decrypted), so each guess tries every combination. Python's `cryptography` has AES-XTS but not Serpent or Twofish. Later: hidden volumes, keyfiles, system encryption. Test volumes: made with VeraCrypt on the Mac (it opens TrueCrypt volumes too). Seen on a CFReDS image: NPS 2009 iPod160's `/TrueCrypt Volume`, 20 GiB, 2009 (password unknown here). **Backlogged** by the owner on 2026-10-21: after the CFReDS test pass | CFReDS test pass |
 
 Done 2026-10-16: the `$LogFile` listing (`cdexp logfile`, `cdexp/logfile.py`), in the GUI's Analyze menu too,
 for LFS 1.1 and 2.0 (fast pages included); `check-times`' baseline measured again with it (no findings, three
