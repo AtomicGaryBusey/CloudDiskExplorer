@@ -190,24 +190,35 @@ def _iso(ns: int, offset: int | None) -> str:
     return whole + fraction + ("" if offset is None else _offset_text(offset))
 
 
-def pair(ns, wall: bool, zone: Zone | None, recorded_offset: int | None = None) -> dict | None:
+def pair(ns, wall: bool, zone: Zone | None, recorded_offset: int | None = None, mac: str | None = None) -> dict | None:
     """As _pair; a time a local clock cannot hold (near year 1 or 9999, as forged NTFS times can be) gets its UTC alone
-    and a note instead of an error."""
+    and a note instead of an error. `mac` (exFAT): "entry" when macOS evidently wrote the entry, "volume" when macOS
+    wrote others on the volume: macOS records the offset with its sign inverted."""
     try:
-        return _pair(ns, wall, zone, recorded_offset)
+        return _pair(ns, wall, zone, recorded_offset, mac)
     except (OverflowError, ValueError):
         return {"utc": None if wall else _utc(int(ns)), "local": None, "basis": "out of range",
                 "note": "outside the dates a local clock can show (years 1 to 9999)"}
 
 
-def _pair(ns, wall: bool, zone: Zone | None, recorded_offset: int | None = None) -> dict | None:
+def _pair(ns, wall: bool, zone: Zone | None, recorded_offset: int | None = None, mac: str | None = None) -> dict | None:
     """A time on both clocks: {"utc", "local", "basis", "note"?}. `wall`: the volume recorded the writer's wall clock
     (FAT, exFAT without an offset), stored as if UTC; `recorded_offset`: the offset the volume recorded with it."""
     if ns is None:
         return None
     ns = int(ns)
     if recorded_offset is not None:        # exFAT with an offset: UTC and local both recorded
-        return {"utc": _utc(ns), "local": _iso(ns, recorded_offset), "basis": "recorded"}
+        # macOS records the offset with its sign inverted and shifts the stored local time to match, so the UTC is
+        # right but the writer's clock was at the opposite offset (cli.md, exFAT and macOS; seen on macOS 27.0.1).
+        if mac == "entry" and recorded_offset:
+            return {"utc": _utc(ns), "local": _iso(ns, -recorded_offset),
+                    "basis": f"recorded by macOS, which inverts the offset's sign (it recorded "
+                             f"{_offset_text(recorded_offset)}): the writer's clock corrected"}
+        found = {"utc": _utc(ns), "local": _iso(ns, recorded_offset), "basis": "recorded"}
+        if mac == "volume" and recorded_offset:
+            found["note"] = (f"macOS wrote other entries on this volume and inverts the offset's sign: if it wrote this "
+                             f"one, the writer's clock read {_iso(ns, -recorded_offset)}")
+        return found
     if not wall:
         if zone is None:
             return {"utc": _utc(ns), "local": None, "basis": "UTC recorded; no zone of record for a local time"}
@@ -268,8 +279,37 @@ def wall_to_utc_ns(ns: int, zone: Zone) -> int | None:
     return int(ns) - offsets[0] * 60 * NS if offsets else None
 
 
-def times(row, fs_type: str | None, zone: Zone | None) -> dict:
-    """Both clocks for each of an index row's times."""
+MAC_NAMES = (".DS_Store", ".fseventsd", ".Spotlight-V100", ".Trashes", ".TemporaryItems", ".apdisk",
+             ".VolumeIcon.icns", ".DocumentRevisions-V100")
+
+
+def mac_written(path: str) -> bool:
+    """Whether macOS evidently wrote the entry at `path`: an AppleDouble ._ file, or a folder or file only macOS keeps."""
+    parts = path.strip("/").split("/")
+    return bool(parts and parts[-1].startswith("._")) or any(part in MAC_NAMES for part in parts)
+
+
+def mac_traces(index) -> bool:
+    """Whether macOS wrote anything on the volume (its AppleDouble files or its own folders); asked once per index."""
+    known = getattr(index, "_mac_traces", None)
+    if known is not None:
+        return known
+    try:
+        marks = ", ".join("?" * len(MAC_NAMES))
+        found = index.db.execute(f"SELECT 1 FROM entries WHERE name LIKE '.\\_%' ESCAPE '\\' OR name IN ({marks}) "
+                                 f"LIMIT 1", MAC_NAMES).fetchone()
+        known = found is not None
+    except Exception:
+        known = False
+    try:
+        index._mac_traces = known
+    except AttributeError:
+        pass
+    return known
+
+
+def times(row, fs_type: str | None, zone: Zone | None, mac_volume: bool = False) -> dict:
+    """Both clocks for each of an index row's times. `mac_volume`: macOS wrote entries on this (exFAT) volume."""
     offsets = {}
     if fs_type == "exfat":
         try:
@@ -288,7 +328,10 @@ def times(row, fs_type: str | None, zone: Zone | None) -> dict:
             continue
         recorded = offsets.get(key) if fs_type == "exfat" else None
         wall = fs_type in WALL_CLOCK or (fs_type == "exfat" and key in offsets and recorded is None)
-        out[key] = pair(int(value), wall, zone, recorded)
+        mac = None
+        if fs_type == "exfat" and recorded is not None:
+            mac = "entry" if mac_written(row["path"]) else "volume" if mac_volume else None
+        out[key] = pair(int(value), wall, zone, recorded, mac)
     return out
 
 

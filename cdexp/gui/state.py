@@ -104,13 +104,14 @@ def iso_time(ns) -> str | None:
     return text + "Z"
 
 
-def entry_json(row, fs_type: str | None = None, zone=...) -> dict:
-    """An index row for the API; with `zone` (a zoneofrecord.Zone or None), each time on both clocks too."""
+def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = False) -> dict:
+    """An index row for the API; with `zone` (a zoneofrecord.Zone or None), each time on both clocks too.
+    `mac_volume`: macOS wrote on this exFAT volume (zoneofrecord.mac_traces)."""
     found = _entry_json(row, fs_type)
     if zone is not ...:
         from .. import zoneofrecord
 
-        found["times"] = zoneofrecord.times(row, fs_type, zone)
+        found["times"] = zoneofrecord.times(row, fs_type, zone, mac_volume)
     if fs_type == "exfat":   # the UTC offset each time was recorded at (minutes east), null for none recorded
         from ..cli import indexed_offsets
 

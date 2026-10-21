@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### macOS's inverted exFAT offsets in the local clock
+- **Fixed:** an exFAT entry macOS evidently wrote (`._` AppleDouble files, `.DS_Store`, `.Spotlight-V100`,
+  `.fseventsd`, …) showed its local time at the offset as recorded, which macOS writes with its sign inverted: a Mac
+  at UTC-07:00 records `+07:00`, 14 hours from its real clock. Its local time is now corrected, and its `basis` says
+  so; other entries on such a volume keep the recorded offset with a note giving the other reading. UTC was and is
+  right. Verified on a volume this project's Mac wrote at UTC-07:00 (the exfat-deleted-dirs fixture), and
+  independently by the MCP server's session on an image it made with `hdiutil`.
+
 ### File types and extension mismatches; hashes of recovered files
 - **Added:** what a file is, from its first bytes (`cdexp/filetype.py`): signatures as each format's specification
   gives them, one level into containers (a ZIP's first members: Office Open XML, OpenDocument, JAR, APK; an OLE2 file's

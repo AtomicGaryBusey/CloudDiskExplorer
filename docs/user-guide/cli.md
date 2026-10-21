@@ -1167,7 +1167,12 @@ Android 12 and later write `settings_global.xml` as Android Binary XML, which is
 
 **exFAT and macOS.** macOS writes the exFAT offset with its sign inverted, and shifts the stored local time to match,
 so cdexp's UTC times for such files are right, but a Mac at UTC-04:00 records `+04:00`. A positive offset on an exFAT
-volume may therefore be a Mac west of Greenwich (seen on macOS 27.0.1, and in Mac-written evidence from 2012).
+volume may therefore be a Mac west of Greenwich (seen on macOS 27.0.1, which at UTC-07:00 records `+07:00`, and in
+Mac-written evidence from 2012). The local clocks of `stat`, `ls --times` and the GUI take this into account: an
+entry macOS evidently wrote (an AppleDouble `._` file, `.DS_Store`, `.Spotlight-V100`, `.fseventsd`, `.Trashes` and
+the like) is shown at the corrected offset, saying so; any other entry on a volume where macOS wrote such files keeps
+the offset as recorded, with a note giving the writer's clock had macOS written it too. A name is the only evidence
+used: macOS writes ordinary files as well, which nothing in the entry tells apart.
 
 #### Transaction logs
 

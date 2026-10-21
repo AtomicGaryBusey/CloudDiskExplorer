@@ -1353,14 +1353,14 @@ def cmd_index(args):
     session.close()
 
 
-def _listed_time(row, key: str, fs_type, zone, mode: str) -> str:
+def _listed_time(row, key: str, fs_type, zone, mode: str, mac_volume: bool = False) -> str:
     """One time for `ls -l`: UTC (the default; a FAT time with no zone of record is its wall clock, no Z), local
     (with its offset), or both."""
     from . import zoneofrecord
 
     if row[key] is None:
         return "-"
-    both = zoneofrecord.times(row, fs_type, zone).get(key) or {}
+    both = zoneofrecord.times(row, fs_type, zone, mac_volume).get(key) or {}
     # Whole seconds, as ls -l shows times: the fraction dropped, the Z or the offset kept
     utc = re.sub(r"\.\d+", "", both["utc"]) if both.get("utc") else None
     local = re.sub(r"\.\d+", "", both["local"]) if both.get("local") else None
@@ -1378,11 +1378,14 @@ def cmd_ls(args):
     mode = getattr(args, "times", "utc")
     zone = session.zone() if args.long else None
     fs_type = session.volume.fs_type
+    from . import zoneofrecord
+
+    mac = fs_type == "exfat" and args.long and zoneofrecord.mac_traces(session.index)
     for row in rows:
         if args.long:
             streams = json.loads(row["streams"] or "{}")
-            print(f"{_flag(row)} {_size(row['size']):>8}  {_listed_time(row, 'mtime', fs_type, zone, mode)}  "
-                  f"{_listed_time(row, 'btime', fs_type, zone, mode)}  {_shown(row['name'])}"
+            print(f"{_flag(row)} {_size(row['size']):>8}  {_listed_time(row, 'mtime', fs_type, zone, mode, mac)}  "
+                  f"{_listed_time(row, 'btime', fs_type, zone, mode, mac)}  {_shown(row['name'])}"
                   + (f" -> {_printable(row['link'])}" if row["link"] else "")
                   + (f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}: {', '.join(map(_printable, streams))}]" if streams else "")
                   + _markers(row))
@@ -1447,7 +1450,8 @@ def cmd_stat(args):
     from . import zoneofrecord
 
     zone = session.zone()
-    pairs = zoneofrecord.times(row, session.volume.fs_type, zone)
+    pairs = zoneofrecord.times(row, session.volume.fs_type, zone,
+                               session.volume.fs_type == "exfat" and zoneofrecord.mac_traces(session.index))
     found = indexed_offsets(row) if session.volume.fs_type == "exfat" else None
     zones = dict(zip(("btime", "mtime", "atime"), found)) if found else {}
     for key, label in labels.items():
@@ -1456,9 +1460,10 @@ def cmd_stat(args):
             coarse = session.volume.fs_type in ("fat", "exfat", "hfs", "iso9660", "udf")
             mark = None if coarse else timestamps.precision(_ns(row[key]))
             nine = session.volume.fs_type in ("apfs", "ext", "xfs")   # nanosecond times
-            if key in zones:
-                mark = ", ".join(filter(None, [mark, _zone_note(zones[key])]))
             both = pairs.get(key) or zoneofrecord.pair(_ns(row[key]), False, zone)
+            if key in zones:   # the offset as recorded, or, for an entry macOS wrote, what that recording means
+                mac = both.get("basis", "").startswith("recorded by macOS")
+                mark = ", ".join(filter(None, [mark, both["basis"] if mac else _zone_note(zones[key])]))
             shown = (both["utc"] if both["utc"] and not nine else _time_full(row[key], nine) if both["utc"]
                      else "UTC unknown")
             if both["local"]:

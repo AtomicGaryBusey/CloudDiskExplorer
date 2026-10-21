@@ -188,3 +188,41 @@ def test_hostile_offsets_and_dates_never_raise():
         for value, wall in ((far, False), (far, True), (-62135596800 * NS, True), (-62135596800 * NS, False)):
             found = z.pair(value, wall, zone)
             assert set(found) >= {"utc", "local", "basis"}
+
+
+# The exfat-deleted-dirs fixture was written by macOS 27 on this project's Mac while it was at UTC-07:00 (PDT): every
+# entry records +07:00, the sign inverted, with the wall clock shifted to match, so UTC is right (2026-10-21 19:38Z).
+MAC_UTC = "2026-10-21T19:38:57.4800000Z"
+
+
+def test_macos_inverted_offsets():
+    ns = 1_761_075_537_480_000_000                          # 2025-10-21T19:38:57.48Z: the instant is all that matters
+    assert z.pair(ns, False, None, 7 * 60)["local"].endswith("+07:00")          # no sign of macOS: as recorded
+    fixed = z.pair(ns, False, None, 7 * 60, mac="entry")
+    assert fixed["local"].endswith("-07:00") and fixed["local"].startswith("2025-10-21T12:38:57")
+    assert "inverts the offset's sign" in fixed["basis"] and fixed["utc"] == z.pair(ns, False, None, 420)["utc"]
+    kept = z.pair(ns, False, None, 7 * 60, mac="volume")
+    assert kept["local"].endswith("+07:00") and "12:38:57.4800000-07:00" in kept["note"]
+    assert z.pair(ns, False, None, 0, mac="entry")["basis"] == "recorded"     # UTC+00:00 is its own inverse
+    assert z.mac_written("/._after.txt") and z.mac_written("/.Spotlight-V100/Store-V2/x")
+    assert z.mac_written("/a/.DS_Store") and not z.mac_written("/after.txt") and not z.mac_written("/a._b")
+
+
+def test_macos_written_exfat_through_stat_and_the_api(env, server, tmp_path, capsys):
+    import gzip
+
+    image = tmp_path / "mac-exfat.img"
+    image.write_bytes(gzip.decompress((Path(__file__).parent / "fixtures" / "exfat-deleted-dirs.img.gz").read_bytes()))
+    server.json("POST", "/api/disks", {"name": "m", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("m", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    rows = {r["name"]: r for r in server.json("GET", vol_url("m", "0", "ls", path="/"))}
+    assert rows["._after.txt"]["times"]["mtime"]["local"] == "2026-10-21T12:38:57.4800000-07:00"
+    assert "inverts" in rows["after.txt"]["times"]["mtime"]["note"]
+    cli.main(["stat", str(image), "/._after.txt"])
+    lines = {line.split(None, 1)[0]: line.split(None, 1)[1] for line in capsys.readouterr().out.splitlines()}
+    assert lines["modified"].startswith(f"{MAC_UTC}  local 2026-10-21T12:38:57.4800000-07:00  (recorded by macOS")
+    cli.main(["stat", str(image), "/after.txt"])                # not evidently macOS's own: as recorded, with a note
+    lines = {line.split(None, 1)[0]: line.split(None, 1)[1] for line in capsys.readouterr().out.splitlines()}
+    assert "local 2026-10-22T02:38:57.4800000+07:00" in lines["modified"]
+    assert "if it wrote this one, the writer's clock read 2026-10-21T12:38:57.4800000-07:00" in lines["modified"]

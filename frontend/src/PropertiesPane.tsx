@@ -156,6 +156,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
         <span className="zone-note">
           Local {both.local}
           {both.basis === "recorded" ? " (recorded by the volume)" : ""}
+          {both.basis?.startsWith("recorded by macOS") ? " (recorded by macOS with the sign inverted; corrected)" : ""}
         </span>
       )}
       {both?.note && <span className="zone-note">{both.note}</span>}

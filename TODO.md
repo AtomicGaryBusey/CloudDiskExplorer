@@ -31,7 +31,8 @@ maintainer's (the project owner's) decision first.
 - **cp/export tests fail now and then in the six-part full run, never alone** (2026-10-21, three times: "312 file(s)
   failed" in part 1 with six cp/export tests; "2 file(s) failed" in test_secreview_terminal::test_cp_note_escaped).
   The same part passes when rerun. The copy errors' messages were not kept (the run greps the summary): next time,
-  keep the part's whole output.
+  keep the part's whole output. A fourth time (7 failed, 75 errors), again passing alone; the Mac had 14 GiB free
+  (99% full) each time, so the likely cause, not yet shown, is the disk filling during the part.
 - **GUI sweep: the Shift+F10 menu check fails in full sweeps at 1100x750** (2026-10-20 and -21), and passes when the
   `menus` step runs alone: a timing dependence in the step or the focus handling, not yet understood.
 
@@ -76,8 +77,7 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's eval round 8 (2026-10-21).** 1. network: XP's wireless profiles from SOFTWARE ...\WZCSVC\Parameters\
   Interfaces\{GUID}\Static#NNNN (SSID, BSSID; the Hacking Case's "SpeedStream"), and a note where XP keeps no MAC;
   2. diff --hash: a per-row hash status (hashed, skipped: sizes differ or too large, unreadable); 3. stat on live
-  exFAT entries: first cluster and NoFatChain; 4. claimed: macOS writes exFAT UTC offsets with the sign inverted, so
-  `times` should say so (to verify on a volume macOS writes before acting on it); 5. "cluster in use again" to name the
+  exFAT entries: first cluster and NoFatChain; 4. (done: macOS's inverted exFAT offsets, verified and corrected in `times`); 5. "cluster in use again" to name the
   file that owns it (repeat); 6. open-inner from a byte range (a carved ZIP or VM disk); 7. check-disk to name
   boot-sector-like regions (FAT32 boot sector, serial), as volinfo at:OFFSET does; 8. flag a VM guest's latest times
   against its container file's mtime on the host (clock skew).

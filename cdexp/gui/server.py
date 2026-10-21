@@ -43,7 +43,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .. import __version__, applesparse, cli, files, parallels
+from .. import __version__, applesparse, cli, files, parallels, zoneofrecord
 from ..index import build_index
 from .export import collect_targets, export
 from .analysis import Analyses, clean_stale_results
@@ -634,6 +634,7 @@ class App:
             if entry is None:
                 raise ApiError(404, f"not found: {query.get('path')}", "not_found")
             fs_type = index.meta().get("fs_type")
+            mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
             note, more = None, False
             if entry["kind"] != "dir":
                 rows = [entry]
@@ -645,7 +646,7 @@ class App:
                     # Why a deleted directory lists nothing (its JSON says so too: exfat_recovery)
                     note = "a deleted directory whose first cluster is in use again" + (
                         f"; a live directory starts there now: {recovery['now_at']}" if recovery.get("now_at") else "")
-        listed = [entry_json(row, fs_type, zone) for row in rows]
+        listed = [entry_json(row, fs_type, zone, mac) for row in rows]
         if query.get("types", "0") not in ("", "0"):   # what each file is (reads its first bytes): asked for
             self._add_types(state, rows, listed)
         return listed, more, note
@@ -666,9 +667,10 @@ class App:
             index = state.require_index()
             row = resolve_entry(index, query.get("path", "/"), query.get("ref"))
             fs_type = index.meta().get("fs_type")
+            mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
         if row is None:
             raise ApiError(404, f"not found: {query.get('path')}", "not_found")
-        result = entry_json(row, fs_type, zone)
+        result = entry_json(row, fs_type, zone, mac)
         if zone is not ...:
             result["zone"] = {"name": zone.name, "source": zone.source} if zone else None
         result["on"] = None   # the Mac as it boots: the volume that holds the entry, and its inode there (as stat)
@@ -780,6 +782,7 @@ class App:
             else:
                 found = list(itertools.islice(merged, FIND_LIMIT + 1))
             fs_type = index.meta().get("fs_type")
+            mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
         if mismatch_only:
             kinds = []
             with state.fs_lock:
@@ -791,9 +794,9 @@ class App:
                         if len(kinds) > FIND_LIMIT:
                             break
             found = [item for item, _ in kinds]
-            results = [{**entry_json(item[2], fs_type, clock), **kind} for item, kind in kinds[:FIND_LIMIT]]
+            results = [{**entry_json(item[2], fs_type, clock, mac), **kind} for item, kind in kinds[:FIND_LIMIT]]
             return results, len(found) > FIND_LIMIT
-        results = [{**entry_json(row, fs_type, clock), "stream": stream} if stream else entry_json(row, fs_type, clock)
+        results = [{**entry_json(row, fs_type, clock, mac), "stream": stream} if stream else entry_json(row, fs_type, clock, mac)
                    for _, stream, row in found[:FIND_LIMIT]]
         if query.get("types", "0") not in ("", "0"):
             self._add_types(state, [row for _, _, row in found[:FIND_LIMIT]], results)
