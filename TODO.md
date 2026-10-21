@@ -28,6 +28,20 @@ maintainer's (the project owner's) decision first.
 - **GUI sweep: the Shift+F10 menu check fails in full sweeps at 1100x750** (2026-10-20 and -21), and passes when the
   `menus` step runs alone: a timing dependence in the step or the focus handling, not yet understood.
 
+- **Requested through the cdexp MCP server** (its agents' runs, and on 2026-10-21 a list it relayed from the owner).
+  Each an on-demand route listed in `/api/info` `features`, never run at index time. Done: find filters, time zone,
+  registry keys, open-inner, accounts (SAM) and network (2026-10-21). Queued, in order: per-entry exFAT offsets and a
+  find filter; raw read-only reads at a disk or volume offset (by ticket) and a file system at an offset; volume
+  metadata (FAT label, serial, subtype; UDF identifiers); FAT 0xE5 entries, orphaned FAT directories, UDF deleted
+  FIDs; diff (moves, deleted entries, hashes, exclude glob, A/B labels); the small items (`$LogFile` plain reason, full
+  EA values, `cat --slack` wording, bodyfile fractions and deleted marker, index-slack legend, check-times on a
+  record-only timestomp, check-image ETA). Then artifact parsers: Recycle Bin `$I` and INFO2, EVTX (filters by ID,
+  provider, time; dirty-chunk recovery), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,
+  RecentDocs, RunMRU, browser history (Chrome/Edge, Firefox, Safari; freelist and WAL), `.evt`, pcap. Then an
+  unallocated-space view, keyword search (UTF-8, UTF-16LE) as a job, and signature carving as a job (offsets only,
+  read through the raw route; see the carving item below, backlogged by the owner on 2026-10-21, so confirm first).
+  Backlog, no urgency: hash-set lookup (NSRL RDS, known-bad lists; MD5, SHA-1, SHA-256) and case notes and bookmarks
+  kept per case.
 - **VMware VMDK, the rest.** Sparse extents (monolithicSparse, streamOptimized) are read (2026-10-21). Still to do:
   descriptor files with separate extents (twoGbMaxExtentSparse, monolithicFlat, a descriptor beside its `-s001` or
   `-flat` files, as VHD Sets and split images are opened), VMware snapshots (delta disks with a parent chain, like
