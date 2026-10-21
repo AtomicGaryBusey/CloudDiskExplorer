@@ -665,7 +665,7 @@ unreleased; `cdexp/apfsfix.py` reads as that commit does. The 282 other files fa
 (dissect never sets its search result there): the VM was running and decrypting the same container during that
 30-minute run, a stop having been cancelled; all 282 read and matched when read again. Most likely blocks were
 rewritten under the reader; not proven. The empty-node case is now "not found". cdexp's decoding is pure Python
-(dissect.util's LZVN and LZFSE), about 10 MB/s.
+(dissect.util's LZVN and LZFSE), about 10 MB/s (Apple's library since, section 37).
 
 **FileVault.** Turned on with `fdesetup enable` (the account from 1Password, the recovery key to a 0600 file never
 shown). Neither the account password nor the recovery key unlocks the Data volume from the disk. Its unlock records
@@ -838,7 +838,29 @@ That showed a GUI bug that predates the merged view: the sealed system volume's 
 sent back for Properties or an export named nothing ("not found"). Numbers past 2^53 are now sent as text; a sweep step
 run on the virtual Mac (`CDEXP_SWEEP_MAC`) fails without that and passes with it.
 
-## 37. Open questions
+## 37. LZVN and LZFSE through Apple's library (2026-10-20)
+
+The macOS 27 system volume's compressed files are all LZVN in resource forks: 129,207 files, 15.8 GiB (plus 31,731
+stored in their attribute uncompressed). dissect.util decodes LZVN at 9.6 MB/s. The `lzfse` package (Apple's lzfse
+reference library, already used for LZFSE DMGs) decodes LZFSE streams as they are, and LZVN only inside an LZVN block
+(`bvxn`, the decompressed and payload sizes, the payload, `bvx$`); it refused /usr/lib/dyld's first chunk so wrapped.
+The library requires the payload to end exactly at LZVN's end-of-stream opcode (0x06 and seven zeros), and that
+chunk carries 469 bytes after it: macOS's decoder stops at the opcode, dissect.util's at the output size. Cut after the
+opcode, it decodes to dissect.util's 65,536 bytes exactly.
+
+The opcode's eight bytes can also occur in data and in what follows the end, so cdexp tries each place they occur,
+from the last: a cut inside the data runs out of input, a cut past the real end leaves input over, and only the real
+end gives exactly the chunk's size. One chunk (a Core Data model) had its real end ninth from the last; up to 64 are
+tried, then dissect.util decodes it. On a sample of 17,784 chunks both decoders gave identical bytes; every one of the
+360,621 LZVN chunks on the volume decoded through the library (15.19 GiB in 24 s, 672 MB/s; 9,836 more stored).
+Reading and hashing 6,460 compressed files (803 MiB) through cdexp's file path: 88.9 s before, 8.3 s after, the same
+hashes. The rest is dissect.apfs's B-tree lookups (a profile: cstruct parsing node tables of contents).
+
+`apfs-compressed.tar.xz` holds files compressed the way afsctool writes them (the decmpfs attribute, the resource
+fork, then UF_COMPRESSED), with chunks from libcompression: LZVN and LZFSE, in the attribute and in the fork, the LZVN
+fork's chunks followed by bytes with a dozen copies of the end opcode. macOS read each back as written.
+
+## 38. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

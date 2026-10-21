@@ -688,6 +688,9 @@ class ApfsFS:
         from . import apfsfix
 
         apfsfix.patch()   # dissect.apfs 1.1 misreads a read that crosses from one extent into the next
+        from . import applecompress
+
+        applecompress.patch()   # LZVN and LZFSE through Apple's library (60x dissect.util's), where installed
         fh.seek(0)
         try:
             self.container = APFS(fh)

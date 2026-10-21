@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Faster compressed files on APFS
+- APFS files compressed with LZVN or LZFSE (all of a macOS system volume's compressed files) are decoded by Apple's
+  lzfse library when the `lzfse` package is installed (the `apple` extra): about 60x dissect.util's pure Python, and
+  reading such files end to end 11x faster (9.5 to 101 MB/s on a macOS 27 system volume). Every one of that volume's
+  360,621 LZVN chunks decoded the same way; a chunk the library cannot take is decoded as before.
+
 ### The Mac as it boots
 - **New:** each macOS install (10.15 and later) is also listed as one volume, `LABEL:apfsS+apfsD` ("macOS as it
   boots"): the system volume as it boots (its com.apple.os.update snapshot), each firmlinked folder (`/Users`,

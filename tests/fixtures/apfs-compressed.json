@@ -1,0 +1,33 @@
+{
+ "volume": "CmpFix",
+ "files": {
+  "lzvn-fork-junk.bin": {
+   "kind": 8,
+   "size": 200000,
+   "sha256": "9fd373220cf3f99703d9855f9a591eedea71f9a98e312470f07440ceff484967",
+   "written_sha256": "9fd373220cf3f99703d9855f9a591eedea71f9a98e312470f07440ceff484967",
+   "compressed_flag": true
+  },
+  "lzvn-attr.txt": {
+   "kind": 7,
+   "size": 1500,
+   "sha256": "c42d00edbdc64673f0634535dfa2ac1fbedb3ba3cbd369ed51d54e1c253d4483",
+   "written_sha256": "c42d00edbdc64673f0634535dfa2ac1fbedb3ba3cbd369ed51d54e1c253d4483",
+   "compressed_flag": true
+  },
+  "lzfse-fork.bin": {
+   "kind": 12,
+   "size": 300000,
+   "sha256": "18fe0bb903737a5ddb776cbb0d733f328ba77fc5066122ee0c7c5ea4e156d1f2",
+   "written_sha256": "18fe0bb903737a5ddb776cbb0d733f328ba77fc5066122ee0c7c5ea4e156d1f2",
+   "compressed_flag": true
+  },
+  "lzfse-attr.txt": {
+   "kind": 11,
+   "size": 1500,
+   "sha256": "7aa6ab26a3aabe69ec7cfbbf920c2e80c89da312e679b27810b9b11ddbfd33df",
+   "written_sha256": "7aa6ab26a3aabe69ec7cfbbf920c2e80c89da312e679b27810b9b11ddbfd33df",
+   "compressed_flag": true
+  }
+ }
+}

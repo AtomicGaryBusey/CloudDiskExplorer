@@ -1,0 +1,87 @@
+"""LZVN and LZFSE through Apple's lzfse library (cdexp/applecompress.py), on files macOS compressed and read
+(apfs-compressed.tar.xz, made by make-apfs-compressed.sh)."""
+
+import hashlib
+import json
+import lzma
+import random
+import struct
+import tarfile
+from pathlib import Path
+
+import pytest
+
+lzfse_lib = pytest.importorskip("lzfse")
+
+from cdexp import applecompress, cli  # noqa: E402
+from cdexp.disk import volumes  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures"
+EXPECTED = json.loads((FIXTURES / "apfs-compressed.json").read_text())
+
+
+@pytest.fixture(scope="module")
+def volume(tmp_path_factory):
+    out = tmp_path_factory.mktemp("apfs-compressed")
+    with lzma.open(FIXTURES / "apfs-compressed.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(out, filter="data")
+    disk = cli.open_any(str(out / "apfs-compressed.dmg"))
+    return next(v for v in volumes(disk) if f"'{EXPECTED['volume']}'" in v.description)
+
+
+def _read_all(volume) -> dict:
+    fs = volume.fs
+    return {e.name: hashlib.sha256(fs.open(e).read()).hexdigest() for e in fs.entries() if e.kind == "file"}
+
+
+def test_each_file_reads_as_macos_read_it_through_apples_decoder(volume, monkeypatch):
+    from dissect.util.compression import lzfse as py_lzfse, lzvn as py_lzvn
+
+    def refuse(_):
+        raise AssertionError("fell back to dissect.util")
+
+    monkeypatch.setattr(py_lzvn, "decompress", refuse)
+    monkeypatch.setattr(py_lzfse, "decompress", refuse)
+    assert _read_all(volume) == {name: f["sha256"] for name, f in EXPECTED["files"].items()}
+    assert all(f["sha256"] == f["written_sha256"] and f["compressed_flag"] for f in EXPECTED["files"].values())
+
+
+def test_without_apples_decoder_the_files_read_the_same(volume, monkeypatch):
+    monkeypatch.setattr(applecompress, "lzvn", lambda chunk, size: None)
+    monkeypatch.setattr(applecompress, "lzfse", lambda chunk, size: None)
+    assert _read_all(volume) == {name: f["sha256"] for name, f in EXPECTED["files"].items()}
+
+
+def _lzvn_stream(data: bytes) -> bytes:
+    """A raw LZVN stream (Apple's encoder writes an LZVN block for inputs under 4 KiB: its payload)."""
+    block = lzfse_lib.compress(data)
+    assert block[:4] == b"bvxn"
+    raw, payload = struct.unpack_from("<II", block, 4)
+    return block[12:12 + payload]
+
+
+def test_the_end_of_an_lzvn_stream_is_found_past_copies_of_its_opcode():
+    data = bytes(random.Random(1).choice(b"abcdefgh ") for _ in range(3000))
+    stream = _lzvn_stream(data)
+    junk = b"".join(bytes([n]) * 3 + applecompress.EOS for n in range(20))   # 20 false ends after the real one
+    assert applecompress.lzvn(stream + junk, len(data)) == data
+    assert applecompress.lzvn(stream, len(data)) == data
+    assert applecompress.lzvn(stream + junk, len(data) + 1) is None      # the size must be the chunk's own
+    many = b"".join(b"\x01" + applecompress.EOS for _ in range(applecompress.MAX_TRIES + 1))
+    assert applecompress.lzvn(stream + many, len(data)) is None           # bounded: dissect.util decodes it then
+    assert applecompress.lzvn(b"\x00" * 64, 10) is None                   # no end at all
+
+
+def test_an_lzfse_chunk_declaring_another_size_is_not_decoded_by_the_library(monkeypatch):
+    data = b"lzfse " * 5000
+    chunk = lzfse_lib.compress(data)
+    assert applecompress.lzfse(chunk, len(data)) == data
+    calls = []
+    monkeypatch.setattr(lzfse_lib, "decompress", lambda c: calls.append(c) or b"")
+    assert applecompress.lzfse(chunk, 65536) is None and calls == []   # refused from its headers, not decompressed
+    assert applecompress.lzfse(b"not lzfse", 10) is None
+
+
+def test_without_the_library_nothing_changes(monkeypatch):
+    monkeypatch.setattr(applecompress, "_lzfse", lambda: None)
+    assert applecompress.lzvn(b"\x06" + bytes(7), 0) is None and applecompress.lzfse(b"bvx$", 0) is None

@@ -1,0 +1,120 @@
+"""APFS compressed files decoded with Apple's lzfse library (the `lzfse` package) instead of dissect.util's pure Python.
+
+macOS compresses files with decmpfs: 64 KiB chunks in a resource fork (or one chunk in an attribute), each LZVN, LZFSE,
+zlib or stored. A macOS 27 system volume holds 15.8 GiB of LZVN in 129,207 files; dissect.util decodes LZVN at about
+10 MB/s, Apple's library at about 1 GB/s.
+
+The library takes whole LZFSE streams, which is what an LZFSE chunk is. An LZVN chunk is a raw LZVN stream, which the
+library reads only inside an LZVN block (`bvxn`: the decompressed size, the payload size, the payload, then `bvx$`),
+and it insists that the payload ends exactly at LZVN's end-of-stream opcode (0x06 and seven zeros). macOS's chunks can
+carry bytes after that opcode (469 in /usr/lib/dyld's first chunk), so the end is found by trying each place those
+eight bytes occur, from the last: a cut inside the data runs out of input, a cut past the real end leaves input over,
+and only the real end decodes to exactly the chunk's size. A chunk that fits none is decoded by dissect.util, as before.
+
+The library never writes more than the size given: an LZVN block's is the chunk's own (64 KiB, or the file's last
+part), and an LZFSE chunk whose blocks declare any other size is left to dissect.util too.
+"""
+
+from __future__ import annotations
+
+import struct
+
+CHUNK = 65536
+EOS = b"\x06" + bytes(7)
+MAX_TRIES = 64        # end-of-stream candidates tried in one chunk (seen: the real one 9th from the last)
+
+_patched = False
+
+
+def _lzfse():
+    try:
+        import lzfse
+
+        return lzfse
+    except ImportError:
+        return None
+
+
+def lzvn(chunk: bytes, size: int) -> bytes | None:
+    """An LZVN chunk decoded by Apple's library to exactly `size` bytes, or None when it cannot be."""
+    lib = _lzfse()
+    if lib is None:
+        return None
+    end = len(chunk)
+    for _ in range(MAX_TRIES):
+        at = chunk.rfind(EOS, 0, end)
+        if at < 0:
+            return None
+        payload = chunk[:at + len(EOS)]
+        try:
+            out = lib.decompress(b"bvxn" + struct.pack("<II", size, len(payload)) + payload + b"bvx$")
+        except lib.error:
+            out = None
+        if out is not None and len(out) == size:
+            return out
+        end = at + len(EOS) - 1   # the next candidate starts before this one ends
+    return None
+
+
+def lzfse(chunk: bytes, size: int) -> bytes | None:
+    """An LZFSE chunk decoded by Apple's library, when its blocks declare exactly `size` bytes; else None."""
+    lib = _lzfse()
+    if lib is None:
+        return None
+    from .udif import UdifError, _lzfse_raw_size
+
+    try:
+        if _lzfse_raw_size(chunk) != size:
+            return None
+        out = lib.decompress(chunk)
+    except (UdifError, struct.error, lib.error):
+        return None
+    return out if len(out) == size else None
+
+
+def patch() -> None:
+    """dissect.apfs's DecmpfsStream decodes LZVN and LZFSE chunks with Apple's library where it can."""
+    global _patched
+    if _patched or _lzfse() is None:
+        return
+    from dissect.apfs import stream
+    from dissect.apfs.c_apfs import c_apfs
+    from dissect.util.compression import lzfse as py_lzfse, lzvn as py_lzvn
+
+    lzvn_kinds = (c_apfs.DECMPFS_LZVN_ATTR, c_apfs.DECMPFS_LZVN_RSRC)
+    lzfse_kinds = (c_apfs.DECMPFS_LZFSE_ATTR, c_apfs.DECMPFS_LZFSE_RSRC)
+    original = stream.DecmpfsStream._read
+
+    def _read(self, offset: int, length: int) -> bytes:
+        algorithm = self._header.algorithm
+        if algorithm not in lzvn_kinds and algorithm not in lzfse_kinds:
+            return original(self, offset, length)
+        total = self._header.uncompressed_size
+        result = []
+        block = offset // self.align
+        while length > 0:
+            if self._fork is not None:
+                entry_offset, entry_length = self._entries[block]
+                self._fork.seek(entry_offset)
+                chunk = self._fork.read(entry_length)
+            else:
+                chunk = self._data
+            size = min(self.align, total - block * self.align)
+            if not chunk:
+                raise stream.Error(f"empty compressed chunk {block}")
+            if algorithm in lzvn_kinds:
+                data = chunk[1:] if chunk[0] == 0x06 else lzvn(chunk, size)
+                if data is None:
+                    data = py_lzvn.decompress(chunk)
+            else:
+                data = chunk[1:] if chunk[0] == 0xFF else lzfse(chunk, size)
+                if data is None:
+                    data = py_lzfse.decompress(chunk)
+            result.append(data)
+            offset += self.align
+            length -= min(self.align, length)
+            block += 1
+        return b"".join(result)
+
+    stream.DecmpfsStream._read = _read
+    _patched = True

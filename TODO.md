@@ -148,9 +148,11 @@ the nanosecond with each name's date added, `check-times` on APFS for forged tim
 within seconds (records recycled, blocks trimmed), so APFS deleted-file recovery is not planned. **2026-10-20, the Mac as it boots** (research log 36): the system and
 Data volumes merged at their firmlinks (`LABEL:apfsS+apfsD`), checked on the macOS 27 virtual Mac. Still open: a recovery key for a volume encrypted in software (a
 startup volume of an Intel Mac without a T2 chip: no sample here), keys wrapped with 3DES or opening by certificate
-(no sample). LZVN and LZFSE are decoded in pure Python (dissect.util): about 10 MB/s, so a whole system volume takes
-30 minutes to hash; a native decoder would help (the `lzfse` package's LZVN path refused a raw decmpfs chunk wrapped
-in a `bvxn` block, not looked into).
+(no sample). LZVN and LZFSE are decoded by Apple's lzfse library since 2026-10-20 (cdexp/applecompress.py,
+research log 37): 15.2 GiB of a system volume's LZVN in 24 s, 61x dissect.util's pure Python; reading compressed
+files end to end went from 9.5 to 101 MB/s. Its LZVN path had refused a raw chunk in a `bvxn` block because macOS's
+chunks can carry bytes after the end-of-stream opcode. What is left is dissect.apfs's B-tree lookups (cstruct parsing
+each node's table of contents: 380,000 calls for 6,460 files), most of the remaining time.
 Step 4: NRG and CCD done (2026-10-13), and later-session data tracks (CD-Extra) for MDS and CCD, then NRG and
 CUE (2026-10-17; a cue sheet's sessions need a FILE per session, as in redump's dumps). Still to do: a real
 multi-session NRG or cue sheet from Nero, ImgBurn or redump to check against (the test images are our own, read the
