@@ -5,6 +5,24 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### The Mac as it boots
+- **New:** each macOS install (10.15 and later) is also listed as one volume, `LABEL:apfsS+apfsD` ("macOS as it
+  boots"): the system volume as it boots (its com.apple.os.update snapshot), each firmlinked folder (`/Users`,
+  `/Applications`, `/private`, `/usr/local`, ...) showing the Data volume's, and the whole Data volume under
+  `/System/Volumes/Data`. Files read through the volume that holds them; `stat` and Properties name it, with the inode
+  there. The system and Data volumes are paired by their volume group; firmlinks come from the folders' own
+  `com.apple.fs.firmlink` attribute. A firmlinked folder with entries of its own on the system volume is reported.
+- **Fixed:** in the GUI, Properties and exports of files on a macOS system volume failed ("not found"): its inode
+  numbers (near 2^60) passed through the browser as rounded numbers. Numbers a browser cannot hold exactly are now
+  sent as text.
+
+### Parallels Desktop disks
+- **New:** a Parallels `.hdd` bundle folder (or its `DiskDescriptor.xml`) opens as the disk inside: plain and
+  expanding images, split disks, bundles made from a DMG, and the snapshot tree, the current state by default and any
+  snapshot as `BUNDLE#{GUID}` (`info` lists them, and the GUI's add-disk form takes the folder). Each layout was read
+  byte for byte as the disk Parallels Desktop 27 was given. A DMG-based bundle names its DMG by an absolute path:
+  cdexp looks for it beside the bundle instead, and image files that are links or outside the folder are refused.
+
 ### macOS triage, APFS timestamps, and what deleting does on a modern Mac
 - **New:** `collect` on APFS and HFS+ takes a macOS set by default: unified logs, FSEvents, accounts, launchd jobs
   and login items, TCC (also macOS 27's protected containers), KnowledgeC and Biome, notifications, quarantine events

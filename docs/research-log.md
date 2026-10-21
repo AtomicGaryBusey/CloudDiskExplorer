@@ -790,7 +790,55 @@ within 2 s. APFS trims freed blocks and Parallels unmaps them (`online-compact`)
 same way; whether its freed blocks then read as zeros is the drive's (not tested here). A USB disk without TRIM may
 keep more. cdexp does not try to recover deleted APFS files.
 
-## 35. Open questions
+## 35. Parallels Desktop .hdd bundles (2026-10-20)
+
+A bundle is a folder: DiskDescriptor.xml and the image files it names. Written from QEMU's notes on the expanding
+format (docs/interop/parallels.rst) and checked on bundles Parallels Desktop 27.0.3 made itself with prl_disk_tool,
+each from a known disk: a 64 MB HFS+ disk of three files, and a 4 GB one holding a 2.4 GB file (the 64 MB disk was
+not split, even with `--split-size 16M`; the 4 GB one was, at about 1.9 GB; prl_disk_tool would not create a disk
+under 64 MB).
+
+- `prl_disk_tool create --dmg` does not copy the disk: the bundle names the DMG by its absolute path (`<Type>DMG`).
+  cdexp looks for it by name beside the bundle, never at that path (a descriptor could name any file).
+- A plain image is the storage's sectors as they are; `convert --expanding` writes "WithoutFreeSpace" images (1 MiB
+  clusters, BAT in sectors), the "in use" field reading `pd17` (QEMU lists other values); Parallels calls this type
+  "Compressed". Conversion renames the files with a `.copy` infix.
+- `convert --split` on the 4 GB disk gave three storages, sectors [0, 3,870,720), [3,870,720, 7,741,440) and to the
+  end, in both plain and expanding form.
+- Snapshots (a VM with no operating system made only to snapshot the disk twice): the disk's data moved into the image
+  of the first snapshot, and the current state kept the bundle's original GUID as an empty delta ("Empty Image" bit
+  set), with the second snapshot's empty delta between. No TopGUID was written: the current state is the one shot with
+  no child.
+
+Every layout (plain, expanding, DMG-based, split plain, split expanding, and the snapshot chain at each point) read
+byte for byte as the source disk, and every file matched the SHA-256 macOS gave. Deltas holding a guest's writes were
+not made (Parallels writes them only for a running guest); the reading through to the parent is tested with deltas
+built in the tests. A bundle's identity in the index cache now includes its image files: a VM writing into its .hds
+changes neither the folder's size nor its time. Sparse bundles have the same gap, not fixed yet.
+
+## 36. The Mac as it boots: system and Data volumes merged at their firmlinks (2026-10-20)
+
+Since macOS 10.15 a Mac's / is two volumes: the read-only system volume (booted from its sealed
+`com.apple.os.update-...` snapshot) and the Data volume, joined by firmlinks. On the macOS 27 virtual Mac
+(`/usr/share/firmlinks` lists 19), each firmlinked folder of the system volume carries an attribute
+`com.apple.fs.firmlink` (owned by the file system, so not listed by `xattr`) naming its folder on Data from Data's
+root (`Users`, `System/Library/Caches`, `usr/local`, ...), and the inode flag 0x800000. 18 were on that disk
+(`/AppleInternal` is not); every one of them was empty on the system volume. The two volumes share a volume group ID
+(roles System 0x1 and Data 0x40); no other volume has one.
+
+The merged volume (`1:apfs0+apfs4`): the boot snapshot, each firmlinked folder showing Data's, and all of Data under
+`/System/Volumes/Data`: 632,664 entries (system 514,409, Data 59,590, which appears twice), indexed in 90 s. Files read
+the same through it as through each volume (`/bin/ls`, `/usr/lib/dyld` from the snapshot, a test file through `/Users`
+and under `/System/Volumes/Data`). Inode numbers collide between the volumes, so a Data entry's carries a bit (2^62 at
+a firmlink, 2^61 under `/System/Volumes/Data`); APFS's own are under 2^60. `stat` and Properties name the volume and
+its inode. The GUI read it from the VM's own .hdd bundle (section 35).
+
+That showed a GUI bug that predates the merged view: the sealed system volume's inode numbers are near 2^60 (/bin/ls:
+1,152,921,500,312,607,343), past what a browser's numbers hold exactly (2^53). The browser rounded them, and the ref it
+sent back for Properties or an export named nothing ("not found"). Numbers past 2^53 are now sent as text; a sweep step
+run on the virtual Mac (`CDEXP_SWEEP_MAC`) fails without that and passes with it.
+
+## 37. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

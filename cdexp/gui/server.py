@@ -42,7 +42,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .. import __version__, applesparse, cli, files
+from .. import __version__, applesparse, cli, files, parallels
 from ..index import build_index
 from .export import collect_targets, export
 from .analysis import Analyses, clean_stale_results
@@ -211,8 +211,11 @@ class App:
             except RemoteError as exc:
                 raise ApiError(400, str(exc), "bad_url") from None
         elif not url.startswith(("http://", "https://")) and not Path(url).expanduser().is_file() \
-                and not applesparse.is_sparse_bundle(str(Path(url).expanduser())):   # a .sparsebundle is a folder
-            raise ApiError(400, "not a URL, an existing image file or a sparse bundle folder", "bad_url")
+                and not applesparse.is_sparse_bundle(str(Path(url).expanduser())) \
+                and not parallels.is_hdd_bundle(parallels.split_selector(str(Path(url).expanduser()))[0]):
+            # a .sparsebundle and a Parallels .hdd (BUNDLE#{GUID} for one of its snapshots) are folders
+            raise ApiError(400, "not a URL, an existing image file, or a sparse bundle or Parallels .hdd folder",
+                           "bad_url")
         try:
             cli.cmd_add(SimpleNamespace(name=name, url=url))  # same normalization and 0600 storage as the CLI
         except OSError as exc:
@@ -444,6 +447,15 @@ class App:
         if row is None:
             raise ApiError(404, f"not found: {query.get('path')}", "not_found")
         result = entry_json(row, fs_type)
+        result["on"] = None   # the Mac as it boots: the volume that holds the entry, and its inode there (as stat)
+        try:
+            with state.fs_lock:
+                origin = getattr(state.open_volume().fs, "origin", None)
+                found = origin(row["ref"]) if callable(origin) and row["ref"] is not None else None
+            if found:
+                result["on"] = f"{found[0]}, inode {found[1]}"
+        except Exception:
+            pass  # details only
         result["valid_data_length"] = None
         result["dedup"] = None
         if row["kind"] == "file" and row["ref"] is not None and row["size"] and \
@@ -913,7 +925,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _json(self, status, payload, extra=None):
-        body = json.dumps(payload).encode()
+        body = json.dumps(_js_exact(payload)).encode()
         held = [key for _, key in self.app.storage_keys.values()]
         for secret in [*self.app.library.secrets(), *held]:  # last line of defence: no SAS token or key
             if secret.encode() in body:
@@ -1327,6 +1339,24 @@ class Handler(BaseHTTPRequestHandler):
         self._headers(200, content_type, {"Cache-Control": cache, "Content-Security-Policy": CSP}, len(data))
         if self.command != "HEAD":
             self.wfile.write(data)
+
+
+JS_MAX_INT = (1 << 53) - 1   # Number.MAX_SAFE_INTEGER
+
+
+def _js_exact(value):
+    """`value` with every integer a browser cannot hold exactly sent as a decimal string. A macOS system volume's
+    inode numbers are near 2^60 (and a merged Mac volume's Data entries carry a bit above that): as JSON numbers a
+    browser rounds them, and the ref it sends back no longer names the entry. The server reads refs as text too."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return str(value) if not -JS_MAX_INT <= value <= JS_MAX_INT else value
+    if isinstance(value, dict):
+        return {k: _js_exact(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_js_exact(v) for v in value]
+    return value
 
 
 def make_server(port: int = 0, app: App | None = None) -> tuple[ThreadingHTTPServer, App]:

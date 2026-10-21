@@ -35,6 +35,7 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -44,6 +45,9 @@ FIXTURES = REPO / "tests" / "fixtures"
 CDEXP = REPO / ".venv" / "bin" / "cdexp"
 LUKS_PASSPHRASE = "azvhd-test-passphrase"     # tests/fixtures/make-luks.sh: the fixture's test-only passphrase
 ARCHIVE_PASSWORD = "infected"                 # tests/fixtures/archives: encrypted-names.7z's test password
+
+
+MAC_MERGED = os.environ.get("CDEXP_SWEEP_MAC_VOLUME", "1:apfs0+apfs4")
 
 
 class Sweep:
@@ -81,6 +85,8 @@ class Sweep:
         self.snapshots = json.loads((FIXTURES / "apfs-snapshots.json").read_text(encoding="utf-8"))
         with lzma.open(FIXTURES / "apfs-times.tar.xz") as src, tarfile.open(fileobj=src) as tar:
             tar.extractall(img, filter="data")
+        with lzma.open(FIXTURES / "parallels-bundle.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+            tar.extractall(img, filter="data")
         chain = img / "chain"
         with lzma.open(FIXTURES / "avhdx-win11.tar.xz") as src, tarfile.open(fileobj=src) as tar:
             tar.extractall(chain / "vms", filter="data")
@@ -96,7 +102,10 @@ class Sweep:
                 "locked-dmg": str(enc / "e256-udzo.dmg"), "bundle": str(enc / "e256-hfs.sparsebundle"),
                 "split-chain": f"parents:{chain / 'vms'}#{chain / 'child' / newest}",
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
-                "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg")}
+                "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
+                "parallels": str(img / "prl-fixture.hdd"),
+                # A real macOS system disk (not committed: none can be made here), when one is named
+                **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
     def start_gui(self):
         self.gui = subprocess.Popen([str(CDEXP), "gui", "--no-browser"], env=self.env, cwd=REPO, text=True,
@@ -144,7 +153,8 @@ class Sweep:
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
         for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
-                             ("mac-times", "0:apfs0")):
+                             ("mac-times", "0:apfs0"), ("parallels", "0"),
+                             *([("mac-real", MAC_MERGED)] if os.environ.get("CDEXP_SWEEP_MAC") else [])):
             self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
         jobs = self.wait_jobs("index")
         bad = [j["title"] for j in jobs if j.get("kind") == "index" and j["status"] != "done"]
@@ -377,6 +387,42 @@ class Sweep:
                     page.get_by_text(re.compile(r"\b3 row\(s\)")).count() > 0
                     and all(page.get_by_text(n, exact=False).count() > 0 for n in ("t-fakeall", "t-fakebirth", "t-touch")))
 
+    def step_mac_real(self, page):
+        """CDEXP_SWEEP_MAC=<a macOS system disk>: the Mac as it boots, and inode numbers past 2^53 (a browser rounded
+        them, and Properties and exports of system files then failed with "not found")."""
+        if not os.environ.get("CDEXP_SWEEP_MAC"):
+            return
+        self.open_disk(page, "mac-real")
+        page.locator("tr", has_text=MAC_MERGED).get_by_role("button", name="Open").click()
+        page.wait_for_timeout(3000)
+        self.shot(page, "mac-real-root")
+        self.record("mac-real", "the Mac as it boots shows Users and System side by side",
+                    page.get_by_text("Users", exact=True).count() > 0 and page.get_by_text("System", exact=True).count() > 0)
+        page.get_by_text("bin", exact=True).first.dblclick()
+        page.wait_for_timeout(2000)
+        page.get_by_text("ls", exact=True).first.click()
+        page.wait_for_timeout(2000)
+        self.shot(page, "mac-real-properties")
+        label = urllib.parse.quote(MAC_MERGED, safe="")
+        _, entry = self.api("GET", f"/api/disks/mac-real/volumes/{label}/entry?path=/bin/ls")
+        inode = str(entry["ref"])   # exact: the server sends it as text, so Python's json reads every digit
+        self.record("mac-real", f"Properties of /bin/ls loads, with its exact inode number ({inode})",
+                    page.get_by_text(inode, exact=True).count() > 0
+                    and page.get_by_text(re.compile(r"^system volume 'Macintosh HD', inode ")).count() > 0
+                    and page.get_by_text(re.compile("not found")).count() == 0
+                    and page.get_by_text("Mode", exact=True).count() > 0)
+
+    def step_parallels(self, page):
+        self.open_disk(page, "parallels")
+        self.shot(page, "parallels-disk")
+        self.record("parallels", "a Parallels .hdd bundle opens as its disk, its snapshots listed",
+                    page.get_by_text(re.compile(r"Parallels disk \(expanding, 2 snapshots, current state\)")).count() > 0
+                    and page.get_by_text(re.compile("the base, open as SOURCE#")).count() > 0)
+        page.locator("tr", has_text="hfs").get_by_role("button", name="Open").first.click()
+        page.wait_for_timeout(1500)
+        self.shot(page, "parallels-folder")
+        self.record("parallels", "its HFS+ volume lists the files", page.get_by_text("random.bin", exact=True).count() > 0)
+
     def step_mac_snapshots(self, page):
         self.open_disk(page, "mac-snaps")
         self.shot(page, "snapshots-listed")
@@ -552,7 +598,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

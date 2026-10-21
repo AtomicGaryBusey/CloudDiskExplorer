@@ -1,0 +1,24 @@
+{
+ "bundle": "prl-fixture.hdd",
+ "volume": "0",
+ "disk_sha256": "a11813fdc864733f95009e40582e6b324dc51ee5c6715fac5952ecfee7a7fc11",
+ "files": {
+  "/random.bin": "3adab4bbb826cf663abfdfff70527c7110b9ba30e30c0e2bbcb17425f62e8e30",
+  "/docs/hello.txt": "abf1f84586c54f8c202b6ec018cb8aa202c9510fa17a87bdd39c50f9cefbb211"
+ },
+ "shots": [
+  [
+   "{5fbaabe3-6958-40ff-92a7-860e329aab41}",
+   "{878c4a15-322d-492f-a06e-007074c2f247}"
+  ],
+  [
+   "{878c4a15-322d-492f-a06e-007074c2f247}",
+   "{d9c5bf5d-98ff-4b3c-905c-11870eb7a0d2}"
+  ],
+  [
+   "{d9c5bf5d-98ff-4b3c-905c-11870eb7a0d2}",
+   "{00000000-0000-0000-0000-000000000000}"
+  ]
+ ],
+ "current": "{5fbaabe3-6958-40ff-92a7-860e329aab41}"
+}

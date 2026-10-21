@@ -101,7 +101,10 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
   const mac = volumeInfo?.fs_type === "hfs" || volumeInfo?.fs_type === "apfs";   // attributes hold the POSIX mode
   const refLabel = ntfs ? "MFT record (segment)" : refs ? "File ID (directory:file)" : archived ? "Archive reference" : "Inode";
   // ReFS: the index packs the 128-bit file ID as (directory object ID << 32) | ordinal; @N uses that number.
-  const refText = (ref: number) => (refs ? `0x${Math.floor(ref / 2 ** 32).toString(16)}:0x${(ref % 2 ** 32).toString(16)}  (@${ref})` : String(ref));
+  const refText = (ref: number | string) => {
+    const n = BigInt(ref);   // exact for both forms the server sends
+    return refs ? `0x${(n >> 32n).toString(16)}:0x${(n & 0xffffffffn).toString(16)}  (@${ref})` : String(ref);
+  };
   const streams = Object.entries(entry.streams ?? {});
   // A $STANDARD_INFORMATION time earlier than its $FILE_NAME twin is common on clean systems (setup,
   // servicing, copies and moves rewrite $FILE_NAME times): 92% of entries on a stock Windows Server
@@ -264,6 +267,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
       )}
       <Prop name="Disk" value={printable(disk)} />
       <Prop name="Volume" value={volumeInfo ? `${printable(volume)} (${fsLabel(volumeInfo.fs_type)})` : printable(volume)} />
+      {entry.on && <Prop name="On" value={printable(entry.on)} />}
 
       {entry.ntfs && Object.keys(entry.ntfs).some((k) => !["time_pattern", "fn_dos", "sequence", "in_use"].includes(k)) && (
         <NtfsSection info={entry.ntfs} />

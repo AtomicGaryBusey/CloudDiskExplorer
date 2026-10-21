@@ -114,6 +114,18 @@ def detect_filesystem(fh, tree: str | None = None):
         except (ArchiveError, OSError) as exc:
             fh.cdexp_unreadable = str(exc)
             return None, None
+    if tree is not None and tree.startswith("apfsmac:"):   # the Mac as it boots: system volume + Data at its firmlinks
+        from .apple import AppleError, ApfsLocked, MergedMacFS
+
+        system, data = (int(n) for n in tree[len("apfsmac:"):].split(":"))
+        try:
+            return "apfs", MergedMacFS(fh, system, data)
+        except ApfsLocked:
+            fh.cdexp_encrypted = "apfs"   # its Data volume's password opens it (apply_saved_password)
+            return None, None
+        except (AppleError, ValueError, IndexError) as exc:
+            fh.cdexp_unreadable = str(exc)
+            return None, None
     if tree is not None and tree.startswith("apfs:"):
         from .apple import AppleError, ApfsFS, ApfsLocked
 
@@ -474,7 +486,31 @@ def _apfs_volumes(container: "Volume") -> list:
                      SubFile(container.fh.parent, container.fh.offset, container.size))
         vol.tree = f"apfs:{index}"
         out.append(vol)
+    from .apple import apfs_groups
+
+    try:   # each macOS install (10.15+), also as one volume: what macOS shows at / once booted
+        groups = apfs_groups(container.fh)
+    except Exception:
+        groups = []
+    finally:
+        container.fh.seek(0)
+    names = {index: name for index, name, *_ in found}
+    for system, data in groups:
+        merged = Volume(f"{container.label}:apfs{system}+apfs{data}", container.offset, container.size,
+                        f"macOS as it boots: APFS volume {names.get(system, '')!r} with {names.get(data, '')!r} at its "
+                        f"firmlinks", SubFile(container.fh, 0, container.size) if not isinstance(container.fh, SubFile)
+                        else SubFile(container.fh.parent, container.fh.offset, container.size))
+        merged.tree = f"apfsmac:{system}:{data}"
+        out.append(merged)
     return out
+
+
+def merged_data_label(label: str) -> str | None:
+    """The Data volume of a merged Mac volume (1:apfs0+apfs4 -> 1:apfs4), whose saved password opens it; else None."""
+    base, plus, data = label.rpartition("+")
+    if not plus or not data.startswith("apfs") or ":" not in base:
+        return None
+    return f"{base.rpartition(':')[0]}:{data}"
 
 
 def apply_saved_password(vol: Volume, saved: dict | None) -> None:
@@ -495,6 +531,14 @@ def apply_saved_password(vol: Volume, saved: dict | None) -> None:
 
         try:
             vol.fs_type, vol.fs = "apfs", ApfsFS(vol.fh, int(vol.tree[5:]), password=password)
+        except AppleError as exc:
+            vol.fh.cdexp_unreadable = str(exc)
+    elif (vol.tree or "").startswith("apfsmac:") and vol.fs is None:
+        from .apple import AppleError, MergedMacFS
+
+        system, data = (int(n) for n in vol.tree[len("apfsmac:"):].split(":"))
+        try:
+            vol.fs_type, vol.fs = "apfs", MergedMacFS(vol.fh, system, data, password=password)
         except AppleError as exc:
             vol.fh.cdexp_unreadable = str(exc)
 
@@ -807,7 +851,7 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
             else:
                 return f"{vol.encryption}:locked"
         vol.fs_type, vol.fs = detect_filesystem(vol.fh, getattr(vol, "tree", None))
-        apply_saved_password(vol, keys.get(vol.label))
+        apply_saved_password(vol, keys.get(vol.label) or keys.get(merged_data_label(vol.label) or ""))
         if getattr(vol.fh, "cdexp_encrypted", None) == "apfs":   # encrypted inside the file system: its password opens it
             vol.encryption, vol.unlocked = "apfs", vol.fs is not None
             if not vol.unlocked:

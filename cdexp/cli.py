@@ -312,8 +312,18 @@ def open_any(source: str, keys: dict | None = None):
             return spaces.open_space(source, resolve_source, _open_unwrapped, cache_dir=CACHE)
         except (spaces.SpacesError, ContainerError) as exc:
             raise SystemExit(f"storage spaces: {exc}")
-    from . import applesparse
+    from . import applesparse, parallels
 
+    bundle, snapshot = parallels.split_selector(source)
+    if parallels.is_hdd_bundle(bundle):   # a Parallels .hdd folder (BUNDLE#{GUID}: as it was at that snapshot)
+        def dmg(path):   # an image made from a DMG reads it, found beside the bundle
+            return open_any(path, keys)
+        opener = parallels.local_opener(bundle) if not bundle.startswith(("http://", "https://")) else \
+            _band_opener(bundle)
+        try:
+            return parallels.HddBundleDisk(bundle, opener, open_dmg=dmg, snapshot=snapshot)
+        except parallels.ParallelsError as exc:
+            raise SystemExit(f"Parallels disk: {exc}")
     if applesparse.is_sparse_bundle(source):   # a .sparsebundle folder, or its Info.plist (a path or URL)
         try:
             return applesparse.SparseBundleDisk(source, _band_opener(source), password=password)
@@ -503,6 +513,15 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
     """What an EnCase image records about its acquisition, for `info` and the GUI: case details, segment files,
     the stored hashes, and the sectors that could not be read; a VHD Set's snapshots, each with the .avhdx that
     holds it (open that file to read the disk as it was). Empty for other sources."""
+    shots = getattr(disk, "parallels_snapshots", None)
+    if shots and len(shots) > 1:   # a Parallels bundle's snapshot tree: the base, the snapshots, the current state
+        lines = []
+        for guid, parent in shots:
+            notes = ["the base" if parent == "{00000000-0000-0000-0000-000000000000}" else f"after {parent}"]
+            notes += ["current state"] if guid == disk.current else []
+            notes += ["read here"] if guid == disk.snapshot else [f"open as SOURCE#{guid}"]
+            lines.append(("snapshot", f"{guid}, " + ", ".join(notes)))
+        return lines
     snapshots = getattr(disk, "vhd_set_snapshots", None)
     if isinstance(snapshots, str):
         return [("snapshots", f"unreadable: {_printable(snapshots)}")]
@@ -580,7 +599,10 @@ def _chain_identity(disk) -> str:
     """The parents a differencing disk actually opened, each as _local_identity gives it: a local index built on a
     chain is not reused once a parent is replaced, wherever the parent was found (beside the child, a parents:
     folder, a VHD Set's .avhdx)."""
-    out, layer = [], getattr(disk, "parent", None)
+    # A Parallels bundle's image files: writing to one changes neither the folder's size nor its time
+    out = [_local_identity(path) for path in getattr(disk, "identity_files", None) or []
+           if isinstance(path, str) and not path.startswith(("http://", "https://"))]
+    layer = getattr(disk, "parent", None)
     while layer is not None and len(out) < MAX_CHAIN:
         source = getattr(layer, "source", "")
         if source:
@@ -1297,6 +1319,10 @@ def cmd_stat(args):
         # Windows' 128-bit ID puts the directory in the high 64 bits on ReFS 3.x and in the low 64 bits on 1.x;
         # shown here the same way on both.
         fields.insert(4, ("file id", f"0x{row['ref'] >> 32:x}:0x{row['ref'] & 0xFFFFFFFF:x} (directory:file)"))
+    origin = getattr(session.volume.fs, "origin", None)   # the Mac as it boots: which volume holds this entry
+    found = origin(row["ref"]) if callable(origin) and row["ref"] is not None else None
+    if found:
+        fields.append(("on", f"{found[0]}, inode {found[1]}"))
     if row["link"]:
         fields.append(("link", row["link"]))
     labels = {"btime": "created", "mtime": "modified", "ctime": "changed (metadata)", "atime": "accessed",

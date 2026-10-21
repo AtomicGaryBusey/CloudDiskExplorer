@@ -10,7 +10,8 @@ export interface Entry {
   name: string;
   kind: Kind;
   size: number | null;
-  ref: number | null;
+  /** A number, or a decimal string when a browser cannot hold it exactly (a macOS system volume's inodes are near 2^60). */
+  ref: number | string | null;
   deleted: boolean;
   btime: string | null;
   mtime: string | null;
@@ -21,6 +22,8 @@ export interface Entry {
   /** NTFS $FILE_NAME "MFT entry changed" and accessed times (null on indexes from before schema 6). */
   fn_ctime?: string | null;
   fn_atime?: string | null;
+  /** The Mac as it boots (a merged APFS volume): the volume that holds this entry, and its inode there. */
+  on?: string | null;
   /** APFS: when the name was put in its folder (date_added; no API sets it). */
   added?: string | null;
   link: string | null;
@@ -453,7 +456,7 @@ export const api = {
     );
     return { entries: data, more: response.headers.get("X-Cdexp-Truncated") === "1" };
   },
-  entry: async (disk: string, volume: string, path: string, ref?: number | null) =>
+  entry: async (disk: string, volume: string, path: string, ref?: number | string | null) =>
     (
       await call<Entry>(
         "GET",

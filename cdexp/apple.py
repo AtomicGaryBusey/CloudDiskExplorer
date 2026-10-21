@@ -76,6 +76,7 @@ RESOURCE_FORK = "com.apple.ResourceFork"
 DECMPFS = "com.apple.decmpfs"
 MAX_XATTRS = 4096   # extended attributes listed on one file; a damaged attributes tree is not walked further
 MAX_LINK = 4096     # bytes of an APFS symlink's target read (PATH_MAX is 1024)
+FIRMLINK = "com.apple.fs.firmlink"   # on a system volume's folder: the path, from the Data volume's root, it shows
 
 
 def _xattr_name(name: str) -> str:
@@ -820,6 +821,13 @@ class ApfsFS:
                             entry.link = target.open().read(MAX_LINK).decode("utf-8", "surrogateescape").rstrip("\x00")
                         except Exception:
                             pass
+                    if kind == "dir":   # a firmlink (macOS 10.15+): this folder of the system volume is one of Data's
+                        target = next((x for x in xattrs if x.name == FIRMLINK), None)
+                        if target is not None:
+                            try:
+                                entry.firmlink = target.open().read(MAX_LINK).decode("utf-8", "surrogateescape").rstrip("\x00")
+                            except Exception as exc:
+                                _note(self.problems, f"unreadable firmlink of {child}: {exc}")
                     entry.streams = self._xattrs(node, child, xattrs)
                     out.append(entry)
                     self._by_ref.setdefault(entry.ref, entry)
@@ -851,3 +859,142 @@ class ApfsFS:
         except Exception as exc:
             raise AppleError(f"extended attribute {name!r} unreadable: {exc}") from None
         raise AppleError(f"no extended attribute named {name!r}")
+
+
+# -- the Mac as it boots: the system volume with the Data volume at its firmlinks --------------------------------
+
+DATA_TAG = 1 << 62    # merged view: a Data volume entry shown at a firmlink, its inode number with this bit
+MOUNT_TAG = 1 << 61   # merged view: a Data volume entry shown under /System/Volumes/Data
+DATA_MOUNT = "/System/Volumes/Data"
+
+
+def apfs_groups(fh) -> list[tuple[int, int]]:
+    """(system volume, Data volume) indexes of each macOS install in an APFS container: a System-role and a
+    Data-role volume sharing a volume group ID (macOS 10.15 and later)."""
+    from dissect.apfs import APFS
+
+    fh.seek(0)
+    systems, datas = {}, {}
+    for i, volume in enumerate(APFS(fh).volumes):
+        o = volume.object
+        group = bytes(o.apfs_volume_group_id)
+        if group == bytes(16):
+            continue
+        if o.apfs_role == 0x1:     # APFS_VOL_ROLE_SYSTEM
+            systems.setdefault(group, i)
+        elif o.apfs_role == 0x40:  # APFS_VOL_ROLE_DATA
+            datas.setdefault(group, i)
+    return sorted((systems[g], datas[g]) for g in systems if g in datas)
+
+
+class MergedMacFS:
+    """What macOS shows at / once booted: the system volume as it boots (its newest com.apple.os.update snapshot, the
+    live volume if it has none), each folder of it that is a firmlink replaced by the Data volume's folder it names,
+    and the whole Data volume under /System/Volumes/Data. Files read through the volume that holds them; a Data entry's
+    inode number carries DATA_TAG (at a firmlink) or MOUNT_TAG (under /System/Volumes/Data), so every entry has its
+    own reference."""
+
+    def __init__(self, fh, system: int, data: int, password: str | None = None):
+        boot = None
+        try:
+            boot = max((n for n, name, _, _ in apfs_snapshots(fh, system) if name.startswith("com.apple.os.update-")),
+                       default=None)
+        except Exception:
+            pass
+        self.system = ApfsFS(fh, system, snapshot=boot)
+        self.data = ApfsFS(fh, data, password=password)
+        self.boot_snapshot = boot
+        self.label = self.system.label
+        self.encrypted = self.data.encrypted
+        self.problems: list[str] = []
+        self._entries: list[Entry] | None = None
+        self._by_ref: dict[int, tuple] = {}   # merged ref -> (reader, the entry as it knows it, the merged entry)
+        self.firmlinks: dict[str, str] = {}   # system path -> Data path
+        self.root_entry = self.system.root_entry
+
+    def describe(self) -> str:
+        boot = f" (snapshot {self.boot_snapshot})" if self.boot_snapshot else ""
+        return (f"macOS as it boots: APFS volume {self.system.label!r}{boot} with {self.data.label!r} at its "
+                f"{len(self.firmlinks) or 'firmlinked'} folders and at {DATA_MOUNT}")
+
+    def entries(self) -> list[Entry]:
+        if self._entries is not None:
+            return self._entries
+        import copy
+
+        system, data = self.system.entries(), self.data.entries()
+        self.problems = [f"system volume: {p}" for p in self.system.problems] + \
+            [f"Data volume: {p}" for p in self.data.problems]
+        by_path = {e.path: e for e in data}
+        for e in system:
+            target = getattr(e, "firmlink", None)
+            if target is not None:
+                target = "/" + target.strip("/")
+                if target in by_path and by_path[target].kind == "dir":
+                    self.firmlinks[e.path] = target
+                else:
+                    _note(self.problems, f"firmlink {e.path} names {target}, which the Data volume does not have")
+
+        def under(path: str, folder: str) -> bool:
+            return path == folder or path.startswith(folder + "/")
+
+        def moved(e, path: str, tag: int):
+            m = copy.copy(e)
+            m.path, m.name, m.ref = path, path.rsplit("/", 1)[1], e.ref | tag
+            self._by_ref[m.ref] = (self.data, e, m)
+            return m
+
+        for folder in self.firmlinks:   # empty on every system volume seen: anything there is hidden, as by macOS
+            hidden = sum(1 for e in system if e.path.startswith(folder + "/"))
+            if hidden:
+                _note(self.problems, f"the firmlinked folder {folder} holds {hidden} entries on the system volume, "
+                                     f"which macOS does not show (it shows the Data volume's); read them on the "
+                                     f"system volume itself")
+        out = []
+        for e in system:   # the system volume, but what its firmlinks cover
+            if any(under(e.path, f) for f in self.firmlinks) or under(e.path, DATA_MOUNT) and e.path != DATA_MOUNT:
+                continue
+            out.append(e)
+            self._by_ref[e.ref] = (self.system, e, e)
+        for folder, target in sorted(self.firmlinks.items()):
+            for e in data:
+                if under(e.path, target):
+                    out.append(moved(e, folder + e.path[len(target):], DATA_TAG))
+        if not any(e.path == DATA_MOUNT for e in out):
+            _note(self.problems, f"the system volume has no {DATA_MOUNT} folder; the Data volume is shown there anyway")
+        for e in data:
+            out.append(moved(e, DATA_MOUNT + e.path, MOUNT_TAG))
+        self._entries = out
+        return out
+
+    def entry(self, ref: int) -> Entry:
+        self.entries()
+        found = self._by_ref.get(ref)
+        if found is None:
+            raise AppleError(f"no inode {ref}")
+        return found[2]
+
+    def origin(self, ref: int) -> tuple[str, int] | None:
+        """(the volume, its own inode number) behind a merged entry, for `stat`."""
+        self.entries()
+        found = self._by_ref.get(ref)
+        if found is None:
+            return None
+        reader, own, _ = found
+        return (f"system volume {self.system.label!r}" if reader is self.system else f"Data volume {self.data.label!r}"), own.ref
+
+    def owner(self, entry: Entry):
+        """The reader that holds `entry`, and the entry as that reader knows it."""
+        if entry.path == "/":
+            return self.system, self.system.root_entry
+        self.entries()
+        reader, own, _ = self._by_ref[entry.ref]
+        return reader, own
+
+    def open(self, entry: Entry):
+        reader, own = self.owner(entry)
+        return reader.open(own)
+
+    def open_stream(self, entry: Entry, name: str):
+        reader, own = self.owner(entry)
+        return reader.open_stream(own, name)
