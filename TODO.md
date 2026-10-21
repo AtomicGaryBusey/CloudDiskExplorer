@@ -25,6 +25,17 @@ maintainer's (the project owner's) decision first.
 
 ## Feature candidates
 
+- **Live response: flush registry hives before imaging (requested 2026-10-21).** On a running Windows 8.1 or later
+  system, the newest registry data is often only in the hives' transaction logs, and part of it can still be in
+  memory. `RegFlushKey` (`RegistryKey.Flush()` in .NET) on each loaded hive writes it to the logs on disk, so an
+  image taken afterwards holds it (cdexp replays the logs). **Spoliation warning, to go in the feature's
+  documentation:** this writes to the system under examination. It changes the hives' .LOG1/.LOG2 files and their
+  timestamps, adds NTFS $LogFile and $UsnJrnl records, and can trigger Windows to write the hive files themselves;
+  run it only as a deliberate, recorded live-response step, never on a system you must preserve as found, and
+  never as part of reading an image (cdexp itself never writes to evidence). Shape: a separate helper (a PowerShell
+  script or `cdexp-live` command for the live machine) that lists what it will flush, asks, flushes, and writes a log
+  of what it did for the case notes. Found while making a dirty-hive test fixture on a scratch VHD in a test VM.
+
 From the [coverage reviews](docs/forensics/coverage-reviews.md):
 
 | Candidate | Source |
