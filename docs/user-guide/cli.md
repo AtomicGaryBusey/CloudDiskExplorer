@@ -84,6 +84,7 @@ tools.
 | [`find`](#find) | Find entries by name, with `*` and `?` wildcards | yes |
 | [`stat`](#stat) | Show all metadata for one entry | yes |
 | [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
+| [`read`](#read) | Raw bytes at a byte offset of the disk or of a volume, read-only; a hex dump on a terminal | no |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
 | [`check-image`](#check-image) | EnCase (E01) images: check every chunk, and the MD5 and SHA-1 against the ones stored at acquisition | no |
@@ -247,6 +248,7 @@ one.
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |
 | `iso`, `iso:joliet`, ... | The same, for a hybrid ISO that also has an MBR or GPT (most Linux install media); its partitions are listed too. |
 | `LABEL:apfsN` | Volume `N` inside the APFS container in partition `LABEL` (a Mac disk usually has several: Macintosh HD, Data, Preboot, Recovery, VM). The description gives its name. |
+| `at:OFFSET`, `at:OFFSET:SIZE` | A file system the partition table does not list, at byte `OFFSET` of the disk (to its end, or for `SIZE` bytes). See [A file system at an offset](#a-file-system-at-an-offset). |
 | `auto` | The default. See below. |
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
@@ -293,6 +295,18 @@ key) as extra volumes, with their creation times:
 Every command accepts such a label: `ls`, `cat`, `cp`, `collect`, `timeline`, and so on. A shadow
 copy shows the volume as it was when the copy was taken, including files deleted since then. Use
 [`diff`](#diff) to see what changed. Shadow copies get their own index, built on first use.
+
+#### A file system at an offset
+
+A deleted or overwritten partition, a damaged partition table, or a second file system that a tool wrote after the
+first, is not in `info`'s list, but it can be opened where it is: `-v at:OFFSET` reads a file system at byte `OFFSET`
+of the disk, to the end of the disk, and `-v at:OFFSET:SIZE` limits it to `SIZE` bytes. Both numbers are bytes in
+decimal without leading zeros (a partition at sector 63 is `at:32256`), so one place always has one spelling and one
+index. Every command that takes `-v` accepts it, including `@vssN` after it; the index is built on first use, as for
+any volume. Find the offset with [`read`](#read) (a boot sector, a superblock) or another tool.
+
+A label that does not fit the disk, or a place where no file system is recognized, is refused with the reason. An
+encrypted volume found this way cannot be unlocked yet: [`unlock`](#unlock) takes the partitions `info` lists.
 
 #### Storage Spaces
 
@@ -1295,6 +1309,30 @@ cdexp cat web01 @115912 > invoice.pdf
 ```
 
 For evidence you intend to keep, use `cp`, which also records hashes.
+
+### read
+
+Write raw bytes at a byte offset of the disk, or of one volume, to stdout. Nothing is written to the evidence.
+
+```
+cdexp read [-v LABEL] [--hex] DISK OFFSET [LENGTH]
+```
+
+Without `-v`, `OFFSET` counts from the start of the disk the image describes (a VHD's, VHDX's or E01's contents, not
+the container file). With `-v LABEL` it counts from the volume's first byte, and an unlocked BitLocker or LUKS volume
+is read decrypted; `LABEL` can be any label from `info`, or `at:OFFSET[:SIZE]`. `OFFSET` and `LENGTH` are bytes,
+decimal or hex with `0x`; `LENGTH` defaults to 512. A read that reaches the end of the disk or volume stops there,
+and says so on stderr.
+
+On a terminal, or with `--hex`, the bytes are shown as a `hexdump -C` style dump: the offset (of the disk or volume),
+16 bytes, and the printable ASCII characters, everything else as `.`. Raw bytes from the evidence are never written
+to a terminal, where they could act as control sequences. Redirect or pipe the output to get the bytes.
+
+```sh
+cdexp read web01 0 512 --hex                 # the MBR
+cdexp read web01 -v 1 0x0 0x200 > boot.bin    # the volume's boot sector
+cdexp read web01 -v at:32256 1024 1024 --hex  # an ext superblock where the partition table lists nothing
+```
 
 ### cp
 

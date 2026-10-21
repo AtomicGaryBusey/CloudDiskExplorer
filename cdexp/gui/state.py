@@ -304,7 +304,7 @@ class VolumeState:
 
     def open_volume(self):
         """The parsed volume (call with fs_lock held)."""
-        if self.volume is None and ("@vss" in self.label or "@snap" in self.label):
+        if self.volume is None and ("@vss" in self.label or "@snap" in self.label or self.label.startswith("at:")):
             from .. import cli
             from ..disk import get_volume
 
@@ -314,6 +314,8 @@ class VolumeState:
             except (KeyError, UnlockError) as exc:
                 if "@vss" in self.label:
                     raise ApiError(404, f"no shadow copy {self.label!r}", "no_volume") from None
+                if self.label.startswith("at:"):   # the message says why (no file system, past the end, encrypted)
+                    raise ApiError(404, str(exc).strip(chr(39)), "no_volume") from None
                 raise ApiError(404, f"cannot open {self.label!r}: {str(exc).strip(chr(39))}", "no_volume") from None
             return self.volume
         if self.volume is None:

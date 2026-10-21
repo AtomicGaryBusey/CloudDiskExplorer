@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import io
 import json
+import re
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -895,6 +896,29 @@ def shadow_copies(fh) -> list:
     return [(i + 1, ns, store) for i, (ns, store) in enumerate(result)]
 
 
+# A file system the partition table does not list (a deleted or overwritten partition, a volume after a damaged table,
+# an image's second file system): at:OFFSET, to the end of the disk, or at:OFFSET:SIZE, in bytes, decimal. One
+# spelling per place, so one place never gets two indexes.
+AT_LABEL = re.compile(r"at:(0|[1-9][0-9]{0,18})(?::([1-9][0-9]{0,18}))?")
+
+
+def volume_at(disk, label: str) -> Volume:
+    """The volume `at:OFFSET[:SIZE]` names, its file system not yet detected."""
+    match = AT_LABEL.fullmatch(label)
+    if not match:
+        raise KeyError(f"no volume {label!r}: a volume at an offset is at:OFFSET or at:OFFSET:SIZE, in bytes, as "
+                       f"decimal numbers without leading zeros (at:1048576, at:32256:209715200)")
+    footer = read_footer(disk)
+    usable = footer.current_size if footer and footer.disk_type == "fixed" else disk.size
+    offset = int(match.group(1))
+    size = int(match.group(2)) if match.group(2) else usable - offset
+    if offset >= usable or size <= 0 or offset + size > usable:
+        what = f"{size} bytes from byte {offset}" if match.group(2) else f"a volume from byte {offset}"
+        raise KeyError(f"no volume {label}: the disk has {usable} bytes, so {what} does not fit")
+    return Volume(label, offset, size, f"read at byte offset {offset}, not from the partition table",
+                  SubFile(disk, offset, size))
+
+
 def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
     """Open one volume, detecting only its filesystem. "auto" picks the largest with a filesystem.
 
@@ -952,6 +976,14 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
                 return "apfs:locked"
         kind = vol.fs_type
         return f"{vol.encryption}:{kind}" if vol.encryption else kind
+
+    if label.startswith("at:"):
+        vol = volume_at(disk, label)
+        kind = probe(vol)
+        if kind and kind.endswith(":locked"):
+            raise KeyError(f"volume {label} is {vol.encryption}-encrypted; a volume found at an offset cannot be "
+                           f"unlocked yet (only the partitions `info` lists)")
+        return vol
 
     if label == "auto":
         if not all(v.label in known for v in vols):

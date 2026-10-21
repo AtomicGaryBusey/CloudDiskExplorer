@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Raw reads at an offset, and file systems the partition table does not list
+- **Added:** `cdexp read DISK OFFSET [LENGTH]` writes raw bytes of the disk, or of a volume with `-v` (decrypted when
+  unlocked), read-only; on a terminal or with `--hex` it prints a `hexdump -C` style dump, so no byte from the evidence
+  reaches the terminal raw. GUI API: `GET /api/disks/{disk}/bytes` (at most 64 KiB, as base64 and hex lines),
+  `POST .../raw-ticket` and `GET .../raw` (single-use ticket, or the token). Features `raw-read` and `volume-at`.
+- **Added:** volume labels `at:OFFSET` and `at:OFFSET:SIZE` open a file system at a byte offset the partition table
+  does not list (a deleted partition, a damaged table), in every command that takes `-v` and every GUI volume route;
+  one decimal spelling per place, so one place gets one index. Encrypted volumes found this way cannot be unlocked
+  yet.
+
 ### Phone and tablet time zones, and three partition-table readings fixed
 - **Added:** `timezone` reads iOS (the `/private/var/db/timezone/localtime` link and the Settings app's plist) and
   Android (`persist.sys.timezone`, in its own file or Android 9's `persistent_properties`, with `auto_time_zone` and

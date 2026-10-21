@@ -33,8 +33,9 @@ maintainer's (the project owner's) decision first.
 
 - **Requested through the cdexp MCP server** (its agents' runs, and on 2026-10-21 a list it relayed from the owner).
   Each an on-demand route listed in `/api/info` `features`, never run at index time. Done: find filters, time zone,
-  registry keys, open-inner, accounts (SAM) and network (2026-10-21). Queued, in order: per-entry exFAT offsets and a
-  find filter; raw read-only reads at a disk or volume offset (by ticket) and a file system at an offset; volume
+  registry keys, open-inner, accounts (SAM) and network, per-entry exFAT offsets and a find filter, raw read-only
+  reads at a disk or volume offset (`read`, `bytes`, `raw-ticket`) and a file system at an offset (`at:OFFSET`)
+  (2026-10-21; unlocking an encrypted volume found at an offset is not done). Queued, in order: volume
   metadata (FAT label, serial, subtype; UDF identifiers); FAT 0xE5 entries, orphaned FAT directories, UDF deleted
   FIDs; diff (moves, deleted entries, hashes, exclude glob, A/B labels); the small items (`$LogFile` plain reason, full
   EA values, `cat --slack` wording, bodyfile fractions and deleted marker, index-slack legend, check-times on a

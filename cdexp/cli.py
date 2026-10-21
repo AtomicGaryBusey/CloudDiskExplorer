@@ -1986,6 +1986,45 @@ def cmd_cat(args):
     session.close()
 
 
+def cmd_read(args):
+    """Raw bytes at a byte offset of the disk, or of one volume (-v), read-only."""
+    from . import rawread
+
+    try:
+        offset = rawread.parse_number(args.offset, "the offset")
+        length = rawread.parse_number(args.length, "the length")
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    session = Session(args, need_volume=args.volume is not None)
+    if session.volume is not None:
+        fh, size, what = session.volume.fh, session.volume.size, f"volume {session.volume.label}"
+    else:
+        fh, size, what = session.disk, session.disk.size, "the disk"
+    if offset >= size and length:
+        raise SystemExit(f"{_printable(what)} has {size} bytes; offset {offset} is past its end")
+    read = 0
+
+    def counted():
+        nonlocal read
+        for data in rawread.chunks(fh, size, offset, length):
+            read += len(data)
+            yield data
+
+    # A terminal gets the hex dump: raw bytes from the evidence could drive it (escape sequences).
+    if args.hex or sys.stdout.isatty():
+        for line in rawread.stream_hex(counted(), offset):
+            print(line)
+        sys.stdout.flush()
+    else:
+        out = sys.stdout.buffer
+        for data in counted():
+            out.write(data)
+        out.flush()
+    if read < length:
+        log(f"{read} of {length} bytes: {_printable(what)} ends at byte {size}")
+    session.close()
+
+
 def _with_streams(rows, streams: bool = True, fs_type: str = "ntfs") -> list:
     """(entry, stream) export targets: each file's contents, then every row's alternate data streams."""
     targets = []
@@ -3662,6 +3701,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--before-recall", action="store_true",
                    help="NTFS Data Deduplication: a file written to since it was optimized, as the chunk store "
                         "holds it (the ranges written since as they were before)")
+
+    p = disk_command("read", cmd_read, "raw bytes at a byte offset of the disk, or of a volume with -v (decrypted "
+                                       "when unlocked), read-only; a hex dump on a terminal or with --hex",
+                     volume=False)
+    p.add_argument("-v", "--volume", default=None,
+                   help="read this volume from its first byte (a label from `info`, or at:OFFSET[:SIZE]); without "
+                        "it, the disk")
+    p.add_argument("offset", help="byte offset, decimal or hex with 0x")
+    p.add_argument("length", nargs="?", default="512", help="bytes to read (default 512); decimal or 0x hex")
+    p.add_argument("--hex", action="store_true", help="a hexdump -C style dump instead of the bytes")
 
     p = disk_command("timezone", cmd_timezone, "the time zone the system on a volume was set to (Windows registry, "
                                                "/etc/localtime, /etc/timezone, iOS, Android, exFAT's offsets), and "

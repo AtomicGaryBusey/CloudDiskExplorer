@@ -48,12 +48,14 @@ from ..index import build_index
 from .export import collect_targets, export
 from .analysis import Analyses, clean_stale_results
 from .jobs import JobManager
-from .state import (MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, entry_json, held_secrets,
+from ..disk import AT_LABEL
+from .state import (MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
                     hold_secret, iso_time, release_secret, resolve_entry, scrub)
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved"]   # GET /api/info: what this server offers beyond the original API
+FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at"]   # GET /api/info: what this server offers beyond the original API
+MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
 MAX_TRANSIENT = 32         # images open through open-inner at once
@@ -116,6 +118,7 @@ class App:
         self.lock = threading.Lock()
         # ticket -> (expiry, disk, volume, path, ref, stream, variant)
         self._tickets: dict[str, tuple] = {}
+        self._raw_tickets: dict[str, tuple] = {}   # ticket -> (expiry, disk, volume or None, offset, length)
         self._hives: dict[tuple, tuple] = {}   # (disk, volume, hive path, ref) -> (dissect hive, Replay)
 
     # -- download tickets --------------------------------------------------------------------
@@ -160,6 +163,88 @@ class App:
             raise ApiError(401, "download ticket is missing, expired, already used, or for another file",
                            "bad_ticket")
         return grant[3:]
+
+    # -- raw bytes ---------------------------------------------------------------------------
+
+    def raw_range(self, name, values, limit=None) -> tuple:
+        """(volume label or None, offset, length) of a raw read, checked: the disk or volume exists and is not
+        locked, the length is at most `limit`."""
+        from .. import rawread
+
+        label = values.get("volume")
+        label = None if label is None or label == "" else str(label)    # volume 0 as a JSON number is volume "0"
+        if label is not None:
+            self.volume(name, str(label))       # 404 for unknown volumes, 423 for locked ones
+        else:
+            self._layout(name)                  # 404 for unknown disks
+        try:
+            offset = rawread.parse_number(values.get("offset", ""), "offset")
+            length = rawread.parse_number(values.get("length", "512"), "length")
+        except ValueError as exc:
+            raise ApiError(400, str(exc), "bad_request") from None
+        if limit is not None and length > limit:
+            raise ApiError(400, f"length must be at most {limit} bytes here; download larger ranges with a "
+                                f"raw-ticket", "bad_request")
+        return label, offset, length
+
+    def raw_chunks(self, name, label, offset, length):
+        """(chunks, size): the bytes, read with the volume's parser lock held while they are read."""
+        from .. import rawread
+
+        if label is None:
+            view = DiskView(self.library.disk(name).disk)
+            return self._past_end(rawread.chunks(view, view.size, offset, length), view.size, offset, length,
+                                  "the disk"), view.size
+        state = self.volume(name, label)
+
+        def locked():
+            with state.fs_lock:
+                volume = state.open_volume()
+                yield volume.size
+                yield from rawread.chunks(volume.fh, volume.size, offset, length)
+
+        pieces = locked()
+        size = next(pieces)
+        return self._past_end(pieces, size, offset, length, f"volume {label}"), size
+
+    @staticmethod
+    def _past_end(pieces, size, offset, length, what):
+        if offset >= size and length:
+            pieces.close()
+            raise ApiError(400, f"{what} has {size} bytes; offset {offset} is past its end", "bad_request")
+        return pieces
+
+    def raw_bytes(self, name, query) -> dict:
+        """A small read as JSON: base64 and `hexdump -C` lines."""
+        from .. import rawread
+
+        label, offset, length = self.raw_range(name, query, MAX_RAW_JSON)
+        pieces, size = self.raw_chunks(name, label, offset, length)
+        try:
+            data = b"".join(pieces)
+        except ApiError:
+            raise
+        except Exception as exc:
+            raise ApiError(502, f"cannot read {name!r}: {scrub(exc)}", "read_failed") from None
+        return {"volume": label, "offset": offset, "length": length, "size": size, "read": len(data),
+                "base64": base64.b64encode(data).decode("ascii"), "hex": list(rawread.hex_lines(data, offset))}
+
+    def issue_raw_ticket(self, name, body) -> dict:
+        label, offset, length = self.raw_range(name, body)
+        ticket = secrets.token_urlsafe(24)
+        now = time.monotonic()
+        with self.lock:
+            self._raw_tickets = {k: v for k, v in self._raw_tickets.items() if v[0] > now}
+            self._raw_tickets[ticket] = (now + TICKET_SECONDS, name, label, offset, length)
+        return {"ticket": ticket, "expires_in": TICKET_SECONDS}
+
+    def redeem_raw_ticket(self, ticket: str, name, consume: bool = True) -> tuple:
+        """(volume or None, offset, length) a raw ticket grants, if it was issued for this disk."""
+        with self.lock:
+            grant = self._raw_tickets.pop(ticket, None) if consume else self._raw_tickets.get(ticket)
+        if grant is None or grant[0] < time.monotonic() or grant[1] != name:
+            raise ApiError(401, "raw ticket is missing, expired, already used, or for another disk", "bad_ticket")
+        return grant[2:]
 
     # -- disks -------------------------------------------------------------------------------
 
@@ -366,6 +451,8 @@ class App:
 
     def volume(self, name, label, allow_locked=False) -> VolumeState:
         info = next((v for v in self._layout(name)["volumes"] if v["label"] == label), None)
+        if info is None and AT_LABEL.fullmatch(label.partition("@vss")[0]):
+            return self.library.disk(name).volume(label)   # a file system at an offset (get_volume checks it)
         if info is None:
             raise ApiError(404, f"no volume {label!r} on {name!r}", "no_volume")
         base = label.partition("@snap")[0]   # an APFS snapshot is locked with its volume, and unlocked by it
@@ -1101,6 +1188,7 @@ def _count(query, key, default, low, high):
 def _ticket_route(parts) -> bool:
     """The two download routes a single-use ticket opens (without the session token)."""
     return (len(parts) == 5 and parts[0] == "disks" and parts[2] == "volumes" and parts[4] == "download") or \
+        (len(parts) == 3 and parts[0] == "disks" and parts[2] == "raw") or \
         (len(parts) == 4 and parts[0] == "jobs" and parts[2:] == ["result", "download"])
 
 
@@ -1262,6 +1350,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(201, app.issue_ticket(name, label, self._body()))
             case ("GET", "disks", name, "volumes", label, "download"):
                 return self._download(name, label, query)
+            case ("GET", "disks", name, "bytes"):
+                return self._json(200, app.raw_bytes(name, query))
+            case ("POST", "disks", name, "raw-ticket"):
+                return self._json(201, app.issue_raw_ticket(name, self._body()))
+            case ("GET", "disks", name, "raw"):
+                return self._raw_download(name, query)
             case ("POST", "disks", name, "volumes", label, "export"):
                 return self._json(202, app.start_export(name, label, self._body()))
             case ("POST", "disks", name, "volumes", label, "analysis", kind):
@@ -1456,6 +1550,23 @@ class Handler(BaseHTTPRequestHandler):
             # No Content-Length, so a file whose recorded size is wrong is never padded or cut short.
             self._stream("application/octet-stream", {"Content-Disposition": disposition,
                                                       "Cache-Control": "no-store"}, first, chunks)
+
+    def _raw_download(self, name, query):
+        """Raw bytes of the disk or a volume at an offset, by a single-use ticket or with the session token."""
+        if "ticket" in query:   # the ticket alone decides what is read
+            label, offset, length = self.app.redeem_raw_ticket(query["ticket"], name, consume=self.command != "HEAD")
+        else:
+            label, offset, length = self.app.raw_range(name, query)
+        pieces, _ = self.app.raw_chunks(name, label, offset, length)
+        filename = re.sub(r"[^A-Za-z0-9._-]", "_", f"{name}-{label or 'disk'}-{offset}-{length}.bin")
+        try:
+            first = next(pieces, b"")
+        except ApiError:
+            raise
+        except Exception as exc:
+            raise ApiError(502, f"cannot read {name!r}: {scrub(exc)}", "read_failed") from None
+        self._stream("application/octet-stream", {"Content-Disposition": f'attachment; filename="{filename}"',
+                                                  "Cache-Control": "no-store"}, first, pieces)
 
     def _variant_chunks(self, volume, state, entry, size, stream, variant):
         """The bytes `cdexp cat` writes: the file, or with --slack, --record-slack, --raw or --before-recall."""

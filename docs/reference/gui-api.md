@@ -57,8 +57,8 @@ X-Cdexp-Token: TOKEN
 The token is compared in constant time. It is **never** accepted in a query string or a cookie.
 
 The only exception is a download that carries a ticket: `GET` or `HEAD` on
-`/api/disks/{disk}/volumes/{label}/download` or `/api/jobs/{id}/result/download` with a `ticket` query
-parameter needs no token. Any other route with a `ticket` parameter still needs the token. The
+`/api/disks/{disk}/volumes/{label}/download`, `/api/jobs/{id}/result/download` or `/api/disks/{disk}/raw` with a
+`ticket` query parameter needs no token. A ticket opens only the kind of route it was issued for. Any other route with a `ticket` parameter still needs the token. The
 ticket alone decides what is downloaded. Tickets are issued by
 [`POST .../download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket), which needs the token.
 
@@ -238,6 +238,9 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/disks/{disk}/volumes/{label}/find`](#get-apidisksdiskvolumeslabelfind) | 200 | Search by name |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket) | 201 | Get a single-use download ticket |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/download`](#get-apidisksdiskvolumeslabeldownload) | 200 | Download a file or stream |
+| `GET` | [`/api/disks/{disk}/bytes`](#get-apidisksdiskbytes) | 200 | Raw bytes at an offset of the disk or a volume, as JSON (at most 64 KiB) |
+| `POST` | [`/api/disks/{disk}/raw-ticket`](#post-apidisksdiskraw-ticket) | 201 | A single-use ticket to download raw bytes |
+| `GET` | [`/api/disks/{disk}/raw`](#get-apidisksdiskraw) | 200 | Download raw bytes at an offset (ticket, or token) |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/export`](#post-apidisksdiskvolumeslabelexport) | 202 | Start an export |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/analysis/{kind}`](#analyses) | 202 | Start an analysis: `check-volume`, `check-times`, `journal`, `index-slack`, `logfile`, `dedup`, `mlog`, `timeline`, `collect`, `diff`, `check-archive` |
 | `POST` | [`/api/disks/{disk}/analysis/{kind}`](#analyses) | 202 | Disk-level analyses: `pageranges` (written ranges), `check-disk` (space outside the partitions), `check-image` (an EnCase image's chunks and stored hashes) |
@@ -276,7 +279,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `DELETE` | [`/api/jobs`](#delete-apijobs) | 200 | Clear finished jobs |
 | `POST` | [`/api/jobs/{id}/cancel`](#post-apijobsidcancel) | 200 | Request cancellation |
 
-All endpoints need the token, except the two `download` routes (a volume's file, a job's result) with a ticket. `HEAD` works wherever `GET` does.
+All endpoints need the token, except the routes that take a ticket (a volume's file, a job's result, raw bytes). `HEAD` works wherever `GET` does.
 
 Errors common to every volume endpoint (`/api/disks/{disk}/volumes/{label}/...`):
 
@@ -285,7 +288,7 @@ Errors common to every volume endpoint (`/api/disks/{disk}/volumes/{label}/...`)
 | 404 | `no_disk` | `{disk}` is not a saved name, or its saved value cannot be resolved |
 | 502 | `open_failed` | The disk cannot be opened (network error, expired SAS, unreadable or invalid URL file) |
 | 502 | `read_failed` | The disk opened, but its layout (partitions and volumes) could not be read |
-| 404 | `no_volume` | `{label}` is not one of the disk's volume labels |
+| 404 | `no_volume` | `{label}` is not one of the disk's volume labels, nor a valid `at:OFFSET[:SIZE]` (a file system at a byte offset the partition table does not list, as on the command line; its index is built like any volume's, and a place with no file system fails the index job with the reason) |
 | 423 | `locked` | The volume is encrypted and no key is saved for it. Every volume endpoint except [`unlock`](#post-apidisksdiskvolumeslabelunlock) returns this. |
 
 Endpoints that read the index also return `409 not_indexed` when the volume has no complete index.
@@ -308,14 +311,15 @@ Response `200`:
            "independence": "Cloud Disk Explorer is an independent open-source project. ...",
            "also_independent": "It is likewise independent of Fox-IT, ...",
            "trademarks": "Microsoft, Azure, Windows, BitLocker and Fluent are trademarks of ..."},
- "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets"]}
+ "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets",
+              "transient-disks", "unlock-unsaved", "raw-read", "volume-at"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`) |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels) |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -816,6 +820,48 @@ later `GET` with the same ticket still works.
 
 The download holds the volume's parser lock for its whole duration. Other downloads, exports and
 index builds on the same volume wait. Browsing (which uses only the index) continues.
+
+### GET /api/disks/{disk}/bytes
+
+Raw bytes at a byte offset, as JSON: `cdexp read`. Read-only.
+
+| Parameter | Meaning |
+|---|---|
+| `offset` | Required. Bytes, decimal or hex with `0x` |
+| `length` | Bytes to read, at most 65536 (default 512); decimal or `0x` hex |
+| `volume` | A volume label (from the disk's `volumes`, or `at:OFFSET[:SIZE]`): read from its first byte, decrypted when unlocked. Absent: the disk the image describes |
+
+Response `200`:
+
+```json
+{"volume": null, "offset": 446, "length": 32, "size": 41943040, "read": 32, "base64": "AAAB...",
+ "hex": ["0000000001be  00 00 02 00 0b fe 3f 04  01 00 00 00 ff 3f 01 00  |......?......?..|", "..."]}
+```
+
+`read` is less than `length` when the read reaches the end (`size` bytes). `hex` holds `hexdump -C` style lines
+(offset of the disk or volume, 16 bytes, printable ASCII, everything else as `.`).
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `bad_request` | `offset` or `length` is not a number, negative, `length` is over 65536, or `offset` is past the end |
+| 404 | `no_disk` / `no_volume` | No such disk or volume |
+| 423 | `locked` | The volume is encrypted and not unlocked (the disk itself can still be read: ciphertext) |
+| 502 | `read_failed` | The source could not be read |
+
+### POST /api/disks/{disk}/raw-ticket
+
+A single-use ticket for [`GET .../raw`](#get-apidisksdiskraw), for a range of any length. Body:
+`{"offset": 1048576, "length": 4194304, "volume": "1"}` (numbers or strings as in `bytes`; `volume` optional).
+The range is checked as in `bytes`, without the length limit. Response `201`: `{"ticket": "TICKET", "expires_in": 60}`.
+The ticket is bound to this disk, volume and range, valid for 60 seconds, and spent by its first use, even on another
+disk.
+
+### GET /api/disks/{disk}/raw
+
+The bytes as `application/octet-stream`, named `DISK-VOLUME-OFFSET-LENGTH.bin` (`disk` when no volume). Either
+`?ticket=TICKET` with no token (the ticket alone decides what is read), or with the token and the `bytes` parameters
+(no length limit). The body ends at the end of the disk or volume; it is streamed as the download route's is, so an
+error after the first byte resets the connection.
 
 ### POST /api/disks/{disk}/volumes/{label}/export
 
