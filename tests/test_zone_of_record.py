@@ -170,3 +170,19 @@ def test_gui_zone_for_this_session_only(server, fat16):
     assert response.status == 400
     response, _ = server.request("POST", "/api/disks/f/zone", {"zone": "UTC", "save": "no"})
     assert response.status == 400
+
+
+def test_hostile_offsets_and_dates_never_raise():
+    """A crafted hive's Bias, and dates at the ends of the calendar, give no zone or an out-of-range pair, never an
+    error (automated security review)."""
+    finding = {"source": "Windows registry", "name": "X", "standard_offset": -(2 ** 31), "daylight_offset": 0,
+               "rules": None}
+    assert z.from_finding(finding, "test") is None
+    sane = {**finding, "standard_offset": 60, "daylight_offset": 2 ** 31 - 1, "rules": WIN_CENTRAL._windows["rules"]}
+    assert z.from_finding(sane, "test")._windows["rules"] is None          # its daylight offset is not used
+    far = int((datetime(9999, 12, 31, 23, 0, tzinfo=timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc))
+              .total_seconds()) * NS
+    for zone in (z.parse("Pacific/Kiritimati", "t"), z.parse("UTC+14:00", "t"), WIN_SYDNEY):
+        for value, wall in ((far, False), (far, True), (-62135596800 * NS, True), (-62135596800 * NS, False)):
+            found = z.pair(value, wall, zone)
+            assert set(found) >= {"utc", "local", "basis"}

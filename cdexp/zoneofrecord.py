@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 NS = 1_000_000_000
+MAX_OFFSET = 14 * 60     # minutes: no clock is further from UTC
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 FIXED = re.compile(r"(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?")
 ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,3}")
@@ -95,8 +96,13 @@ def from_finding(finding: dict, source: str) -> Zone | None:
     if finding.get("error"):
         return None
     if finding.get("source") == "Windows registry" and isinstance(finding.get("standard_offset"), int):
+        # A hive's Bias is any 32-bit value: offsets no clock has (more than 14 hours) are not a zone (automated
+        # security review: they overflowed the date arithmetic).
+        if abs(finding["standard_offset"]) > MAX_OFFSET:
+            return None
         rules = finding.get("rules") or {}
-        usable = rules.get("daylight") and rules.get("standard") and isinstance(finding.get("daylight_offset"), int)
+        usable = rules.get("daylight") and rules.get("standard") and isinstance(finding.get("daylight_offset"), int) \
+            and abs(finding["daylight_offset"]) <= MAX_OFFSET
         return Zone(str(finding.get("name") or "Windows zone"), source, _windows={
             "standard_offset": finding["standard_offset"],
             "daylight_offset": finding["daylight_offset"] if usable else None,
@@ -185,6 +191,16 @@ def _iso(ns: int, offset: int | None) -> str:
 
 
 def pair(ns, wall: bool, zone: Zone | None, recorded_offset: int | None = None) -> dict | None:
+    """As _pair; a time a local clock cannot hold (near year 1 or 9999, as forged NTFS times can be) gets its UTC alone
+    and a note instead of an error."""
+    try:
+        return _pair(ns, wall, zone, recorded_offset)
+    except (OverflowError, ValueError):
+        return {"utc": None if wall else _utc(int(ns)), "local": None, "basis": "out of range",
+                "note": "outside the dates a local clock can show (years 1 to 9999)"}
+
+
+def _pair(ns, wall: bool, zone: Zone | None, recorded_offset: int | None = None) -> dict | None:
     """A time on both clocks: {"utc", "local", "basis", "note"?}. `wall`: the volume recorded the writer's wall clock
     (FAT, exFAT without an offset), stored as if UTC; `recorded_offset`: the offset the volume recorded with it."""
     if ns is None:
