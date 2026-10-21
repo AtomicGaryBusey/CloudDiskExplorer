@@ -540,6 +540,13 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   LGPL-2.1) are kept, unchanged, in [tests/fixtures/archives/libmspack/](tests/fixtures/archives/libmspack/README.md)
   with that licence.
 
+- Volume metadata (`cdexp/volmeta.py`, written from these): Microsoft's FAT specification ("FAT: General Overview of
+  On-Disk Format" 1.03) and exFAT file system specification; the Linux kernel's ext4 documentation ("Super Block");
+  XFS Algorithms & Data Structures; Apple's Technical Note TN1150 (HFS Plus Volume Format) and the Apple File System
+  Reference; ECMA-167 with OSTA UDF 2.60, and ECMA-119. Its test volumes are made by Apple's `newfs_msdos`,
+  `newfs_exfat`, `newfs_udf` and `hdiutil`, by `mke2fs` from **Theodore Ts'o**'s e2fsprogs (GPL-2.0, as Android's
+  platform-tools ship it) and by GNU **xorriso** (Thomas Schmitt, GPL-3.0-or-later), run only to make fixtures; the
+  HFS+ and APFS UUIDs were checked against what macOS's `diskutil` reports.
 - **Microsoft**: the [VHD format](https://learn.microsoft.com/windows/win32/vstor/about-vhd) (fixed
   VHD footer), the Blob service [Get Page Ranges](https://learn.microsoft.com/rest/api/storageservices/get-page-ranges)
   API, Azure Disk Encryption for [Windows](https://learn.microsoft.com/azure/virtual-machines/windows/disk-encryption-overview)

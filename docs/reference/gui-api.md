@@ -231,6 +231,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `POST` | [`/api/disks/{disk}/volumes/{label}/index`](#post-apidisksdiskvolumeslabelindex) | 202 | Start an index build |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/ls`](#get-apidisksdiskvolumeslabells) | 200 | List a directory |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/entry`](#get-apidisksdiskvolumeslabelentry) | 200 | One entry |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/metadata`](#get-apidisksdiskvolumeslabelmetadata) | 200 | What the volume records about itself (label, serial, identifiers, writers) |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/timezone`](#get-apidisksdiskvolumeslabeltimezone) | 200 | The time zone the system was set to |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/accounts`](#get-apidisksdiskvolumeslabelaccounts) | 200 | Windows accounts and groups (SAM) |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/network`](#get-apidisksdiskvolumeslabelnetwork) | 200 | Windows computer name, adapters and remembered networks |
@@ -312,14 +313,14 @@ Response `200`:
            "also_independent": "It is likewise independent of Fox-IT, ...",
            "trademarks": "Microsoft, Azure, Windows, BitLocker and Fluent are trademarks of ..."},
  "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets",
-              "transient-disks", "unlock-unsaved", "raw-read", "volume-at"]}
+              "transient-disks", "unlock-unsaved", "raw-read", "volume-at", "volume-metadata"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels) |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`) |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -621,6 +622,25 @@ Without `ref`, the live entry at `path` is returned if there are several. With `
 Response `200`: an [Entry](#entry).
 
 Errors: common volume errors, `409 not_indexed`, `400 bad_ref` (not an integer), `404 not_found`.
+
+### GET /api/disks/{disk}/volumes/{label}/metadata
+
+What the volume records about itself: `cdexp volinfo --json`. No index is needed. Response `200`:
+
+```json
+{"volume": "0", "fs_type": "fat",
+ "fields": {"subtype": "FAT32", "oem_name": "BSD  4.4", "serial": "CAFE-1234", "boot_sector_label": "THIRTYTWO",
+            "type_string": "FAT32", "label": "THIRTYTWO", "hidden_sectors": 0, "backup_boot_sector": 6, "...": "..."},
+ "notes": []}
+```
+
+`fields` keys depend on `fs_type` (see [`volinfo`](../user-guide/cli.md#volinfo) for each file system); keys whose value
+was not recorded are present with `null` or absent. Times are ISO 8601: UTC with `Z`, or as recorded (no `Z`) when the
+volume keeps a local time without its offset; `KEY_utc_offset` holds a recorded offset (`"-07:00"`) or `null`. Values
+are the volume's own text, unescaped: escape them before showing them on a terminal. `notes` say what disagrees (hidden
+sectors, a differing backup boot sector, a bad checksum, a dirty flag, ...). A volume with no recognized file system,
+or one with no reader yet, returns empty `fields` and a note. Errors: the common volume errors (`423 locked` for an
+encrypted volume not unlocked).
 
 ### GET /api/disks/{disk}/volumes/{label}/timezone
 

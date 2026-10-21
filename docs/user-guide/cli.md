@@ -78,6 +78,7 @@ tools.
 | [`remove`](#remove) | Forget a saved name (cache and keys stay) | no |
 | [`info`](#info) | Show the VHD footer, size, written ranges, cache path and volumes | no |
 | [`pageranges`](#pageranges) | List the byte ranges of the disk that were ever written | no |
+| [`volinfo`](#volinfo) | What a volume records about itself: label, serial number, identifiers, the software that formatted or last wrote it, and when | no |
 | [`index`](#index) | Build (or rebuild) the file index for a volume | builds it |
 | [`ls`](#ls) | List a directory | yes |
 | [`tree`](#tree) | Show a directory tree | yes |
@@ -930,6 +931,50 @@ exclusive. A summary goes to stderr:
 Only Azure page blobs (which includes managed disk and snapshot exports) support this. For other
 sources the command fails with `this source does not support Get Page Ranges`. Cloud Disk Explorer uses the same
 list to serve never-written regions as zeros without downloading them.
+
+### volinfo
+
+Show what a volume records about itself, read from its boot sector, superblock or volume descriptors. Nothing is
+written, and no index is needed.
+
+```
+cdexp volinfo [-v LABEL] [--json] DISK
+```
+
+| File system | What is shown |
+|---|---|
+| FAT12/16/32 | The subtype, decided by the cluster count as Microsoft's specification says (not by the boot sector's type string, which is shown too); the OEM name; the serial number (`XXXX-XXXX`, as `dir` shows it); the boot sector's label and the root directory's label, which is the one Windows shows; the geometry; the hidden sectors; on FAT32 the FSInfo free count and the backup boot sector |
+| exFAT | Serial number, label, revision, the volume flags (dirty, media failure), percent in use, the partition offset it records, and whether the boot region's checksum checks |
+| NTFS | Serial number (as `vol` shows it, and the full 64 bits as `fsutil fsinfo ntfsinfo` does); `$Volume`'s label, NTFS version and flags (dirty, modified by chkdsk, ...); the geometry; `$MFT` and `$MFTMirr` clusters; hidden sectors; whether the backup boot sector in the last sector matches |
+| ext2/3/4 | UUID, label, the directory it was last mounted on, when it was created, last mounted, last written and checked, mount count, state, the creating OS, the feature flags, lifetime writes, and the errors the kernel recorded |
+| XFS | UUID, label, version, block size |
+| UDF | The logical volume label, the volume and volume set identifiers, the logical volume information (often an owner or organization), the implementation and application that wrote it (with the OS class they record), when, and **the UTC offset recorded with each time**; from the integrity descriptor, the last writer, whether it was closed, the file and directory counts and UDF revisions |
+| ISO 9660 | System, volume, volume set, publisher, data preparer and application identifiers (also Joliet's), and the creation, modification, expiration and effective dates with their recorded UTC offsets |
+| HFS+ | Label, the Volume UUID macOS shows (derived from the volume ID as macOS does), who last mounted it (Mac OS X, fsck, Linux), attributes, the creation date (which HFS+ keeps in local time, without an offset) and the modification, backup and check dates, counts |
+| APFS | Name, UUID, role, volume group, case sensitivity, encryption, counts, last modification and unmount, and `formatted_by` and `modified_by`: the software (`newfs_apfs`, `apfs_kext` with versions) and the times it formatted and last modified the volume |
+
+Times are UTC (`...Z`) unless the volume records a local time without its offset, which is shown as recorded; a
+`..._utc_offset` field gives the offset where one was recorded. UDF and ISO 9660 record the writer's offset, which
+can show the time zone of the machine that made the volume.
+
+Below the fields, notes say what disagrees or needs care:
+
+- hidden sectors (or exFAT's partition offset) that are not where the volume is: it was formatted elsewhere, copied,
+  or moved;
+- a backup boot sector or boot region that differs from the main one, and an exFAT boot checksum that does not check:
+  the boot sector was edited after formatting;
+- a FAT root directory label that differs from the boot sector's, deleted label entries, and a type string that
+  disagrees with the cluster count;
+- dirty flags (NTFS, exFAT), a journal that needs recovery (ext), an open UDF integrity descriptor, an HFS+ volume not
+  unmounted cleanly: the volume was in use, or not shut down, when it was imaged.
+
+Every value is printed escaped (see [Output conventions](#output-conventions)); `--json` gives the raw values.
+
+```sh
+cdexp volinfo usb01
+cdexp volinfo -v 1 --json web01
+cdexp volinfo -v at:32256 usb01      # a file system the partition table does not list
+```
 
 ### index
 

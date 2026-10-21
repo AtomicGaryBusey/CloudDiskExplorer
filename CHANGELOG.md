@@ -5,6 +5,18 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Volume metadata
+- **Added:** `cdexp volinfo` and `GET /api/disks/{disk}/volumes/{label}/metadata` (feature `volume-metadata`): what a
+  volume records about itself, read from its boot sector, superblock or volume descriptors. FAT (subtype by cluster
+  count, serial, both labels, FSInfo, backup boot sector), exFAT (serial, label, flags, boot checksum), NTFS (serial,
+  `$Volume` label, version and flags, backup boot sector), ext (UUID, label, last mount point, times, errors), XFS,
+  UDF (identifiers, the writing implementation and last writer, times with their recorded UTC offsets, integrity),
+  ISO 9660 (identifiers and dates with offsets), HFS+ (the Volume UUID macOS shows, last mounter, dates) and APFS
+  (UUID, role, `formatted_by` and `modified_by`). Notes for what disagrees: hidden sectors that are not the volume's
+  place, a differing backup boot sector, a bad exFAT checksum, a FAT root label that is not the boot sector's,
+  deleted label entries, dirty or open volumes. Checked against volumes made by each formatter with known values
+  (`tests/fixtures/make-volmeta.sh`).
+
 ### Raw reads at an offset, and file systems the partition table does not list
 - **Added:** `cdexp read DISK OFFSET [LENGTH]` writes raw bytes of the disk, or of a volume with `-v` (decrypted when
   unlocked), read-only; on a terminal or with `--hex` it prints a `hexdump -C` style dump, so no byte from the evidence

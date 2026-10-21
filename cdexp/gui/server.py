@@ -54,7 +54,8 @@ from .state import (MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, Vol
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at"]   # GET /api/info: what this server offers beyond the original API
+FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
+            "volume-metadata"]   # GET /api/info: what this server offers beyond the original API
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
@@ -760,6 +761,17 @@ class App:
                 raise ApiError(422, scrub(str(exc)), "unreadable") from None
         return {"volume": label, "fs_type": volume.fs_type, "found": found}
 
+    def volume_metadata(self, name, label) -> dict:
+        """`cdexp volinfo`: what the volume records about itself (no index needed)."""
+        from .. import volmeta
+
+        state = self.volume(name, label)
+        with state.fs_lock:
+            volume = state.open_volume()
+            meta = volmeta.read(volume)
+        meta["notes"] = [scrub(note) for note in meta["notes"]]
+        return {"volume": label, **meta}
+
     def windows_view(self, name, label, view: str) -> dict:
         """`cdexp accounts` and `cdexp network`: what each Windows installation's hives say about its accounts or
         its network. An unreadable hive is an error finding, not a failed request."""
@@ -1337,6 +1349,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.entry(name, label, query))
             case ("POST", "disks", name, "volumes", label, "open-inner"):
                 return self._json(201, app.open_inner(name, label, self._body()))
+            case ("GET", "disks", name, "volumes", label, "metadata"):
+                return self._json(200, app.volume_metadata(name, label))
             case ("GET", "disks", name, "volumes", label, "timezone"):
                 return self._json(200, app.timezone(name, label))
             case ("GET", "disks", name, "volumes", label, ("accounts" | "network") as view):

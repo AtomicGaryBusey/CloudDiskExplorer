@@ -1,0 +1,14 @@
+{
+ "fat12.img": {"subtype": "FAT12", "serial": "1A2B-3C4D", "label": "FLOPPYLBL", "boot_sector_label": "FLOPPYLBL"},
+ "fat16.img": {"subtype": "FAT16", "serial": "0BAD-F00D", "label": "SIXTEEN"},
+ "fat32.img": {"subtype": "FAT32", "serial": "CAFE-1234", "label": "THIRTYTWO", "backup_boot_sector": 6},
+ "exfat.img": {"serial": "5EED-1234", "label": "ExLabel", "boot_checksum_ok": true, "dirty": false},
+ "udf.img": {"label": "UdfVolName", "implementation": "*Apple macOS UDF FS (Mac OS)", "integrity": "closed",
+             "recorded_utc_offset": "-07:00"},
+ "ext4.img": {"label": "extlabel", "uuid": "11111111-2222-3333-4444-555555555555", "last_mounted_on": "/mnt/evidence",
+              "kind": "ext4"},
+ "test.iso": {"volume_identifier": "ISOVOL", "system_identifier": "SYSID", "publisher": "PUB CO",
+              "data_preparer": "PREP PERSON", "application": "APP NAME", "joliet_publisher": "Pub Co"},
+ "hfs.img": {"label": "HfsVol", "uuid": "B4CAABE2-7F93-370E-9BDF-354CBFC2AC28"},
+ "apfs.img": {"label": "ApfsVol", "uuid": "19C30CFE-052C-4D6E-AA38-BF5A374B4824"}
+}

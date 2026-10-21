@@ -1769,6 +1769,39 @@ def cmd_timezone(args):
     session.close()
 
 
+def volinfo_lines(meta: dict) -> list[str]:
+    """The fields of a volume's metadata, one per line, then its notes; every value escaped (it is evidence)."""
+    def text(value) -> str:
+        if isinstance(value, bool):
+            return "yes" if value else "no"
+        if isinstance(value, dict):
+            return ", ".join(f"{k} {text(v)}" for k, v in value.items() if v is not None)
+        if isinstance(value, list):
+            return "; ".join(text(v) for v in value) or "-"
+        return _printable(str(value))
+
+    fields = meta["fields"]
+    width = max((len(key) for key in fields), default=0) + 1
+    lines = [f"{(key + ':').ljust(width)} {text(value)}" for key, value in fields.items() if value is not None]
+    lines += [f"note: {_printable(note)}" for note in meta["notes"]]
+    return lines
+
+
+def cmd_volinfo(args):
+    """What a volume records about itself: label, serial, identifiers, the software that wrote it."""
+    from . import volmeta
+
+    session = Session(args)
+    meta = volmeta.read(session.volume)
+    if args.json:
+        print(json.dumps({"volume": session.volume.label, **meta}, indent=2))
+    else:
+        print(f"volume {_printable(session.volume.label)} ({session.volume.fs_type or 'no recognized file system'})")
+        for line in volinfo_lines(meta):
+            print(f"  {line}")
+    session.close()
+
+
 def _hive_header(finding: dict) -> list[str]:
     where = f" ({finding['location']} location)" if finding.get("location") in ("system", "elsewhere") else \
         (f" ({finding['location']})" if finding.get("location") else "")
@@ -3711,6 +3744,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("offset", help="byte offset, decimal or hex with 0x")
     p.add_argument("length", nargs="?", default="512", help="bytes to read (default 512); decimal or 0x hex")
     p.add_argument("--hex", action="store_true", help="a hexdump -C style dump instead of the bytes")
+
+    p = disk_command("volinfo", cmd_volinfo, "what a volume records about itself: label, serial number, identifiers, "
+                                             "the software that formatted or last wrote it, and when (FAT, exFAT, "
+                                             "NTFS, ext, XFS, UDF, ISO 9660, HFS+, APFS)")
+    p.add_argument("--json", action="store_true", help="print the fields and notes as JSON")
 
     p = disk_command("timezone", cmd_timezone, "the time zone the system on a volume was set to (Windows registry, "
                                                "/etc/localtime, /etc/timezone, iOS, Android, exFAT's offsets), and "

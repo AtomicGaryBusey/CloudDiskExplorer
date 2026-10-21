@@ -1036,7 +1036,27 @@ The checks behind the anomalies:
 - Clocks not set: Android writes the property during setup; both 1970 and 2000 dates are device defaults before
   network time (on the LG K7 auto_time was 1, so the network time came later).
 
-## 44. Open questions
+## 44. Volume metadata (2026-10-21)
+
+`cdexp/volmeta.py` reads what each file system records about itself, from its specification (README credits). Each
+reader was checked against a volume made by that file system's own formatter with values chosen beforehand
+(`tests/fixtures/make-volmeta.sh`): `newfs_msdos -I -v` for FAT12, FAT16 and FAT32 (serial and label),
+`newfs_exfat -I -v`, `newfs_udf -v`, `mke2fs -U -L -M`, `xorriso -V -publisher -p -A -sysid` (whose own
+`-pvd_info` gave the same dates), and `hdiutil` for HFS+ and APFS, whose UUIDs `diskutil info` reported while
+attached. All matched.
+
+- **HFS+ Volume UUID.** HFS+ stores only a 64-bit volume ID (finderInfo[6..7]); the UUID macOS shows is an MD5 name
+  UUID of those 8 bytes in the namespace B3E20F39-F292-11D6-97A4-00306543ECAC. Python's `uuid3()` gives a different
+  value (it hashes the name as UTF-8 text), so the hash is computed on the raw bytes; the result matched diskutil.
+- **Recorded UTC offsets.** UDF timestamps and ISO 9660 dates carry the writer's offset: `newfs_udf` on this Mac wrote
+  -07:00 (its zone then), and the Windows 11 VM's UDF fixtures -07:00 as well; mkudffs on Linux wrote +00:00, xorriso
+  +00:00. HFS+ keeps its creation date in local time with no offset, so it is shown as recorded.
+- **FAT subtype.** Decided by the cluster count (Microsoft's rule, which every driver follows), and the boot sector's
+  type string is shown beside it: the string is informational, and a tool or a person can set it to anything.
+- **NTFS serial**: read from the boot sector's bytes and shown as `vol` (low 32 bits) and `fsutil` (64 bits) print
+  it; not yet compared with Windows' own output on the same volume (TODO).
+
+## 45. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

@@ -1,0 +1,604 @@
+"""What a volume says about itself: labels, serial numbers, identifiers, the software that wrote it and when
+(`cdexp volinfo`, the GUI's metadata route).
+
+Read from each file system's own boot sector, superblock or volume descriptors, as their specifications lay them out:
+
+- FAT: the BIOS parameter block and the root directory's volume label entry (Microsoft's FAT specification, "FAT:
+  General Overview of On-Disk Format", 1.03); the subtype follows from the cluster count as that document says, not
+  from the BPB's type string, which it calls informational only.
+- exFAT: the main and backup boot regions and their checksum (Microsoft's exFAT specification, 3.1 to 3.4).
+- NTFS: the boot sector, its backup in the volume's last sector, and $Volume's $VOLUME_NAME and $VOLUME_INFORMATION.
+- ext2/3/4: the superblock at byte 1024 (the kernel's Documentation/filesystems/ext4, "Super Block").
+- XFS: the superblock (XFS Algorithms & Data Structures, "Superblocks").
+- UDF: the primary, logical and implementation use volume descriptors and the logical volume integrity descriptor
+  (ECMA-167 3/10 and 3/10.10, OSTA UDF 2.60 2.2): the identifiers of the writing software and the last writer.
+- ISO 9660: the primary and Joliet volume descriptors (ECMA-119 8.4, 8.5).
+- HFS+: the volume header (Apple TN1150); APFS: the volume superblock (Apple File System Reference).
+
+Each reader fills `fields` with what is recorded and `notes` with what disagrees (a hidden-sector count that is not the
+partition's place, a backup boot sector that differs, a bad checksum, a dirty flag). Nothing here writes.
+"""
+
+from __future__ import annotations
+
+import struct
+from datetime import datetime, timedelta, timezone
+
+MAX_CHAIN = 256          # clusters of a FAT32 root directory read for its label
+UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+HFS_EPOCH = datetime(1904, 1, 1, tzinfo=timezone.utc)
+
+
+def read(volume) -> dict:
+    """{"fs_type", "fields": {key: value}, "notes": [...]} for an opened volume."""
+    result = {"fs_type": volume.fs_type, "fields": {}, "notes": []}
+    reader = READERS.get(volume.fs_type)
+    if not volume.fs_type:
+        result["notes"].append("no recognized file system here: nothing to read (`read` shows the bytes)")
+        return result
+    if reader is None:
+        result["notes"].append(f"no metadata reader for {volume.fs_type} yet")
+        return result
+    try:
+        reader(volume, result["fields"], result["notes"])
+    except Exception as exc:     # a crafted or damaged structure: what was read so far, and why it stopped
+        result["notes"].append(f"stopped reading: {type(exc).__name__}: {exc}")
+    return result
+
+
+# -- shared helpers -------------------------------------------------------------------------------
+
+def _at(fh, offset: int, length: int) -> bytes:
+    fh.seek(offset)
+    return fh.read(length)
+
+
+def _text(raw: bytes, encoding: str = "latin-1") -> str:
+    return raw.decode(encoding, "replace").rstrip("\x00 ")
+
+
+def _iso(when: datetime | None) -> str | None:
+    if when is None:
+        return None
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _offset_text(minutes: int) -> str:
+    sign = "-" if minutes < 0 else "+"
+    return f"{sign}{abs(minutes) // 60:02}:{abs(minutes) % 60:02}"
+
+
+def _unix(seconds: int) -> str | None:
+    return _iso(UNIX_EPOCH + timedelta(seconds=seconds)) if seconds else None
+
+
+def _place_sectors(volume, sector: int) -> int | None:
+    """Where the partition table (or at:OFFSET) puts the volume, in sectors; None for volumes with no disk offset."""
+    place = getattr(volume, "place", volume.offset)
+    return place // sector if isinstance(place, int) and sector else None
+
+
+def _hidden_note(volume, hidden: int, sector: int, notes: list) -> None:
+    place = _place_sectors(volume, sector)
+    if place is not None and hidden != place:
+        notes.append(f"the boot sector's hidden sectors ({hidden}) are not where the volume is ({place} sectors of "
+                     f"{sector} bytes in): it was formatted elsewhere, copied, or moved (Windows' own boot code "
+                     f"uses the field)")
+
+
+# -- FAT -----------------------------------------------------------------------------------------
+
+def _fat(volume, fields: dict, notes: list) -> None:
+    fh = volume.fh
+    boot = _at(fh, 0, 512)
+    bps, spc, reserved, nfats, root_entries, total16, media, fatsz16 = struct.unpack_from("<HBHBHHBH", boot, 11)
+    hidden, total32 = struct.unpack_from("<II", boot, 28)
+    fatsz = fatsz16 or struct.unpack_from("<I", boot, 36)[0]
+    total = total16 or total32
+    root_sectors = (root_entries * 32 + bps - 1) // bps if bps else 0
+    clusters = (total - (reserved + nfats * fatsz + root_sectors)) // spc if spc else 0
+    subtype = "FAT12" if clusters < 4085 else "FAT16" if clusters < 65525 else "FAT32"
+    ext = 64 if subtype == "FAT32" else 36       # the extended BPB: after FAT32's own fields
+    fields["subtype"] = subtype
+    fields["oem_name"] = _text(boot[3:11])
+    fields.update(bytes_per_sector=bps, sectors_per_cluster=spc, reserved_sectors=reserved, fats=nfats,
+                  sectors_per_fat=fatsz, root_entries=root_entries if subtype != "FAT32" else None,
+                  total_sectors=total, clusters=clusters, media=f"0x{media:02x}", hidden_sectors=hidden)
+    signature = boot[ext + 2]
+    if signature in (0x28, 0x29):
+        serial, = struct.unpack_from("<I", boot, ext + 3)
+        fields["serial"] = f"{serial >> 16:04X}-{serial & 0xFFFF:04X}"
+    if signature == 0x29:
+        fields["boot_sector_label"] = _text(boot[ext + 7:ext + 18], "cp437")
+        fields["type_string"] = _text(boot[ext + 18:ext + 26])
+        if fields["type_string"] and fields["type_string"] not in (subtype, "FAT"):
+            notes.append(f"the boot sector says {fields['type_string']!r}; by its cluster count ({clusters}) it is "
+                         f"{subtype}, which is what every FAT driver reads it as")
+    elif signature != 0x28:
+        notes.append(f"no extended boot signature (0x{signature:02x}): no serial number or label in the boot sector")
+    if boot[510:512] != b"\x55\xaa":
+        notes.append("no boot signature 55 AA at the end of the boot sector")
+    _hidden_note(volume, hidden, bps, notes)
+
+    data_start = (reserved + nfats * fatsz + root_sectors) * bps
+    if subtype == "FAT32":
+        root_cluster, fsinfo, backup = struct.unpack_from("<IHH", boot, 44)
+        fields["root_cluster"] = root_cluster
+        chain, seen = [], set()
+        cluster = root_cluster
+        while 2 <= cluster < 0x0FFFFFF7 and cluster not in seen and len(chain) < MAX_CHAIN:
+            seen.add(cluster)
+            chain.append(cluster)
+            cluster = struct.unpack("<I", _at(fh, reserved * bps + cluster * 4, 4).ljust(4, b"\0"))[0] & 0x0FFFFFFF
+        root = b"".join(_at(fh, data_start + (c - 2) * spc * bps, spc * bps) for c in chain)
+        if fsinfo and fsinfo != 0xFFFF:
+            info = _at(fh, fsinfo * bps, 512)
+            if info[:4] == b"RRaA" and info[484:488] == b"rrAa":
+                free, next_free = struct.unpack_from("<II", info, 488)
+                fields["fsinfo_free_clusters"] = None if free == 0xFFFFFFFF else free
+                fields["fsinfo_next_free"] = None if next_free == 0xFFFFFFFF else next_free
+            else:
+                notes.append(f"the FSInfo sector ({fsinfo}) has no FSInfo signatures")
+        if backup and backup != 0xFFFF:
+            fields["backup_boot_sector"] = backup
+            copy = _at(fh, backup * bps, 512)
+            if copy != boot:
+                differ = [i for i in range(min(len(copy), 512)) if copy[i] != boot[i]]
+                notes.append(f"the backup boot sector (sector {backup}) differs from the boot sector in "
+                             f"{len(differ)} bytes, the first at byte {differ[0] if differ else len(copy)}")
+    else:
+        root = _at(fh, (reserved + nfats * fatsz) * bps, root_entries * 32)
+    label, deleted = None, []
+    for at in range(0, len(root) - 31, 32):
+        entry = root[at:at + 32]
+        if entry[0] == 0:
+            break
+        if entry[11] == 0x0F or not entry[11] & 0x08:     # a long-name piece, or not a volume label
+            continue
+        name = _text(entry[:11], "cp437")
+        if entry[0] == 0xE5:
+            deleted.append("?" + name[1:])
+        elif label is None:
+            label = name
+    fields["label"] = label
+    if label is not None and signature == 0x29 and fields["boot_sector_label"] not in (label, "NO NAME"):
+        notes.append(f"the root directory's label {label!r} (the one Windows shows) is not the boot sector's "
+                     f"{fields['boot_sector_label']!r}")
+    if deleted:
+        notes.append(f"deleted volume label entries in the root directory: {', '.join(map(repr, deleted))} (the "
+                     f"first character is lost)")
+
+
+# -- exFAT ---------------------------------------------------------------------------------------
+
+def _exfat_checksum(region: bytes, sector: int) -> int:
+    value = 0
+    for i, byte in enumerate(region[:11 * sector]):
+        if i in (106, 107, 112):         # VolumeFlags and PercentInUse change without a new checksum
+            continue
+        value = (((value << 31) | (value >> 1)) + byte) & 0xFFFFFFFF
+    return value
+
+
+def _exfat(volume, fields: dict, notes: list) -> None:
+    fh = volume.fh
+    boot = _at(fh, 0, 512)
+    (partition_offset, length, fat_offset, fat_length, heap_offset, clusters, root_cluster, serial, revision,
+     flags, sector_shift, cluster_shift, nfats, _drive, percent) = struct.unpack_from("<QQIIIIIIHHBBBBB", boot, 64)
+    sector = 1 << sector_shift if 9 <= sector_shift <= 12 else 512
+    fields["serial"] = f"{serial >> 16:04X}-{serial & 0xFFFF:04X}"
+    fields["label"] = getattr(volume.fs, "label", None)
+    fields.update(revision=f"{revision >> 8}.{revision & 0xFF:02}", bytes_per_sector=sector,
+                  bytes_per_cluster=sector << cluster_shift if cluster_shift <= 25 else None,
+                  volume_length_sectors=length, clusters=clusters, fats=nfats, root_cluster=root_cluster,
+                  percent_in_use=None if percent == 0xFF else percent, partition_offset_sectors=partition_offset,
+                  active_fat=flags & 1, dirty=bool(flags & 2), media_failure=bool(flags & 4))
+    if flags & 2:
+        notes.append("the volume is marked dirty: it was not unmounted cleanly (or was in use when imaged)")
+    if flags & 4:
+        notes.append("the volume records a media failure")
+    if partition_offset:
+        _hidden_note(volume, partition_offset, sector, notes)
+    main = _at(fh, 0, 12 * sector)
+    backup = _at(fh, 12 * sector, 12 * sector)
+    stored = struct.unpack_from("<I", main, 11 * sector)[0] if len(main) >= 12 * sector else None
+    computed = _exfat_checksum(main, sector)
+    fields["boot_checksum_ok"] = stored == computed
+    if stored != computed:
+        notes.append(f"the main boot region's checksum does not check (stored {stored:#010x}, computed "
+                     f"{computed:#010x}): the boot sector was edited after formatting")
+    # The volume flags and percent in use change in the main boot sector only (they are outside the checksum).
+    differ = [i for i, (a, b) in enumerate(zip(backup[:12 * sector], main)) if a != b and i not in (106, 107, 112)]
+    if differ or len(backup) < len(main):
+        notes.append(f"the backup boot region differs from the main one in {len(differ)} bytes"
+                     + (f", the first at byte {differ[0]}" if differ else "") + " (other than the volume flags and "
+                     "percent in use, which only the main copy keeps up to date)")
+
+
+# -- NTFS ----------------------------------------------------------------------------------------
+
+NTFS_VOLUME_FLAGS = {0x0001: "dirty", 0x0002: "resize log file", 0x0004: "upgrade on mount",
+                     0x0008: "mounted on NT 4", 0x0010: "deleting change journal", 0x0020: "repair object IDs",
+                     0x4000: "chkdsk under way", 0x8000: "modified by chkdsk"}
+
+
+def _ntfs(volume, fields: dict, notes: list) -> None:
+    fh = volume.fh
+    boot = _at(fh, 0, 512)
+    bps, spc_raw = struct.unpack_from("<HB", boot, 11)
+    spc = 1 << (256 - spc_raw) if spc_raw > 0x80 else spc_raw
+    media, = struct.unpack_from("<B", boot, 21)
+    hidden, = struct.unpack_from("<I", boot, 28)
+    total, mft, mirror = struct.unpack_from("<QQQ", boot, 40)
+    record_raw, index_raw = struct.unpack_from("<bxxxb", boot, 64)
+    serial, = struct.unpack_from("<Q", boot, 72)
+    cluster = bps * spc
+    fields["oem_name"] = _text(boot[3:11])
+    fields["serial"] = f"{serial >> 16 & 0xFFFF:04X}-{serial & 0xFFFF:04X}"     # as Windows' `vol` shows it
+    fields["serial_64"] = f"0x{serial:016X}"                                       # as `fsutil fsinfo ntfsinfo`
+    fields.update(bytes_per_sector=bps, bytes_per_cluster=cluster, total_sectors=total, media=f"0x{media:02x}",
+                  hidden_sectors=hidden, mft_cluster=mft, mftmirr_cluster=mirror,
+                  mft_record_size=1 << -record_raw if record_raw < 0 else record_raw * cluster,
+                  index_record_size=1 << -index_raw if index_raw < 0 else index_raw * cluster)
+    _hidden_note(volume, hidden, bps, notes)
+    if boot[510:512] != b"\x55\xaa":
+        notes.append("no boot signature 55 AA at the end of the boot sector")
+    if bps and total * bps + 512 <= volume.size:
+        copy = _at(fh, total * bps, 512)
+        fields["backup_boot_sector_matches"] = copy == boot
+        if copy != boot:
+            differ = [i for i in range(min(len(copy), 512)) if copy[i] != boot[i]]
+            notes.append(f"the backup boot sector (sector {total}, the volume's last) differs from the boot sector "
+                         f"in {len(differ)} bytes, the first at byte {differ[0] if differ else len(copy)}")
+    fs = volume.fs
+    fields["label"] = fs.volume_name
+    try:
+        info = fs.mft.get(3).attributes[0x70][0].data()
+        major, minor, flags = struct.unpack_from("<BBH", info, 8)
+        fields["version"] = f"{major}.{minor}"
+        fields["volume_flags"] = [NTFS_VOLUME_FLAGS.get(1 << b, f"0x{1 << b:04x}") for b in range(16) if flags >> b & 1]
+        if flags & 1:
+            notes.append("$Volume is marked dirty: Windows did not unmount it cleanly (or it was in use when "
+                         "imaged); chkdsk runs at its next mount")
+    except Exception as exc:
+        notes.append(f"$Volume's $VOLUME_INFORMATION not read: {exc}")
+
+
+# -- ext2/3/4 ------------------------------------------------------------------------------------
+
+EXT_COMPAT = {0x1: "dir_prealloc", 0x2: "imagic_inodes", 0x4: "has_journal", 0x8: "ext_attr", 0x10: "resize_inode",
+              0x20: "dir_index", 0x40: "lazy_bg", 0x200: "sparse_super2", 0x400: "fast_commit",
+              0x800: "stable_inodes", 0x1000: "orphan_file"}
+EXT_INCOMPAT = {0x2: "filetype", 0x4: "needs_recovery", 0x8: "journal_dev", 0x10: "meta_bg", 0x40: "extents",
+                0x80: "64bit", 0x100: "mmp", 0x200: "flex_bg", 0x400: "ea_inode", 0x1000: "dirdata",
+                0x2000: "metadata_csum_seed", 0x4000: "large_dir", 0x8000: "inline_data", 0x10000: "encrypt",
+                0x20000: "casefold"}
+EXT_RO_COMPAT = {0x1: "sparse_super", 0x2: "large_file", 0x8: "huge_file", 0x10: "gdt_csum", 0x20: "dir_nlink",
+                 0x40: "extra_isize", 0x100: "quota", 0x200: "bigalloc", 0x400: "metadata_csum", 0x1000: "readonly",
+                 0x2000: "project", 0x8000: "verity", 0x10000: "orphan_present"}
+EXT_CREATOR = {0: "Linux", 1: "Hurd", 2: "Masix", 3: "FreeBSD", 4: "Lites"}
+
+
+def _flags(value: int, names: dict) -> list:
+    return [names.get(1 << b, f"0x{1 << b:x}") for b in range(32) if value >> b & 1]
+
+
+def _ext(volume, fields: dict, notes: list) -> None:
+    sb = _at(volume.fh, 1024, 1024)
+    if struct.unpack_from("<H", sb, 56)[0] != 0xEF53:
+        raise ValueError("no ext superblock magic at byte 1024")
+    inodes, blocks_lo = struct.unpack_from("<II", sb, 0)
+    log_block, = struct.unpack_from("<I", sb, 24)
+    mtime, wtime, mounts, max_mounts, _magic, state, errors = struct.unpack_from("<IIHhHHH", sb, 44)
+    lastcheck, _interval, creator, rev = struct.unpack_from("<IIII", sb, 64)
+    compat, incompat, ro_compat = struct.unpack_from("<III", sb, 92)
+    mkfs, = struct.unpack_from("<I", sb, 264)
+    hi = sb[0x274:0x278] if len(sb) >= 0x278 else b"\0" * 4      # ext4: the times' high bytes (after 2038)
+    blocks = blocks_lo | (struct.unpack_from("<I", sb, 0x150)[0] << 32 if incompat & 0x80 else 0)
+    uuid = sb[104:120].hex()
+    fields["kind"] = "ext4" if incompat & 0x2C0 or ro_compat & 0x458 else "ext3" if compat & 0x4 else "ext2"
+    fields["label"] = _text(sb[120:136], "utf-8")
+    fields["uuid"] = f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:]}"
+    fields["last_mounted_on"] = _text(sb[136:200], "utf-8")
+    fields.update(created=_unix(mkfs | hi[2] << 32), last_mount=_unix(mtime | hi[1] << 32),
+                  last_write=_unix(wtime | hi[0] << 32), last_check=_unix(lastcheck | hi[3] << 32),
+                  mount_count=mounts, max_mount_count=max_mounts,
+                  state=[name for bit, name in ((1, "clean"), (2, "errors"), (4, "orphans")) if state & bit] or
+                  ["not clean"],
+                  creator_os=EXT_CREATOR.get(creator, str(creator)), revision=f"{rev}.{struct.unpack_from('<H', sb, 62)[0]}",
+                  block_size=1024 << log_block if log_block <= 6 else None, blocks=blocks, inodes=inodes,
+                  features_compat=_flags(compat, EXT_COMPAT), features_incompat=_flags(incompat, EXT_INCOMPAT),
+                  features_ro_compat=_flags(ro_compat, EXT_RO_COMPAT))
+    if len(sb) >= 0x180:
+        fields["lifetime_kib_written"] = struct.unpack_from("<Q", sb, 0x178)[0] or None
+    if len(sb) >= 0x1D0:
+        error_count, first_error = struct.unpack_from("<II", sb, 0x194)
+        last_error, = struct.unpack_from("<I", sb, 0x1CC)
+        if error_count:
+            fields.update(error_count=error_count, first_error=_unix(first_error), last_error=_unix(last_error))
+            notes.append(f"the kernel recorded {error_count} file system errors")
+    if incompat & 0x4:
+        notes.append("the journal needs recovery: the volume was not unmounted cleanly (or was in use when imaged); "
+                     "files changed in the last transactions may be read as they were before them")
+    if not state & 1:
+        notes.append("the superblock does not record a clean unmount")
+
+
+# -- XFS -----------------------------------------------------------------------------------------
+
+def _xfs(volume, fields: dict, notes: list) -> None:
+    sb = _at(volume.fh, 0, 512)
+    if sb[:4] != b"XFSB":
+        raise ValueError("no XFS superblock magic")
+    block, blocks = struct.unpack_from(">IQ", sb, 4)
+    uuid = sb[32:48].hex()
+    version, = struct.unpack_from(">H", sb, 100)
+    fields["label"] = _text(sb[108:120], "utf-8")
+    fields["uuid"] = f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:]}"
+    fields.update(version=version & 0xF, block_size=block, blocks=blocks)
+
+
+# -- UDF -----------------------------------------------------------------------------------------
+
+UDF_OS_CLASS = {0: "undefined", 1: "DOS", 2: "OS/2", 3: "Mac OS", 4: "UNIX", 5: "Windows 9x", 6: "Windows NT",
+                7: "OS/400", 8: "BeOS", 9: "Windows CE"}
+
+
+def _dstring(field: bytes) -> str:
+    """A fixed-length dstring: its last byte is the length used (ECMA-167 1/7.2.12)."""
+    from .udf import _dstring_name
+
+    used = field[-1] if field else 0
+    return _dstring_name(field[:used]).rstrip("\x00 ") if 0 < used < len(field) else ""
+
+
+def _regid(raw: bytes, os_suffix: bool = False):
+    """An entity identifier: its name, and for an implementation identifier the OS class its suffix records."""
+    name = raw[1:24].rstrip(b"\x00 ").decode("latin-1", "replace")
+    if not name:
+        return None
+    if os_suffix and raw[24] in UDF_OS_CLASS and raw[24]:
+        return f"{name} ({UDF_OS_CLASS[raw[24]]})"
+    return name
+
+
+def _udf_time(raw: bytes) -> tuple[str | None, str | None]:
+    """(the time in UTC, or as recorded when no offset is, the recorded offset or None) of an ECMA-167 timestamp."""
+    try:
+        type_tz, year, month, day, hour, minute, second, cs, hus, us = struct.unpack("<HhBBBBBBBB", raw[:12])
+        if not year or not month or not day:
+            return None, None
+        local = datetime(year, month, day, hour, minute, second)
+    except (ValueError, struct.error, OverflowError):
+        return None, None
+    kind, tz = type_tz >> 12, type_tz & 0x0FFF
+    tz = tz - 4096 if tz & 0x800 else tz
+    if kind == 0:            # Coordinated Universal Time
+        return _iso(local.replace(tzinfo=timezone.utc)), "+00:00"
+    if kind == 1 and tz != -2047 and -1440 <= tz <= 1440:
+        return _iso(local.replace(tzinfo=timezone(timedelta(minutes=tz)))), _offset_text(tz)
+    return local.strftime("%Y-%m-%dT%H:%M:%S"), None      # local time, offset not recorded
+
+
+def _put_time(fields: dict, key: str, raw: bytes) -> None:
+    when, offset = _udf_time(raw)
+    if when:
+        fields[key] = when
+        fields[f"{key}_utc_offset"] = offset
+
+
+def _udf(volume, fields: dict, notes: list) -> None:
+    from .udf import TAG_AVDP, _tag
+
+    fh = volume.fh
+    block = getattr(volume.fs, "block", None) or 2048
+    avdp = _at(fh, 256 * block, block)
+    if _tag(avdp) != TAG_AVDP:
+        raise ValueError("no anchor volume descriptor pointer at sector 256")
+    length, location = struct.unpack_from("<II", avdp, 16)
+    integrity = None
+    for i in range(min(length // block, 64)):
+        raw = _at(fh, (location + i) * block, block)
+        tag = _tag(raw)
+        if tag == 1:     # primary volume descriptor
+            fields["volume_identifier"] = _dstring(raw[24:56])
+            fields["volume_set_identifier"] = _dstring(raw[72:200])
+            fields["application"] = _regid(raw[344:376])
+            _put_time(fields, "recorded", raw[376:388])
+            fields["implementation"] = _regid(raw[388:420], os_suffix=True)
+        elif tag == 4:   # implementation use volume descriptor: the logical volume information (owner, contact)
+            if raw[24:24 + 32][1:24].startswith(b"*UDF LV Info"):
+                for key, start, size in (("lv_info_1", 248, 36), ("lv_info_2", 284, 36), ("lv_info_3", 320, 36)):
+                    fields[key] = _dstring(raw[start:start + size]) or None
+                fields["lv_info_implementation"] = _regid(raw[356:388], os_suffix=True)
+        elif tag == 6:   # logical volume descriptor
+            fields["label"] = _dstring(raw[84:212])
+            domain = raw[216:248]
+            fields["domain"] = _regid(domain)
+            revision, = struct.unpack_from("<H", domain, 24)
+            if revision:
+                fields["udf_revision"] = f"{revision >> 8:x}.{revision & 0xFF:02x}"
+            fields["lvd_implementation"] = _regid(raw[272:304], os_suffix=True)
+            integrity = struct.unpack_from("<II", raw, 432)
+        elif tag == 8:   # terminating descriptor
+            break
+    if not integrity or not integrity[0]:
+        notes.append("no logical volume integrity descriptor named: the last writer and the counts are unknown")
+        return
+    lvid = None
+    for i in range(min(integrity[0] // block, 64)):
+        raw = _at(fh, (integrity[1] + i) * block, block)
+        tag = _tag(raw)
+        if tag == 9:
+            lvid = raw          # the last one in the sequence is the current one
+        elif tag in (8, None):
+            break
+    if lvid is None:
+        notes.append(f"no logical volume integrity descriptor at block {integrity[1]}")
+        return
+    _put_time(fields, "integrity_recorded", lvid[16:28])
+    kind, = struct.unpack_from("<I", lvid, 28)
+    fields["integrity"] = {0: "open", 1: "closed"}.get(kind, str(kind))
+    if kind == 0:
+        notes.append("the integrity descriptor says open: the volume was not closed cleanly (or was in use when "
+                     "imaged); its counts may be out of date")
+    partitions, use_length = struct.unpack_from("<II", lvid, 72)
+    use = 80 + 8 * min(partitions, 64)
+    if use_length >= 46 and use + 46 <= len(lvid):
+        fields["last_writer"] = _regid(lvid[use:use + 32], os_suffix=True)
+        files, dirs, min_read, min_write, max_write = struct.unpack_from("<IIHHH", lvid, use + 32)
+        fields.update(files=files, directories=dirs, min_udf_read=f"{min_read >> 8:x}.{min_read & 0xFF:02x}",
+                      min_udf_write=f"{min_write >> 8:x}.{min_write & 0xFF:02x}",
+                      max_udf_write=f"{max_write >> 8:x}.{max_write & 0xFF:02x}")
+    if _at(fh, 16 * 2048 + 1, 5) == b"CD001":
+        _iso9660(volume, fields, notes, prefix="iso_")
+
+
+# -- ISO 9660 ------------------------------------------------------------------------------------
+
+def _dec_time(raw: bytes) -> tuple[str | None, str | None]:
+    """An ECMA-119 8.4.26.1 date: 16 digits, then the offset from UTC in 15-minute steps."""
+    digits = raw[:16].decode("ascii", "replace")
+    if not digits.isdigit() or not int(digits[:4]):
+        return None, None
+    offset = struct.unpack("b", raw[16:17])[0] * 15 if len(raw) > 16 else 0
+    try:
+        local = datetime(int(digits[:4]), int(digits[4:6]), int(digits[6:8]), int(digits[8:10]), int(digits[10:12]),
+                         int(digits[12:14]))
+    except ValueError:
+        return None, None
+    if not -720 <= offset <= 780:
+        return local.strftime("%Y-%m-%dT%H:%M:%S"), None
+    return _iso(local.replace(tzinfo=timezone(timedelta(minutes=offset)))), _offset_text(offset)
+
+
+def _iso9660(volume, fields: dict, notes: list, prefix: str = "") -> None:
+    fh = volume.fh
+    for number in range(16, 16 + 32):
+        raw = _at(fh, number * 2048, 2048)
+        if raw[1:6] != b"CD001":
+            break
+        kind = raw[0]
+        if kind == 255:
+            break
+        joliet = kind == 2 and raw[88:90] == b"%/" and raw[90:91] in b"@CE"
+        if kind != 1 and not joliet:
+            continue
+        encoding = "utf-16-be" if joliet else "latin-1"
+        key = f"{prefix}joliet_" if joliet else prefix
+        for name, start, end in (("system_identifier", 8, 40), ("volume_identifier", 40, 72),
+                                 ("volume_set_identifier", 190, 318), ("publisher", 318, 446),
+                                 ("data_preparer", 446, 574), ("application", 574, 702)):
+            value = _text(raw[start:end], encoding).strip()
+            if value:
+                fields[key + name] = value
+        if kind == 1:
+            fields[prefix + "volume_blocks"] = struct.unpack_from("<I", raw, 80)[0]
+            for name, start in (("created", 813), ("modified", 830), ("expires", 847), ("effective", 864)):
+                when, offset = _dec_time(raw[start:start + 17])
+                if when:
+                    fields[prefix + name] = when
+                    fields[prefix + name + "_utc_offset"] = offset
+    if "label" not in fields and fields.get(prefix + "volume_identifier"):
+        fields["label"] = fields.get(prefix + "joliet_volume_identifier") or fields[prefix + "volume_identifier"]
+
+
+# -- HFS+ and APFS -------------------------------------------------------------------------------
+
+HFS_ATTRIBUTES = {1 << 7: "hardware lock", 1 << 8: "unmounted cleanly", 1 << 9: "spared blocks",
+                  1 << 10: "no cache required", 1 << 11: "boot volume inconsistent", 1 << 12: "catalog IDs reused",
+                  1 << 13: "journaled", 1 << 15: "software lock"}
+HFS_MOUNTERS = {b"10.0": "Mac OS X", b"HFSJ": "Mac OS X (journaled)", b"FSK!": "fsck_hfs", b"H+Lx": "Linux",
+                b"8.10": "Mac OS 8.1 to 9.2.2"}
+
+
+def _hfs_time(seconds: int) -> str | None:
+    return _iso(HFS_EPOCH + timedelta(seconds=seconds)) if seconds else None
+
+
+# The namespace macOS hashes an HFS+ volume's 64-bit ID in, giving the Volume UUID `diskutil info` shows (an MD5 name
+# UUID of the ID's 8 bytes; checked against diskutil on a volume hdiutil made).
+HFS_UUID_NAMESPACE = bytes.fromhex("B3E20F39F29211D697A400306543ECAC")
+
+
+def _hfs_uuid(volume_id: bytes) -> str:
+    import hashlib
+    import uuid
+
+    return str(uuid.UUID(bytes=hashlib.md5(HFS_UUID_NAMESPACE + volume_id).digest(), version=3)).upper()
+
+
+def _hfs(volume, fields: dict, notes: list) -> None:
+    header = _at(volume.fh, 1024, 512)
+    if header[:2] == b"BD":
+        notes.append("an HFS wrapper around an HFS+ volume: these are the wrapper's own fields only")
+    if header[:2] not in (b"H+", b"HX"):
+        raise ValueError("no HFS+ volume header at byte 1024")
+    version, attributes = struct.unpack_from(">HI", header, 2)
+    mounter = header[8:12]
+    created, modified, backup, checked, files, folders, block, total, free = struct.unpack_from(">9I", header, 16)
+    fields["kind"] = "HFSX (case-sensitive possible)" if header[:2] == b"HX" else "HFS+"
+    fields["label"] = getattr(volume.fs, "label", None)
+    fields.update(version=version, last_mounted_by=HFS_MOUNTERS.get(mounter, mounter.decode("latin-1", "replace")),
+                  attributes=[name for bit, name in HFS_ATTRIBUTES.items() if attributes & bit],
+                  # TN1150: the creation date alone is in local time, without the offset
+                  created_local=(HFS_EPOCH.replace(tzinfo=None) + timedelta(seconds=created)).strftime(
+                      "%Y-%m-%dT%H:%M:%S") if created else None,
+                  modified=_hfs_time(modified), backed_up=_hfs_time(backup), checked=_hfs_time(checked),
+                  files=files, folders=folders, block_size=block, total_blocks=total, free_blocks=free,
+                  volume_id=header[80 + 24:80 + 32].hex().upper())
+    if any(header[104:112]):
+        fields["uuid"] = _hfs_uuid(header[104:112])
+    if not attributes & (1 << 8):
+        notes.append("the volume header does not record a clean unmount (or it was in use when imaged)")
+    if attributes & (1 << 11):
+        notes.append("the boot-volume-inconsistent bit is set: macOS was writing to it")
+
+
+APFS_ROLES = {0: None, 1: "System", 2: "User", 4: "Recovery", 8: "VM", 16: "Preboot", 32: "Installer", 64: "Data",
+              128: "Baseband", 192: "Update", 256: "xART", 320: "Hardware", 384: "Backup", 512: "Enterprise",
+              576: "Prelogin", 704: "Sidecar"}
+
+
+def _apfs_one(fs, fields: dict, prefix: str = "") -> None:
+    sb = fs.volume.object
+
+    def ns_time(value: int) -> str | None:
+        return _iso(UNIX_EPOCH + timedelta(microseconds=value // 1000)) if value else None
+
+    def by(entry) -> dict | None:
+        name = bytes(entry.id).split(b"\x00")[0].decode("utf-8", "replace")
+        return {"by": name, "time": ns_time(entry.timestamp), "transaction": entry.last_xid} if name else None
+
+    uuid = bytes(sb.apfs_vol_uuid).hex()
+    group = bytes(sb.apfs_volume_group_id).hex()
+    fields[prefix + "label"] = bytes(sb.apfs_volname).split(b"\x00")[0].decode("utf-8", "replace")
+    fields[prefix + "uuid"] = f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:]}".upper()
+    role = sb.apfs_role
+    fields[prefix + "role"] = APFS_ROLES.get(role, f"0x{role:x}")
+    if int(group, 16):
+        fields[prefix + "volume_group"] = f"{group[:8]}-{group[8:12]}-{group[12:16]}-{group[16:20]}-{group[20:]}".upper()
+    fields[prefix + "case_sensitive"] = not sb.apfs_incompatible_features & 0x1
+    fields[prefix + "encrypted"] = bool(getattr(fs, "encrypted", False))
+    fields.update({prefix + "files": sb.apfs_num_files, prefix + "directories": sb.apfs_num_directories,
+                   prefix + "symlinks": sb.apfs_num_symlinks, prefix + "snapshots": sb.apfs_num_snapshots,
+                   prefix + "last_modified": ns_time(sb.apfs_last_mod_time),
+                   prefix + "last_unmounted": ns_time(sb.apfs_unmount_time),
+                   prefix + "formatted_by": by(sb.apfs_formatted_by),
+                   prefix + "modified_by": [b for b in (by(e) for e in sb.apfs_modified_by) if b]})
+
+
+def _apfs(volume, fields: dict, notes: list) -> None:
+    fs = volume.fs
+    if hasattr(fs, "volume"):
+        _apfs_one(fs, fields)
+        return
+    for prefix, part in (("system_", getattr(fs, "system", None)), ("data_", getattr(fs, "data", None))):
+        if part is not None and hasattr(part, "volume"):
+            _apfs_one(part, fields, prefix)
+    if not fields:
+        notes.append("this APFS view has no single volume superblock")
+
+
+READERS = {"fat": _fat, "exfat": _exfat, "ntfs": _ntfs, "ext": _ext, "xfs": _xfs, "udf": _udf, "iso9660": _iso9660,
+           "hfs": _hfs, "apfs": _apfs}

@@ -1,0 +1,200 @@
+"""Volume metadata (cdexp/volmeta.py; `cdexp volinfo`, GET .../metadata): what each file system records about itself,
+against volumes made by each file system's own formatter with known values (tests/fixtures/make-volmeta.sh: macOS's
+newfs_msdos, newfs_exfat, newfs_udf and hdiutil, mke2fs, xorriso; UUIDs as diskutil reports them), and the notes for
+edited copies."""
+
+import gzip
+import io
+import json
+import random
+import struct
+import tarfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from cdexp import cli, volmeta
+from cdexp.disk import get_volume, open_source
+from test_gui import LUKS_PASSPHRASE, env, luks_disk, luks_image, server, vol_url  # noqa: F401 (fixtures)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+EXPECTED = json.loads((FIXTURES / "volmeta.json").read_text(encoding="utf-8"))
+LABELS = {"apfs.img": "0:apfs0"}
+
+
+@pytest.fixture(scope="module")
+def images(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("volmeta")
+    with tarfile.open(FIXTURES / "volmeta.tar.xz") as tar:
+        tar.extractall(folder, filter="data")
+    return folder
+
+
+def _meta(path: Path, label: str = "auto") -> dict:
+    disk = open_source(str(path))
+    try:
+        return volmeta.read(get_volume(disk, label))
+    finally:
+        disk.close()
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED))
+def test_each_formatters_values(images, name):
+    meta = _meta(images / name, LABELS.get(name, "auto"))
+    for key, value in EXPECTED[name].items():
+        assert meta["fields"].get(key) == value, (name, key, meta)
+    assert not meta["notes"], meta["notes"]
+
+
+def test_what_else_is_read(images):
+    fat32 = _meta(images / "fat32.img")["fields"]
+    assert fat32["fsinfo_free_clusters"] and fat32["oem_name"] == "BSD  4.4" and fat32["hidden_sectors"] == 0
+    udf = _meta(images / "udf.img")["fields"]
+    assert udf["domain"] == "*OSTA UDF Compliant" and udf["udf_revision"] == "2.01"
+    assert udf["recorded"].endswith("Z") and udf["files"] == 0 and udf["directories"] == 1
+    hfs = _meta(images / "hfs.img")["fields"]
+    assert hfs["last_mounted_by"] == "Mac OS X (journaled)" and "journaled" in hfs["attributes"]
+    assert "Z" not in hfs["created_local"]          # local time, no offset (TN1150)
+    apfs = _meta(images / "apfs.img", "0:apfs0")["fields"]
+    assert apfs["formatted_by"]["by"].startswith("newfs_apfs") and apfs["modified_by"]
+    iso = _meta(images / "test.iso")["fields"]
+    assert iso["created_utc_offset"] is not None and iso["label"] == "ISOVOL"
+    ext = _meta(images / "ext4.img")["fields"]
+    assert "has_journal" in ext["features_compat"] and "extents" in ext["features_incompat"]
+
+
+def test_ntfs_label_version_and_a_dirty_volume(tmp_path):
+    data = bytearray(gzip.decompress((FIXTURES / "ntfs-meta.img.gz").read_bytes()))
+    path = tmp_path / "ntfs.img"
+    path.write_bytes(data)
+    meta = _meta(path)["fields"]
+    assert meta["label"] == "meta" and meta["version"] == "3.1" and meta["volume_flags"] == []   # mkntfs -L meta
+    assert meta["serial"] == f"{int(meta['serial_64'], 16) & 0xFFFFFFFF:08X}"[:4] + "-" + meta["serial_64"][-4:]
+    assert meta["backup_boot_sector_matches"] is True
+    # Set $Volume's dirty flag: in $VOLUME_INFORMATION, record 3 of the MFT.
+    bps, spc = struct.unpack_from("<HB", data, 11)
+    mft = struct.unpack_from("<Q", data, 48)[0] * bps * spc
+    record = mft + 3 * 1024
+    at = struct.unpack_from("<H", data, record + 20)[0]
+    while struct.unpack_from("<I", data, record + at)[0] != 0x70:
+        at += struct.unpack_from("<I", data, record + at + 4)[0]
+    flags = record + at + struct.unpack_from("<H", data, record + at + 20)[0] + 10
+    assert (flags - record) % 512 < 510         # not a fixup position
+    data[flags] |= 1
+    struct.pack_into("<I", data, 28, 63)        # and hidden sectors that are not where the volume is
+    data[-512:] = data[:512]                    # the backup boot sector kept equal
+    path.write_bytes(data)
+    meta = _meta(path)
+    assert meta["fields"]["volume_flags"] == ["dirty"]
+    assert any("marked dirty" in n for n in meta["notes"]) and any("hidden sectors (63)" in n for n in meta["notes"])
+
+
+def _edit(images, tmp_path, name, edit) -> Path:
+    data = bytearray((images / name).read_bytes())
+    edit(data)
+    path = tmp_path / name
+    path.write_bytes(data)
+    return path
+
+
+def _label_entry(data) -> int:
+    """The byte offset of a FAT12/16 root directory's volume label entry, from the boot sector's geometry."""
+    bps, _, reserved, nfats, _, _, _, fatsz = struct.unpack_from("<HBHBHHBH", data, 11)
+    at = (reserved + nfats * fatsz) * bps
+    while data[at + 11] == 0x0F or not data[at + 11] & 0x08:
+        at += 32
+    return at
+
+
+def test_fat_notes(images, tmp_path):
+    def fat16(data):
+        entry = _label_entry(data)
+        data[entry:entry + 11] = b"OTHERLABEL "
+        data[entry + 32:entry + 64] = bytes([0xE5]) + b"LDLABEL   " + bytes([0x08]) + bytes(20)
+        data[54:62] = b"FAT32   "
+    notes = " | ".join(_meta(_edit(images, tmp_path, "fat16.img", fat16))["notes"])
+    assert "'OTHERLABEL' (the one Windows shows) is not the boot sector's 'SIXTEEN'" in notes
+    assert "'?LDLABEL'" in notes and "says 'FAT32'" in notes and "it is FAT16" in notes
+
+    def fat32(data):
+        data[6 * 512 + 3] ^= 0xFF          # the backup boot sector's OEM name
+    notes = _meta(_edit(images, tmp_path, "fat32.img", fat32))["notes"]
+    assert any("backup boot sector (sector 6) differs" in n and "at byte 3" in n for n in notes)
+
+
+def test_exfat_notes(images, tmp_path):
+    def flags_only(data):
+        data[106] |= 2                      # dirty: outside the checksum, and only in the main copy
+    meta = _meta(_edit(images, tmp_path, "exfat.img", flags_only))
+    assert meta["fields"]["dirty"] is True and meta["fields"]["boot_checksum_ok"] is True
+    assert meta["notes"] == ["the volume is marked dirty: it was not unmounted cleanly (or was in use when imaged)"]
+
+    def code(data):
+        data[200] ^= 0xFF                   # boot code: inside the checksum, main copy only
+    meta = _meta(_edit(images, tmp_path, "exfat.img", code))
+    assert meta["fields"]["boot_checksum_ok"] is False
+    assert any("checksum does not check" in n for n in meta["notes"])
+    assert any("backup boot region differs from the main one in 1 bytes, the first at byte 200" in n
+               for n in meta["notes"])
+
+
+def test_ext_and_udf_notes(images, tmp_path):
+    def recover(data):
+        data[1024 + 96] |= 0x4              # needs_recovery
+    notes = _meta(_edit(images, tmp_path, "ext4.img", recover))["notes"]
+    assert any("journal needs recovery" in n for n in notes)
+
+    def opened(data):
+        for block in range(0, len(data), 2048):
+            if struct.unpack_from("<H", data, block)[0] == 9 and \
+                    (sum(data[block:block + 4]) + sum(data[block + 5:block + 16])) & 0xFF == data[block + 4]:
+                struct.pack_into("<I", data, block + 28, 0)
+    meta = _meta(_edit(images, tmp_path, "udf.img", opened))
+    assert meta["fields"]["integrity"] == "open" and any("says open" in n for n in meta["notes"])
+
+
+def test_damaged_structures_never_raise(images):
+    """Random bytes in the first sectors: read() reports what it could, never raises (or hangs)."""
+    rng = random.Random(7)
+    for name, fs_type in (("fat12.img", "fat"), ("fat32.img", "fat"), ("exfat.img", "exfat"), ("ext4.img", "ext"),
+                          ("udf.img", "udf"), ("test.iso", "iso9660"), ("hfs.img", "hfs")):
+        base = (images / name).read_bytes()
+        for _ in range(60):
+            data = bytearray(base)
+            for _ in range(rng.randint(1, 40)):
+                spot = rng.choice((rng.randrange(0, 2048), rng.randrange(0, 40 * 2048 if fs_type in ("udf", "iso9660")
+                                                                         else 4096)))
+                data[spot] = rng.randrange(256)
+            volume = SimpleNamespace(fs_type=fs_type, fh=io.BytesIO(bytes(data)), fs=None, offset=0, size=len(data),
+                                     label="0")
+            meta = volmeta.read(volume)
+            assert set(meta) == {"fs_type", "fields", "notes"}
+
+
+def test_cli_escapes_what_the_volume_says(images, tmp_path, env, capsys):
+    def control(data):
+        entry = _label_entry(data)
+        data[entry:entry + 11] = b"EVIL\x1b[2J   "
+    path = _edit(images, tmp_path, "fat12.img", control)
+    cli.main(["volinfo", str(path)])
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "EVIL\\x1b[2J" in out and "subtype:" in out
+    cli.main(["volinfo", "--json", str(path)])
+    assert json.loads(capsys.readouterr().out)["fields"]["label"] == "EVIL\x1b[2J"
+    cli.main(["volinfo", "-v", "at:0", str(images / "fat12.img")])
+    assert "FLOPPYLBL" in capsys.readouterr().out
+
+
+def test_gui_metadata_route(server, images, luks_disk):
+    server.json("POST", "/api/disks", {"name": "f", "url": str(images / "fat32.img")}, expect=201)
+    meta = server.json("GET", vol_url("f", "0", "metadata"))
+    assert meta["volume"] == "0" and meta["fs_type"] == "fat" and meta["fields"]["serial"] == "CAFE-1234"
+    assert server.json("GET", vol_url("f", "at:0", "metadata"))["fields"]["label"] == "THIRTYTWO"
+    response, _ = server.request("GET", vol_url("f", "7", "metadata"))
+    assert response.status == 404
+    response, raw = server.request("GET", vol_url("enc", "0", "metadata"))
+    assert response.status == 423 and b"locked" in raw
+    server.json("POST", vol_url("enc", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE, "save": False})
+    assert server.json("GET", vol_url("enc", "0", "metadata"))["fs_type"] == "ext"
+    assert "volume-metadata" in server.json("GET", "/api/info")["features"]
