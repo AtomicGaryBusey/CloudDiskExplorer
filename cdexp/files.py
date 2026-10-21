@@ -1023,3 +1023,25 @@ def export_efs_metadata(volume: Volume, entry, out_dir, taken: set):
     with open(destination, "xb") as out:
         out.write(data)
     return destination, len(data), {name: getattr(hashlib, name)(data).hexdigest() for name in ("md5", "sha1", "sha256")}
+
+
+def file_type(volume, entry) -> dict:
+    """{"file_type", "type_mismatch"} of an index entry from its first bytes (filetype.py); both None for directories,
+    empty files and contents that cannot be read (a deleted file whose clusters are in use again)."""
+    from . import filetype
+
+    none = {"file_type": None, "type_mismatch": None}
+    if entry["kind"] != "file" or not entry["size"]:
+        return none
+    try:
+        fh, _, _ = open_entry(volume, entry)
+    except Exception:
+        return none
+
+    def read(offset: int, length: int) -> bytes:
+        fh.seek(offset)
+        return fh.read(length)
+    try:
+        return filetype.describe(entry["name"], read, entry["size"])
+    except Exception:
+        return none

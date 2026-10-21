@@ -1,0 +1,275 @@
+"""What a file is, from its contents, and whether its name's extension says the same.
+
+A document renamed to winter_storm.amr or diary_#1p.txt is still an Office document: hiding files under other
+extensions is a common way to keep them from a casual look, and the mismatch is itself a finding. `identify` reads a
+file's first bytes (each format's own signature, as its specification gives it: MS-CFB for OLE2, the ZIP application
+note, ISO/IEC 14496-12 for MP4 boxes, RIFF, and so on), and for containers looks one level in: a ZIP's first member names an Office Open XML, OpenDocument, JAR or APK
+package; an OLE2 compound file's directory names a Word, Excel, PowerPoint, Outlook, Installer or Visio file.
+`mismatch` compares the result with the extension. Reads are bounded (HEAD bytes, one directory sector), and nothing
+is written.
+"""
+
+from __future__ import annotations
+
+import struct
+
+HEAD = 8192                 # bytes read from the start of a file
+OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
+
+# (offset, bytes, type, its usual extensions): the first match wins, so more specific signatures come first.
+SIGNATURES = [
+    (0, OLE_MAGIC, "OLE2 compound file", ()),            # refined from its directory (_ole)
+    (0, b"PK\x03\x04", "ZIP archive", ("zip",)),           # refined from its first members (_zip)
+    (0, b"PK\x05\x06", "ZIP archive (empty)", ("zip",)),
+    (0, b"%PDF-", "PDF document", ("pdf",)),
+    (0, b"\xff\xd8\xff", "JPEG image", ("jpg", "jpeg", "jpe", "jfif")),
+    (0, b"\x89PNG\r\n\x1a\n", "PNG image", ("png",)),
+    (0, b"GIF87a", "GIF image", ("gif",)),
+    (0, b"GIF89a", "GIF image", ("gif",)),
+    (0, b"BM", None, ("bmp",)),                             # checked further (_bmp): two letters are weak
+    (0, b"II*\x00", "TIFF image", ("tif", "tiff")),
+    (0, b"MM\x00*", "TIFF image", ("tif", "tiff")),
+    (0, b"8BPS", "Photoshop image", ("psd",)),
+    (0, b"#!AMR", "AMR audio", ("amr",)),
+    (0, b"ID3", "MP3 audio (ID3 tag)", ("mp3",)),
+    (0, b"fLaC", "FLAC audio", ("flac",)),
+    (0, b"OggS", "Ogg media", ("ogg", "oga", "ogv", "opus")),
+    (0, b"\x1aE\xdf\xa3", "Matroska/WebM video", ("mkv", "webm")),
+    (0, b"0&\xb2u\x8ef\xcf\x11", "Windows Media (ASF)", ("wmv", "wma", "asf")),
+    (0, b"7z\xbc\xaf'\x1c", "7-Zip archive", ("7z",)),
+    (0, b"Rar!\x1a\x07", "RAR archive", ("rar",)),
+    (0, b"\x1f\x8b", "gzip data", ("gz", "tgz")),
+    (0, b"BZh", "bzip2 data", ("bz2", "tbz2")),
+    (0, b"\xfd7zXZ\x00", "xz data", ("xz", "txz")),
+    (0, b"(\xb5/\xfd", "Zstandard data", ("zst",)),
+    (0, b"MSCF", "Cabinet archive", ("cab",)),
+    (0, b"SQLite format 3\x00", "SQLite database", ("db", "sqlite", "sqlite3")),
+    (0, b"regf", "Windows registry hive", ()),
+    (0, b"ElfFile\x00", "Windows event log (EVTX)", ("evtx",)),
+    (0, b"!BDN", "Outlook data file (PST/OST)", ("pst", "ost")),
+    (0, b"L\x00\x00\x00\x01\x14\x02\x00", "Windows shortcut (LNK)", ("lnk",)),
+    (0, b"MZ", "Windows executable", ("exe", "dll", "sys", "scr", "ocx", "cpl", "drv", "efi", "mui", "com")),
+    (0, b"\x7fELF", "ELF executable", ("so", "o", "elf", "")),
+    (0, b"\xca\xfe\xba\xbe", "Mach-O universal binary or Java class", ("class",)),
+    (0, b"\xcf\xfa\xed\xfe", "Mach-O executable", ("dylib",)),
+    (0, b"{\\rtf", "RTF document", ("rtf", "doc")),
+    (0, b"\xe4\x52\x5c\x7b\x8c\xd8\xa7\x4d", "OneNote section", ("one",)),
+    (0, b"BEGIN:VCARD", "vCard", ("vcf",)),
+    (0, b"BEGIN:VCALENDAR", "iCalendar", ("ics",)),
+    (0, b"<?xml", "XML document", ("xml", "plist", "config", "manifest", "xaml", "svg", "rss", "kml", "gpx")),
+    (0, b"bplist00", "binary property list", ("plist",)),
+    (4, b"ftyp", None, ("mp4", "m4a", "m4v", "mov", "3gp", "heic", "heif")),   # refined by brand (_ftyp)
+    (257, b"ustar", "tar archive", ("tar",)),
+    (0, b"RIFF", None, ("avi", "wav", "webp", "ani")),                         # refined by form (_riff)
+]
+
+# What the ZIP-based and OLE2-based formats are called, by what their contents name, and their extensions.
+ZIP_KINDS = [
+    (b"word/", "Word document (Office Open XML)", ("docx", "docm", "dotx", "dotm")),
+    (b"xl/", "Excel workbook (Office Open XML)", ("xlsx", "xlsm", "xltx", "xltm", "xlsb")),
+    (b"ppt/", "PowerPoint presentation (Office Open XML)", ("pptx", "pptm", "potx", "ppsx", "ppsm")),
+    (b"visio/", "Visio drawing (Office Open XML)", ("vsdx", "vsdm")),
+    (b"application/vnd.oasis.opendocument.text", "OpenDocument text", ("odt", "ott")),
+    (b"application/vnd.oasis.opendocument.spreadsheet", "OpenDocument spreadsheet", ("ods", "ots")),
+    (b"application/vnd.oasis.opendocument.presentation", "OpenDocument presentation", ("odp", "otp")),
+    (b"AndroidManifest.xml", "Android package (APK)", ("apk",)),
+    (b"META-INF/MANIFEST.MF", "Java archive (JAR)", ("jar", "war", "ear")),
+    (b"[Content_Types].xml", "Office Open XML package", ("docx", "xlsx", "pptx", "xps", "oxps", "vsdx")),
+]
+OLE_KINDS = [
+    ("WordDocument", "Word document (Office 97-2003)", ("doc", "dot")),
+    ("Workbook", "Excel workbook (Office 97-2003)", ("xls", "xlt")),
+    ("Book", "Excel workbook (Excel 5/95)", ("xls",)),
+    ("PowerPoint Document", "PowerPoint presentation (Office 97-2003)", ("ppt", "pps", "pot")),
+    ("__substg1.0_", "Outlook message", ("msg",)),
+    ("VisioDocument", "Visio drawing (Office 97-2003)", ("vsd",)),
+    ("EncryptedPackage", "encrypted Office document (Office Open XML in OLE2)", ("docx", "xlsx", "pptx")),
+    ("Catalog", "Windows thumbnail cache (Thumbs.db)", ("db",)),
+]
+OLE_GENERIC_EXTENSIONS = ("doc", "xls", "ppt", "msg", "msi", "msp", "mst", "vsd", "pub", "db", "ole")
+FTYP_KINDS = {b"qt  ": ("QuickTime movie", ("mov", "qt")), b"heic": ("HEIC image", ("heic", "heif")),
+              b"heix": ("HEIC image", ("heic", "heif")), b"mif1": ("HEIF image", ("heif", "heic")),
+              b"M4A ": ("MPEG-4 audio", ("m4a", "mp4")), b"3gp4": ("3GP video", ("3gp", "mp4")),
+              b"3gp5": ("3GP video", ("3gp", "mp4"))}
+RIFF_KINDS = {b"AVI ": ("AVI video", ("avi",)), b"WAVE": ("WAV audio", ("wav",)), b"WEBP": ("WebP image", ("webp",)),
+              b"ACON": ("Windows animated cursor", ("ani",))}
+TEXTUAL = ("txt", "log", "csv", "tsv", "ini", "cfg", "conf", "md", "json", "xml", "html", "htm", "js", "css", "py",
+           "sh", "bat", "cmd", "ps1", "c", "h", "cpp", "java", "sql", "yaml", "yml", "reg", "inf", "url", "svg",
+           "plist", "srt", "vcf", "ics", "rtf", "eml", "")
+
+
+MAX_OLE_DIRECTORY = 64      # directory sectors read, following its chain through the FAT
+
+
+def _ole(read, head: bytes):
+    """An OLE2 file's kind from its directory's entry names (MS-CFB 2.2, 2.3, 2.6): the directory's sectors are found
+    through the FAT, whose own sectors the header's first 109 DIFAT entries name."""
+    try:
+        shift, = struct.unpack_from("<H", head, 30)
+        first_dir, = struct.unpack_from("<I", head, 48)
+        difat = [n for n in struct.unpack_from("<109I", head, 76) if n < 0xFFFFFFFA]
+    except struct.error:
+        return None
+    if shift not in (9, 12) or first_dir >= 0xFFFFFFFA:
+        return None
+    sector = 1 << shift
+    per_fat = sector // 4
+    # FAT sectors past the header's first 109 are named in a chain of DIFAT sectors (MS-CFB 2.5)
+    next_difat, = struct.unpack_from("<I", head, 68)
+    seen_difat = set()
+    while next_difat < 0xFFFFFFFA and next_difat not in seen_difat and len(seen_difat) < MAX_OLE_DIRECTORY:
+        seen_difat.add(next_difat)
+        raw = read((next_difat + 1) * sector, sector)
+        if len(raw) < sector:
+            break
+        values = struct.unpack(f"<{per_fat}I", raw)
+        difat += [n for n in values[:-1] if n < 0xFFFFFFFA]
+        next_difat = values[-1]
+
+    def next_sector(n: int) -> int:
+        index = n // per_fat
+        if index >= len(difat):
+            return 0xFFFFFFFE
+        raw = read((difat[index] + 1) * sector + (n % per_fat) * 4, 4)
+        return struct.unpack("<I", raw)[0] if len(raw) == 4 else 0xFFFFFFFE
+
+    names, current, seen = set(), first_dir, set()
+    while current < 0xFFFFFFFA and current not in seen and len(seen) < MAX_OLE_DIRECTORY:
+        seen.add(current)
+        data = read((current + 1) * sector, sector)
+        for at in range(0, len(data) - 127, 128):
+            length, = struct.unpack_from("<H", data, at + 64)
+            if 2 <= length <= 64:
+                names.add(data[at:at + length - 2].decode("utf-16-le", "replace"))
+        current = next_sector(current)
+    for marker, kind, extensions in OLE_KINDS:
+        if any(name.startswith(marker) for name in names):
+            return kind, extensions
+    if names:
+        return "OLE2 compound file", OLE_GENERIC_EXTENSIONS
+    return None
+
+
+def _zip(head: bytes):
+    """A ZIP-based format from the names (and an OpenDocument mimetype) in its first local headers."""
+    for marker, kind, extensions in ZIP_KINDS:
+        if marker in head:
+            return kind, extensions
+    return None
+
+
+def identify(read, size: int | None = None) -> dict | None:
+    """{"type", "extensions"} for a file whose bytes `read(offset, length)` returns, or None when nothing matches
+    (text and unknown binary formats: see `textual`)."""
+    head = read(0, HEAD if size is None else min(HEAD, size))
+    if not head:
+        return None
+    for offset, magic, kind, extensions in SIGNATURES:
+        if head[offset:offset + len(magic)] != magic:
+            continue
+        if magic == OLE_MAGIC:
+            found = _ole(read, head)
+            if found:
+                return {"type": found[0], "extensions": list(found[1])}
+        elif magic == b"PK\x03\x04":
+            found = _zip(head)
+            if found:
+                return {"type": found[0], "extensions": list(found[1])}
+        elif magic == b"BM":
+            if len(head) < 18 or struct.unpack_from("<I", head, 14)[0] not in (12, 40, 52, 56, 64, 108, 124):
+                continue
+            kind = "BMP image"
+        elif magic == b"ftyp":
+            brand = head[8:12]
+            kind, extensions = FTYP_KINDS.get(brand, ("MPEG-4 media", extensions))
+        elif magic == b"RIFF":
+            kind, extensions = RIFF_KINDS.get(head[8:12], ("RIFF data", ("avi", "wav", "webp", "ani")))
+        return {"type": kind, "extensions": list(extensions)}
+    if textual(head):
+        return {"type": "text", "extensions": list(TEXTUAL)}
+    return None
+
+
+def textual(head: bytes) -> bool:
+    """Whether the first bytes read as text (UTF-8, or UTF-16 with a byte order mark): no NUL, few control
+    characters."""
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return True
+    sample = head[:4096]
+    if not sample or b"\x00" in sample:
+        return False
+    try:
+        text = sample.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        if exc.start < len(sample) - 4:     # a character cut at the end of the sample is not an error
+            return False
+        text = sample[:exc.start].decode("utf-8")
+    controls = sum(1 for c in text if ord(c) < 32 and c not in "\t\r\n\f\x1b")
+    return controls <= len(text) // 100
+
+
+def extension(name: str) -> str:
+    base = name.rsplit("/", 1)[-1]
+    return base.rsplit(".", 1)[1].lower() if "." in base.strip(".") else ""
+
+
+def mismatch(name: str, found: dict | None) -> str | None:
+    """Why `name`'s extension does not fit what the contents are, or None (they fit, or either is unknown)."""
+    if not found:
+        return None
+    ext = extension(name)
+    if ext in found["extensions"]:
+        return None
+    known = {e for _, _, _, exts in SIGNATURES for e in exts} | {e for _, _, exts in ZIP_KINDS for e in exts} | \
+        {e for _, _, exts in OLE_KINDS for e in exts} | set(TEXTUAL)
+    if found["type"] == "text":
+        # Text under a binary format's extension (a .jpg that is text) is a mismatch; under any other, nothing to say
+        return None if not ext or ext in TEXTUAL or ext not in known else \
+            f"the extension .{ext} does not fit the contents: text"
+    if not ext:
+        return f"no extension, but the contents are: {found['type']}"
+    if ext not in known:
+        return None          # an extension this table has no expectation for: no claim either way
+    return f"the extension .{ext} does not fit the contents: {found['type']}"
+
+
+def describe(name: str, read, size: int | None = None) -> dict:
+    """{"file_type", "type_mismatch"} for a file: what it is, and why its extension does not fit (or None)."""
+    try:
+        found = identify(read, size)
+    except (OSError, ValueError, struct.error):
+        found = None
+    return {"file_type": found["type"] if found else None, "type_mismatch": mismatch(name, found)}
+
+
+def runs_reader(fh, runs, size: int):
+    """(read(offset, length), chunks()) over a file held in byte runs [(volume offset, length), ...] of `fh`, up to
+    `size` bytes: what fat-orphans and udf-history recover."""
+    def read(offset: int, length: int) -> bytes:
+        out, position = [], 0
+        end = min(offset + length, size)
+        for start, run in runs:
+            if start is None or position >= end:
+                break
+            run = min(run, size - position)
+            lo, hi = max(offset, position), min(end, position + run)
+            if lo < hi:
+                fh.seek(start + lo - position)
+                out.append(fh.read(hi - lo))
+            position += run
+        return b"".join(out)
+
+    def chunks(piece: int = 1 << 20):
+        left = size
+        for start, run in runs:
+            if start is None or left <= 0:
+                return
+            run = min(run, left)
+            for at in range(0, run, piece):
+                fh.seek(start + at)
+                data = fh.read(min(piece, run - at))
+                if not data:
+                    return
+                yield data
+            left -= run
+    return read, chunks

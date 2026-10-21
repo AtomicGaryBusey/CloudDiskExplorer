@@ -1,0 +1,136 @@
+"""What a file is from its contents, and extension mismatches (cdexp/filetype.py; stat, find --type-mismatch, the GUI
+API's types and type_mismatch, and the fat-orphans and udf-history columns)."""
+
+import io
+import struct
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from cdexp import cli, filetype, files
+from test_gui import env, server  # noqa: F401 (fixtures)
+
+
+def _read(data: bytes):
+    return lambda offset, length: data[offset:offset + length]
+
+
+def _ole(stream_name: str, via_difat: bool = False) -> bytes:
+    """A minimal OLE2 (MS-CFB, 512-byte sectors) whose directory names one stream; with via_difat, its FAT sector is
+    named only by a DIFAT sector, as in files of more than 109 FAT sectors."""
+    sector = 512
+    header = bytearray(sector)
+    header[0:8] = filetype.OLE_MAGIC
+    struct.pack_into("<HHHHH", header, 24, 0x3E, 3, 0xFFFE, 9, 6)
+    struct.pack_into("<I", header, 44, 1)               # FAT sectors
+    struct.pack_into("<I", header, 48, 1)               # first directory sector
+    difat = [0xFFFFFFFF] * 109
+    if via_difat:
+        struct.pack_into("<II", header, 68, 2, 1)       # first DIFAT sector 2, one of them
+    else:
+        difat[0] = 0
+    struct.pack_into("<109I", header, 76, *difat)
+    fat = struct.pack("<128I", 0xFFFFFFFD, 0xFFFFFFFE, 0xFFFFFFFC, *([0xFFFFFFFF] * 125))
+    directory = bytearray(sector)
+    for i, name in enumerate(("Root Entry", stream_name)):
+        raw = name.encode("utf-16-le") + b"\0\0"
+        directory[i * 128:i * 128 + len(raw)] = raw
+        struct.pack_into("<H", directory, i * 128 + 64, len(raw))
+    out = bytes(header) + fat + bytes(directory)
+    if via_difat:
+        out += struct.pack("<128I", 0, *([0xFFFFFFFF] * 126), 0xFFFFFFFE)
+    return out
+
+
+def _zip(names) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        for name in names:
+            z.writestr(name, "x")
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("data, kind", [
+    (_ole("WordDocument"), "Word document (Office 97-2003)"),
+    (_ole("PowerPoint Document", via_difat=True), "PowerPoint presentation (Office 97-2003)"),
+    (_ole("Workbook"), "Excel workbook (Office 97-2003)"),
+    (_zip(["[Content_Types].xml", "word/document.xml"]), "Word document (Office Open XML)"),
+    (_zip(["[Content_Types].xml", "xl/workbook.xml"]), "Excel workbook (Office Open XML)"),
+    (_zip(["readme.txt"]), "ZIP archive"),
+    (b"%PDF-1.7\n", "PDF document"), (b"\xff\xd8\xff\xe0\0\x10JFIF", "JPEG image"),
+    (b"#!AMR\n" + bytes(20), "AMR audio"), (b"\0\0\0\x18ftypqt  ", "QuickTime movie"),
+    (b"RIFF\0\0\0\0AVI LIST", "AVI video"), (b"plain words\nand more\n", "text"),
+])
+def test_signatures(data, kind):
+    assert filetype.identify(_read(data))["type"] == kind
+
+
+def test_mismatches():
+    word = filetype.identify(_read(_ole("WordDocument")))
+    assert filetype.mismatch("winter_storm.amr", word) == \
+        "the extension .amr does not fit the contents: Word document (Office 97-2003)"
+    assert filetype.mismatch("report.doc", word) is None and filetype.mismatch("report.DOC", word) is None
+    assert filetype.mismatch("notes.unknownext", word) is None            # no expectation: no claim
+    assert filetype.mismatch("noext", word).startswith("no extension")
+    text = filetype.identify(_read(b"just text\n"))
+    assert filetype.mismatch("picture.jpg", text) == "the extension .jpg does not fit the contents: text"
+    assert filetype.mismatch("readme", text) is None and filetype.mismatch("a.log", text) is None
+    assert filetype.identify(_read(bytes(64))) is None and filetype.mismatch("x.jpg", None) is None
+
+
+def test_damaged_containers_never_raise():
+    for data in (filetype.OLE_MAGIC + bytes(40), _ole("WordDocument")[:600], filetype.OLE_MAGIC + b"\xff" * 600,
+                 b"PK\x03\x04" + bytes(10)):
+        filetype.describe("x.doc", _read(data), len(data))
+
+
+def _index(tmp_path, contents: dict):
+    from cdexp.index import Index, open_index
+
+    index = Index(tmp_path / "i.sqlite")
+    rows = [("/", None, "", "dir", 0, 5, 0, *(None,) * 7)]
+    for n, (path, data) in enumerate(contents.items()):
+        rows.append((path, "/", path[1:], "file", len(data), 10 + n, 0, *(None,) * 7))
+    index._insert(rows)
+    index._finish({"fs_type": "ntfs"})
+    return open_index(tmp_path / "i.sqlite")
+
+
+def test_find_type_mismatch_and_stat(tmp_path, monkeypatch, capsys):
+    contents = {"/diary.txt": _zip(["[Content_Types].xml", "word/document.xml"]), "/real.docx": _zip(
+        ["[Content_Types].xml", "word/document.xml"]), "/notes.txt": b"just notes\n", "/cars.db": _ole("Workbook")}
+    index = _index(tmp_path, contents)
+    monkeypatch.setattr(files, "open_entry", lambda volume, entry, *a, **k: (io.BytesIO(contents[entry["path"]]), [], 1))
+    session = SimpleNamespace(volume=SimpleNamespace(fs_type="ntfs", label="0"), index=index,
+                              case_insensitive=True, close=lambda: None)
+    monkeypatch.setattr(cli, "Session", lambda args, **_: session)
+    cli.main(["find", "x", "*", "--type-mismatch"])
+    out = capsys.readouterr().out.splitlines()
+    assert [line.split("  ")[-1] for line in out] == ["[contents: Excel workbook (Office 97-2003)]",
+                                                      "[contents: Word document (Office Open XML)]"]
+    assert "/cars.db" in out[0] and "/diary.txt" in out[1]
+    assert files.file_type(session.volume, index.lookup("/diary.txt"))["type_mismatch"] == \
+        "the extension .txt does not fit the contents: Word document (Office Open XML)"
+
+
+def test_gui_types(server, fat_image):
+    from test_gui import vol_url
+
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = server.json("GET", "/api/disks/t")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    rows = server.json("GET", vol_url("t", label, "ls", path="/", types=1))
+    big = next(r for r in rows if r["name"].lower() == "big.bin")
+    assert big["file_type"] is None and big["type_mismatch"] is None     # random bytes: nothing to claim
+    plain = server.json("GET", vol_url("t", label, "ls", path="/"))
+    assert "file_type" not in next(r for r in plain if r["name"].lower() == "big.bin")   # only when asked
+    found = server.json("GET", vol_url("t", label, "find", pattern="*", types=1))
+    hello = next(r for r in found if r["name"].lower() == "hello.txt")
+    assert hello["file_type"] == "text" and hello["type_mismatch"] is None
+    assert server.json("GET", vol_url("t", label, "find", pattern="*", type_mismatch=1)) == []
+    entry = server.json("GET", vol_url("t", label, "entry", path=hello["path"]))
+    assert entry["file_type"] == "text"
+    assert "file-types" in server.json("GET", "/api/info")["features"]

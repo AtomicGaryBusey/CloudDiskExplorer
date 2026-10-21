@@ -32,6 +32,10 @@ export interface Entry {
   attributes?: string[] | null;
   /** exFAT: the UTC offset each time was recorded at, in minutes east of UTC; null: recorded without one. */
   utc_offsets?: { btime: number | null; mtime: number | null; atime: number | null };
+  /** What a file's contents are, from its first bytes ("Word document (Office Open XML)", "text"), and why its extension
+   * does not fit them; on the single-entry endpoint, and on ls/find with types=1. */
+  file_type?: string | null;
+  type_mismatch?: string | null;
   /** FAT: true. Its times are the writer's local wall clock (FAT records no zone), sent as if UTC. */
   local_times?: boolean;
   /** Each time on two clocks, from the volume's zone of record: `utc` (null when unknown: a FAT time with no zone),

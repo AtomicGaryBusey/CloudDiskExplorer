@@ -28,6 +28,10 @@ maintainer's (the project owner's) decision first.
 - **tests/test_gui.py::test_browse_download_export[False] failed once with a KeyError ('/bi...')** (2026-10-21, in a
   run of test_gui.py with test_secreview_gui.py and others), then passed in five runs of the same files: not
   understood yet; the traceback was not kept. Next time, keep it (`-x --tb=long`).
+- **cp/export tests fail now and then in the six-part full run, never alone** (2026-10-21, three times: "312 file(s)
+  failed" in part 1 with six cp/export tests; "2 file(s) failed" in test_secreview_terminal::test_cp_note_escaped).
+  The same part passes when rerun. The copy errors' messages were not kept (the run greps the summary): next time,
+  keep the part's whole output.
 - **GUI sweep: the Shift+F10 menu check fails in full sweeps at 1100x750** (2026-10-20 and -21), and passes when the
   `menus` step runs alone: a timing dependence in the step or the focus handling, not yet understood.
 
@@ -69,10 +73,17 @@ maintainer's (the project owner's) decision first.
   Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
-- **The MCP server's eval round 7 (2026-10-21).** Most asked across all rounds: a file-type (signature) column with an
-  extension-mismatch flag, and sha256 on fat-orphans and udf-history rows. New: 1. recovered files as entries the file
-  routes take (@N-style refs for fat-orphans/udf-history rows), or at least `data_runs` on fat-orphans rows too; 2. a
-  progress fraction for fat-orphans (null for two minutes on rm#2); 3. diff to pair a "made and deleted between them"
+- **The MCP server's eval round 8 (2026-10-21).** 1. network: XP's wireless profiles from SOFTWARE ...\WZCSVC\Parameters\
+  Interfaces\{GUID}\Static#NNNN (SSID, BSSID; the Hacking Case's "SpeedStream"), and a note where XP keeps no MAC;
+  2. diff --hash: a per-row hash status (hashed, skipped: sizes differ or too large, unreadable); 3. stat on live
+  exFAT entries: first cluster and NoFatChain; 4. claimed: macOS writes exFAT UTC offsets with the sign inverted, so
+  `times` should say so (to verify on a volume macOS writes before acting on it); 5. "cluster in use again" to name the
+  file that owns it (repeat); 6. open-inner from a byte range (a carved ZIP or VM disk); 7. check-disk to name
+  boot-sector-like regions (FAT32 boot sector, serial), as volinfo at:OFFSET does; 8. flag a VM guest's latest times
+  against its container file's mtime on the host (clock skew).
+- **The MCP server's eval round 7 (2026-10-21).** Done: the file-type column with an extension-mismatch flag, sha256
+  and data_runs on fat-orphans and udf-history rows, and fat-orphans' progress. New and open: 1. recovered files as
+  entries the file routes take (@N-style refs for fat-orphans/udf-history rows); 3. diff to pair a "made and deleted between them"
   row with an added one of the same btime and size as a move (usb-0716's Stamp PDFs); 4. a coverage note when a
   directory lists empty or its first cluster is free (exFAT $RIJCV9H); 5. place check-image/check-disk ranges in the
   file system (with the owner-of-offset lookup); 6. decode FAT directory entries at an offset (carving); 7. labels'

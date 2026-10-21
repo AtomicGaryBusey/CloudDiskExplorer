@@ -1255,7 +1255,7 @@ stream name matches it.
 
 ```
 cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIND ...]
-           [--exclude PATTERN ...] [--with WHAT ...] [--utc-offset OFFSET] DISK PATTERN
+           [--exclude PATTERN ...] [--with WHAT ...] [--utc-offset OFFSET] [--type-mismatch] DISK PATTERN
 ```
 
 | Option | Keeps |
@@ -1265,6 +1265,8 @@ cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIN
 | `--under PATH` | Entries inside the folder `PATH` (ignoring case on NTFS, FAT, exFAT and ReFS) |
 | `--kind KIND` | Entries of this kind: `file`, `dir`, `symlink`, `junction` or `other` (repeatable) |
 | `--exclude PATTERN` | Entries whose whole path does **not** match `PATTERN` (`*` and `?`, repeatable): `--exclude '/.Spotlight-V100*'` |
+| `--type-mismatch` | Only files whose contents are not what their extension says: an Office document named `.jpg` or `.txt`, a picture named `.doc`. Reads the first bytes of each file the other filters leave (and, for an OLE2 file, its directory); each line ends with `[contents: TYPE]` |
+| `--type-mismatch` | Only files whose contents are not what their extension says: an Office document named `.jpg` or `.txt`, a picture named `.doc` (see [File types](#file-types)). Reads the first bytes of each file the other filters leave; each line ends with `[contents: TYPE]` |
 | `--utc-offset OFFSET` | exFAT: entries with a time (created, modified or accessed) recorded at this UTC offset: `+04:00`, `-0430`, `UTC-5`, `UTC`; or `none` for a time recorded without one |
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
@@ -1314,7 +1316,22 @@ cdexp stat [-v LABEL] DISK PATH
 Output is one `key  value` pair per line: `path`, `kind`, `size`, `ref`, `deleted`, `link` (symbolic
 links only), then whichever timestamps are present (`created`, `modified`, `changed (metadata)`,
 `accessed`, and on NTFS `$FILE_NAME created`, `modified`, `changed` and `accessed`), then one
-`stream :NAME  SIZE` line per NTFS alternate data stream.
+`stream :NAME  SIZE` line per NTFS alternate data stream. For a file, `file type` says what its contents are and
+`type mismatch` whether its extension says otherwise (see [File types](#file-types)).
+
+#### File types
+
+Hiding a file under another extension (a Word document named `winter_storm.amr`, a spreadsheet named
+`new_years_day.jpg`) keeps it from a casual look, and the mismatch is itself a finding. Cloud Disk Explorer reads a
+file's first bytes and names the format from its signature (as each format's specification gives it), looking one
+level into containers: a ZIP's first members name an Office Open XML document, workbook or presentation, an
+OpenDocument file, a JAR or an APK; an OLE2 compound file's directory (followed through its FAT and DIFAT) names a
+Word, Excel, PowerPoint, Outlook or Visio file of Office 97-2003. Text is recognized as text. The extension is then
+compared with what that format uses: a mismatch is reported only when the extension is one the format table knows
+(`.jpg` holding a Word document, `.txt` holding a presentation); an unfamiliar extension, or contents no signature
+fits, make no claim. `stat`, `find --type-mismatch`, `fat-orphans`, `udf-history` and the GUI API (`file_type`,
+`type_mismatch`) use it. On CFReDS's Data Leakage rm#2 stick all 17 documents in the orphaned tree were named this way:
+OLE2 and Office Open XML files under `.amr`, `.zip`, `.db`, `.7z`, `.jpg`, `.avi`, `.svg`, `.png`, `.one`, `.gif` and `.txt`.
 
 Times are shown to 100 ns, the precision NTFS stores, and marked `(whole second)` or `(whole
 millisecond)` when the digits below are zero. On NTFS, `time pattern` sorts the eight times into the
@@ -1918,8 +1935,10 @@ the current tree does not reach, with:
 | `data_runs` | Where its data is: `OFFSET+LENGTH` volume byte ranges, `;` between extents, to read with [`read`](#read) |
 | times, `size` | From its latest File Entry that has recorded extents |
 
-`--extract FOLDER` writes each file whose data is recorded there (names sanitized, never overwriting), with a
-`cdexp-recovered.csv` manifest of paths, sizes and SHA-256 hashes; `sha256` and `extracted` are filled in. In the GUI
+Each file whose data is recorded also gets `file_type` and `type_mismatch` (see [File types](#file-types)) and its
+`sha256`, read from its data runs (`--no-hash` skips reading them). `--extract FOLDER` writes each such file there
+(names sanitized, never overwriting), with a `cdexp-recovered.csv` manifest of paths, sizes and SHA-256 hashes;
+`extracted` names the copy. In the GUI
 it is **Analyze > Earlier directory versions…**.
 
 Checked on CFReDS's Data Leakage rm#3 disc: the five folders the current tree shows only as deleted names come back
@@ -1940,7 +1959,10 @@ directory any more, but its cluster still holds its entries. `fat-orphans` reads
 keeps those that begin with a `.` entry naming themselves, leaves out the deleted directories the index already
 reaches, and lists each one (`orphan@CLUSTER`, `name` empty) and then its entries, read as
 [deleted entries](#deleted-fat-entries) are: name, kind, size, first cluster, `contents`
-(`contiguous and free` or why not), how the name was found, times, and the byte offset of the entry. `parent` is the
+(`contiguous and free` or why not), how the name was found, times (the writer's local time, without a `Z`), and the
+byte offset of the entry. A file whose contents are readable also gets `data_runs` (`OFFSET+LENGTH`, as `udf-history`
+gives them, for [`read`](#read)), `file_type` and `type_mismatch` (see [File types](#file-types)), and its `sha256`
+(`--no-hash` skips reading the files). `parent` is the
 directory `..` names when the volume still knows it (the root, a live directory, or a deleted one with `(deleted)`),
 another orphan (`orphan@N`), or the bare cluster number.
 

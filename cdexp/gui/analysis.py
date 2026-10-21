@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -40,8 +41,8 @@ KINDS = {
     "logfile": (NTFS, {"record": None, "format": "csv", "output": None}),
     "dedup": (NTFS, {"extract": None, "max_size": MAX_FILE_SIZE, "format": "csv", "output": None}),
     "mlog": (("refs",), {"format": "csv", "output": None}),
-    "fat-orphans": (("fat",), {"format": "csv", "output": None}),
-    "udf-history": (("udf",), {"extract": None, "format": "csv", "output": None}),
+    "fat-orphans": (("fat",), {"no_hash": False, "format": "csv", "output": None}),
+    "udf-history": (("udf",), {"extract": None, "no_hash": False, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
@@ -206,7 +207,9 @@ class Analyses:
                 raise ApiError(400, "record must be an MFT record number", "bad_request")
             opts["record"] = None if record in (None, "") else record
         elif kind == "udf-history":
-            opts["extract"] = folder("extract")
+            opts.update(extract=folder("extract"), no_hash=body.get("hash", True) is False)
+        elif kind == "fat-orphans":
+            opts["no_hash"] = body.get("hash", True) is False
         elif kind == "dedup":
             opts.update(extract=folder("extract"), max_size=_max_size(body.get("max_size", MAX_FILE_SIZE)))
         elif kind == "index-slack":
@@ -316,7 +319,9 @@ class Analyses:
         def work(job: Job) -> str:
             def log(message: str) -> None:
                 job.check_cancelled()
-                job.update(message.strip(), None)
+                # "N of M ..." lines (fat-orphans, udf-history) give the job its progress
+                found = re.search(r"\b(?:checked|read) (\d+) of (\d+)\b", message)
+                job.update(message.strip(), int(found[1]) / max(1, int(found[2])) if found else None)
 
             try:
                 result = build(job, log)

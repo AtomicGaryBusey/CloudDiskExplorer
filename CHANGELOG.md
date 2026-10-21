@@ -5,6 +5,18 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### File types and extension mismatches; hashes of recovered files
+- **Added:** what a file is, from its first bytes (`cdexp/filetype.py`): signatures as each format's specification
+  gives them, one level into containers (a ZIP's first members: Office Open XML, OpenDocument, JAR, APK; an OLE2 file's
+  directory, through its FAT and DIFAT: Word, Excel, PowerPoint, Outlook, Visio of Office 97-2003), and text. An
+  extension that does not fit is reported. `stat` shows both, `find --type-mismatch` finds them, the GUI API gives
+  `file_type` and `type_mismatch` on `entry` (and on `ls` and `find` with `types=1`; `find` with `type_mismatch=1`).
+  Feature `file-types`. On CFReDS Data Leakage rm#2 all 17 recovered documents are named so under their false
+  extensions.
+- **Added:** `fat-orphans` and `udf-history` rows carry `file_type`, `type_mismatch` and `sha256` (read-only, without
+  `--extract`; `--no-hash` skips it); `fat-orphans` rows `data_runs` too, as `udf-history`'s; the `fat-orphans` job
+  reports its progress (both asked for by the MCP server's agents in every round).
+
 ### Every time on two clocks: UTC and local
 - **Added:** each time is shown in UTC and in the local time of the machine or medium it belongs to, with its offset:
   `stat` (both, and the zone with its source), `ls -l --times utc|local|both`, the GUI's properties, and `times` on

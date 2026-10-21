@@ -1486,6 +1486,11 @@ def cmd_stat(args):
                                          (row["ref"], row["deleted"])).fetchone()[0]
         if names > 1:
             fields.append(("hard links", f"{names} names for this {'MFT record' if session.volume.fs_type == 'ntfs' else 'file' if session.volume.fs_type == 'refs' else 'inode'}"))
+    if row["kind"] == "file" and row["size"]:   # what the contents are, and whether the extension says so
+        kind = files.file_type(session.volume, row)
+        fields.append(("file type", kind["file_type"] or "not recognized"))
+        if kind["type_mismatch"]:
+            fields.append(("type mismatch", kind["type_mismatch"]))
     exfat_state = _ntfs_extra(row).get("exfat_deleted") if session.volume.fs_type == "exfat" else None
     if exfat_state:   # a deleted exFAT entry: what can be said of its contents (index._exfat_deleted_state)
         fields.append(("first cluster", exfat_state.get("cluster")))
@@ -1758,10 +1763,21 @@ def cmd_find(args):
         except ValueError as exc:
             raise SystemExit(str(exc))
         found = [item for item in found if item[2] is None and wanted(item[1])]
-    for _, row, stream in sorted(found, key=lambda item: (item[0], item[2] or "")):
+    kinds = {}
+    if getattr(args, "type_mismatch", False):
+        # Reads each candidate's first bytes: after every other filter, so as few files as possible are read
+        for item in found:
+            if item[2] is None and item[1]["kind"] == "file":
+                kind = files.file_type(session.volume, item[1])
+                if kind["type_mismatch"]:
+                    kinds[id(item)] = kind
+        found = [item for item in found if id(item) in kinds]
+    for item in sorted(found, key=lambda item: (item[0], item[2] or "")):
+        _, row, stream = item
         size = row["size"] if stream is None else json.loads(row["streams"])[stream]
         shown = _shown(row["path"], path=True, stream=stream)
-        print(f"{_flag(row)} {_size(size):>8}  {shown}{_ref_hint(row)}")
+        what = f"  [contents: {kinds[id(item)]['file_type']}]" if id(item) in kinds else ""
+        print(f"{_flag(row)} {_size(size):>8}  {shown}{_ref_hint(row)}{what}")
     session.close()
 
 
@@ -3861,6 +3877,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "truncated-times: created, modified and accessed at whole seconds or milliseconds, but "
                         "changed not (what SetFileTime-based forgery tools leave, and package extractors too); "
                         "exFAT: mixed-utc-offsets, times recorded at different UTC offsets (or some without one)")
+    p.add_argument("--type-mismatch", action="store_true",
+                   help="only files whose contents are not what their extension says (an Office document named .jpg, "
+                        "a picture named .txt); reads the first bytes of each candidate")
     p.add_argument("--utc-offset", metavar="OFFSET",
                    help="exFAT: only entries with a time recorded at this UTC offset (+04:00, -0430, UTC-5), or "
                         "'none' for times recorded without one")
@@ -3997,12 +4016,15 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                      "names over time and where their data is (reads the whole volume)")
     p.add_argument("--extract", metavar="FOLDER", help="write the files whose data is recorded here, with a manifest "
                                                        "of SHA-256 hashes")
+    p.add_argument("--no-hash", action="store_true", help="do not read the files' data for SHA-256 (the type is still "
+                                                          "read from their first bytes)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
     p = disk_command("fat-orphans", cmd_fat_orphans, "FAT: deleted directories that no directory names any more, "
                                                      "found by their \".\" entry at the start of a free cluster, and "
                                                      "what each still lists (reads every free cluster's first bytes)")
+    p.add_argument("--no-hash", action="store_true", help="do not read the recovered files' data for SHA-256")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

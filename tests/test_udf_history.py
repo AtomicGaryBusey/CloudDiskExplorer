@@ -44,6 +44,11 @@ def test_deleted_and_renamed_folders_come_back(env, disc, capsys):
     gift = next(r for r in rows if r["path"] == "/prop/a_gift_from_you.gif")
     assert gift["data_runs"].count(";") == 1 and gift["size"] == 35226880        # two extents, the latest version's
     assert not {"/Koala.jpg", "/Penguins.jpg", "/Tulips.jpg"} & set(paths)       # in the current tree
+    diary = next(r for r in rows if r["path"] == "/tr/diary_#1d.txt")     # hashed and typed without --extract
+    assert diary["sha256"] == DIARY_SHA256 and diary["extracted"] is None
+    assert diary["file_type"] == "Word document (Office Open XML)"
+    assert diary["type_mismatch"] == "the extension .txt does not fit the contents: Word document (Office Open XML)"
+    assert all(r["sha256"] is None for r in _rows(capsys, str(disc), "--no-hash"))
 
 
 def test_extract_writes_recorded_files_with_hashes(env, disc, tmp_path, capsys):

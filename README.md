@@ -540,6 +540,10 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   LGPL-2.1) are kept, unchanged, in [tests/fixtures/archives/libmspack/](tests/fixtures/archives/libmspack/README.md)
   with that licence.
 
+- File types (`cdexp/filetype.py`, written from these): Microsoft's [MS-CFB] Compound File Binary format (OLE2 headers,
+  FAT, DIFAT and directory entries), PKWARE's ZIP application note, ECMA-376 (Office Open XML package names) and the
+  OASIS OpenDocument specification (its `mimetype` member), ISO/IEC 14496-12 (MP4 `ftyp` boxes), and each other
+  format's published signature.
 - Volume metadata (`cdexp/volmeta.py`, written from these): Microsoft's FAT specification ("FAT: General Overview of
   On-Disk Format" 1.03) and exFAT file system specification; the Linux kernel's ext4 documentation ("Super Block");
   XFS Algorithms & Data Structures; Apple's Technical Note TN1150 (HFS Plus Volume Format) and the Apple File System

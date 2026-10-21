@@ -435,6 +435,8 @@ class Sweep:
         page.get_by_text("Accessed", exact=True).first.scroll_into_view_if_needed()
         page.wait_for_timeout(300)
         self.shot(page, "exfat-utc-offsets")
+        self.record("exfat-times", "Properties names the file's type from its contents",
+                    page.get_by_text("File type", exact=True).count() > 0 and page.get_by_text("text", exact=True).count() > 0)
         self.record("exfat-times", "Properties shows each exFAT time's local time at the offset it was written at",
                     page.get_by_text(re.compile(r"Local .*-04:00 \(recorded by the volume\)")).count() > 0
                     and page.get_by_text(re.compile(r"Local .*\+04:00 \(recorded by the volume\)")).count() > 0)

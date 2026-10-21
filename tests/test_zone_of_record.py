@@ -114,14 +114,16 @@ def test_cli_stat_ls_timeline_and_zone(env, fat16, capsys):
            f"{(wtime & 31) * 2:02}"
     cli.main(["stat", str(fat16), "/keep.txt"])
     out = capsys.readouterr().out
-    assert f"modified  UTC unknown  local {wall}.0000000\n" in out and "zone      none: FAT records" in out
+    lines = {line.split(None, 1)[0]: line.split(None, 1)[1] for line in out.splitlines() if " " in line}
+    assert lines["modified"] == f"UTC unknown  local {wall}.0000000" and lines["zone"].startswith("none: FAT records")
     cli.main(["zone", str(fat16), "America/Los_Angeles"])            # where the Windows VM that wrote it was
     assert "America/Los_Angeles (set by the examiner for the whole disk)" in capsys.readouterr().out
     cli.main(["stat", str(fat16), "/keep.txt"])
     out = capsys.readouterr().out
     moment = datetime.fromisoformat(wall).replace(tzinfo=z.parse("America/Los_Angeles", "x")._tz)
     utc = moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    assert f"modified  {utc}.0000000Z  local {wall}.0000000-07:00" in out
+    lines = {line.split(None, 1)[0]: line.split(None, 1)[1] for line in out.splitlines() if " " in line}
+    assert lines["modified"] == f"{utc}.0000000Z  local {wall}.0000000-07:00"
     cli.main(["ls", "-l", "--times", "both", str(fat16), "/"])
     assert f"{utc}Z {wall}-07:00" in capsys.readouterr().out
     cli.main(["timeline", str(fat16)])

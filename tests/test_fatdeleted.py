@@ -99,6 +99,10 @@ def test_orphaned_directory(env, windows, capsysbinary):
     assert all(r["directory"] == "orphan@5" and r["parent"] == "/Parent folder (deleted)" for r in rows)
     secret = rows[1]
     assert secret["contents"] == fatdeleted.READABLE and secret["size"] == 12 and secret["name_from"] == "long name"
+    import hashlib
+
+    assert secret["sha256"] == hashlib.sha256(b"child secret").hexdigest() and secret["file_type"] == "text"
+    assert secret["data_runs"] == f"{secret['data_offset']}+12"
     data = image.read_bytes()                     # its contents, where the entry says, while that cluster is free
     part = struct.unpack_from("<I", data, 446 + 8)[0] * 512
     bps, spc, reserved, nfats, root_entries, _, _, fat_size = struct.unpack_from("<HBHBHHBH", data, part + 11)

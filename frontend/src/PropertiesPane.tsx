@@ -193,6 +193,13 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           }
         />
       )}
+      {entry.kind === "file" && entry.file_type !== undefined && (
+        <Prop
+          name="File type"
+          value={entry.file_type ?? "Not recognized"}
+          warn={entry.type_mismatch ? entry.type_mismatch.charAt(0).toUpperCase() + entry.type_mismatch.slice(1) : undefined}
+        />
+      )}
       {entry.fat_recovery && (
         <>
           <Prop name="8.3 name" value={printable(entry.fat_recovery.short_name ?? "")} mono />

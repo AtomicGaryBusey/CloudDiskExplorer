@@ -331,6 +331,7 @@ def orphan_scan(fs, volume_offset: int | None, prefetch, log):
     (absolute byte ranges) runs before each batch when the volume has a disk offset."""
     pending: list[int] = []
     checked = found = 0
+    total = sum(1 for _ in free_clusters(fs))      # one pass over the FAT first, for a progress fraction
 
     def batch():
         nonlocal checked, found
@@ -350,7 +351,7 @@ def orphan_scan(fs, volume_offset: int | None, prefetch, log):
             found += 1
             yield c, parent, list(scan(fs, data, lambda position, start=start: start + position, everything=True))
         checked += len(pending)
-        log(f"checked {checked} free clusters, {found} directories found")
+        log(f"checked {checked} of {total} free clusters, {found} directories found")
         pending.clear()
 
     for c in free_clusters(fs):

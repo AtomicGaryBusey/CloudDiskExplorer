@@ -56,7 +56,8 @@ STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
-            "diff-filters", "udf-history", "times-local"]   # GET /api/info: what this server offers beyond the original API
+            "diff-filters", "udf-history", "times-local", "file-types"]   # GET /api/info: what this server offers beyond the original API
+MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
@@ -633,16 +634,30 @@ class App:
             if entry is None:
                 raise ApiError(404, f"not found: {query.get('path')}", "not_found")
             fs_type = index.meta().get("fs_type")
+            note, more = None, False
             if entry["kind"] != "dir":
-                return [entry_json(entry, fs_type, zone)], False, None
-            rows = index.children(entry["path"], include_deleted, limit=limit + 1, offset=offset)
-            note = None
-            state = entry_json(entry, fs_type).get("exfat_recovery") if entry["deleted"] else None
-            if state and not rows and state["contents"] == "first cluster in use again":
-                # Why a deleted directory lists nothing (its JSON says so too: exfat_recovery)
-                note = "a deleted directory whose first cluster is in use again" + (
-                    f"; a live directory starts there now: {state['now_at']}" if state.get("now_at") else "")
-            return [entry_json(row, fs_type, zone) for row in rows[:limit]], len(rows) > limit, note
+                rows = [entry]
+            else:
+                rows = index.children(entry["path"], include_deleted, limit=limit + 1, offset=offset)
+                more, rows = len(rows) > limit, rows[:limit]
+                recovery = entry_json(entry, fs_type).get("exfat_recovery") if entry["deleted"] else None
+                if recovery and not rows and recovery["contents"] == "first cluster in use again":
+                    # Why a deleted directory lists nothing (its JSON says so too: exfat_recovery)
+                    note = "a deleted directory whose first cluster is in use again" + (
+                        f"; a live directory starts there now: {recovery['now_at']}" if recovery.get("now_at") else "")
+        listed = [entry_json(row, fs_type, zone) for row in rows]
+        if query.get("types", "0") not in ("", "0"):   # what each file is (reads its first bytes): asked for
+            self._add_types(state, rows, listed)
+        return listed, more, note
+
+    @staticmethod
+    def _add_types(state, rows, listed) -> None:
+        """file_type and type_mismatch on each listed file (filetype.py), read under the volume's parser lock."""
+        with state.fs_lock:
+            volume = state.open_volume()
+            for row, item in zip(rows, listed):
+                if row["kind"] == "file" and not item.get("stream"):   # a stream result is not the file's contents
+                    item.update(files.file_type(volume, row))
 
     def entry(self, name, label, query):
         state = self.volume(name, label)
@@ -657,6 +672,12 @@ class App:
         if zone is not ...:
             result["zone"] = {"name": zone.name, "source": zone.source} if zone else None
         result["on"] = None   # the Mac as it boots: the volume that holds the entry, and its inode there (as stat)
+        result["file_type"] = result["type_mismatch"] = None   # what the contents are (filetype.py), as stat shows
+        if row["kind"] == "file":
+            try:
+                self._add_types(state, [row], [result])
+            except Exception:
+                pass
         try:
             with state.fs_lock:
                 origin = getattr(state.open_volume().fs, "origin", None)
@@ -751,10 +772,31 @@ class App:
             # result is the owning entry plus "stream". `find --with` lists entries, not streams.
             streams = iter(()) if filters or zone is not None else \
                 ((row["path"], stream, row) for row, stream in index.find_streams(pattern, **deleted) if keep(row))
-            found = list(itertools.islice(heapq.merge(names, streams, key=lambda item: item[:2]), FIND_LIMIT + 1))
+            mismatch_only = query.get("type_mismatch", "0") not in ("", "0")
+            merged = heapq.merge(names, streams, key=lambda item: item[:2])
+            if mismatch_only:   # every file candidate: their contents are read below, outside the index lock
+                found = [item for item in itertools.islice(merged, MAX_TYPE_CANDIDATES)
+                         if not item[1] and item[2]["kind"] == "file"]
+            else:
+                found = list(itertools.islice(merged, FIND_LIMIT + 1))
             fs_type = index.meta().get("fs_type")
-            results = [{**entry_json(row, fs_type, clock), "stream": stream} if stream else entry_json(row, fs_type, clock)
-                       for _, stream, row in found[:FIND_LIMIT]]
+        if mismatch_only:
+            kinds = []
+            with state.fs_lock:
+                volume = state.open_volume()
+                for item in found:
+                    kind = files.file_type(volume, item[2])
+                    if kind["type_mismatch"]:
+                        kinds.append((item, kind))
+                        if len(kinds) > FIND_LIMIT:
+                            break
+            found = [item for item, _ in kinds]
+            results = [{**entry_json(item[2], fs_type, clock), **kind} for item, kind in kinds[:FIND_LIMIT]]
+            return results, len(found) > FIND_LIMIT
+        results = [{**entry_json(row, fs_type, clock), "stream": stream} if stream else entry_json(row, fs_type, clock)
+                   for _, stream, row in found[:FIND_LIMIT]]
+        if query.get("types", "0") not in ("", "0"):
+            self._add_types(state, [row for _, _, row in found[:FIND_LIMIT]], results)
         return results, len(found) > FIND_LIMIT
 
     # -- time zone and registry -----------------------------------------------------------------

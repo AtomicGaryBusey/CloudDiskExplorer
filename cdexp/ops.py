@@ -287,8 +287,9 @@ def run_mlog(session, opts, log) -> Result:
 
 # -- fat-orphans ------------------------------------------------------------------------------------
 
-ORPHAN_COLUMNS = ["directory", "parent", "name", "kind", "size", "first_cluster", "data_offset", "contents", "name_from",
-                  "created", "modified", "accessed", "entry_offset"]
+ORPHAN_COLUMNS = ["directory", "parent", "name", "kind", "size", "file_type", "type_mismatch", "sha256",
+                  "first_cluster", "data_offset", "data_runs", "contents", "name_from", "created", "modified", "accessed",
+                  "entry_offset"]
 
 
 def run_fat_orphans(session, opts, log) -> Result:
@@ -296,11 +297,14 @@ def run_fat_orphans(session, opts, log) -> Result:
     (fatdeleted.orphan_scan), with what each still lists. Reads the first 64 bytes of every free cluster."""
     import struct
 
-    from . import fatdeleted
+    import hashlib
+
+    from . import fatdeleted, filetype
     from .index import _time
 
     if session.volume.fs_type != "fat":
         raise SystemExit("fat-orphans works on FAT volumes only")
+    hashing = not getattr(opts, "no_hash", False)
     fs = session.volume.fs
     # Directories the index already reaches: the root, the live ones, and the deleted ones a directory still names.
     known = {0: "/", getattr(fs.bpb, "BPB_RootClus", 0) or 0: "/"} if getattr(fs.fat, "bits_per_entry", 0) >= 28 \
@@ -331,14 +335,27 @@ def run_fat_orphans(session, opts, log) -> Result:
     def rows():
         for cluster, parent, entries in found:
             yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": "", "kind": "dir",
-                   "size": None, "first_cluster": cluster, "data_offset": fatdeleted.cluster_offset(fs, cluster),
+                   "size": None, "file_type": None, "type_mismatch": None, "sha256": None, "data_runs": None,
+                   "first_cluster": cluster, "data_offset": fatdeleted.cluster_offset(fs, cluster),
                    "contents": "directory", "name_from": None,
                    "created": None, "modified": None, "accessed": None,
                    "entry_offset": fatdeleted.cluster_offset(fs, cluster)}
             for entry, offset in entries:
                 recovery = entry.recovery()
+                start = fatdeleted.cluster_offset(fs, entry.cluster) if entry.cluster else None
+                runs = [(start, entry.size)] if recovery["contents"] == fatdeleted.READABLE and start else []
+                kind, digest = {"file_type": None, "type_mismatch": None}, None
+                if runs:   # read where the entry says, as one contiguous run (an assumption: see contents)
+                    read, pieces = filetype.runs_reader(fs.fh, runs, entry.size)
+                    kind = filetype.describe(entry.name, read, entry.size)
+                    if hashing:
+                        sha = hashlib.sha256()
+                        for data in pieces():
+                            sha.update(data)
+                        digest = sha.hexdigest()
                 yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": entry.name,
-                       "kind": "dir" if entry.is_directory() else "file", "size": entry.size,
+                       "kind": "dir" if entry.is_directory() else "file", "size": entry.size, **kind, "sha256": digest,
+                       "data_runs": ";".join(f"{o}+{n}" for o, n in runs) or None,
                        "first_cluster": entry.cluster if entry.cluster is not None else
                        "|".join(map(str, entry.candidates[:16])),
                        # Where `cdexp read -v LABEL DATA_OFFSET SIZE` finds the contents (as one contiguous run)
@@ -365,8 +382,8 @@ def run_fat_orphans(session, opts, log) -> Result:
 
 # -- udf-history ------------------------------------------------------------------------------------
 
-UDF_HISTORY_COLUMNS = ["path", "kind", "size", "earlier_names", "unique_id", "versions", "contents", "data_runs",
-                       "modified", "created", "changed", "accessed", "sha256", "extracted"]
+UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "unique_id", "versions",
+                       "contents", "data_runs", "modified", "created", "changed", "accessed", "sha256", "extracted"]
 
 
 def run_udf_history(session, opts, log) -> Result:
@@ -394,25 +411,46 @@ def run_udf_history(session, opts, log) -> Result:
         taken.add(manifest)
     result = Result("udf-history", [(c, c.replace("_", " ")) for c in UDF_HISTORY_COLUMNS], [], {})
 
+    from . import filetype
+
+    hashing = not getattr(opts, "no_hash", False)
+
     def rows():
         for item in found:
             version = item.version
             digest = target = None
-            if extract is not None and not version.is_dir and item.contents.startswith("recorded"):
-                from .files import safe_destination
-
-                target = safe_destination(extract, {"path": item.path, "deleted": 1, "ref": item.unique_id}, taken)
-                target.parent.mkdir(parents=True, exist_ok=True)
+            kind = {"file_type": None, "type_mismatch": None}
+            readable = not version.is_dir and item.contents.startswith("recorded")
+            if readable:
+                if version.embedded is not None:
+                    data = version.embedded[:version.size]
+                    kind = filetype.describe(item.path, lambda o, n: data[o:o + n], version.size)
+                else:
+                    read, _ = filetype.runs_reader(fs.fh, version.runs, version.size)
+                    kind = filetype.describe(item.path, read, version.size)
+            if readable and (hashing or extract is not None):
                 sha = hashlib.sha256()
-                with open(target, "xb") as out:
+                out = None
+                if extract is not None:
+                    from .files import safe_destination
+
+                    target = safe_destination(extract, {"path": item.path, "deleted": 1, "ref": item.unique_id}, taken)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    out = open(target, "xb")
+                try:
                     for data in udfhistory.chunks(fs, version):
                         sha.update(data)
-                        out.write(data)
+                        if out is not None:
+                            out.write(data)
+                finally:
+                    if out is not None:
+                        out.close()
                 digest = sha.hexdigest()
-                written.append((item.path, str(target), version.size, digest))
+                if target is not None:
+                    written.append((item.path, str(target), version.size, digest))
             times = version.times
             yield {"path": item.path, "kind": "dir" if version.is_dir else "file",
-                   "size": None if version.is_dir else version.size,
+                   "size": None if version.is_dir else version.size, **kind,
                    "earlier_names": " | ".join(item.names[:-1]) or None, "unique_id": item.unique_id,
                    "versions": item.versions, "contents": item.contents,
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
