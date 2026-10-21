@@ -643,12 +643,8 @@ def _unsupported_format(disk) -> str | None:
         head = disk.read(512)
     except OSError:
         return None
-    if head[:4] == b"KDMV":
-        kinds = {0: "monolithicSparse or twoGbMaxExtentSparse", 1: "streamOptimized"}
-        compressed = int.from_bytes(head[77:79], "little") if len(head) >= 79 else 0
-        return f"a VMware VMDK sparse extent ({kinds.get(compressed, 'compressed')})"
     if head.startswith(b"# Disk DescriptorFile"):
-        return "a VMware VMDK descriptor (its extents are separate files)"
+        return "a VMware VMDK descriptor (its extents are separate files, which are not read yet)"
     if head[:8] == b"AFF10\r\n\x00":
         return "an AFF (Advanced Forensic Format) image"
     if head[:4] == b"QFI\xfb":
@@ -661,7 +657,7 @@ def _unsupported_format(disk) -> str | None:
 def _open_container(disk, source: str, opener=None, parent=None, search=()):
     """The disk inside a VHDX or a dynamic/differencing VHD, or None if `disk` is neither. `search`: folders to look
     for a differencing disk's parent in, besides where its locators point (parents:DIR#CHILD)."""
-    from . import vhd, vhdx
+    from . import vhd, vhdx, vmdk
 
     unsupported = _unsupported_format(disk)
     if unsupported:
@@ -671,6 +667,10 @@ def _open_container(disk, source: str, opener=None, parent=None, search=()):
             return vhdx.VhdxDisk(disk, source, opener=opener, parent=parent, search=search)
         if vhd.sparse_type(disk):
             return vhd.VhdDisk(disk, source, opener=opener, parent=parent, search=search)
+        if vmdk.is_sparse(disk):
+            return vmdk.VmdkDisk(disk, source)
+    except vmdk.VmdkError as exc:
+        raise ContainerError(f"VMDK: {exc}") from None
     except vhdx.VhdxError as exc:
         raise ContainerError(f"VHDX: {exc}") from None
     except vhd.VhdError as exc:

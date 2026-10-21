@@ -938,19 +938,16 @@ def test_gui_opens_an_image_inside_a_saved_disk_without_saving_it(env, server, t
 
 
 def test_formats_not_read_yet_are_refused_by_name_not_read_as_raw():
-    """A VMDK (the cdexp MCP server opened Tracy's VM.vmdk as an empty raw disk), AFF, QCOW and VDI are named."""
+    """A VMDK descriptor file (its extents are separate files), AFF, QCOW and VDI are named, not read as raw disks (the
+    cdexp MCP server opened Tracy's VM.vmdk as an empty raw disk before cdexp read sparse VMDKs)."""
     import io
 
     def header(head: bytes) -> bytes:
         return head.ljust(4096, b"\0")
 
-    sparse = bytearray(header(b"KDMV"))
-    stream_optimized = bytearray(sparse)
-    stream_optimized[77:79] = (1).to_bytes(2, "little")
     vdi = bytearray(header(b"<<< Oracle VM VirtualBox Disk Image >>>\n"))
     vdi[0x40:0x44] = (0xBEDA107F).to_bytes(4, "little")
-    cases = {bytes(sparse): "monolithicSparse", bytes(stream_optimized): "streamOptimized",
-             header(b"# Disk DescriptorFile\ncreateType=\"monolithicFlat\"\n"): "VMDK descriptor",
+    cases = {header(b"# Disk DescriptorFile\ncreateType=\"monolithicFlat\"\n"): "VMDK descriptor",
              header(b"AFF10\r\n\0"): "AFF", header(b"QFI\xfb\0\0\0\3"): "QCOW", bytes(vdi): "VirtualBox VDI"}
     for data, name in cases.items():
         with pytest.raises(cli.ContainerError, match=name):

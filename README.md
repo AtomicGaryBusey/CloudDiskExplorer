@@ -248,6 +248,12 @@ cdexp info case.E01                                   # the case details, and .E
 cdexp check-image case.E01                            # every chunk checked; MD5 and SHA-1 against the stored ones
 ```
 
+VMware VMDK sparse extents (monolithicSparse, as VMware Workstation and Fusion make them, and the compressed
+streamOptimized of OVA/OVF exports) are read grain by grain, so a VM's disk inside other evidence can be browsed:
+NGDC 2012 Tracy's 12 GiB `VM.vmdk`, read inside an E01 over HTTPS, opens to its Windows volumes and a shadow copy,
+byte for byte as libvmdk reads it. Descriptor-plus-extent VMDKs and snapshot (delta) disks are not read yet, and are
+refused by name rather than read as raw disks (as AFF, QCOW and VDI files are).
+
 UDF is read by Cloud Disk Explorer's own reader (UDF 1.02-2.60: embedded, fragmented and sparse files,
 deleted entries, metadata partitions, the virtual partitions of burned CD-R/DVD-R/BD-R discs, and the
 sparable partitions of rewritable CD-RW/DVD-RW discs); ISO 9660, Joliet and Rock Ridge by
@@ -481,6 +487,10 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 
 ### Formats and specifications
 
+- VMware's "Virtual Disk Format 5.0" (the sparse extent header, grain directories and tables, and
+  streamOptimized's markers and footer; `cdexp/vmdk.py`, written from it). **Joachim Metz**'s
+  [libvmdk](https://github.com/libyal/libvmdk) (LGPL-3.0) was the reference reader the VMDK reader was checked
+  against, used only in testing.
 - Microsoft's [MS-VHDX] Virtual Hard Disk v2 (VHDX) File Format, revision 8.0 (`cdexp/vhdx.py`, written
   from it) and the Virtual Hard Disk Image Format Specification 1.0 (dynamic and differencing VHDs,
   `cdexp/vhd.py`), both published by Microsoft for implementers.
