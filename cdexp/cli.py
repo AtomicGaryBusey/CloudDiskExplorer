@@ -635,11 +635,37 @@ class ContainerError(Exception):
     pass
 
 
+def _unsupported_format(disk) -> str | None:
+    """The name of a disk image format cdexp does not read yet, from its first bytes, or None. Refused by name rather
+    than read as a raw disk with no file system (the cdexp MCP server opened a VM's .vmdk that way)."""
+    try:
+        disk.seek(0)
+        head = disk.read(512)
+    except OSError:
+        return None
+    if head[:4] == b"KDMV":
+        kinds = {0: "monolithicSparse or twoGbMaxExtentSparse", 1: "streamOptimized"}
+        compressed = int.from_bytes(head[77:79], "little") if len(head) >= 79 else 0
+        return f"a VMware VMDK sparse extent ({kinds.get(compressed, 'compressed')})"
+    if head.startswith(b"# Disk DescriptorFile"):
+        return "a VMware VMDK descriptor (its extents are separate files)"
+    if head[:8] == b"AFF10\r\n\x00":
+        return "an AFF (Advanced Forensic Format) image"
+    if head[:4] == b"QFI\xfb":
+        return "a QEMU QCOW image"
+    if len(head) >= 0x44 and int.from_bytes(head[0x40:0x44], "little") == 0xBEDA107F:
+        return "a VirtualBox VDI image"
+    return None
+
+
 def _open_container(disk, source: str, opener=None, parent=None, search=()):
     """The disk inside a VHDX or a dynamic/differencing VHD, or None if `disk` is neither. `search`: folders to look
     for a differencing disk's parent in, besides where its locators point (parents:DIR#CHILD)."""
     from . import vhd, vhdx
 
+    unsupported = _unsupported_format(disk)
+    if unsupported:
+        raise ContainerError(f"{unsupported}: not supported yet; cdexp would read it as a raw disk and find nothing")
     try:
         if vhdx.is_vhdx(disk):
             return vhdx.VhdxDisk(disk, source, opener=opener, parent=parent, search=search)

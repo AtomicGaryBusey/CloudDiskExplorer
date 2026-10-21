@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Formats not read yet, named
+- **Changed:** a VMware VMDK (sparse extent or descriptor), an AFF image, a QCOW image or a VirtualBox VDI is refused
+  with its format's name ("not supported yet") instead of being opened as a raw disk with no file system. The cdexp
+  MCP server opened NGDC 2012 Tracy's `VM.vmdk` that way and could only report an empty disk.
+
 ### Images inside saved disks, opened without saving them
 - **New:** the GUI API's `POST .../open-inner` opens a disk image stored on a saved disk's volume (a VM's `.vmdk`,
   a `.vhd`, an `.E01` in a folder) for browsing, without adding it to `sources.json`; it lasts until the server stops
