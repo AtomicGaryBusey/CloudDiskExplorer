@@ -99,7 +99,9 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
   const refs = volumeInfo?.fs_type === "refs";
   const archived = volumeInfo?.fs_type === "archive";
   const mac = volumeInfo?.fs_type === "hfs" || volumeInfo?.fs_type === "apfs";   // attributes hold the POSIX mode
-  const refLabel = ntfs ? "MFT record (segment)" : refs ? "File ID (directory:file)" : archived ? "Archive reference" : "Inode";
+  const fat = volumeInfo?.fs_type === "fat" || volumeInfo?.fs_type === "exfat";   // ref: the directory entry's offset
+  const refLabel = ntfs ? "MFT record (segment)" : refs ? "File ID (directory:file)" : archived ? "Archive reference"
+    : fat ? "Directory entry (byte offset)" : "Inode";
   // ReFS: the index packs the 128-bit file ID as (directory object ID << 32) | ordinal; @N uses that number.
   const refText = (ref: number | string) => {
     const n = BigInt(ref);   // exact for both forms the server sends
@@ -131,10 +133,22 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
     const padded = digits.padEnd(9, "0");
     return /^0+$/.test(padded) ? "  (whole second)" : /^\d{3}0{6}$/.test(padded) ? "  (whole millisecond)" : "";
   };
-  const time = (iso: string | null | undefined) => (
+  // exFAT records the writer's UTC offset with each time; without one the time is the writer's local time.
+  const zoneNote = (which: "btime" | "mtime" | "atime", iso: string | null | undefined) => {
+    const offsets = entry.utc_offsets;
+    if (!offsets || !iso) return "";
+    const minutes = offsets[which];
+    if (minutes === null) return "No UTC offset recorded: the writer's local time, shown as if UTC";
+    const sign = minutes < 0 ? "-" : "+";
+    const abs = Math.abs(minutes);
+    const text = minutes === 0 ? "UTC" : `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+    return `Written at ${text}`;
+  };
+  const time = (iso: string | null | undefined, which?: "btime" | "mtime" | "atime") => (
     <span className="mono">
       {formatTimeFull(iso ?? null, volumeInfo?.fs_type === "apfs" ? 9 : 7)}
       {(ntfs || volumeInfo?.fs_type === "apfs") && precisionNote(iso) && <span className="time-note">{precisionNote(iso)}</span>}
+      {which && zoneNote(which, iso) && <span className="zone-note">{zoneNote(which, iso)}</span>}
     </span>
   );
   return (
@@ -274,11 +288,11 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
       )}
 
       <div className="prop-section">{ntfs ? "Timestamps ($STANDARD_INFORMATION, UTC)" : "Timestamps (UTC)"}</div>
-      <Prop name="Created" value={time(entry.btime)}
+      <Prop name="Created" value={time(entry.btime, "btime")}
             warn={ntfs ? stomp(entry.btime, entry.fn_btime) : apfsStomp(entry.btime, entry.added)} />
-      <Prop name="Modified" value={time(entry.mtime)} warn={ntfs ? stomp(entry.mtime, entry.fn_mtime) : undefined} />
+      <Prop name="Modified" value={time(entry.mtime, "mtime")} warn={ntfs ? stomp(entry.mtime, entry.fn_mtime) : undefined} />
       <Prop name={ntfs ? "MFT entry changed" : "Metadata changed"} value={time(entry.ctime)} />
-      <Prop name="Accessed" value={time(entry.atime)} />
+      <Prop name="Accessed" value={time(entry.atime, "atime")} />
       {entry.added && <Prop name="Added to folder" value={time(entry.added)} />}
 
       {(entry.fn_btime || entry.fn_mtime) && (

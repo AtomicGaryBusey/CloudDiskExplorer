@@ -128,3 +128,79 @@ def test_contiguous_runs_are_one_range(volume):
     fs = exfat.ExFAT(open(image, "rb"))
     entry = exfat.Entry("f", 0, 0x20, False, 10 * fs.cluster_size + 1, 0, 2, True, True, None, None, None)
     assert fs.runs(entry) == [(fs.cluster_offset(2), 11 * fs.cluster_size)]
+
+
+def _patch_offsets(image: Path, ref: int, offsets: bytes) -> None:
+    """Set the three UtcOffset bytes of the File entry at `ref`, with the entry set's checksum made right again."""
+    data = bytearray(image.read_bytes())
+    count = data[ref + 1]
+    data[ref + 22:ref + 25] = offsets
+    primary, secondaries = bytes(data[ref:ref + 32]), [bytes(data[ref + 32 * i:ref + 32 * (i + 1)])
+                                                     for i in range(1, count + 1)]
+    struct.pack_into("<H", data, ref + 2, exfat.set_checksum(primary, secondaries))
+    image.write_bytes(bytes(data))
+
+
+def test_each_entrys_utc_offsets_are_indexed_shown_and_searchable(tmp_path, monkeypatch, capsys):
+    """created at UTC-04:00, modified with no offset recorded, accessed at +04:00 (a Mac at UTC-04:00): the index
+    keeps them, `stat` and the GUI show them, and `find --utc-offset` and `--with mixed-utc-offsets` find the entry."""
+    from cdexp import cli
+    from cdexp.gui.state import entry_json
+
+    image = tmp_path / "exfat.img"
+    with gzip.open(FIX / "exfat.img.gz") as src, open(image, "wb") as dst:
+        fixturecopy.copyfileobj(src, dst)
+    vol = get_volume(LocalDisk(str(image)), "0")
+    ref = vol.fs.entry_at(next(e.offset for e in vol.fs.directory(None) if e.name == "known.txt")).offset
+    _patch_offsets(image, ref, bytes([0x80 | 0x70, 0x00, 0x80 | 0x10]))
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+
+    def run(*args):
+        cli.main([*args])
+        return capsys.readouterr().out
+
+    assert run("find", str(image), "*", "--utc-offset=-04:00").strip().endswith("/known.txt")
+    assert run("find", str(image), "*", "--utc-offset", "none").strip().endswith("/known.txt")
+    assert "/known.txt" in run("find", str(image), "*", "--utc-offset=+04:00")
+    assert run("find", str(image), "*", "--with", "mixed-utc-offsets").strip().splitlines()[-1].endswith("/known.txt")
+    assert len(run("find", str(image), "*", "--with", "mixed-utc-offsets").strip().splitlines()) == 1
+    shown = run("stat", str(image), "/known.txt")
+    assert "written at UTC-04:00" in shown and "written at UTC+04:00" in shown and "no UTC offset recorded" in shown
+    assert "whole" not in shown                                 # precision notes mean nothing at exFAT's 10 ms
+    from cdexp.index import open_index
+
+    index = open_index(next((tmp_path / "cache").rglob("index-0.sqlite")))
+    row = index.lookup("/known.txt")
+    assert entry_json(row, "exfat")["utc_offsets"] == {"btime": -240, "mtime": None, "atime": 240}
+    assert "utc_offsets" not in entry_json(row, "ntfs")
+    with pytest.raises(SystemExit):
+        cli.main(["find", str(image), "*", "--utc-offset=+04:10"])
+
+    import threading
+    from types import SimpleNamespace
+
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import SharedIndex
+
+    shared = SharedIndex(next((tmp_path / "cache").rglob("index-0.sqlite")))
+    state = SimpleNamespace(index_lock=threading.Lock(), require_index=lambda: shared)
+    app = gui_server.App.__new__(gui_server.App)
+    app.volume = lambda name, label: state
+    found, _ = app.find("d", "0", {"utc_offset": "UTC-4"})
+    assert [e["path"] for e in found] == ["/known.txt"] and found[0]["utc_offsets"]["btime"] == -240
+    found, _ = app.find("d", "0", {"with": "mixed-utc-offsets"})
+    assert [e["path"] for e in found] == ["/known.txt"]
+    with pytest.raises(gui_server.ApiError) as bad:
+        app.find("d", "0", {"utc_offset": "+04:10"})
+    assert bad.value.status == 400 and "utc-offsets" in gui_server.FEATURES
+
+
+def test_utc_offset_text():
+    from cdexp.cli import parse_utc_offset
+
+    assert [parse_utc_offset(t) for t in ("+04:00", "-0430", "+5", "UTC-5", "utc+05:30", "UTC", "none")] == \
+        [240, -270, 300, -300, 330, 0, None]
+    for bad in ("330", "+04:10", "+16:00", "-16:15", "abc", ""):
+        with pytest.raises(ValueError):
+            parse_utc_offset(bad)
+    assert parse_utc_offset("-16:00") == -960 and parse_utc_offset("+15:45") == 945

@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### exFAT: each time's UTC offset
+- **Added:** exFAT entries keep the UTC offset recorded with each time (created, modified, accessed) in the index:
+  `stat` and the GUI's Properties show it beside each time, `find --utc-offset +04:00` (or `none`) finds entries
+  by it, and `find --with mixed-utc-offsets` finds entries whose times came from differently set writers. In the
+  API: `utc_offsets` on exFAT entries and `find`'s `utc_offset` (feature `utc-offsets`). exFAT indexes made
+  before are built again once; others are not.
+- **Fixed:** `stat` no longer calls FAT, exFAT and HFS+ times "whole second" or "whole millisecond" (their
+  resolution is coarser), and the GUI names a FAT or exFAT entry's reference as its directory entry's byte offset,
+  not an inode.
+
 ### Windows accounts and network settings
 - **Added:** `cdexp accounts` and `GET .../accounts`: each Windows installation's local accounts from its SAM hive
   (name, RID, SID, last logon, logon and bad-password counts, password set, expiry, flags, full name, profile path,

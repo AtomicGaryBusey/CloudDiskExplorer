@@ -159,6 +159,7 @@ One index entry: a file, directory, symbolic link or other object.
 | `streams` | object | NTFS alternate data streams, `{name: size}`; `{}` otherwise |
 | `attributes` | array or null | Windows file attribute names (`read-only`, `hidden`, `system`, `archive`, `compressed`, `encrypted (EFS)`, ...) on NTFS, FAT and exFAT; `null` elsewhere |
 | `reparse` | string or null | NTFS reparse point type and tag, for example `symlink (0xa000000c)`; `null` if none |
+| `utc_offsets` | object | exFAT only: `{"btime": -240, "mtime": null, "atime": 240}`, the UTC offset (minutes east) each time was recorded at; `null` for a time recorded without one (the writer's local time, read as UTC). Absent on other file systems |
 | `valid_data_length` | integer or null | Only from `GET .../entry`: the NTFS valid data length of a file when it is below `size` (bytes past it read as zeros), else `null` |
 | `dedup` | object or null | Only from `GET .../entry`, for a deduplicated NTFS file: `store` (the chunk store's GUID), `chunks`, `recalled`, the first 8 `[start, end]` byte ranges written to since it was optimized (`cat --before-recall` reads them as they were), and `recalled_bytes` and `recalled_ranges`, the total and the count of all of them; `{"error": ...}` when the file can't be rebuilt; else `null` |
 | `ntfs` | object | Only from `GET .../entry`, NTFS: the record's details (owner, short name, `$FILE_NAME` times, object ID, extended attributes, ...), as `cdexp stat` shows them |
@@ -307,14 +308,14 @@ Response `200`:
            "independence": "Cloud Disk Explorer is an independent open-source project. ...",
            "also_independent": "It is likewise independent of Fox-IT, ...",
            "trademarks": "Microsoft, Azure, Windows, BitLocker and Fluent are trademarks of ..."},
- "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network"]}
+ "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network` |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`) |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -701,6 +702,7 @@ Search the whole volume by name.
 | `kind` | none | Only entries of these kinds, comma-separated: `file`, `dir`, `symlink`, `junction`, `other` |
 | `exclude` | none | Leave out entries whose whole path matches this pattern (`*` and `?`, ignoring ASCII case): `/.Spotlight-V100*` leaves out that folder and everything in it |
 | `with` | none | Only entries that have all of these, comma-separated: the `--with` values of [`cdexp find`](../user-guide/cli.md#find). Lists entries, not streams |
+| `utc_offset` | none | exFAT: only entries with a time recorded at this UTC offset (`+04:00`, `-0430`, `UTC-5`, `UTC`), or `none` for a time recorded without one; `400 bad_request` for anything else. Lists entries, not streams. A pattern is not needed with it |
 
 The pattern is matched against each name, and separately against each stream's name: `*:*` matches
 only names that contain a colon, not `NAME:STREAM`.

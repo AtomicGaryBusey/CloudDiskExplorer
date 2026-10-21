@@ -51,6 +51,8 @@ SCHEMA_VERSION = "17"  # 17: APFS date_added (added), and APFS times to the nano
 # Shadow copies (LABEL@vssN) read by this version of vssfix. 2: libvshadow's zero-fill rule, block lists with gaps,
 # and forwarded blocks filed as libvshadow files them (CFReDS's NPS 2011 Drug Traffic image, 2026-10-21).
 VSS_READER = "2"
+# exFAT volumes indexed by this version of _build_exfat. 1: each entry's recorded UTC offsets in the ntfs column.
+EXFAT_READER = "1"
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 
@@ -125,9 +127,11 @@ class Index:
     @property
     def complete(self) -> bool:
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
-                                    "'vss_reader')"))
+                                    "'vss_reader', 'fs_type', 'exfat_reader')"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
+        if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
+            return False   # built before the UTC offsets were indexed: built again (exFAT volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
         return "@vss" not in (meta.get("volume") or "") or meta.get("vss_reader") == VSS_READER
 
@@ -224,6 +228,7 @@ class Index:
         info["complete"] = "1"
         info["schema"] = SCHEMA_VERSION
         info["vss_reader"] = VSS_READER
+        info["exfat_reader"] = EXFAT_READER
         info["built_at"] = str(int(time.time()))
         self.db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [(k, str(v)) for k, v in info.items()])
         self.db.commit()
@@ -773,9 +778,13 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
             name = clean(child.name)
             child_path, parent_path = clean.place(path, name)
             kind = "dir" if child.is_dir else "file"
+            # The UTC offset the writer recorded with each time (created, modified, accessed), in minutes east:
+            # kept in the ntfs column (the per-entry JSON of every file system that has such details).
+            extra = json.dumps({"utc_offsets": list(child.offsets)}) if any(
+                t is not None for t in (child.btime, child.mtime, child.atime)) else None
             rows.append((child_path, parent_path, name, kind, 0 if child.is_dir else child.size, child.offset,
                          int(child.deleted), child.btime, child.mtime, None, child.atime, None, None, None, None,
-                         child.attributes))
+                         child.attributes, None, extra))
             count += 1
             if child.is_dir and not child.deleted:
                 key = child.first_cluster if child.allocated else None

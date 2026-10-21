@@ -1381,10 +1381,15 @@ def cmd_stat(args):
     from . import timestamps
 
     keys = row.keys()
+    zones = dict(zip(("btime", "mtime", "atime"), utc_offsets(row))) if session.volume.fs_type == "exfat" else {}
     for key, label in labels.items():
         if key in keys and row[key] is not None:
-            mark = timestamps.precision(_ns(row[key]))
+            # Whole seconds or milliseconds mean something only where times are finer (not FAT, exFAT, HFS+)
+            coarse = session.volume.fs_type in ("fat", "exfat", "hfs", "iso9660", "udf")
+            mark = None if coarse else timestamps.precision(_ns(row[key]))
             nine = session.volume.fs_type in ("apfs", "ext", "xfs")   # nanosecond times
+            if key in zones:
+                mark = ", ".join(filter(None, [mark, _zone_note(zones[key])]))
             fields.append((label, _time_full(row[key], nine) + (f"  ({mark})" if mark else "")))
     if session.volume.fs_type == "ntfs" and "fn_ctime" in keys:
         si = tuple(_ns(row[k]) for k in ("btime", "mtime", "ctime", "atime"))
@@ -1519,6 +1524,7 @@ WITH_FILTERS = {
     "short-name": lambda row: "short" in _ntfs_extra(row),
     "odd-short-name": _odd_short_name,
     "truncated-times": lambda row: _truncated(row),
+    "mixed-utc-offsets": lambda row: _mixed_offsets(row),
 }
 
 
@@ -1536,6 +1542,49 @@ def _dedup_fields(session, row) -> list:
                                    f"written to since it was optimized: {shown}  (the chunk store keeps them as "
                                    f"they were: `cat --before-recall`)"))
     return fields
+
+
+def utc_offsets(row) -> list:
+    """An exFAT entry's recorded UTC offsets (minutes east) for its created, modified and accessed times; None for
+    a time recorded without one. [None, None, None] for an entry indexed without them."""
+    found = _ntfs_extra(row).get("utc_offsets")
+    return list(found) if isinstance(found, list) and len(found) == 3 else [None, None, None]
+
+
+def _zone_note(minutes) -> str:
+    from .timezone import utc_offset
+
+    return (f"written at {utc_offset(minutes)}" if isinstance(minutes, int)
+            else "no UTC offset recorded: the writer's local time, shown as if UTC")
+
+
+def parse_utc_offset(text: str):
+    """'+04:00', '-0430', '+5', 'UTC-5', 'UTC+05:30', 'UTC' or 'none' as minutes east of UTC ('none': None)."""
+    text = text.strip()
+    if text.lower() == "none":
+        return None
+    if text.upper() in ("UTC", "GMT", "Z"):
+        return 0
+    match = re.fullmatch(r"(?:UTC|GMT)?([+-])(\d{1,2})(?::?(\d{2}))?", text, re.IGNORECASE)
+    if not match:
+        raise ValueError(f"not a UTC offset: {text!r} (use +04:00, -0430, UTC-5 or none)")
+    minutes = (-1 if match.group(1) == "-" else 1) * (int(match.group(2)) * 60 + int(match.group(3) or 0))
+    if minutes % 15 or not -16 * 60 <= minutes <= 15 * 60 + 45:   # 7-bit signed quarter hours
+        raise ValueError(f"not a UTC offset exFAT can record: {text!r} (15-minute steps from -16:00 to +15:45)")
+    return minutes
+
+
+def offset_filter(minutes):
+    """Rows with a time recorded at `minutes` east of UTC (None: a time recorded without an offset)."""
+    def test(row):
+        times = (row["btime"], row["mtime"], row["atime"])
+        return any(t is not None and o == minutes for t, o in zip(times, utc_offsets(row)))
+    return test
+
+
+def _mixed_offsets(row) -> bool:
+    times = (row["btime"], row["mtime"], row["atime"])
+    return len({o for t, o in zip(times, utc_offsets(row)) if t is not None}) > 1
 
 
 def _truncated(row) -> bool:
@@ -1593,6 +1642,12 @@ def cmd_find(args):
     found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, **deleted) if keep(row)]
     for name in args.with_ or []:
         found = [item for item in found if item[2] is None and WITH_FILTERS[name](item[1])]
+    if args.utc_offset is not None:
+        try:
+            wanted = offset_filter(parse_utc_offset(args.utc_offset))
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        found = [item for item in found if item[2] is None and wanted(item[1])]
     for _, row, stream in sorted(found, key=lambda item: (item[0], item[2] or "")):
         size = row["size"] if stream is None else json.loads(row["streams"])[stream]
         shown = _shown(row["path"], path=True, stream=stream)
@@ -3554,7 +3609,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="only entries that have this (repeatable; all must match). NTFS: extended attributes, "
                         "a TxF marker, an object ID, an 8.3 short name, or one not derived from the long name; "
                         "truncated-times: created, modified and accessed at whole seconds or milliseconds, but "
-                        "changed not (what SetFileTime-based forgery tools leave, and package extractors too)")
+                        "changed not (what SetFileTime-based forgery tools leave, and package extractors too); "
+                        "exFAT: mixed-utc-offsets, times recorded at different UTC offsets (or some without one)")
+    p.add_argument("--utc-offset", metavar="OFFSET",
+                   help="exFAT: only entries with a time recorded at this UTC offset (+04:00, -0430, UTC-5), or "
+                        "'none' for times recorded without one")
 
     p = disk_command("cat", cmd_cat, "write a file (or NTFS PATH:STREAM) to stdout")
     p.add_argument("path")

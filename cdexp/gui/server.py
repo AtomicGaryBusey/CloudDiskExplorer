@@ -52,7 +52,7 @@ from .state import MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, e
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network"]   # GET /api/info: what this server offers beyond the original API
+FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets"]   # GET /api/info: what this server offers beyond the original API
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
 MAX_TRANSIENT = 32         # images open through open-inner at once
@@ -565,7 +565,7 @@ class App:
         filters = [f for f in query.get("with", "").split(",") if f]
         if set(filters) - set(cli.WITH_FILTERS):
             raise ApiError(400, f"with must be among {', '.join(cli.WITH_FILTERS)}", "bad_request")
-        pattern = query.get("pattern", "").strip() or ("*" if filters else "")
+        pattern = query.get("pattern", "").strip() or ("*" if filters or query.get("utc_offset", "").strip() else "")
         if not pattern:
             raise ApiError(400, "pattern is required", "bad_pattern")
         if query.get("deleted", "1") not in ("0", "1", "only"):
@@ -575,6 +575,12 @@ class App:
         if set(kinds) - set(cli.FIND_KINDS):
             raise ApiError(400, f"kind must be among {', '.join(cli.FIND_KINDS)}", "bad_request")
         exclude = query.get("exclude", "").strip()
+        zone = None
+        if query.get("utc_offset", "").strip():
+            try:
+                zone = cli.offset_filter(cli.parse_utc_offset(query["utc_offset"]))
+            except ValueError as exc:
+                raise ApiError(400, str(exc), "bad_request") from None
         with state.index_lock:
             index = state.require_index()
             keep = cli.find_filter(query.get("under"), kinds, [exclude] if exclude else (),
@@ -582,10 +588,10 @@ class App:
             # Both queries come in path order, so merging them keeps the results in order, and reading
             # stops after FIND_LIMIT + 1 entries that pass every filter ('*' matches them all).
             names = ((row["path"], "", row) for row in index.find(pattern, **deleted)
-                     if keep(row) and all(cli.WITH_FILTERS[f](row) for f in filters))
+                     if keep(row) and all(cli.WITH_FILTERS[f](row) for f in filters) and (zone is None or zone(row)))
             # Alternate data stream names match too (*.dll finds C:\Windows\Tracing:x.dll); such a
             # result is the owning entry plus "stream". `find --with` lists entries, not streams.
-            streams = iter(()) if filters else \
+            streams = iter(()) if filters or zone is not None else \
                 ((row["path"], stream, row) for row, stream in index.find_streams(pattern, **deleted) if keep(row))
             found = list(itertools.islice(heapq.merge(names, streams, key=lambda item: item[:2]), FIND_LIMIT + 1))
             fs_type = index.meta().get("fs_type")

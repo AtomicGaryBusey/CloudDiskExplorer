@@ -30,6 +30,8 @@ export interface Entry {
   streams: Record<string, number>;
   /** Windows file attributes (NTFS, FAT, exFAT); null where the filesystem has none. */
   attributes?: string[] | null;
+  /** exFAT: the UTC offset each time was recorded at, in minutes east of UTC; null: recorded without one. */
+  utc_offsets?: { btime: number | null; mtime: number | null; atime: number | null };
   /** NTFS reparse point type, e.g. "symlink (0xa000000c)". */
   reparse?: string | null;
   /** Only in search results: this result is the entry's NTFS alternate data stream of this name. */
@@ -352,6 +354,7 @@ export interface AwsOpened {
 export const FIND_FILTERS = [
   "dir-data",
   "ea",
+  "mixed-utc-offsets",
   "object-id",
   "odd-short-name",
   "recalled",

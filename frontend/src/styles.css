@@ -620,6 +620,16 @@ body {
   color: var(--colorNeutralForeground3);
 }
 
+/* exFAT: the UTC offset a time was written at, on its own line and wrapped (it can be a sentence) */
+.zone-note {
+  display: block;
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  font-family: var(--fontFamilyBase);
+  color: var(--colorNeutralForeground3);
+}
+
 /* -- analysis results and Azure ------------------------------------------------------------------ */
 .results-view {
   padding: 12px 20px;

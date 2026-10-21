@@ -42,6 +42,24 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
+
+
+def _exfat_offsets(image: Path, name: str, offsets: bytes) -> None:
+    """Set a root file's three exFAT UtcOffset bytes (created, modified, accessed), its entry set's checksum fixed."""
+    import struct
+
+    from cdexp import exfat
+    from cdexp.blob import LocalDisk
+    from cdexp.disk import get_volume
+
+    vol = get_volume(LocalDisk(str(image)), "0")
+    ref = next(e.offset for e in vol.fs.directory(None) if e.name == name)
+    data = bytearray(image.read_bytes())
+    count = data[ref + 1]
+    data[ref + 22:ref + 25] = offsets
+    sets = [bytes(data[ref + 32 * i:ref + 32 * (i + 1)]) for i in range(count + 1)]
+    struct.pack_into("<H", data, ref + 2, exfat.set_checksum(sets[0], sets[1:]))
+    image.write_bytes(bytes(data))
 CDEXP = REPO / ".venv" / "bin" / "cdexp"
 LUKS_PASSPHRASE = "azvhd-test-passphrase"     # tests/fixtures/make-luks.sh: the fixture's test-only passphrase
 ARCHIVE_PASSWORD = "infected"                 # tests/fixtures/archives: encrypted-names.7z's test password
@@ -94,6 +112,9 @@ class Sweep:
         (chain / "child").mkdir()
         newest = steps["second"]["disk"]["file"]
         shutil.move(chain / "vms" / newest, chain / "child" / newest)
+        with gzip.open(FIXTURES / "exfat.img.gz") as src, open(img / "exfat.img", "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        _exfat_offsets(img / "exfat.img", "known.txt", bytes([0x80 | 0x70, 0x00, 0x80 | 0x10]))
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n")
         self.image_password = json.loads((FIXTURES / "dmg-encrypted.json").read_text())["password"]
         self.chain = (chain / "child" / newest, chain / "vms")
@@ -103,7 +124,7 @@ class Sweep:
                 "split-chain": f"parents:{chain / 'vms'}#{chain / 'child' / newest}",
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
-                "parallels": str(img / "prl-fixture.hdd"),
+                "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
@@ -153,7 +174,7 @@ class Sweep:
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
         for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
-                             ("mac-times", "0:apfs0"), ("parallels", "0"),
+                             ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"),
                              *([("mac-real", MAC_MERGED)] if os.environ.get("CDEXP_SWEEP_MAC") else [])):
             self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
         jobs = self.wait_jobs("index")
@@ -387,6 +408,32 @@ class Sweep:
                     page.get_by_text(re.compile(r"\b3 row\(s\)")).count() > 0
                     and all(page.get_by_text(n, exact=False).count() > 0 for n in ("t-fakeall", "t-fakebirth", "t-touch")))
 
+    def step_exfat_times(self, page):
+        self.open_volume(page, "exfat")
+        page.get_by_text("known.txt", exact=True).first.click()
+        page.wait_for_timeout(800)
+        page.get_by_text("Accessed", exact=True).first.scroll_into_view_if_needed()
+        page.wait_for_timeout(300)
+        self.shot(page, "exfat-utc-offsets")
+        self.record("exfat-times", "Properties shows the UTC offset each exFAT time was written at",
+                    page.get_by_text(re.compile(r"Written at UTC-04:00")).count() > 0
+                    and page.get_by_text(re.compile(r"Written at UTC\+04:00")).count() > 0)
+        self.record("exfat-times", "a time recorded without an offset says so",
+                    page.get_by_text(re.compile("No UTC offset recorded")).count() > 0)
+        self.record("exfat-times", "the reference is named as the directory entry's offset, not an inode",
+                    page.get_by_text("Directory entry (byte offset)", exact=True).count() > 0)
+        note = page.get_by_text(re.compile("No UTC offset recorded")).first
+        self.record("exfat-times", "the offset note fits the pane (wrapped, not cut off)",
+                    note.evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
+        page.get_by_role("combobox", name="Search filter (find --with)").click()
+        page.get_by_role("option", name="mixed-utc-offsets").click()
+        page.wait_for_timeout(1500)
+        self.shot(page, "exfat-mixed-offsets")
+        self.record("exfat-times", "with mixed-utc-offsets finds the entry written by two devices",
+                    page.get_by_text("Search results for").count() > 0
+                    and page.get_by_role("row", name=re.compile("known.txt")).count() > 0
+                    and page.get_by_role("row", name=re.compile("frag-a.bin")).count() == 0)
+
     def step_mac_real(self, page):
         """CDEXP_SWEEP_MAC=<a macOS system disk>: the Mac as it boots, and inode numbers past 2^53 (a browser rounded
         them, and Properties and exports of system files then failed with "not found")."""
@@ -598,7 +645,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

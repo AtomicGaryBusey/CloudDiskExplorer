@@ -1114,7 +1114,7 @@ stream name matches it.
 
 ```
 cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIND ...]
-           [--exclude PATTERN ...] [--with WHAT ...] DISK PATTERN
+           [--exclude PATTERN ...] [--with WHAT ...] [--utc-offset OFFSET] DISK PATTERN
 ```
 
 | Option | Keeps |
@@ -1124,6 +1124,7 @@ cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIN
 | `--under PATH` | Entries inside the folder `PATH` (ignoring case on NTFS, FAT, exFAT and ReFS) |
 | `--kind KIND` | Entries of this kind: `file`, `dir`, `symlink`, `junction` or `other` (repeatable) |
 | `--exclude PATTERN` | Entries whose whole path does **not** match `PATTERN` (`*` and `?`, repeatable): `--exclude '/.Spotlight-V100*'` |
+| `--utc-offset OFFSET` | exFAT: entries with a time (created, modified or accessed) recorded at this UTC offset: `+04:00`, `-0430`, `UTC-5`, `UTC`; or `none` for a time recorded without one |
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
 Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so your shell does not
@@ -1134,7 +1135,8 @@ Output, sorted by path: `FLAGS SIZE PATH`, with the same flags as `ls -l`. Delet
 stream's size, so `find web01 '*.dll'` also finds a DLL hidden in a directory stream such as
 `/Windows/Tracing:test.dll`.
 
-`--with WHAT` keeps only NTFS entries that have the given metadata; repeat it to require several.
+`--with WHAT` keeps only entries that have the given metadata (NTFS, except `mixed-utc-offsets`); repeat it to
+require several.
 Use the pattern `'*'` to search the whole volume.
 
 | `WHAT` | Entries with | On clean Windows Server 2016, 2019 and 2022 volumes |
@@ -1148,6 +1150,12 @@ Use the pattern `'*'` to search the whole volume.
 | `short-name` | An 8.3 short name | Most entries with long names |
 | `odd-short-name` | A short name not derived from the long name | 0 to 3 (Edge installer renames) |
 | `truncated-times` | `$SI` created, modified and accessed at whole seconds or milliseconds while changed is not: what `SetFileTime`-based timestomping tools leave | 134 to 216, nearly all under `/WindowsAzure` (the guest agent's extracted packages) |
+| `mixed-utc-offsets` | exFAT: times recorded at different UTC offsets, or some with an offset and some without: the times were written by devices set to different zones, or by one whose setting changed | (not NTFS) |
+
+**exFAT's UTC offsets.** exFAT records, with each time, the UTC offset of the device that wrote it, or no offset.
+`stat` shows it beside each time (`written at UTC-04:00`); a time recorded without one is the writer's local time,
+shown as if it were UTC. macOS writes the offset with its sign inverted (see [timezone](#timezone)), so a Mac at
+UTC-04:00 shows as `UTC+04:00`.
 
 ```sh
 cdexp find web01 '*.evtx'

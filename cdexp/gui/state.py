@@ -72,6 +72,15 @@ def iso_time(ns) -> str | None:
 
 
 def entry_json(row, fs_type: str | None = None) -> dict:
+    found = _entry_json(row, fs_type)
+    if fs_type == "exfat":   # the UTC offset each time was recorded at (minutes east), null for none recorded
+        from ..cli import utc_offsets
+
+        found["utc_offsets"] = dict(zip(("btime", "mtime", "atime"), utc_offsets(row)))
+    return found
+
+
+def _entry_json(row, fs_type: str | None = None) -> dict:
     return {
         "path": row["path"],
         "parent_path": row["parent_path"],
