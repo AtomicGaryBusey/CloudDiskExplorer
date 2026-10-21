@@ -173,3 +173,21 @@ def test_gui_recovery_fields_and_the_orphan_analysis(server, windows):
     assert response.status == 202
     info = server.json("GET", "/api/info")
     assert {"fat-deleted", "fat-orphans"} <= set(info["features"])
+
+
+def test_analyses_run_on_a_volume_at_an_offset(server, windows, tmp_path):
+    """A FAT volume the partition table does not list (at:OFFSET) gets FAT's analyses (the kind check read the
+    partition list, where at: volumes are not, and refused it)."""
+    data = (windows / "winorph.vhd").read_bytes()
+    start = struct.unpack_from("<I", data, 446 + 8)[0] * 512
+    hidden = tmp_path / "hidden.img"
+    hidden.write_bytes(bytes(1 << 20) + data[start:])
+    server.json("POST", "/api/disks", {"name": "h", "url": str(hidden)}, expect=201)
+    label = "at:1048576"
+    job = server.json("POST", vol_url("h", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    job = server.json("POST", vol_url("h", label, "analysis/fat-orphans"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    assert [r["name"] for r in server.json("GET", f"/api/jobs/{job['id']}/result")["rows"]] == ["", "secret notes.txt"]
+    response, raw = server.request("POST", vol_url("h", label, "analysis/mlog"), {})
+    assert response.status == 400 and b"ReFS" in raw

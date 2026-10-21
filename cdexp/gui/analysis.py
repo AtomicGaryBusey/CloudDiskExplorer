@@ -240,8 +240,13 @@ class Analyses:
             raise ApiError(404, f"no analysis {kind!r} for a volume", "no_route")
         state = app.volume(name, label)
         allowed, _ = KINDS[kind]
-        layout = next((v for v in app.disk_info(name)["volumes"] if v["label"] == label), {})
-        if allowed and layout.get("fs_type") not in allowed:
+        layout = next((v for v in app.disk_info(name)["volumes"] if v["label"] == label), None)
+        if layout is not None:
+            fs_type = layout.get("fs_type")
+        else:   # a volume the partition table does not list (at:OFFSET): its file system as opened
+            with state.fs_lock:
+                fs_type = state.open_volume().fs_type
+        if allowed and fs_type not in allowed:
             names = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS", "fat": "FAT"}
             raise ApiError(400, f"{kind} works on {' and '.join(names[f] for f in allowed)} volumes only", "bad_request")
         if not state.is_indexed() or self.app.index_running(state):
