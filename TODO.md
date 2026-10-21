@@ -62,7 +62,8 @@ the last-mount time and an in-place upgrade (3.4 to 3.14) watched on Azure (`tes
 
 - LZ4 and ZSTD compression: waits for a real volume with compressed data (no Windows Server 2025 setup tried
   would compress anything).
-- ReFS 3.0 to 3.3: needs volumes made by those Windows versions; the owner has the installation media.
+- ReFS 3.0 to 3.3: needs volumes made by those Windows versions; the owner has the installation media. Planned:
+  install them in Parallels VMs on the Mac (2026-10-20), as the Windows 11 VM made the .avhdx and VHD Set fixtures.
 - ReFS 2.0: refused; a reader would need a volume made by a 2015 preview build.
 - Whether ReFS 3.x truncates a file before deleting it, as 1.x does: not checked. Our 3.x test volumes recover
   deleted files without the slack rebuild, and Nordvik's 3.2 image has no deleted file.
@@ -147,7 +148,10 @@ bugs fixed (clones, DIR_STATS_KEY, holes in sparse files); a Mac powered off mid
 (research log 33). **2026-10-20, the Mac in use** (research log 34): a macOS triage set for `collect`, APFS times to
 the nanosecond with each name's date added, `check-times` on APFS for forged times; deleted files measured gone
 within seconds (records recycled, blocks trimmed), so APFS deleted-file recovery is not planned. **2026-10-20, the Mac as it boots** (research log 36): the system and
-Data volumes merged at their firmlinks (`LABEL:apfsS+apfsD`), checked on the macOS 27 virtual Mac. Still open: a recovery key for a volume encrypted in software (a
+Data volumes merged at their firmlinks (`LABEL:apfsS+apfsD`), checked on the macOS 27 virtual Mac. Still open: a sparse bundle's index-cache identity is
+its folder (size and time), which a band rewritten in place does not change, so an index built before can be reused
+after the image changed (Parallels bundles fold their image files into the identity since 2026-10-20; do the same
+with the bands, without opening every band of a large bundle); a recovery key for a volume encrypted in software (a
 startup volume of an Intel Mac without a T2 chip: no sample here), keys wrapped with 3DES or opening by certificate
 (no sample). LZVN and LZFSE are decoded by Apple's lzfse library since 2026-10-20 (cdexp/applecompress.py,
 research log 37): 15.2 GiB of a system volume's LZVN in 24 s, 61x dissect.util's pure Python; reading compressed
