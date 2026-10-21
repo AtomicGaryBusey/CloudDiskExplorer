@@ -615,8 +615,49 @@ Bugs found while building this were reported to the projects we depend on:
 [dissect.xfs#55](https://github.com/fox-it/dissect.xfs/issues/55),
 [dissect.ntfs#60](https://github.com/fox-it/dissect.ntfs/issues/60),
 [dissect.ntfs#59](https://github.com/fox-it/dissect.ntfs/issues/59) (evidence added),
-[dissect.volume#67](https://github.com/fox-it/dissect.volume/issues/67) and
+[dissect.volume#67](https://github.com/fox-it/dissect.volume/issues/67),
+[dissect.volume#68](https://github.com/fox-it/dissect.volume/issues/68),
+[dissect.volume#69](https://github.com/fox-it/dissect.volume/issues/69),
+[dissect.volume#70](https://github.com/fox-it/dissect.volume/issues/70) and
 [dissect.util#144](https://github.com/fox-it/dissect.util/issues/144).
+The three shadow-copy reports (#68 to #70) were checked against **Joachim Metz**'s
+[libvshadow](https://github.com/libyal/libvshadow) (LGPL-3.0) and its VSS format documentation, used only as a
+reference reader in testing.
+
+### Forensic test images: NIST CFReDS and the dataset authors
+
+Cloud Disk Explorer was tested against real forensic evidence, read over HTTPS straight from where it is
+published, thanks to the people who build, curate and share it. Thank you.
+
+- The **National Institute of Standards and Technology (NIST)** and its
+  [Computer Forensic Reference Data Sets (CFReDS)](https://cfreds.nist.gov) project, which catalogues hundreds of
+  reference images and evidence packets for the forensics community, publishes its catalogue through an open API,
+  and hosts many of the images itself ([cfreds-archive.nist.gov](https://cfreds-archive.nist.gov)). The catalogue
+  records we used were entered by **Divya Koya** and **Curtis Mutter**.
+- **[Digital Corpora](https://digitalcorpora.org)**, founded by **Simson Garfinkel**, and the **Naval Postgraduate
+  School (NPS)**, whose realistic scenarios and drive images (hosted by Digital Corpora) are most of the images
+  below.
+- The authors of each dataset, as the CFReDS catalogue names them:
+
+| Dataset (CFReDS title) | Author | What it taught Cloud Disk Explorer |
+|---|---|---|
+| Hacking Case | NIST | The cdexp MCP server's agents answered the case's questions from it, and showed that time zones and the registry were missing |
+| Data Leakage Case | NIST | A file named `#` inside a 7z (`inner:`), and a USB drive repartitioned and reformatted over three FAT32 generations |
+| String Search, V1.1 | NIST | Raw images, read as published |
+| Mobile Device Images; DCFL; Basic Mac Image; Russian Tea Room; ASB Image, DD, E01 | NIST | In the test pass (raw, E01 and split images) |
+| NPS 2008 iPod0; NPS 2009 iPod160 | Digital Corpora | Apple partition maps with 4,096-byte blocks, and a TrueCrypt container (backlogged); the AFF copy is not read yet |
+| NPS 2011 Drug Traffic Scenario | Digital Corpora | Eighteen shadow copies that exposed three bugs in dissect's VSS reader (reported upstream) |
+| 2012 National Gallery DC Scenario | Digital Corpora | 57 images of phones, tablets, an exFAT drive and a home PC over two weeks; two corrupt tablet images (as the scenario's own FTK Imager reports say), logical `.L01` files (not read yet) and Android tablet volumes still to be understood |
+| NPS 2008 Seed 1 | Digital Corpora | A partition wiped with Gutmann patterns, interrupted part way; the AFF copy is not read yet |
+| 2019 Tuck Scenario | Digital Corpora | A macOS APFS system, read as the Mac boots it |
+| NPS 2009 Casper RW; NPS 2010 Emails; NPS 2013 Canon1; NPS 2011 Weapon Deletion, Weapons 2 and Control Scenarios | Digital Corpora | Read as published |
+| NPS 2009 Domexusers | Digital Corpora | In the test pass |
+| NPS 2009 HFS Journal Test | Simson Garfinkel | DMG images with HFS+, read as published |
+| Media Samples 10 (Video) | Arizona State University | In the test pass |
+| Magnet Virtual Summit 2023 | Magnet Forensics | In the test pass |
+
+No CFReDS or Digital Corpora image is copied into this repository; the tests that use them read them from their
+publishers' servers. Findings about the images themselves are in [docs/research-log.md](docs/research-log.md).
 
 ### Test data and documentation tools
 
