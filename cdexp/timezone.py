@@ -19,7 +19,6 @@ from . import files, registry
 
 MAX_HIVE_READ = 512 << 20          # a SYSTEM hive is tens of MB; never read more than this into memory
 MAX_SMALL_FILE = 1 << 20           # /etc/localtime, /etc/timezone
-WINDOWS_DIRS = ("Windows", "WINNT")
 WEEKS = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "last"}
 DAYS = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
 MONTHS = ("", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -78,14 +77,20 @@ def _read(volume, disk, row, limit: int) -> bytes:
     return b"".join(files.stream(volume, disk, row))
 
 
-def windows(volume, disk, index) -> dict | None:
-    """The Windows time zone from the volume's SYSTEM hive, or None if the volume has no Windows folder."""
-    for folder in WINDOWS_DIRS:
-        row = _lookup(index, f"/{folder}/System32/config/SYSTEM")
-        if row is not None:
-            break
-    else:
-        return None
+MAX_HIVES = 16
+
+
+def system_hives(index) -> list:
+    """Every live SYSTEM hive on the volume, at any depth: /Windows/..., /Windows.old/Windows/..., a collection's
+    /C/Windows/... (KAPE), or an archive's members. Compared ignoring case."""
+    rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = 'system' "
+                            "AND lower(path) LIKE '%/system32/config/system' ORDER BY length(path), path LIMIT ?",
+                            (MAX_HIVES,))
+    return [row for row in rows if row["path"].lower().endswith("/system32/config/system")]
+
+
+def windows(volume, disk, index, row) -> dict:
+    """The Windows time zone from one SYSTEM hive (`row`, its index entry) and its transaction logs."""
     hive_path = row["path"]
     primary = _read(volume, disk, row, MAX_HIVE_READ)
     logs, log_paths = [], []
@@ -233,18 +238,14 @@ def exfat(volume, index) -> dict | None:
 
 
 def find(volume, disk, index) -> list[dict]:
-    """Every time zone setting found on one volume (usually one; a dual-boot volume could hold two)."""
-    found = []
-    if volume.fs_type in ("ntfs", "refs", "fat", "exfat"):
-        result = windows(volume, disk, index)
-        if result:
-            found.append(result)
+    """Every time zone setting found on one volume, whatever its file system: each Windows installation's SYSTEM hive
+    (a collection or an archive can hold one too), a Unix /etc, and exFAT's per-timestamp offsets."""
+    found = [windows(volume, disk, index, row) for row in system_hives(index)]
     if volume.fs_type == "exfat":
         result = exfat(volume, index)
         if result:
             found.append(result)
-    if volume.fs_type in ("ext", "xfs", "apfs", "hfs", "btrfs"):
-        result = unix(volume, disk, index)
-        if result:
-            found.append(result)
+    result = unix(volume, disk, index)
+    if result:
+        found.append(result)
     return found

@@ -9,7 +9,9 @@ measured and validated.
 - **New:** `cdexp timezone`: the time zone the system on a volume was set to, with the artifact it came from. Windows:
   the SYSTEM hive's `TimeZoneInformation` in the control set in use (zone, standard and daylight offsets, the
   daylight-saving rules, and the offset in effect when the key was last written). Linux and macOS: `/etc/localtime`
-  and `/etc/timezone`. exFAT: the UTC offset recorded with each timestamp, counted. Checked against NIST's Hacking
+  and `/etc/timezone`. exFAT: the UTC offset recorded with each timestamp, counted. Every volume is searched, so a
+  SYSTEM hive in an archive or a collection (KAPE's `C/Windows/...`) is found, and each hive (`Windows.old` too) is
+  reported. Checked against NIST's Hacking
   Case (Central), the NPS 2011 Drug Traffic laptop (Pacific) and Magnet Virtual Summit 2023 (Eastern).
 - **New:** `cdexp reg DISK HIVE [KEY]`: a registry key's last-write time, subkeys and values (dissect.regf), and the
   GUI API's `GET .../timezone` and `GET .../registry`. `GET /api/info` lists `features`.

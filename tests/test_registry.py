@@ -72,32 +72,34 @@ def test_utc_offsets():
         ["UTC", "UTC-06:00", "UTC+05:30", "UTC-03:30", "UTC+12:45"]
 
 
-class _Volume:
-    """A volume whose files are in memory, with the index calls timezone.py makes."""
-    fs_type = "ntfs"
+def _windows(files, monkeypatch, tmp_path, fs_type="ntfs"):
+    """timezone.find over a real index of `files` ({path: contents}) on a volume of `fs_type`."""
+    from types import SimpleNamespace
 
-    def __init__(self, files: dict[str, bytes]):
-        self.files = files
+    from cdexp.index import Index
 
-    def lookup_all(self, path, case_insensitive=False):
-        for name, data in self.files.items():
-            if name.lower() == path.lower():
-                return [{"path": name, "size": len(data), "deleted": 0, "kind": "file", "link": None}]
-        return []
+    index = Index(tmp_path / f"tz-{len(list(tmp_path.iterdir()))}.sqlite")
+    blank = (None,) * 7
+    rows, dirs = [], {"/"}
+    for path in files:
+        parts = path.split("/")
+        for i in range(2, len(parts)):
+            dirs.add("/".join(parts[:i]))
+    for d in sorted(dirs):
+        parent = d.rsplit("/", 1)[0] or "/" if d != "/" else None
+        rows.append((d, parent, d.rsplit("/", 1)[-1], "dir", 0, len(rows) + 5, 0, *blank))
+    for path, data in files.items():
+        rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[-1], "file", len(data), len(rows) + 5, 0,
+                     *blank))
+    index._insert(rows)
+    index._finish({"fs_type": fs_type})
+    index.db.row_factory = __import__("sqlite3").Row
+    monkeypatch.setattr(timezone.files, "stream", lambda vol, disk, row: iter([files[row["path"]]]))
+    return timezone.find(SimpleNamespace(fs_type=fs_type), None, index)
 
-    def lookup(self, path):
-        found = self.lookup_all(path)
-        return found[0] if found else None
 
-
-def _windows(files, monkeypatch):
-    volume = _Volume(files)
-    monkeypatch.setattr(timezone.files, "stream", lambda vol, disk, row: iter([vol.files[row["path"]]]))
-    return timezone.windows(volume, None, volume)
-
-
-def test_windows_time_zone_from_the_system_hive(monkeypatch):
-    found = _windows({"/WINDOWS/system32/config/system": hw.hive(_system(XP_CENTRAL))}, monkeypatch)
+def test_windows_time_zone_from_the_system_hive(monkeypatch, tmp_path):
+    found, = _windows({"/WINDOWS/system32/config/system": hw.hive(_system(XP_CENTRAL))}, monkeypatch, tmp_path)
     assert found["name"] == "Central Standard Time" and found["key"] == "ControlSet001\\Control\\TimeZoneInformation"
     assert (found["standard_offset"], found["daylight_offset"], found["active_offset"]) == (-360, -300, -300)
     assert found["daylight_starts"] == "the first Sunday of April at 02:00"
@@ -105,9 +107,9 @@ def test_windows_time_zone_from_the_system_hive(monkeypatch):
     assert found["artifact"] == "/WINDOWS/system32/config/system" and found["logs"] == []
 
 
-def test_windows_follows_select_current(monkeypatch):
+def test_windows_follows_select_current(monkeypatch, tmp_path):
     rules = {**XP_CENTRAL, "Bias": (hw.REG_DWORD, -330), "TimeZoneKeyName": (hw.REG_SZ, "India Standard Time")}
-    found = _windows({"/Windows/System32/config/SYSTEM": hw.hive(_system(rules, current=2))}, monkeypatch)
+    found, = _windows({"/Windows/System32/config/SYSTEM": hw.hive(_system(rules, current=2))}, monkeypatch, tmp_path)
     assert found["control_set"] == 2 and found["name"] == "India Standard Time" and found["standard_offset"] == 330
 
 
@@ -257,3 +259,20 @@ def test_a_log_cannot_make_the_replay_allocate_more_than_the_hive_and_logs_hold(
     _, report = registry.open_hive(primary, [hw.old_log(7, {0: primary[4096:4608]}, huge)])
     assert report.applied == 0 and any("impossible hive size" in n for n in report.notes)
     assert time.perf_counter() - start < 2
+
+
+def test_every_system_hive_on_any_file_system(monkeypatch, tmp_path):
+    """A collection (KAPE's C/Windows/...), an archive's members, and Windows.old beside the current Windows: each
+    hive is a finding, whatever the volume's file system (the cdexp MCP server found a tar was skipped)."""
+    india = {**XP_CENTRAL, "Bias": (hw.REG_DWORD, -330), "TimeZoneKeyName": (hw.REG_SZ, "India Standard Time")}
+    files = {"/Windows/System32/config/SYSTEM": hw.hive(_system(india)),
+             "/Windows.old/WINDOWS/system32/config/system": hw.hive(_system(XP_CENTRAL)),
+             "/Windows/System32/config/SYSTEM.bak": b"not a hive", "/notes/system": b"not a hive either"}
+    found = _windows(files, monkeypatch, tmp_path)
+    assert [(f["artifact"], f["name"]) for f in found] == [
+        ("/Windows/System32/config/SYSTEM", "India Standard Time"),
+        ("/Windows.old/WINDOWS/system32/config/system", "Central Standard Time")]
+    kape = {"/C/Windows/System32/config/SYSTEM": hw.hive(_system(XP_CENTRAL))}
+    for fs_type in ("archive", "ext", "fat"):
+        found = [f for f in _windows(kape, monkeypatch, tmp_path, fs_type) if f["source"] == "Windows registry"]
+        assert [f["name"] for f in found] == ["Central Standard Time"], fs_type

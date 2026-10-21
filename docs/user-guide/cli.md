@@ -1008,11 +1008,15 @@ The time zone the system on a volume was set to, and the artifact it was read fr
 cdexp timezone [-v LABEL] [--json] DISK
 ```
 
-| File system | Source | What is shown |
+Every volume is searched, whatever its file system, so an archive or a collection (KAPE's `C/Windows/...`) works
+too; each Windows SYSTEM hive found (`.../System32/config/SYSTEM` at any depth, such as `Windows.old` beside the
+current Windows) is reported separately.
+
+| System | Source | What is shown |
 |---|---|---|
-| NTFS (Windows) | The SYSTEM hive: `Select\Current`, then `ControlSetNNN\Control\TimeZoneInformation` | The zone's name (`TimeZoneKeyName`, Vista and later; `StandardName` before), its standard and daylight UTC offsets, the daylight-saving rules, and the offset in effect when Windows last wrote the key (`ActiveTimeBias`), with that time |
-| ext, XFS, APFS, HFS+ (Linux, macOS) | `/etc/localtime` (or `/private/etc/localtime`) and `/etc/timezone` | The zone named by the `/etc/localtime` link, the POSIX rule at the end of the zone file, and `/etc/timezone` |
-| exFAT (USB drives, SD cards) | The UTC offset recorded with each timestamp | How many timestamps carry each offset: each is the zone of the device that wrote them |
+| Windows | The SYSTEM hive: `Select\Current`, then `ControlSetNNN\Control\TimeZoneInformation` | The zone's name (`TimeZoneKeyName`, Vista and later; `StandardName` before), its standard and daylight UTC offsets, the daylight-saving rules, and the offset in effect when Windows last wrote the key (`ActiveTimeBias`), with that time |
+| Linux, macOS | `/etc/localtime` (or `/private/etc/localtime`) and `/etc/timezone` | The zone named by the `/etc/localtime` link, the POSIX rule at the end of the zone file, and `/etc/timezone` |
+| exFAT volumes (USB drives, SD cards) | The UTC offset recorded with each timestamp | How many timestamps carry each offset: each is the zone of the device that wrote them |
 
 Times in Windows' key are shown in UTC; offsets are east of UTC (`UTC-05:00` is five hours behind).
 `TimeZoneInformation` stores its daylight-saving dates as the kernel's `TIME_FIELDS` (the weekday last), not as a
