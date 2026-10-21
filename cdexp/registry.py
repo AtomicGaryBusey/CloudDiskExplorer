@@ -89,7 +89,7 @@ def _sequences(block: bytes) -> tuple[int, int]:
     return struct.unpack_from("<II", block, 4)
 
 
-def replay(primary: bytes, logs: list[bytes]) -> tuple[bytes, Replay]:
+def replay(primary: bytes, logs: list[bytes]) -> tuple[bytes | bytearray, Replay]:
     """The hive with its transaction logs applied (`logs`: the contents of .LOG, .LOG1 and .LOG2, in any order;
     empty ones are ignored), and what was done."""
     if len(primary) < BASE_BLOCK or len(primary) > MAX_HIVE or primary[:4] != b"regf":
@@ -101,17 +101,20 @@ def replay(primary: bytes, logs: list[bytes]) -> tuple[bytes, Replay]:
     logs = [log for log in logs if len(log) > LOG_HEADER and log[:4] == b"regf"]
     new = [log for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"HvLE"]
     old = [log for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"DIRT"]
+    # A hive grows in a replay only by pages its logs carry: never allocate more than the hive and its logs hold,
+    # however large a (crafted) log says the hive bins area is.
+    limit = min(MAX_HIVE, len(primary) + sum(len(log) for log in logs))
     if new:
-        return _replay_new(primary, new, report)
+        return _replay_new(primary, new, report, limit)
     if old and report.dirty:
-        return _replay_old(primary, old, report)
+        return _replay_old(primary, old, report, limit)
     if old:
         report.format = "old"
         report.notes.append("the hive's last write finished; its log was not needed")
     return primary, report
 
 
-def _replay_new(primary: bytes, logs: list[bytes], report: Replay) -> tuple[bytes, Replay]:
+def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int) -> tuple[bytes, Replay]:
     report.format = "new"
     entries = {}
     for log in logs:
@@ -123,7 +126,7 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay) -> tuple[byte
     while expected in entries:
         _seq, bins_size, pages = entries[expected]
         end = BASE_BLOCK + bins_size
-        if end > MAX_HIVE:
+        if end > limit:
             report.notes.append(f"log entry {expected} gives an impossible hive size; replay stopped there")
             break
         if len(hive) < end:
@@ -152,7 +155,7 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay) -> tuple[byte
     elif later:
         report.notes.append(f"log entries {later[0]} to {later[-1]} were not applied: entry {expected} is missing "
                             f"or damaged")
-    return bytes(hive), report
+    return hive, report
 
 
 def _hvle_entries(log: bytes, hive_size: int, report: Replay):
@@ -180,14 +183,14 @@ def _hvle_entries(log: bytes, hive_size: int, report: Replay):
         position += size
 
 
-def _replay_old(primary: bytes, logs: list[bytes], report: Replay) -> tuple[bytes, Replay]:
+def _replay_old(primary: bytes, logs: list[bytes], report: Replay, limit: int) -> tuple[bytes, Replay]:
     report.format = "old"
     log = max(logs, key=lambda log: _sequences(log)[1])   # the log of the newest write
     if not _base_block_ok(log[:LOG_HEADER]):
         report.notes.append("the log's base block checksum does not match; it was not used")
         return primary, report
     bins_size = struct.unpack_from("<I", log, 40)[0]
-    if bins_size % 4096 or BASE_BLOCK + bins_size > MAX_HIVE:
+    if bins_size % 4096 or BASE_BLOCK + bins_size > limit:
         report.notes.append("the log gives an impossible hive size; it was not used")
         return primary, report
     vector = log[LOG_HEADER + 4:LOG_HEADER + 4 + bins_size // 4096]
@@ -207,7 +210,7 @@ def _replay_old(primary: bytes, logs: list[bytes], report: Replay) -> tuple[byte
     struct.pack_into("<II", hive, 4, seq, seq)
     struct.pack_into("<I", hive, 40, bins_size)
     report.sequence = (seq, seq)
-    return bytes(hive), report
+    return hive, report
 
 
 def open_hive(primary: bytes, logs: list[bytes] = ()):
