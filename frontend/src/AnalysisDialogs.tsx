@@ -204,6 +204,8 @@ export function AnalysisDialog({
   const [otherDisk, setOtherDisk] = useState("");
   const [otherVolume, setOtherVolume] = useState("");
   const [diffOnly, setDiffOnly] = useState<string[]>([]);
+  const [rootA, setRootA] = useState("");
+  const [rootB, setRootB] = useState("");
 
   useEffect(() => {
     if (!request) return;
@@ -230,6 +232,8 @@ export function AnalysisDialog({
     setOtherDisk("");
     setOtherVolume("");
     setDiffOnly([]);
+    setRootA("");
+    setRootB("");
     setUseFolder(false);
     setFolder(stampedFolder(home, request.disk, request.kind === "check-volume" ? "badclus" : request.kind));
     if (request.kind === "collect") {
@@ -325,7 +329,8 @@ export function AnalysisDialog({
       }
       case "diff":
         if (!otherDisk || !otherVolume) return "Choose the disk and volume to compare with.";
-        return { other_disk: otherDisk, other_volume: otherVolume, ...(diffOnly.length ? { only: diffOnly } : {}) };
+        return { other_disk: otherDisk, other_volume: otherVolume, ...(diffOnly.length ? { only: diffOnly } : {}),
+                 ...(rootA.trim() ? { root_a: rootA.trim() } : {}), ...(rootB.trim() ? { root_b: rootB.trim() } : {}) };
       case "pageranges":
         return {};
     }
@@ -652,6 +657,18 @@ export function AnalysisDialog({
                       </Dropdown>
                     </Field>
                   </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Field label="Folder in A (--root-a)" style={{ flex: 1 }}>
+                      <Input className="mono" value={rootA} placeholder="/" onChange={(_, d) => setRootA(d.value)} />
+                    </Field>
+                    <Field label="Folder in B (--root-b)" style={{ flex: 1 }}>
+                      <Input className="mono" value={rootB} placeholder="/" onChange={(_, d) => setRootB(d.value)} />
+                    </Field>
+                  </div>
+                  <span style={{ color: "var(--colorNeutralForeground3)" }}>
+                    Empty: the whole volume. A Time Machine backup is compared from its own dated folder by itself; to
+                    compare one with the Mac, give B its Data folder (/2026-10-20-165427.backup/Data).
+                  </span>
                   <Field label="Only (--only)" hint="None ticked: all changes.">
                     <div style={{ display: "flex", gap: 4 }}>
                       {DIFF_ONLY.map((c) => (

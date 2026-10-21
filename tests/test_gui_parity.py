@@ -172,6 +172,18 @@ def test_diff_and_pageranges(gui, images):
     assert _saved(gui, job, "txt") == b"0\t4096\t4096\n65536\t131072\t65536\n"
 
 
+def test_diff_from_folders_like_the_cli(gui, images):
+    job = _run(gui, "ntfs-slack", "diff", {"other_disk": "history", "other_volume": _label(gui, "history"),
+                                           "root_a": "/big", "root_b": "/"})
+    assert job["status"] == "done", job["message"]
+    expected = _cli(["diff", str(images["ntfs-slack"]), str(images["history"]), "--root-a", "/big", "--root-b", "/",
+                     "-b", _label(gui, "history")])
+    assert _saved(gui, job, "txt") == expected
+    job = _run(gui, "ntfs-slack", "diff", {"other_disk": "history", "other_volume": _label(gui, "history"),
+                                           "root_a": "/no/such/folder"})
+    assert job["status"] == "error" and "not a folder on" in job["message"], job["message"]
+
+
 def test_collect_exports_like_the_cli(gui, images, tmp_path):
     out = tmp_path / "collected"
     job = _run(gui, "ntfs-slack", "collect", {"targets": ["windows"], "output": str(out)})

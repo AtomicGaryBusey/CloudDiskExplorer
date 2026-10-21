@@ -236,6 +236,10 @@ class Sweep:
             self.shot(page, "dialog-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-"))
             opened = page.get_by_role("dialog").count() > 0
             self.record("analyses", f"{name} opens its dialog", opened)
+            if name.startswith("Compare"):
+                self.record("analyses", "Compare offers a folder on each side (--root-a, --root-b)",
+                            page.get_by_label("Folder in A (--root-a)").count() == 1
+                            and page.get_by_label("Folder in B (--root-b)").count() == 1)
             cancel = page.get_by_role("button", name="Cancel")
             (cancel.first.click() if cancel.count() else page.keyboard.press("Escape"))
             page.wait_for_timeout(300)

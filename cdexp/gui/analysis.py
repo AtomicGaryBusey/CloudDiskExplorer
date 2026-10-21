@@ -208,7 +208,7 @@ class Analyses:
             if not opts["dry_run"] and not opts["output"]:
                 raise ApiError(400, "an output folder is required (or a dry run)", "bad_output")
         elif kind == "diff":
-            opts["only"] = strings("only", DIFF_CHANGES)
+            opts.update(only=strings("only", DIFF_CHANGES), root_a=text("root_a") or None, root_b=text("root_b") or None)
         return argparse.Namespace(**opts)
 
     # -- jobs ---------------------------------------------------------------------------------------

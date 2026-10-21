@@ -3259,6 +3259,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("disk_b", help="may be the same disk as disk_a, with another volume")
     p.add_argument("--volume-a", "-a", default="auto", help="volume of disk_a (e.g. 1@vss1)")
     p.add_argument("--volume-b", "-b", default="auto")
+    p.add_argument("--root-a", metavar="FOLDER",
+                   help="compare from this folder of volume a (a Time Machine backup's own dated folder is found "
+                        "by itself; e.g. /2026-10-20-165427.backup/Data against a Mac's live Data volume)")
+    p.add_argument("--root-b", metavar="FOLDER", help="compare from this folder of volume b")
     p.add_argument("--only", action="append", choices=["added", "removed", "modified"])
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_diff)

@@ -199,7 +199,10 @@ with `cdexp unlock DISK -v LABEL`. FileVault on a Mac with Apple silicon or a T2
 keys to the Mac's Secure Enclave: such a volume cannot be unlocked from its disk, and cdexp says so. APFS snapshots
 (Time Machine's local snapshots, the sealed system volume's) are listed under their volume and open as `LABEL@snapN`,
 oldest first, each as the volume was then (`cdexp diff` compares two); a FileVault volume's snapshots open with its
-saved password. Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
+saved password. A Time Machine backup disk reads the same way, one snapshot per backup: `cdexp diff`
+compares two backups from inside their own dated folders, and `--root-a`/`--root-b` compare a backup's Data folder
+with the Mac's own volume, leaving out what Time Machine changes in every copy (its ACL and xattrs, times within 2
+microseconds). Clones and sparse files read as macOS reads them. Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
 own reading.
 
 Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files,
@@ -316,6 +319,8 @@ cdexp cp web01 /Windows/System32/config -r -o ./case42   # files + cdexp-manifes
 cdexp collect web01 -o ./case42          # triage artifact set, chosen by filesystem (see --list)
 cdexp timeline web01 -o web01.body        # then: mactime -b web01.body
 cdexp diff web01 web01 -a 3@vss1 -b 3     # what changed since the shadow copy (also: two snapshots)
+cdexp diff mac tm -a 1:apfs4 -b 1:apfs0@snap3 --root-b /2026-10-20-165427.backup/Data
+                                          # a Mac's Data volume against a Time Machine backup of it
 cdexp pageranges web01
 ```
 

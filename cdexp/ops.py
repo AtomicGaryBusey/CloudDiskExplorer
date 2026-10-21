@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1054,25 +1055,76 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
 
 # -- diff, timeline, pageranges, collect ------------------------------------------------------------
 
+# The folder a Time Machine backup keeps at the root of its snapshot on the backup disk (the live backup
+# volume has the latest one as .previous, or .inprogress during a backup).
+TM_BACKUP_FOLDER = re.compile(r"^/\d{4}-\d{2}-\d{2}-\d{6}\.(backup|previous|inprogress)$")
+TM_XATTRS = {"com.apple.system.Security", "com.apple.timemachine.private.directorycompletiondate",
+             "com.apple.finder.copy.clone.extents#N"}
+TM_TIME_SLACK = 2000   # ns
+
+
+def _diff_root(session, given: str | None) -> str:
+    """Where one side of a diff is compared from: the folder given, or a Time Machine backup's own folder."""
+    if given:
+        root = "/" + given.strip("/")
+        found = session.index.db.execute("SELECT kind FROM entries WHERE path = ? AND deleted = 0", (root,)).fetchone()
+        if root != "/" and (found is None or found["kind"] != "dir"):
+            raise SystemExit(f"not a folder on {session.volume.label}: {given}")
+        return root
+    top = [row["path"] for row in session.index.db.execute(
+        "SELECT path FROM entries WHERE parent_path = '/' AND kind = 'dir' AND deleted = 0")]
+    backups = [path for path in top if TM_BACKUP_FOLDER.match(path)]
+    return backups[0] if len(backups) == 1 else "/"
+
+
 def run_diff(a, b, opts) -> Result:
     case_insensitive = a.case_insensitive and b.case_insensitive
     same_fs =a.volume.fs_type == b.volume.fs_type
+    # Each Time Machine backup is in a folder named for its own time, so two backups are compared from inside
+    # those folders (or from folders the caller names, e.g. a backup's /<time>.backup/Data against a live volume).
+    roots = (_diff_root(a, getattr(opts, "root_a", None)), _diff_root(b, getattr(opts, "root_b", None)))
+    # A folder against a whole volume is a copy kept on another volume (a backup against the Mac): its record
+    # numbers are that volume's own, so only their paths are matched.
+    compare_refs = same_fs and (roots[0] == "/") == (roots[1] == "/")
+    # What Time Machine changes in every copy it makes, which with a backup on either side would mark every file:
+    # an ACL so backups cannot be changed by hand, xattrs of its own, and times through a lossier conversion (up
+    # to 1280 ns off, seen on macOS 27).
+    in_backup = any(TM_BACKUP_FOLDER.match("/" + root.split("/")[1]) for root in roots if root != "/")
+    ignored = TM_XATTRS if in_backup else set()
+    slack = TM_TIME_SLACK if in_backup else 0
 
-    def entries(session):
+    def same_time(x, y) -> bool:
+        return x == y or (x is not None and y is not None and abs(x - y) <= slack)
+
+    def streams(row) -> dict:
+        found = json.loads(row["streams"] or "{}")
+        return {name: size for name, size in found.items() if name not in ignored}
+
+    def relative(path: str, root: str) -> str:
+        return path if root == "/" else path[len(root):] or "/"
+
+    def entries(session, root):
         # Several live entries can share a path (a second record planted under a name already in use, or a
         # case-only twin in a case-sensitive NTFS directory): keep them all, never just the last one.
         rows = {}
-        for row in session.index.db.execute("SELECT * FROM entries WHERE deleted = 0"):
-            rows.setdefault(row["path"].lower() if case_insensitive else row["path"], []).append(row)
+        query, params = "SELECT * FROM entries WHERE deleted = 0", ()
+        if root != "/":
+            query += " AND (path = ? OR substr(path, 1, ?) = ?)"
+            params = (root, len(root) + 1, root + "/")
+        for row in session.index.db.execute(query, params):
+            path = relative(row["path"], root)
+            rows.setdefault(path.lower() if case_insensitive else path, []).append(row)
         return rows
+
+    def same_path(x, y):
+        return relative(x["path"], roots[0]) == relative(y["path"], roots[1])
 
     def pair(befores, afters):
         """(before, after) pairs for one path; an entry left without a partner was removed or added."""
         if len(befores) == 1 and len(afters) == 1:
             return [(befores[0], afters[0])]
         befores, afters, pairs = list(befores), list(afters), []
-        tests = ([lambda x, y: x["path"] == y["path"] and x["ref"] == y["ref"]] if same_fs else []) \
-            + [lambda x, y: x["path"] == y["path"]]
+        tests = ([lambda x, y: same_path(x, y) and x["ref"] == y["ref"]] if compare_refs else []) + [same_path]
         for same in tests:
             for before in list(befores):
                 after = next((y for y in afters if same(before, y)), None)
@@ -1082,7 +1134,7 @@ def run_diff(a, b, opts) -> Result:
                     afters.remove(after)
         return pairs + [(before, None) for before in befores] + [(None, after) for after in afters]
 
-    old, new = entries(a), entries(b)
+    old, new = entries(a, roots[0]), entries(b, roots[1])
     changes = []
     for key in sorted(set(old) | set(new)):
         shared = max(len(old.get(key, ())), len(new.get(key, ())))
@@ -1098,11 +1150,11 @@ def run_diff(a, b, opts) -> Result:
                     what.append(f"kind {before['kind']} -> {after['kind']}")
                 if before["size"] != after["size"]:
                     what.append(f"size {before['size']} -> {after['size']}")
-                if before["mtime"] != after["mtime"]:
+                if not same_time(before["mtime"], after["mtime"]):
                     what.append(f"modified {cli._time(before['mtime'])} -> {cli._time(after['mtime'])}")
-                if before["ref"] != after["ref"] and same_fs:
+                if before["ref"] != after["ref"] and compare_refs:
                     what.append(f"record {before['ref']} -> {after['ref']}")
-                if (before["streams"] or "{}") != (after["streams"] or "{}"):
+                if streams(before) != streams(after):
                     what.append("streams changed")
                 if what:
                     changes.append(("modified", after, "; ".join(what + ([note] if note else []))))
@@ -1121,6 +1173,15 @@ def run_diff(a, b, opts) -> Result:
 
     result = Result("diff", [("change", "change"), ("path", "path"), ("kind", "kind"), ("size", "size"),
                              ("detail", "detail")], rows, {"txt": as_text, "json": as_json}, {"counts": counts})
+    if roots != ("/", "/"):
+        result.notes.append(f"compared {a.volume.label} from {cli._printable(roots[0])} with {b.volume.label} from "
+                            f"{cli._printable(roots[1])}")
+    if ignored:
+        result.notes.append("a Time Machine backup is compared without what Time Machine changes in every copy: its "
+                            "ACL and xattrs (" + ", ".join(sorted(ignored)) + "), and times within 2 microseconds"
+                            + ("" if compare_refs else "; nor are record numbers, which are each volume's own"))
+    elif not compare_refs and same_fs:
+        result.notes.append("record numbers are not compared: a folder against a whole volume is a copy on another volume")
     result.notes.append(f"{counts['added']} added, {counts['removed']} removed, {counts['modified']} modified")
     return result
 

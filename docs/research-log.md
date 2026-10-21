@@ -640,7 +640,7 @@ disk did when that checkpoint was taken.
 
 A virtual Mac in Parallels 27 on this Apple-silicon laptop, macOS 27.0.1 (26A434) installed from Apple's restore
 image for virtual Macs (`VirtualMac2,1` in Apple's IPSW catalog, 26.6 GB, every file's CRC checked; the restore checks
-Apple's signatures). The VM and the image were deleted after. Its disk is a plain `.hds` file inside the `.hdd`
+Apple's signatures). The image was deleted after. Its disk is a plain `.hds` file inside the `.hdd`
 bundle, read as a raw image: three APFS containers (iBoot system, the main one, recovery), as on a real Mac.
 
 **Snapshots.** A setup script in the VM wrote test files and took two Time Machine local snapshots
@@ -677,7 +677,63 @@ untested. With FileVault turned off again (`fdesetup disable`, which decrypted t
 snapshots read without a key, as checked above; `fdesetup` reported encryption in progress when it was turned on, so it
 was most likely not encrypted before either (not read then).
 
-## 33. Open questions
+## 33. A Time Machine backup disk, a Mac that lost power, clones and holes (2026-10-20)
+
+The same virtual Mac, with a second, 20 GB virtual disk set as its Time Machine destination (Parallels takes only
+plain disks for a macOS VM on Apple silicon; the expanding kind is refused). Time Machine made it a case-sensitive APFS
+volume with the Backup role. One automatic backup, then a script: test files (one with an extended attribute),
+backup, changes (one file rewritten, its xattr changed, one removed, one added, bytes overwritten in another), backup.
+`tmutil listbackups` names each backup under `/Volumes/.timemachine/...`, but they are mounted only on demand; each is
+a snapshot of the backup volume (`com.apple.TimeMachine.<time>.backup`) whose root holds one folder of that name
+(`<time>.backup`), with `backup_manifest.plist`, and the copied volume inside it as `Data`. macOS's hashes were taken
+by mounting each snapshot read-only (Full Disk Access).
+
+**Reading it.** cdexp lists the three backups as `@snap1`-`@snap3` with their times; each root lists as macOS listed
+it, and every test file in both script backups matches macOS's hash, xattrs included (a missing file is "not found").
+
+**Comparing backups.** `diff` between two backups called everything removed and added (39,423 of each): every path
+starts with that backup's own folder. With one such folder at each side's root, `diff` now compares from inside them,
+and `--root-a`/`--root-b` name a folder on either side (a backup's `/<time>.backup/Data` against the Mac's Data volume).
+Comparing a backup with the local snapshot it was copied from (`@snap5` of the Data volume, 16:54:19, against the
+16:54:27 backup) then showed what Time Machine does to every copy: a `com.apple.system.Security` ACL on every file
+(so backups cannot be changed by hand), its own xattrs (`com.apple.timemachine.private.directorycompletiondate` on
+folders, `com.apple.finder.copy.clone.extents#N` on 44 files), new record numbers (another volume), and modification
+times 768, 1,024 or 1,280 ns off on 1,024 files (multiples of 256 ns: a lossier conversion); 38,373 times were
+exact. With a backup on either side these are left out (times within 2 microseconds) and the note says so; record
+numbers are not compared between a folder and a whole volume. What is left: 14,133 items Time Machine excludes
+(caches, `/private/var/folders`, downloaded system assets), two added, and 17 modified, all SQLite `-wal`/`-shm` files
+and logs whose backup is older than the snapshot's copy, by up to 21,198 s: real differences.
+
+**dissect.apfs bugs.** Indexing the Data snapshot reported 92 unreadable entries in a Spotlight index, and checking the
+diff's files found more. Three bugs, all on files macOS made in ordinary use:
+
+- A file's extents are keyed by its inode's `private_id`, which `INode.open` ignores, looking them up by the inode
+  number: a clone (`cp -c`, and many files apps save) has a `private_id` of the original's, so it failed to open
+  ("Could not find file extent for N at offset 0"): 600 of 18,196 files with data in the snapshot, 270 of 10,471 in
+  the backup. Fixed upstream in a562676392 ("Small bug fixes (#8)", merged 2026-06-18, after the 1.1 release).
+- The DIR_STATS_KEY extended field (type 10) is parsed as the 32-byte `j_dir_stats_val`, but it holds 8 bytes (all 92
+  had `x_size` 8, flags 0x22): the inode could not be read at all. Fixed in the same upstream commit.
+- A hole in a sparse file is an extent at physical block 0, and `FileStream._read` reads that block as it is: the hole
+  came back as the container superblock (its checksum, then object ID 1). Not fixed upstream (main reads the same).
+
+`cdexp/apfsfix.py` fixes all three; the index schema is now 16, so APFS indexes are rebuilt. Checked against macOS: of
+the 933 snapshot files the first two bugs touched, macOS hashed 645 and all match (36 differed before the hole fix,
+all Spotlight index files with holes); the other 288 are inside data vaults (`UF_DATAVAULT`, 0x80, on a parent
+folder, such as `com.apple.SharedWebCredentials` under `/private/var/folders`), which not even root with Full Disk
+Access may read. All 270 backup files match. `apfs-clones.tar.xz` (216 KB) is a 20 MB image macOS made on this laptop
+with two clones, a clone changed in one block, and sparse files (`make-apfs-clones.sh`); on dissect.apfs 1.1 every
+clone fails and the sparse file reads wrong.
+
+**Power lost mid-write.** A script in the VM wrote files with known contents (`fN.bin`, 64 KiB, to a temporary name
+then renamed), overwrote a 16-byte record per round in one file, and wrote its round to a counter, about 50 rounds a
+second and never synced, until the VM was powered off (`prlctl stop --kill`) at round 1,148 or a little after. Read
+with the VM off: 1,075 files, `f1` to `f1075` with no gap, every one byte-correct, no temporary file left, the counter
+at 1074; the overwritten file has records up to round 1,154, all well-formed: APFS writes file data that no snapshot
+or clone shares in place, while names and sizes follow the last checkpoint. macOS, booted after, saw the same: the
+same 1,075 files, counter, last record and SHA-256s of the overwritten file and of all 1,075 files together. (cdexp's
+two hashes were taken while the VM was booting; the folder's listing and contents had been checked with it off.)
+
+## 34. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

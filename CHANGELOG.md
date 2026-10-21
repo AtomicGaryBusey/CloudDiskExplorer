@@ -5,6 +5,20 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Time Machine backups; APFS clones and sparse files
+- **New:** a Time Machine backup disk reads like any APFS volume, each backup a snapshot (`@snapN`) with its time.
+  `diff` between two backups compares from inside their own dated folders (it called every file removed and added),
+  and `--root-a`/`--root-b` (Folder in A/B in the GUI's Compare) compare from a folder on either side, such as a
+  backup's `/<time>.backup/Data` against the Mac's Data volume. With a backup on either side, what Time Machine changes
+  in every copy is left out: its ACL and xattrs, and times within 2 microseconds. Checked on a backup disk macOS 27
+  wrote: every test file in each backup as macOS read it.
+- **Fixed:** APFS clones (`cp -c`, Finder's Duplicate, many files apps save) failed to open ("Could not find file
+  extent"), files with a DIR_STATS_KEY field were left out of the index, and holes in sparse files read as the
+  container's superblock instead of zeros: dissect.apfs 1.1 bugs, the first two fixed upstream but not released. On a
+  macOS 27 Data volume, 933 files were affected; all that macOS itself may read match its hashes. APFS indexes are
+  rebuilt (schema 16).
+- A Mac that lost power mid-write reads as macOS reads it when it starts again (checked on a virtual Mac).
+
 ### APFS snapshots, and a Mac system disk
 - **New:** APFS snapshots (Time Machine's local snapshots, a sealed system volume's) are listed under their volume in
   `info` and the GUI, with name and creation time, and open as `LABEL@snapN`, oldest first, as the volume was then:
