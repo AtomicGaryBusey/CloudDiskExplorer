@@ -1,0 +1,257 @@
+"""Windows registry hives: keys and values, with the hive's transaction logs replayed in memory.
+
+A hive file ("regf") is a 4 KiB base block followed by hive bins. Windows writes changes to a transaction log first
+and to the hive later, so the newest data can be only in the log:
+
+- Windows XP to 8 (the old format, a "DIRT" dirty vector in SYSTEM.LOG / .LOG1): the log holds every 512-byte page
+  that a write in progress changed. It is needed only when that write did not finish, which the hive shows by
+  different primary and secondary sequence numbers in its base block.
+- Windows 8.1 and later (the new format, "HvLE" log entries in .LOG1 and .LOG2): the hive is written lazily, so
+  even a hive whose sequence numbers match can lag behind its logs. Each entry carries a sequence number, the dirty
+  pages it wrote, and two Marvin32 hashes. Entries are applied in sequence order from the hive's secondary sequence
+  number, each only if both hashes check, stopping at the first entry that does not follow or does not check.
+
+Nothing is written to the evidence: the replay works on a copy in memory. Hives are parsed by dissect.regf. The
+rules above follow Maxim Suhanov's "Windows registry file format specification"; regipy's recovery code (MIT) was
+read for comparison, and regipy is the independent reader the tests check this module against.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass, field
+
+BASE_BLOCK = 4096
+LOG_HEADER = 512                     # a log file starts with a copy of the base block's first 512 bytes
+MAX_HIVE = 1 << 31                   # the format's own limit (offsets are 32-bit, hive bins data below 2 GiB)
+HVLE_HEADER = 40
+MARVIN_SEED = 0x82EF4D887A4E55C5     # the seed Windows uses for HvLE log entries
+
+TYPES = {0: "REG_NONE", 1: "REG_SZ", 2: "REG_EXPAND_SZ", 3: "REG_BINARY", 4: "REG_DWORD", 5: "REG_DWORD_BIG_ENDIAN",
+         6: "REG_LINK", 7: "REG_MULTI_SZ", 8: "REG_RESOURCE_LIST", 9: "REG_FULL_RESOURCE_DESCRIPTOR",
+         10: "REG_RESOURCE_REQUIREMENTS_LIST", 11: "REG_QWORD"}
+
+
+class HiveError(Exception):
+    """A hive or transaction log that cannot be read."""
+
+
+@dataclass
+class Replay:
+    """What replaying the transaction logs did."""
+    dirty: bool                              # the hive's sequence numbers differ (a write did not finish)
+    format: str | None = None                # "old" (DIRT), "new" (HvLE) or None (no usable log)
+    applied: int = 0                         # entries (new format) or pages (old format) applied
+    sequence: tuple[int, int] = (0, 0)       # the hive's sequence numbers after replay
+    notes: list[str] = field(default_factory=list)
+
+
+def _rotl(x: int, n: int) -> int:
+    return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
+
+
+def marvin32(data: bytes, seed: int = MARVIN_SEED) -> int:
+    """Marvin32, as Windows computes it for HvLE log entries: a 64-bit value, (state 1 << 32) | state 0."""
+    p0, p1 = seed & 0xFFFFFFFF, seed >> 32
+
+    def block(p0, p1):
+        p1 ^= p0
+        p0 = (_rotl(p0, 20) + p1) & 0xFFFFFFFF
+        p1 = _rotl(p1, 9) ^ p0
+        p0 = (_rotl(p0, 27) + p1) & 0xFFFFFFFF
+        p1 = _rotl(p1, 19)
+        return p0, p1
+
+    whole = len(data) // 4 * 4
+    for (word,) in struct.iter_unpack("<I", data[:whole]):
+        p0 = (p0 + word) & 0xFFFFFFFF
+        p0, p1 = block(p0, p1)
+    rest = data[whole:]
+    final = 0x80 << (8 * len(rest)) | int.from_bytes(rest, "little")
+    p0 = (p0 + final) & 0xFFFFFFFF
+    p0, p1 = block(p0, p1)
+    p0, p1 = block(p0, p1)
+    return p1 << 32 | p0
+
+
+def _base_block_ok(block: bytes) -> bool:
+    """A base block's signature and XOR checksum (of its first 508 bytes, as 127 32-bit words)."""
+    if len(block) < 512 or block[:4] != b"regf":
+        return False
+    checksum = 0
+    for (word,) in struct.iter_unpack("<I", block[:508]):
+        checksum ^= word
+    checksum = {0: 1, 0xFFFFFFFF: 0xFFFFFFFE}.get(checksum, checksum)
+    return checksum == struct.unpack_from("<I", block, 508)[0]
+
+
+def _sequences(block: bytes) -> tuple[int, int]:
+    return struct.unpack_from("<II", block, 4)
+
+
+def replay(primary: bytes, logs: list[bytes]) -> tuple[bytes, Replay]:
+    """The hive with its transaction logs applied (`logs`: the contents of .LOG, .LOG1 and .LOG2, in any order;
+    empty ones are ignored), and what was done."""
+    if len(primary) < BASE_BLOCK or len(primary) > MAX_HIVE or primary[:4] != b"regf":
+        raise HiveError("not a registry hive (no regf base block)")
+    seq1, seq2 = _sequences(primary)
+    report = Replay(dirty=seq1 != seq2, sequence=(seq1, seq2))
+    if not _base_block_ok(primary):
+        report.notes.append("the hive's base block checksum does not match")
+    logs = [log for log in logs if len(log) > LOG_HEADER and log[:4] == b"regf"]
+    new = [log for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"HvLE"]
+    old = [log for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"DIRT"]
+    if new:
+        return _replay_new(primary, new, report)
+    if old and report.dirty:
+        return _replay_old(primary, old, report)
+    if old:
+        report.format = "old"
+        report.notes.append("the hive's last write finished; its log was not needed")
+    return primary, report
+
+
+def _replay_new(primary: bytes, logs: list[bytes], report: Replay) -> tuple[bytes, Replay]:
+    report.format = "new"
+    entries = {}
+    for log in logs:
+        for entry in _hvle_entries(log, len(primary), report):
+            entries.setdefault(entry[0], entry)
+    hive = bytearray(primary)
+    expected = report.sequence[1]
+    bins_size = None
+    while expected in entries:
+        _seq, bins_size, pages = entries[expected]
+        end = BASE_BLOCK + bins_size
+        if end > MAX_HIVE:
+            report.notes.append(f"log entry {expected} gives an impossible hive size; replay stopped there")
+            break
+        if len(hive) < end:
+            hive.extend(bytes(end - len(hive)))   # the hive grew: its new bins are only in the log
+        for offset, data in pages:
+            if BASE_BLOCK + offset + len(data) > end:
+                report.notes.append(f"log entry {expected} writes past the hive's end; replay stopped there")
+                bins_size = None
+                break
+            hive[BASE_BLOCK + offset:BASE_BLOCK + offset + len(data)] = data
+        else:
+            report.applied += 1
+            expected += 1
+            continue
+        break
+    if report.applied:
+        struct.pack_into("<II", hive, 4, expected - 1, expected - 1)
+        struct.pack_into("<I", hive, 40, entries[expected - 1][1])
+        report.sequence = (expected - 1, expected - 1)
+        del hive[BASE_BLOCK + entries[expected - 1][1]:]
+    later = sorted(seq for seq in entries if seq > expected)
+    if later and not report.applied:
+        report.notes.append(f"the logs hold entries {later[0]} to {later[-1]}, which do not follow the hive's "
+                            f"secondary sequence number ({report.sequence[1]}), so none was applied; Windows may have "
+                            f"rewritten the hive since (applying them anyway can roll it back)")
+    elif later:
+        report.notes.append(f"log entries {later[0]} to {later[-1]} were not applied: entry {expected} is missing "
+                            f"or damaged")
+    return bytes(hive), report
+
+
+def _hvle_entries(log: bytes, hive_size: int, report: Replay):
+    """(sequence, hive bins data size, [(offset in hive bins data, bytes)]) for each log entry whose hashes check."""
+    position = LOG_HEADER
+    while position + HVLE_HEADER <= len(log) and log[position:position + 4] == b"HvLE":
+        size, _flags, sequence, bins_size, count, hash1, hash2 = struct.unpack_from("<IIIIIQQ", log, position + 4)
+        if size < HVLE_HEADER or size % 512 or position + size > len(log):
+            report.notes.append(f"log entry {sequence}: bad size {size}; the rest of that log was not read")
+            return
+        body = log[position:position + size]
+        if marvin32(body[:32]) != hash2 or marvin32(body[HVLE_HEADER:]) != hash1:
+            report.notes.append(f"log entry {sequence}: its hash does not match; it and the entries after it in that "
+                                f"log were not used")
+            return
+        refs, data_at = [], HVLE_HEADER + 8 * count
+        for i in range(count):
+            offset, length = struct.unpack_from("<II", body, HVLE_HEADER + 8 * i)
+            if data_at + length > size:
+                report.notes.append(f"log entry {sequence}: its pages run past the entry; not used")
+                return
+            refs.append((offset, body[data_at:data_at + length]))
+            data_at += length
+        yield sequence, bins_size, refs
+        position += size
+
+
+def _replay_old(primary: bytes, logs: list[bytes], report: Replay) -> tuple[bytes, Replay]:
+    report.format = "old"
+    log = max(logs, key=lambda log: _sequences(log)[1])   # the log of the newest write
+    if not _base_block_ok(log[:LOG_HEADER]):
+        report.notes.append("the log's base block checksum does not match; it was not used")
+        return primary, report
+    bins_size = struct.unpack_from("<I", log, 40)[0]
+    if bins_size % 4096 or BASE_BLOCK + bins_size > MAX_HIVE:
+        report.notes.append("the log gives an impossible hive size; it was not used")
+        return primary, report
+    vector = log[LOG_HEADER + 4:LOG_HEADER + 4 + bins_size // 4096]
+    pages_at = -(-(LOG_HEADER + 4 + len(vector)) // 512) * 512
+    hive = bytearray(primary[:BASE_BLOCK + bins_size].ljust(BASE_BLOCK + bins_size, b"\0"))
+    page = 0
+    for bit in range(len(vector) * 8):
+        if vector[bit // 8] >> (bit % 8) & 1:
+            data = log[pages_at + 512 * page:pages_at + 512 * (page + 1)]
+            if len(data) < 512:
+                report.notes.append("the log ends before its last dirty page; the replay is incomplete")
+                break
+            hive[BASE_BLOCK + 512 * bit:BASE_BLOCK + 512 * (bit + 1)] = data
+            page += 1
+    report.applied = page
+    seq = _sequences(log)[1]
+    struct.pack_into("<II", hive, 4, seq, seq)
+    struct.pack_into("<I", hive, 40, bins_size)
+    report.sequence = (seq, seq)
+    return bytes(hive), report
+
+
+def open_hive(primary: bytes, logs: list[bytes] = ()):
+    """(dissect.regf RegistryHive, Replay) for a hive's contents and its logs' contents."""
+    import io
+
+    from dissect.regf import regf
+
+    data, report = replay(primary, list(logs))
+    try:
+        return regf.RegistryHive(io.BytesIO(data)), report
+    except Exception as exc:
+        raise HiveError(f"the hive cannot be parsed: {type(exc).__name__}: {exc}") from None
+
+
+def filetime_ns(timestamp) -> int | None:
+    """A dissect.regf key timestamp (a datetime) as nanoseconds since 1970."""
+    if timestamp is None:
+        return None
+    return int(timestamp.timestamp()) * 1_000_000_000 + timestamp.microsecond * 1000
+
+
+def value_json(value) -> dict:
+    """A value as {name, type, data}: strings and numbers as they are, binary data as hex."""
+    try:
+        data = value.value
+    except Exception as exc:
+        return {"name": value.name, "type": TYPES.get(value.type, str(value.type)), "error": str(exc)}
+    if isinstance(data, (bytes, bytearray)):
+        data = bytes(data).hex()
+    return {"name": value.name, "type": TYPES.get(value.type, str(value.type)), "data": data}
+
+
+def key_json(hive, path: str, limit: int = 10000) -> dict:
+    """A key's last-write time, values and subkeys. `path` uses backslashes or slashes; "" is the root."""
+    parts = [p for p in path.replace("/", "\\").split("\\") if p]
+    try:
+        key = hive.open("\\".join(parts)) if parts else hive.root()
+    except Exception:
+        raise KeyError(path) from None
+    subkeys = []
+    for i, sub in enumerate(key.subkeys()):
+        if i >= limit:
+            break
+        subkeys.append({"name": sub.name, "written": filetime_ns(sub.timestamp)})
+    values = [value_json(v) for i, v in zip(range(limit), key.values())]
+    return {"path": "\\".join(parts), "written": filetime_ns(key.timestamp), "subkeys": subkeys, "values": values}

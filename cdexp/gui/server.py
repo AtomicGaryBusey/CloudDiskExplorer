@@ -51,6 +51,9 @@ from .state import MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, e
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
+FEATURES = ["find-filters", "timezone", "registry"]   # GET /api/info: what this server offers beyond the original API
+MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
+HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
 LS_LIMIT = 10000  # entries per page of a directory listing
 TICKET_SECONDS = 60
 LAUNCH_FILE_SECONDS = 15  # how long the browser launch page (which holds the token) exists
@@ -100,6 +103,7 @@ class App:
         self.lock = threading.Lock()
         # ticket -> (expiry, disk, volume, path, ref, stream, variant)
         self._tickets: dict[str, tuple] = {}
+        self._hives: dict[tuple, tuple] = {}   # (disk, volume, hive path, ref) -> (dissect hive, Replay)
 
     # -- download tickets --------------------------------------------------------------------
 
@@ -538,6 +542,71 @@ class App:
             results = [{**entry_json(row, fs_type), "stream": stream} if stream else entry_json(row, fs_type)
                        for _, stream, row in found[:FIND_LIMIT]]
         return results, len(found) > FIND_LIMIT
+
+    # -- time zone and registry -----------------------------------------------------------------
+
+    def timezone(self, name, label) -> dict:
+        """`cdexp timezone`: the zone the system on this volume was set to, and where that was read."""
+        from .. import registry, timezone
+
+        state = self.volume(name, label)
+        with state.fs_lock, state.index_lock:
+            volume = state.open_volume()
+            index = state.require_index()
+            try:
+                found = timezone.find(volume, state.disk_state.disk, index)
+            except (timezone.TimezoneError, registry.HiveError, files.ContentsUnavailable) as exc:
+                raise ApiError(422, scrub(str(exc)), "unreadable") from None
+        return {"volume": label, "fs_type": volume.fs_type, "found": found}
+
+    def registry_key(self, name, label, query) -> dict:
+        """`cdexp reg`: a key of a hive file on this volume, with the hive's transaction logs replayed."""
+        from .. import registry
+
+        state = self.volume(name, label)
+        hive_path = str(query.get("hive", "")).strip()
+        if not hive_path:
+            raise ApiError(400, "hive (the path of a hive file) is required", "bad_request")
+        with state.fs_lock, state.index_lock:
+            index = state.require_index()
+            row = resolve_entry(index, hive_path, None)
+            if row is None and index.meta().get("fs_type") in ("ntfs", "fat", "exfat", "refs"):
+                rows = index.lookup_all(hive_path, case_insensitive=True)   # Windows paths ignore case
+                row = next((r for r in rows if not r["deleted"]), rows[0] if rows else None)
+            if row is None:
+                raise ApiError(404, f"not found: {hive_path}", "not_found")
+            if row["kind"] != "file":
+                raise ApiError(400, f"{row['path']} is a {row['kind']}, not a hive file", "bad_request")
+            if row["size"] > MAX_HIVE:
+                raise ApiError(422, f"{row['path']} is larger than {MAX_HIVE} bytes", "unreadable")
+            cache_key = (name, label, row["path"], row["ref"])
+            cached = self._hives.pop(cache_key, None)
+            if cached is None:
+                volume = state.open_volume()
+                disk = state.disk_state.disk
+                try:
+                    primary = b"".join(files.stream(volume, disk, row))
+                    logs = []
+                    for suffix in (".LOG", ".LOG1", ".LOG2"):
+                        found = [r for r in index.lookup_all(row["path"] + suffix, case_insensitive=True)
+                                 if not r["deleted"] and r["kind"] == "file" and 0 < r["size"] <= MAX_HIVE]
+                        if found:
+                            logs.append(b"".join(files.stream(volume, disk, found[0])))
+                    cached = registry.open_hive(primary, logs)
+                except (registry.HiveError, files.ContentsUnavailable) as exc:
+                    raise ApiError(422, scrub(str(exc)), "unreadable") from None
+            self._hives[cache_key] = cached
+            while len(self._hives) > HIVE_CACHE:
+                self._hives.pop(next(iter(self._hives)))
+        hive, replayed = cached
+        try:
+            key = registry.key_json(hive, str(query.get("key", "")))
+        except KeyError:
+            raise ApiError(404, f"no key {query.get('key')!r} in {row['path']}", "no_key") from None
+        key["hive"] = row["path"]
+        key["replay"] = {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied,
+                         "notes": replayed.notes}
+        return key
 
     def held_key(self, account: str) -> str | None:
         held = self.storage_keys.get(account.lower())
@@ -1027,7 +1096,7 @@ class Handler(BaseHTTPRequestHandler):
                 from ..about import as_json
 
                 return self._json(200, {"version": __version__, "find_limit": FIND_LIMIT, "ls_limit": LS_LIMIT,
-                                        "home": str(Path.home()), "about": as_json()})
+                                        "home": str(Path.home()), "about": as_json(), "features": FEATURES})
             case ("GET", "disks"):
                 return self._json(200, app.list_disks())
             case ("POST", "disks"):
@@ -1047,6 +1116,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0"})
             case ("GET", "disks", name, "volumes", label, "entry"):
                 return self._json(200, app.entry(name, label, query))
+            case ("GET", "disks", name, "volumes", label, "timezone"):
+                return self._json(200, app.timezone(name, label))
+            case ("GET", "disks", name, "volumes", label, "registry"):
+                return self._json(200, app.registry_key(name, label, query))
             case ("GET", "disks", name, "volumes", label, "find"):
                 rows, truncated = app.find(name, label, query)
                 return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0"})

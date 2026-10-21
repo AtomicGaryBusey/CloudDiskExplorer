@@ -1574,6 +1574,121 @@ def cmd_find(args):
     session.close()
 
 
+def timezone_lines(finding: dict) -> list[str]:
+    """A `timezone` finding as text lines (CLI and GUI result views)."""
+    from .timezone import utc_offset
+
+    def offset(minutes):
+        return utc_offset(minutes) if isinstance(minutes, int) else "-"
+
+    lines = [f"source:          {finding['source']}, {_printable(finding['artifact'] or '-')}"]
+    if finding["source"] == "Windows registry":
+        lines.append(f"time zone:       {_printable(str(finding['name']))}")
+        lines.append(f"standard time:   {offset(finding['standard_offset'])}"
+                     f" ({_printable(str(finding['standard_name']))})")
+        if finding["daylight_starts"]:
+            lines.append(f"daylight time:   {offset(finding['daylight_offset'])}"
+                         f" ({_printable(str(finding['daylight_name']))}), from {finding['daylight_starts']}"
+                         f" to {finding['standard_starts'] or '-'}")
+        else:
+            lines.append("daylight time:   none (no daylight-saving rule)")
+        lines.append(f"in effect:       {offset(finding['active_offset'])} when the key was last written "
+                     f"({_time(finding['written'])})")
+        lines.append(f"key:             {finding['key']}")
+        if finding.get("dynamic_daylight_disabled"):
+            lines.append("note:            automatic daylight-saving adjustment was turned off")
+        if finding.get("real_time_is_universal") is not None:
+            lines.append(f"note:            RealTimeIsUniversal = {int(finding['real_time_is_universal'])} (the "
+                         f"hardware clock {'is' if finding['real_time_is_universal'] else 'is not'} kept in UTC)")
+        replay = finding["replay"]
+        logs = ", ".join(_printable(p.rsplit("/", 1)[-1]) for p in finding["logs"]) or "none"
+        state = ("the hive's last write did not finish" if replay["dirty"] else "the hive was clean")
+        done = (f"{replay['applied']} {'entries' if replay['format'] == 'new' else 'pages'} replayed"
+                if replay["applied"] else "nothing replayed")
+        lines.append(f"transaction logs: {logs}; {state}; {done}")
+        lines += [f"note:            {_printable(n)}" for n in replay["notes"]]
+    elif finding["source"] == "exFAT timestamps":
+        lines.append("time zones:      the UTC offset each writer recorded with its timestamps (no zone name):")
+        for minutes, count in finding["offsets"].items():
+            lines.append(f"                 {utc_offset(int(minutes)):<10} {count} timestamps")
+        if finding["without_offset"]:
+            lines.append(f"                 {'none':<10} {finding['without_offset']} timestamps (the writer recorded "
+                         f"local time without its offset)")
+    else:
+        lines.append(f"time zone:       {_printable(str(finding['name'] or '-'))}")
+        if finding.get("link"):
+            lines.append(f"link:            {_printable(finding['artifact'])} -> {_printable(finding['link'])}")
+        if finding.get("rule"):
+            lines.append(f"POSIX rule:      {_printable(finding['rule'])}")
+        if finding.get("timezone_file") is not None:
+            lines.append(f"/etc/timezone:   {_printable(finding['timezone_file'])}")
+    lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
+    return lines
+
+
+def cmd_timezone(args):
+    """The time zone the system on a volume was set to, with the artifact it came from."""
+    from . import registry, timezone
+
+    session = Session(args)
+    try:
+        found = timezone.find(session.volume, session.disk, session.index)
+    except (timezone.TimezoneError, registry.HiveError) as exc:
+        raise SystemExit(f"volume {session.volume.label}: {exc}")
+    if args.json:
+        print(json.dumps({"volume": session.volume.label, "fs_type": session.volume.fs_type, "found": found},
+                         indent=2))
+    elif not found:
+        print(f"volume {session.volume.label} ({session.volume.fs_type}): no time zone setting found (looked for "
+              f"a Windows SYSTEM hive, /etc/localtime and /etc/timezone)")
+    for finding in found if not args.json else ():
+        print(f"volume {session.volume.label} ({session.volume.fs_type})")
+        for line in timezone_lines(finding):
+            print(f"  {line}")
+    session.close()
+
+
+def cmd_reg(args):
+    """A registry key in a hive file on the volume: its last-write time, subkeys and values."""
+    from . import registry
+
+    session = Session(args)
+    row = session.entry(args.hive)
+    if row["kind"] != "file":
+        raise SystemExit(f"{_printable(args.hive)} is a {row['kind']}, not a hive file")
+    if row["size"] > 2 << 30:
+        raise SystemExit(f"{_printable(args.hive)} is too large to be a registry hive")
+    primary = b"".join(files.stream(session.volume, session.disk, row))
+    logs = []
+    for suffix in (".LOG", ".LOG1", ".LOG2"):
+        if session._exists(row["path"] + suffix):
+            log_row = session.entry(row["path"] + suffix)
+            if log_row["kind"] == "file" and log_row["size"]:
+                logs.append(b"".join(files.stream(session.volume, session.disk, log_row)))
+    try:
+        hive, replayed = registry.open_hive(primary, logs)
+        key = registry.key_json(hive, args.key or "")
+    except registry.HiveError as exc:
+        raise SystemExit(f"{_printable(args.hive)}: {exc}")
+    except KeyError:
+        raise SystemExit(f"{_printable(args.hive)}: no key {_printable(args.key)}")
+    key["replay"] = {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied,
+                     "notes": replayed.notes}
+    if args.json:
+        print(json.dumps(key, indent=2, default=str))
+    else:
+        print(f"key {_printable(key['path'] or '(root)')}  written {_time(key['written'])}")
+        for sub in key["subkeys"]:
+            print(f"  {_time(sub['written'])}  {_printable(sub['name'])}\\")
+        for value in key["values"]:
+            data = value.get("data", value.get("error"))
+            shown = _printable(json.dumps(data, ensure_ascii=False) if not isinstance(data, str) else data)
+            print(f"  {value['type']:<14} {_printable(value['name'] or '(default)')} = {shown[:400]}")
+        for note in replayed.notes:
+            log(f"note: {_printable(note)}")
+    session.close()
+
+
 def cmd_cat(args):
     session = Session(args)
     entry, ads, attr_type = session.entry_and_stream(args.path)
@@ -3291,6 +3406,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--before-recall", action="store_true",
                    help="NTFS Data Deduplication: a file written to since it was optimized, as the chunk store "
                         "holds it (the ranges written since as they were before)")
+
+    p = disk_command("timezone", cmd_timezone, "the time zone the system on a volume was set to (Windows registry, "
+                                               "/etc/localtime, /etc/timezone), and where that was read")
+    p.add_argument("--json", action="store_true", help="print the findings as JSON")
+
+    p = disk_command("reg", cmd_reg, "read a key of a registry hive file on the volume (transaction logs replayed)")
+    p.add_argument("hive", help="the hive file, e.g. /Windows/System32/config/SYSTEM")
+    p.add_argument("key", nargs="?", default="", help=r"key path, e.g. 'Select' or 'ControlSet001\Control' (default: "
+                                                      "the root key)")
+    p.add_argument("--json", action="store_true", help="print the key as JSON")
 
     p = disk_command("stat", cmd_stat, "show all metadata for one entry")
     p.add_argument("path")

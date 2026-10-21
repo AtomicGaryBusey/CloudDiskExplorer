@@ -1,0 +1,245 @@
+"""Registry hives (cdexp/registry.py) and the Windows time zone (cdexp/timezone.py).
+
+Hives come from tests/hivewriter.py. regipy, an independent reader, checks that they are well formed, so a test
+does not only agree with the writer. The time zone values were taken from real Windows hives (NIST CFReDS's Hacking
+Case, Windows XP, and Digital Corpora's NPS 2011 Drug Traffic image, Windows 7); see docs/research-log.md.
+"""
+
+import struct
+
+import pytest
+
+import hivewriter as hw
+from cdexp import registry, timezone
+
+FILETIME_2004 = 127374096027494704      # 2004-08-19 17:20:02.749 UTC, the Hacking Case key's last write
+
+
+def _system(rules: dict, current: int = 1) -> hw.Key:
+    root = hw.Key("CMI-CreateHive{2A7FB991-7BBE-4F9D-B91E-7CB51D4737F5}")
+    root.key("Select").value("Current", hw.REG_DWORD, current).value("Default", hw.REG_DWORD, current)
+    tz = root.key(f"ControlSet{current:03}").key("Control").key("TimeZoneInformation", FILETIME_2004)
+    for name, (kind, data) in rules.items():
+        tz.value(name, kind, data)
+    return root
+
+
+XP_CENTRAL = {   # the Hacking Case laptop's values, as Windows XP wrote them
+    "Bias": (hw.REG_DWORD, 360), "StandardName": (hw.REG_SZ, "Central Standard Time"),
+    "StandardBias": (hw.REG_DWORD, 0), "StandardStart": (hw.REG_BINARY, bytes.fromhex("00000a00050002000000000000000000")),
+    "DaylightName": (hw.REG_SZ, "Central Daylight Time"), "DaylightBias": (hw.REG_DWORD, -60),
+    "DaylightStart": (hw.REG_BINARY, bytes.fromhex("00000400010002000000000000000000")),
+    "ActiveTimeBias": (hw.REG_DWORD, 300)}
+
+
+def test_the_writer_makes_hives_regipy_reads(tmp_path):
+    from regipy.registry import RegistryHive
+
+    path = tmp_path / "SYSTEM"
+    path.write_bytes(hw.hive(_system(XP_CENTRAL)))
+    key = RegistryHive(str(path)).get_key("\\ControlSet001\\Control\\TimeZoneInformation")
+    assert {v.name: v.value for v in key.iter_values()}["StandardName"] == "Central Standard Time"
+
+
+def test_key_json_reads_values_and_times():
+    hive, report = registry.open_hive(hw.hive(_system(XP_CENTRAL)))
+    key = registry.key_json(hive, "ControlSet001/Control/TimeZoneInformation")
+    values = {v["name"]: v for v in key["values"]}
+    assert values["Bias"] == {"name": "Bias", "type": "REG_DWORD", "data": 360}
+    assert values["StandardStart"]["type"] == "REG_BINARY" and values["StandardStart"]["data"].startswith("00000a00")
+    assert key["written"] == (FILETIME_2004 - 116444736000000000) * 100 // 1000 * 1000
+    assert [s["name"] for s in registry.key_json(hive, "")["subkeys"]] == ["Select", "ControlSet001"]
+    assert not report.dirty and report.applied == 0
+    with pytest.raises(KeyError):
+        registry.key_json(hive, "ControlSet002")
+
+
+def test_transition_rules_are_time_fields_not_systemtime():
+    """TimeZoneInformation's dates put the weekday last (TIME_FIELDS); the TZI value's put it third (SYSTEMTIME).
+    Both describe the US rules before 2007 here."""
+    assert timezone.transition_rule(bytes.fromhex("00000400010002000000000000000000")) == "the first Sunday of April at 02:00"
+    assert timezone.transition_rule(bytes.fromhex("00000400000001000200000000000000"), "systemtime") == \
+        "the first Sunday of April at 02:00"
+    friday = struct.pack("<8H", 0, 3, 5, 2, 0, 0, 0, 5)       # TIME_FIELDS: the last Friday of March at 02:00
+    assert timezone.transition_rule(friday) == "the last Friday of March at 02:00"
+    assert timezone.transition_rule(bytes(16)) is None
+    assert timezone.transition_rule(struct.pack("<8H", 2011, 4, 1, 2, 0, 0, 0, 0)) == "2011-04-01 02:00 (that year only)"
+    assert timezone.transition_rule(struct.pack("<8H", 0, 13, 1, 2, 0, 0, 0, 0)).startswith("invalid")
+
+
+def test_utc_offsets():
+    assert [timezone.utc_offset(m) for m in (0, -360, 330, -210, 765)] == \
+        ["UTC", "UTC-06:00", "UTC+05:30", "UTC-03:30", "UTC+12:45"]
+
+
+class _Volume:
+    """A volume whose files are in memory, with the index calls timezone.py makes."""
+    fs_type = "ntfs"
+
+    def __init__(self, files: dict[str, bytes]):
+        self.files = files
+
+    def lookup_all(self, path, case_insensitive=False):
+        for name, data in self.files.items():
+            if name.lower() == path.lower():
+                return [{"path": name, "size": len(data), "deleted": 0, "kind": "file", "link": None}]
+        return []
+
+    def lookup(self, path):
+        found = self.lookup_all(path)
+        return found[0] if found else None
+
+
+def _windows(files, monkeypatch):
+    volume = _Volume(files)
+    monkeypatch.setattr(timezone.files, "stream", lambda vol, disk, row: iter([vol.files[row["path"]]]))
+    return timezone.windows(volume, None, volume)
+
+
+def test_windows_time_zone_from_the_system_hive(monkeypatch):
+    found = _windows({"/WINDOWS/system32/config/system": hw.hive(_system(XP_CENTRAL))}, monkeypatch)
+    assert found["name"] == "Central Standard Time" and found["key"] == "ControlSet001\\Control\\TimeZoneInformation"
+    assert (found["standard_offset"], found["daylight_offset"], found["active_offset"]) == (-360, -300, -300)
+    assert found["daylight_starts"] == "the first Sunday of April at 02:00"
+    assert found["standard_starts"] == "the last Sunday of October at 02:00"
+    assert found["artifact"] == "/WINDOWS/system32/config/system" and found["logs"] == []
+
+
+def test_windows_follows_select_current(monkeypatch):
+    rules = {**XP_CENTRAL, "Bias": (hw.REG_DWORD, -330), "TimeZoneKeyName": (hw.REG_SZ, "India Standard Time")}
+    found = _windows({"/Windows/System32/config/SYSTEM": hw.hive(_system(rules, current=2))}, monkeypatch)
+    assert found["control_set"] == 2 and found["name"] == "India Standard Time" and found["standard_offset"] == 330
+
+
+def _dirty(primary: bytes, change: bytes, to: bytes) -> tuple[bytes, int, bytes]:
+    """(the hive with `change` replaced by `to` in its bins, the 512-byte page that changed, that page)."""
+    bins = bytearray(primary[registry.BASE_BLOCK:])
+    at = bytes(bins).index(change)
+    bins[at:at + len(to)] = to
+    page = at // 512
+    return bytes(bins), page, bytes(bins[page * 512:(page + 1) * 512])
+
+
+def test_new_format_logs_are_replayed_in_sequence_with_hashes_checked():
+    """Windows 8.1 and later: a hive that looks clean can lag behind its log; entries from its secondary sequence
+    number on are applied, each only if its hashes check."""
+    primary = hw.hive(_system(XP_CENTRAL), 7, 7)
+    newer, page, data = _dirty(primary, "Central Standard".encode("utf-16-le"), "Eastern Standard".encode("utf-16-le"))
+    bins_size = len(newer)
+    log1 = hw.new_log(5, [[(0, primary[4096:4608])], [(0, primary[4096:4608])]], bins_size)   # 5, 6: old, skipped
+    log2 = hw.new_log(7, [[(page * 512, data)]], bins_size)
+    hive, report = registry.open_hive(primary, [log1, log2])
+    assert report.format == "new" and report.applied == 1 and report.sequence == (7, 7)
+    assert {v.name: v.value for v in hive.open("ControlSet001\\Control\\TimeZoneInformation").values()}[
+        "StandardName"] == "Eastern Standard Time"
+    _, report = registry.open_hive(primary, [hw.new_log(7, [[(page * 512, data)]], bins_size, damage=7)])
+    assert report.applied == 0 and any("hash does not match" in n for n in report.notes)
+    _, report = registry.open_hive(primary, [hw.new_log(8, [[(page * 512, data)]], bins_size)])
+    assert report.applied == 0 and any("do not follow" in n for n in report.notes)   # entry 7 is missing
+
+
+def test_old_format_log_is_used_only_when_a_write_did_not_finish():
+    primary = hw.hive(_system(XP_CENTRAL), 180, 180)
+    newer, page, data = _dirty(primary, "Central Standard".encode("utf-16-le"), "Eastern Standard".encode("utf-16-le"))
+    log = hw.old_log(181, {page: data}, len(newer))
+    _, report = registry.open_hive(primary, [log])
+    assert report.applied == 0 and not report.dirty            # clean: the log is older history
+    dirty = hw.base_block(181, 180, *struct.unpack_from("<II", primary, 36)) + primary[registry.BASE_BLOCK:]
+    hive, report = registry.open_hive(dirty, [log])
+    assert report.dirty and report.format == "old" and report.applied == 1 and report.sequence == (181, 181)
+    assert {v.name: v.value for v in hive.open("ControlSet001\\Control\\TimeZoneInformation").values()}[
+        "StandardName"] == "Eastern Standard Time"
+
+
+def test_old_format_pages_follow_the_dirty_vector_padded_to_512_bytes():
+    """In a hive over 2 MB the vector is longer than 508 bytes, and the pages start after it (regipy assumes 1024)."""
+    big = hw.Key("ROOT")
+    for i in range(700):
+        big.key(f"k{i:04}").value("v", hw.REG_BINARY, bytes([i % 251]) * 4000)
+    primary = hw.hive(big, 2, 1)
+    assert len(primary) - registry.BASE_BLOCK > 2_200_000
+    newer, page, data = _dirty(primary, bytes([7]) * 4000, bytes([8]) * 4000)
+    hive, report = registry.open_hive(primary, [hw.old_log(2, {page: data}, len(newer))])
+    assert report.applied == 1 and hive.open("k0007").value("v").value[:4] == bytes([8]) * 4
+
+
+def test_marvin32_matches_published_vectors():
+    seed = 0x004FB61A001BDBCC
+    for data, want in (("af", 0x48E73FC77D75DDC1), ("e70f", 0xB5F6E1FC485DBFF8), ("37f495", 0xF0B07C789B8CF7E8),
+                       ("8642dc59", 0x7008F2E87E9CF556), ("153fb79826", 0xE6C08C6DA2AFA997),
+                       ("0932e6246c47", 0x6F04BF1A5EA24060), ("ab427ea8d10fc7", 0xE11847E4F0678C41)):
+        assert registry.marvin32(bytes.fromhex(data), seed) == want
+
+
+def test_not_a_hive():
+    with pytest.raises(registry.HiveError):
+        registry.open_hive(b"MZ" + bytes(5000))
+
+
+def test_exfat_utc_offset_field():
+    """exFAT's UtcOffset: the high bit says it is recorded; seven signed bits of 15 minutes, east of UTC."""
+    from cdexp.exfat import utc_offset_minutes
+
+    assert utc_offset_minutes(0x70) is None                 # OffsetValid clear
+    assert utc_offset_minutes(0x80 | 0x70) == -240          # UTC-04:00 (EDT), as the exFAT specification has it
+    assert utc_offset_minutes(0x80 | 0x1C) == 420           # +07:00: what macOS 27 wrote for a Mac at UTC-07:00
+    assert utc_offset_minutes(0x80 | 0x16) == 330           # UTC+05:30
+    assert utc_offset_minutes(0x80 | 0x40) == -960          # the most negative, UTC-16:00
+
+
+def test_gui_routes_for_the_time_zone_and_a_registry_key(tmp_path, monkeypatch):
+    """GET .../timezone and .../registry, over an index whose SYSTEM hive the hive writer made."""
+    import threading
+    from types import SimpleNamespace
+
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import SharedIndex
+    from cdexp.index import Index
+
+    hive = hw.hive(_system({**XP_CENTRAL, "TimeZoneKeyName": (hw.REG_SZ, "Central Standard Time")}))
+    contents = {"/Windows/System32/config/SYSTEM": hive}
+    index = Index(tmp_path / "i.sqlite")
+    blank = (None,) * 7
+    index._insert([("/", None, "", "dir", 0, 5, 0, *blank),
+                   ("/Windows/System32/config/SYSTEM", "/Windows/System32/config", "SYSTEM", "file", len(hive), 40, 0,
+                    *blank)])
+    index._finish({"fs_type": "ntfs"})
+    index.db.close()
+    shared = SharedIndex(tmp_path / "i.sqlite")
+    reads = []
+
+    def stream(volume, disk, row, **_):
+        reads.append(row["path"])
+        return iter([contents[row["path"]]])
+
+    monkeypatch.setattr(gui_server.files, "stream", stream)
+    monkeypatch.setattr("cdexp.timezone.files.stream", stream)
+    state = SimpleNamespace(fs_lock=threading.RLock(), index_lock=threading.Lock(), require_index=lambda: shared,
+                            open_volume=lambda: SimpleNamespace(fs_type="ntfs"), disk_state=SimpleNamespace(disk=None))
+    app = gui_server.App.__new__(gui_server.App)
+    app.volume = lambda name, label: state
+    app._hives = {}
+    found = app.timezone("d", "0")["found"]
+    assert found[0]["name"] == "Central Standard Time" and found[0]["active_offset"] == -300
+    key = app.registry_key("d", "0", {"hive": "/windows/system32/config/system", "key": "Select"})
+    assert {v["name"]: v["data"] for v in key["values"]}["Current"] == 1 and key["hive"] == "/Windows/System32/config/SYSTEM"
+    app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "key": ""})
+    assert reads.count("/Windows/System32/config/SYSTEM") == 2          # once for timezone, once for /registry
+    with pytest.raises(gui_server.ApiError) as missing:
+        app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "key": "NoSuchKey"})
+    assert missing.value.code == "no_key"
+    with pytest.raises(gui_server.ApiError):
+        app.registry_key("d", "0", {"hive": ""})
+    assert "timezone" in gui_server.FEATURES and "registry" in gui_server.FEATURES
+
+
+def test_timezone_text_escapes_what_the_evidence_says():
+    from cdexp.cli import timezone_lines
+
+    finding = {"source": "Windows registry", "artifact": "/Windows/System32/config/SYSTEM", "logs": [],
+               "name": "Evil\x1b]0;owned\x07 Time", "standard_name": "x\x1b[31m", "daylight_name": None,
+               "standard_offset": -300, "daylight_offset": None, "active_offset": -300, "daylight_starts": None,
+               "standard_starts": None, "written": 0, "key": "ControlSet001\\Control\\TimeZoneInformation",
+               "replay": {"dirty": False, "format": None, "applied": 0, "notes": ["note\x1b[2J"]}, "notes": []}
+    text = "\n".join(timezone_lines(finding))
+    assert "\x1b" not in text and "\x07" not in text and "UTC-05:00" in text

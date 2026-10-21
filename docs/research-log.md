@@ -915,7 +915,44 @@ their parent references: every parent folder's record had been reused since (a l
 a live file now). They are real: Windows servicing files (`.cat`, `.mum`, `.manifest`) unpacked in January 2011,
 whose folders were deleted, still in the MFT in June and mostly overwritten by October.
 
-## 40. Open questions
+## 40. Time zones from the evidence, and the registry (2026-10-21)
+
+The cdexp MCP server's agents, answering NIST's Hacking Case questions, could infer UTC-5 from logs but would not
+name the zone without the registry. `cdexp timezone` reads it, and `cdexp reg` reads any key.
+
+- **TimeZoneInformation is not SYSTEMTIME.** Its DaylightStart and StandardStart decode wrongly as SYSTEMTIME ("the
+  second Monday of April at 00:00" for a US zone). Compared with the zone's `TZI` value in the SOFTWARE hive (which
+  is a SYSTEMTIME), the same rule is stored as the kernel's TIME_FIELDS: Year, Month, Day, Hour, Minute, Second,
+  Milliseconds, Weekday, the weekday last. Read that way, all four transitions of both images agree with TZI. Both
+  rules fall on Sundays (weekday 0), so the weekday's position rests on the WDK's TIME_FIELDS documentation; a zone
+  with a Friday rule would confirm it.
+- **Biases are unsigned in the registry** (DaylightBias 4294967236 is -60) and west of UTC; cdexp reports offsets
+  east of UTC.
+- **Old-format logs (DIRT).** The dirty pages follow the dirty vector padded to 512 bytes: on the Drug Traffic
+  laptop's SYSTEM.LOG1, all 40 logged pages matched the (clean) hive at that offset, against 8 of 40 at the fixed
+  offset 1024 that regipy's recovery uses. regipy also applies an old log to a clean hive, which on the Hacking Case
+  (hive sequence 181, log 180) would write older pages over newer ones.
+- **New-format logs (HvLE).** On the Magnet Virtual Summit 2023 image (Windows, January 2023) the SYSTEM hive is
+  dirty (sequence numbers 2805 and 2804) and its logs hold entries 3024 to 3059, every one with both Marvin32 hashes
+  checking (which confirms the hash layout and the Marvin32 code; it also reproduces seven of SymCrypt's published
+  test vectors). They do not continue the hive's sequence. Applied anyway, they make the hive's newest key 14 minutes
+  older (17:14:46 to 17:00:40 UTC) without any parse error: they are older than the hive, which Windows evidently
+  rewrote since. cdexp applies only entries that follow the hive's secondary sequence number, and reports these.
+  regipy's recovery applies every entry it finds.
+- **A test fixture that Windows makes is hard to get.** Copies through VSS come out clean (the Registry writer
+  flushes hives for a snapshot), and a raw read of a mounted VHD a few seconds after writing showed neither the log
+  entries nor the new files' MFT records. The tests use a small hive writer (tests/hivewriter.py), checked by regipy,
+  and the real images above.
+- **exFAT records a UTC offset per timestamp.** On the NGDC 2012 "Tracy external" drive (Washington DC, July 2012)
+  383 timestamps carry +04:00, 47 carry -04:00 and 5 carry +07:00. An exFAT image made on this Mac (macOS 27.0.1, at
+  UTC-07:00) explains it: macOS wrote offset byte 0x9C (+07:00) and a local time of UTC+7, so UTC comes out right but
+  the zone is mirrored. The +04:00 timestamps are a Mac on Eastern daylight time, the +07:00 ones a Mac on Pacific
+  daylight time. That the -04:00 ones come from a writer following the specification (Windows) is not yet checked.
+
+Results: Hacking Case, Central Standard Time (UTC-6, UTC-5 in effect, the US rules before 2007), the published
+answer; Drug Traffic, Pacific Standard Time; Magnet, Eastern Standard Time (UTC-5 in effect in January).
+
+## 41. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

@@ -45,10 +45,20 @@ class Entry:
     btime: int | None
     mtime: int | None
     atime: int | None
+    # Minutes east of UTC that the writer recorded with each time (created, modified, accessed); None: not recorded
+    offsets: tuple = (None, None, None)
 
     @property
     def is_dir(self) -> bool:
         return bool(self.attributes & ATTR_DIRECTORY)
+
+
+def utc_offset_minutes(utc_offset: int) -> int | None:
+    """An exFAT UtcOffset field as minutes east of UTC, or None when OffsetValid (the high bit) is clear."""
+    if not utc_offset & 0x80:
+        return None
+    quarters = utc_offset & 0x7F
+    return 15 * (quarters - 128 if quarters >= 64 else quarters)
 
 
 def _timestamp(value: int, centiseconds: int, utc_offset: int) -> int | None:
@@ -221,6 +231,8 @@ class ExFAT:
             btime=_timestamp(created, primary[20], primary[22]),
             mtime=_timestamp(modified, primary[21], primary[23]),
             atime=_timestamp(accessed, 0, primary[24]),
+            offsets=tuple(utc_offset_minutes(primary[i]) if value else None
+                          for i, value in ((22, created), (23, modified), (24, accessed))),
         )
 
     def directory(self, entry: Entry | None = None) -> list[Entry]:

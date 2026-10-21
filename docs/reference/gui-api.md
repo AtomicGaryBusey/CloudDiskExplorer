@@ -229,6 +229,8 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `POST` | [`/api/disks/{disk}/volumes/{label}/index`](#post-apidisksdiskvolumeslabelindex) | 202 | Start an index build |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/ls`](#get-apidisksdiskvolumeslabells) | 200 | List a directory |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/entry`](#get-apidisksdiskvolumeslabelentry) | 200 | One entry |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/timezone`](#get-apidisksdiskvolumeslabeltimezone) | 200 | The time zone the system was set to |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/registry`](#get-apidisksdiskvolumeslabelregistry) | 200 | A registry key in a hive file |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/find`](#get-apidisksdiskvolumeslabelfind) | 200 | Search by name |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket) | 201 | Get a single-use download ticket |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/download`](#get-apidisksdiskvolumeslabeldownload) | 200 | Download a file or stream |
@@ -301,13 +303,15 @@ Response `200`:
  "about": {"name": "Cloud Disk Explorer", "version": "0.1.0.dev0", "license": "AGPL-3.0-or-later",
            "independence": "Cloud Disk Explorer is an independent open-source project. ...",
            "also_independent": "It is likewise independent of Fox-IT, ...",
-           "trademarks": "Microsoft, Azure, Windows, BitLocker and Fluent are trademarks of ..."}}
+           "trademarks": "Microsoft, Azure, Windows, BitLocker and Fluent are trademarks of ..."},
+ "features": ["find-filters", "timezone", "registry"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry` |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -564,6 +568,49 @@ Without `ref`, the live entry at `path` is returned if there are several. With `
 Response `200`: an [Entry](#entry).
 
 Errors: common volume errors, `409 not_indexed`, `400 bad_ref` (not an integer), `404 not_found`.
+
+### GET /api/disks/{disk}/volumes/{label}/timezone
+
+The time zone the system on this volume was set to, as [`cdexp timezone`](../user-guide/cli.md#timezone) reads it.
+Needs the volume's index.
+
+Response `200`: `{"volume": "2", "fs_type": "ntfs", "found": [FINDING, ...]}`; `found` is empty when no setting
+was found. A Windows finding:
+
+```json
+{"source": "Windows registry", "artifact": "/Windows/System32/config/SYSTEM", "logs": [".../SYSTEM.LOG1"],
+ "key": "ControlSet001\\Control\\TimeZoneInformation", "written": 1672784967000000000, "control_set": 1,
+ "name": "Eastern Standard Time", "standard_name": "@tzres.dll,-112", "daylight_name": "@tzres.dll,-111",
+ "standard_offset": -300, "daylight_offset": -240, "active_offset": -300,
+ "daylight_starts": "the second Sunday of March at 02:00", "standard_starts": "the first Sunday of November at 02:00",
+ "dynamic_daylight_disabled": false, "real_time_is_universal": null,
+ "replay": {"dirty": true, "format": "new", "applied": 0, "notes": ["..."]}, "notes": []}
+```
+
+Offsets are minutes east of UTC; `written` is ns since 1970 (a string above 2^53). A Unix finding has `source`
+`"Unix zoneinfo"`, `artifact`, `name`, `link`, `rule` (the POSIX TZ rule) and `timezone_file`; an exFAT finding has
+`source` `"exFAT timestamps"`, `offsets` (`{"-240": 47, "240": 383}`: minutes east of UTC to the number of
+timestamps) and `without_offset`.
+
+Errors: common volume errors, `409 not_indexed`, `422 unreadable` (a damaged hive).
+
+### GET /api/disks/{disk}/volumes/{label}/registry
+
+A key of a hive file on this volume, as [`cdexp reg`](../user-guide/cli.md#reg) reads it (transaction logs replayed).
+The last four hives read are kept in memory.
+
+| Query parameter | Default | Meaning |
+|---|---|---|
+| `hive` | required | The hive file's path; on NTFS, FAT, exFAT and ReFS compared ignoring case |
+| `key` | root | Key path, with `\\` or `/` |
+
+Response `200`: `{"hive", "path", "written", "subkeys": [{"name", "written"}], "values": [{"name", "type", "data"}],
+"replay": {...}}`. `type` is `REG_SZ`, `REG_DWORD` and so on; `data` is a string, a number, a list of strings
+(`REG_MULTI_SZ`) or hex (binary types); a value that cannot be read has `error` instead. At most 10,000 subkeys and
+10,000 values are returned.
+
+Errors: common volume errors, `409 not_indexed`, `400 bad_request` (no `hive`, or not a file), `404 not_found`,
+`404 no_key`, `422 unreadable`.
 
 ### GET /api/disks/{disk}/volumes/{label}/find
 

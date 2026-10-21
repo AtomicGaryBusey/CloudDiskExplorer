@@ -1000,6 +1000,61 @@ cdexp tree [-v LABEL] [-d DEPTH] [--no-deleted] DISK [PATH]
 Directories have a trailing `/`. Deleted entries end with ` (deleted)`. Entries with NTFS alternate
 data streams end with `[+N stream(s)]`. Names are quoted as by `ls`.
 
+### timezone
+
+The time zone the system on a volume was set to, and the artifact it was read from.
+
+```
+cdexp timezone [-v LABEL] [--json] DISK
+```
+
+| File system | Source | What is shown |
+|---|---|---|
+| NTFS (Windows) | The SYSTEM hive: `Select\Current`, then `ControlSetNNN\Control\TimeZoneInformation` | The zone's name (`TimeZoneKeyName`, Vista and later; `StandardName` before), its standard and daylight UTC offsets, the daylight-saving rules, and the offset in effect when Windows last wrote the key (`ActiveTimeBias`), with that time |
+| ext, XFS, APFS, HFS+ (Linux, macOS) | `/etc/localtime` (or `/private/etc/localtime`) and `/etc/timezone` | The zone named by the `/etc/localtime` link, the POSIX rule at the end of the zone file, and `/etc/timezone` |
+| exFAT (USB drives, SD cards) | The UTC offset recorded with each timestamp | How many timestamps carry each offset: each is the zone of the device that wrote them |
+
+Times in Windows' key are shown in UTC; offsets are east of UTC (`UTC-05:00` is five hours behind).
+`TimeZoneInformation` stores its daylight-saving dates as the kernel's `TIME_FIELDS` (the weekday last), not as a
+`SYSTEMTIME` like the `TZI` value under `Time Zones` in the SOFTWARE hive; both are read correctly.
+
+**exFAT and macOS.** macOS writes the exFAT offset with its sign inverted, and shifts the stored local time to match,
+so cdexp's UTC times for such files are right, but a Mac at UTC-04:00 records `+04:00`. A positive offset on an exFAT
+volume may therefore be a Mac west of Greenwich (seen on macOS 27.0.1, and in Mac-written evidence from 2012).
+
+#### Transaction logs
+
+Windows writes registry changes to a hive's transaction logs (`SYSTEM.LOG`, `.LOG1`, `.LOG2`) before the hive file,
+so the newest data can be only in a log. cdexp replays the logs in memory (the evidence is never written):
+
+- the old format (Windows XP to 8) only when the hive's last write did not finish (its two sequence numbers differ);
+- the new format (Windows 8.1 and later) from the hive's secondary sequence number on, entry by entry, each only if
+  both of its Marvin32 hashes check, stopping at the first that does not follow.
+
+Log entries that do not continue the hive's sequence are reported, not applied. On a real Windows image (Magnet
+Virtual Summit 2023, a dirty SYSTEM hive whose logs hold entries 3024 to 3059 against the hive's 2804), applying the
+logs anyway would have made the hive's newest key 14 minutes older (17:14 to 17:00 UTC): the logs were older than the
+hive, and replaying them would have rolled the registry back.
+
+> **Spoliation warning.** Forcing Windows to flush its registry before imaging (`RegFlushKey`, or
+> `RegistryKey.Flush()` in .NET) writes to the system under examination: it changes the hives' log files and their
+> times, adds NTFS `$LogFile` and `$UsnJrnl` records, and can make Windows write the hive files. It is a live-response
+> choice, to record in your case notes, never something to do to a system you must preserve as found. cdexp itself
+> never writes to evidence.
+
+### reg
+
+A key of a registry hive file on the volume: its last-write time, subkeys and values, with the hive's transaction
+logs replayed as above.
+
+```
+cdexp reg [-v LABEL] [--json] DISK HIVE [KEY]
+```
+
+`HIVE` is the hive file's path (`/Windows/System32/config/SYSTEM`, `/Users/NAME/NTUSER.DAT`); `KEY` uses
+backslashes or slashes (`Select`, `ControlSet001/Control/TimeZoneInformation`); without it the root key is shown.
+Strings and numbers are printed as they are, binary data as hex. The hive is read with **dissect.regf**.
+
 ### find
 
 Find entries whose **name** (not path) matches a pattern, and NTFS alternate data streams whose

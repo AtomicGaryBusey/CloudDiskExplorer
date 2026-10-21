@@ -456,7 +456,7 @@ listed here.
 
 | Project | What Cloud Disk Explorer uses it for | License |
 |---|---|---|
-| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Volume Shadow Copies, the NTFS, ext2/3/4, XFS and FAT parsers, BitLocker and LUKS. The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`: Apache-2.0) |
+| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Volume Shadow Copies, the NTFS, ext2/3/4, XFS and FAT parsers, BitLocker and LUKS, Windows registry hives. The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`: Apache-2.0) |
 | [cryptography](https://cryptography.io) (with [cffi](https://github.com/python-cffi/cffi) and [pycparser](https://github.com/eliben/pycparser)) | Native AES-XTS for BitLocker and LUKS (`cdexp/fastcrypto.py`), and AES for encrypted archives: zip (WinZip AES), 7z, RAR and SecureZIP (`cdexp/archive/crypto.py`) | Apache-2.0 or BSD-3-Clause |
 | [PyCryptodome](https://www.pycryptodome.org) | AES used by `dissect.fve` | BSD-2-Clause and public domain |
 | [Requests](https://requests.readthedocs.io), with [urllib3](https://github.com/urllib3/urllib3), [idna](https://github.com/kjd/idna), [charset-normalizer](https://github.com/jawah/charset_normalizer) and [certifi](https://github.com/certifi/python-certifi) | HTTP range reads from Azure | Apache-2.0, MIT, BSD-3-Clause, MIT, MPL-2.0 |
@@ -620,6 +620,11 @@ Bugs found while building this were reported to the projects we depend on:
 [dissect.volume#69](https://github.com/fox-it/dissect.volume/issues/69),
 [dissect.volume#70](https://github.com/fox-it/dissect.volume/issues/70) and
 [dissect.util#144](https://github.com/fox-it/dissect.util/issues/144).
+Registry hives are read with **[dissect.regf](https://github.com/fox-it/dissect.regf)** (Fox-IT, AGPL-3.0); their
+transaction-log formats follow **Maxim Suhanov**'s
+[Windows registry file format specification](https://github.com/msuhanov/regf); and
+**[regipy](https://github.com/mkorman90/regipy)** by Martin Korman (MIT) is the independent reader the registry tests
+check against (it is not used at run time).
 The three shadow-copy reports (#68 to #70) were checked against **Joachim Metz**'s
 [libvshadow](https://github.com/libyal/libvshadow) (LGPL-3.0) and its VSS format documentation, used only as a
 reference reader in testing.

@@ -5,6 +5,20 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Time zones and the registry
+- **New:** `cdexp timezone`: the time zone the system on a volume was set to, with the artifact it came from. Windows:
+  the SYSTEM hive's `TimeZoneInformation` in the control set in use (zone, standard and daylight offsets, the
+  daylight-saving rules, and the offset in effect when the key was last written). Linux and macOS: `/etc/localtime`
+  and `/etc/timezone`. exFAT: the UTC offset recorded with each timestamp, counted. Checked against NIST's Hacking
+  Case (Central), the NPS 2011 Drug Traffic laptop (Pacific) and Magnet Virtual Summit 2023 (Eastern).
+- **New:** `cdexp reg DISK HIVE [KEY]`: a registry key's last-write time, subkeys and values (dissect.regf), and the
+  GUI API's `GET .../timezone` and `GET .../registry`. `GET /api/info` lists `features`.
+- Registry transaction logs are replayed in memory: the old format only when a write did not finish, the new format
+  entry by entry from the hive's own sequence number with both Marvin32 hashes checked. Log entries that do not
+  continue the hive are reported, not applied: on the Magnet image they would have rolled the hive back 14 minutes.
+- macOS writes exFAT UTC offsets with the sign inverted (and the local time to match, so UTC times are right); the
+  time zone report says so.
+
 ### Narrower searches
 - **New:** `find --deleted-only`, `--under PATH`, `--kind KIND` and `--exclude PATTERN`, and the same as the GUI API's
   `deleted=only`, `under`, `kind` and `exclude`. They are applied as the index is read, so the GUI's 5,000-result
