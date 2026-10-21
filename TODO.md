@@ -25,11 +25,11 @@ maintainer's (the project owner's) decision first.
 
 ## Feature candidates
 
-- **VMware VMDK (requested 2026-10-21).** monolithicSparse first (grain directory and tables of 512-byte sectors;
-  Tracy's NGDC 2012 external drive is mostly a 12 GiB `VM.vmdk`, the VM the scenario's questions turn on), then
-  streamOptimized (deflate-compressed grains, common in OVAs), twoGbMaxExtentSparse and monolithicFlat (a descriptor
-  and separate extent files, like a VHD Set's), and VMware snapshots (parent chains, like differencing VHDs). Until
-  then VMDK, AFF, QCOW and VDI files are refused by name instead of read as raw disks.
+- **VMware VMDK, the rest.** Sparse extents (monolithicSparse, streamOptimized) are read (2026-10-21). Still to do:
+  descriptor files with separate extents (twoGbMaxExtentSparse, monolithicFlat, a descriptor beside its `-s001` or
+  `-flat` files, as VHD Sets and split images are opened), VMware snapshots (delta disks with a parent chain, like
+  differencing VHDs; refused today, never read as zeros), and `allocated` ranges from the grain tables (so
+  `check-disk` can skip unwritten space). AFF, QCOW and VDI are refused by name.
 - **AFF (Advanced Forensic Format).** 84 files on NIST CFReDS (NPS's iPod and Seed 1 copies among them); AFF4 too.
 
 - **Live response: flush registry hives before imaging (requested 2026-10-21).** On a running Windows 8.1 or later

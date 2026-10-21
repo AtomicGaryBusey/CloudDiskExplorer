@@ -958,7 +958,25 @@ minutes (regipy#356).
 Results: Hacking Case, Central Standard Time (UTC-6, UTC-5 in effect, the US rules before 2007), the published
 answer; Drug Traffic, Pacific Standard Time; Magnet, Eastern Standard Time (UTC-5 in effect in January).
 
-## 41. Open questions
+## 41. VMware VMDK (2026-10-21)
+
+The cdexp MCP server opened NGDC 2012 Tracy's `VM.vmdk` with open-inner and found an empty raw disk: cdexp had no VMDK
+reader, and nothing said so. VMDKs, AFF, QCOW and VDI files are now named when they cannot be read, and
+`cdexp/vmdk.py` reads sparse extents from VMware's "Virtual Disk Format 5.0".
+
+- Tracy's file is monolithicSparse, made by VMware Fusion: 12 GiB in 64 KiB grains, 512 entries a grain table. It
+  opens to a 100 MB and an 11.9 GB NTFS volume and a shadow copy from 2012-06-29. libvmdk 20260714 (pyvmdk) read 203
+  MiB sampled across the disk the same as cdexp (61 of them unwritten, all zeros).
+- The VM's SYSTEM hive says Pacific Standard Time (UTC-7 in effect, key written 2012-06-27), though the scenario
+  is set in Washington DC; five of the exFAT drive's timestamps are from a Mac on Pacific daylight time (section 40).
+  That the VM was prepared on the West Coast (NPS is in Monterey) is an inference, not checked.
+- The tests' writer (tests/vmdkwriter.py) made monolithicSparse and streamOptimized files that libvmdk and cdexp both
+  read as the source disk; the first version put the grain tables at the wrong place, and both readers agreed it was
+  wrong, which is the point of checking a writer with a second reader.
+- A snapshot (delta) disk is refused: its unwritten grains are the parent's, and reading them as zeros would be
+  wrong evidence with nothing to show it.
+
+## 42. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

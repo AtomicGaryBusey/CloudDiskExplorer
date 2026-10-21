@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### VMware VMDK
+- **New:** VMDK sparse extents are read: monolithicSparse (VMware Workstation and Fusion) and streamOptimized (OVA
+  and OVF exports, deflate-compressed grains). NGDC 2012 Tracy's 12 GiB `VM.vmdk`, inside an E01 over HTTPS, opens to
+  its Windows volumes and a shadow copy, and reads byte for byte as libvmdk reads it (203 sampled MiB); its time zone
+  is Pacific, though the scenario is set in Washington DC. Snapshot (delta) disks are refused, never read as zeros;
+  descriptor-plus-extent VMDKs are refused by name.
+
 ### Formats not read yet, named
 - **Changed:** a VMware VMDK (sparse extent or descriptor), an AFF image, a QCOW image or a VirtualBox VDI is refused
   with its format's name ("not supported yet") instead of being opened as a raw disk with no file system. The cdexp
