@@ -3856,7 +3856,18 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="compare from this folder of volume a (a Time Machine backup's own dated folder is found "
                         "by itself; e.g. /2026-10-20-165427.backup/Data against a Mac's live Data volume)")
     p.add_argument("--root-b", metavar="FOLDER", help="compare from this folder of volume b")
-    p.add_argument("--only", action="append", choices=["added", "removed", "modified"])
+    p.add_argument("--only", action="append", choices=["added", "removed", "modified", "moved", "deleted"])
+    p.add_argument("--under", metavar="PATH", help="only entries inside this folder (relative to the folders compared)")
+    p.add_argument("--exclude", action="append", metavar="PATTERN",
+                   help="leave out entries whose whole path matches (* and ?; repeatable), as find's --exclude")
+    p.add_argument("--deleted", action="store_true",
+                   help="include deleted entries: a file live in A and deleted in B is 'deleted', and a deleted "
+                        "entry in B that A does not have was made and deleted between them")
+    p.add_argument("--hash", action="store_true",
+                   help="compare contents (SHA-256) where size and times are the same, and match moves by contents "
+                        "(reads those files on both sides)")
+    p.add_argument("--label-a", metavar="NAME", help="what to call A in the output (e.g. 'shadow copy 2026-10-01')")
+    p.add_argument("--label-b", metavar="NAME", help="what to call B in the output")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_diff)
 

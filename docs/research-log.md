@@ -1095,7 +1095,17 @@ each directory's bytes. Windows 11 made and deleted the test volumes (`tests/fix
 - macOS's msdos driver, the other writer tried, writes AppleDouble `._` files beside each file, which took the freed
   clusters in the orphan scenario; its deletions otherwise read the same way.
 
-## 46. Open questions
+## 46. diff: moves and deleted entries (2026-10-21)
+
+Checked on an NTFS volume Windows 11 changed between two images (`tests/fixtures/make-ntfs-moves-windows.ps1`):
+`Move-Item` of a directory and `Rename-Item` of a file kept their MFT records, so both are matched by record (the
+directory once, with its contents compared at the new place). `Copy-Item` then `Remove-Item` gives the copy a new
+record and a new creation time, so only `--hash` matches it, and with `--deleted` the original is still in B as a
+deleted entry, which counts as the place it left. On FAT and exFAT the index's ref is a directory entry's byte offset,
+which a new file in the same slot takes: matching moves by it there would pair unrelated files, so those volumes go
+by creation time and size only.
+
+## 47. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

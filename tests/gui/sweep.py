@@ -278,6 +278,19 @@ class Sweep:
                 self.record("analyses", "Compare offers a folder on each side (--root-a, --root-b)",
                             page.get_by_label("Folder in A (--root-a)").count() == 1
                             and page.get_by_label("Folder in B (--root-b)").count() == 1)
+                self.record("analyses", "Compare offers under, exclude, labels, deleted entries and contents",
+                            page.get_by_label("Under (--under)").count() == 1
+                            and page.get_by_label("Exclude (--exclude), one per line").count() == 1
+                            and page.get_by_label("Name for A (--label-a)").count() == 1
+                            and page.get_by_text(re.compile(r"\(--deleted\)")).count() == 1
+                            and page.get_by_text(re.compile(r"\(--hash: reads those files\)")).count() == 1)
+                # Its last options can be below the fold on a small window: scrolled to, they must be reachable.
+                page.get_by_text(re.compile(r"\(--hash: reads those files\)")).first.scroll_into_view_if_needed()
+                page.wait_for_timeout(300)
+                self.shot(page, "dialog-compare-with-scrolled")
+                self.record("analyses", "the Compare dialog's last options are reachable (scrolled into view)",
+                            page.get_by_text(re.compile(r"\(--hash: reads those files\)")).first.is_visible()
+                            and page.get_by_role("checkbox", name="moved").first.is_visible())
             cancel = page.get_by_role("button", name="Cancel")
             (cancel.first.click() if cancel.count() else page.keyboard.press("Escape"))
             page.wait_for_timeout(300)

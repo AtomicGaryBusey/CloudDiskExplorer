@@ -45,10 +45,11 @@ KINDS = {
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
-    "diff": (None, {"only": None, "json": False}),
+    "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "label_a": None,
+                    "label_b": None, "json": False}),
 }
 TIMES_CHECKS = {"mftmirr", "i30", "usn", "logfile", "history"}
-DIFF_CHANGES = {"added", "removed", "modified"}
+DIFF_CHANGES = {"added", "removed", "modified", "moved", "deleted"}
 
 
 class GuiSession(cli.Session):
@@ -215,7 +216,10 @@ class Analyses:
             if not opts["dry_run"] and not opts["output"]:
                 raise ApiError(400, "an output folder is required (or a dry run)", "bad_output")
         elif kind == "diff":
-            opts.update(only=strings("only", DIFF_CHANGES), root_a=text("root_a") or None, root_b=text("root_b") or None)
+            opts.update(only=strings("only", DIFF_CHANGES), root_a=text("root_a") or None, root_b=text("root_b") or None,
+                        under=text("under") or None, exclude=strings("exclude") or None,
+                        deleted=bool(body.get("deleted")), hash=bool(body.get("hash")),
+                        label_a=text("label_a") or None, label_b=text("label_b") or None)
         return argparse.Namespace(**opts)
 
     # -- jobs ---------------------------------------------------------------------------------------

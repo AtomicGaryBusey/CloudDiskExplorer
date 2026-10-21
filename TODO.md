@@ -39,7 +39,7 @@ maintainer's (the project owner's) decision first.
   file systems; NTFS's serial checked only against the boot sector's bytes, not yet against Windows' own `vol`).
   Deleted FAT entries, orphaned FAT directories (`fat-orphans`) and UDF deleted FIDs (already listed) done
   2026-10-21; not done: lost directories in allocated clusters (chkdsk's FOUND.000), and directories past their
-  first cluster. Queued, in order: diff (moves, deleted entries, hashes, exclude glob, A/B labels); the small items (`$LogFile` plain reason, full
+  first cluster. Diff's moves, deleted entries, hashes, under/exclude and labels done 2026-10-21. Queued, in order: the small items (`$LogFile` plain reason, full
   EA values, `cat --slack` wording, bodyfile fractions and deleted marker, index-slack legend, check-times on a
   record-only timestomp, check-image ETA). Then artifact parsers: Recycle Bin `$I` and INFO2, EVTX (filters by ID,
   provider, time; dirty-chunk recovery), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,

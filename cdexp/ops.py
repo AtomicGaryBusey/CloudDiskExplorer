@@ -1233,7 +1233,13 @@ def _diff_root(session, given: str | None) -> str:
     return backups[0] if len(backups) == 1 else "/"
 
 
-def run_diff(a, b, opts) -> Result:
+DIFF_CHANGES = ("added", "removed", "modified", "moved", "deleted")
+# File systems whose record numbers stay with a file when it moves (an MFT segment, an inode, a catalog ID); on FAT and
+# exFAT the ref is a directory entry's place, which another file can take.
+STABLE_REFS = {"ntfs", "refs", "ext", "xfs", "apfs", "hfs"}
+
+
+def run_diff(a, b, opts, log=lambda message: None) -> Result:
     case_insensitive = a.case_insensitive and b.case_insensitive
     same_fs =a.volume.fs_type == b.volume.fs_type
     # Each Time Machine backup is in a folder named for its own time, so two backups are compared from inside
@@ -1248,6 +1254,12 @@ def run_diff(a, b, opts) -> Result:
     in_backup = any(TM_BACKUP_FOLDER.match("/" + root.split("/")[1]) for root in roots if root != "/")
     ignored = TM_XATTRS if in_backup else set()
     slack = TM_TIME_SLACK if in_backup else 0
+    with_deleted = bool(getattr(opts, "deleted", False))
+    hashing = bool(getattr(opts, "hash", False))
+    # --under and --exclude, on paths as compared (relative to the roots), as find's filters are.
+    keep = cli.find_filter(getattr(opts, "under", None), None, getattr(opts, "exclude", None) or (), case_insensitive)
+    labels = (getattr(opts, "label_a", None) or f"A (volume {getattr(a.volume, 'label', '?')})",
+              getattr(opts, "label_b", None) or f"B (volume {getattr(b.volume, 'label', '?')})")
 
     def same_time(x, y) -> bool:
         return x == y or (x is not None and y is not None and abs(x - y) <= slack)
@@ -1263,24 +1275,35 @@ def run_diff(a, b, opts) -> Result:
         # Several live entries can share a path (a second record planted under a name already in use, or a
         # case-only twin in a case-sensitive NTFS directory): keep them all, never just the last one.
         rows = {}
-        query, params = "SELECT * FROM entries WHERE deleted = 0", ()
+        query, params = "SELECT * FROM entries" + ("" if with_deleted else " WHERE deleted = 0"), ()
         if root != "/":
-            query += " AND (path = ? OR substr(path, 1, ?) = ?)"
+            query += (" WHERE" if with_deleted else " AND") + " (path = ? OR substr(path, 1, ?) = ?)"
             params = (root, len(root) + 1, root + "/")
         for row in session.index.db.execute(query, params):
             path = relative(row["path"], root)
+            if path != "/" and not keep({"path": path, "kind": row["kind"]}):
+                continue
             rows.setdefault(path.lower() if case_insensitive else path, []).append(row)
         return rows
 
+    def key_of(path: str) -> str:
+        return path.lower() if case_insensitive else path
+
     def same_path(x, y):
-        return relative(x["path"], roots[0]) == relative(y["path"], roots[1])
+        return shift(key_of(relative(x["path"], roots[0]))) == key_of(relative(y["path"], roots[1]))
 
     def pair(befores, afters):
-        """(before, after) pairs for one path; an entry left without a partner was removed or added."""
+        """(before, after) pairs for one path; an entry left without a partner was removed or added. Live entries
+        pair with live ones first, and deleted with deleted (with --deleted), each by record number first."""
         if len(befores) == 1 and len(afters) == 1:
             return [(befores[0], afters[0])]
         befores, afters, pairs = list(befores), list(afters), []
-        tests = ([lambda x, y: same_path(x, y) and x["ref"] == y["ref"]] if compare_refs else []) + [same_path]
+
+        def alike(x, y):
+            return x["deleted"] == y["deleted"]
+        tests = ([lambda x, y: same_path(x, y) and alike(x, y) and x["ref"] == y["ref"]] if compare_refs else []) + \
+            [lambda x, y: same_path(x, y) and alike(x, y)] + \
+            ([lambda x, y: same_path(x, y) and x["ref"] == y["ref"]] if compare_refs else []) + [same_path]
         for same in tests:
             for before in list(befores):
                 after = next((y for y in afters if same(before, y)), None)
@@ -1290,16 +1313,66 @@ def run_diff(a, b, opts) -> Result:
                     afters.remove(after)
         return pairs + [(before, None) for before in befores] + [(None, after) for after in afters]
 
+    def digest(session, row) -> str | None:
+        """SHA-256 of a file's contents (--hash), or None when they cannot be read."""
+        import hashlib
+
+        from . import files
+
+        found = hashlib.sha256()
+        try:
+            for data in files.stream(session.volume, session.disk, row):
+                found.update(data)
+        except Exception:
+            return None
+        return found.hexdigest()
+
     old, new = entries(a, roots[0]), entries(b, roots[1])
+    stable = compare_refs and a.volume.fs_type in STABLE_REFS
+    shift = lambda key: key   # noqa: E731 (an old path's key at its place in B, once directory moves are known)
+    # A directory moved on a volume whose record numbers survive a move (NTFS, ext, APFS, ...): matched by its
+    # record, then its whole subtree compared at the new place, so a move is one line, not one per file.
+    moved_dirs: dict[str, str] = {}
+    if stable:
+        new_dirs = {row["ref"]: key for key, rows in new.items() for row in rows
+                    if row["kind"] == "dir" and not row["deleted"] and row["ref"] is not None}
+        for key, rows in sorted(old.items()):
+            for row in rows:
+                target = new_dirs.get(row["ref"]) if row["kind"] == "dir" and not row["deleted"] else None
+                if target is not None and target != key and key not in new and \
+                        not any(key.startswith(moved + "/") for moved in moved_dirs):
+                    moved_dirs[key] = target
+    if moved_dirs:
+        def moved_key(key):
+            for source, target in moved_dirs.items():
+                if key == source or key.startswith(source + "/"):
+                    return target + key[len(source):]
+            return key
+        shifted: dict = {}
+        for key, rows in old.items():
+            shifted.setdefault(moved_key(key), []).extend(rows)
+        old, shift = shifted, moved_key
+
     changes = []
     for key in sorted(set(old) | set(new)):
         shared = max(len(old.get(key, ())), len(new.get(key, ())))
         note = f"{shared} entries share this path" if shared > 1 else None
         for before, after in pair(old.get(key, []), new.get(key, [])):
+            if before is not None and after is not None and before["deleted"] and after["deleted"]:
+                continue           # deleted on both sides: no change between them
             if before is None:
-                changes.append(("added", after, note))
+                if after["deleted"]:
+                    changes.append(("deleted", after, "; ".join(filter(None, ["not in A: made and deleted between "
+                                                                              "them", note]))))
+                else:
+                    changes.append(("added", after, note))
             elif after is None:
-                changes.append(("removed", before, note))
+                if not before["deleted"]:
+                    changes.append(("removed", before, note))
+            elif not before["deleted"] and after["deleted"]:
+                changes.append(("deleted", after, "; ".join(filter(None, ["live in A, deleted in B", note]))))
+            elif before["deleted"] and not after["deleted"]:
+                changes.append(("added", after, "; ".join(filter(None, ["a deleted entry of this path in A", note]))))
             elif before["kind"] != "dir" or after["kind"] != "dir":
                 what = []
                 if before["kind"] != after["kind"]:
@@ -1312,23 +1385,79 @@ def run_diff(a, b, opts) -> Result:
                     what.append(f"record {before['ref']} -> {after['ref']}")
                 if streams(before) != streams(after):
                     what.append("streams changed")
+                if hashing and before["kind"] == after["kind"] == "file" and before["size"] == after["size"]:
+                    # The same size and times can hide new contents (a forged timestamp): compare them.
+                    first, second = digest(a, before), digest(b, after)
+                    if first is None or second is None:
+                        what.append("contents not readable on " + ("both sides" if first == second else
+                                                                   "side A" if first is None else "side B"))
+                    elif first != second:
+                        what.append("contents differ (SHA-256)")
                 if what:
                     changes.append(("modified", after, "; ".join(what + ([note] if note else []))))
+
+    # Files that left one path and appeared at another: the same record (where record numbers survive), or the same
+    # creation time and size, or with --hash the same contents. Only a one-to-one match counts.
+    # A file that left one path: removed, or (with --deleted) left there as a deleted entry, as copying it elsewhere
+    # and deleting it does.
+    removed = [c for c in changes if c[1]["kind"] == "file" and (c[0] == "removed" or (
+        c[0] == "deleted" and c[2].startswith("live in A")))]
+    added = [c for c in changes if c[0] == "added" and c[1]["kind"] == "file" and not c[2]]
+    moves = []
+    used = set()
+    for gone in removed:
+        row = gone[1]
+        candidates = [c for c in added if id(c) not in used and c[1]["size"] == row["size"]]
+        how, found = None, []
+        if stable and row["ref"] is not None:
+            found, how = [c for c in candidates if c[1]["ref"] == row["ref"]], "same record"
+        if not found and row["btime"] is not None:
+            found, how = [c for c in candidates if c[1]["btime"] == row["btime"]], "same created time and size"
+        if not found and hashing and candidates and len(candidates) <= 16:
+            mine = digest(a, row)
+            found = [c for c in candidates if mine is not None and digest(b, c[1]) == mine]
+            how = "same contents (SHA-256) and size"
+        if len(found) == 1:
+            used.add(id(found[0]))
+            moves.append((gone, found[0], how))
+    for gone, arrived, how in moves:
+        changes.remove(gone)
+        changes.remove(arrived)
+        if gone[0] == "deleted":
+            how += "; the old one is a deleted entry in B"
+        changes.append(("moved", arrived[1], how, gone[1]["path"]))
+    for source, target in sorted(moved_dirs.items()):
+        row = next(r for r in new[target] if r["kind"] == "dir")
+        changes.append(("moved", row, "directory, same record", (roots[0].rstrip("/") + source) if roots[0] != "/"
+                        else source))
+    changes.sort(key=lambda c: (c[1]["path"].lower() if case_insensitive else c[1]["path"], c[0]))
+
     if opts.only:
         changes = [change for change in changes if change[0] in opts.only]
-    rows = [{"change": c, "path": r["path"], "kind": r["kind"], "size": r["size"], "detail": d} for c, r, d in changes]
-    counts = {c: sum(1 for x in rows if x["change"] == c) for c in ("added", "removed", "modified")}
-    marks = {"added": "+", "removed": "-", "modified": "M"}
+    rows = []
+    for change in changes:
+        kind, row, detail = change[:3]
+        found = {"change": kind, "path": row["path"], "kind": row["kind"], "size": row["size"], "detail": detail}
+        if kind == "moved":
+            found["from"] = change[3]
+        rows.append(found)
+    counts = {c: sum(1 for x in rows if x["change"] == c) for c in DIFF_CHANGES}
+    marks = {"added": "+", "removed": "-", "modified": "M", "moved": "R", "deleted": "D"}
 
     def as_text(rows, _summary):
         for row in rows:
-            yield f"{marks[row['change']]} {cli._printable(row['path'])}" + (f"   ({row['detail']})" if row["detail"] else "") + "\n"
+            source = f"{cli._printable(row['from'])} -> " if row.get("from") else ""
+            yield f"{marks[row['change']]} {source}{cli._printable(row['path'])}" + (
+                f"   ({row['detail']})" if row["detail"] else "") + "\n"
 
     def as_json(rows, _summary):
         yield json.dumps(list(rows), indent=1) + "\n"
 
     result = Result("diff", [("change", "change"), ("path", "path"), ("kind", "kind"), ("size", "size"),
-                             ("detail", "detail")], rows, {"txt": as_text, "json": as_json}, {"counts": counts})
+                             ("detail", "detail"), ("from", "from")], rows, {"txt": as_text, "json": as_json},
+                    {"counts": counts, "a": labels[0], "b": labels[1]})
+    if getattr(opts, "label_a", None) or getattr(opts, "label_b", None):
+        result.notes.append(f"A is {cli._printable(labels[0])}, B is {cli._printable(labels[1])}")
     if roots != ("/", "/"):
         result.notes.append(f"compared {a.volume.label} from {cli._printable(roots[0])} with {b.volume.label} from "
                             f"{cli._printable(roots[1])}")
@@ -1338,7 +1467,14 @@ def run_diff(a, b, opts) -> Result:
                             + ("" if compare_refs else "; nor are record numbers, which are each volume's own"))
     elif not compare_refs and same_fs:
         result.notes.append("record numbers are not compared: a folder against a whole volume is a copy on another volume")
-    result.notes.append(f"{counts['added']} added, {counts['removed']} removed, {counts['modified']} modified")
+    if getattr(opts, "under", None) or getattr(opts, "exclude", None):
+        result.notes.append("only paths " + " and ".join(filter(None, [
+            f"under {cli._printable(opts.under)}" if getattr(opts, "under", None) else None,
+            ("not matching " + ", ".join(cli._printable(x) for x in opts.exclude)) if getattr(opts, "exclude", None)
+            else None])) + " (relative to the folders compared)")
+    shown = [f"{counts[c]} {c}" for c in ("added", "removed", "modified")] + \
+        [f"{counts[c]} {c}" for c in ("moved", "deleted") if counts[c] or (c == "deleted" and with_deleted)]
+    result.notes.append(", ".join(shown))
     return result
 
 

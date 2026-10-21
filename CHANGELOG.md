@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### diff: moves, deleted entries, contents, filters and labels
+- **Added:** `diff` lists moves (`R FROM -> TO`): by record number where a file keeps it (NTFS, ReFS, ext, XFS, APFS,
+  HFS+; a moved directory once, its contents compared at the new place), by creation time and size elsewhere (FAT,
+  exFAT), and with `--hash` by contents; one-to-one matches only, with how each was matched.
+- **Added:** `--deleted` (a file deleted in B, and one made and deleted between the two), `--hash` (SHA-256 where size
+  and times agree: a rewrite behind a forged timestamp shows up), `--under` and `--exclude` (paths relative to the
+  folders compared), `--label-a`/`--label-b`; the same in the GUI's Compare dialog and the API body. The summary's
+  `counts` has `moved` and `deleted` too.
+
 ### Deleted FAT entries and orphaned FAT directories
 - **Added:** FAT indexes list deleted entries (0xE5) and the contents of deleted directories whose first cluster is
   still free. Long names are rebuilt from their deleted long-name entries and checked against the 8.3 entry's

@@ -1,0 +1,148 @@
+"""diff's moves, deleted entries, content hashes, path filters and labels (ops.run_diff), on two indexes built here."""
+
+import tarfile
+import types
+from pathlib import Path
+
+from cdexp import files, ops
+from cdexp.index import Index
+
+SEC = 1_000_000_000
+
+
+def _index(path: Path, entries):
+    """entries: (path, kind, size, ref, btime, mtime, deleted)."""
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    for path_, kind, size, ref, btime, mtime, deleted in entries:
+        parent, name = path_.rsplit("/", 1)
+        rows.append((path_, parent or "/", name, kind, size, ref, int(deleted), btime, mtime))
+    ix = Index(path)
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    return ix
+
+
+def _session(ix, fs_type="ntfs", label="0"):
+    return types.SimpleNamespace(index=ix, case_insensitive=fs_type in ("ntfs", "fat"), disk=None,
+                                 volume=types.SimpleNamespace(fs_type=fs_type, label=label))
+
+
+def _diff(a, b, **opts):
+    result = ops.run_diff(a, b, types.SimpleNamespace(only=opts.pop("only", None), **opts))
+    rows = list(result.rows)
+    return {(r["change"], r["path"], r.get("from")) for r in rows}, rows, result
+
+
+def test_moves_by_record_and_by_creation_time(tmp_path):
+    a = _index(tmp_path / "a", [("/docs", "dir", 0, 30, None, None, 0),
+                                ("/docs/report.doc", "file", 100, 40, 1 * SEC, 2 * SEC, 0),
+                                ("/old name.txt", "file", 7, 41, 3 * SEC, 3 * SEC, 0),
+                                ("/kept.txt", "file", 5, 42, 4 * SEC, 4 * SEC, 0)])
+    b = _index(tmp_path / "b", [("/archive", "dir", 0, 30, None, None, 0),       # /docs moved: same record
+                                ("/archive/report.doc", "file", 100, 40, 1 * SEC, 2 * SEC, 0),
+                                ("/new name.txt", "file", 7, 41, 3 * SEC, 3 * SEC, 0),
+                                ("/kept.txt", "file", 5, 42, 4 * SEC, 4 * SEC, 0)])
+    changes, rows, result = _diff(_session(a), _session(b))
+    assert changes == {("moved", "/archive", "/docs"), ("moved", "/new name.txt", "/old name.txt")}
+    assert {r["detail"] for r in rows} == {"directory, same record", "same record"}
+    assert result.summary["counts"]["moved"] == 2 and "2 moved" in result.notes[-1]
+    # FAT's ref is a directory entry's place, not the file's: moves there go by creation time and size.
+    fat_a = _index(tmp_path / "fa", [("/x.txt", "file", 9, 1000, 7 * SEC, 7 * SEC, 0),
+                                     ("/slot.txt", "file", 3, 2000, 8 * SEC, 8 * SEC, 0)])
+    fat_b = _index(tmp_path / "fb", [("/sub", "dir", 0, 3000, None, None, 0),
+                                     ("/sub/x.txt", "file", 9, 4000, 7 * SEC, 7 * SEC, 0),
+                                     ("/other.txt", "file", 3, 2000, 9 * SEC, 9 * SEC, 0)])   # the same slot, reused
+    changes, rows, _ = _diff(_session(fat_a, "fat"), _session(fat_b, "fat"))
+    assert ("moved", "/sub/x.txt", "/x.txt") in changes
+    assert next(r for r in rows if r["change"] == "moved")["detail"] == "same created time and size"
+    assert ("removed", "/slot.txt", None) in changes and ("added", "/other.txt", None) in changes
+
+
+def test_deleted_entries(tmp_path):
+    a = _index(tmp_path / "a", [("/gone.txt", "file", 4, 50, SEC, SEC, 0), ("/old.tmp", "file", 1, 51, SEC, SEC, 1)])
+    b = _index(tmp_path / "b", [("/gone.txt", "file", 4, 50, SEC, SEC, 1), ("/brief.txt", "file", 2, 52, SEC, SEC, 1),
+                                ("/old.tmp", "file", 1, 51, SEC, SEC, 1)])
+    changes, rows, _ = _diff(_session(a), _session(b))
+    assert changes == {("removed", "/gone.txt", None)}                        # without --deleted: as before
+    changes, rows, result = _diff(_session(a), _session(b), deleted=True)
+    assert changes == {("deleted", "/gone.txt", None), ("deleted", "/brief.txt", None)}
+    details = {r["path"]: r["detail"] for r in rows}
+    assert details["/gone.txt"] == "live in A, deleted in B"
+    assert details["/brief.txt"] == "not in A: made and deleted between them"
+    assert "2 deleted" in result.notes[-1]
+    changes, _, _ = _diff(_session(a), _session(b), deleted=True, only=["deleted"])
+    assert {c[0] for c in changes} == {"deleted"}
+
+
+def test_hash_finds_new_contents_behind_the_same_size_and_times(tmp_path, monkeypatch):
+    a = _index(tmp_path / "a", [("/same.txt", "file", 4, 60, SEC, SEC, 0), ("/forged.txt", "file", 4, 61, SEC, SEC, 0),
+                                ("/copied.bin", "file", 6, 62, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/same.txt", "file", 4, 60, SEC, SEC, 0), ("/forged.txt", "file", 4, 61, SEC, SEC, 0),
+                                ("/elsewhere/copied.bin", "file", 6, 99, 5 * SEC, 5 * SEC, 0)])
+    contents = {("a", "/same.txt"): b"abcd", ("b", "/same.txt"): b"abcd", ("a", "/forged.txt"): b"abcd",
+                ("b", "/forged.txt"): b"wxyz", ("a", "/copied.bin"): b"123456", ("b", "/elsewhere/copied.bin"): b"123456"}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[(volume.label, row["path"])]]))
+    sa, sb = _session(a, "ext", "a"), _session(b, "ext", "b")
+    changes, _, _ = _diff(sa, sb)
+    assert ("modified", "/forged.txt", None) not in changes                  # size and times agree: not seen
+    changes, rows, _ = _diff(sa, sb, hash=True)
+    assert ("modified", "/forged.txt", None) in changes and ("modified", "/same.txt", None) not in changes
+    assert next(r for r in rows if r["path"] == "/forged.txt")["detail"] == "contents differ (SHA-256)"
+    move = next(r for r in rows if r["change"] == "moved")
+    assert (move["from"], move["path"], move["detail"]) == ("/copied.bin", "/elsewhere/copied.bin",
+                                                             "same contents (SHA-256) and size")
+
+
+def test_under_exclude_and_labels(tmp_path, capsys):
+    a = _index(tmp_path / "a", [("/Users", "dir", 0, 70, None, None, 0),
+                                ("/Users/a.txt", "file", 1, 71, SEC, SEC, 0),
+                                ("/Users/AppData", "dir", 0, 72, None, None, 0),
+                                ("/Users/AppData/cache.bin", "file", 1, 73, SEC, SEC, 0),
+                                ("/Windows/x.dll", "file", 1, 74, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/Users", "dir", 0, 70, None, None, 0)])
+    changes, _, result = _diff(_session(a), _session(b), under="/Users", exclude=["*/AppData*"],
+                               label_a="before", label_b="after")
+    assert changes == {("removed", "/Users/a.txt", None)}
+    assert result.summary["a"] == "before" and result.summary["b"] == "after"
+    assert "A is before, B is after" in result.notes and any("under /Users" in n for n in result.notes)
+    out = "".join(result.render("txt", [{"change": "moved", "path": "/n", "from": "/o", "kind": "file", "size": 1,
+                                         "detail": "same record"}]))
+    assert out == "R /o -> /n   (same record)\n"
+
+
+def test_cli_options(tmp_path):
+    from cdexp import cli
+
+    args = cli.build_parser().parse_args(["diff", "x", "y", "--deleted", "--hash", "--under", "/U", "--exclude", "*.tmp",
+                              "--label-a", "A1", "--label-b", "B1", "--only", "moved"])
+    assert (args.deleted, args.hash, args.under, args.exclude, args.label_a, args.label_b, args.only) == \
+        (True, True, "/U", ["*.tmp"], "A1", "B1", ["moved"])
+
+
+def test_moves_windows_made(tmp_path, monkeypatch, capsys):
+    """NTFS volumes Windows 11 changed between two images (tests/fixtures/make-ntfs-moves-windows.ps1)."""
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    with tarfile.open(Path(__file__).parent / "fixtures" / "ntfs-moves-windows.tar.xz") as tar:
+        tar.extractall(tmp_path, filter="data")
+    base = ["diff", str(tmp_path / "moves-before.vhd"), str(tmp_path / "moves-after.vhd"), "--exclude", "/$*",
+            "--exclude", "/System Volume Information*"]
+    cli.main(base)
+    assert capsys.readouterr().out.splitlines() == [
+        "R /docs -> /archive   (directory, same record)",
+        "- /copyme.bin",
+        "- /doomed.txt",
+        "+ /elsewhere",
+        "+ /elsewhere/copyme.bin",
+        "R /old name.txt -> /new name.txt   (same record)"]
+    cli.main(base + ["--deleted", "--hash"])
+    assert capsys.readouterr().out.splitlines() == [
+        "R /docs -> /archive   (directory, same record)",
+        "D /doomed.txt   (live in A, deleted in B)",
+        "+ /elsewhere",
+        "R /copyme.bin -> /elsewhere/copyme.bin   (same contents (SHA-256) and size; the old one is a deleted entry "
+        "in B)",
+        "R /old name.txt -> /new name.txt   (same record)"]

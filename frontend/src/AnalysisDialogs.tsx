@@ -136,7 +136,7 @@ const REASONS = [
   "ENCRYPTION_CHANGE", "OBJECT_ID_CHANGE", "REPARSE_POINT_CHANGE", "STREAM_CHANGE", "TRANSACTED_CHANGE",
   "INTEGRITY_CHANGE", "DESIRED_STORAGE_CLASS_CHANGE", "CLOSE",
 ];
-const DIFF_ONLY = ["added", "removed", "modified"] as const;
+const DIFF_ONLY = ["added", "removed", "modified", "moved", "deleted"] as const;
 
 const lines = (text: string) =>
   text
@@ -209,6 +209,12 @@ export function AnalysisDialog({
   const [diffOnly, setDiffOnly] = useState<string[]>([]);
   const [rootA, setRootA] = useState("");
   const [rootB, setRootB] = useState("");
+  const [diffUnder, setDiffUnder] = useState("");
+  const [diffExclude, setDiffExclude] = useState("");
+  const [diffDeleted, setDiffDeleted] = useState(false);
+  const [diffHash, setDiffHash] = useState(false);
+  const [labelA, setLabelA] = useState("");
+  const [labelB, setLabelB] = useState("");
 
   useEffect(() => {
     if (!request) return;
@@ -237,6 +243,12 @@ export function AnalysisDialog({
     setDiffOnly([]);
     setRootA("");
     setRootB("");
+    setDiffUnder("");
+    setDiffExclude("");
+    setDiffDeleted(false);
+    setDiffHash(false);
+    setLabelA("");
+    setLabelB("");
     setUseFolder(false);
     setFolder(stampedFolder(home, request.disk, request.kind === "check-volume" ? "badclus" : request.kind));
     if (request.kind === "collect") {
@@ -334,7 +346,11 @@ export function AnalysisDialog({
       case "diff":
         if (!otherDisk || !otherVolume) return "Choose the disk and volume to compare with.";
         return { other_disk: otherDisk, other_volume: otherVolume, ...(diffOnly.length ? { only: diffOnly } : {}),
-                 ...(rootA.trim() ? { root_a: rootA.trim() } : {}), ...(rootB.trim() ? { root_b: rootB.trim() } : {}) };
+                 ...(rootA.trim() ? { root_a: rootA.trim() } : {}), ...(rootB.trim() ? { root_b: rootB.trim() } : {}),
+                 ...(diffUnder.trim() ? { under: diffUnder.trim() } : {}),
+                 ...(diffExclude.trim() ? { exclude: diffExclude.split("\n").map((x) => x.trim()).filter(Boolean) } : {}),
+                 ...(diffDeleted ? { deleted: true } : {}), ...(diffHash ? { hash: true } : {}),
+                 ...(labelA.trim() ? { label_a: labelA.trim() } : {}), ...(labelB.trim() ? { label_b: labelB.trim() } : {}) };
       case "pageranges":
         return {};
     }
@@ -631,7 +647,8 @@ export function AnalysisDialog({
               {kind === "diff" && (
                 <>
                   <span>
-                    This volume is A. Lists files added, removed and modified in B (live entries only).
+                    This volume is A. Lists what was added, removed, modified, moved or (with deleted entries) deleted
+                    in B.
                   </span>
                   <div style={{ display: "flex", gap: 8 }}>
                     <Field label="Disk B" style={{ flex: 1 }}>
@@ -681,8 +698,28 @@ export function AnalysisDialog({
                     Empty: the whole volume. A Time Machine backup is compared from its own dated folder by itself; to
                     compare one with the Mac, give B its Data folder (/2026-10-20-165427.backup/Data).
                   </span>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Field label="Under (--under)" style={{ flex: 1 }}>
+                      <Input className="mono" value={diffUnder} placeholder="/Users" onChange={(_, d) => setDiffUnder(d.value)} />
+                    </Field>
+                    <Field label="Exclude (--exclude), one per line" style={{ flex: 1 }}>
+                      <Textarea className="mono" value={diffExclude} placeholder="*/AppData/*" resize="vertical" onChange={(_, d) => setDiffExclude(d.value)} />
+                    </Field>
+                  </div>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Field label="Name for A (--label-a)" style={{ flex: 1 }}>
+                      <Input value={labelA} placeholder="A" onChange={(_, d) => setLabelA(d.value)} />
+                    </Field>
+                    <Field label="Name for B (--label-b)" style={{ flex: 1 }}>
+                      <Input value={labelB} placeholder="B" onChange={(_, d) => setLabelB(d.value)} />
+                    </Field>
+                  </div>
+                  <Checkbox checked={diffDeleted} onChange={(_, d) => setDiffDeleted(!!d.checked)}
+                            label="Include deleted entries: what was deleted in B, and what was made and deleted between them (--deleted)" />
+                  <Checkbox checked={diffHash} onChange={(_, d) => setDiffHash(!!d.checked)}
+                            label="Compare contents where size and times match, and find moved copies by contents (--hash: reads those files)" />
                   <Field label="Only (--only)" hint="None ticked: all changes.">
-                    <div style={{ display: "flex", gap: 4 }}>
+                    <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                       {DIFF_ONLY.map((c) => (
                         <Checkbox
                           key={c}

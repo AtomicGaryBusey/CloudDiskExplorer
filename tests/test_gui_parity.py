@@ -184,6 +184,25 @@ def test_diff_from_folders_like_the_cli(gui, images):
     assert job["status"] == "error" and "not a folder on" in job["message"], job["message"]
 
 
+def test_diff_options_like_the_cli(gui, images):
+    """--deleted, --hash, --under, --exclude and the labels, through the GUI's body as through the CLI."""
+    body = {"other_disk": "history", "other_volume": _label(gui, "history"), "deleted": True, "hash": True,
+            "under": "/", "exclude": ["/$Orphan*", "/$Extend*"], "label_a": "slack", "label_b": "history",
+            "only": ["added", "removed", "moved", "deleted"]}
+    job = _run(gui, "ntfs-slack", "diff", body)
+    assert job["status"] == "done", job["message"]
+    expected = _cli(["diff", str(images["ntfs-slack"]), str(images["history"]), "-b", _label(gui, "history"),
+                     "--deleted", "--hash", "--under", "/", "--exclude", "/$Orphan*", "--exclude", "/$Extend*",
+                     "--label-a", "slack", "--label-b", "history", "--only", "added", "--only", "removed",
+                     "--only", "moved", "--only", "deleted"])
+    assert _saved(gui, job, "txt") == expected and expected
+    page = gui.json("GET", f"/api/jobs/{job['id']}/result")
+    assert page["summary"]["a"] == "slack" and "from" in [c["key"] for c in page["columns"]]
+    response, raw = gui.request("POST", f"/api/disks/ntfs-slack/volumes/{_label(gui, 'ntfs-slack')}/analysis/diff",
+                                {**body, "only": ["renamed"]})
+    assert response.status == 400 and b"renamed" in raw
+
+
 def test_collect_exports_like_the_cli(gui, images, tmp_path):
     out = tmp_path / "collected"
     job = _run(gui, "ntfs-slack", "collect", {"targets": ["windows"], "output": str(out)})

@@ -2204,11 +2204,12 @@ mactime -b web01.body -d -z UTC > web01-timeline.csv
 
 ### diff
 
-Compare the indexes of two volumes and list the files that were added, removed or changed. Typical
-uses: a shadow copy against the live volume, or snapshots of the same disk taken on different days.
+Compare the indexes of two volumes and list the files that were added, removed, changed, moved or deleted. Typical
+uses: a shadow copy against the live volume, snapshots of the same disk taken on different days, or two backups.
 
 ```
-cdexp diff [-a LABEL] [-b LABEL] [--only added|removed|modified] [--json] DISK_A DISK_B
+cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
+           [--deleted] [--hash] [--label-a NAME] [--label-b NAME] [--only CHANGE]... [--json] DISK_A DISK_B
 ```
 
 | Option | Meaning |
@@ -2216,27 +2217,55 @@ cdexp diff [-a LABEL] [-b LABEL] [--only added|removed|modified] [--json] DISK_A
 | `DISK_A`, `DISK_B` | The two disks. They can be the same disk, with different volumes. |
 | `-a`, `--volume-a LABEL` | Volume of `DISK_A` (default `auto`) |
 | `-b`, `--volume-b LABEL` | Volume of `DISK_B` (default `auto`) |
-| `--only CHANGE` | Show only this kind of change. Can be repeated. |
-| `--json` | Print a JSON list of `{change, path, kind, size, detail}` instead |
+| `--root-a`, `--root-b FOLDER` | Compare from these folders (a Time Machine backup's own dated folder is found by itself) |
+| `--under PATH` | Only entries inside this folder, as a path relative to the folders compared |
+| `--exclude PATTERN` | Leave out entries whose whole path matches (`*` and `?`, ignoring case), as [`find --exclude`](#find); repeatable. `--exclude '*/AppData/*'` leaves out every profile's AppData |
+| `--deleted` | Include deleted entries (see below) |
+| `--hash` | Compare contents (SHA-256) where kind, size and times agree, and find moved copies by contents. Reads those files on both sides |
+| `--label-a`, `--label-b NAME` | What to call A and B in the output (`shadow copy 2026-10-01`, `seized`); the JSON result's summary keeps them as `a` and `b` |
+| `--only CHANGE` | Show only `added`, `removed`, `modified`, `moved` or `deleted`. Can be repeated. |
+| `--json` | Print a JSON list of `{change, path, kind, size, detail}` (and `from` for a move) instead |
 
-Entries are matched by path (ignoring case when both volumes are NTFS, FAT or exFAT). Deleted
-entries are left out on both sides. When several live entries share a path (a second record planted under a
-name already in use, or a case-only twin), each is kept: they are paired by path and record number (when both
-volumes have the same file system), then by path, and any left over are added or removed, with the detail
-`N entries share this path`. A file counts as changed when its kind, size, modification
-time, MFT segment or inode number, or set of streams differs. Directories count only when they
-appear or disappear. Contents are not compared, so a file rewritten with the same size and a
-forged timestamp does not show up: hash both versions with `cp` if that matters.
+Entries are matched by path (ignoring case when both volumes are NTFS, FAT or exFAT). When several entries share a
+path (a second record planted under a name already in use, or a case-only twin), each is kept: they are paired by
+path and record number (when both volumes have the same file system), then by path, and any left over are added or
+removed, with the detail `N entries share this path`. A file counts as **modified** when its kind, size, modification
+time, MFT segment or inode number, or set of streams differs, and with `--hash` when its contents differ (`contents
+differ (SHA-256)`): a file rewritten with the same size and a forged timestamp shows up only with `--hash`.
+Directories count only when they appear, disappear or move.
+
+**Moves.** A file removed from one path and added at another is listed once, as `moved` (`R FROM -> TO`), when exactly
+one candidate matches it, and the detail says how:
+
+- `same record`: the same MFT segment or inode (NTFS, ReFS, ext, XFS, APFS, HFS+, where a file keeps it when it
+  moves). A moved directory is matched this way too and listed once (`directory, same record`): its contents are
+  compared at the new place;
+- `same created time and size`: on file systems whose record numbers do not follow a file (FAT and exFAT, where they
+  are a directory entry's place), or when the record changed;
+- `same contents (SHA-256) and size`: with `--hash`, for a copy made at the new place and the old one removed.
+
+A match is evidence, not proof: two files with the same size and creation time are rare but possible, and a reused
+MFT record can carry another file's number.
+
+**Deleted entries.** With `--deleted`, deleted entries are read on both sides. A file live in A that B has only as a
+deleted entry is `deleted` (`live in A, deleted in B`); a deleted entry in B that A does not have was made and deleted
+between the two (`not in A: made and deleted between them`). A path deleted on both sides is not listed. Without the
+option, deleted entries are left out on both sides.
+
+A shadow copy against the live volume (the test fixture `history.vhd`, on which a script made and deleted files
+between and after its shadow copies), lines shortened:
 
 ```sh
-$ cdexp diff web01 web01 -a 1@vss1 -b 1
-M /vss-before.txt   (size 30 -> 16; modified 2026-10-12T10:39:05Z -> 2026-10-12T10:39:05Z)
-- /vss-deleted.txt
-0 added, 1 removed, 5 modified
+$ cdexp diff history.vhd history.vhd -a 0@vss1 -b 0 --deleted --label-a "shadow copy 1" --label-b live
+D /$Orphan/g1.txt   (not in A: made and deleted between them)
+...
+M /$MFT   (size 262144 -> 2621440)
++ /late.txt
++ /mid.txt
 ```
 
-Output lines start with `+` (only in B), `-` (only in A) or `M` (in both, changed). The counts go
-to stderr.
+Output lines start with `+` (only in B), `-` (only in A), `M` (in both, changed), `R` (moved) or `D` (deleted). The
+counts, the labels and the filters go to stderr.
 
 ### unlock
 

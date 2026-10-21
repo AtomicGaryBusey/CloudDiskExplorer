@@ -1008,7 +1008,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the di
 | `index-slack` | `path`, `all`: bool; ReFS: `old_pages`: bool, `extract`: absolute folder | entries | `csv`, `json`, `bodyfile` |
 | `timeline` | `deleted`: bool (default true; `--no-deleted`) | bodyfile lines | `bodyfile` |
 | `collect` | `targets`: list (`-t`), `deleted`, `streams` (default true), `dry_run`, `output`: absolute folder (required unless `dry_run`) | files (dry run) | `txt` |
-| `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list | changes | `txt`, `json` |
+| `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list of `added`, `removed`, `modified`, `moved`, `deleted`; `root_a`, `root_b`; `under`; `exclude`: list; `deleted`, `hash`: bool; `label_a`, `label_b` (the summary's `a` and `b`) | changes (`from`: a move's old path) | `txt`, `json` |
 | `pageranges` | — | ranges | `txt` |
 | `check-disk` (disk-level, like `pageranges`) | `extract`: absolute folder, `extract_all`: bool | regions | `txt`, `json` |
 | `check-image` (disk-level; EnCase images) | — | findings (damaged chunks, unread sectors, a hash that differs, repaired tables); the summary has the computed `md5` and `sha1`, `md5 check` and `sha1 check` (`matches`, `DIFFERS (stored ...)` or `not stored in the image`) and `verified` | `txt`, `json` |
