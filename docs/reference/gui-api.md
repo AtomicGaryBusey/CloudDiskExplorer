@@ -203,7 +203,7 @@ A background index build or export.
 | `status` | string | `running`, `done`, `error` or `cancelled` |
 | `message` | string | Latest progress line; on completion, a summary; on error, the error. Scrubbed of SAS tokens. |
 | `started`, `finished` | number, number or null | Unix times (seconds, fractional) |
-| `cancellable` | boolean | `true` for exports and analyses. Index builds and `azure`, `aws` and `gcp` jobs cannot be cancelled. |
+| `cancellable` | boolean | `true` for exports, analyses and index builds. `azure`, `aws` and `gcp` jobs cannot be cancelled. |
 | `analysis` | string | Analyses (and `collect` exports): the kind, as in the URL |
 | `result` | object | Finished analyses: `{"rows": N, "formats": [...]}` |
 | `disk`, `volume` | string, string or null | The disk name and volume label (`null` for disk-level analyses: `pageranges`, `check-disk`, `check-image`) |
@@ -850,7 +850,9 @@ Response `200`: the remaining jobs, as for `GET /api/jobs`.
 Request cancellation of a job. The request has no body.
 
 Response `200`: the [Job](#job). For an export, `status` becomes `cancelled` before the next file
-is copied, and `message` starts with `Cancelled. `. Index builds ignore the request.
+is copied, and `message` starts with `Cancelled. `. An index build stops at its next progress message (a
+compressed file being decompressed to learn its size reports one every GiB); its unfinished index is never
+marked complete, so the next open builds it again.
 
 Errors: `404 no_job`.
 
