@@ -1334,6 +1334,11 @@ def cmd_ls(args):
                   + _markers(row))
         else:
             print(_shown(row["name"]) + ("/" if row["kind"] == "dir" else ""))
+    state = _ntfs_extra(entry).get("exfat_deleted") if entry["kind"] == "dir" and entry["deleted"] else None
+    if state and not rows and state["contents"] == "first cluster in use again":
+        log(f"note: {_shown(entry['path'], path=True)} is a deleted directory whose first cluster is in use again, so "
+            f"what it held cannot be listed" + (f"; a live directory starts there now: {_printable(state['now_at'])}"
+                                                 if state.get("now_at") else ""))
     own = json.loads(entry["streams"] or "{}") if entry["kind"] == "dir" else {}
     if own:  # a directory's own streams never show up as a child (the root's especially)
         noun = {"hfs": "extended attribute", "apfs": "extended attribute", "udf": "named stream"}.get(
@@ -1411,6 +1416,12 @@ def cmd_stat(args):
                                          (row["ref"], row["deleted"])).fetchone()[0]
         if names > 1:
             fields.append(("hard links", f"{names} names for this {'MFT record' if session.volume.fs_type == 'ntfs' else 'file' if session.volume.fs_type == 'refs' else 'inode'}"))
+    exfat_state = _ntfs_extra(row).get("exfat_deleted") if session.volume.fs_type == "exfat" else None
+    if exfat_state:   # a deleted exFAT entry: what can be said of its contents (index._exfat_deleted_state)
+        fields.append(("first cluster", exfat_state.get("cluster")))
+        fields.append(("contents", exfat_state["contents"] + (f"; a live directory starts there now: "
+                                                             f"{_printable(exfat_state['now_at'])}"
+                                                             if exfat_state.get("now_at") else "")))
     recovered = _ntfs_extra(row).get("fat_deleted") if session.volume.fs_type == "fat" else None
     if recovered:   # a deleted FAT entry (fatdeleted.py): what was recovered, and how far to trust it
         fields.append(("8.3 name", f"{_ntfs_extra(row).get('fat_short')} (first character "
@@ -2566,6 +2577,15 @@ def cmd_mlog(args):
 
     session = Session(args)
     _emit(ops.run_mlog(session, args, log), args.format, args.output)
+    session.close()
+
+
+def cmd_udf_history(args):
+    """UDF: files and folders earlier directory versions name that the current tree no longer reaches."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_udf_history(session, args, log), args.format, args.output)
     session.close()
 
 
@@ -3870,6 +3890,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--label-b", metavar="NAME", help="what to call B in the output")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_diff)
+
+    p = disk_command("udf-history", cmd_udf_history, "UDF: files and folders that earlier versions of the directories "
+                                                     "still name (write-once and VAT discs keep them), with their "
+                                                     "names over time and where their data is (reads the whole volume)")
+    p.add_argument("--extract", metavar="FOLDER", help="write the files whose data is recorded here, with a manifest "
+                                                       "of SHA-256 hashes")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
     p = disk_command("fat-orphans", cmd_fat_orphans, "FAT: deleted directories that no directory names any more, "
                                                      "found by their \".\" entry at the start of a free cluster, and "

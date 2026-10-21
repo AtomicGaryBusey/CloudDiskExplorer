@@ -1,0 +1,242 @@
+"""Earlier versions of a UDF volume's directories: files and folders the current tree no longer reaches.
+
+On write-once media (CD-R, DVD±R) and on rewritable discs Windows writes as such (a virtual partition with a VAT, UDF
+2.2.10), nothing is overwritten: each change to a directory writes a new File Entry for it, and the Virtual Allocation
+Table points the directory's virtual address at the newest one. The older File Entries stay on the disc, with the
+directory as it was then: names since renamed or deleted, and the addresses and unique IDs of their own File
+Entries, whose data extents still name the clusters the contents were written to.
+
+`scan` reads every block of every physical partition for (Extended) File Entries, checked by their tag checksum and
+descriptor CRC (ECMA-167 3/7.2), and groups them by Unique ID (4/14.9.20, 4/14.17.22). Every directory version's file
+identifiers give names (child unique ID, parent unique ID); the parent identifier of each version gives the
+directory's own parent. An entry the current tree does not reach is listed with the path its latest name gives, its
+earlier names, its latest version's times and size, and its data extents: read from there when they are recorded and
+no live file's data overlaps them. Deleted identifiers whose address Windows cleared (0, 0, 0) name nothing and are
+not used. Nothing here writes.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass, field
+
+from .udf import (CHAR_DELETED, CHAR_DIR, CHAR_PARENT, FILE_DIR, FILE_FILE, FILE_SYMLINK, TAG_EFE, TAG_FE, TAG_FID, UdfError, _dstring_name,
+                  _tag, _timestamp, _unique_id)
+
+SCAN_BATCH = 2048      # blocks read at a time (one progress line, one chance to cancel)
+LISTED = {FILE_DIR, FILE_FILE, FILE_SYMLINK}     # file types listed; the VAT (248) and stream directories are not
+
+
+def crc_itu(data: bytes) -> int:
+    """CRC-ITU-T (x^16 + x^12 + x^5 + 1, initial 0), as ECMA-167 1/7.2.6 computes descriptor CRCs."""
+    crc = 0
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def descriptor_ok(raw: bytes) -> bool:
+    """The tag checksum and the descriptor CRC both hold (a CRC length of 0 checks nothing more, as the standard
+    allows)."""
+    if _tag(raw) is None:
+        return False
+    crc, length = struct.unpack_from("<HH", raw, 8)
+    return length == 0 or (16 + length <= len(raw) and crc_itu(raw[16:16 + length]) == crc)
+
+
+@dataclass
+class Version:
+    """One File Entry found on the volume."""
+    offset: int                 # its byte offset in the volume
+    unique_id: int
+    is_dir: bool
+    size: int
+    times: dict
+    runs: list                  # (byte offset or None, length) of its data
+    embedded: bytes | None
+    names: list = field(default_factory=list)    # for a directory: (name, child unique ID or None, deleted)
+    parent: int | None = None   # for a directory: its parent identifier's unique ID
+
+
+@dataclass
+class Found:
+    unique_id: int
+    path: str
+    names: list                 # every name seen for it, oldest first
+    version: Version            # the one its row describes
+    versions: int
+    contents: str               # "recorded", or why not
+    live_overlap: bool = False
+
+
+def _fids(data: bytes):
+    """(name, characteristics, ICB (length, block, partition), unique ID) of a directory's identifiers."""
+    pos = 0
+    while pos + 38 <= len(data):
+        if _tag(data[pos:pos + 16]) != TAG_FID:
+            break
+        characteristics, l_fi = data[pos + 18], data[pos + 19]
+        icb = struct.unpack_from("<IIH", data, pos + 20)
+        unique, = struct.unpack_from("<I", data, pos + 32)
+        l_iu, = struct.unpack_from("<H", data, pos + 36)
+        name = _dstring_name(data[pos + 38 + l_iu:pos + 38 + l_iu + l_fi])
+        yield name, characteristics, icb, unique
+        pos += (38 + l_iu + l_fi + 3) & ~3
+
+
+def _times(fe: bytes) -> dict:
+    if _tag(fe) == TAG_EFE:
+        return dict(atime=_timestamp(fe[80:92]), mtime=_timestamp(fe[92:104]), btime=_timestamp(fe[104:116]),
+                    ctime=_timestamp(fe[116:128]))
+    return dict(atime=_timestamp(fe[72:84]), mtime=_timestamp(fe[84:96]), ctime=_timestamp(fe[96:108]))
+
+
+def scan(fs, log=lambda message: None) -> list[Version]:
+    """Every File Entry in the volume's physical partitions, in disc order."""
+    # The partition map File Entries are read through: the virtual one where there is one (VAT discs), else the first.
+    partref = next((i for i, m in enumerate(fs.maps) if m[0] == "virtual"), 0)
+    found: list[Version] = []
+    size = getattr(fs.fh, "size", None)
+    for number, start in sorted(fs.partition_starts.items()):
+        first = start
+        fs.fh.seek(0, 2)
+        end = (size or fs.fh.tell()) // fs.block
+        for batch in range(first, end, SCAN_BATCH):
+            count = min(SCAN_BATCH, end - batch)
+            fs.fh.seek(batch * fs.block)
+            data = fs.fh.read(count * fs.block)
+            for i in range(len(data) // fs.block):
+                raw = data[i * fs.block:(i + 1) * fs.block]
+                if _tag(raw) not in (TAG_FE, TAG_EFE) or raw[27] not in LISTED or not descriptor_ok(raw):
+                    continue    # not a file entry, or one of the volume's own (the VAT's, a stream directory's)
+                try:
+                    runs, embedded = fs._data(raw, partref)
+                except UdfError:
+                    runs, embedded = [], None
+                version = Version(offset=(batch + i) * fs.block, unique_id=_unique_id(raw),
+                                  is_dir=raw[27] == FILE_DIR, size=struct.unpack_from("<Q", raw, 56)[0],
+                                  times=_times(raw), runs=runs, embedded=embedded)
+                if version.is_dir:
+                    try:
+                        listing = fs._read_recorded(runs, embedded, 4 << 20, "an earlier directory version")
+                    except UdfError:
+                        listing = b""
+                    for name, characteristics, icb, unique in _fids(listing):
+                        if characteristics & CHAR_PARENT:
+                            version.parent = unique if icb[0] & 0x3FFFFFFF else None
+                            continue
+                        cleared = not icb[0] & 0x3FFFFFFF
+                        version.names.append((name, None if cleared else unique,
+                                              bool(characteristics & CHAR_DELETED), bool(characteristics & CHAR_DIR)))
+                found.append(version)
+            log(f"read {batch + count - first} of {end - first} blocks of partition {number}: {len(found)} file "
+                f"entries")
+    return found
+
+
+def live_ids(fs) -> tuple[set[int], list[tuple[int, int]]]:
+    """Unique IDs the current tree reaches, and the byte ranges of its files' data."""
+    ids, ranges = set(), []
+    fe, ref = fs._file_entry(fs.root)
+    ids.add(_unique_id(fe) & 0xFFFFFFFF)
+    stack = [(fe, ref)]
+    seen = set()
+    while stack:
+        fe, ref = stack.pop()
+        runs, embedded = fs._data(fe, ref)
+        try:
+            listing = fs._read_recorded(runs, embedded, 4 << 20, "a directory")
+        except UdfError:
+            continue
+        for _name, characteristics, icb, _unique in _fids(listing):
+            if characteristics & (CHAR_PARENT | CHAR_DELETED) or not icb[0] & 0x3FFFFFFF:
+                continue
+            try:
+                child, child_ref = fs._file_entry(icb)
+            except UdfError:
+                continue
+            ids.add(_unique_id(child) & 0xFFFFFFFF)
+            if child[27] == FILE_DIR:
+                key = fs._address(icb[2], icb[1])
+                if key not in seen:
+                    seen.add(key)
+                    stack.append((child, child_ref))
+            else:
+                try:
+                    ranges += [(o, n) for o, n in fs._data(child, child_ref)[0] if o is not None]
+                except UdfError:
+                    pass
+    return ids, ranges
+
+
+def history(fs, log=lambda message: None) -> list[Found]:
+    """Entries earlier directory versions name that the current tree does not reach, with paths and contents."""
+    versions = scan(fs, log)
+    live, live_ranges = live_ids(fs)
+    by_id: dict[int, list[Version]] = {}
+    for version in versions:
+        by_id.setdefault(version.unique_id & 0xFFFFFFFF, []).append(version)
+    # Names: (parent ID, name) of each child ID, in disc order; a deleted identifier still names its child when its
+    # address was kept.
+    named: dict[int, list[tuple[int, str]]] = {}
+    for version in versions:
+        if version.is_dir:
+            for name, child, _deleted, _is_dir in version.names:
+                if child is not None and (version.unique_id & 0xFFFFFFFF, name) not in named.get(child, []):
+                    named.setdefault(child, []).append((version.unique_id & 0xFFFFFFFF, name))
+
+    def path_of(uid: int, depth: int = 0) -> str:
+        if uid == 0 or uid not in named or depth > 64:
+            return "" if uid == 0 else f"/(unknown folder {uid})"
+        parent, name = named[uid][-1]
+        return path_of(parent, depth + 1) + "/" + name
+
+    out = []
+    for uid in sorted(set(named) | {u for u in by_id if u}):
+        if uid in live or uid == 0:
+            continue
+        mine = by_id.get(uid, [])
+        if not mine:
+            continue
+        # The latest version whose extents are recorded (one written mid-update can name unrecorded space)
+        recorded = [v for v in mine if v.is_dir or all(o is not None for o, _ in v.runs)]
+        version = (recorded or mine)[-1]
+        if version.is_dir:
+            contents = "directory"
+        elif version.embedded is not None:
+            contents = "recorded (in the file entry)"
+        elif not version.runs or any(o is None for o, _ in version.runs):
+            contents = "not recorded"
+        else:
+            contents = "recorded"
+        overlap = any(o < lo + ln and lo < o + n for o, n in version.runs if o is not None for lo, ln in live_ranges)
+        if overlap:
+            contents += "; a live file's data is in the same place: it may have been overwritten"
+        out.append(Found(uid, path_of(uid) or f"/(unknown {uid})", [n for _, n in named.get(uid, [])], version,
+                         len(mine), contents, overlap))
+    return out
+
+
+def chunks(fs, version: Version, piece: int = 1 << 20):
+    """A found file's recorded contents in pieces (embedded, or its extents up to its size)."""
+    if version.embedded is not None:
+        yield version.embedded[:version.size]
+        return
+    left = version.size
+    for offset, length in version.runs:
+        if offset is None or left <= 0:
+            return
+        length = min(length, left)
+        for at in range(0, length, piece):
+            fs.fh.seek(offset + at)
+            data = fs.fh.read(min(piece, length - at))
+            if not data:
+                return
+            yield data
+        left -= length
+
+
+def read(fs, version: Version) -> bytes:
+    return b"".join(chunks(fs, version))

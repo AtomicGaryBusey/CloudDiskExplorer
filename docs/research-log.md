@@ -1105,7 +1105,34 @@ deleted entry, which counts as the place it left. On FAT and exFAT the index's r
 which a new file in the same slot takes: matching moves by it there would pair unrelated files, so those volumes go
 by creation time and size only.
 
-## 47. Open questions
+## 47. Deleted exFAT directories (2026-10-21)
+
+The MCP server's agent found the deleted directory `NGDC letterhead` on Digital Corpora's tracy-external 2012-07-16
+image and could not list it. Its first cluster, 262255, is the first cluster of `/$RECYCLE.BIN/$RIJCV9H`: moving it to
+the Recycle Bin wrote a new entry set there and left the old one deleted, naming the same cluster (its `$IIJCV9H`
+record names `F:\NGDC letterhead`, deleted 2012-07-10 16:23:48 UTC). macOS's exFAT driver does the same on a plain
+`mv` (`tests/fixtures/make-exfat-deleted-dirs.sh`). The first walk that entered deleted directories let this deleted
+entry claim cluster 262255, and the live `$RIJCV9H` was then skipped as a directory loop; deleted directories now keep
+their own record of what was walked. A deleted tree is read along its contiguous run, or along the FAT chain it had,
+while the allocation bitmap shows its clusters free; on the macOS-made volume the whole tree came back. A fragmented
+deleted directory (read through its old FAT chain) has not been checked against a real volume yet.
+
+## 48. Earlier UDF directory versions (2026-10-21)
+
+CFReDS Data Leakage rm#3 is a DVD±RW Windows wrote as UDF 2.01 with a virtual partition (VAT at sector 52511, 422
+entries; partition at sector 288). Its current root lists ten deleted folders whose identifiers' addresses are
+cleared. A scan of every sector for File Entries (70, tag and CRC checked; 9 of them the VAT's own) found 28 directory
+versions: the root's ten, and three or four of each folder's (`design` unique ID 16, `pricing decision` 19, `progress` 24, `proposal`
+28, `technical review` 31). The root's versions show the sequence: the five folders made, each renamed to a short name
+(`design` to `de`, ...), then all of them deleted. The folders' own versions name 17 files whose File Entries are on
+the disc, with long_ad extents in the physical partition (reference 0): `winter_storm.amr` at partition block 39,
+volume sector 327, where the MCP server's agent had found its data by hand. One File Entry of
+`a_gift_from_you.gif` written while it was being copied names an extent "allocated but not recorded"; its later ones
+name two recorded extents, which are used. Hashes of `diary_#3p.txt`, `winter_storm.amr` and the two-extent
+`a_gift_from_you.gif` recovered here equal those of the same files recovered from the rm#2 stick by `fat-orphans`.
+The VAT's own File Entries (file type 248) are left out.
+
+## 49. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

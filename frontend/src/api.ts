@@ -197,6 +197,7 @@ export type AnalysisKind =
   | "dedup"
   | "mlog"
   | "fat-orphans"
+  | "udf-history"
   | "timeline"
   | "collect"
   | "diff"

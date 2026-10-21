@@ -1,0 +1,91 @@
+"""Earlier UDF directory versions (cdexp/udfhistory.py; cdexp udf-history and the udf-history analysis).
+
+The fixture is CFReDS's Data Leakage rm#3 disc (a DVD±RW Windows wrote as UDF 2.01 with a VAT) reduced to its UDF
+descriptors: every sector whose descriptor tag and CRC hold, the volume recognition sequence and the last sectors, and
+the data of one file (diary_#1d.txt); all else zeros. Its current tree shows ten deleted folders and three pictures;
+the earlier versions of the root and of five folders name the rest, which the same scenario's USB stick (rm#2) holds
+byte for byte (docs/research-log.md)."""
+
+import gzip
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, udfhistory
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+DIARY_SHA256 = "54a73cf3ad1e0239ccb2bdf9809952f72e0cc2edbd5b46e9f7a8397b7fca8c4a"   # the same file on rm#2
+
+
+@pytest.fixture
+def disc(tmp_path):
+    path = tmp_path / "rm3-udf.img"
+    path.write_bytes(gzip.decompress((FIXTURES / "udf-history-rm3.img.gz").read_bytes()))
+    return path
+
+
+def _rows(capsys, *args) -> list:
+    cli.main(["udf-history", "--format", "json", *args])
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+def test_deleted_and_renamed_folders_come_back(env, disc, capsys):
+    rows = _rows(capsys, str(disc))
+    paths = [r["path"] for r in rows]
+    assert [p for p in paths if p.count("/") == 1] == ["/de", "/pd", "/prog", "/prop", "/tr"]
+    assert len([r for r in rows if r["kind"] == "file"]) == 17
+    folder = next(r for r in rows if r["path"] == "/de")
+    assert folder["earlier_names"] == "design" and folder["unique_id"] == 16 and folder["versions"] == 3
+    storm = next(r for r in rows if r["path"] == "/de/winter_storm.amr")
+    assert storm["data_runs"] == "669696+14547968" and storm["contents"] == "recorded"   # sector 327
+    gift = next(r for r in rows if r["path"] == "/prop/a_gift_from_you.gif")
+    assert gift["data_runs"].count(";") == 1 and gift["size"] == 35226880        # two extents, the latest version's
+    assert not {"/Koala.jpg", "/Penguins.jpg", "/Tulips.jpg"} & set(paths)       # in the current tree
+
+
+def test_extract_writes_recorded_files_with_hashes(env, disc, tmp_path, capsys):
+    out = tmp_path / "recovered"
+    rows = _rows(capsys, str(disc), "--extract", str(out))
+    diary = next(r for r in rows if r["path"] == "/tr/diary_#1d.txt")
+    assert diary["sha256"] == DIARY_SHA256
+    assert hashlib.sha256(Path(diary["extracted"]).read_bytes()).hexdigest() == DIARY_SHA256
+    manifest = (out / "cdexp-recovered.csv").read_text(encoding="utf-8").splitlines()
+    assert manifest[0] == "path,file,size,sha256" and len(manifest) == 18
+    assert all(Path(r["extracted"]).resolve().is_relative_to(out.resolve()) for r in rows if r["extracted"])
+    rows = _rows(capsys, str(disc), "--extract", str(out))      # again: nothing overwritten, a second manifest
+    assert (out / "cdexp-recovered-2.csv").exists()
+    assert len({r["extracted"] for r in rows if r["extracted"]} & {str(p) for p in out.rglob("*")}) == 17
+
+
+def test_descriptor_checks():
+    assert udfhistory.crc_itu(b"123456789") == 0x31C3          # CRC-ITU-T with initial value 0 (XMODEM)
+    raw = bytearray(2048)
+    raw[0:2] = (261).to_bytes(2, "little")
+    raw[10:12] = (100).to_bytes(2, "little")                   # a CRC over 100 bytes ...
+    raw[8:10] = udfhistory.crc_itu(bytes(raw[16:116])).to_bytes(2, "little")
+    raw[4] = (sum(raw[:4]) + sum(raw[5:16])) & 0xFF
+    assert udfhistory.descriptor_ok(bytes(raw))
+    raw[50] = 1                                                # ... that no longer holds
+    assert not udfhistory.descriptor_ok(bytes(raw))
+
+
+def test_other_file_systems_are_refused(env, tmp_path):
+    image = tmp_path / "fat.img"
+    image.write_bytes(gzip.decompress((FIXTURES / "exfat-deleted-dirs.img.gz").read_bytes()))
+    with pytest.raises(SystemExit, match="UDF volumes only"):
+        cli.main(["udf-history", str(image)])
+
+
+def test_gui_analysis(server, disc):
+    server.json("POST", "/api/disks", {"name": "rm3", "url": str(disc)}, expect=201)
+    job = server.json("POST", vol_url("rm3", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    job = server.json("POST", vol_url("rm3", "0", "analysis/udf-history"), {}, expect=202)["job"]
+    done = server.wait_job(job["id"])
+    assert done["status"] == "done", done
+    page = server.json("GET", f"/api/jobs/{job['id']}/result?limit=100")
+    assert page["total"] == 22 and page["summary"]["files"] == 17
+    assert "udf-history" in server.json("GET", "/api/info")["features"]

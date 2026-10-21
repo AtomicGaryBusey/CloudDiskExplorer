@@ -11,6 +11,7 @@ stores that offset as the entry's `ref`, so `@N` works and a deleted entry can b
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import struct
 from dataclasses import dataclass
@@ -109,10 +110,14 @@ class ExFAT:
         if not 2 <= self.root_cluster < self.cluster_count + 2:
             raise ExfatError("exFAT root directory cluster out of range")
         self.label = ""
+        self._bitmap_at: tuple[int, int] | None = None   # (first cluster, bytes) of the allocation bitmap
+        self._bitmap: bytes | None = None
         root = self._read_clusters(self._chain(self.root_cluster, MAX_DIRECTORY // self.cluster_size))
         for entry_type, data in self._raw_entries(root, 0)[1]:
             if entry_type == 0x83:  # volume label
                 self.label = data[2 : 2 + 2 * min(data[1], 11)].decode("utf-16-le", "replace")
+            elif entry_type == 0x81 and self._bitmap_at is None:   # the (first) allocation bitmap
+                self._bitmap_at = (struct.unpack_from("<I", data, 20)[0], struct.unpack_from("<Q", data, 24)[0])
 
     # -- clusters -----------------------------------------------------------------------------
 
@@ -140,6 +145,48 @@ class ExFAT:
             cluster = struct.unpack("<I", raw)[0]
         return chain
 
+    def is_free(self, cluster: int) -> bool:
+        """Whether the allocation bitmap marks a cluster free (False when there is no readable bitmap)."""
+        if self._bitmap is None:
+            if self._bitmap_at is None:
+                return False
+            first, length = self._bitmap_at
+            needed = (self.cluster_count + 7) // 8
+            if not needed <= length <= needed + self.cluster_size:
+                return False
+            try:
+                self._bitmap = self._read_clusters(self._chain(first, -(-length // self.cluster_size)))[:needed]
+            except ExfatError:
+                self._bitmap = b""
+        index = cluster - 2
+        return 0 <= index < len(self._bitmap) * 8 and not self._bitmap[index // 8] >> (index % 8) & 1
+
+    def deleted_clusters(self, entry: Entry) -> list[int]:
+        """The clusters a deleted entry had, as far as they are still free: its contiguous run, or the FAT chain,
+        which deleting leaves alone (only the allocation bitmap is cleared), up to the first cluster in use again."""
+        if not entry.allocated or not entry.size:
+            return []
+        count = min(-(-entry.size // self.cluster_size), MAX_DIRECTORY // self.cluster_size if entry.is_dir
+                    else self.cluster_count)
+        if entry.contiguous:
+            candidates = range(entry.first_cluster, entry.first_cluster + count)
+        else:
+            candidates, cluster, seen = [], entry.first_cluster, set()
+            while len(candidates) < count and 2 <= cluster < self.cluster_count + 2 and cluster not in seen:
+                seen.add(cluster)
+                candidates.append(cluster)
+                self.fh.seek(self.fat + 4 * cluster)
+                raw = self.fh.read(4)
+                if len(raw) < 4:
+                    break
+                cluster = struct.unpack("<I", raw)[0]
+        free = []
+        for cluster in candidates:
+            if not 2 <= cluster < self.cluster_count + 2 or not self.is_free(cluster):
+                break
+            free.append(cluster)
+        return free
+
     def clusters(self, entry: Entry) -> list[int]:
         if not entry.allocated or not entry.size:
             return []
@@ -147,6 +194,8 @@ class ExFAT:
         if entry.contiguous:
             if entry.first_cluster < 2 or entry.first_cluster + count > self.cluster_count + 2:
                 raise ExfatError("file extends beyond the cluster heap")
+            if entry.deleted:
+                self._still_free(entry, range(entry.first_cluster, entry.first_cluster + count))
             return list(range(entry.first_cluster, entry.first_cluster + count))
         if entry.deleted:
             # Deleting a file leaves its FAT entries alone but frees the clusters, so a chain read
@@ -157,12 +206,23 @@ class ExFAT:
             raise ExfatError("FAT chain is shorter than the file")
         return chain
 
+    def _still_free(self, entry: Entry, clusters) -> None:
+        """A deleted file is read from its old clusters only while none of them belongs to another file."""
+        if self._bitmap_at is None:
+            return     # no bitmap to tell by (a damaged volume): read as before, the clusters may have been reused
+        for cluster in clusters:
+            if not self.is_free(cluster):
+                raise ExfatError(f"deleted file: cluster {cluster} is in use again (it belongs to another file "
+                                 f"now), so its old contents cannot be read from there")
+
     def runs(self, entry: Entry) -> list[tuple[int, int]]:
         """(volume byte offset, length) of the file's clusters, merged where consecutive."""
         if entry.contiguous and entry.allocated and entry.size:
             count = -(-entry.size // self.cluster_size)
             if entry.first_cluster < 2 or entry.first_cluster + count > self.cluster_count + 2:
                 raise ExfatError("file extends beyond the cluster heap")
+            if entry.deleted:
+                self._still_free(entry, range(entry.first_cluster, entry.first_cluster + count))
             return [(self.cluster_offset(entry.first_cluster), count * self.cluster_size)]
         runs: list[list[int]] = []
         for cluster in self.clusters(entry):
@@ -236,13 +296,20 @@ class ExFAT:
         )
 
     def directory(self, entry: Entry | None = None) -> list[Entry]:
-        """Entries of a directory (the root if `entry` is None), deleted ones included."""
+        """Entries of a directory (the root if `entry` is None), deleted ones included. A deleted directory is read
+        from the clusters it had while they are still free (deleted_clusters), and all it holds is deleted too."""
         if entry is None:
             clusters = self._chain(self.root_cluster, MAX_DIRECTORY // self.cluster_size)
         else:
             if entry.size > MAX_DIRECTORY:
                 raise ExfatError(f"directory {entry.name!r} claims {entry.size} bytes (the maximum is 256 MiB)")
-            clusters = self.clusters(entry)
+            if entry.deleted:
+                clusters = self.deleted_clusters(entry)
+                if entry.allocated and entry.size and not clusters:
+                    raise ExfatError(f"deleted directory {entry.name!r}: its first cluster {entry.first_cluster} is "
+                                     f"in use again, so what it held cannot be read from there")
+            else:
+                clusters = self.clusters(entry)
         data = self._read_clusters(clusters)
         result = []
         # An entry set can cross a cluster boundary, so parse the joined bytes and map each set's
@@ -253,7 +320,8 @@ class ExFAT:
             offset = self.cluster_offset(cluster) + position % self.cluster_size
             parsed = self._parse_set(offset, primary, secondaries)
             if parsed is not None and parsed.name:
-                result.append(parsed)
+                result.append(dataclasses.replace(parsed, deleted=True) if entry is not None and entry.deleted
+                              else parsed)
         return result
 
     def entry_at(self, offset: int) -> Entry:

@@ -49,10 +49,9 @@ maintainer's (the project owner's) decision first.
   Backlog, no urgency: hash-set lookup (NSRL RDS, known-bad lists; MD5, SHA-1, SHA-256) and case notes and bookmarks
   kept per case.
 - **From the MCP server's eval round on CFReDS Data Leakage rm#2/rm#3 and NGDC usb-0716 (2026-10-21).**
-  UDF: walk older directory versions left on write-once/VAT media (a scan for file entry and identifier
-  descriptors), so rm#3's deleted folders list their children with data where the entries survive; volinfo: flag a
-  UDF partition longer than the image. Bug: on usb-0716 (exFAT), `ls @3245600` on the deleted directory
-  "NGDC letterhead" that `find` reported gives a bare not_found: list it by @ref or say why not. Also asked: journal
+  UDF's older directory versions: done (`udf-history`, 2026-10-21; old VATs are not read: a file whose only File
+  Entry an older VAT points at is found by the scan, but the scan does not use those VATs). volinfo: flag a
+  UDF partition longer than the image. The usb-0716 exFAT `@ref` bug is fixed (2026-10-21). Also asked: journal
   `under`; find time ranges (btime/mtime after/before, server-side before the limit); open-inner on an inner disk (a
   zip inside an opened VMDK); check-volume for FAT chains and UDF integrity. (Diff's moves, deleted entries and
   filters were already queued.)

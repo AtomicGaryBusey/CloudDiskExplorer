@@ -54,6 +54,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   dedup: "Deduplication",
   mlog: "Metadata log",
   "fat-orphans": "Orphaned FAT directories",
+  "udf-history": "Earlier UDF directories",
   timeline: "Timeline",
   collect: "Collect",
   diff: "Compare volumes",
@@ -73,6 +74,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   dedup: ["ntfs"],
   mlog: ["refs"],
   "fat-orphans": ["fat"],
+  "udf-history": ["udf"],
 };
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string }[] = [
@@ -83,6 +85,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "logfile", label: "$LogFile…", icon: <History16Regular />, hint: "cdexp logfile: NTFS's transaction log: each logged operation, the MFT record it acts on, and the names and times it writes" },
   { kind: "dedup", label: "Deduplication…", icon: <DocumentSearch16Regular />, hint: "cdexp dedup: every stream in the Data Deduplication chunk store and the files that name it; streams no file names (deleted or rewritten files, until garbage collection) are rebuilt" },
   { kind: "mlog", label: "Metadata log…", icon: <DocumentSearch16Regular />, hint: "cdexp mlog: ReFS's metadata log as a timeline of creates, renames, moves, hard links and deletes" },
+  { kind: "udf-history", label: "Earlier directory versions…", icon: <History16Regular />, hint: "cdexp udf-history: files and folders earlier versions of the UDF directories still name (write-once and VAT discs keep them): deleted and renamed ones, with their data (reads the whole volume)" },
   { kind: "fat-orphans", label: "Orphaned directories…", icon: <DocumentSearch16Regular />, hint: "cdexp fat-orphans: FAT directories deleted with their parent, found by their \".\" entry at the start of a free cluster (reads the start of every free cluster)" },
   { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted, renamed and moved entries (NTFS $I30 slack; ReFS node slack and old directory pages)" },
   { kind: "timeline", label: "Timeline…", icon: <CalendarLtr16Regular />, hint: "cdexp timeline: a bodyfile for mactime" },
@@ -330,6 +333,8 @@ export function AnalysisDialog({
       case "mlog":
       case "fat-orphans":
         return {};
+      case "udf-history":
+        return extractDeleted ? { extract: folder.trim() } : {};
       case "check-archive":
         return {};
       case "timeline":
@@ -575,6 +580,26 @@ export function AnalysisDialog({
                     checked={extractDeleted}
                     onChange={(_, d) => setExtractDeleted(!!d.checked)}
                     label="Write the streams no file names (deleted or rewritten files) to a folder, with a manifest (--extract)"
+                  />
+                  {extractDeleted && (
+                    <Field label="Folder on this computer" hint="An absolute path; created if needed.">
+                      <Input className="mono" value={folder} onChange={(_, d) => setFolder(d.value)} />
+                    </Field>
+                  )}
+                </>
+              )}
+
+              {kind === "udf-history" && (
+                <>
+                  <span>
+                    Write-once and VAT discs keep every earlier version of each directory: this reads the whole volume for
+                    them and lists the files and folders they name that the current tree no longer does (deleted or
+                    renamed), with their names over time and where their data is.
+                  </span>
+                  <Checkbox
+                    checked={extractDeleted}
+                    onChange={(_, d) => setExtractDeleted(!!d.checked)}
+                    label="Write the files whose data is recorded to a folder, with a manifest (--extract)"
                   />
                   {extractDeleted && (
                     <Field label="Folder on this computer" hint="An absolute path; created if needed.">

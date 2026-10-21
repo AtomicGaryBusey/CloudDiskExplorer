@@ -360,6 +360,84 @@ def run_fat_orphans(session, opts, log) -> Result:
     return result
 
 
+# -- udf-history ------------------------------------------------------------------------------------
+
+UDF_HISTORY_COLUMNS = ["path", "kind", "size", "earlier_names", "unique_id", "versions", "contents", "data_runs",
+                       "modified", "created", "changed", "accessed", "sha256", "extracted"]
+
+
+def run_udf_history(session, opts, log) -> Result:
+    """UDF: files and folders earlier directory versions name that the current tree no longer reaches
+    (cdexp/udfhistory.py). Reads every block of the volume. --extract writes the files whose data is recorded."""
+    import hashlib
+
+    from . import udfhistory
+    from .udf import UdfFS
+
+    if session.volume.fs_type != "udf" or not isinstance(session.volume.fs, UdfFS):
+        raise SystemExit("udf-history works on UDF volumes only")
+    fs = session.volume.fs
+    found = udfhistory.history(fs, log)
+    extract = Path(opts.extract) if getattr(opts, "extract", None) else None
+    written, taken, manifest = [], set(), None
+    if extract is not None:
+        extract.mkdir(parents=True, exist_ok=True)
+        n = 1
+        while True:   # chosen before any file is written: a found file named so never overwrites it, nor it one
+            manifest = extract.resolve() / ("cdexp-recovered.csv" if n == 1 else f"cdexp-recovered-{n}.csv")
+            if not manifest.exists() and not manifest.is_symlink():
+                break
+            n += 1
+        taken.add(manifest)
+    result = Result("udf-history", [(c, c.replace("_", " ")) for c in UDF_HISTORY_COLUMNS], [], {})
+
+    def rows():
+        for item in found:
+            version = item.version
+            digest = target = None
+            if extract is not None and not version.is_dir and item.contents.startswith("recorded"):
+                from .files import safe_destination
+
+                target = safe_destination(extract, {"path": item.path, "deleted": 1, "ref": item.unique_id}, taken)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                sha = hashlib.sha256()
+                with open(target, "xb") as out:
+                    for data in udfhistory.chunks(fs, version):
+                        sha.update(data)
+                        out.write(data)
+                digest = sha.hexdigest()
+                written.append((item.path, str(target), version.size, digest))
+            times = version.times
+            yield {"path": item.path, "kind": "dir" if version.is_dir else "file",
+                   "size": None if version.is_dir else version.size,
+                   "earlier_names": " | ".join(item.names[:-1]) or None, "unique_id": item.unique_id,
+                   "versions": item.versions, "contents": item.contents,
+                   "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
+                   "modified": cli._time_full(times.get("mtime")), "created": cli._time_full(times.get("btime")),
+                   "changed": cli._time_full(times.get("ctime")), "accessed": cli._time_full(times.get("atime")),
+                   "sha256": digest, "extracted": str(target) if target else None}
+        files_found = sum(1 for f in found if not f.version.is_dir)
+        result.summary.update(entries=len(found), files=files_found)
+        result.notes.append(f"{len(found)} entries earlier directory versions name that the current tree does not "
+                            f"reach ({files_found} files); data_runs are volume byte offsets+lengths, read with "
+                            f"`cdexp read -v LABEL OFFSET LENGTH`")
+        if extract is not None:
+            with open(manifest, "x", encoding="utf-8", newline="") as f:
+                f.write("path,file,size,sha256\n")
+                for path, file, size, digest in written:
+                    f.write(f"{_csv_line([path, file, size, digest]).rstrip()}\n")
+            result.notes.append(f"{len(written)} file(s) written to {extract} (manifest: {manifest})")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(UDF_HISTORY_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in UDF_HISTORY_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- logfile ----------------------------------------------------------------------------------------
 
 LOGFILE_COLUMNS = ["lsn", "transaction", "redo", "undo", "record", "attribute", "path", "now", "created",

@@ -94,6 +94,7 @@ tools.
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
 | [`logfile`](#logfile) | NTFS: list the `$LogFile`: each logged operation, the MFT record it acts on, and the names and times it writes | yes |
 | [`mlog`](#mlog) | ReFS 3.x: list the metadata log as a timeline of creates, renames, moves, hard links and deletes | yes |
+| [`udf-history`](#udf-history) | UDF: files and folders earlier directory versions name that the current tree no longer reaches, with their data | yes |
 | [`fat-orphans`](#fat-orphans) | FAT: deleted directories no directory names any more, found in free clusters, and what each still lists | yes |
 | [`index-slack`](#index-slack) | NTFS and ReFS: recover deleted, renamed and moved entries from directory index slack (`$I30` on NTFS; node slack and, with `--old-pages`, old directory pages on ReFS) | yes |
 | [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
@@ -641,10 +642,10 @@ How the index is built depends on the filesystem:
 | XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs `xfs prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.xfs` | No |
 | FAT | None | Directory walk with dissect, and Cloud Disk Explorer's own reader of deleted entries (`cdexp/fatdeleted.py`) | Yes: entries marked deleted (0xE5), with the long name rebuilt from its deleted long-name entries, and deleted directories whose first cluster is still free. See [Deleted FAT entries](#deleted-fat-entries). Directories no directory names any more: [`fat-orphans`](#fat-orphans) |
 | ISO 9660, Joliet, Rock Ridge | None (directory records are read when the image is opened) | pycdlib (`cdexp/optical.py`) | No |
-| UDF | None | Cloud Disk Explorer's own reader (`cdexp/udf.py`) | Yes: file identifiers marked deleted. If their file entry is gone, their address was cleared (Windows clears it) or the entry there belongs to another file (its unique ID differs), only the name is listed. Older versions of directories left on write-once media are not walked yet. |
+| UDF | None | Cloud Disk Explorer's own reader (`cdexp/udf.py`) | Yes: file identifiers marked deleted. If their file entry is gone, their address was cleared (Windows clears it) or the entry there belongs to another file (its unique ID differs), only the name is listed. Older versions of directories left on write-once and VAT discs: [`udf-history`](#udf-history). |
 | HFS+ | None | libfshfs (`cdexp/apple.py`) | No |
 | APFS | None | dissect.apfs (`cdexp/apple.py`) | No |
-| exFAT | None | Cloud Disk Explorer's own reader (`cdexp/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters (which may have been reused); fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are listed but not entered. |
+| exFAT | None | Cloud Disk Explorer's own reader (`cdexp/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters while the allocation bitmap shows them all free; fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are entered, along their contiguous run or the FAT chain they had, while their clusters are free, and what they hold is listed as deleted. A deleted directory whose first cluster is in use again says so in `stat` and `ls`, with the live directory that starts there now when there is one: moving a folder, to the Recycle Bin too, leaves its old entry deleted, naming the same cluster. |
 | ReFS | ReFS 3.x: the root page of every directory's table (listed in the object table) in one batch of parallel requests, then their child pages level by level (when contiguous). ReFS 1.x: none | Cloud Disk Explorer's own reader (`cdexp/refs`) | Yes: entries still in the directory pages' node slack (see [index-slack on ReFS](#index-slack-on-refs)) |
 | Archives; Amiga and Commodore disks | None (the archive's file list is read when it is opened) | Cloud Disk Explorer's own readers (`cdexp/archive`) | Commodore disks only: scratched files |
 
@@ -1847,6 +1848,41 @@ could describe terabytes.
 On test volumes from Windows Server 2012 R2, 2016, 2019, 2022 and 2025 with garbage collection turned off, three deleted
 files and a file overwritten and optimized again were all rebuilt, each matching the hash Windows gave it before
 (`tests/test_dedup.py`; [findings](../findings/data-deduplication.md#what-the-chunk-store-keeps-after-a-delete)).
+
+### udf-history
+
+UDF: list the files and folders that earlier versions of the directories still name, and recover them.
+
+```
+cdexp udf-history [-v LABEL] [--extract FOLDER] [--format csv|json] [-o FILE] DISK
+```
+
+On write-once media (CD-R, DVD±R), and on rewritable discs Windows writes the same way (a virtual partition with a
+Virtual Allocation Table), nothing is overwritten: each change to a directory writes a new File Entry for it, and the
+table points at the newest. The older ones stay on the disc, with each directory as it was then, naming files and
+folders since deleted or renamed and the File Entries that say where their data is. A deleted name in the current
+directory often names nothing any more (Windows clears its address), but the earlier version still does.
+
+`udf-history` reads every block of the volume for File Entries (each checked by its tag checksum and descriptor CRC),
+groups them by Unique ID, and rebuilds names and parents from every directory version it finds. It lists the entries
+the current tree does not reach, with:
+
+| Column | Meaning |
+|---|---|
+| `path` | The latest name and folder an earlier version gives |
+| `earlier_names` | Names it had before (a rename: `design` before `de`) |
+| `unique_id`, `versions` | Its UDF Unique ID, and how many File Entries for it are on the disc |
+| `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded`, or `directory`; with a note when a live file's data is in the same place |
+| `data_runs` | Where its data is: `OFFSET+LENGTH` volume byte ranges, `;` between extents, to read with [`read`](#read) |
+| times, `size` | From its latest File Entry that has recorded extents |
+
+`--extract FOLDER` writes each file whose data is recorded there (names sanitized, never overwriting), with a
+`cdexp-recovered.csv` manifest of paths, sizes and SHA-256 hashes; `sha256` and `extracted` are filled in. In the GUI
+it is **Analyze > Earlier directory versions…**.
+
+Checked on CFReDS's Data Leakage rm#3 disc: the five folders the current tree shows only as deleted names come back
+with their 17 files, under the names they were renamed to (`design` became `de`, and so on), and the files recovered
+are identical, byte for byte, to the same files on the scenario's USB stick (rm#2), recovered there by `fat-orphans`.
 
 ### fat-orphans
 

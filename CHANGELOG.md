@@ -5,6 +5,26 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Earlier UDF directory versions
+- **Added:** `cdexp udf-history` and the `udf-history` analysis (GUI: Analyze > Earlier directory versions…): on
+  write-once and VAT discs every directory version stays on the disc; the volume is read for File Entries (tag and
+  descriptor CRC checked), grouped by Unique ID, and the files and folders earlier versions name that the current tree
+  does not reach are listed with their latest names, earlier names, times and data extents, and with `--extract`
+  written out with SHA-256 hashes. On CFReDS Data Leakage rm#3 it recovers the five deleted (and renamed) folders and
+  their 17 files, identical to the same files on rm#2. Feature `udf-history`; fixture: rm#3 reduced to its UDF
+  descriptors.
+
+### Deleted exFAT directories
+- **Fixed:** on Digital Corpora's tracy-external 2012-07-16 image, `ls @3245600` on the deleted directory
+  `NGDC letterhead` answered with a bare not_found in the GUI (`ls` did not take `@N` there) and an empty listing on
+  the command line. Its first cluster belongs to `/$RECYCLE.BIN/$RIJCV9H` now: it was moved to the Recycle Bin.
+  `stat`, `ls` (a note; `X-Cdexp-Note` in the GUI API) and `exfat_recovery` say so.
+- **Added:** deleted exFAT directories are entered while their clusters are free in the allocation bitmap, and what
+  they hold is listed as deleted; deleted files are read only while their clusters are free (a reused cluster was
+  read as if it were theirs). exFAT indexes are rebuilt once.
+- **Fixed:** a deleted directory could claim the first cluster a live one now has, and the live one was then skipped
+  as a directory loop.
+
 ### diff: moves, deleted entries, contents, filters and labels
 - **Added:** `diff` lists moves (`R FROM -> TO`): by record number where a file keeps it (NTFS, ReFS, ext, XFS, APFS,
   HFS+; a moved directory once, its contents compared at the new place), by creation time and size elsewhere (FAT,

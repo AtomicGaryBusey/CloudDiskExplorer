@@ -237,6 +237,12 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
             found = fs.entry_at(entry["ref"])
         except ExfatError:
             found = _exfat_by_path(fs, entry)
+        if entry["deleted"] and not found.deleted:
+            # In a deleted directory an entry can still read as live: it is deleted with its directory, so its old
+            # clusters are read only while they are free.
+            import dataclasses
+
+            found = dataclasses.replace(found, deleted=True)
         try:
             fh = ExfatStream(fs, found, raw=raw)
         except ExfatError as exc:
@@ -569,7 +575,7 @@ def _exfat_by_path(fs, entry):
     for depth, part in enumerate(parts):
         last = depth == len(parts) - 1
         matches = [e for e in fs.directory(directory) if escape_component(e.name).lower() == part.lower()
-                   and (not last or e.offset == entry["ref"]) and (last or (e.is_dir and not e.deleted))]
+                   and (not last or e.offset == entry["ref"]) and (last or e.is_dir)]
         if not matches:
             raise ExfatError(f"exFAT entry {entry['path']} not found")
         directory = matches[0]

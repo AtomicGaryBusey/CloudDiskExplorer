@@ -41,6 +41,7 @@ KINDS = {
     "dedup": (NTFS, {"extract": None, "max_size": MAX_FILE_SIZE, "format": "csv", "output": None}),
     "mlog": (("refs",), {"format": "csv", "output": None}),
     "fat-orphans": (("fat",), {"format": "csv", "output": None}),
+    "udf-history": (("udf",), {"extract": None, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
@@ -202,6 +203,8 @@ class Analyses:
             if record not in (None, "") and (not isinstance(record, int) or isinstance(record, bool) or record < 0):
                 raise ApiError(400, "record must be an MFT record number", "bad_request")
             opts["record"] = None if record in (None, "") else record
+        elif kind == "udf-history":
+            opts["extract"] = folder("extract")
         elif kind == "dedup":
             opts.update(extract=folder("extract"), max_size=_max_size(body.get("max_size", MAX_FILE_SIZE)))
         elif kind == "index-slack":
@@ -251,7 +254,7 @@ class Analyses:
             with state.fs_lock:
                 fs_type = state.open_volume().fs_type
         if allowed and fs_type not in allowed:
-            names = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS", "fat": "FAT"}
+            names = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS", "fat": "FAT", "udf": "UDF"}
             raise ApiError(400, f"{kind} works on {' and '.join(names[f] for f in allowed)} volumes only", "bad_request")
         if not state.is_indexed() or self.app.index_running(state):
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
@@ -260,7 +263,7 @@ class Analyses:
         title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
-                 "fat-orphans": "Orphaned FAT directories"}[kind] + f" {name} / {label}"
+                 "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -300,6 +303,8 @@ class Analyses:
                 return ops.run_mlog(session, opts, log)
             if kind == "fat-orphans":
                 return ops.run_fat_orphans(session, opts, log)
+            if kind == "udf-history":
+                return ops.run_udf_history(session, opts, log)
             if kind == "timeline":
                 return ops.run_timeline(session, opts)
             return ops.run_collect_dry(session, opts)

@@ -51,8 +51,9 @@ SCHEMA_VERSION = "17"  # 17: APFS date_added (added), and APFS times to the nano
 # Shadow copies (LABEL@vssN) read by this version of vssfix. 2: libvshadow's zero-fill rule, block lists with gaps,
 # and forwarded blocks filed as libvshadow files them (CFReDS's NPS 2011 Drug Traffic image, 2026-10-21).
 VSS_READER = "2"
-# exFAT volumes indexed by this version of _build_exfat. 1: each entry's recorded UTC offsets in the ntfs column.
-EXFAT_READER = "1"
+# exFAT volumes indexed by this version of _build_exfat. 1: each entry's recorded UTC offsets in the ntfs column;
+# 2: deleted directories entered while their clusters are free.
+EXFAT_READER = "2"
 # FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py).
 FAT_READER = "1"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
@@ -772,8 +773,10 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     """Walk an exFAT volume with cdexp's own reader, including deleted entry sets.
 
     `ref` is the byte offset of each entry's File directory entry in the volume, so `@N` and the
-    content reader find the exact entry again, deleted or not. Deleted directories are listed but
-    not entered: their clusters may already belong to other files.
+    content reader find the exact entry again, deleted or not. A deleted directory is entered while its
+    clusters are still free in the allocation bitmap (ExFAT.deleted_clusters); what it holds is deleted too.
+    Each deleted entry records what can be said of its contents (`exfat_deleted` in the ntfs column), and a
+    deleted directory whose first cluster now starts a live one says which (moved, often to the Recycle Bin).
     """
     from .exfat import ExfatError
 
@@ -782,12 +785,17 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     count = errors = loops = 0
     clean = _Names()
     stack = [("/", None)]
-    seen = {fs.root_cluster}
+    seen = {fs.root_cluster}            # live directories' first clusters (a loop is one met twice)
+    seen_deleted: set[int] = set()      # deleted ones walked (an older entry of the same directory is not a loop)
+    live_dirs = {fs.root_cluster: "/"}
+    reused: list[tuple[str, int, dict, int]] = []   # deleted directories whose first cluster is in use again
     while stack:
         path, directory = stack.pop()
         try:
             children = fs.directory(directory)
         except (ExfatError, OSError) as exc:
+            if directory is not None and directory.deleted:
+                continue    # a deleted directory whose clusters are in use again: listed, nothing below it
             errors += 1
             log(f"  unreadable directory {path}: {exc}")
             continue
@@ -797,19 +805,28 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
             kind = "dir" if child.is_dir else "file"
             # The UTC offset the writer recorded with each time (created, modified, accessed), in minutes east:
             # kept in the ntfs column (the per-entry JSON of every file system that has such details).
-            extra = json.dumps({"utc_offsets": list(child.offsets)}) if any(
-                t is not None for t in (child.btime, child.mtime, child.atime)) else None
+            details = {"utc_offsets": list(child.offsets)} if any(
+                t is not None for t in (child.btime, child.mtime, child.atime)) else {}
+            if child.deleted:
+                details["exfat_deleted"] = _exfat_deleted_state(fs, child)
+                if details["exfat_deleted"]["contents"] == "first cluster in use again":
+                    reused.append((child_path, child.offset, details, child.first_cluster))
             rows.append((child_path, parent_path, name, kind, 0 if child.is_dir else child.size, child.offset,
                          int(child.deleted), child.btime, child.mtime, None, child.atime, None, None, None, None,
-                         child.attributes, None, extra))
+                         child.attributes, None, json.dumps(details) if details else None))
             count += 1
-            if child.is_dir and not child.deleted:
+            if child.is_dir:
                 key = child.first_cluster if child.allocated else None
-                if key is not None and key in seen:
+                if child.deleted:
+                    if key is None or key in seen_deleted or key in seen:
+                        continue    # no clusters, or a directory already walked: not a loop
+                    seen_deleted.add(key)
+                elif key is not None and key in seen:
                     loops += 1
                     continue
-                if key is not None:
+                elif key is not None:
                     seen.add(key)
+                    live_dirs[key] = child_path
                 stack.append((child_path, child))
             if len(rows) >= BATCH:
                 index._insert(rows)
@@ -818,10 +835,35 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     if clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
+    for path, ref, details, cluster in reused:   # where that cluster went: a live directory begins there
+        if cluster in live_dirs:
+            details["exfat_deleted"]["now_at"] = live_dirs[cluster]
+            index.db.execute("UPDATE entries SET ntfs = ? WHERE path = ? AND ref = ? AND deleted = 1",
+                             (json.dumps(details), path, ref))
     log(f"indexed {count} entries ({errors} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
     return clean.report(log, {"names": count, "unreadable_dirs": errors, "directory_loops": loops})
+
+
+def _exfat_deleted_state(fs, entry) -> dict:
+    """What can be said of a deleted exFAT entry's contents: read only from clusters still free."""
+    found = {"cluster": entry.first_cluster if entry.allocated else None}
+    if not entry.allocated or not entry.size:
+        found["contents"] = "empty"
+        return found
+    needed = -(-entry.size // fs.cluster_size)
+    if entry.is_dir:
+        free = len(fs.deleted_clusters(entry))
+        found["contents"] = ("first cluster in use again" if not free else
+                             "read from its free clusters" if free == needed else
+                             f"read from its first {free} of {needed} clusters (the rest are in use again)")
+    elif not entry.contiguous:
+        found["contents"] = "fragmented: not read (once a file is deleted its FAT chain is not trusted)"
+    else:
+        free = all(fs.is_free(c) for c in range(entry.first_cluster, entry.first_cluster + needed))
+        found["contents"] = "contiguous and free" if free else "clusters in use again"
+    return found
 
 
 ATTR_DIR_EXFAT = 0x10

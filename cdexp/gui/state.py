@@ -112,6 +112,12 @@ def entry_json(row, fs_type: str | None = None) -> dict:
         offsets = indexed_offsets(row)   # none for the root, which has no directory entry to record them
         if offsets is not None:
             found["utc_offsets"] = dict(zip(("btime", "mtime", "atime"), offsets))
+    if fs_type == "exfat" and row["deleted"]:   # a deleted exFAT entry: what can be said of its contents
+        from ..cli import _ntfs_extra
+
+        state = _ntfs_extra(row).get("exfat_deleted")
+        if state:
+            found["exfat_recovery"] = state
     if fs_type == "fat" and row["deleted"]:   # a deleted FAT entry: how its name and contents were recovered
         from ..cli import _ntfs_extra
 

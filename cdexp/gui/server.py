@@ -56,7 +56,7 @@ STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
-            "diff-filters"]   # GET /api/info: what this server offers beyond the original API
+            "diff-filters", "udf-history"]   # GET /api/info: what this server offers beyond the original API
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
@@ -628,14 +628,20 @@ class App:
         offset = _count(query, "offset", 0, 0, None)
         with state.index_lock:
             index = state.require_index()
-            entry = index.lookup(query.get("path", "/"))
+            entry = resolve_entry(index, query.get("path", "/"), query.get("ref"))   # @N as the CLI takes it
             if entry is None:
                 raise ApiError(404, f"not found: {query.get('path')}", "not_found")
             fs_type = index.meta().get("fs_type")
             if entry["kind"] != "dir":
-                return [entry_json(entry, fs_type)], False
+                return [entry_json(entry, fs_type)], False, None
             rows = index.children(entry["path"], include_deleted, limit=limit + 1, offset=offset)
-            return [entry_json(row, fs_type) for row in rows[:limit]], len(rows) > limit
+            note = None
+            state = entry_json(entry, fs_type).get("exfat_recovery") if entry["deleted"] else None
+            if state and not rows and state["contents"] == "first cluster in use again":
+                # Why a deleted directory lists nothing (its JSON says so too: exfat_recovery)
+                note = "a deleted directory whose first cluster is in use again" + (
+                    f"; a live directory starts there now: {state['now_at']}" if state.get("now_at") else "")
+            return [entry_json(row, fs_type) for row in rows[:limit]], len(rows) > limit, note
 
     def entry(self, name, label, query):
         state = self.volume(name, label)
@@ -1344,8 +1350,9 @@ class Handler(BaseHTTPRequestHandler):
             case ("POST", "disks", name, "volumes", label, "index"):
                 return self._json(202, app.start_index(name, label, self._body()))
             case ("GET", "disks", name, "volumes", label, "ls"):
-                rows, truncated = app.ls(name, label, query)
-                return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0"})
+                rows, truncated, note = app.ls(name, label, query)
+                return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0",
+                                              **({"X-Cdexp-Note": quote(note, safe=" :;,()/$")} if note else {})})
             case ("GET", "disks", name, "volumes", label, "entry"):
                 return self._json(200, app.entry(name, label, query))
             case ("POST", "disks", name, "volumes", label, "open-inner"):
