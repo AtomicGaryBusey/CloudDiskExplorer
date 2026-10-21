@@ -174,6 +174,7 @@ def _lzfse_raw_size(data: bytes) -> int:
             return total
         if pos + 8 > len(data):
             break
+        start = pos
         magic, raw = struct.unpack_from("<4sI", data, pos)
         if magic == b"bvx-":
             pos += 8 + raw
@@ -190,6 +191,8 @@ def _lzfse_raw_size(data: bytes) -> int:
             pos += header + literal + lmd
         else:
             raise UdifError("not an LZFSE stream")
+        if pos <= start:   # a crafted bvx2 header of size 0 with nothing in it would loop here forever
+            raise UdifError("an LZFSE block that does not advance")
         total += raw
     raise UdifError("LZFSE stream without its end marker")
 
