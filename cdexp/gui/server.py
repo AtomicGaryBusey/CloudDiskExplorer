@@ -183,6 +183,8 @@ class App:
         except ValueError as exc:
             raise ApiError(400, str(exc), "bad_request") from None
         inner_name = "inner-" + hashlib.sha256(source.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+        if inner_name in cli._load_sources():   # a saved disk by that name must never be shadowed
+            raise ApiError(409, f"a saved disk is named {inner_name!r}; rename it to open this image", "name_taken")
         with self.lock:
             if inner_name not in self.library.transient and len(self.library.transient) >= MAX_TRANSIENT:
                 raise ApiError(409, f"at most {MAX_TRANSIENT} images are open this way; remove one first", "busy")

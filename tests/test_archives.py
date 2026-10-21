@@ -933,6 +933,8 @@ def test_gui_opens_an_image_inside_a_saved_disk_without_saving_it(env, server, t
     server.json("DELETE", f"/api/disks/{name}", expect=200)
     assert name not in {d["name"] for d in server.json("GET", "/api/disks")}
     server.json("GET", f"/api/disks/{name}", expect=404)
+    server.json("POST", "/api/disks", {"name": name, "url": str(evidence)}, expect=201)   # a saved disk by that name
+    server.json("POST", f"/api/disks/case/volumes/{label}/open-inner", {"path": "/images/floppy.img"}, expect=409)
 
 
 def test_formats_not_read_yet_are_refused_by_name_not_read_as_raw():

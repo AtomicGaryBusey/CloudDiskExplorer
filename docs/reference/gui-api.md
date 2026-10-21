@@ -442,7 +442,7 @@ Response `201`: the [disk](#get-apidisksdisk) under its new name, with `"transie
 "volumes": [...]}`. Use that name with every other route. `GET /api/disks` lists such disks with `"transient": true`.
 
 Errors: common volume errors, `404 no_disk` (not a saved disk), `409 not_indexed`, `400 bad_request` (no `path`, or
-not a file), `404 not_found`, `409 busy` (32 open), and the errors of opening a disk (`502 open_failed` when the file
+not a file), `404 not_found`, `409 busy` (32 open), `409 name_taken` (a saved disk has the name this image would get), and the errors of opening a disk (`502 open_failed` when the file
 is not an image cdexp reads).
 
 ### POST /api/disks/{disk}/unlock-image
