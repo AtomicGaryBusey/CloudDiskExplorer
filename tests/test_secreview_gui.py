@@ -371,3 +371,23 @@ def test_secrets_held_in_memory_are_scrubbed_from_any_text_until_released():
     finally:
         release_secret(url, "sv=1&sig=abc", "hunter2-key")
     assert "hunter2-key" in scrub("hunter2-key")
+
+
+def test_a_secret_two_disks_share_stays_redacted_until_both_are_gone(monkeypatch, tmp_path):
+    """Held secrets are counted (automated security review): one password kept in memory for two disks, or a key
+    replaced by another, never stops being redacted while something still holds it."""
+    from cdexp import cli
+    from cdexp.gui.state import Library, scrub
+
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    library = Library()
+    library.store_key("a", "0", {"passphrase": "shared-pass-77"}, save=False)
+    library.store_key("b", "0", {"passphrase": "shared-pass-77"}, save=False)
+    library.store_key("b", "1", {"passphrase": "other-pass-88"}, save=False)
+    library.store_key("b", "1", {"passphrase": "newer-pass-99"}, save=False)       # replaces other-pass-88
+    library.drop("a")
+    assert "shared-pass-77" not in scrub("tried shared-pass-77")                   # b still holds it
+    assert "other-pass-88" in scrub("other-pass-88")                               # replaced: released
+    assert "newer-pass-99" not in scrub("newer-pass-99")
+    library.drop("b")
+    assert "shared-pass-77" in scrub("shared-pass-77") and "newer-pass-99" in scrub("newer-pass-99")

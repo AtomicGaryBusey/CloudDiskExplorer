@@ -16,6 +16,7 @@ import re
 import sqlite3
 import threading
 import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,20 +49,29 @@ _SAS_QUERY = re.compile(r"""\?[^\s'"<>)]*\b(?:sig|sv|se|sp|sr|st|spr|skoid|sktid
 
 # Secrets this process holds in memory only (transient disks' URLs, keys given with save=false): every scrub() removes
 # them, so no error, job message or log line can carry one, wherever it came from. Longest first, so a URL goes
-# before its own query.
-_HELD: set[str] = set()
+# before its own query. Counted: each holder (a transient disk's URL, one key kept in memory) holds its values once
+# and releases them once, so a value two disks share stays redacted until both are gone.
+_HELD: Counter = Counter()
 _HELD_LOCK = threading.Lock()
 MIN_HELD = 4   # shorter values are not redacted (they would mangle unrelated text); none is ever echoed anyway
 
 
+def _redactable(values):
+    return [v for v in values if isinstance(v, str) and len(v) >= MIN_HELD]
+
+
 def hold_secret(*values) -> None:
     with _HELD_LOCK:
-        _HELD.update(v for v in values if isinstance(v, str) and len(v) >= MIN_HELD)
+        _HELD.update(_redactable(values))
 
 
 def release_secret(*values) -> None:
     with _HELD_LOCK:
-        _HELD.difference_update(values)
+        for value in _redactable(values):
+            if _HELD[value] > 1:
+                _HELD[value] -= 1
+            else:
+                _HELD.pop(value, None)
 
 
 def held_secrets() -> list[str]:
@@ -775,18 +785,24 @@ class Library:
         if save and not transient:
             cli.save_key(name, label, key)
             with self.lock:
-                self.memory_keys.get(name, {}).pop(label, None)
+                replaced = self.memory_keys.get(name, {}).pop(label, None)
+            if replaced is not None:
+                release_secret(*replaced.values())
             return True
-        hold_secret(*(v for v in key.values() if isinstance(v, str)))
+        hold_secret(*key.values())
         with self.lock:
-            self.memory_keys.setdefault(name, {})[label] = key
+            replaced = self.memory_keys.setdefault(name, {}).get(label)
+            self.memory_keys[name][label] = key
+        if replaced is not None:   # the key this one replaces no longer holds its values
+            release_secret(*replaced.values())
         return False
 
     def drop(self, name: str) -> None:
         """Forget a removed disk's keys held in memory, and stop redacting them."""
         with self.lock:
             held = self.memory_keys.pop(name, {})
-        release_secret(*(v for key in held.values() for v in key.values() if isinstance(v, str)))
+        for key in held.values():
+            release_secret(*key.values())
 
     def disk(self, name: str) -> DiskState:
         with self.lock:

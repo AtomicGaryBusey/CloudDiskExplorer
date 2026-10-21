@@ -304,7 +304,7 @@ class App:
             self.library.transient[name] = url
         if url.startswith(("http://", "https://")):
             hold_secret(url, urlsplit(url).query)
-        if previous is not None and previous != url:
+        if previous is not None:
             self._release_source(previous)
         self.library.forget(name)
         self.library.drop(name)
@@ -315,8 +315,10 @@ class App:
             raise
         return {"name": name, "description": cli._describe(url), "transient": True, **layout}
 
-    def _release_source(self, source: str) -> None:
-        if source.startswith(("http://", "https://")) and source not in self.library.transient.values():
+    @staticmethod
+    def _release_source(source: str) -> None:
+        """Release what one transient disk's URL held (counted: another disk with the same URL keeps it redacted)."""
+        if source.startswith(("http://", "https://")):
             release_secret(source, urlsplit(source).query)
 
     def remove_disk(self, name):
