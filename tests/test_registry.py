@@ -292,3 +292,24 @@ def test_decoy_and_damaged_hives_cannot_hide_the_real_one(monkeypatch, tmp_path)
     from cdexp.cli import timezone_lines
 
     assert any(line.startswith("error:") for line in timezone_lines(planted[0]))
+
+
+def test_a_hive_that_breaks_the_parser_mid_walk_is_one_error(monkeypatch, tmp_path):
+    """Any exception reading one hive (a crafted hive can make the parser raise struct.error, IndexError, ...) becomes
+    that hive's error; Windows' own hive is still read."""
+    import struct as _struct
+
+    files = {"/Windows/System32/config/SYSTEM": hw.hive(_system(XP_CENTRAL)),
+             "/x/System32/config/SYSTEM": hw.hive(_system(XP_CENTRAL))}
+    original = timezone.windows
+
+    def windows(volume, disk, index, row):
+        if row["path"].startswith("/x/"):
+            raise _struct.error("unpack requires a buffer of 4 bytes")
+        return original(volume, disk, index, row)
+
+    monkeypatch.setattr(timezone, "windows", windows)
+    found = _windows(files, monkeypatch, tmp_path)
+    assert found[0]["name"] == "Central Standard Time"
+    assert found[1]["artifact"] == "/x/System32/config/SYSTEM"
+    assert found[1]["error"] == "the hive cannot be read: error: unpack requires a buffer of 4 bytes"

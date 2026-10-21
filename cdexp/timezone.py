@@ -268,10 +268,12 @@ def find(volume, disk, index) -> list[dict]:
     for row in hives:
         try:
             found.append(windows(volume, disk, index, row))
-        except (TimezoneError, registry.HiveError, files.ContentsUnavailable, files.ShortRead) as exc:
+        except Exception as exc:   # a crafted hive can fail anywhere in the parser (struct.error, IndexError, ...)
             # One unreadable or planted file must not hide the others: report it and go on.
+            message = str(exc) if isinstance(exc, (TimezoneError, registry.HiveError, files.ContentsUnavailable)) \
+                else f"the hive cannot be read: {type(exc).__name__}: {exc}"
             found.append({"source": "Windows registry", "artifact": row["path"], "location": location(row["path"]),
-                          "error": str(exc), "notes": []})
+                          "error": message, "notes": []})
     if more:
         found.append({"source": "Windows registry", "artifact": None, "location": "elsewhere", "notes": [],
                       "error": f"more than {MAX_HIVES} files are named .../System32/config/SYSTEM; only the first "
