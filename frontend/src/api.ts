@@ -32,6 +32,8 @@ export interface Entry {
   attributes?: string[] | null;
   /** exFAT: the UTC offset each time was recorded at, in minutes east of UTC; null: recorded without one. */
   utc_offsets?: { btime: number | null; mtime: number | null; atime: number | null };
+  /** FAT: true. Its times are the writer's local wall clock (FAT records no zone), sent as if UTC. */
+  local_times?: boolean;
   /** FAT: a deleted entry's recovery and how far to trust it: its 8.3 name ("?" for a lost first character), where
    * its name came from, the long-name checksum result, the first cluster (null when FAT32 cleared its high 16 bits and
    * the candidates leave it open), and `contents`: "contiguous and free" (read on that assumption), "clusters in use

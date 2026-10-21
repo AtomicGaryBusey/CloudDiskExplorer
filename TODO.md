@@ -55,6 +55,16 @@ maintainer's (the project owner's) decision first.
   `under`; find time ranges (btime/mtime after/before, server-side before the limit); open-inner on an inner disk (a
   zip inside an opened VMDK); check-volume for FAT chains and UDF integrity. (Diff's moves, deleted entries and
   filters were already queued.)
+- **The MCP server's eval round 5 (2026-10-21), most useful first** (1, FAT times read as UTC, is fixed):
+  2. a file-type (signature) column for fat-orphans and udf-history rows, and for find/ls, with an
+  extension-versus-signature mismatch flag; 3. diff on exFAT: match moves by first cluster (four PDFs on usb-0716 came
+  out as added plus deleted), and `stat` to show live exFAT entries' first cluster; 4. "cluster in use again" to name
+  the file that has the cluster now; 5. diff --hash to say which files it hashed and why not ("sizes differ") and how
+  many; 6. disk_info to list (capped) the ranges an E01 could not read (rm#3's sat in the UDF directory area); 7. an
+  "owner of this offset" lookup (live, deleted, orphan or udf-history entry), like TSK's ifind/blkstat; 8. network:
+  MAC addresses and fixed IPs from the adapters' class keys and NetworkCards, or a plain "not stored" (Hacking Case);
+  9. a Windows system summary (product, build, service pack, owner, install date, last shutdown) and installed
+  programs (Uninstall); 10. diff to warn when A was acquired after B (E01 headers).
 - **F2FS (requested by the CFReDS pass, 2026-10-21).** Moto-E's userdata (NIST CFReDS chip-off) is F2FS, and many
   Android phones use it; volumes are now named "F2FS ..." but not read. Also EROFS (Android 10+ system partitions).
 - **Android 12+ settings_global.xml** is Android Binary XML (ABX): auto_time_zone is not shown for those phones (no

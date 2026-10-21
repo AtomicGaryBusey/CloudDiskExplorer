@@ -1132,7 +1132,18 @@ name two recorded extents, which are used. Hashes of `diary_#3p.txt`, `winter_st
 `a_gift_from_you.gif` recovered here equal those of the same files recovered from the rm#2 stick by `fat-orphans`.
 The VAT's own File Entries (file type 248) are left out.
 
-## 49. Open questions
+## 49. FAT times read in the examiner's zone (2026-10-21)
+
+The MCP server's agents saw `fat-orphans` print FAT times with a `Z` and asked for local times. Looking at why, the
+index turned FAT's naive datetimes (dissect.fat returns them so: FAT records no zone) into nanoseconds with
+`datetime.timestamp()`, which reads a naive datetime in the zone of the machine running the code: on this Mac
+(America/Los_Angeles) a FAT time of 12:00 became 19:00Z or 20:00Z, on a UTC machine 12:00Z. The FAT test images had
+been written in the same zone as the machine reading them, which hid it. Naive datetimes are now kept as wall clock
+(as if UTC), the convention exFAT's offset-less times already followed; the test indexes the Windows-made FAT16 volume
+under two zones and compares with the directory entry's own bytes. Every other reader already builds zone-aware
+times (HFS+ treats libfshfs's naive ones as UTC, which HFS+ dates are).
+
+## 50. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

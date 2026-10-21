@@ -14,6 +14,7 @@ import sqlite3
 import stat
 import struct
 import time
+from datetime import timezone
 from pathlib import Path
 
 from .names import escape_component, escape_lone_surrogates
@@ -54,8 +55,9 @@ VSS_READER = "2"
 # exFAT volumes indexed by this version of _build_exfat. 1: each entry's recorded UTC offsets in the ntfs column;
 # 2: deleted directories entered while their clusters are free.
 EXFAT_READER = "2"
-# FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py).
-FAT_READER = "1"
+# FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py);
+# 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them.
+FAT_READER = "2"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 UDF_READER = "1"
@@ -64,12 +66,17 @@ BATCH = 5000
 
 
 def _ns(value) -> int | None:
-    """Convert a datetime (or ns int) to integer nanoseconds since the epoch."""
+    """Convert a datetime (or ns int) to integer nanoseconds since the epoch. A naive datetime (dissect.fat gives FAT's
+    local times so: FAT records no zone) is the writer's wall-clock time, kept as if it were UTC, as exFAT's times
+    without an offset are; datetime.timestamp() would read it in the zone of the machine running cdexp, so the same
+    image gave different times on different machines."""
     if value is None:
         return None
     if isinstance(value, int):
         return value
     try:
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
         return int(value.timestamp() * 1_000_000_000)
     except (ValueError, OverflowError, OSError):
         return None

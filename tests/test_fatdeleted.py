@@ -191,3 +191,42 @@ def test_analyses_run_on_a_volume_at_an_offset(server, windows, tmp_path):
     assert [r["name"] for r in server.json("GET", f"/api/jobs/{job['id']}/result")["rows"]] == ["", "secret notes.txt"]
     response, raw = server.request("POST", vol_url("h", label, "analysis/mlog"), {})
     assert response.status == 400 and b"ReFS" in raw
+
+
+def test_fat_times_do_not_depend_on_the_machines_zone(env, windows, monkeypatch, capsysbinary):
+    """FAT records local times with no zone. They are kept as that wall clock (as if UTC), whatever the zone of the
+    machine indexing them: dissect.fat's naive datetimes were read in it, so the same image gave other times on
+    another machine."""
+    import os
+    import time
+    from datetime import datetime, timezone
+
+    from cdexp.gui.state import entry_json
+    from cdexp.index import build_index, open_index
+    from cdexp.blob import LocalDisk
+    from cdexp.disk import get_volume
+
+    image = windows / "windel-FAT.vhd"
+    data = image.read_bytes()
+    entry = data.find(b"KEEP    TXT")
+    wtime, wdate = struct.unpack_from("<HH", data, entry + 22)
+    wall = datetime(1980 + (wdate >> 9), (wdate >> 5) & 15, wdate & 31, wtime >> 11, (wtime >> 5) & 63,
+                    (wtime & 31) * 2, tzinfo=timezone.utc)
+    seen = []
+    for zone in ("America/Los_Angeles", "Asia/Tokyo"):
+        monkeypatch.setenv("TZ", zone)
+        time.tzset()
+        db = tmp = Path(os.environ.get("TMPDIR", "/tmp")) / f"fat-times-{zone.replace('/', '-')}.sqlite"
+        try:
+            volume = get_volume(LocalDisk(str(image)), "0")
+            build_index(volume, None, db, log=lambda *_: None)
+            row = open_index(db).lookup("/keep.txt")
+            seen.append(row["mtime"])
+        finally:
+            tmp.unlink(missing_ok=True)
+    monkeypatch.delenv("TZ")
+    time.tzset()
+    assert seen[0] == seen[1] == int(wall.timestamp()) * 1_000_000_000
+    assert entry_json(row, "fat")["local_times"] is True
+    cli.main(["stat", str(image), "/keep.txt"])
+    assert "FAT records no zone" in capsysbinary.readouterr().out.decode()

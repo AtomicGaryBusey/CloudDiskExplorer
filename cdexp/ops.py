@@ -344,11 +344,14 @@ def run_fat_orphans(session, opts, log) -> Result:
                        # Where `cdexp read -v LABEL DATA_OFFSET SIZE` finds the contents (as one contiguous run)
                        "data_offset": fatdeleted.cluster_offset(fs, entry.cluster) if entry.cluster else None,
                        "contents": recovery["contents"], "name_from": recovery["name_from"],
-                       "created": cli._time_full(_time(entry, "ctime")), "modified": cli._time_full(_time(entry, "mtime")),
-                       "accessed": cli._time_full(_time(entry, "atime")), "entry_offset": offset}
+                       # FAT's local times, no zone recorded: no Z, so no timeline reads them as UTC
+                       "created": cli._time_local(_time(entry, "ctime")),
+                       "modified": cli._time_local(_time(entry, "mtime")),
+                       "accessed": cli._time_local(_time(entry, "atime")), "entry_offset": offset}
         result.summary["orphaned_directories"] = len(found)
         result.notes.append(f"{len(found)} orphaned directories (deleted, and named by no directory still on the "
                             f"volume); each is read from its first cluster only, as its FAT chain was freed")
+        result.notes.append("times are the writer's local time, as FAT records them (no zone)")
 
     def as_csv(rows, _summary):
         yield _csv_line(ORPHAN_COLUMNS)

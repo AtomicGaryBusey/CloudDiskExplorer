@@ -112,6 +112,8 @@ def entry_json(row, fs_type: str | None = None) -> dict:
         offsets = indexed_offsets(row)   # none for the root, which has no directory entry to record them
         if offsets is not None:
             found["utc_offsets"] = dict(zip(("btime", "mtime", "atime"), offsets))
+    if fs_type == "fat":   # FAT records local times with no zone: the times above are that wall clock, not UTC
+        found["local_times"] = True
     if fs_type == "exfat" and row["deleted"]:   # a deleted exFAT entry: what can be said of its contents
         from ..cli import _ntfs_extra
 

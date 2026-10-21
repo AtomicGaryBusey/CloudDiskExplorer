@@ -921,6 +921,12 @@ def _ns(value) -> int | None:
     return None if value is None else int(value)
 
 
+def _time_local(ns) -> str:
+    """A time recorded in the writer's local time with no zone (FAT), without the Z that would call it UTC."""
+    shown = _time_full(ns)
+    return shown[:-1] if shown.endswith("Z") else shown
+
+
 def _time_full(ns, nine: bool = False) -> str:
     """UTC time with all seven fractional digits NTFS stores (100 ns), for `stat`; nine for a time that has
     nanoseconds (APFS, ext4, XFS)."""
@@ -1401,6 +1407,9 @@ def cmd_stat(args):
             if key in zones:
                 mark = ", ".join(filter(None, [mark, _zone_note(zones[key])]))
             fields.append((label, _time_full(row[key], nine) + (f"  ({mark})" if mark else "")))
+    if session.volume.fs_type == "fat":
+        fields.append(("times", "the writer's local time: FAT records no zone, so they are shown as if UTC (the "
+                                "Z above is not one the volume recorded)"))
     if session.volume.fs_type == "ntfs" and "fn_ctime" in keys:
         si = tuple(_ns(row[k]) for k in ("btime", "mtime", "ctime", "atime"))
         fn = tuple(_ns(row[k]) for k in ("fn_btime", "fn_mtime", "fn_ctime", "fn_atime"))

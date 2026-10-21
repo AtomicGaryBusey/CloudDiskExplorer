@@ -759,6 +759,13 @@ The index stores timestamps as nanoseconds since the Unix epoch, in UTC. The CLI
 On NTFS, a `$STANDARD_INFORMATION` time that is earlier than its `$FILE_NAME` counterpart can
 indicate timestomping. `stat` and `timeline` include both sets of times.
 
+**FAT keeps local time.** FAT records the writer's wall-clock time with no zone (exFAT does too when an entry has no
+UTC offset). Such times are stored and printed as that wall clock, as if it were UTC: `2015-03-24T16:59:26Z` means
+16:59:26 on the writer's clock, in whatever zone it was set to (see [`timezone`](#timezone) for the system's). They are
+the same on every machine that reads the image; `stat` says so on FAT volumes, the GUI API marks such entries
+`local_times`, and `fat-orphans` prints them without the `Z`. Until 2026-10-21 they were converted through the zone
+of the machine running Cloud Disk Explorer, so an index built elsewhere showed other times; FAT indexes are rebuilt.
+
 ## Commands
 
 In the synopses, `DISK` is described in [The DISK argument](#the-disk-argument). Every command

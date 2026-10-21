@@ -135,6 +135,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
   };
   // exFAT records the writer's UTC offset with each time; without one the time is the writer's local time.
   const zoneNote = (which: "btime" | "mtime" | "atime", iso: string | null | undefined) => {
+    if (entry.local_times && iso) return "The writer's local time: FAT records no zone, shown as if UTC";
     const offsets = entry.utc_offsets;
     if (!offsets || !iso) return "";
     const minutes = offsets[which];

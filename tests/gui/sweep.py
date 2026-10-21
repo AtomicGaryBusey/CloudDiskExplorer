@@ -475,6 +475,12 @@ class Sweep:
         self.shot(page, "fat-deleted-in-a-deleted-directory")
         self.record("fat-deleted", "a file inside a deleted directory is listed and readable",
                     page.get_by_text(re.compile("Read as one contiguous run")).count() > 0)
+        page.get_by_text("Modified", exact=True).first.scroll_into_view_if_needed()
+        page.wait_for_timeout(300)
+        self.shot(page, "fat-local-times")
+        note = page.get_by_text(re.compile("FAT records no zone")).first
+        self.record("fat-deleted", "FAT times say they are the writer's local time, and the note fits the pane",
+                    note.count() > 0 and note.evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
         self.open_volume(page, "fat-orphan")
         page.get_by_role("button", name="Analyze").click()
         page.wait_for_timeout(300)

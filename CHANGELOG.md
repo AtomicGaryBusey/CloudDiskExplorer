@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### FAT times no longer depend on the examining machine's time zone
+- **Fixed:** FAT's local times (dissect.fat gives them without a zone) were converted through the time zone of the
+  machine running Cloud Disk Explorer, so the same image indexed on two machines showed times hours apart. They are
+  kept as the writer's wall clock, as exFAT's times without an offset already were; FAT indexes are rebuilt once.
+- **Added:** `stat` says FAT times are local, the GUI API marks FAT entries `local_times` (and Properties says so), and
+  `fat-orphans` prints its times without the `Z` (asked by the MCP server's agents: a timeline read them as UTC).
+
 ### Earlier UDF directory versions
 - **Added:** `cdexp udf-history` and the `udf-history` analysis (GUI: Analyze > Earlier directory versions…): on
   write-once and VAT discs every directory version stays on the disc; the volume is read for File Entries (tag and
