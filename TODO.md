@@ -48,6 +48,14 @@ maintainer's (the project owner's) decision first.
   read through the raw route; kept backlogged by the owner on 2026-10-21 when the MCP server relayed it; see the carving item below).
   Backlog, no urgency: hash-set lookup (NSRL RDS, known-bad lists; MD5, SHA-1, SHA-256) and case notes and bookmarks
   kept per case.
+- **From the MCP server's eval round on CFReDS Data Leakage rm#2/rm#3 and NGDC usb-0716 (2026-10-21).**
+  UDF: walk older directory versions left on write-once/VAT media (a scan for file entry and identifier
+  descriptors), so rm#3's deleted folders list their children with data where the entries survive; volinfo: flag a
+  UDF partition longer than the image. Bug: on usb-0716 (exFAT), `ls @3245600` on the deleted directory
+  "NGDC letterhead" that `find` reported gives a bare not_found: list it by @ref or say why not. Also asked: journal
+  `under`; find time ranges (btime/mtime after/before, server-side before the limit); open-inner on an inner disk (a
+  zip inside an opened VMDK); check-volume for FAT chains and UDF integrity. (Diff's moves, deleted entries and
+  filters were already queued.)
 - **F2FS (requested by the CFReDS pass, 2026-10-21).** Moto-E's userdata (NIST CFReDS chip-off) is F2FS, and many
   Android phones use it; volumes are now named "F2FS ..." but not read. Also EROFS (Android 10+ system partitions).
 - **Android 12+ settings_global.xml** is Android Binary XML (ABX): auto_time_zone is not shown for those phones (no
