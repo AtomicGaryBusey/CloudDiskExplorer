@@ -65,6 +65,9 @@ maintainer's (the project owner's) decision first.
   MAC addresses and fixed IPs from the adapters' class keys and NetworkCards, or a plain "not stored" (Hacking Case);
   9. a Windows system summary (product, build, service pack, owner, install date, last shutdown) and installed
   programs (Uninstall); 10. diff to warn when A was acquired after B (E01 headers).
+  Also suggested (owner's call, a format change for every consumer): print wall-clock times (FAT, exFAT without an
+  offset) without the Z everywhere (ls, stat, find, the API's ISO strings), as fat-orphans rows now do, so a string
+  read on its own does not claim UTC; bodyfile seconds would still need the timeline's own zone setting.
 - **F2FS (requested by the CFReDS pass, 2026-10-21).** Moto-E's userdata (NIST CFReDS chip-off) is F2FS, and many
   Android phones use it; volumes are now named "F2FS ..." but not read. Also EROFS (Android 10+ system partitions).
 - **Android 12+ settings_global.xml** is Android Binary XML (ABX): auto_time_zone is not shown for those phones (no
