@@ -1,13 +1,17 @@
-"""Bounds for dissect.volume's MBR and GPT readers, which trust the partition table on hostile disks.
+"""Bounds for dissect.volume's MBR, GPT and APM readers, which trust the partition table on hostile disks.
 
 - MBR: extended partitions are followed into their EBRs with no record of where they have been, so an EBR that
   points to itself recurses until RecursionError, and EBRs naming several extended entries each (a DAG) are
   walked once per path: 4^k partitions from k sectors.
 - GPT: the header's entry count and entry size are used as given. A count of 0xFFFFFFFF with an entry size of 0
   re-reads one entry four billion times and keeps every partition it finds.
+- APM: entries after the first are read 512 bytes apart and partitions placed in 512-byte blocks, whatever block size
+  the driver descriptor gives: on an iPod (4096-byte blocks, NPS's 2009 iPod160) the HFS+ volume was not found. And
+  the first entry's count is used as given (a 32-bit number).
 
 `patch()` makes the MBR walk visit each EBR once (at most MAX_EBRS of them) and refuses a GPT whose entry array
-is not one the specification allows (entries of 128 x 2^n bytes, at most MAX_GPT_TABLE bytes in all). Both raise
+is not one the specification allows (entries of 128 x 2^n bytes, at most MAX_GPT_TABLE bytes in all), and reads an
+Apple partition map in its driver descriptor's block size, at most MAX_APM_ENTRIES entries. They raise
 DiskError with the reason, which is also left on the disk object as `cdexp_partition_problem` so the volume list
 can say why the table was not read.
 """
@@ -16,6 +20,8 @@ from __future__ import annotations
 
 MAX_EBRS = 256                # Linux reads at most 256 partitions per disk
 MAX_GPT_TABLE = 4 << 20       # bytes of GPT entries (the usual array is 16 KiB: 128 entries of 128 bytes)
+MAX_APM_ENTRIES = 256         # Apple partition map entries read (a Mac disk has a handful)
+APM_BLOCKS = (512, 1024, 2048, 4096)   # driver-descriptor block sizes read (iPods: 4096; Macs: 512)
 
 _patched = False
 
@@ -77,4 +83,47 @@ def patch() -> None:
 
     mbr.MBR._partitions = _partitions
     gpt.GPT._partitions = _gpt_partitions
+
+    from dissect.volume.disk.schemes import apm
+
+    def _apm_init(self, fh, sector_size: int = 512):
+        # dissect.volume.disk.schemes.apm.APM.__init__, in the driver descriptor's block size
+        self.fh, self.sector_size = fh, sector_size
+        start = fh.tell()
+        first = apm.c_apm.partition_entry(fh)
+        block = sector_size
+        if first.signature == b"ER":   # the driver descriptor: its block size is in the field after the signature
+            block = first.reserved_1
+            if block not in APM_BLOCKS:
+                _note(fh, f"an Apple partition map in {block}-byte blocks")
+                raise DiskError(f"an Apple partition map in {block}-byte blocks (known: 512 to 4096)")
+            fh.seek(start + block)
+            first = apm.c_apm.partition_entry(fh)
+        if first.signature != b"PM":
+            raise DiskError(f"Invalid APM signature, expected 'PM', got {first.signature!r}.")
+        if first.partition_count > MAX_APM_ENTRIES:
+            reason = f"an Apple partition map of {first.partition_count} entries (at most {MAX_APM_ENTRIES} read)"
+            _note(fh, reason)
+            raise DiskError(reason)
+        self.apm, self.block_size = first, block
+        self._partitions_offset = fh.tell() - len(apm.c_apm.partition_entry) + block   # the next entry, a block on
+        self.partitions = list(self._partitions())
+
+    def _apm_partitions(self):
+        for i in range(self.apm.partition_count):
+            if i == 0:
+                p = self.apm
+            else:
+                self.fh.seek(self._partitions_offset + (i - 1) * self.block_size)
+                p = apm.c_apm.partition_entry(self.fh)
+                if p.signature != b"PM":
+                    _note(self.fh, f"entry {i + 1} of the Apple partition map has no PM signature")
+                    break
+            yield Partition(disk=self, number=i + 1, offset=p.partition_start * self.block_size,
+                            size=p.partition_size * self.block_size,
+                            type=p.partition_type.rstrip(b"\x00").decode(errors="replace"),
+                            name=p.partition_name.rstrip(b"\x00").decode(errors="replace"), raw=p)
+
+    apm.APM.__init__ = _apm_init
+    apm.APM._partitions = _apm_partitions
     _patched = True

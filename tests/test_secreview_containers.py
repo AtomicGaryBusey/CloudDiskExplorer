@@ -764,3 +764,40 @@ def test_every_seek_in_cdexp_refuses_a_negative_position():
                 if not any(mark in body for mark in ("seeking.position(", "EINVAL", ".seek(offset, whence)")):
                     unguarded.append(f"{path.name}:{node.lineno}")
     assert unguarded == []
+
+
+def _apm_disk(tmp_path, name, block: int, count: int | None = None):
+    """A disk with an Apple partition map in `block`-byte blocks (a driver descriptor, then the map) and the FAT floppy
+    as its second partition: as an iPod is laid out (NPS's 2009 iPod160: 4096-byte blocks, its HFS+ volume second)."""
+    fat = gzip.open(FIXTURES / "floppy-1440.img.gz").read()
+    start = 64 * 4096 // block                      # the volume at byte 262144, as on that iPod
+    img = bytearray(start * block + len(fat) + block)
+    img[0:8] = struct.pack(">2sHI", b"ER", block, len(img) // block)
+
+    def entry(n, first, blocks, kind, label):
+        e = bytearray(512)
+        struct.pack_into(">2sHIII32s32s", e, 0, b"PM", 0, count or 2, first, blocks, label, kind)
+        img[n * block:n * block + 512] = e
+
+    entry(1, 1, 63 * 4096 // block, b"Apple_partition_map", b"partition map")
+    entry(2, start, -(-len(fat) // block), b"Apple_HFS", b"disk")
+    img[start * block:start * block + len(fat)] = fat
+    path = tmp_path / f"{name}.img"
+    path.write_bytes(img)
+    return volumes(open_source(str(path)))
+
+
+@pytest.mark.parametrize("block", [512, 4096])
+def test_an_apple_partition_map_is_read_in_its_own_block_size(tmp_path, block):
+    """dissect.volume read the entries after the first 512 bytes apart and placed partitions in 512-byte blocks: on an
+    iPod (4096-byte blocks) the second entry was garbage and its volume was not found."""
+    vols = _apm_disk(tmp_path, f"apm{block}", block)
+    assert [(v.label, v.offset, v.fs_type) for v in vols] == [("0", block, None), ("1", 262144, "fat")]
+    assert "type=Apple_HFS disk" in vols[1].description
+
+
+def test_an_apple_partition_map_with_billions_of_entries_is_refused_quickly(tmp_path):
+    started = time.monotonic()
+    vols = _apm_disk(tmp_path, "apm-count", 4096, count=0xFFFFFFFF)
+    assert time.monotonic() - started < 5
+    assert len(vols) == 1 and "4294967295 entries" in vols[0].description

@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Apple partition maps in other block sizes
+- **Fixed:** an Apple partition map whose driver descriptor gives a block size other than 512 (an iPod's: 4096) was
+  read in 512-byte blocks, so its volumes were not found: NIST CFReDS's NPS 2009 iPod160 E01 now opens to its 149 GiB
+  HFS+ volume (11,013 entries, over HTTPS). A map's entry count is bounded too (at most 256 read).
+
 ### A file with "#" in its name, inside an archive
 - **Fixed:** `inner:` could not name a file with "#" in its name (NIST CFReDS's Data Leakage case ships
   `cfreds_2015_data_leakage_rm#2.dd` in a 7z): it split at the last "#". It now splits at the last "#" that a path
