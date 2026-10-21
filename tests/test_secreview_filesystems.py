@@ -92,9 +92,10 @@ class _ApfsDir:
 
 
 def test_apfs_directory_record_without_an_inode_is_skipped_not_fatal():
-    good = SimpleNamespace(name="good.txt", file_id=20)
-    dangling = SimpleNamespace(name="bad.txt", file_id=125269879)
-    inodes = {20: SimpleNamespace(mode=stat.S_IFREG | 0o644, size=5, btime=None, mtime=None, ctime=None, atime=None)}
+    good = SimpleNamespace(name="good.txt", file_id=20, value=SimpleNamespace(date_added=7))
+    dangling = SimpleNamespace(name="bad.txt", file_id=125269879, value=SimpleNamespace(date_added=8))
+    times = SimpleNamespace(create_time=1, mod_time=2, change_time=3, access_time=4)   # the inode's own integers
+    inodes = {20: SimpleNamespace(mode=stat.S_IFREG | 0o644, size=5, inode=times)}
 
     def inode(ref):
         if ref not in inodes:
@@ -108,6 +109,8 @@ def test_apfs_directory_record_without_an_inode_is_skipped_not_fatal():
     fs._entries, fs._by_ref, fs.problems = None, {}, []
     assert [e.path for e in fs.entries()] == ["/good.txt"]
     assert fs.entry(20).name == "good.txt"
+    assert (fs.entry(20).btime, fs.entry(20).mtime, fs.entry(20).ctime, fs.entry(20).atime, fs.entry(20).added) == \
+        (1, 2, 3, 4, 7)
     assert len(fs.problems) == 1 and "125269879" in fs.problems[0]
 
 

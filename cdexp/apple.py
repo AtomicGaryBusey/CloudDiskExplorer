@@ -803,9 +803,14 @@ class ApfsFS:
                         kind = _kind(mode)
                         child = _join(path, name)
                         xattrs = self._records(node)
+                        # The inode's own nanoseconds (dissect's datetimes keep microseconds, and a float lost more)
+                        times = node.inode
                         entry = Entry(child, name, kind, 0 if kind == "dir" else self._size(node, xattrs), de.file_id,
-                                      btime=_ns(node.btime), mtime=_ns(node.mtime), ctime=_ns(node.ctime),
-                                      atime=_ns(node.atime), attributes=mode)
+                                      btime=times.create_time, mtime=times.mod_time, ctime=times.change_time,
+                                      atime=times.access_time, attributes=mode)
+                        # When the name was put in this folder (the directory record's date_added): created, copied
+                        # or moved here. No API sets it, so it keeps the real time when the four above are forged.
+                        entry.added = de.value.date_added or None
                     except Exception as exc:
                         _note(self.problems, f"unreadable entry in {path}: {exc}")
                         continue

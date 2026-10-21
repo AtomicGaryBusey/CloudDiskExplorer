@@ -21,6 +21,8 @@ export interface Entry {
   /** NTFS $FILE_NAME "MFT entry changed" and accessed times (null on indexes from before schema 6). */
   fn_ctime?: string | null;
   fn_atime?: string | null;
+  /** APFS: when the name was put in its folder (date_added; no API sets it). */
+  added?: string | null;
   link: string | null;
   streams: Record<string, number>;
   /** Windows file attributes (NTFS, FAT, exFAT); null where the filesystem has none. */

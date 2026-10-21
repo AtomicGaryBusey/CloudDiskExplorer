@@ -733,7 +733,64 @@ or clone shares in place, while names and sizes follow the last checkpoint. macO
 same 1,075 files, counter, last record and SHA-256s of the overwritten file and of all 1,075 files together. (cdexp's
 two hashes were taken while the VM was booting; the folder's listing and contents had been checked with it off.)
 
-## 34. Open questions
+## 34. A Mac in use: triage paths, timestamps and timestomping, deleted files (2026-10-20)
+
+The same virtual Mac (macOS 27.0.1), FileVault off. A session of ordinary use (Safari visits and a download, Terminal
+commands, a login item, Notes and Calculator), a script giving test files each common treatment and forging three,
+and files deleted with known contents; then the disk read with the VM off.
+
+**Triage paths.** A draft set of paths was checked against the Data volume. What held the session's activity:
+`~/Library/Safari/History.db` (each visit), `~/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2`
+(the download's events, from `com.apple.Safari.SandboxBroker.xpc`, with an empty URL column), the downloaded file's
+own xattrs (`com.apple.quarantine`, and `com.apple.metadata:kMDItemWhereFroms` with the source URL),
+`~/.zsh_history` and `~/.zsh_sessions/<id>.history`, the login item in
+`/private/var/db/com.apple.backgroundtaskmanagement/BackgroundItems-v18-<user UUID>.btm` (a keyed archive),
+138 Biome files and the apps' containers. The per-user `TCC.db` was absent; two more TCC databases are under
+`/private/var/containers/Data/ProtectedSystem/<UUID>/Data/Library/Application Support/com.apple.TCC/`. All of it
+needed the apps to quit and the Mac to shut down cleanly: after a power cut, Safari's history, the download and the
+shell commands were not on the disk, and `/.fseventsd` held only its UUID file (fseventsd most likely discards its
+logs after an unclean shutdown; after a clean one there were five). The `macos` set (cdexp/targets.py) collected
+2,429 files, 651 MB, in 11 s. Patterns now name an attribute after the first colon, as xattr names hold colons, and on
+APFS and HFS+ an attribute is taken only from files that have it.
+
+**Timestamps.** Each treatment on its own file, the times as `stat` gave them and the date added from Foundation
+(`NSURLAddedToDirectoryDateKey`, which is the directory record's `date_added`):
+
+| Treatment | Birth | Date added |
+| --- | --- | --- |
+| write, read, chmod, rename | kept | kept |
+| move to another folder | kept | the move |
+| `cp` | new | the copy |
+| `cp -p` | the source's modified time | the copy |
+| `cp -c`, `ditto` | the source's birth | the copy |
+| `tar` extract | whole seconds (birth = modified) | the extraction |
+| `touch -t` (modified set back) | follows modified back (whole second) | kept |
+| Foundation `NSFileCreationDate` | as set (whole second) | kept |
+
+In every forgery the change time and the date added kept the real moment. cdexp read all four times and the date
+added as macOS reported them, except two access times: macOS had shown reads (Spotlight's) that were only in memory
+when the power was cut. The index now takes the inode's integers; before, the times went through a float (a few
+hundred ns off). On the whole Data volume in ordinary use (59,061 entries): no entry modified or changed before its
+birth; one changed 28 s before it was added (`/private/var/dirs_cleaner/SH`); 10,407 files with a whole-second birth
+over a minute before they were added, nearly all installed with macOS (`/System/Library/AssetsV2`, `/Library/...`), 69
+under `/Users` (`.localized` templates, models unpacked from archives); the three forged files had the same pattern.
+`check-times` on APFS reports the first two as inconsistent, the others as notes; in the test folder it named the
+three forged files and none of the honest copies. `apfs-times.tar.xz` holds the same treatments, made on this laptop.
+
+**Deleted files.** Nine files (100 B to 3 MB, one in a folder, one overwritten first) deleted with `rm`, the power cut
+11 s later. The container held 140 checkpoint superblocks (xids 12920-13059). The four written after the deletion
+opened, without the files; of the six from their life (00:32:42-50) none showed the folder (two opened the volume
+but not the folder's records, four not even the volume: their blocks reused); the newest before it (00:32:41)
+opened, before the folder existed; every older one examined (the last 30) was unreadable. Scanning the
+container's 30.6 GiB of written blocks for file-system tree nodes (by type and checksum: 16,007) found records of the
+kept file in two versions and none of the nine: no name, inode or extent. A file of known text was nowhere on the
+disk. A 1 MiB marker file, its 256 blocks noted, then deleted: with the power cut 5 s after `rm` (no sync) the
+deletion was undone, the file listed and intact; with `rm` then `sync`, all 256 blocks were holes in the disk image
+within 2 s. APFS trims freed blocks and Parallels unmaps them (`online-compact`). A Mac's internal SSD is trimmed the
+same way; whether its freed blocks then read as zeros is the drive's (not tested here). A USB disk without TRIM may
+keep more. cdexp does not try to recover deleted APFS files.
+
+## 35. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

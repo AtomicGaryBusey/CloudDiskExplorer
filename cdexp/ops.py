@@ -925,6 +925,8 @@ def run_check_times(session, opts, log) -> Result:
 
     from . import timecheck
 
+    if session.volume.fs_type == "apfs":
+        return _check_times_apfs(session, opts)
     _require_ntfs(session, "check-times")
     root = session.entry(opts.path)["path"]
     db = session.index.db
@@ -1050,6 +1052,79 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
     result = Result("check-times", FINDING_COLUMNS, [vars(f) for f in findings],
                     {"txt": as_text, "json": as_json}, summary)
     result.notes.append(f"{time.perf_counter() - started:.1f} s; {session.disk.stats}")
+    return result
+
+
+# Baselines on a macOS 27 Data volume in ordinary use (a virtual Mac, 59,061 entries; docs/research-log.md 34): no
+# entry was modified or changed before it was born; one, a system cleanup file, was changed 28 s before it was added
+# to its folder; 10,407 files had a whole-second birth over a minute before they were added (installers and archives
+# keep their files' times), 69 of them under /Users. Times forged with touch -t or Foundation's NSFileCreationDate
+# gave that last pattern, all three tested.
+APFS_ADDED_SLACK_NS = 60 * 1_000_000_000
+
+
+def _check_times_apfs(session, opts) -> Result:
+    """check-times on APFS: each entry's four times against each other and against its date_added, which no API
+    sets. From the index alone."""
+    import time
+
+    from . import timecheck
+
+    started = time.perf_counter()
+    if opts.only or getattr(opts, "history", False) or getattr(opts, "also", None):
+        raise SystemExit("--only, --history and --also are NTFS checks; on APFS check-times compares each entry's "
+                         "times with each other and with when it was added to its folder")
+    root = session.entry(opts.path)["path"]
+    query = "SELECT path, ref, kind, btime, mtime, ctime, added FROM entries WHERE deleted = 0"
+    params: tuple = ()
+    if root != "/":
+        query += " AND (path = ? OR substr(path, 1, ?) = ?)"
+        params = (root, len(root) + 1, root + "/")
+    findings, checked, without_added = [], 0, 0
+    for path, ref, kind, b, m, c, added in session.index.db.execute(query, params):
+        b, m, c, added = (None if v is None else int(v) for v in (b, m, c, added))
+        if b is None:
+            continue
+        checked += 1
+        shown = lambda ns: cli._time_full(ns, True)  # noqa: E731
+        if m is not None and m < b:
+            findings.append(timecheck.Finding("apfs-order", ref, path, f"modified {shown(m)} before it was created "
+                                              f"{shown(b)}: macOS never writes this (its birth time follows an "
+                                              f"earlier modified time), so the times were set another way"))
+        if c is not None and c < b:
+            findings.append(timecheck.Finding("apfs-order", ref, path, f"changed {shown(c)} before it was created "
+                                              f"{shown(b)}: the change time cannot be set through macOS"))
+        if added is None:
+            without_added += 1
+            continue
+        if c is not None and c < added - 1_000_000_000:
+            findings.append(timecheck.Finding("apfs-added", ref, path, f"changed {shown(c)} before it was added to "
+                                              f"its folder {shown(added)}: creating, copying or moving it there "
+                                              f"changes it, so its change time was set back, or it came by another "
+                                              f"way (seen once on a clean Mac: a system cleanup file)", "note"))
+        if kind != "dir" and b % 1_000_000_000 == 0 and b < added - APFS_ADDED_SLACK_NS:
+            findings.append(timecheck.Finding(
+                "apfs-added", ref, path, f"created {shown(b)} (a whole second) but added to its folder {shown(added)}: "
+                f"a forged creation time looks like this, and so does a file an installer or archive put here",
+                "note"))
+    summary = {"volume": session.volume.label, "path": root, "copies": [],
+               "coverage": {"apfs": {"entries checked": checked, "without date_added": without_added}}}
+
+    def as_text(rows, summary):
+        rows = list(rows)
+        yield "apfs: " + "; ".join(f"{k} {v}" for k, v in summary["coverage"]["apfs"].items()) + "\n"
+        yield f"{len(rows)} finding(s)" + (":" if rows else "") + "\n"
+        for f in sorted(rows, key=lambda f: (f["path"], f["check"])):
+            yield (f"[{f['check']}] {f['severity']}: {cli._shown(f['path'], path=True)}  @{f['ref']}\n"
+                   f"    {cli._printable(f['detail'])}\n")
+
+    def as_json(rows, summary):
+        yield json.dumps({"volume": summary["volume"], "path": summary["path"], "coverage": summary["coverage"],
+                          "findings": list(rows)}, indent=2) + "\n"
+
+    result = Result("check-times", FINDING_COLUMNS, [vars(f) for f in findings],
+                    {"txt": as_text, "json": as_json}, summary)
+    result.notes.append(f"{time.perf_counter() - started:.1f} s")
     return result
 
 
@@ -1241,7 +1316,8 @@ def select_collect(session, opts) -> tuple[list[str], list, int, str]:
         raise SystemExit(f"no default targets for {session.volume.fs_type}; pass -t (see --list)")
     case_insensitive = session.case_insensitive
     try:
-        selected = list(targets.select(session.index, names, case_insensitive, include_deleted=opts.deleted))
+        selected = list(targets.select(session.index, names, case_insensitive, include_deleted=opts.deleted,
+                                       listed_streams=session.volume.fs_type in ("apfs", "hfs")))
         if not opts.no_streams:  # e.g. Zone.Identifier on downloads, or data hidden in a stream
             expanded, seen = [], set()
             for entry, stream in selected:

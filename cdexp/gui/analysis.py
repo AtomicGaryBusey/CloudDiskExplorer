@@ -34,7 +34,7 @@ KINDS = {
     "check-disk": (None, {"extract": None, "extract_all": False, "json": False}),
     "check-image": (None, {"json": False}),
     "check-archive": (("archive",), {"all": True, "json": False, "csv": False}),
-    "check-times": (NTFS, {"path": "/", "only": None, "history": False, "also": [], "json": False}),
+    "check-times": (("ntfs", "apfs"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                        "summary": False, "format": "csv", "output": None}),
     "logfile": (NTFS, {"record": None, "format": "csv", "output": None}),
@@ -235,7 +235,7 @@ class Analyses:
         allowed, _ = KINDS[kind]
         layout = next((v for v in app.disk_info(name)["volumes"] if v["label"] == label), {})
         if allowed and layout.get("fs_type") not in allowed:
-            names = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive"}
+            names = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS"}
             raise ApiError(400, f"{kind} works on {' and '.join(names[f] for f in allowed)} volumes only", "bad_request")
         if not state.is_indexed() or self.app.index_running(state):
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",

@@ -87,6 +87,53 @@ TARGETS: dict[str, dict] = {
             "/etc/waagent.conf",
         ],
     },
+    # Paths on a Mac's Data volume (macOS 10.15 and later), which holds /Users, /Library and /private; on an older
+    # Mac's single volume the same paths apply. Checked against a macOS 27 Data volume (research log 34).
+    "macos": {
+        "description": "macOS triage: unified logs, FSEvents, accounts, persistence (launchd, login items), privacy "
+                       "grants (TCC), usage (KnowledgeC, Biome), downloads (quarantine), browsers, shell history",
+        "patterns": [
+            # Unified logs (the log command reads them with uuidtext), legacy logs, installs
+            "/private/var/db/diagnostics/**", "/private/var/db/uuidtext/**", "/private/var/log/**",
+            "/Library/Logs/DiagnosticReports/**", "/Users/*/Library/Logs/DiagnosticReports/**",
+            "/Library/Receipts/InstallHistory.plist", "/private/var/db/receipts/*.plist",
+            # File system events
+            "/.fseventsd/**",
+            # Accounts, groups, sudo, SSH, hosts, network and Wi-Fi
+            "/private/var/db/dslocal/nodes/Default/users/*.plist", "/private/var/db/dslocal/nodes/Default/groups/*.plist",
+            "/private/etc/sudoers", "/private/etc/sudoers.d/**", "/private/etc/hosts", "/private/etc/ssh/**",
+            "/Library/Preferences/SystemConfiguration/*.plist", "/Library/Preferences/com.apple.wifi.known-networks.plist",
+            "/Library/Preferences/com.apple.loginwindow.plist", "/Library/Preferences/com.apple.TimeMachine.plist",
+            # Persistence: launchd jobs, login and background items, cron, periodic, configuration profiles
+            "/Library/LaunchAgents/**", "/Library/LaunchDaemons/**", "/Users/*/Library/LaunchAgents/**",
+            "/private/var/db/com.apple.backgroundtaskmanagement/**", "/Library/StartupItems/**",
+            "/private/var/at/tabs/**", "/private/etc/periodic/**", "/private/etc/*.local",
+            "/private/var/db/ConfigurationProfiles/**",
+            # Privacy grants (Full Disk Access, camera, screen recording ...)
+            "/Library/Application Support/com.apple.TCC/TCC.db*", "/Users/*/Library/Application Support/com.apple.TCC/TCC.db*",
+            # macOS 27 keeps further TCC databases in protected system containers (seen; the per-user one was absent)
+            "/private/var/containers/Data/ProtectedSystem/*/Data/Library/Application Support/com.apple.TCC/TCC.db*",
+            # Usage: KnowledgeC (to macOS 13), Biome (since), notifications, recent items, Finder, Dock
+            "/private/var/db/CoreDuet/Knowledge/knowledgeC.db*", "/Users/*/Library/Application Support/Knowledge/knowledgeC.db*",
+            "/private/var/db/biome/**", "/Users/*/Library/Biome/**",
+            "/Users/*/Library/Group Containers/group.com.apple.usernoted/db2/**",
+            "/Users/*/Library/Application Support/com.apple.sharedfilelist/**",
+            "/Users/*/Library/Preferences/com.apple.finder.plist", "/Users/*/Library/Preferences/com.apple.dock.plist",
+            # Downloads: quarantine events, and every file's com.apple.quarantine attribute (collected with it)
+            "/Users/*/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2*",
+            # where each download came from: Safari leaves the events' URL empty (macOS 27), the file's xattrs keep it
+            "/Users/*/Downloads/**:com.apple.metadata:kMDItemWhereFroms", "/Users/*/Downloads/**:com.apple.quarantine",
+            # Browsers: Safari, Chrome, Firefox
+            "/Users/*/Library/Safari/*.db*", "/Users/*/Library/Safari/*.plist",
+            "/Users/*/Library/Containers/com.apple.Safari/Data/Library/Safari/**",
+            "/Users/*/Library/Application Support/Google/Chrome/*/History*",
+            "/Users/*/Library/Application Support/Firefox/Profiles/*/places.sqlite*",
+            # Shell history and SSH, users' and root's; the Trash
+            "/Users/*/.zsh_history", "/Users/*/.bash_history", "/Users/*/.zsh_sessions/**", "/Users/*/.ssh/**",
+            "/private/var/root/.zsh_history", "/private/var/root/.bash_history", "/private/var/root/.ssh/**",
+            "/Users/*/.Trash/**",
+        ],
+    },
     # The AWS and Google Cloud paths below come from the vendors' documentation and agent source code; each is cited
     # in docs/forensics/aws-gcp-artifacts.md, which also says which ones were seen on real guests (2026-10-16).
     # Paths marked "inferred" follow from the cited code but are not spelled out by the vendor.
@@ -216,15 +263,16 @@ def split_oversized(selected: list, max_size: int | None) -> tuple[list, list]:
 # A disk image does not always say which cloud it came from, so every cloud's set is collected by default.
 _WINDOWS = ["windows", "azure-windows", "aws-windows", "gcp-windows"]
 _LINUX = ["linux", "azure-linux", "aws-linux", "gcp-linux"]
-DEFAULTS = {"ntfs": _WINDOWS, "fat": _WINDOWS, "refs": _WINDOWS, "ext": _LINUX, "xfs": _LINUX}
+DEFAULTS = {"ntfs": _WINDOWS, "fat": _WINDOWS, "refs": _WINDOWS, "ext": _LINUX, "xfs": _LINUX, "apfs": ["macos"],
+            "hfs": ["macos"]}
 
 
 def compile_pattern(pattern: str, case_insensitive: bool) -> tuple[re.Pattern, str]:
     """Compile a target pattern to (regex over index paths, stream name or "")."""
     stream = ""
     last = pattern.rsplit("/", 1)[-1]
-    if ":" in last:
-        pattern, stream = pattern.rsplit(":", 1)
+    if ":" in last:   # at the first colon: an xattr name may hold one (com.apple.metadata:kMDItemWhereFroms)
+        pattern, stream = pattern[:len(pattern) - len(last)] + last.split(":", 1)[0], last.split(":", 1)[1]
     parts = []
     for component in pattern.strip("/").split("/"):
         if component == "**":
@@ -241,8 +289,12 @@ def compile_pattern(pattern: str, case_insensitive: bool) -> tuple[re.Pattern, s
     return re.compile("/" + body, flags), stream
 
 
-def select(index, names: list[str], case_insensitive: bool, include_deleted: bool = False):
-    """Yield (entry, stream) for every file matching the named targets, each at most once."""
+def select(index, names: list[str], case_insensitive: bool, include_deleted: bool = False,
+           listed_streams: bool = False):
+    """Yield (entry, stream) for every file matching the named targets, each at most once.
+
+    listed_streams: a pattern's stream is taken only from entries whose index lists it (HFS+ and APFS, where the
+    index lists every extended attribute; NTFS leaves system files' streams such as $UsnJrnl:$J out)."""
     compiled = []
     for name in names:
         if name not in TARGETS:
@@ -256,6 +308,8 @@ def select(index, names: list[str], case_insensitive: bool, include_deleted: boo
             continue
         for regex, stream in compiled:
             if regex.fullmatch(entry["path"]):
+                if stream and listed_streams and stream not in json.loads(entry["streams"] or "{}"):
+                    continue
                 key = (entry["id"], stream)
                 if key not in seen:
                     seen.add(key)

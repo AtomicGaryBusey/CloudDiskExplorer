@@ -88,6 +88,7 @@ def entry_json(row, fs_type: str | None = None) -> dict:
         "fn_mtime": iso_time(row["fn_mtime"]),
         "fn_ctime": iso_time(_column(row, "fn_ctime")),
         "fn_atime": iso_time(_column(row, "fn_atime")),
+        "added": iso_time(_column(row, "added")),   # APFS date_added
         "link": row["link"],
         "streams": _streams(row),  # NTFS alternate data streams: {name: size}
         "attributes": _attributes(row, fs_type),

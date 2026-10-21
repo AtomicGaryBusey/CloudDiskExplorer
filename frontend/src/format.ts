@@ -24,12 +24,13 @@ export function formatTime(iso: string | null): string {
 }
 
 /** Full precision for the Properties pane. */
-export function formatTimeFull(iso: string | null): string {
+export function formatTimeFull(iso: string | null, digits = 7): string {
   if (!iso) return "—";
-  // The server trims trailing zeros; show at least NTFS's seven digits (100 ns) so precision is visible.
-  const [, whole, digits = ""] = iso.match(/^([^.Z]+)(?:\.(\d+))?Z?$/) ?? [];
+  // The server trims trailing zeros; show at least NTFS's seven digits (100 ns), or nine for a file system that keeps
+  // nanoseconds (APFS), so precision is visible.
+  const [, whole, fraction = ""] = iso.match(/^([^.Z]+)(?:\.(\d+))?Z?$/) ?? [];
   if (!whole) return iso.replace("T", " ").replace("Z", " UTC");
-  return `${whole.replace("T", " ")}.${digits.padEnd(7, "0")} UTC`;
+  return `${whole.replace("T", " ")}.${fraction.padEnd(digits, "0")} UTC`;
 }
 
 export function kindLabel(entry: Entry): string {

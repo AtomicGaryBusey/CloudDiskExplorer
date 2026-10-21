@@ -79,6 +79,8 @@ class Sweep:
         with lzma.open(FIXTURES / "apfs-snapshots.tar.xz") as src, tarfile.open(fileobj=src) as tar:
             tar.extractall(img, filter="data")
         self.snapshots = json.loads((FIXTURES / "apfs-snapshots.json").read_text(encoding="utf-8"))
+        with lzma.open(FIXTURES / "apfs-times.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+            tar.extractall(img, filter="data")
         chain = img / "chain"
         with lzma.open(FIXTURES / "avhdx-win11.tar.xz") as src, tarfile.open(fileobj=src) as tar:
             tar.extractall(chain / "vms", filter="data")
@@ -94,7 +96,7 @@ class Sweep:
                 "locked-dmg": str(enc / "e256-udzo.dmg"), "bundle": str(enc / "e256-hfs.sparsebundle"),
                 "split-chain": f"parents:{chain / 'vms'}#{chain / 'child' / newest}",
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
-                "mac-snaps": str(img / "apfs-snapshots.dmg")}
+                "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg")}
 
     def start_gui(self):
         self.gui = subprocess.Popen([str(CDEXP), "gui", "--no-browser"], env=self.env, cwd=REPO, text=True,
@@ -141,7 +143,8 @@ class Sweep:
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
         for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
-                             ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2")):
+                             ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
+                             ("mac-times", "0:apfs0")):
             self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
         jobs = self.wait_jobs("index")
         bad = [j["title"] for j in jobs if j.get("kind") == "index" and j["status"] != "done"]
@@ -346,6 +349,34 @@ class Sweep:
         self.record("mac-xattrs", "a search finds the attribute by its name",
                     page.get_by_text("Search results for").count() > 0 and page.get_by_text("com.apple.quarantine").count() > 0)
 
+    def step_mac_times(self, page):
+        self.open_disk(page, "mac-times")
+        page.locator("tr", has_text="0:apfs0").get_by_role("button", name="Open").click()   # not the container's
+        page.wait_for_timeout(1500)
+        page.get_by_text("t-fakebirth", exact=True).first.click()
+        page.wait_for_timeout(800)
+        page.get_by_text("Added to folder", exact=True).first.scroll_into_view_if_needed()
+        page.wait_for_timeout(300)
+        self.shot(page, "apfs-times-properties")
+        self.record("mac-times", "Properties shows when a file was added to its folder",
+                    page.get_by_text("Added to folder", exact=True).count() > 0)
+        self.record("mac-times", "a forged creation time is flagged against it",
+                    page.get_by_text(re.compile("well before the file was added to this folder")).count() > 0)
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Check timestamps…").first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "apfs-check-times-dialog")
+        self.record("mac-times", "Check timestamps on APFS explains itself, without NTFS's options",
+                    page.get_by_text(re.compile("when it was added to its folder")).count() > 0
+                    and page.get_by_text("Checks (--only)").count() == 0)
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(5000)
+        self.shot(page, "apfs-check-times-results")
+        self.record("mac-times", "Check timestamps finds the three forged files",
+                    page.get_by_text(re.compile(r"\b3 row\(s\)")).count() > 0
+                    and all(page.get_by_text(n, exact=False).count() > 0 for n in ("t-fakeall", "t-fakebirth", "t-touch")))
+
     def step_mac_snapshots(self, page):
         self.open_disk(page, "mac-snaps")
         self.shot(page, "snapshots-listed")
@@ -521,7 +552,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

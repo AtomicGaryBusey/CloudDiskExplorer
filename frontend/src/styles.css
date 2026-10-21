@@ -482,6 +482,8 @@ body {
 }
 .prop .warn {
   color: var(--colorPaletteDarkOrangeForeground1);
+  word-break: normal;   /* a sentence, inside a value that breaks anywhere */
+  overflow-wrap: anywhere;
 }
 
 /* -- activities pane ---------------------------------------------------------------------------- */

@@ -112,18 +112,26 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
     si && fn && Date.parse(si) < Date.parse(fn) && (secondsApart(si, fn) ?? 0) > 1 && wholeSecond(si)
       ? "Whole-second time earlier than the $FILE_NAME time: check for timestomping"
       : undefined;
+  // APFS: no API sets a name's date_added, so a forged creation time stays earlier than it. On a macOS 27 Data volume
+  // in ordinary use 10,407 files have a whole-second birth over a minute before they were added (installers and
+  // archives keep their files' times), 69 of them under /Users; every forged one tested did. See docs/research-log.md.
+  const apfsStomp = (birth: string | null, added: string | null | undefined) =>
+    birth && added && wholeSecond(birth) && Date.parse(added) - Date.parse(birth) > 60_000
+      ? "Whole-second creation time well before the file was added to this folder: check for timestomping " +
+        "(installers and archives also keep old times)"
+      : undefined;
   // Whole seconds or milliseconds are worth noting (forgery tools often write them, and so do
   // package extractors: see docs/findings/ntfs-timestamps-on-real-systems.md).
   const precisionNote = (iso: string | null | undefined) => {
     const digits = iso?.match(/\.(\d+)/)?.[1] ?? (iso ? "" : null);
     if (digits === null) return "";
-    const padded = digits.padEnd(7, "0");
-    return /^0+$/.test(padded) ? "  (whole second)" : /^\d{3}0{4}$/.test(padded) ? "  (whole millisecond)" : "";
+    const padded = digits.padEnd(9, "0");
+    return /^0+$/.test(padded) ? "  (whole second)" : /^\d{3}0{6}$/.test(padded) ? "  (whole millisecond)" : "";
   };
   const time = (iso: string | null | undefined) => (
     <span className="mono">
-      {formatTimeFull(iso ?? null)}
-      {ntfs && precisionNote(iso) && <span className="time-note">{precisionNote(iso)}</span>}
+      {formatTimeFull(iso ?? null, volumeInfo?.fs_type === "apfs" ? 9 : 7)}
+      {(ntfs || volumeInfo?.fs_type === "apfs") && precisionNote(iso) && <span className="time-note">{precisionNote(iso)}</span>}
     </span>
   );
   return (
@@ -262,10 +270,12 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
       )}
 
       <div className="prop-section">{ntfs ? "Timestamps ($STANDARD_INFORMATION, UTC)" : "Timestamps (UTC)"}</div>
-      <Prop name="Created" value={time(entry.btime)} warn={ntfs ? stomp(entry.btime, entry.fn_btime) : undefined} />
+      <Prop name="Created" value={time(entry.btime)}
+            warn={ntfs ? stomp(entry.btime, entry.fn_btime) : apfsStomp(entry.btime, entry.added)} />
       <Prop name="Modified" value={time(entry.mtime)} warn={ntfs ? stomp(entry.mtime, entry.fn_mtime) : undefined} />
       <Prop name={ntfs ? "MFT entry changed" : "Metadata changed"} value={time(entry.ctime)} />
       <Prop name="Accessed" value={time(entry.atime)} />
+      {entry.added && <Prop name="Added to folder" value={time(entry.added)} />}
 
       {(entry.fn_btime || entry.fn_mtime) && (
         <>

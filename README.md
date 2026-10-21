@@ -202,7 +202,9 @@ oldest first, each as the volume was then (`cdexp diff` compares two); a FileVau
 saved password. A Time Machine backup disk reads the same way, one snapshot per backup: `cdexp diff`
 compares two backups from inside their own dated folders, and `--root-a`/`--root-b` compare a backup's Data folder
 with the Mac's own volume, leaving out what Time Machine changes in every copy (its ACL and xattrs, times within 2
-microseconds). Clones and sparse files read as macOS reads them. Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
+microseconds). Clones and sparse files read as macOS reads them. `cdexp collect` on a Mac's Data volume takes a macOS triage
+set (unified logs, FSEvents, accounts, launchd and login items, TCC, KnowledgeC and Biome, quarantine events and each
+download's source, browser and shell history), each path checked on macOS 27. Checked on a macOS 27 system disk (a virtual Mac): every file of its system volume matches macOS's
 own reading.
 
 Floppy images: raw dumps, ImageDisk (`.imd`) and Teledisk (`.td0`, 1.x and 2.x advanced compression included) files,
@@ -317,6 +319,7 @@ cdexp cat web01 /Windows/System32/drivers/etc/hosts
 cdexp stat web01 /Users/alice/Downloads/invoice.pdf  # all timestamps, MFT reference, streams
 cdexp cp web01 /Windows/System32/config -r -o ./case42   # files + cdexp-manifest.csv
 cdexp collect web01 -o ./case42          # triage artifact set, chosen by filesystem (see --list)
+cdexp collect mac -v 1:apfs4 -o ./case43  # macOS: unified logs, FSEvents, TCC, Biome, downloads' sources, ...
 cdexp timeline web01 -o web01.body        # then: mactime -b web01.body
 cdexp diff web01 web01 -a 3@vss1 -b 3     # what changed since the shadow copy (also: two snapshots)
 cdexp diff mac tm -a 1:apfs4 -b 1:apfs0@snap3 --root-b /2026-10-20-165427.backup/Data
@@ -380,6 +383,9 @@ the volume (see `cdexp/fvefix.py`).
   their pattern; `find --with truncated-times` for `SetFileTime`-style timestomping; and
   `check-times`, which cross-checks them against `$I30`, the change journal and `$LogFile` to catch
   direct MFT writes such as SetMace.
+- **APFS timestamps** to the nanosecond, with each name's **date added** to its folder, which no API sets:
+  a creation date forged with `touch -t` or Foundation stays earlier than it. `check-times` on APFS lists
+  such files (leads: installers and archives also keep old times) and impossible orderings.
 - **Transaction log:** `logfile` lists NTFS's `$LogFile` (LFS 1.1 and 2.0): each logged operation, the
   MFT record it acts on, and the names, times and attributes it writes, with each file's path as the log
   names it; on a volume taken while mounted, the newest records from the log's fast pages too.

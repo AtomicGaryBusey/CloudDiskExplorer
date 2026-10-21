@@ -143,7 +143,9 @@ unlock records are wrapped with a key of its (virtual) Secure Enclave, so neithe
 `fdesetup` wrote unlocks them, and cdexp says so. **2026-10-20, a Time Machine backup disk** the same Mac wrote:
 each backup read as macOS read it, `diff` between backups and against the Mac (`--root-a/-b`), and three dissect.apfs
 bugs fixed (clones, DIR_STATS_KEY, holes in sparse files); a Mac powered off mid-write read as macOS read it after
-(research log 33). Still open: a recovery key for a volume encrypted in software (a
+(research log 33). **2026-10-20, the Mac in use** (research log 34): a macOS triage set for `collect`, APFS times to
+the nanosecond with each name's date added, `check-times` on APFS for forged times; deleted files measured gone
+within seconds (records recycled, blocks trimmed), so APFS deleted-file recovery is not planned. Still open: a recovery key for a volume encrypted in software (a
 startup volume of an Intel Mac without a T2 chip: no sample here), keys wrapped with 3DES or opening by certificate
 (no sample). LZVN and LZFSE are decoded in pure Python (dissect.util): about 10 MB/s, so a whole system volume takes
 30 minutes to hash; a native decoder would help (the `lzfse` package's LZVN path refused a raw decmpfs chunk wrapped

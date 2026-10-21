@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS entries (
     attributes INTEGER,          -- NTFS $STANDARD_INFORMATION file attributes
     reparse_tag INTEGER,         -- NTFS reparse tag (0 for an Interix symlink)
     ntfs TEXT,                   -- JSON: 8.3 short name, security ID, object ID, EA size, TxF (NTFS only)
-    fn_ctime INTEGER, fn_atime INTEGER                               -- NTFS $FILE_NAME times
+    fn_ctime INTEGER, fn_atime INTEGER,                              -- NTFS $FILE_NAME times
+    added INTEGER                -- APFS: when the name was put in its directory (date_added), ns since epoch
 );
 CREATE INDEX IF NOT EXISTS entries_parent ON entries(parent_path);
 CREATE INDEX IF NOT EXISTS entries_path ON entries(path);
@@ -46,7 +47,7 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "16"  # 16: APFS inodes with a DIR_STATS_KEY field indexed (apfsfix); 15: HFS+ and APFS extended attributes (and compressed HFS+ files) indexed; 14: UDF named streams indexed; 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
+SCHEMA_VERSION = "17"  # 17: APFS date_added (added), and APFS times to the nanosecond; 16: APFS inodes with a DIR_STATS_KEY field indexed (apfsfix); 15: HFS+ and APFS extended attributes (and compressed HFS+ files) indexed; 14: UDF named streams indexed; 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 
@@ -203,9 +204,9 @@ class Index:
         rows = [tuple(_fit_int64(v) if 7 <= i <= 12 or i >= 18 else v for i, v in enumerate(row)) for row in rows]
         self.db.executemany(
             "INSERT INTO entries (path, parent_path, name, kind, size, ref, deleted, btime, mtime, ctime, atime,"
-            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag, ntfs, fn_ctime, fn_atime)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            [(*row, *([None] * (20 - len(row)))) for row in rows],
+            " fn_btime, fn_mtime, link, streams, attributes, reparse_tag, ntfs, fn_ctime, fn_atime, added)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [(*row, *([None] * (21 - len(row)))) for row in rows],
         )
 
     def _finish(self, info: dict):
@@ -955,7 +956,7 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
         streams = {st.name: st.size for st in getattr(e, "streams", ()) if not st.deleted}
         rows.append((e.path, parent, e.name, e.kind, e.size, e.ref, int(getattr(e, "deleted", False)), e.btime,
                      e.mtime, e.ctime, e.atime, None, None, e.link, json.dumps(streams) if streams else None,
-                     e.attributes))
+                     e.attributes, None, None, None, None, getattr(e, "added", None)))
     index._insert(rows)
     log(f"indexed {len(entries)} entries")
     if escaped:

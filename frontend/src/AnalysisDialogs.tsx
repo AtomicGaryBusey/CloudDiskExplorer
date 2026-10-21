@@ -65,7 +65,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
 const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "check-volume": ["ntfs", "refs"],
   "check-archive": ["archive"],
-  "check-times": ["ntfs"],
+  "check-times": ["ntfs", "apfs"],
   journal: ["ntfs", "refs"],
   "index-slack": ["ntfs", "refs"],
   logfile: ["ntfs"],
@@ -76,7 +76,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string }[] = [
   { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums" },
   { kind: "check-archive", label: "Check archive…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-archive: read every member and check it against its stored CRC-32 (zip, 7z, RAR), its blocks' checksums (cab) or the gzip/bzip2/xz stream's own checks; zip local headers against the central directory" },
-  { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: $SI times against $I30, $UsnJrnl and $LogFile" },
+  { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: NTFS $SI times against $I30, $UsnJrnl and $LogFile; APFS times against when each file was added to its folder" },
   { kind: "journal", label: "Change journal…", icon: <History16Regular />, hint: "cdexp journal: the $UsnJrnl with reasons and paths" },
   { kind: "logfile", label: "$LogFile…", icon: <History16Regular />, hint: "cdexp logfile: NTFS's transaction log: each logged operation, the MFT record it acts on, and the names and times it writes" },
   { kind: "dedup", label: "Deduplication…", icon: <DocumentSearch16Regular />, hint: "cdexp dedup: every stream in the Data Deduplication chunk store and the files that name it; streams no file names (deleted or rewritten files, until garbage collection) are rebuilt" },
@@ -427,7 +427,15 @@ export function AnalysisDialog({
                 </Field>
               )}
 
-              {kind === "check-times" && (
+              {kind === "check-times" && request.fsType === "apfs" && (
+                <span>
+                  Compares each entry&apos;s four times with each other and with when it was added to its folder, which
+                  no program can set. A forged creation time stays earlier than that; so do files an installer or
+                  archive put there, so these findings are leads.
+                </span>
+              )}
+
+              {kind === "check-times" && request.fsType !== "apfs" && (
                 <>
                   <Field label="Checks (--only)" hint="None ticked: mftmirr, i30, usn and logfile, plus history with older copies.">
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>

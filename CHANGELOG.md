@@ -5,6 +5,20 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### macOS triage, APFS timestamps, and what deleting does on a modern Mac
+- **New:** `collect` on APFS and HFS+ takes a macOS set by default: unified logs, FSEvents, accounts, launchd jobs
+  and login items, TCC (also macOS 27's protected containers), KnowledgeC and Biome, notifications, quarantine events
+  and, from every download, its `com.apple.quarantine` and `kMDItemWhereFroms` attributes (Safari leaves the event's
+  URL empty), Safari, Chrome and Firefox history, shell history. Each path was checked on a macOS 27 Data volume
+  after a session of use (2,429 files, 651 MB, 11 s). A pattern's attribute name may contain a colon.
+- **New:** APFS times are indexed to the nanosecond (they went through a float before, a few hundred ns off), and
+  each name's date added to its folder is shown (`stat`, Properties): no API sets it, so a forged creation date stays
+  earlier. `check-times` runs on APFS: impossible orderings, and whole-second creation times well before the date
+  added (leads; baselines from a macOS 27 Data volume in the research log). Properties flags the same.
+- Measured on macOS 27 (research log 34): 11 s after `rm`, no checkpoint that still opened and no tree node on
+  the disk held a deleted file's records, and its blocks are trimmed as soon as the deletion is committed; a deletion not yet committed when the
+  power goes is undone. So `cdexp` does not try to recover deleted APFS files.
+
 ### Time Machine backups; APFS clones and sparse files
 - **New:** a Time Machine backup disk reads like any APFS volume, each backup a snapshot (`@snapN`) with its time.
   `diff` between two backups compares from inside their own dated folders (it called every file removed and added),

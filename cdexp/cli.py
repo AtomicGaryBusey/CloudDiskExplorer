@@ -849,8 +849,9 @@ def _ns(value) -> int | None:
     return None if value is None else int(value)
 
 
-def _time_full(ns) -> str:
-    """UTC time with all seven fractional digits NTFS stores (100 ns), for `stat`."""
+def _time_full(ns, nine: bool = False) -> str:
+    """UTC time with all seven fractional digits NTFS stores (100 ns), for `stat`; nine for a time that has
+    nanoseconds (APFS, ext4, XFS)."""
     if ns is None:
         return "-"
     ns = int(ns)
@@ -859,7 +860,7 @@ def _time_full(ns) -> str:
         whole = (_EPOCH + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S")
     except (ValueError, OverflowError):
         return f"(out of range: {ns} ns since 1970)"
-    return f"{whole}.{rest // 100:07d}Z"
+    return f"{whole}.{rest:09d}Z" if nine or rest % 100 else f"{whole}.{rest // 100:07d}Z"
 
 
 def _size(n) -> str:
@@ -1300,14 +1301,16 @@ def cmd_stat(args):
         fields.append(("link", row["link"]))
     labels = {"btime": "created", "mtime": "modified", "ctime": "changed (metadata)", "atime": "accessed",
               "fn_btime": "$FILE_NAME created", "fn_mtime": "$FILE_NAME modified",
-              "fn_ctime": "$FILE_NAME changed", "fn_atime": "$FILE_NAME accessed"}
+              "fn_ctime": "$FILE_NAME changed", "fn_atime": "$FILE_NAME accessed",
+              "added": "added to its folder"}
     from . import timestamps
 
     keys = row.keys()
     for key, label in labels.items():
         if key in keys and row[key] is not None:
             mark = timestamps.precision(_ns(row[key]))
-            fields.append((label, _time_full(row[key]) + (f"  ({mark})" if mark else "")))
+            nine = session.volume.fs_type in ("apfs", "ext", "xfs")   # nanosecond times
+            fields.append((label, _time_full(row[key], nine) + (f"  ({mark})" if mark else "")))
     if session.volume.fs_type == "ntfs" and "fn_ctime" in keys:
         si = tuple(_ns(row[k]) for k in ("btime", "mtime", "ctime", "atime"))
         fn = tuple(_ns(row[k]) for k in ("fn_btime", "fn_mtime", "fn_ctime", "fn_atime"))
