@@ -46,11 +46,34 @@ _SAS_QUERY = re.compile(r"""\?[^\s'"<>)]*\b(?:sig|sv|se|sp|sr|st|spr|skoid|sktid
                         re.I)
 
 
+# Secrets this process holds in memory only (transient disks' URLs, keys given with save=false): every scrub() removes
+# them, so no error, job message or log line can carry one, wherever it came from. Longest first, so a URL goes
+# before its own query.
+_HELD: set[str] = set()
+_HELD_LOCK = threading.Lock()
+MIN_HELD = 4   # shorter values are not redacted (they would mangle unrelated text); none is ever echoed anyway
+
+
+def hold_secret(*values) -> None:
+    with _HELD_LOCK:
+        _HELD.update(v for v in values if isinstance(v, str) and len(v) >= MIN_HELD)
+
+
+def release_secret(*values) -> None:
+    with _HELD_LOCK:
+        _HELD.difference_update(values)
+
+
+def held_secrets() -> list[str]:
+    with _HELD_LOCK:
+        return sorted(_HELD, key=len, reverse=True)
+
+
 def scrub(text, secret: str | None = None) -> str:
-    """Remove query strings (SAS tokens) from any URLs in a message."""
+    """Remove query strings (SAS tokens) from any URLs in a message, and every secret held in memory."""
     text = str(text)
-    if secret:
-        text = text.replace(secret, "<redacted>")
+    for held in ([secret] if secret else []) + held_secrets():
+        text = text.replace(held, "<redacted>")
     return _SAS_QUERY.sub("?<redacted>", _URL_QUERY.sub(r"\1?<redacted>", text))
 
 
@@ -74,9 +97,11 @@ def iso_time(ns) -> str | None:
 def entry_json(row, fs_type: str | None = None) -> dict:
     found = _entry_json(row, fs_type)
     if fs_type == "exfat":   # the UTC offset each time was recorded at (minutes east), null for none recorded
-        from ..cli import utc_offsets
+        from ..cli import indexed_offsets
 
-        found["utc_offsets"] = dict(zip(("btime", "mtime", "atime"), utc_offsets(row)))
+        offsets = indexed_offsets(row)   # none for the root, which has no directory entry to record them
+        if offsets is not None:
+            found["utc_offsets"] = dict(zip(("btime", "mtime", "atime"), offsets))
     return found
 
 
@@ -272,7 +297,7 @@ class VolumeState:
 
             try:
                 self.volume = get_volume(DiskView(self.disk_state.disk), self.label,
-                                         keys=cli.load_keys(self.disk_state.name))
+                                         keys=self.disk_state.keys())
             except (KeyError, UnlockError) as exc:
                 if "@vss" in self.label:
                     raise ApiError(404, f"no shadow copy {self.label!r}", "no_volume") from None
@@ -285,7 +310,7 @@ class VolumeState:
                 if vol.label == self.label:
                     from .. import cli
 
-                    saved = cli.load_keys(self.disk_state.name).get(self.label)
+                    saved = self.disk_state.keys().get(self.label)
                     vol.encryption, _ = encryption_of(vol, all_vols, saved)
                     if vol.encryption:
                         key = saved
@@ -352,8 +377,9 @@ MAX_KEY_TEXT = 1024          # passphrases and recovery passwords, in characters
 
 
 class DiskState:
-    def __init__(self, name: str, source: str, disk):
+    def __init__(self, name: str, source: str, disk, library: "Library | None" = None):
         self.name, self.source, self.disk = name, source, disk
+        self.library = library
         self.lock = threading.Lock()
         self._layout: dict | None = None
         self._volumes: dict[str, VolumeState] = {}
@@ -365,6 +391,23 @@ class DiskState:
 
     def _cache_file(self) -> Path | None:
         return self.disk.cache_path / "volumes.json" if getattr(self.disk, "cache_path", None) else None
+
+    def keys(self) -> dict:
+        """The keys that open this disk's volumes: saved ones, and those held in memory (save=false)."""
+        if self.library is not None:
+            return self.library.keys(self.name)
+        from .. import cli
+
+        return cli.load_keys(self.name)
+
+    def store_key(self, label: str, key: dict, save: bool) -> bool:
+        """Keep a verified key: saved (0600) like `cdexp unlock`, or in memory only. Returns whether it was saved."""
+        if self.library is not None:
+            return self.library.store_key(self.name, label, key, save)
+        from .. import cli
+
+        cli.save_key(self.name, label, key)
+        return True
 
     def _known(self) -> dict:
         cache = self._cache_file()
@@ -409,7 +452,7 @@ class DiskState:
             raise ApiError(429, f"too many failed unlock attempts for volume {label}; try again in {wait} s",
                            "rate_limited", retry_after=wait)
 
-    def unlock_archive(self, label: str, password: str) -> dict:
+    def unlock_archive(self, label: str, password: str, save: bool = True) -> dict:
         """Check an archive's password as `cdexp unlock --password-file` does, then save it (0600)."""
         from ..archive import ArchiveError, check_password, open_archive
 
@@ -420,7 +463,7 @@ class DiskState:
             if vol is None:
                 raise ApiError(404, f"no volume {label!r}", "no_volume")
             if (vol.tree or "").startswith("apfs:"):
-                return self._unlock_apfs(vol, label, password)
+                return self._unlock_apfs(vol, label, password, save)
             if not (vol.tree or "").startswith("archive:"):
                 raise ApiError(409, f"volume {label} is not an archive", "not_encrypted")
             try:
@@ -431,13 +474,11 @@ class DiskState:
                 # the reason never contains the password: it names the check that failed
                 raise ApiError(422, f"the password does not unlock this archive: {exc}", "bad_key") from None
             self._failures.pop(label, None)
-            from .. import cli
-
-            cli.save_key(self.name, label, {"password": password})
+            saved = self.store_key(label, {"password": password}, save)
         self.invalidate(label)
-        return {"unlocked": True, "encryption": "archive", "fs_type": "archive"}
+        return {"unlocked": True, "encryption": "archive", "fs_type": "archive", "saved": saved}
 
-    def _unlock_apfs(self, vol, label: str, password: str) -> dict:
+    def _unlock_apfs(self, vol, label: str, password: str, save: bool = True) -> dict:
         """An encrypted APFS volume's password or recovery key (call with unlock_lock held): checked, then saved."""
         from ..apple import AppleError, ApfsFS, ApfsWrongPassword
 
@@ -452,11 +493,9 @@ class DiskState:
         except AppleError as exc:   # the volume's own reason; never holds the password
             raise ApiError(422, f"this APFS volume cannot be unlocked: {exc}", "unsupported") from None
         self._failures.pop(label, None)
-        from .. import cli
-
-        cli.save_key(self.name, label, {"password": password})
+        saved = self.store_key(label, {"password": password}, save)
         self.invalidate(label)
-        return {"unlocked": True, "encryption": "apfs", "fs_type": "apfs"}
+        return {"unlocked": True, "encryption": "apfs", "fs_type": "apfs", "saved": saved}
 
     def _apfs_state(self, vol, keys: dict):
         """(encryption, locked, fs_type, description) of an APFS volume: "apfs" and locked when it is encrypted and no
@@ -506,7 +545,7 @@ class DiskState:
         note = " (password saved)" if password is not None else ""
         return "archive", False, "archive", f"{vol.description} · {encrypted} encrypted member(s){note}"
 
-    def unlock_volume(self, label: str, get_key, header: str | None = None) -> dict:
+    def unlock_volume(self, label: str, get_key, header: str | None = None, save: bool = True) -> dict:
         """Verify a key as `cdexp unlock` does (unlock, detect the filesystem inside, save the key).
 
         `get_key(encryption)` returns the key dict for disk.unlock, or raises ApiError. Error
@@ -559,12 +598,10 @@ class DiskState:
                     raise ApiError(422, f"no key in the Key Vault unlocks this {what} volume", "bad_key")
             self._failures.pop(label, None)
             fs_type, _ = detect_filesystem(vol.fh, vol.tree)
-            from .. import cli
-
-            cli.save_key(self.name, label, key)
+            saved = self.store_key(label, key, save)
             self.remember(label, vol.encryption, fs_type)
         self.invalidate(label)
-        return {"unlocked": True, "encryption": vol.encryption, "fs_type": fs_type}
+        return {"unlocked": True, "encryption": vol.encryption, "fs_type": fs_type, "saved": saved}
 
     def layout(self) -> dict:
         """Disk summary and volume list (filesystem detection is cached after the first call)."""
@@ -577,7 +614,7 @@ class DiskState:
                 vols = []
                 from .. import cli
 
-                keys = cli.load_keys(self.name)
+                keys = self.keys()
                 # Filesystems inside encrypted volumes, as detected by earlier unlocks ("bitlocker:ntfs").
                 known = self._known()
                 all_vols = volumes(view)
@@ -718,8 +755,38 @@ class Library:
         self._opening: dict[str, threading.Lock] = {}
         self._image_unlock = threading.Lock()
         self._image_failures: dict[str, list[float]] = {}
-        # Disks opened for browsing only, never saved to sources.json: {name: inner:SAVED#VOLUME:PATH}
+        # Disks opened for browsing only, never saved to sources.json: {name: source}, from open-inner
+        # (inner:SAVED#VOLUME:PATH) or POST /api/disks with transient (a URL held in memory only).
         self.transient: dict[str, str] = {}
+        # Keys verified with save=false, in memory only: {disk name: {volume label: key}}
+        self.memory_keys: dict[str, dict[str, dict]] = {}
+
+    def keys(self, name: str) -> dict:
+        """Saved keys (none for a transient disk: nothing about it is on disk), then those held in memory."""
+        with self.lock:
+            held = dict(self.memory_keys.get(name, {}))
+            transient = name in self.transient
+        return {**({} if transient else cli.load_keys(name)), **held}
+
+    def store_key(self, name: str, label: str, key: dict, save: bool) -> bool:
+        """A transient disk's keys are never saved, whatever `save` says."""
+        with self.lock:
+            transient = name in self.transient
+        if save and not transient:
+            cli.save_key(name, label, key)
+            with self.lock:
+                self.memory_keys.get(name, {}).pop(label, None)
+            return True
+        hold_secret(*(v for v in key.values() if isinstance(v, str)))
+        with self.lock:
+            self.memory_keys.setdefault(name, {})[label] = key
+        return False
+
+    def drop(self, name: str) -> None:
+        """Forget a removed disk's keys held in memory, and stop redacting them."""
+        with self.lock:
+            held = self.memory_keys.pop(name, {})
+        release_secret(*(v for key in held.values() for v in key.values() if isinstance(v, str)))
 
     def disk(self, name: str) -> DiskState:
         with self.lock:
@@ -736,7 +803,7 @@ class Library:
             from ..applecrypt import IMAGE_LABEL, ImageLocked, describe_header
 
             try:
-                disk = cli.open_any(source, cli.load_keys(name))
+                disk = cli.open_any(source, self.keys(name))
             except ImageLocked as exc:
                 raise ApiError(423, f"{name} is an encrypted Apple disk image ({describe_header(exc.header)}): enter its "
                                     f"password to open it", "image_locked",
@@ -746,7 +813,7 @@ class Library:
             except Exception as exc:
                 secret = urlsplit(source).query or None if source.startswith(("http://", "https://")) else None
                 raise ApiError(502, f"cannot open disk {name!r}: {scrub(exc, secret)}", "open_failed") from None
-            state = DiskState(name, source, disk)
+            state = DiskState(name, source, disk, self)
             with self.lock:
                 self._disks[name] = state
             return state
@@ -771,7 +838,7 @@ class Library:
             raise ApiError(502, f"the file saved for {name!r} does not contain an http(s) URL", "open_failed")
         return source
 
-    def unlock_image(self, name: str, password: str) -> dict:
+    def unlock_image(self, name: str, password: str, save: bool = True) -> dict:
         """Check an encrypted Apple disk image's password as `cdexp unlock DISK -v image` does, then save it (0600).
         Failures count against the disk as volume unlocks do; messages never hold the password."""
         from ..applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked, WrongPassword
@@ -805,9 +872,9 @@ class Library:
             except AppleCryptError as exc:   # the header's own reason (an unseen cipher, too much work): no password
                 raise ApiError(422, f"this image cannot be unlocked: {exc}", "unsupported") from None
             self._image_failures.pop(name, None)
-            cli.save_key(name, IMAGE_LABEL, {"password": password})
+            saved = self.store_key(name, IMAGE_LABEL, {"password": password}, save)
         self.forget(name)
-        return {"unlocked": True, "encryption": "image"}
+        return {"unlocked": True, "encryption": "image", "saved": saved}
 
     def refresh(self, name: str, busy: bool = False) -> None:
         """Pick up changes made outside the GUI: a renewed or replaced source URL, or a CLI unlock.

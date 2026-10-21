@@ -56,7 +56,7 @@ class GuiSession(cli.Session):
     def __init__(self, state: VolumeState):
         self.source = state.disk_state.source
         self.disk = DiskView(state.disk_state.disk)
-        self.keys = cli.load_keys(state.disk_state.name)
+        self.keys = state.disk_state.keys()
         try:
             self.volume = get_volume(self.disk, state.label, keys=self.keys)
         except (UnlockError, KeyError) as exc:

@@ -48,11 +48,12 @@ from ..index import build_index
 from .export import collect_targets, export
 from .analysis import Analyses, clean_stale_results
 from .jobs import JobManager
-from .state import MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, entry_json, iso_time, resolve_entry, scrub
+from .state import (MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, entry_json, held_secrets,
+                    hold_secret, iso_time, release_secret, resolve_entry, scrub)
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets"]   # GET /api/info: what this server offers beyond the original API
+FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved"]   # GET /api/info: what this server offers beyond the original API
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
 MAX_TRANSIENT = 32         # images open through open-inner at once
@@ -88,6 +89,16 @@ class _VaultKeys:
         except cli.KeyVaultError as exc:
             status = 502 if exc.code == "azure" else 422
             raise ApiError(status, scrub(exc), "keyvault_failed") from None
+
+
+def _save_flag(body) -> tuple[dict, bool]:
+    """(the body without "save", whether to save the key): save=false keeps a key in memory only (unlock-unsaved)."""
+    if not isinstance(body, dict) or "save" not in body:
+        return body, True
+    save = body["save"]
+    if not isinstance(save, bool):
+        raise ApiError(400, "save must be true or false", "bad_request")
+    return {k: v for k, v in body.items() if k != "save"}, save
 
 
 class App:
@@ -199,6 +210,9 @@ class App:
         return {"name": inner_name, "description": cli._describe(source), "transient": True, **layout}
 
     def add_disk(self, body):
+        transient = body.get("transient", False)
+        if not isinstance(transient, bool):
+            raise ApiError(400, "transient must be true or false", "bad_request")
         name = str(body.get("name", "")).strip()
         url = str(body.get("url", "")).strip()
         if cli.disk_name_problem(name):
@@ -260,6 +274,10 @@ class App:
             # a .sparsebundle and a Parallels .hdd (BUNDLE#{GUID} for one of its snapshots) are folders
             raise ApiError(400, "not a URL, an existing image file, or a sparse bundle or Parallels .hdd folder",
                            "bad_url")
+        if transient:
+            return self._add_transient(name, url)
+        if name in self.library.transient:
+            raise ApiError(409, f"{name!r} is open as a transient disk; remove it first", "name_taken")
         try:
             cli.cmd_add(SimpleNamespace(name=name, url=url))  # same normalization and 0600 storage as the CLI
         except OSError as exc:
@@ -269,11 +287,46 @@ class App:
         self.library.forget(name)  # a replaced URL takes effect on the next request
         return {"name": name, "description": cli._describe(cli._load_sources()[name])}
 
+    def _add_transient(self, name: str, url: str) -> dict:
+        """A disk held in memory only (POST /api/disks with transient): its URL is never written anywhere, and it is
+        gone when the server stops or it is removed. Its keys are never saved either."""
+        if url.startswith("@"):
+            raise ApiError(400, "a transient disk takes the URL itself, not @FILE (a file is already a saved place)",
+                           "bad_url")
+        if name in cli._load_sources():   # a saved disk by that name must never be shadowed
+            raise ApiError(409, f"a saved disk is named {name!r}", "name_taken")
+        if not url.startswith(("http://", "https://", "ebs://")) and ":" not in url.split("/", 1)[0]:
+            url = str(Path(url).expanduser().resolve())   # a local image: absolute, as `cdexp add` stores it
+        with self.lock:
+            if name not in self.library.transient and len(self.library.transient) >= MAX_TRANSIENT:
+                raise ApiError(409, f"at most {MAX_TRANSIENT} disks are open this way; remove one first", "busy")
+            previous = self.library.transient.get(name)
+            self.library.transient[name] = url
+        if url.startswith(("http://", "https://")):
+            hold_secret(url, urlsplit(url).query)
+        if previous is not None and previous != url:
+            self._release_source(previous)
+        self.library.forget(name)
+        self.library.drop(name)
+        try:
+            layout = self._layout(name)
+        except ApiError:
+            self.remove_disk(name)
+            raise
+        return {"name": name, "description": cli._describe(url), "transient": True, **layout}
+
+    def _release_source(self, source: str) -> None:
+        if source.startswith(("http://", "https://")) and source not in self.library.transient.values():
+            release_secret(source, urlsplit(source).query)
+
     def remove_disk(self, name):
-        if name in self.library.transient:   # opened with open-inner: forget it, nothing is saved
+        if name in self.library.transient:   # open-inner or transient: forget it, nothing is saved
             with self.lock:
-                self.library.transient.pop(name, None)
+                source = self.library.transient.pop(name, None)
             self.library.forget(name)
+            self.library.drop(name)
+            if source:
+                self._release_source(source)
             return {"removed": name}
         sources = cli._load_sources()
         if name not in sources:
@@ -284,6 +337,7 @@ class App:
             raise ApiError(409, scrub(exc), "cloud_opened") from None
         del sources[name]
         cli._save_sources(sources)
+        self.library.drop(name)
         from .. import placement
 
         placement.forget(name)
@@ -313,7 +367,7 @@ class App:
         if info is None:
             raise ApiError(404, f"no volume {label!r} on {name!r}", "no_volume")
         base = label.partition("@snap")[0]   # an APFS snapshot is locked with its volume, and unlocked by it
-        if info.get("locked") and not allow_locked and base not in cli.load_keys(name):
+        if info.get("locked") and not allow_locked and base not in self.library.keys(name):
             raise ApiError(423, f"volume {base} is {info['encryption']}-encrypted; unlock it with Unlock… in the "
                                 f"GUI or `cdexp unlock {name} -v {base} ...`", "locked")
         return self.library.disk(name).volume(label)
@@ -327,12 +381,13 @@ class App:
         """
         self.volume(name, label, allow_locked=True)  # 404 for unknown disks and volumes
         label = label.partition("@snap")[0]   # an APFS snapshot's key is its volume's
+        body, save = _save_flag(body)
         if "password" in body:   # an archive's password (zip, 7z), as `cdexp unlock --password-file`
             password = body["password"]
             if set(body) != {"password"} or not isinstance(password, str) or not password or len(password) > MAX_KEY_TEXT:
                 raise ApiError(400, f"password must be a non-empty string of at most {MAX_KEY_TEXT} characters, "
                                     f"given alone", "bad_request")
-            return self.library.disk(name).unlock_archive(label, password)
+            return self.library.disk(name).unlock_archive(label, password, save)
         methods = [m for m in ("recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault")
                    if m in body]
         extra = set(body) - {"recovery_password", "bek_base64", "passphrase", "keyfile_base64", "keyvault",
@@ -402,7 +457,7 @@ class App:
                 raise ApiError(502, "Key Vault returned a key Cloud Disk Explorer could not read", "keyvault_failed") from None
 
         try:
-            return self.library.disk(name).unlock_volume(label, get_key, header=header)
+            return self.library.disk(name).unlock_volume(label, get_key, header=header, save=save)
         except ApiError:
             raise
         except Exception as exc:
@@ -412,13 +467,14 @@ class App:
 
     def unlock_image(self, name, body) -> dict:
         """Check and save an encrypted Apple disk image's password, like `cdexp unlock DISK -v image`."""
+        body, save = _save_flag(body)
         password = body.get("password") if isinstance(body, dict) else None
         if set(body or {}) != {"password"} or not isinstance(password, str) or not password \
                 or len(password) > MAX_KEY_TEXT:
             raise ApiError(400, f"password must be a non-empty string of at most {MAX_KEY_TEXT} characters, given alone",
                            "bad_request")
         try:
-            return self.library.unlock_image(name, password)
+            return self.library.unlock_image(name, password, save)
         except ApiError:
             raise
         except Exception as exc:
@@ -1075,7 +1131,7 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, status, payload, extra=None):
         body = json.dumps(_js_exact(payload)).encode()
         held = [key for _, key in self.app.storage_keys.values()]
-        for secret in [*self.app.library.secrets(), *held]:  # last line of defence: no SAS token or key
+        for secret in [*held_secrets(), *self.app.library.secrets(), *held]:  # last line of defence: no SAS token or key
             if secret.encode() in body:
                 body = body.replace(secret.encode(), b"<redacted>")
         self._headers(status, "application/json", {"Cache-Control": "no-store", **(extra or {})}, len(body))

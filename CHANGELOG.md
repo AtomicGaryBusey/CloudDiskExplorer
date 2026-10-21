@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Memory-only secrets (GUI API)
+- **Added:** `POST /api/disks` with `"transient": true` holds a disk's URL in memory only (never in `sources.json`
+  or `sas/`), and unlocks with `"save": false` (volumes and Apple disk images) hold the key in memory only, so a
+  password manager stays the only store. Features `transient-disks` and `unlock-unsaved`; unlock results say
+  `"saved"`. Every scrubbed message now also removes the secrets held this way, wherever they appear in the text
+  (a transient URL's path included).
+
 ### exFAT: each time's UTC offset
 - **Added:** exFAT entries keep the UTC offset recorded with each time (created, modified, accessed) in the index:
   `stat` and the GUI's Properties show it beside each time, `find --utc-offset +04:00` (or `none`) finds entries

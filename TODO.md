@@ -25,6 +25,9 @@ maintainer's (the project owner's) decision first.
 
 ## Feature candidates
 
+- **tests/test_gui.py::test_browse_download_export[False] failed once with a KeyError ('/bi...')** (2026-10-21, in a
+  run of test_gui.py with test_secreview_gui.py and others), then passed in five runs of the same files: not
+  understood yet; the traceback was not kept. Next time, keep it (`-x --tb=long`).
 - **GUI sweep: the Shift+F10 menu check fails in full sweeps at 1100x750** (2026-10-20 and -21), and passes when the
   `menus` step runs alone: a timing dependence in the step or the focus handling, not yet understood.
 

@@ -159,7 +159,7 @@ One index entry: a file, directory, symbolic link or other object.
 | `streams` | object | NTFS alternate data streams, `{name: size}`; `{}` otherwise |
 | `attributes` | array or null | Windows file attribute names (`read-only`, `hidden`, `system`, `archive`, `compressed`, `encrypted (EFS)`, ...) on NTFS, FAT and exFAT; `null` elsewhere |
 | `reparse` | string or null | NTFS reparse point type and tag, for example `symlink (0xa000000c)`; `null` if none |
-| `utc_offsets` | object | exFAT only: `{"btime": -240, "mtime": null, "atime": 240}`, the UTC offset (minutes east) each time was recorded at; `null` for a time recorded without one (the writer's local time, read as UTC). Absent on other file systems |
+| `utc_offsets` | object | exFAT only: `{"btime": -240, "mtime": null, "atime": 240}`, the UTC offset (minutes east) each time was recorded at; `null` for a time recorded without one (the writer's local time, read as UTC). Absent on other file systems, and on the root (no directory entry) |
 | `valid_data_length` | integer or null | Only from `GET .../entry`: the NTFS valid data length of a file when it is below `size` (bytes past it read as zeros), else `null` |
 | `dedup` | object or null | Only from `GET .../entry`, for a deduplicated NTFS file: `store` (the chunk store's GUID), `chunks`, `recalled`, the first 8 `[start, end]` byte ranges written to since it was optimized (`cat --before-recall` reads them as they were), and `recalled_bytes` and `recalled_ranges`, the total and the count of all of them; `{"error": ...}` when the file can't be rebuilt; else `null` |
 | `ntfs` | object | Only from `GET .../entry`, NTFS: the record's details (owner, short name, `$FILE_NAME` times, object ID, extended attributes, ...), as `cdexp stat` shows them |
@@ -366,6 +366,24 @@ Response `201`: `{"name": "web01", "description": "https://.../abcd"}`
 The contents of an `@` file are never included in a response, including errors. The URL is not
 tested; `GET /api/disks/{disk}` opens it.
 
+**Held in memory only** (feature `transient-disks`): with `"transient": true`, the disk is not saved. Its URL is
+written to no file (not `sources.json`, not `sas/`), the disk is opened at once, and it lasts until the server stops
+or `DELETE /api/disks/{name}` removes it. For a URL kept in a password manager.
+
+```json
+{"name": "web01", "url": "https://...?sv=...&sig=...", "transient": true}
+```
+
+- `url` is the source itself, not `@FILE` (`400 bad_url`); the other forms are as above.
+- Response `201`: the [disk](#get-apidisksdisk) with `"transient": true`; `GET /api/disks` lists it so.
+- `409 name_taken` if a saved disk has the name (and saving a disk under a transient disk's name is refused the same
+  way); `409 busy` past 32 transient disks (open-inner's count included); a disk that cannot be opened is not kept
+  (`502 open_failed` or `read_failed`).
+- Its keys are never saved, whatever `save` says on an unlock: the result says `"saved": false`.
+- The whole URL and its query are redacted from every response, error, job message and log line while it is open.
+  The `description` shows the scheme, host and path, as for a saved disk, and the disk's cache records the same
+  (never the query). Downloaded data is cached as for any disk.
+
 ### GET /api/disks/{disk}
 
 Open the disk (if not already open) and return its layout. The first call for a disk sends a `HEAD`
@@ -421,9 +439,10 @@ the body has `unlock`, the equivalent `cdexp unlock NAME -v image` command; give
 
 ### DELETE /api/disks/{disk}
 
-Remove the name from `sources.json` and close the disk if it is open. Cache, index and keys are kept.
-Nothing in Azure is changed. A disk opened with [`open-inner`](#post-apidisksdiskvolumeslabelopen-inner) is only
-closed and forgotten: it was never saved.
+Remove the name from `sources.json` and close the disk if it is open. Cache, index and saved keys are kept; keys
+held in memory (`save: false`) are forgotten. Nothing in Azure is changed. A disk opened with
+[`open-inner`](#post-apidisksdiskvolumeslabelopen-inner) or added with `transient` is only closed and forgotten,
+with its keys: it was never saved.
 
 Response `200`: `{"removed": "web01"}`
 
@@ -454,8 +473,9 @@ Verify the password of an encrypted Apple disk image (a DMG, sparse image or spa
 -encryption`) and save it, like `cdexp unlock NAME -v image` (see [cli.md](../user-guide/cli.md#unlock)). The image is
 unlocked as a whole, before any volume; the disk then opens like an unencrypted one.
 
-Request body: `{"password": "..."}`, a non-empty string of at most 1024 characters, given alone. Response
-`{"unlocked": true, "encryption": "image"}`. The password is never echoed.
+Request body: `{"password": "..."}`, a non-empty string of at most 1024 characters, given alone, and optionally
+`"save": false` (below). Response `{"unlocked": true, "encryption": "image", "saved": true}`. The password is never
+echoed.
 
 Errors: `400 bad_request`, `404 no_disk`, `409 not_encrypted` (the disk is not an encrypted Apple disk image),
 `422 bad_key` (the password unwraps none of the image's passphrase key entries), `422 unsupported` (the image's own
@@ -469,7 +489,13 @@ Verify a key for an encrypted volume and save it, like `cdexp unlock` (see
 volume. The call is synchronous: it returns when the key has been checked (a Key Vault request can
 take a few seconds).
 
-Request body: exactly one of these key fields (`header` may come with a LUKS key).
+Request body: exactly one of these key fields (`header` may come with a LUKS key), and optionally `"save"`.
+
+**`"save": false`** (feature `unlock-unsaved`, also on `unlock-image`): the key is verified as usual and then held
+in this server's memory only: no key file, nothing in `volumes.json`. The volume stays unlocked until the server
+stops or the disk is removed, and must be unlocked again after a restart. The rate limit applies as usual. While
+held, a key given as text is redacted from every response, error and log line. Every result has `"saved"`: `true`
+when the key file was written, `false` when the key is in memory only (always so for a transient disk).
 
 | Field | Volume | Value |
 |---|---|---|

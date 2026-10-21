@@ -1381,7 +1381,8 @@ def cmd_stat(args):
     from . import timestamps
 
     keys = row.keys()
-    zones = dict(zip(("btime", "mtime", "atime"), utc_offsets(row))) if session.volume.fs_type == "exfat" else {}
+    found = indexed_offsets(row) if session.volume.fs_type == "exfat" else None
+    zones = dict(zip(("btime", "mtime", "atime"), found)) if found else {}
     for key, label in labels.items():
         if key in keys and row[key] is not None:
             # Whole seconds or milliseconds mean something only where times are finer (not FAT, exFAT, HFS+)
@@ -1544,11 +1545,15 @@ def _dedup_fields(session, row) -> list:
     return fields
 
 
-def utc_offsets(row) -> list:
-    """An exFAT entry's recorded UTC offsets (minutes east) for its created, modified and accessed times; None for
-    a time recorded without one. [None, None, None] for an entry indexed without them."""
+def indexed_offsets(row) -> list | None:
+    """An exFAT entry's recorded UTC offsets (minutes east) for its created, modified and accessed times, None for a
+    time recorded without one; None for an entry with none indexed (the root, which has no directory entry)."""
     found = _ntfs_extra(row).get("utc_offsets")
-    return list(found) if isinstance(found, list) and len(found) == 3 else [None, None, None]
+    return list(found) if isinstance(found, list) and len(found) == 3 else None
+
+
+def utc_offsets(row) -> list:
+    return indexed_offsets(row) or [None, None, None]
 
 
 def _zone_note(minutes) -> str:
@@ -1577,8 +1582,9 @@ def parse_utc_offset(text: str):
 def offset_filter(minutes):
     """Rows with a time recorded at `minutes` east of UTC (None: a time recorded without an offset)."""
     def test(row):
+        found = indexed_offsets(row)
         times = (row["btime"], row["mtime"], row["atime"])
-        return any(t is not None and o == minutes for t, o in zip(times, utc_offsets(row)))
+        return found is not None and any(t is not None and o == minutes for t, o in zip(times, found))
     return test
 
 

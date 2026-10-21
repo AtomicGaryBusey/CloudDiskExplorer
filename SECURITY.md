@@ -413,6 +413,14 @@ try to reach.
 | SAS tokens in responses | Error scrubbing and a final check of every JSON body |
 | Evidence names in logs | The server does not log request paths, except in the one line it prints for an unexpected error, which is scrubbed and escaped like the CLI's output |
 
+**Memory-only secrets.** `POST /api/disks` with `transient` keeps a disk's URL in the server's memory only, and an
+unlock with `save: false` keeps the key there too, so a password manager can stay the only place they are stored:
+no `sources.json` entry, no `sas/` file, no key file. Gone when the server stops or the disk is removed. While held,
+`scrub()` removes the whole URL, its query and each text key from every error, job message, log line and response.
+What is still written for such a disk: its cache (downloaded ciphertext or data, and a `source.json` naming the URL's
+host and path without the query), its index, and the file systems found inside encrypted volumes (`volumes.json`,
+no keys).
+
 `POST .../open-inner` opens an image stored on a saved disk without saving it: it reads only what the saved disks
 already give the token holder, cannot name a path or URL of its own, cannot nest (the outer disk must be saved),
 writes nothing but the cache an opened disk always has, and is capped at 32 open images.

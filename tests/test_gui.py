@@ -461,7 +461,7 @@ def test_unlock_luks_volume(server, luks_disk, capsys):
 
     # The right passphrase unlocks, saves the key, and the volume reports the filesystem inside.
     result = server.json("POST", vol_url("enc", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE})
-    assert result == {"unlocked": True, "encryption": "luks", "fs_type": "ext"}
+    assert result == {"unlocked": True, "encryption": "luks", "fs_type": "ext", "saved": True}
     assert cli.load_keys("enc")["0"]["passphrase"] in (LUKS_PASSPHRASE, LUKS_PASSPHRASE.encode())
     vol = server.json("GET", "/api/disks/enc")["volumes"][0]
     assert vol["fs_type"] == "ext" and vol["key_saved"] is True and vol["locked"] is False
@@ -703,3 +703,75 @@ def test_exit_on_stdin_eof_stops_when_the_parent_goes(env):
     finally:
         if child.poll() is None:
             child.kill()
+
+
+def _files_holding(root, *needles):
+    """Files under `root` whose bytes contain any of `needles`."""
+    from pathlib import Path
+
+    found = []
+    for path in Path(root).rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            found += [f"{path}: {n}" for n in needles if n.encode() in data]
+    return found
+
+
+def test_transient_disk_and_unsaved_keys_are_never_written(server, luks_image, range_server, env, capsys):
+    """POST /api/disks with transient and unlock with save=false (memory-only secrets, for keys kept in a password
+    manager): the URL and the key are on no file, in no response and in no log line; the disk and its key are gone
+    after removal or a restart."""
+    url = range_server(luks_image).replace("/disk.vhd", "/folder77/disk.vhd")   # the query holds sig=SECRET
+    info = server.json("GET", "/api/info")
+    assert {"transient-disks", "unlock-unsaved"} <= set(info["features"])
+
+    added = server.json("POST", "/api/disks", {"name": "mem", "url": url, "transient": True}, expect=201)
+    assert added["transient"] is True and added["volumes"][0]["locked"] is True
+    listed = {d["name"]: d for d in server.json("GET", "/api/disks")}
+    assert listed["mem"]["transient"] is True and "mem" not in cli._load_sources()
+
+    # Names: a saved disk is never shadowed, and a transient name cannot be saved over.
+    server.json("POST", "/api/disks", {"name": "saved1", "url": str(luks_image)}, expect=201)
+    assert server.json("POST", "/api/disks", {"name": "saved1", "url": url, "transient": True},
+                       expect=409)["code"] == "name_taken"
+    assert server.json("POST", "/api/disks", {"name": "mem", "url": str(luks_image)}, expect=409)["code"] == "name_taken"
+    assert server.json("POST", "/api/disks", {"name": "x", "url": url, "transient": "yes"}, expect=400)
+    server.json("POST", "/api/disks", {"name": "x", "url": "@/etc/hosts", "transient": True}, expect=400)
+
+    # A key given with save=false unlocks for this process only; a transient disk's key is never saved.
+    for save in (True, False):
+        result = server.json("POST", vol_url("mem", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE, "save": save})
+        assert result["unlocked"] is True and result["saved"] is False
+    assert server.json("POST", vol_url("mem", "0", "unlock"), {"passphrase": "x", "save": "no"},
+                       expect=400)["code"] == "bad_request"
+    job = server.json("POST", vol_url("mem", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    assert server.json("GET", vol_url("mem", "0", "ls", path="/"))
+    assert not cli.load_keys("mem")
+
+    # A saved disk unlocked with save=false: usable now, no key file, locked again after a restart.
+    result = server.json("POST", vol_url("saved1", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE, "save": False})
+    assert result["saved"] is False and not cli.load_keys("saved1")
+    assert server.json("GET", "/api/disks/saved1")["volumes"][0]["locked"] is False
+    from cdexp.gui.server import App
+
+    restarted = App()                                                  # a new process holds nothing
+    assert restarted.library.keys("saved1") == {} and restarted.library.transient == {}
+
+    # An open that fails says nothing of the URL, its path or its query, and leaves no disk behind.
+    bad = url.replace(url.split("/")[2], "127.0.0.1:9")
+    response, raw = server.request("POST", "/api/disks", {"name": "gone", "url": bad, "transient": True})
+    assert response.status >= 400 and json.loads(raw)["code"] in ("open_failed", "read_failed"), raw
+    assert "gone" not in {d["name"] for d in server.json("GET", "/api/disks")}
+
+    assert not _files_holding(env / "config", "SECRET", "folder77", LUKS_PASSPHRASE)   # not even the path
+    # The cache names its source by host and path, as for a saved disk (redact()); never the query.
+    assert not _files_holding(env / "cache", "sig=SECRET", LUKS_PASSPHRASE)
+    _no_secret(server, LUKS_PASSPHRASE)      # the description shows host and path, as for a saved disk; never the query
+    out = capsys.readouterr()
+    assert not any(s in out.out + out.err for s in ("SECRET", LUKS_PASSPHRASE))
+
+    server.json("DELETE", "/api/disks/mem")
+    assert "mem" not in {d["name"] for d in server.json("GET", "/api/disks")}
+    server.json("GET", "/api/disks/mem", expect=404)
+    assert server.app.library.keys("mem") == {}

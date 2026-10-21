@@ -279,7 +279,7 @@ def test_unlock_with_a_detached_header(env, tmp_path):
         assert response.status == 400
         result = gui.json("POST", f"{base}/unlock", {"passphrase": "azvhd-test-passphrase",
                                                     "header": "0:/luks/header.img"})
-        assert result == {"unlocked": True, "encryption": "luks", "fs_type": "ext"}
+        assert result == {"unlocked": True, "encryption": "luks", "fs_type": "ext", "saved": True}
         assert b"azvhd-test-passphrase" not in b"".join(gui.bodies)
         volume = next(v for v in gui.json("GET", "/api/disks/ade?refresh=1")["volumes"] if v["label"] == "1")
         assert volume["fs_type"] == "ext" and not volume.get("locked")

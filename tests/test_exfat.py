@@ -173,6 +173,7 @@ def test_each_entrys_utc_offsets_are_indexed_shown_and_searchable(tmp_path, monk
     row = index.lookup("/known.txt")
     assert entry_json(row, "exfat")["utc_offsets"] == {"btime": -240, "mtime": None, "atime": 240}
     assert "utc_offsets" not in entry_json(row, "ntfs")
+    assert "utc_offsets" not in entry_json(index.lookup("/"), "exfat")   # the root has no directory entry
     with pytest.raises(SystemExit):
         cli.main(["find", str(image), "*", "--utc-offset=+04:10"])
 

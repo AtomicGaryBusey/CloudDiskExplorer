@@ -355,3 +355,19 @@ def test_find_filter_rules():
     assert find_filter(under="/")(row("/anything"))
     skip = find_filter(exclude=["/.Spotlight-V100*", "*.tmp"])
     assert not skip(row("/.Spotlight-V100/Store")) and not skip(row("/a/B.TMP")) and skip(row("/a/b.txt"))
+
+
+def test_secrets_held_in_memory_are_scrubbed_from_any_text_until_released():
+    """A transient disk's whole URL (even a secret in its path) and a key kept with save=false are removed from every
+    scrubbed message: errors, job messages and log lines all go through scrub()."""
+    from cdexp.gui.state import hold_secret, release_secret, scrub
+
+    url = "https://example.invalid/tok-0f3a9c/disk.vhd?sv=1&sig=abc"
+    hold_secret(url, "sv=1&sig=abc", "hunter2-key", "abc")          # "abc": too short to redact safely
+    try:
+        text = scrub(f"cannot open {url}: refused; tried hunter2-key; abc")
+        assert "tok-0f3a9c" not in text and "hunter2-key" not in text and "sig=abc" not in text
+        assert text.endswith("abc")
+    finally:
+        release_secret(url, "sv=1&sig=abc", "hunter2-key")
+    assert "hunter2-key" in scrub("hunter2-key")
