@@ -743,6 +743,9 @@ Save a URL, URL file, disk source or image path under a short name.
 cdexp add NAME URL
 ```
 
+`NAME` is 1 to 100 characters, with no `/`, `\` or control characters, and not `.` or `..` (the cloud `open`
+commands use the same rule: `azure open` also uses the name as a file name).
+
 | `URL` value | Stored as |
 |---|---|
 | `https://...` or `http://...` | The URL itself |
@@ -2624,13 +2627,14 @@ left.
 Start the graphical browser: a local web server on 127.0.0.1 plus a browser page.
 
 ```
-cdexp gui [--port PORT] [--no-browser]
+cdexp gui [--port PORT] [--no-browser] [--exit-on-stdin-eof]
 ```
 
 | Option | Meaning |
 |---|---|
 | `--port PORT` | Port to listen on (default: a random free port) |
 | `--no-browser` | Print the session URL, which includes the session token, instead of opening a browser |
+| `--exit-on-stdin-eof` | Stop when standard input reaches end of file. For a program that runs `cdexp gui` as a child with a pipe as its stdin (an MCP server, for example): when the parent closes the pipe or dies, even by `SIGKILL`, `cdexp gui` stops and cleans up as after Ctrl+C. Input written to the pipe is ignored. Don't use it with stdin redirected from `/dev/null`, which ends at once |
 
 Stop it with Ctrl+C. See [gui.md](gui.md).
 

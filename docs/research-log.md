@@ -881,7 +881,41 @@ it went around the bounded attribute read two tests check.
 The one file of that sample neither run could read uses LZBITMAP, which dissect.util's decoder fails on with a bare
 StopIteration (TODO).
 
-## 39. Open questions
+## 39. Shadow copies checked against libvshadow (2026-10-21)
+
+NIST CFReDS's NPS 2011 Drug Traffic image (a Windows 7 laptop, read over HTTPS) has 18 shadow copies of its system
+volume, June to October 2011. The five newest could not be opened: their boot sector read as zeros. The older ones
+opened, and the oldest held 13,243 orphaned MFT records against the live volume's 543.
+
+dissect.volume's VSS reader is a port of libvshadow, so libvshadow (its Python binding, 20260714, built in a scratch
+environment) served as the reference, block by block, over the same E01. Three differences explained everything:
+
+- **Block lists with gaps.** A store's block list is a chain of 16 KiB blocks of 32-byte descriptors, and some are
+  only partly filled, with full ones after them. dissect stops at the first empty descriptor; libvshadow skips it.
+  Store 9 of the image has 199,196 descriptors, and dissect used 1,617: every other block it preserved read as
+  today's volume. This was the worst of the three, because nothing looks wrong: old files show new contents.
+- **The newest store's bitmap, inverted.** A set bit means "not in use when the snapshot was taken"
+  (libvshadow's format notes and libvshadow_store_descriptor.c). With no descriptor in any store, libvshadow
+  zero-fills a block only when reading the newest store itself, and only when the bit is set (in the previous
+  bitmap too, if there is one). dissect zero-filled when the bit was clear, and also for older snapshots whose
+  reads fell through to the newest store: the boot sector, always in use, read as zeros.
+- **Forwarded blocks filed under the wrong block.** libvshadow_block_tree_insert looks a new descriptor's original
+  offset up among earlier forwarders' relative offsets and, on a match, takes the forwarder's original offset
+  before filing it. dissect looked up the relative offset, took the forwarder's relative offset, and filed under
+  the offset from before the change.
+
+`cdexp/vssfix.py` replaces the three pieces. Before: 86 of 144 sampled blocks of the newest store differed from
+libvshadow, and 10 to 19 of the older stores' (counts after the first fix). After: 0 of 2,280 blocks across all 18
+stores (each store's sample weighted to its forwarders and overlays: up to 216,685 forwarders in one store), and
+the whole `$MFT` of the oldest and newest shadow copies (82 and 85 MB) hashed the same through both readers.
+Indexes of shadow copies record the reader's version (`vss_reader`), so those built before are built again.
+
+Re-indexed, the oldest shadow copy has 6,024 orphans, all deleted records. A sample of 300 was checked against
+their parent references: every parent folder's record had been reused since (a later sequence number; 180 of them
+a live file now). They are real: Windows servicing files (`.cat`, `.mum`, `.manifest`) unpacked in January 2011,
+whose folders were deleted, still in the MFT in June and mostly overwritten by October.
+
+## 40. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

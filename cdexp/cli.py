@@ -85,6 +85,24 @@ def _load_sources() -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
+# A saved disk's name: also a file name (sas/NAME for `azure open`), so no slashes, control characters, "." or "..".
+DISK_NAME = re.compile(r"[^\x00-\x1f\x7f/\\]{1,100}")
+
+
+def disk_name_problem(name: str) -> str | None:
+    """Why `name` can't be saved as a disk name, or None."""
+    if not DISK_NAME.fullmatch(name) or name in (".", ".."):
+        return (f"{_printable(name)!r} can't be a disk name: use 1 to 100 characters, without slashes or control "
+                f"characters, and not . or ..")
+    return None
+
+
+def check_disk_name(name: str) -> None:
+    problem = disk_name_problem(name)
+    if problem:
+        raise SystemExit(problem)
+
+
 def _save_sources(sources: dict) -> None:
     CONFIG.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = _sources_file()
@@ -1021,6 +1039,7 @@ def _refuse_cloud_name(name: str, doing: str) -> None:
 
 
 def cmd_add(args):
+    check_disk_name(args.name)
     _refuse_cloud_name(args.name, "the name can be used again")
     url = args.url
     if url == "-":
@@ -2302,6 +2321,7 @@ def cmd_azure_open(args):
 def azure_open(target_name: str, name: str, snapshot: bool, duration: str, subscription: str | None, log,
                key: str | None = None, fetch_key: bool = False, key_file: str | None = None) -> dict:
     """Grant a read-only SAS on a snapshot (snapshotting a disk first if asked) and save it under `name`."""
+    check_disk_name(name)
     from . import azure
 
     from . import placement
@@ -2389,6 +2409,7 @@ def _azure_open_blob(path: str, name: str, duration: str, subscription: str | No
                      key: str | None = None, fetch_key: bool = False, key_file: str | None = None) -> dict:
     """`azure open ACCOUNT/CONTAINER/BLOB`: a read-only SAS on a VHD in a storage account (user delegation,
     or signed with the account's secondary key)."""
+    check_disk_name(name)
     from . import azure, placement
 
     account, container, blob = path.split("/", 2)
@@ -2604,6 +2625,7 @@ def aws_open(target_name: str, name: str, snapshot: bool, region: str | None, pr
     """Save an EBS snapshot under `name` (snapshotting a volume first if asked); read with the EBS direct APIs."""
     from . import aws, ebs, placement
 
+    check_disk_name(name)
     if name in _load_sources():
         raise SystemExit(f"{name!r} is already a saved name; choose another, or `remove` it first")
     region = aws.session_region(region, profile)
@@ -2855,6 +2877,7 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
     A reader this machine started in the same zone is reused (another disk attached to it) unless
     `new_reader`; otherwise a new reader VM is created, which Google deletes after `hours`.
     """
+    check_disk_name(name)
     import secrets as _secrets
 
     from . import gcp, placement

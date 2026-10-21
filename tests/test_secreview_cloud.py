@@ -524,3 +524,22 @@ def test_key_files_from_before_the_binding_still_load(env):  # noqa: F811
     path.parent.mkdir(parents=True)
     path.write_text(json.dumps({"disk": "old", "volumes": {"0": {"passphrase": "x"}}}), encoding="utf-8")
     assert cli.load_keys("old") == {"0": {"passphrase": "x"}}
+
+
+def test_a_failed_gui_job_logs_one_scrubbed_line(capsys):
+    """A job's unexpected error goes to stderr as one escaped line without the SAS query, never as a traceback."""
+    import time
+
+    from cdexp.gui.jobs import JobManager
+
+    def work(job):
+        raise OSError("cannot read https://acct.blob.core.windows.net/c/d.vhd?sv=1&sig=SECRET from evil\x1b]0;x\x07name")
+
+    job = JobManager().start("analysis", "t", work)
+    deadline = time.time() + 10
+    while job.finished is None and time.time() < deadline:
+        time.sleep(0.01)
+    err = capsys.readouterr().err
+    assert job.status == "error" and "SECRET" not in job.message
+    assert "Traceback" not in err and "SECRET" not in err and "\x1b" not in err and "\x07" not in err
+    assert err.count("\n") == 1 and "job 1 (analysis) failed at" in err and "OSError" in err

@@ -352,3 +352,14 @@ def test_check_volume_with_every_option_matches_the_cli(gui, images, tmp_path):
     job = _run(gui, "ntfs-slack", "check-volume", {"ram_slack": True})
     assert job["status"] == "done", job["message"]
     assert _saved(gui, job, "json") == _cli(["check-volume", str(images["ntfs-slack"]), "--ram-slack", "--json"])
+
+
+def test_check_times_also_takes_saved_disks_only(gui, images):
+    """Like diff's other disk: an also item is NAME[:VOLUME] of a saved disk, never a path or a source to open."""
+    label = quote(_label(gui, "history"), safe="")
+    url = f"/api/disks/history/volumes/{label}/analysis/check-times"
+    for item in (f"{images['ntfs-slack']}:0", f"chain:{images['ntfs-slack']}", "nosuchdisk", "http://127.0.0.1:9/x.vhd"):
+        response, raw = gui.request("POST", url, {"history": True, "also": [item]})
+        assert response.status == 400 and b"does not name a saved disk" in raw, item
+    job = _run(gui, "history", "check-times", {"history": True, "also": ["ntfs-slack:" + _label(gui, "ntfs-slack")]})
+    assert job["status"] in ("done", "error")   # accepted: what it finds is not this test's business

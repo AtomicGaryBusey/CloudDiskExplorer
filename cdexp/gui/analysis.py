@@ -181,8 +181,14 @@ class Analyses:
         elif kind == "check-disk":
             opts.update(extract=folder("extract"), extract_all=bool(body.get("extract_all")))
         elif kind == "check-times":
+            also = strings("also") or []
+            saved = cli._load_sources()
+            for item in also:   # saved disks only, as diff's other disk: never a URL or a path to open
+                if ops.split_also(item)[0] not in saved:
+                    raise ApiError(400, f"also: {cli._printable(item)!r} does not name a saved disk (NAME or NAME:VOLUME)",
+                                   "bad_request")
             opts.update(path=text("path") or "/", only=strings("only", TIMES_CHECKS), history=bool(body.get("history")),
-                        also=strings("also") or [])
+                        also=also)
         elif kind == "journal":
             ref = body.get("ref")
             if ref not in (None, "") and (not isinstance(ref, int) or isinstance(ref, bool) or ref < 0):

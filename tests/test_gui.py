@@ -6,6 +6,7 @@ import http.client
 import json
 import stat
 import threading
+import os
 import time
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -185,6 +186,8 @@ def test_host_header_checked(server):
 def test_add_disk_validation(server, env):
     server.json("POST", "/api/disks", {"name": "", "url": "x"}, expect=400)
     server.json("POST", "/api/disks", {"name": "a/b", "url": "https://h/x?sig=SECRET"}, expect=400)
+    for name in (".", ".."):   # also a file name (sas/NAME), so never a directory
+        server.json("POST", "/api/disks", {"name": name, "url": "https://h/x?sig=SECRET"}, expect=400)
     server.json("POST", "/api/disks", {"name": "a", "url": "/no/such/image"}, expect=400)
     server.json("POST", "/api/disks", {"name": "a", "url": "@/no/such/file"}, expect=400)
     sas_file = env / "disk.sas"
@@ -670,3 +673,33 @@ def test_gui_opens_a_url_signed_for_get_only(server):
         remote.shutdown()
     assert handler.seen[0] == ("HEAD", None)
     assert all(b"SECRET" not in body and b"AKIDEXAMPLE" not in body for body in server.bodies)
+
+
+def test_cli_add_refuses_names_that_are_not_file_names(env):
+    for name in (".", "..", "a/b", "a\\b", "x\x1b[31m"):
+        with pytest.raises(SystemExit, match="can't be a disk name"):
+            cli.main(["add", name, "https://h/x.vhd"])
+    assert not (env / "config" / "sources.json").exists()
+
+
+def test_exit_on_stdin_eof_stops_when_the_parent_goes(env):
+    """A parent that dies by SIGKILL can't stop its child; the closed pipe does."""
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-I", "-c", "import sys; from cdexp import cli; cli.main(sys.argv[1:])",
+                              "gui", "--no-browser", "--exit-on-stdin-eof"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             env={**os.environ, "CDEXP_CONFIG": str(env / "config"), "CDEXP_CACHE": str(env / "cache")})
+    try:
+        assert "#token=" in child.stdout.readline()
+        child.stdin.write("ignored\n")
+        child.stdin.flush()
+        time.sleep(0.3)
+        assert child.poll() is None          # input alone doesn't stop it
+        child.stdin.close()
+        assert child.wait(timeout=20) == 0
+        assert "stdin closed; stopping" in child.stderr.read()
+    finally:
+        if child.poll() is None:
+            child.kill()

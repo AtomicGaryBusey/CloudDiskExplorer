@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import threading
+import sys
 import time
 import traceback
 from typing import Callable
@@ -65,7 +66,13 @@ class JobManager:
                 job.status, job.message = "error", scrub(exc.message)
             except Exception as exc:  # report, don't kill the server
                 job.status, job.message = "error", scrub(f"{type(exc).__name__}: {exc}")
-                traceback.print_exc()
+                # One scrubbed, escaped line, as the server logs a failed request: never a raw traceback, which
+                # could quote a SAS URL or a file name holding terminal escapes. The innermost frame says where.
+                from ..cli import _printable
+
+                frame = traceback.extract_tb(exc.__traceback__)[-1]
+                print(_printable(scrub(f"cdexp gui: job {job.id} ({job.kind}) failed at {frame.filename}:"
+                                       f"{frame.lineno}: {type(exc).__name__}: {exc}")), file=sys.stderr)
             finally:
                 job.finished = time.time()
 

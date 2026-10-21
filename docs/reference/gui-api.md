@@ -114,7 +114,9 @@ Errors are JSON objects:
 | others | Some errors add fields. `not_indexed` adds `job`: the ID of a running index build for the volume, or `null`. `rate_limited` adds `retry_after`: seconds to wait. |
 
 An unexpected exception gives `500` with code `internal` and the message
-`ExceptionType: message` (scrubbed). It is also printed, scrubbed, on the server's stderr.
+`ExceptionType: message` (scrubbed). It is also printed, scrubbed, on the server's stderr. A job that fails
+unexpectedly prints one line there too, `cdexp gui: job ID (KIND) failed at FILE:LINE: ExceptionType: message`,
+scrubbed and with control characters escaped; no traceback is printed.
 
 ## Data types
 
@@ -342,7 +344,7 @@ Request body:
 
 | Field | Rules |
 |---|---|
-| `name` | 1 to 100 characters, with no `/`, `\` or control characters (after trimming whitespace) |
+| `name` | 1 to 100 characters, with no `/`, `\` or control characters, and not `.` or `..` (after trimming whitespace); the same rule as `cdexp add` and the cloud `open` commands |
 | `url` | One of: an `http://` or `https://` URL; `@PATH` where `PATH` (with `~` expanded) is a readable file containing a single URL with no whitespace; the path of an existing local file (an image: raw, VHD, ISO/UDF, raw CD, DMG); `ebs://SNAPSHOT?region=R&profile=P` (checked for a valid snapshot ID); `optical:DATA[+DESCRIPTOR][#TRACK]`; or `chain:`, `parents:`, `parts:`, `spaces:` and `inner:` sources, as in [cli.md](../user-guide/cli.md#the-disk-argument) (not empty, no whitespace; the parts are resolved when the disk is opened). `gcp://` sources are refused: `gcp open` makes them, with the reader VM's token |
 
 Response `201`: `{"name": "web01", "description": "https://.../abcd"}`
@@ -758,7 +760,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the di
 | Kind | Body (CLI option) | Rows | Formats |
 |---|---|---|---|
 | `check-volume` | `extract_bad`, `extract_slack`, `extract_unowned`: absolute folders; `ram_slack`: bool (NTFS); `integrity`: bool (ReFS) | findings | `txt`, `json` |
-| `check-times` | `path` (`PATH`), `only`: list (`--only`), `history`: bool, `also`: list of `SOURCE[:VOLUME]` | findings | `txt`, `json` |
+| `check-times` | `path` (`PATH`), `only`: list (`--only`), `history`: bool, `also`: list of `NAME[:VOLUME]`, saved disks only (`400 bad_request` otherwise) | findings | `txt`, `json` |
 | `journal` | `reason`: list, `since`, `until`: ISO 8601, `name`: glob, `ref`: int, `rules`: `"default"` or a file path, `summary`: bool | records (none with `summary`) | `csv`, `json`, `bodyfile`; with `summary`: `txt`, `json` |
 | `logfile` | `record`: int (`--record`); NTFS only | log records | `csv`, `json`, `bodyfile` |
 | `dedup` | `extract`: absolute folder (`--extract`), `max_size`: bytes (`--max-size`, default 16 GiB, 0 for none); NTFS only | chunk store streams | `csv`, `json` |

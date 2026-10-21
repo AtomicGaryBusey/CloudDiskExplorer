@@ -946,6 +946,14 @@ def run_check_times(session, opts, log) -> Result:
             disk.close()
 
 
+def split_also(spec: str) -> tuple[str, str]:
+    """A check-times --also item, NAME[:VOLUME], as (disk, volume or ""). An http(s) URL is taken whole."""
+    if ":" not in spec or spec.startswith(("http:", "https:")):
+        return spec, ""
+    name, _, label = spec.rpartition(":")
+    return (name, label) if name else (spec, "")
+
+
 def _check_times(session, opts, log, root, db, paths, directories, wanted, checks, started, opened) -> Result:
     import time
 
@@ -961,9 +969,7 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
 
         others = []
         for spec in opts.also or []:
-            name, _, label = spec.rpartition(":") if ":" in spec and not spec.startswith(("http:", "https:")) \
-                else (spec, "", "")
-            name = name or spec
+            name, label = split_also(spec)
             other = cli.open_any(cli.resolve_source(name), cli.load_keys(name))
             opened.append(other)
             # The name labels the copy in the report: never a SAS token.

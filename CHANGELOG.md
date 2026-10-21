@@ -5,6 +5,31 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Shadow copies read as libvshadow reads them
+- **Fixed:** three bugs in dissect.volume's Volume Shadow Copy reader, each giving a shadow copy wrong contents with no
+  error. Found on NIST CFReDS's NPS 2011 Drug Traffic image (18 shadow copies), where the five newest could not be
+  opened (their boot sector read as zeros):
+  - a store's block list stopped at its first empty entry, but block lists have gaps; everything after the gap was
+    dropped, so those blocks showed today's volume instead of the preserved copy (one store used 1,617 of its 199,196
+    descriptors);
+  - the newest store's bitmap was read inverted: blocks in use when the snapshot was taken read as zeros, and free ones
+    were read from the volume; older snapshots whose reads reached the newest store were zero-filled too;
+  - a block that a forwarder pointed at was filed under the wrong block.
+
+  Blocks sampled from all 18 shadow copies (2,280, most of them forwarded or overlaid) now match libvshadow 20260714
+  byte for byte. Indexes of shadow copies built before this fix are built again on first use.
+
+### For programs that drive cdexp
+- **Fixed:** a GUI job that failed unexpectedly printed a raw Python traceback on stderr, unscrubbed: it could quote a
+  SAS URL, or a file name holding terminal escapes. It now prints one scrubbed, escaped line, as a failed request does.
+- **Changed:** a disk name can no longer be `.`, `..`, or contain a slash, backslash or control character, in `add`,
+  `azure open`, `aws open` and `gcp open` as in the GUI (`azure open` uses the name as a file name). Saved names are
+  kept.
+- **Changed:** in the GUI, check-times' `also` takes saved disks only (`NAME` or `NAME:VOLUME`), as diff's other disk
+  does, never a URL or a path to open.
+- **New:** `cdexp gui --exit-on-stdin-eof` stops when its stdin closes: a program that runs it with a pipe as stdin
+  (an MCP server, for example) stops it by closing the pipe, or by dying, even by `SIGKILL`.
+
 ### Apple partition maps in other block sizes
 - **Fixed:** an Apple partition map whose driver descriptor gives a block size other than 512 (an iPod's: 4096) was
   read in 512-byte blocks, so its volumes were not found: NIST CFReDS's NPS 2009 iPod160 E01 now opens to its 149 GiB

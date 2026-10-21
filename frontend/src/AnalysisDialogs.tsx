@@ -456,7 +456,7 @@ export function AnalysisDialog({
                   />
                   <Field
                     label="Older snapshots of the same disk (--also), one per line"
-                    hint="SOURCE[:VOLUME]: a saved name, URL or image path. Accepted only if the NTFS serial number matches."
+                    hint="NAME[:VOLUME]: a saved disk (add a URL or image path as a disk first). Accepted only if the NTFS serial number matches."
                   >
                     <Textarea className="mono" value={also} onChange={(_, d) => setAlso(d.value)} rows={2} resize="vertical" />
                   </Field>

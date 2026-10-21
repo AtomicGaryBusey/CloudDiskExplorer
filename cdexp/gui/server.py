@@ -55,8 +55,6 @@ LS_LIMIT = 10000  # entries per page of a directory listing
 TICKET_SECONDS = 60
 LAUNCH_FILE_SECONDS = 15  # how long the browser launch page (which holds the token) exists
 MAX_BODY = 1 << 20
-NAME_RE = re.compile(r"^[^\x00-\x1f/\\]{1,100}$")
-
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -157,8 +155,8 @@ class App:
     def add_disk(self, body):
         name = str(body.get("name", "")).strip()
         url = str(body.get("url", "")).strip()
-        if not NAME_RE.match(name):
-            raise ApiError(400, "a disk name is required (no slashes or control characters)", "bad_name")
+        if cli.disk_name_problem(name):
+            raise ApiError(400, "a disk name is required (no slashes or control characters, not . or ..)", "bad_name")
         if not url or url == "-":
             raise ApiError(400, "a SAS URL, @/path/to/file holding the URL, an ebs:// snapshot or an image path is "
                                 "required", "bad_url")
@@ -573,8 +571,8 @@ class App:
         target, name = body.get("target"), body.get("name")
         if not isinstance(target, str) or not target.strip():
             raise ApiError(400, "target (a disk or snapshot name, or a resource ID) is required", "bad_request")
-        if not isinstance(name, str) or not NAME_RE.match(name):
-            raise ApiError(400, "a name is required (no slashes or control characters)", "bad_name")
+        if not isinstance(name, str) or cli.disk_name_problem(name):
+            raise ApiError(400, "a name is required (no slashes or control characters, not . or ..)", "bad_name")
         duration = _duration(body.get("duration", "4h"))
         if name in cli._load_sources():
             raise ApiError(409, f"{name!r} is already a saved name; choose another, or renew or remove it first",
@@ -631,8 +629,8 @@ class App:
         target, name = body.get("target"), body.get("name")
         if not isinstance(target, str) or not target.strip():
             raise ApiError(400, "target (a snapshot or volume ID, or its Name tag) is required", "bad_request")
-        if not isinstance(name, str) or not NAME_RE.match(name):
-            raise ApiError(400, "a name is required (no slashes or control characters)", "bad_name")
+        if not isinstance(name, str) or cli.disk_name_problem(name):
+            raise ApiError(400, "a name is required (no slashes or control characters, not . or ..)", "bad_name")
         if name in cli._load_sources():
             raise ApiError(409, f"{name!r} is already a saved name; choose another, or remove it first", "name_taken")
         region, profile = _aws_where(body)
@@ -652,8 +650,8 @@ class App:
         target, name = body.get("target"), body.get("name")
         if not isinstance(target, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", target.strip()):
             raise ApiError(400, "target (a snapshot or disk name) is required", "bad_request")
-        if not isinstance(name, str) or not NAME_RE.match(name):
-            raise ApiError(400, "a name is required (no slashes or control characters)", "bad_name")
+        if not isinstance(name, str) or cli.disk_name_problem(name):
+            raise ApiError(400, "a name is required (no slashes or control characters, not . or ..)", "bad_name")
         if name in cli._load_sources():
             raise ApiError(409, f"{name!r} is already a saved name; choose another, or remove it first", "name_taken")
         project, zone = _gcp_where(body)
@@ -1407,6 +1405,18 @@ def launch_browser(app: App, opener=None, delete_after: float = LAUNCH_FILE_SECO
     return path
 
 
+def _stop_at_stdin_eof(server) -> None:
+    """--exit-on-stdin-eof: a parent that holds our stdin open as a pipe stops us by closing it, or by dying, even
+    by SIGKILL (macOS has no PR_SET_PDEATHSIG). Whatever is written to stdin is read and ignored."""
+    try:
+        while sys.stdin.buffer.read1(65536):
+            pass
+    except (OSError, ValueError):
+        pass
+    print("cdexp gui: stdin closed; stopping", file=sys.stderr, flush=True)
+    server.shutdown()   # serve_forever returns and run() cleans up as after Ctrl+C
+
+
 def run(args) -> None:
     server, app = make_server(args.port)
     if args.no_browser:
@@ -1417,6 +1427,8 @@ def run(args) -> None:
               "use --no-browser to print a link instead)", flush=True)
         threading.Thread(target=launch_browser, args=(app,), daemon=True).start()
     print("Press Ctrl+C to stop.", file=sys.stderr, flush=True)
+    if getattr(args, "exit_on_stdin_eof", False):
+        threading.Thread(target=_stop_at_stdin_eof, args=(server,), name="cdexp-stdin-watch", daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
