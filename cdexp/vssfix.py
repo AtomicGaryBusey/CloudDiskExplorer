@@ -16,11 +16,12 @@ CFReDS's NPS 2011 Drug Traffic image: the five newest of 18 shadow copies read z
 be opened. The rule now follows libvshadow: only a read of the newest store itself zero-fills, and only a block with no
 descriptor or reverse descriptor whose bit is set in the store's bitmap and in the previous bitmap (or with no previous
 bitmap); everything else that no store describes comes from the volume. dissect's debugging `print`s are left out.
+Reported as fox-it/dissect.volume#69 (with a correction to #67).
 
 `BlockList` stops at the first all-zero entry, but a store's block list has empty entries in the middle (16 KiB list
 blocks that are only partly filled, followed by full ones). Everything after the first gap was dropped, so those blocks
 read as today's volume instead of the copy the store preserved: on the Drug Traffic image, 1,617 of one store's 199,196
-descriptors were used. Empty entries are now skipped, as libvshadow does.
+descriptors were used. Empty entries are now skipped, as libvshadow does. Reported as fox-it/dissect.volume#68.
 
 `BlockMap.add` resolves a block that an earlier forwarder pointed at differently from libvshadow_block_tree_insert: it
 looks the reverse map up by the new descriptor's relative offset instead of its original offset, takes the forwarder's
@@ -28,7 +29,8 @@ relative offset instead of its original offset, and files the descriptor under i
 change. It now follows libvshadow's order: look up the original offset among the forwarders' relative offsets; on a
 match, take that forwarder's original offset and drop it from the reverse map; skip a forwarder that now points at
 itself; file the descriptor under the resulting offset (a later one replaces an earlier one; an overlay is merged
-into the descriptor already there); and record a forwarder in the reverse map under its relative offset.
+into the descriptor already there); and record a forwarder in the reverse map under its relative offset. Reported
+as fox-it/dissect.volume#70.
 
 It also bounds `read_block`, which follows a chain of 16 KiB blocks (catalog, block list, range list, bitmap) by
 each block's next_offset with no record of where it has been: a block naming itself loops forever, appending 16 KiB
