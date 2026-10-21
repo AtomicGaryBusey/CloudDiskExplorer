@@ -91,3 +91,31 @@ def test_damaged_extents_are_errors_not_wrong_data():
         vmdk.VmdkDisk(io.BytesIO(bytes(odd)))
     with pytest.raises(OSError):
         vmdk.VmdkDisk(io.BytesIO(vw.monolithic_sparse(disk))).seek(-1)
+
+
+def test_crafted_descriptors_and_directories_stay_cheap():
+    """A descriptor line built to make a regex backtrack, and a grain directory whose entries all name one table,
+    neither take long nor make one copy of the table per entry (automated security review)."""
+    import time
+
+    disk = _disk()
+    sparse = bytearray(vw.monolithic_sparse(disk, gtes=16))
+    header = vmdk._header(bytes(sparse[:512]))
+    line = b"a" + b" " * 60_000 + b"=" + b" " * 60_000 + b'"x'                    # no closing quote
+    at = header["desc_off"] * 512
+    sparse[at:at + header["desc_size"] * 512] = line[:header["desc_size"] * 512].ljust(header["desc_size"] * 512, b"\0")
+    start = time.perf_counter()
+    image = vmdk.VmdkDisk(io.BytesIO(bytes(sparse)))
+    assert time.perf_counter() - start < 1 and image.descriptor == {}
+    one = image.gd[0]
+    for i in range(len(image.gd)):
+        image.gd[i] = one                                                        # every entry names table 0
+    for g in range(0, image.grains, image.gtes):
+        image.grain_sector(g)
+    assert len(image._tables) == 1
+    assert image._table_limit * image.gtes * 4 <= vmdk.TABLE_CACHE_BYTES or image._table_limit == 1
+
+
+def test_descriptor_settings_are_read():
+    image = vmdk.VmdkDisk(io.BytesIO(vw.monolithic_sparse(_disk())))
+    assert image.descriptor["createType"] == "monolithicSparse" and image.descriptor["parentCID"] == "ffffffff"

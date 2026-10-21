@@ -34,6 +34,8 @@ MAX_GRAIN = 1 << 24                  # 16 MiB: far above any grain VMware makes 
 MAX_DESCRIPTOR = 1 << 20
 MAX_GD_ENTRIES = 1 << 24
 GRAIN_CACHE = 64
+MAX_DESCRIPTOR_LINE = 4096
+TABLE_CACHE_BYTES = 64 << 20         # grain tables kept in memory, most recently used last
 
 
 class VmdkError(Exception):
@@ -100,7 +102,8 @@ class VmdkDisk(io.RawIOBase):
         self.descriptor = self._descriptor(header)
         self._check_not_delta()
         self.gd = self._directory(header["gd"], tables)
-        self._tables: dict[int, array] = {}
+        self._tables: OrderedDict[int, array] = OrderedDict()   # by file sector: aliased entries share one copy
+        self._table_limit = max(1, TABLE_CACHE_BYTES // (self.gtes * 4))
         self._decoded: OrderedDict[int, bytes] = OrderedDict()
         self.pos = 0
         self.cache_path = getattr(fh, "cache_path", None)
@@ -124,9 +127,12 @@ class VmdkDisk(io.RawIOBase):
         text = self._read(header["desc_off"] * SECTOR, length).split(b"\0", 1)[0].decode("utf-8", "replace")
         settings = {}
         for line in text.splitlines():
-            match = re.fullmatch(r'\s*([A-Za-z0-9_.]+)\s*=\s*"?([^"]*)"?\s*', line)
-            if match:
-                settings[match[1]] = match[2]
+            if len(line) > MAX_DESCRIPTOR_LINE:   # no real setting is this long; never scan one (crafted input)
+                continue
+            key, equals, value = line.partition("=")
+            key = key.strip()
+            if equals and re.fullmatch(r"[A-Za-z0-9_.]+", key):
+                settings[key] = value.strip().strip('"')
         return settings
 
     def _check_not_delta(self) -> None:
@@ -147,17 +153,21 @@ class VmdkDisk(io.RawIOBase):
         return gd
 
     def _table(self, index: int) -> array | None:
-        table = self._tables.get(index)
-        if table is None:
-            sector = self.gd[index]
-            if sector == 0:
-                return None
-            if sector * SECTOR + self.gtes * 4 > self.file_size:
-                raise VmdkReadError(f"grain table {index} (sector {sector}) runs past the end of the file")
-            table = array("I", self._read(sector * SECTOR, self.gtes * 4))
-            if struct.pack("=I", 1) != struct.pack("<I", 1):
-                table.byteswap()
-            self._tables[index] = table
+        sector = self.gd[index]
+        if sector == 0:
+            return None
+        table = self._tables.get(sector)
+        if table is not None:
+            self._tables.move_to_end(sector)
+            return table
+        if sector * SECTOR + self.gtes * 4 > self.file_size:
+            raise VmdkReadError(f"grain table {index} (sector {sector}) runs past the end of the file")
+        table = array("I", self._read(sector * SECTOR, self.gtes * 4))
+        if struct.pack("=I", 1) != struct.pack("<I", 1):
+            table.byteswap()
+        self._tables[sector] = table
+        while len(self._tables) > self._table_limit:
+            self._tables.popitem(last=False)
         return table
 
     def grain_sector(self, number: int) -> int:
