@@ -69,6 +69,14 @@ maintainer's (the project owner's) decision first.
   Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
+- **The MCP server's eval round 7 (2026-10-21).** Most asked across all rounds: a file-type (signature) column with an
+  extension-mismatch flag, and sha256 on fat-orphans and udf-history rows. New: 1. recovered files as entries the file
+  routes take (@N-style refs for fat-orphans/udf-history rows), or at least `data_runs` on fat-orphans rows too; 2. a
+  progress fraction for fat-orphans (null for two minutes on rm#2); 3. diff to pair a "made and deleted between them"
+  row with an added one of the same btime and size as a move (usb-0716's Stamp PDFs); 4. a coverage note when a
+  directory lists empty or its first cluster is free (exFAT $RIJCV9H); 5. place check-image/check-disk ranges in the
+  file system (with the owner-of-offset lookup); 6. decode FAT directory entries at an offset (carving); 7. labels'
+  raw bytes in hex in volinfo (rm#2's "IAMAN $_@").
 - **The MCP server's eval round 6 (2026-10-21)** (2, the udf-history message, is fixed): 1. udf-history and fat-orphans
   to compute sha256 over each file's data without --extract (read-only); 3. ls on deleted UDF folders with no times to
   point to udf-history (X-Cdexp-Note); 4. exFAT: name the live entry that shares a deleted entry's first cluster, and its
