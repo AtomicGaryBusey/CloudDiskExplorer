@@ -39,7 +39,7 @@ maintainer's (the project owner's) decision first.
   provider, time; dirty-chunk recovery), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,
   RecentDocs, RunMRU, browser history (Chrome/Edge, Firefox, Safari; freelist and WAL), `.evt`, pcap. Then an
   unallocated-space view, keyword search (UTF-8, UTF-16LE) as a job, and signature carving as a job (offsets only,
-  read through the raw route; see the carving item below, backlogged by the owner on 2026-10-21, so confirm first).
+  read through the raw route; kept backlogged by the owner on 2026-10-21 when the MCP server relayed it; see the carving item below).
   Backlog, no urgency: hash-set lookup (NSRL RDS, known-bad lists; MD5, SHA-1, SHA-256) and case notes and bookmarks
   kept per case.
 - **VMware VMDK, the rest.** Sparse extents (monolithicSparse, streamOptimized) are read (2026-10-21). Still to do:
