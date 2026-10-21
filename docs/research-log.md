@@ -1143,7 +1143,19 @@ been written in the same zone as the machine reading them, which hid it. Naive d
 under two zones and compares with the directory entry's own bytes. Every other reader already builds zone-aware
 times (HFS+ treats libfshfs's naive ones as UTC, which HFS+ dates are).
 
-## 50. Open questions
+## 50. Every time on two clocks (2026-10-21)
+
+The owner asked for every time to be shown both on the clock of the machine or medium it belongs to and in UTC
+(`cdexp/zoneofrecord.py`). Windows zones are applied with the rules in the SYSTEM hive's TimeZoneInformation (the nth
+weekday of a month at a time, 5 the last), as Windows itself shows times, rather than mapped to a tz database name:
+an XP machine kept the pre-2007 US rules, and its own clock followed them. Checked against the tz database for the
+Hacking Case's Central rules around the 2004 changes (01:59 and 03:00 on 4 April, the skipped 02:30, the repeated
+01:30 on 31 October) and for Sydney's daylight saving across the new year. Windows' Dynamic DST tables (per-year rules
+under the SOFTWARE hive's Time Zones key) are not read yet. On the Windows-made FAT16 fixture with the zone set to
+America/Los_Angeles (where the VM's clock was), keep.txt's wall-clock 11:24:32 becomes 18:24:32Z, the time the
+script ran.
+
+## 51. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

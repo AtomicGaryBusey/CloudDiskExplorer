@@ -145,13 +145,25 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
     const text = minutes === 0 ? "UTC" : `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
     return `Written at ${text}`;
   };
-  const time = (iso: string | null | undefined, which?: "btime" | "mtime" | "atime") => (
+  // Each time on two clocks (entry.times, from the zone of record): UTC, and local with its offset.
+  const time = (iso: string | null | undefined, which?: "btime" | "mtime" | "atime", key?: "btime" | "mtime" | "ctime" | "atime") => {
+    const both = key ? entry.times?.[key] : undefined;
+    return (
     <span className="mono">
-      {formatTimeFull(iso ?? null, volumeInfo?.fs_type === "apfs" ? 9 : 7)}
+      {both ? (both.utc ? formatTimeFull(both.utc, volumeInfo?.fs_type === "apfs" ? 9 : 7) : "UTC unknown")
+            : formatTimeFull(iso ?? null, volumeInfo?.fs_type === "apfs" ? 9 : 7)}
+      {both?.local && (
+        <span className="zone-note">
+          Local {both.local}
+          {both.basis === "recorded" ? " (recorded by the volume)" : ""}
+        </span>
+      )}
+      {both?.note && <span className="zone-note">{both.note}</span>}
       {(ntfs || volumeInfo?.fs_type === "apfs") && precisionNote(iso) && <span className="time-note">{precisionNote(iso)}</span>}
-      {which && zoneNote(which, iso) && <span className="zone-note">{zoneNote(which, iso)}</span>}
+      {which && !both && zoneNote(which, iso) && <span className="zone-note">{zoneNote(which, iso)}</span>}
     </span>
-  );
+    );
+  };
   return (
     <>
       <div className="prop-section">General</div>
@@ -320,12 +332,20 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
         <NtfsSection info={entry.ntfs} />
       )}
 
-      <div className="prop-section">{ntfs ? "Timestamps ($STANDARD_INFORMATION, UTC)" : "Timestamps (UTC)"}</div>
-      <Prop name="Created" value={time(entry.btime, "btime")}
+      <div className="prop-section">{ntfs ? "Timestamps ($STANDARD_INFORMATION)" : "Timestamps"}</div>
+      {entry.times && (
+        <Prop
+          name="Zone"
+          prose
+          value={entry.zone ? `${entry.zone.name} (${entry.zone.source})` : "None set or found"}
+          warn={!entry.zone && entry.local_times ? "FAT records the writer's local time with no zone: UTC is unknown until a zone is set (cdexp zone)" : undefined}
+        />
+      )}
+      <Prop name="Created" value={time(entry.btime, "btime", "btime")}
             warn={ntfs ? stomp(entry.btime, entry.fn_btime) : apfsStomp(entry.btime, entry.added)} />
-      <Prop name="Modified" value={time(entry.mtime, "mtime")} warn={ntfs ? stomp(entry.mtime, entry.fn_mtime) : undefined} />
-      <Prop name={ntfs ? "MFT entry changed" : "Metadata changed"} value={time(entry.ctime)} />
-      <Prop name="Accessed" value={time(entry.atime, "atime")} />
+      <Prop name="Modified" value={time(entry.mtime, "mtime", "mtime")} warn={ntfs ? stomp(entry.mtime, entry.fn_mtime) : undefined} />
+      <Prop name={ntfs ? "MFT entry changed" : "Metadata changed"} value={time(entry.ctime, undefined, "ctime")} />
+      <Prop name="Accessed" value={time(entry.atime, "atime", "atime")} />
       {entry.added && <Prop name="Added to folder" value={time(entry.added)} />}
 
       {(entry.fn_btime || entry.fn_mtime) && (

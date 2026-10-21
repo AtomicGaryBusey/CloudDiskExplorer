@@ -791,6 +791,8 @@ class Session:
                                  f"unlock it first with `cdexp unlock {args.disk} -v {self.volume.label} ...`")
         self._index = None
         self.rebuild = getattr(args, "rebuild", False)
+        self.disk_name = args.disk
+        self._zone = ...
 
     @property
     def index_path(self) -> Path:
@@ -894,6 +896,30 @@ class Session:
                 raise SystemExit(f"{_printable(base)} has no stream {_printable(stream)!r}"
                                  + (f"; streams: {', '.join(map(_printable, streams))}" if streams else ""))
         raise SystemExit(f"not found: {_printable(path)}")
+
+    def zone(self):
+        """The volume's zone of record (zoneofrecord.resolve), or None: the examiner's, its system's, or that of
+        another volume of the disk already indexed."""
+        if self._zone is ...:
+            from . import zoneofrecord
+
+            base = self.index_path.parent
+
+            def others():
+                for vol in volumes(self.disk, detect=False):
+                    path = base / index_file_name(vol.label)
+                    if vol.label == self.volume.label or not path.exists():
+                        continue
+
+                    def opener(vol=vol, path=path):
+                        index = open_index(path)
+                        if not index.complete:
+                            raise ValueError("an index being built")
+                        return vol.label, get_volume(self.disk, vol.label, keys=self.keys), self.disk, index
+                    yield opener
+            self._zone = zoneofrecord.resolve(CONFIG, self.disk_name, self.volume.label, self.volume, self.disk,
+                                              self.index, others())
+        return self._zone
 
     def close(self):
         if self._index is not None:
@@ -1327,14 +1353,36 @@ def cmd_index(args):
     session.close()
 
 
+def _listed_time(row, key: str, fs_type, zone, mode: str) -> str:
+    """One time for `ls -l`: UTC (the default; a FAT time with no zone of record is its wall clock, no Z), local
+    (with its offset), or both."""
+    from . import zoneofrecord
+
+    if row[key] is None:
+        return "-"
+    both = zoneofrecord.times(row, fs_type, zone).get(key) or {}
+    # Whole seconds, as ls -l shows times: the fraction dropped, the Z or the offset kept
+    utc = re.sub(r"\.\d+", "", both["utc"]) if both.get("utc") else None
+    local = re.sub(r"\.\d+", "", both["local"]) if both.get("local") else None
+    if mode == "local":
+        return local or utc or "-"
+    if mode == "both":
+        return f"{utc or 'UTC?'} {local or 'local?'}"
+    return utc or local or "-"
+
+
 def cmd_ls(args):
     session = Session(args)
     entry = session.entry(args.path)
     rows = session.index.children(entry["path"], include_deleted=not args.no_deleted) if entry["kind"] == "dir" else [entry]
+    mode = getattr(args, "times", "utc")
+    zone = session.zone() if args.long else None
+    fs_type = session.volume.fs_type
     for row in rows:
         if args.long:
             streams = json.loads(row["streams"] or "{}")
-            print(f"{_flag(row)} {_size(row['size']):>8}  {_time(row['mtime'])}  {_time(row['btime'])}  {_shown(row['name'])}"
+            print(f"{_flag(row)} {_size(row['size']):>8}  {_listed_time(row, 'mtime', fs_type, zone, mode)}  "
+                  f"{_listed_time(row, 'btime', fs_type, zone, mode)}  {_shown(row['name'])}"
                   + (f" -> {_printable(row['link'])}" if row["link"] else "")
                   + (f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}: {', '.join(map(_printable, streams))}]" if streams else "")
                   + _markers(row))
@@ -1396,6 +1444,10 @@ def cmd_stat(args):
     from . import timestamps
 
     keys = row.keys()
+    from . import zoneofrecord
+
+    zone = session.zone()
+    pairs = zoneofrecord.times(row, session.volume.fs_type, zone)
     found = indexed_offsets(row) if session.volume.fs_type == "exfat" else None
     zones = dict(zip(("btime", "mtime", "atime"), found)) if found else {}
     for key, label in labels.items():
@@ -1406,10 +1458,19 @@ def cmd_stat(args):
             nine = session.volume.fs_type in ("apfs", "ext", "xfs")   # nanosecond times
             if key in zones:
                 mark = ", ".join(filter(None, [mark, _zone_note(zones[key])]))
-            fields.append((label, _time_full(row[key], nine) + (f"  ({mark})" if mark else "")))
-    if session.volume.fs_type == "fat":
-        fields.append(("times", "the writer's local time: FAT records no zone, so they are shown as if UTC (the "
-                                "Z above is not one the volume recorded)"))
+            both = pairs.get(key) or zoneofrecord.pair(_ns(row[key]), False, zone)
+            shown = (both["utc"] if both["utc"] and not nine else _time_full(row[key], nine) if both["utc"]
+                     else "UTC unknown")
+            if both["local"]:
+                shown += f"  local {both['local']}"
+            if both.get("note"):
+                mark = ", ".join(filter(None, [mark, both["note"]]))
+            fields.append((label, shown + (f"  ({mark})" if mark else "")))
+    fields.append(("zone", f"{zone.name} ({zone.source})" if zone else
+                           "none: " + ("FAT records the writer's local time with no zone, so UTC is unknown"
+                                       if session.volume.fs_type == "fat" else "local times are not shown")
+                           + f"; set one with `cdexp zone {_printable(session.disk_name)} -v "
+                             f"{_printable(session.volume.label)} ZONE`"))
     if session.volume.fs_type == "ntfs" and "fn_ctime" in keys:
         si = tuple(_ns(row[k]) for k in ("btime", "mtime", "ctime", "atime"))
         fn = tuple(_ns(row[k]) for k in ("fn_btime", "fn_mtime", "fn_ctime", "fn_atime"))
@@ -1838,6 +1899,27 @@ def cmd_volinfo(args):
         print(f"volume {_printable(session.volume.label)} ({session.volume.fs_type or 'no recognized file system'})")
         for line in volinfo_lines(meta):
             print(f"  {line}")
+    session.close()
+
+
+def cmd_zone(args):
+    """A volume's zone of record: show it and where it comes from, or set or clear the examiner's."""
+    from . import zoneofrecord
+
+    label = None if args.all_volumes else args.volume
+    if args.clear or args.zone:
+        try:
+            zoneofrecord.set_examiner_zone(CONFIG, args.disk, None if args.all_volumes else
+                                           (label if label != "auto" else None), None if args.clear else args.zone)
+        except zoneofrecord.ZoneError as exc:
+            raise SystemExit(str(exc))
+        if label == "auto" and not args.all_volumes:
+            log("note: no -v given: set for every volume of the disk")
+    session = Session(args)
+    zone = session.zone()
+    print(f"volume {_printable(session.volume.label)}: " + (f"{zone.name} ({zone.source})" if zone else
+                                                           "no zone of record (local times not shown; UTC of a FAT "
+                                                           "time unknown)"))
     session.close()
 
 
@@ -3754,6 +3836,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("ls", cmd_ls, "list a directory")
     p.add_argument("path", nargs="?", default="/")
     p.add_argument("-l", "--long", action="store_true", help="show size, modified and created times")
+    p.add_argument("--times", choices=["utc", "local", "both"], default="utc",
+                   help="with -l: UTC (the default), the local time of the volume's zone of record (see `zone`), or "
+                        "both; a FAT time with no zone of record is shown as its wall clock, without a Z")
     p.add_argument("--no-deleted", action="store_true", help="hide deleted entries")
 
     p = disk_command("tree", cmd_tree, "show a directory tree")
@@ -3806,6 +3891,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                              "the software that formatted or last wrote it, and when (FAT, exFAT, "
                                              "NTFS, ext, XFS, UDF, ISO 9660, HFS+, APFS)")
     p.add_argument("--json", action="store_true", help="print the fields and notes as JSON")
+
+    p = disk_command("zone", cmd_zone, "a volume's zone of record, for the local time beside each UTC time (and the "
+                                       "UTC of FAT's local times): show it and its source, or set the examiner's")
+    p.add_argument("zone", nargs="?", help="set this zone: a tz database name (America/Chicago) or a UTC offset "
+                                           "(UTC-05:00); without -v, for every volume of the disk")
+    p.add_argument("--clear", action="store_true", help="forget the zone the examiner set")
+    p.add_argument("--all-volumes", action="store_true", help="set or clear it for every volume of the disk")
 
     p = disk_command("timezone", cmd_timezone, "the time zone the system on a volume was set to (Windows registry, "
                                                "/etc/localtime, /etc/timezone, iOS, Android, exFAT's offsets), and "

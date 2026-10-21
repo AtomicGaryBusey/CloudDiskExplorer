@@ -229,4 +229,4 @@ def test_fat_times_do_not_depend_on_the_machines_zone(env, windows, monkeypatch,
     assert seen[0] == seen[1] == int(wall.timestamp()) * 1_000_000_000
     assert entry_json(row, "fat")["local_times"] is True
     cli.main(["stat", str(image), "/keep.txt"])
-    assert "FAT records no zone" in capsysbinary.readouterr().out.decode()
+    assert "FAT records the writer's local time with no zone" in capsysbinary.readouterr().out.decode()

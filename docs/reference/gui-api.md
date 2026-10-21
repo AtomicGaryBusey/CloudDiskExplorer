@@ -160,6 +160,8 @@ One index entry: a file, directory, symbolic link or other object.
 | `attributes` | array or null | Windows file attribute names (`read-only`, `hidden`, `system`, `archive`, `compressed`, `encrypted (EFS)`, ...) on NTFS, FAT and exFAT; `null` elsewhere |
 | `reparse` | string or null | NTFS reparse point type and tag, for example `symlink (0xa000000c)`; `null` if none |
 | `utc_offsets` | object | exFAT only: `{"btime": -240, "mtime": null, "atime": 240}`, the UTC offset (minutes east) each time was recorded at; `null` for a time recorded without one (the writer's local time, read as UTC). Absent on other file systems, and on the root (no directory entry) |
+| `times` | object | Each time on two clocks, from the volume's zone of record (see the CLI's Timestamps): `{"mtime": {"utc": "2015-03-24T21:59:26.0000000Z" or null, "local": "2015-03-24T16:59:26.0000000-05:00" (no offset when the zone is unknown) or null, "basis": "what they rest on", "note": a repeated or skipped hour}, ...}` for `btime`, `mtime`, `ctime`, `atime`. `utc` is null for a FAT time with no zone of record; `local` is null for a UTC time with none. In `ls`, `find` and `entry` (feature `times-local`) |
+| `zone` | object | `entry` only: the zone of record `{"name", "source"}`, or null |
 | `local_times` | bool | FAT only: `true`. The times are the writer's local wall clock (FAT records no zone), sent as if UTC: the `Z` is not one the volume recorded |
 | `exfat_recovery` | object | exFAT, deleted entries only: `cluster` (the first cluster), `contents` (`contiguous and free`, `clusters in use again`, `fragmented: not read ...`, `empty`; for a directory `read from its free clusters`, `read from its first N of M clusters ...` or `first cluster in use again`) and `now_at` (a live directory that starts at that first cluster now: the directory was moved, often to the Recycle Bin) |
 | `fat_recovery` | object | FAT, deleted entries only: how far to trust what was recovered. `short_name` (the 8.3 name; `?` for a first character that could not be restored), `name_from` (`long name` or `8.3 name`), `long_name` (`none`, `checksum matched`, `checksum matched; no terminator, so pieces before the first found may be missing`, `checksum matched only with a first character the long name does not give ...: it may be another entry's long name`, or `present, but ...: not used`), `first_char` (how the 8.3 name's first character was found: `kept`, `from the long name, checked by its checksum`, `the only one the checksum allows`, or `lost ...`), `cluster` (the first cluster, `null` when unknown), `cluster_candidates` and `cluster_from` (FAT32 volumes over 65535 clusters, where the high 16 bits are 0: Windows clears them on deletion), and `contents`: `contiguous and free` (`download` reads one run from `cluster` on: an assumption, the FAT chain is gone), `clusters in use again`, `first cluster ambiguous`, `first cluster outside the data area` (for these three `download` fails with `502 read_failed` and the reason, candidates and byte offsets included), `empty` or `directory` |
@@ -318,14 +320,14 @@ Response `200`:
  "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets",
               "transient-disks", "unlock-unsaved", "raw-read", "volume-at", "volume-metadata",
               "fat-deleted", "fat-orphans", "diff-filters",
-              "udf-history"]}
+              "udf-history", "times-local"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis) |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes) |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -630,6 +632,18 @@ Without `ref`, the live entry at `path` is returned if there are several. With `
 Response `200`: an [Entry](#entry).
 
 Errors: common volume errors, `409 not_indexed`, `400 bad_ref` (not an integer), `404 not_found`.
+
+### GET /api/disks/{disk}/volumes/{label}/zone and POST /api/disks/{disk}/zone
+
+`GET`: `{"volume": "0", "zone": {"name": "America/Chicago", "source": "set by the examiner for the whole disk"}}`, or
+`"zone": null`. `POST` with `{"zone": "America/Chicago", "volume": "0"}` sets the examiner's zone (`volume` absent or
+null: the whole disk; `zone` null: clear it), as `cdexp zone`, in `zones.json` beside `sources.json`, where the
+command line sees it too. With `"save": false` the zone is held by this GUI process only (gone when it stops, never
+written), comes before a saved one, and says so in every `source` and `basis` ("set by the examiner for this session
+only, not saved"); `{"zone": null, "save": false}` clears it. A transient disk's zone is never saved. The response:
+`{"disk", "volume", "zone", "saved"}`. A zone changes the `times` shown and `timeline`'s conversion of FAT's wall-clock
+times to UTC; it never changes indexes, exports, manifests or other analyses. `400 bad_zone` for a name the tz
+database does not have. Feature `times-local`.
 
 ### GET /api/disks/{disk}/volumes/{label}/metadata
 
@@ -1010,7 +1024,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the di
 | `logfile` | `record`: int (`--record`); NTFS only | log records | `csv`, `json`, `bodyfile` |
 | `dedup` | `extract`: absolute folder (`--extract`), `max_size`: bytes (`--max-size`, default 16 GiB, 0 for none); NTFS only | chunk store streams | `csv`, `json` |
 | `mlog` | (none; ReFS only) | events | `csv`, `json`, `bodyfile` |
-| `udf-history` | `extract`: absolute folder (`--extract`); UDF only | entries earlier directory versions name and the current tree does not: `path`, `kind`, `size`, `earlier_names`, `unique_id`, `versions`, `contents`, `data_runs`, times, `sha256`, `extracted` | `csv`, `json` |
+| `udf-history` | `extract`: absolute folder (`--extract`); UDF only | entries found in earlier versions of the directories and no longer in the current tree: `path`, `kind`, `size`, `earlier_names`, `unique_id`, `versions`, `contents`, `data_runs`, times, `sha256`, `extracted` | `csv`, `json` |
 | `fat-orphans` | (none; FAT only) | one row per orphaned directory (`name` empty), then one per entry it lists: `directory`, `parent`, `name`, `kind`, `size`, `first_cluster`, `contents`, `name_from`, times, `entry_offset` | `csv`, `json` |
 | `index-slack` | `path`, `all`: bool; ReFS: `old_pages`: bool, `extract`: absolute folder | entries | `csv`, `json`, `bodyfile` |
 | `timeline` | `deleted`: bool (default true; `--no-deleted`) | bodyfile lines | `bodyfile` |

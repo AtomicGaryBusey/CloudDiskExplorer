@@ -34,6 +34,12 @@ export interface Entry {
   utc_offsets?: { btime: number | null; mtime: number | null; atime: number | null };
   /** FAT: true. Its times are the writer's local wall clock (FAT records no zone), sent as if UTC. */
   local_times?: boolean;
+  /** Each time on two clocks, from the volume's zone of record: `utc` (null when unknown: a FAT time with no zone),
+   * `local` (with its offset; no offset when the zone is unknown), `basis` (what they rest on) and `note` (a repeated or
+   * skipped hour at a daylight-saving change). */
+  times?: Partial<Record<"btime" | "mtime" | "ctime" | "atime", { utc: string | null; local: string | null; basis: string; note?: string }>>;
+  /** Only from the single-entry endpoint: the zone of record and where it comes from, or null. */
+  zone?: { name: string; source: string } | null;
   /** FAT: a deleted entry's recovery and how far to trust it: its 8.3 name ("?" for a lost first character), where
    * its name came from, the long-name checksum result, the first cluster (null when FAT32 cleared its high 16 bits and
    * the candidates leave it open), and `contents`: "contiguous and free" (read on that assumption), "clusters in use

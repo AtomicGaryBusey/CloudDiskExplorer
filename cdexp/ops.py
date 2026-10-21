@@ -421,9 +421,9 @@ def run_udf_history(session, opts, log) -> Result:
                    "sha256": digest, "extracted": str(target) if target else None}
         files_found = sum(1 for f in found if not f.version.is_dir)
         result.summary.update(entries=len(found), files=files_found)
-        result.notes.append(f"{len(found)} entries earlier directory versions name that the current tree does not "
-                            f"reach ({files_found} files); data_runs are volume byte offsets+lengths, read with "
-                            f"`cdexp read -v LABEL OFFSET LENGTH`")
+        result.notes.append(f"{len(found)} entries ({files_found} files, {len(found) - files_found} folders) found in "
+                            f"earlier versions of the directories and no longer in the current tree; data_runs are "
+                            f"volume byte offset+length ranges, read with `cdexp read -v LABEL OFFSET LENGTH`")
         if extract is not None:
             with open(manifest, "x", encoding="utf-8", newline="") as f:
                 f.write("path,file,size,sha256\n")
@@ -1563,16 +1563,33 @@ TIMELINE_MODES = {"dir": "d/drwxr-xr-x", "file": "r/rrwxr-xr-x", "symlink": "l/l
 
 
 def run_timeline(session, opts) -> Result:
-    def seconds(ns):
-        return 0 if ns is None else int(ns) // 1_000_000_000
+    from . import zoneofrecord
+
+    fs_type = session.volume.fs_type
+    # FAT (and exFAT without an offset) recorded the writer's wall clock: put on UTC with the zone of record, or, with
+    # none, left as that clock (and said so), as a bodyfile has no field for a zone.
+    zone = session.zone() if fs_type in ("fat", "exfat") else None
+    wall_seen = [0]
+
+    def seconds(ns, wall=False):
+        if ns is None:
+            return 0
+        if wall:
+            wall_seen[0] += 1
+            if zone is not None:
+                ns = zoneofrecord.wall_to_utc_ns(ns, zone)
+                if ns is None:
+                    return 0
+        return int(ns) // 1_000_000_000
 
     def rows():
         for row in session.index.timeline(include_deleted=not opts.no_deleted):
             name = cli._printable(row["path"]) + (" (deleted)" if row["deleted"] else "")
             mode = TIMELINE_MODES.get(row["kind"], "-/----------")
+            wall = zoneofrecord.wall_keys(row, fs_type) if fs_type in ("fat", "exfat") else set()
             yield {"name": name, "inode": row["ref"] or 0, "mode": mode, "size": row["size"] or 0,
-                   "atime": seconds(row["atime"]), "mtime": seconds(row["mtime"]), "ctime": seconds(row["ctime"]),
-                   "crtime": seconds(row["btime"])}
+                   "atime": seconds(row["atime"], "atime" in wall), "mtime": seconds(row["mtime"], "mtime" in wall),
+                   "ctime": seconds(row["ctime"], "ctime" in wall), "crtime": seconds(row["btime"], "btime" in wall)}
             if row["fn_btime"] is not None:  # NTFS $FILE_NAME times, useful for spotting timestomping
                 yield {"name": name + " ($FILE_NAME)", "inode": row["ref"] or 0, "mode": mode, "size": row["size"] or 0,
                        "atime": seconds(row["fn_atime"]), "mtime": seconds(row["fn_mtime"]),
@@ -1583,9 +1600,19 @@ def run_timeline(session, opts) -> Result:
             yield "|".join(["0", _body_name(r["name"]), str(r["inode"]), r["mode"], "0", "0", str(r["size"]),
                             str(r["atime"]), str(r["mtime"]), str(r["ctime"]), str(r["crtime"])]) + "\n"
 
-    return Result("timeline", [("name", "name"), ("inode", "inode"), ("mode", "mode"), ("size", "size"),
-                               ("atime", "accessed (s)"), ("mtime", "modified (s)"), ("ctime", "changed (s)"),
-                               ("crtime", "created (s)")], rows(), {"bodyfile": as_bodyfile})
+    result = Result("timeline", [("name", "name"), ("inode", "inode"), ("mode", "mode"), ("size", "size"),
+                                 ("atime", "accessed (s)"), ("mtime", "modified (s)"), ("ctime", "changed (s)"),
+                                 ("crtime", "created (s)")], [], {"bodyfile": as_bodyfile})
+
+    def noted():
+        yield from rows()
+        if wall_seen[0]:
+            result.notes.append(
+                f"{wall_seen[0]} times are the writer's wall clock: put on UTC with {zone.name} ({zone.source})"
+                if zone else f"{wall_seen[0]} times are the writer's wall clock with no zone of record: written as "
+                             f"if UTC (set one with `cdexp zone`)")
+    result.rows = noted()
+    return result
 
 
 def run_pageranges(disk) -> Result:

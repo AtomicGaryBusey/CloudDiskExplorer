@@ -5,6 +5,17 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Every time on two clocks: UTC and local
+- **Added:** each time is shown in UTC and in the local time of the machine or medium it belongs to, with its offset:
+  `stat` (both, and the zone with its source), `ls -l --times utc|local|both`, the GUI's properties, and `times` on
+  every entry in the API. The zone of record is the examiner's (`cdexp zone`, `POST /api/disks/{disk}/zone`), else the
+  one the volume's system was set to (Windows registry rules applied as Windows applies them, or a tz database zone),
+  else another indexed volume's of the same disk. FAT's wall-clock times get their UTC from it; without one, UTC is
+  shown as unknown, never assumed. Hours a daylight-saving change repeats or skips are flagged. `timeline` puts FAT
+  times on UTC with it. In the GUI API a zone can be held for the session only (`"save": false`), never written.
+  Feature `times-local`.
+- **Fixed:** times went through a float on their way to nanoseconds (0.57 s became 0.569999872); FAT indexes rebuilt.
+
 ### FAT times no longer depend on the examining machine's time zone
 - **Fixed:** FAT's local times (dissect.fat gives them without a zone) were converted through the time zone of the
   machine running Cloud Disk Explorer, so the same image indexed on two machines showed times hours apart. They are

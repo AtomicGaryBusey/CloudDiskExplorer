@@ -53,6 +53,20 @@ def _signed(value) -> int:
     return value - (1 << 32) if isinstance(value, int) and value >= 1 << 31 else value
 
 
+def transition_fields(data: bytes, layout: str = "time_fields") -> dict | None:
+    """A transition date as fields ({year, month, day, weekday, hour, minute}; day is the week of the month, 5 the last,
+    when year is 0), or None when there is no rule or it is invalid: what zoneofrecord.py applies."""
+    if not isinstance(data, (bytes, bytearray)) or len(data) < 16:
+        return None
+    if layout == "systemtime":
+        year, month, dow, day, hour, minute, _second, _ms = struct.unpack_from("<8H", data)
+    else:
+        year, month, day, hour, minute, _second, _ms, dow = struct.unpack_from("<8H", data)
+    if not 1 <= month <= 12 or hour > 23 or minute > 59 or (year == 0 and (day not in WEEKS or dow > 6)):
+        return None
+    return {"year": year, "month": month, "day": day, "weekday": dow, "hour": hour, "minute": minute}
+
+
 def transition_rule(data: bytes, layout: str = "time_fields") -> str | None:
     """A daylight-saving transition date: "the last Sunday of October at 02:00", a fixed date, or None (no rule).
 
@@ -186,6 +200,9 @@ def windows(volume, disk, index, row) -> dict:
         daylight_offset=-(bias + daylight_bias) if daylight_rule else None,
         active_offset=-active if isinstance(active, int) else None,
         daylight_starts=daylight_rule, standard_starts=standard_rule,
+        # The same rules as fields, to put a time on this machine's clock (zoneofrecord.py)
+        rules={"daylight": transition_fields(values.get("DaylightStart")),
+               "standard": transition_fields(values.get("StandardStart"))} if daylight_rule else None,
         dynamic_daylight_disabled=bool(values.get("DynamicDaylightTimeDisabled")) if
         "DynamicDaylightTimeDisabled" in values else None,
         real_time_is_universal=bool(values.get("RealTimeIsUniversal")) if "RealTimeIsUniversal" in values else None,

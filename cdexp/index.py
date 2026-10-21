@@ -14,7 +14,7 @@ import sqlite3
 import stat
 import struct
 import time
-from datetime import timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .names import escape_component, escape_lone_surrogates
@@ -56,13 +56,17 @@ VSS_READER = "2"
 # 2: deleted directories entered while their clusters are free.
 EXFAT_READER = "2"
 # FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py);
-# 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them.
-FAT_READER = "2"
+# 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them; 3: exactly
+# (centiseconds had gone through a float).
+FAT_READER = "3"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 UDF_READER = "1"
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
+
+
+_EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def _ns(value) -> int | None:
@@ -77,7 +81,9 @@ def _ns(value) -> int | None:
     try:
         if value.tzinfo is None:
             value = value.replace(tzinfo=timezone.utc)
-        return int(value.timestamp() * 1_000_000_000)
+        # Exact: timestamp() * 1e9 goes through a float (0.57 s became 0.569999872)
+        delta = value - _EPOCH_UTC
+        return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
     except (ValueError, OverflowError, OSError):
         return None
 

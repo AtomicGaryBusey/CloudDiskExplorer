@@ -56,7 +56,7 @@ STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
-            "diff-filters", "udf-history"]   # GET /api/info: what this server offers beyond the original API
+            "diff-filters", "udf-history", "times-local"]   # GET /api/info: what this server offers beyond the original API
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
@@ -626,6 +626,7 @@ class App:
         include_deleted = query.get("deleted", "1") != "0"
         limit = _count(query, "limit", LS_LIMIT, 1, LS_LIMIT)
         offset = _count(query, "offset", 0, 0, None)
+        zone = _zone_of(state)   # before index_lock: resolving takes it too
         with state.index_lock:
             index = state.require_index()
             entry = resolve_entry(index, query.get("path", "/"), query.get("ref"))   # @N as the CLI takes it
@@ -633,7 +634,7 @@ class App:
                 raise ApiError(404, f"not found: {query.get('path')}", "not_found")
             fs_type = index.meta().get("fs_type")
             if entry["kind"] != "dir":
-                return [entry_json(entry, fs_type)], False, None
+                return [entry_json(entry, fs_type, zone)], False, None
             rows = index.children(entry["path"], include_deleted, limit=limit + 1, offset=offset)
             note = None
             state = entry_json(entry, fs_type).get("exfat_recovery") if entry["deleted"] else None
@@ -641,17 +642,20 @@ class App:
                 # Why a deleted directory lists nothing (its JSON says so too: exfat_recovery)
                 note = "a deleted directory whose first cluster is in use again" + (
                     f"; a live directory starts there now: {state['now_at']}" if state.get("now_at") else "")
-            return [entry_json(row, fs_type) for row in rows[:limit]], len(rows) > limit, note
+            return [entry_json(row, fs_type, zone) for row in rows[:limit]], len(rows) > limit, note
 
     def entry(self, name, label, query):
         state = self.volume(name, label)
+        zone = _zone_of(state)   # before index_lock: resolving takes it too
         with state.index_lock:
             index = state.require_index()
             row = resolve_entry(index, query.get("path", "/"), query.get("ref"))
             fs_type = index.meta().get("fs_type")
         if row is None:
             raise ApiError(404, f"not found: {query.get('path')}", "not_found")
-        result = entry_json(row, fs_type)
+        result = entry_json(row, fs_type, zone)
+        if zone is not ...:
+            result["zone"] = {"name": zone.name, "source": zone.source} if zone else None
         result["on"] = None   # the Mac as it boots: the volume that holds the entry, and its inode there (as stat)
         try:
             with state.fs_lock:
@@ -734,6 +738,7 @@ class App:
                 zone = cli.offset_filter(cli.parse_utc_offset(query["utc_offset"]))
             except ValueError as exc:
                 raise ApiError(400, str(exc), "bad_request") from None
+        clock = _zone_of(state)   # the zone of record, for `times` (before index_lock: resolving takes it too)
         with state.index_lock:
             index = state.require_index()
             keep = cli.find_filter(query.get("under"), kinds, [exclude] if exclude else (),
@@ -748,7 +753,7 @@ class App:
                 ((row["path"], stream, row) for row, stream in index.find_streams(pattern, **deleted) if keep(row))
             found = list(itertools.islice(heapq.merge(names, streams, key=lambda item: item[:2]), FIND_LIMIT + 1))
             fs_type = index.meta().get("fs_type")
-            results = [{**entry_json(row, fs_type), "stream": stream} if stream else entry_json(row, fs_type)
+            results = [{**entry_json(row, fs_type, clock), "stream": stream} if stream else entry_json(row, fs_type, clock)
                        for _, stream, row in found[:FIND_LIMIT]]
         return results, len(found) > FIND_LIMIT
 
@@ -767,6 +772,37 @@ class App:
             except (timezone.TimezoneError, registry.HiveError, files.ContentsUnavailable) as exc:
                 raise ApiError(422, scrub(str(exc)), "unreadable") from None
         return {"volume": label, "fs_type": volume.fs_type, "found": found}
+
+    def zone(self, name, label) -> dict:
+        """A volume's zone of record and where it comes from (cdexp zone)."""
+        zone = self.volume(name, label).zone()
+        return {"volume": label, "zone": {"name": zone.name, "source": zone.source} if zone else None}
+
+    def set_zone(self, name, body) -> dict:
+        """The examiner's zone for a disk (all volumes) or one volume, or with zone null, none (cdexp zone)."""
+        from .. import zoneofrecord
+
+        self._layout(name)                         # 404 for unknown disks
+        body, save = _save_flag(body)
+        save = save and name not in self.library.transient    # nothing about a transient disk is saved
+        label, zone = body.get("volume"), body.get("zone")
+        if label is not None and not isinstance(label, str) or zone is not None and not isinstance(zone, str):
+            raise ApiError(400, "volume and zone must be text or null", "bad_request")
+        if label is not None:
+            self.volume(name, label, allow_locked=True)
+        try:
+            if save:
+                zoneofrecord.set_examiner_zone(cli.CONFIG, name, label, zone)
+            else:
+                if zone is not None:
+                    zoneofrecord.parse(zone, "check")
+                self.library.set_session_zone(name, label, zone)
+        except zoneofrecord.ZoneError as exc:
+            raise ApiError(400, str(exc), "bad_zone") from None
+        disk_state = self.library.disk(name)
+        for state in list(disk_state._volumes.values()):
+            state._zone = ...
+        return {"disk": name, "volume": label, "zone": zone, "saved": save}
 
     def volume_metadata(self, name, label) -> dict:
         """`cdexp volinfo`: what the volume records about itself (no index needed)."""
@@ -1204,6 +1240,12 @@ def _count(query, key, default, low, high):
     return value
 
 
+def _zone_of(state):
+    """A volume's zone of record for entries' `times`; Ellipsis (no `times`) for a state that cannot resolve one."""
+    resolve = getattr(state, "zone", None)
+    return resolve() if callable(resolve) else ...
+
+
 def _ticket_route(parts) -> bool:
     """The two download routes a single-use ticket opens (without the session token)."""
     return (len(parts) == 5 and parts[0] == "disks" and parts[2] == "volumes" and parts[4] == "download") or \
@@ -1357,6 +1399,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.entry(name, label, query))
             case ("POST", "disks", name, "volumes", label, "open-inner"):
                 return self._json(201, app.open_inner(name, label, self._body()))
+            case ("GET", "disks", name, "volumes", label, "zone"):
+                return self._json(200, app.zone(name, label))
+            case ("POST", "disks", name, "zone"):
+                return self._json(200, app.set_zone(name, self._body()))
             case ("GET", "disks", name, "volumes", label, "metadata"):
                 return self._json(200, app.volume_metadata(name, label))
             case ("GET", "disks", name, "volumes", label, "timezone"):

@@ -78,6 +78,7 @@ tools.
 | [`remove`](#remove) | Forget a saved name (cache and keys stay) | no |
 | [`info`](#info) | Show the VHD footer, size, written ranges, cache path and volumes | no |
 | [`pageranges`](#pageranges) | List the byte ranges of the disk that were ever written | no |
+| [`zone`](#zone) | Show, set or clear a volume's zone of record (local times beside UTC; UTC beside FAT's local times) | no |
 | [`volinfo`](#volinfo) | What a volume records about itself: label, serial number, identifiers, the software that formatted or last wrote it, and when | no |
 | [`index`](#index) | Build (or rebuild) the file index for a volume | builds it |
 | [`ls`](#ls) | List a directory | yes |
@@ -759,12 +760,21 @@ The index stores timestamps as nanoseconds since the Unix epoch, in UTC. The CLI
 On NTFS, a `$STANDARD_INFORMATION` time that is earlier than its `$FILE_NAME` counterpart can
 indicate timestomping. `stat` and `timeline` include both sets of times.
 
-**FAT keeps local time.** FAT records the writer's wall-clock time with no zone (exFAT does too when an entry has no
-UTC offset). Such times are stored and printed as that wall clock, as if it were UTC: `2015-03-24T16:59:26Z` means
-16:59:26 on the writer's clock, in whatever zone it was set to (see [`timezone`](#timezone) for the system's). They are
-the same on every machine that reads the image; `stat` says so on FAT volumes, the GUI API marks such entries
-`local_times`, and `fat-orphans` prints them without the `Z`. Until 2026-10-21 they were converted through the zone
-of the machine running Cloud Disk Explorer, so an index built elsewhere showed other times; FAT indexes are rebuilt.
+**Two clocks.** Every time has a UTC value and a local one: the local time of the machine or medium it belongs to,
+with its UTC offset. File systems record one of the two. NTFS, ReFS, ext, XFS, APFS and HFS+ record UTC, and the local
+time comes from the volume's zone of record. FAT records the writer's wall clock with no zone (exFAT does too when an
+entry has no UTC offset), and its UTC comes from the zone of record; exFAT entries with an offset record both. The
+zone of record is the examiner's (see [`zone`](#zone)), else the one the system on the volume was set to (what
+[`timezone`](#timezone) finds: a Windows SYSTEM hive's rules applied as Windows applies them, or a tz database zone
+from /etc/localtime, Android or iOS), else that of another volume of the same disk that is already indexed. Without
+one, a UTC time has no local companion, and a FAT time no UTC one: it is shown as its wall clock, without a `Z`.
+Nothing is assumed, and every pair says what it rests on. A wall-clock time in an hour a daylight-saving change repeats
+is ambiguous (both readings are given), and one in an hour it skips never happened on that clock; both are flagged.
+
+`stat` shows both clocks for each time and the zone with its source; `ls -l --times local|both` and the GUI's
+properties show them too; `timeline` puts FAT's wall-clock times on UTC when there is a zone of record (and says so).
+Until 2026-10-21 FAT times were converted through the zone of the machine running Cloud Disk Explorer, so an index built
+elsewhere showed other times; FAT indexes are rebuilt.
 
 ## Commands
 
@@ -1090,6 +1100,31 @@ cdexp tree [-v LABEL] [-d DEPTH] [--no-deleted] DISK [PATH]
 
 Directories have a trailing `/`. Deleted entries end with ` (deleted)`. Entries with NTFS alternate
 data streams end with `[+N stream(s)]`. Names are quoted as by `ls`.
+
+### zone
+
+Show, set or clear a volume's zone of record: the zone its local times are shown in, and its FAT times are put on UTC
+with (see [Timestamps](#timestamps)).
+
+```
+cdexp zone [-v LABEL] [--all-volumes] [ZONE | --clear] DISK
+```
+
+Without `ZONE`, prints the zone and where it comes from: `set by the examiner`, `the system on this volume:
+/Windows/System32/config/SYSTEM`, or `the system on volume 2 of this disk: ...`. `ZONE` is a tz database name
+(`America/Chicago`, applied with that zone's rules for each date) or a fixed offset (`UTC-05:00`); it is kept in
+`zones.json` beside the saved disks, for that volume or, without `-v` or with `--all-volumes`, the whole disk. It
+overrides what the volume's system says. The examiner's zone is the only source for removable media (a USB stick, an SD
+card), whose own volume holds no system to read one from: set it from what the case shows (the computer it was used
+with, a camera's settings), and every time it puts on UTC says so.
+
+```sh
+$ cdexp zone usb01 America/Chicago
+volume 0: America/Chicago (set by the examiner for the whole disk)
+$ cdexp stat usb01 /report.doc
+modified  2015-03-24T21:59:26.0000000Z  local 2015-03-24T16:59:26.0000000-05:00
+zone      America/Chicago (set by the examiner for the whole disk)
+```
 
 ### timezone
 

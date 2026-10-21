@@ -435,14 +435,14 @@ class Sweep:
         page.get_by_text("Accessed", exact=True).first.scroll_into_view_if_needed()
         page.wait_for_timeout(300)
         self.shot(page, "exfat-utc-offsets")
-        self.record("exfat-times", "Properties shows the UTC offset each exFAT time was written at",
-                    page.get_by_text(re.compile(r"Written at UTC-04:00")).count() > 0
-                    and page.get_by_text(re.compile(r"Written at UTC\+04:00")).count() > 0)
-        self.record("exfat-times", "a time recorded without an offset says so",
-                    page.get_by_text(re.compile("No UTC offset recorded")).count() > 0)
+        self.record("exfat-times", "Properties shows each exFAT time's local time at the offset it was written at",
+                    page.get_by_text(re.compile(r"Local .*-04:00 \(recorded by the volume\)")).count() > 0
+                    and page.get_by_text(re.compile(r"Local .*\+04:00 \(recorded by the volume\)")).count() > 0)
+        self.record("exfat-times", "a time recorded without an offset has no UTC without a zone, and says so",
+                    page.get_by_text(re.compile("UTC unknown")).count() > 0)
         self.record("exfat-times", "the reference is named as the directory entry's offset, not an inode",
                     page.get_by_text("Directory entry (byte offset)", exact=True).count() > 0)
-        note = page.get_by_text(re.compile("No UTC offset recorded")).first
+        note = page.get_by_text(re.compile(r"\(recorded by the volume\)")).first
         self.record("exfat-times", "the offset note fits the pane (wrapped, not cut off)",
                     note.evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
         page.get_by_role("combobox", name="Search filter (find --with)").click()
@@ -478,7 +478,7 @@ class Sweep:
         page.get_by_text("Modified", exact=True).first.scroll_into_view_if_needed()
         page.wait_for_timeout(300)
         self.shot(page, "fat-local-times")
-        note = page.get_by_text(re.compile("FAT records no zone")).first
+        note = page.get_by_text(re.compile("FAT records the writer's local time with no zone")).first
         self.record("fat-deleted", "FAT times say they are the writer's local time, and the note fits the pane",
                     note.count() > 0 and note.evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
         self.open_volume(page, "fat-orphan")

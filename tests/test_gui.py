@@ -247,6 +247,7 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
     assert detail.pop("valid_data_length") is None  # only the single-entry endpoint reads it (FAT: none)
     assert detail.pop("dedup") is None  # likewise: Data Deduplication's chunk store and recalled ranges
     assert detail.pop("on") is None  # likewise: the volume holding it, on a merged Mac volume only
+    assert detail.pop("zone") is None  # likewise: the zone of record (a FAT stick: none until the examiner sets one)
     assert detail == hello
     server.json("GET", vol_url("t", label, "entry", path="/missing"), expect=404)
 

@@ -57,6 +57,8 @@ class GuiSession(cli.Session):
     """A cli.Session over the GUI's shared disk: the same code paths, its own volume and index."""
 
     def __init__(self, state: VolumeState):
+        self.disk_name = state.disk_state.name     # for the zone of record (cli.Session.zone)
+        self._zone = ...
         self.source = state.disk_state.source
         self.disk = DiskView(state.disk_state.disk)
         self.keys = state.disk_state.keys()

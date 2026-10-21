@@ -1,0 +1,172 @@
+"""Every time on two clocks (cdexp/zoneofrecord.py): the zone of record (the examiner's, the volume's own system's),
+local times beside UTC ones, UTC beside FAT's wall clock, and the hours daylight saving repeats or skips."""
+
+import json
+import struct
+import tarfile
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import hivewriter as hw
+from cdexp import cli, files, zoneofrecord as z
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+from test_registry import XP_CENTRAL, _system
+
+FIXTURES = Path(__file__).parent / "fixtures"
+NS = 1_000_000_000
+
+
+def _ns(*parts) -> int:
+    return int(datetime(*parts, tzinfo=timezone.utc).timestamp()) * NS
+
+
+WIN_CENTRAL = z.Zone("Central Standard Time", "test", _windows={      # the Hacking Case's XP rules
+    "standard_offset": -360, "daylight_offset": -300, "rules": {
+        "daylight": {"year": 0, "month": 4, "day": 1, "weekday": 0, "hour": 2, "minute": 0},
+        "standard": {"year": 0, "month": 10, "day": 5, "weekday": 0, "hour": 2, "minute": 0}}})
+WIN_SYDNEY = z.Zone("AUS Eastern Standard Time", "test", _windows={   # daylight saving across the new year
+    "standard_offset": 600, "daylight_offset": 660, "rules": {
+        "daylight": {"year": 0, "month": 10, "day": 1, "weekday": 0, "hour": 2, "minute": 0},
+        "standard": {"year": 0, "month": 4, "day": 1, "weekday": 0, "hour": 3, "minute": 0}}})
+
+
+@pytest.mark.parametrize("zone", [z.parse("America/Chicago", "test"), WIN_CENTRAL])
+def test_utc_to_local_and_back_around_the_2004_changes(zone):
+    assert z.pair(_ns(2004, 8, 20, 12, 0), False, zone)["local"] == "2004-08-20T07:00:00.0000000-05:00"
+    assert z.pair(_ns(2004, 1, 5, 12, 0), False, zone)["local"] == "2004-01-05T06:00:00.0000000-06:00"
+    summer = z.pair(_ns(2004, 7, 1, 9, 0), True, zone)                       # a FAT wall clock of 09:00
+    assert (summer["utc"], summer["local"]) == ("2004-07-01T14:00:00.0000000Z", "2004-07-01T09:00:00.0000000-05:00")
+    skipped = z.pair(_ns(2004, 4, 4, 2, 30), True, zone)                    # 02:30 never happened that morning
+    assert skipped["utc"] is None and "skips" in skipped["note"]
+    repeated = z.pair(_ns(2004, 10, 31, 1, 30), True, zone)                  # 01:30 happened twice
+    assert repeated["utc"] == "2004-10-31T06:30:00.0000000Z" and "2004-10-31T07:30:00.0000000Z" in repeated["note"]
+    assert z.pair(_ns(2004, 4, 4, 1, 59), True, zone)["local"].endswith("-06:00")
+    assert z.pair(_ns(2004, 4, 4, 3, 0), True, zone)["local"].endswith("-05:00")
+
+
+def test_southern_hemisphere_windows_rules_agree_with_the_tz_database():
+    sydney = z.parse("Australia/Sydney", "test")
+    for moment in (_ns(2024, 1, 15, 3, 0), _ns(2024, 6, 15, 3, 0), _ns(2024, 10, 6, 15, 59), _ns(2024, 10, 6, 16, 0),
+                   _ns(2024, 4, 6, 15, 59), _ns(2024, 4, 6, 16, 0)):
+        assert WIN_SYDNEY.offset_at_utc(moment) == sydney.offset_at_utc(moment), moment
+
+
+def test_no_zone_and_bad_zones():
+    assert z.pair(_ns(2020, 1, 1), True, None) == {
+        "utc": None, "local": "2020-01-01T00:00:00.0000000",
+        "basis": "the writer's wall clock recorded, no zone: UTC unknown (set one with cdexp zone)"}
+    assert z.pair(_ns(2020, 1, 1), False, None)["local"] is None
+    assert z.parse("UTC-05:30", "x").offset_at_utc(0) == -330 and z.parse("+0900", "x").name == "+09:00"
+    for bad in ("Mars/Olympus", "../../etc/passwd", "UTC+15:00", "", "a" * 80 + "/b"):
+        with pytest.raises(z.ZoneError):
+            z.parse(bad, "x")
+
+
+def test_examiner_zones_are_kept_and_cleared(tmp_path):
+    z.set_examiner_zone(tmp_path, "usb", None, "America/Denver")
+    z.set_examiner_zone(tmp_path, "usb", "1", "UTC+02:00")
+    assert z.examiner_zone(tmp_path, "usb", "0").source == "set by the examiner for the whole disk"
+    assert z.examiner_zone(tmp_path, "usb", "1").name == "+02:00"
+    z.set_examiner_zone(tmp_path, "usb", None, None)
+    assert z.examiner_zone(tmp_path, "usb", "0") is None and z.examiner_zone(tmp_path, "usb", "1") is not None
+    with pytest.raises(z.ZoneError):
+        z.set_examiner_zone(tmp_path, "usb", None, "Nowhere/Land")
+
+
+def test_a_windows_volume_gives_its_own_zone(tmp_path, monkeypatch):
+    from cdexp.index import Index, open_index
+
+    hive = hw.hive(_system({**XP_CENTRAL, "TimeZoneKeyName": (hw.REG_SZ, "Central Standard Time")}))
+    index = Index(tmp_path / "i.sqlite")
+    blank = (None,) * 7
+    index._insert([("/", None, "", "dir", 0, 5, 0, *blank),
+                   ("/Windows/System32/config/SYSTEM", "/Windows/System32/config", "SYSTEM", "file", len(hive), 40, 0,
+                    *blank),
+                   ("/evidence.doc", "/", "evidence.doc", "file", 1, 41, 0, None, _ns(2004, 8, 19, 22, 0), None, None)])
+    index._finish({"fs_type": "ntfs"})
+    index = open_index(tmp_path / "i.sqlite")
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([hive]))
+    volume = SimpleNamespace(fs_type="ntfs", label="0")
+    zone = z.resolve(tmp_path / "config", "case", "0", volume, None, index)
+    assert zone.name == "Central Standard Time" and "/Windows/System32/config/SYSTEM" in zone.source
+    both = z.times(index.lookup("/evidence.doc"), "ntfs", zone)["mtime"]
+    assert both["local"] == "2004-08-19T17:00:00.0000000-05:00" and both["utc"] == "2004-08-19T22:00:00.0000000Z"
+    assert json.loads(index.meta()[z.ZONE_META])["name"] == "Central Standard Time"     # cached for next time
+    z.set_examiner_zone(tmp_path / "config", "case", "0", "Asia/Tokyo")                 # the examiner's comes first
+    assert z.resolve(tmp_path / "config", "case", "0", volume, None, index).name == "Asia/Tokyo"
+
+
+@pytest.fixture
+def fat16(tmp_path):
+    with tarfile.open(FIXTURES / "fat-deleted-windows.tar.xz") as tar:
+        tar.extract("windel-FAT.vhd", tmp_path, filter="data")
+    return tmp_path / "windel-FAT.vhd"
+
+
+def test_cli_stat_ls_timeline_and_zone(env, fat16, capsys):
+    data = fat16.read_bytes()
+    entry = data.find(b"KEEP    TXT")
+    wtime, wdate = struct.unpack_from("<HH", data, entry + 22)
+    wall = f"{1980 + (wdate >> 9)}-{(wdate >> 5) & 15:02}-{wdate & 31:02}T{wtime >> 11:02}:{(wtime >> 5) & 63:02}:" \
+           f"{(wtime & 31) * 2:02}"
+    cli.main(["stat", str(fat16), "/keep.txt"])
+    out = capsys.readouterr().out
+    assert f"modified  UTC unknown  local {wall}.0000000\n" in out and "zone      none: FAT records" in out
+    cli.main(["zone", str(fat16), "America/Los_Angeles"])            # where the Windows VM that wrote it was
+    assert "America/Los_Angeles (set by the examiner for the whole disk)" in capsys.readouterr().out
+    cli.main(["stat", str(fat16), "/keep.txt"])
+    out = capsys.readouterr().out
+    moment = datetime.fromisoformat(wall).replace(tzinfo=z.parse("America/Los_Angeles", "x")._tz)
+    utc = moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    assert f"modified  {utc}.0000000Z  local {wall}.0000000-07:00" in out
+    cli.main(["ls", "-l", "--times", "both", str(fat16), "/"])
+    assert f"{utc}Z {wall}-07:00" in capsys.readouterr().out
+    cli.main(["timeline", str(fat16)])
+    captured = capsys.readouterr()
+    line = next(l for l in captured.out.splitlines() if "|/keep.txt|" in l)
+    assert line.split("|")[8] == str(int(moment.timestamp())) and "put on UTC with America/Los_Angeles" in captured.err
+    cli.main(["zone", "--clear", str(fat16)])
+    assert "no zone of record" in capsys.readouterr().out
+
+
+def test_gui_times_and_zone_routes(server, fat16):
+    server.json("POST", "/api/disks", {"name": "f", "url": str(fat16)}, expect=201)
+    job = server.json("POST", vol_url("f", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    entry = server.json("GET", vol_url("f", "0", "entry", path="/keep.txt"))
+    assert entry["zone"] is None and entry["times"]["mtime"]["utc"] is None and entry["local_times"]
+    assert server.json("GET", vol_url("f", "0", "zone")) == {"volume": "0", "zone": None}
+    response, raw = server.request("POST", "/api/disks/f/zone", {"zone": "Nowhere/Land"})
+    assert response.status == 400 and b"bad_zone" in raw
+    server.json("POST", "/api/disks/f/zone", {"zone": "America/Los_Angeles"})
+    entry = server.json("GET", vol_url("f", "0", "entry", path="/keep.txt"))
+    assert entry["zone"]["name"] == "America/Los_Angeles" and entry["times"]["mtime"]["local"].endswith("-07:00")
+    rows = server.json("GET", vol_url("f", "0", "ls", path="/"))
+    assert all(r["times"]["mtime"]["utc"] for r in rows if r.get("times", {}).get("mtime"))
+    assert "times-local" in server.json("GET", "/api/info")["features"]
+
+
+def test_gui_zone_for_this_session_only(server, fat16):
+    """save=false: held by this GUI process, never written to zones.json, ahead of a saved zone, cleared on its own."""
+    server.json("POST", "/api/disks", {"name": "f", "url": str(fat16)}, expect=201)
+    job = server.json("POST", vol_url("f", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    zones = cli.CONFIG / z.ZONES_FILE
+    assert server.json("POST", "/api/disks/f/zone", {"zone": "Asia/Tokyo", "save": False})["saved"] is False
+    assert not zones.exists()
+    entry = server.json("GET", vol_url("f", "0", "entry", path="/keep.txt"))
+    assert entry["zone"] == {"name": "Asia/Tokyo",
+                             "source": "set by the examiner for this session only, not saved, for the whole disk"}
+    assert entry["times"]["mtime"]["local"].endswith("+09:00") and "not saved" in entry["times"]["mtime"]["basis"]
+    server.json("POST", "/api/disks/f/zone", {"zone": "America/Los_Angeles"})        # saved: under the session's
+    assert json.loads(zones.read_text())["f"] == {"*": "America/Los_Angeles"}
+    assert server.json("GET", vol_url("f", "0", "zone"))["zone"]["name"] == "Asia/Tokyo"
+    server.json("POST", "/api/disks/f/zone", {"zone": None, "save": False})           # the session's cleared
+    assert server.json("GET", vol_url("f", "0", "zone"))["zone"]["name"] == "America/Los_Angeles"
+    response, _ = server.request("POST", "/api/disks/f/zone", {"zone": "Nowhere/Land", "save": False})
+    assert response.status == 400
+    response, _ = server.request("POST", "/api/disks/f/zone", {"zone": "UTC", "save": "no"})
+    assert response.status == 400

@@ -65,9 +65,16 @@ maintainer's (the project owner's) decision first.
   MAC addresses and fixed IPs from the adapters' class keys and NetworkCards, or a plain "not stored" (Hacking Case);
   9. a Windows system summary (product, build, service pack, owner, install date, last shutdown) and installed
   programs (Uninstall); 10. diff to warn when A was acquired after B (E01 headers).
-  Also suggested (owner's call, a format change for every consumer): print wall-clock times (FAT, exFAT without an
-  offset) without the Z everywhere (ls, stat, find, the API's ISO strings), as fat-orphans rows now do, so a string
-  read on its own does not claim UTC; bodyfile seconds would still need the timeline's own zone setting.
+  The owner chose instead (2026-10-21): every time on two clocks, UTC and local, with the zone of record (done).
+  Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
+  Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
+  have it).
+- **The MCP server's eval round 6 (2026-10-21)** (2, the udf-history message, is fixed): 1. udf-history and fat-orphans
+  to compute sha256 over each file's data without --extract (read-only); 3. ls on deleted UDF folders with no times to
+  point to udf-history (X-Cdexp-Note); 4. exFAT: name the live entry that shares a deleted entry's first cluster, and its
+  data length (round 5's 4, from the diff side); 5. find --exclude as a list (as diff's); 6. a note when an atime is
+  earlier than the btime (macOS .DS_Store on usb-0716); 7. times later than the containing image's acquisition (guest
+  clock drift in a VM). It repeats round 5's order: file type, owner of an offset, unreadable ranges, system summary.
 - **F2FS (requested by the CFReDS pass, 2026-10-21).** Moto-E's userdata (NIST CFReDS chip-off) is F2FS, and many
   Android phones use it; volumes are now named "F2FS ..." but not read. Also EROFS (Android 10+ system partitions).
 - **Android 12+ settings_global.xml** is Android Binary XML (ABX): auto_time_zone is not shown for those phones (no

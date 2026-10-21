@@ -1,0 +1,374 @@
+"""Every time on two clocks: UTC, and the local time of the machine or medium it belongs to.
+
+File systems record times one of two ways. NTFS, ReFS, ext, XFS, APFS and HFS+ record UTC; a local time needs the zone
+the system was set to. FAT records the writer's wall clock with no zone, and exFAT does when an entry has no UTC
+offset; UTC needs that zone. exFAT entries with an offset, and UDF and ISO 9660 times, record both.
+
+A volume's zone of record comes, in this order, from:
+
+1. the examiner (`cdexp zone DISK [-v LABEL] ZONE`, kept in zones.json beside sources.json): the only source for
+   removable media, whose own volume holds no system to read a zone from;
+2. the system on the volume: what `cdexp timezone` finds there (a Windows SYSTEM hive's TimeZoneInformation, applied
+   with its own daylight-saving rules, as Windows itself shows times; or a named tz database zone from /etc/localtime,
+   Android or iOS);
+3. the system on another volume of the same disk that is already indexed (a Windows data partition, the EFI partition).
+
+Nothing is assumed: with no zone, a UTC time has no local companion and a wall-clock time no UTC one, and each says
+so. Each pair says what it rests on: "recorded" (the volume recorded it), or the zone and where it came from. A
+wall-clock time in the hour a daylight-saving change repeats is ambiguous, and one in the hour it skips never
+happened on that clock: both are flagged, never silently resolved.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+NS = 1_000_000_000
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+FIXED = re.compile(r"(?:UTC|GMT)?\s*([+-])(\d{1,2})(?::?(\d{2}))?")
+ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,3}")
+
+
+class ZoneError(ValueError):
+    pass
+
+
+# -- zones -----------------------------------------------------------------------------------------
+
+@dataclass
+class Zone:
+    """A zone and where it came from. `name` is a tz database name, a fixed UTC offset, or a Windows zone's name."""
+    name: str
+    source: str
+    _tz: object = None              # a zoneinfo.ZoneInfo, or a fixed timezone
+    _windows: dict | None = None    # standard_offset, daylight_offset, rules
+
+    def offset_at_utc(self, ns: int) -> int:
+        """Minutes east of UTC on this clock at the UTC instant `ns`."""
+        if self._windows is not None:
+            return _windows_offset_utc(self._windows, ns)
+        moment = EPOCH + timedelta(microseconds=ns // 1000)
+        return int(moment.astimezone(self._tz).utcoffset().total_seconds() // 60)
+
+    def offsets_at_wall(self, ns: int) -> list[int]:
+        """The offsets a wall-clock time `ns` (as if UTC) can have on this clock: one, two (a repeated hour), or none
+        (a skipped hour)."""
+        if self._windows is not None:
+            return _windows_offsets_wall(self._windows, ns)
+        wall = (EPOCH + timedelta(microseconds=ns // 1000)).replace(tzinfo=None)
+        found = []
+        for fold in (0, 1):
+            local = wall.replace(tzinfo=self._tz, fold=fold)
+            offset = int(local.utcoffset().total_seconds() // 60)
+            back = local.astimezone(timezone.utc).astimezone(self._tz).replace(tzinfo=None)   # a skipped hour moves
+            if back == wall and offset not in found:
+                found.append(offset)
+        return found
+
+
+def parse(text: str, source: str) -> Zone:
+    """A zone the examiner names: a tz database name ('America/Chicago') or a fixed offset ('UTC-05:00', '+0530')."""
+    text = (text or "").strip()
+    fixed = FIXED.fullmatch(text)
+    if fixed:
+        minutes = (int(fixed[2]) * 60 + int(fixed[3] or 0)) * (-1 if fixed[1] == "-" else 1)
+        if abs(minutes) > 14 * 60:
+            raise ZoneError(f"{text!r} is not a UTC offset (at most 14 hours)")
+        return Zone(_offset_text(minutes), source, timezone(timedelta(minutes=minutes)))
+    if text.upper() in ("UTC", "Z", "GMT"):
+        return Zone("UTC", source, timezone.utc)
+    if not ZONE_NAME.fullmatch(text) or ".." in text:
+        raise ZoneError(f"{text!r} is not a zone: name a tz database zone (America/Chicago) or an offset (UTC-05:00)")
+    try:
+        from zoneinfo import ZoneInfo
+
+        return Zone(text, source, ZoneInfo(text))
+    except Exception:
+        raise ZoneError(f"{text!r} is not a zone in this computer's tz database") from None
+
+
+def from_finding(finding: dict, source: str) -> Zone | None:
+    """The zone a `timezone` finding names: Windows rules as Windows applies them, else a tz database name."""
+    if finding.get("error"):
+        return None
+    if finding.get("source") == "Windows registry" and isinstance(finding.get("standard_offset"), int):
+        rules = finding.get("rules") or {}
+        usable = rules.get("daylight") and rules.get("standard") and isinstance(finding.get("daylight_offset"), int)
+        return Zone(str(finding.get("name") or "Windows zone"), source, _windows={
+            "standard_offset": finding["standard_offset"],
+            "daylight_offset": finding["daylight_offset"] if usable else None,
+            "rules": rules if usable else None})
+    name = finding.get("name")
+    if isinstance(name, str) and name:
+        try:
+            return parse(name, source)
+        except ZoneError:
+            return None
+    return None
+
+
+# -- Windows daylight-saving rules ----------------------------------------------------------------------
+
+def _transition(rule: dict, year: int) -> datetime | None:
+    """A rule's transition in `year`, as a naive wall-clock datetime (Windows' SYSTEMTIME rules: the nth weekday of a
+    month, 5 being the last, at a time of day; or a fixed date in one year)."""
+    if rule["year"]:
+        if rule["year"] != year:
+            return None
+        try:
+            return datetime(year, rule["month"], rule["day"], rule["hour"], rule["minute"])
+        except ValueError:
+            return None
+    first = datetime(year, rule["month"], 1)
+    shift = (rule["weekday"] - (first.weekday() + 1) % 7) % 7     # Python's Monday is 0, Windows' Sunday is
+    day = first + timedelta(days=shift + 7 * (rule["day"] - 1))
+    while day.month != rule["month"]:           # week 5 means the last one in the month
+        day -= timedelta(days=7)
+    return day.replace(hour=rule["hour"], minute=rule["minute"])
+
+
+def _windows_bounds(zone: dict, year: int):
+    """(daylight starts, daylight ends) in `year` as wall-clock datetimes (start on standard time, end on daylight
+    time, as Windows reads them), or None without daylight saving that year."""
+    rules = zone.get("rules")
+    if not rules:
+        return None
+    start, end = _transition(rules["daylight"], year), _transition(rules["standard"], year)
+    return (start, end) if start and end else None
+
+
+def _windows_offset_utc(zone: dict, ns: int) -> int:
+    standard, daylight = zone["standard_offset"], zone.get("daylight_offset")
+    moment = EPOCH + timedelta(microseconds=ns // 1000)
+    bounds = _windows_bounds(zone, (moment + timedelta(minutes=standard)).year)
+    if not bounds or daylight is None:
+        return standard
+    start = bounds[0] - timedelta(minutes=standard)     # the UTC instants of the two changes
+    end = bounds[1] - timedelta(minutes=daylight)
+    utc = moment.replace(tzinfo=None)
+    in_daylight = start <= utc < end if start < end else not end <= utc < start   # the southern hemisphere wraps
+    return daylight if in_daylight else standard
+
+
+def _windows_offsets_wall(zone: dict, ns: int) -> list[int]:
+    standard, daylight = zone["standard_offset"], zone.get("daylight_offset")
+    if zone.get("rules") is None or daylight is None:
+        return [standard]
+    found = []
+    for offset in (daylight, standard):
+        utc_ns = ns - offset * 60 * NS
+        if _windows_offset_utc(zone, utc_ns) == offset and offset not in found:
+            found.append(offset)
+    return found
+
+
+# -- a time on both clocks ------------------------------------------------------------------------------
+
+def _offset_text(minutes: int) -> str:
+    sign = "-" if minutes < 0 else "+"
+    return f"{sign}{abs(minutes) // 60:02}:{abs(minutes) % 60:02}"
+
+
+def _iso(ns: int, offset: int | None) -> str:
+    """ISO 8601 on a local clock, with 7 fractional digits (100 ns, as `stat` prints): ±hh:mm for a known offset,
+    nothing for a wall-clock time whose zone is unknown (a string with no zone claims none)."""
+    seconds, rest = divmod(int(ns), NS)
+    try:
+        whole = (EPOCH + timedelta(seconds=seconds + (offset or 0) * 60)).strftime("%Y-%m-%dT%H:%M:%S")
+    except (OverflowError, ValueError):
+        return f"(out of range: {ns} ns since 1970)"
+    fraction = f".{rest:09d}" if rest % 100 else f".{rest // 100:07d}"
+    return whole + fraction + ("" if offset is None else _offset_text(offset))
+
+
+def pair(ns, wall: bool, zone: Zone | None, recorded_offset: int | None = None) -> dict | None:
+    """A time on both clocks: {"utc", "local", "basis", "note"?}. `wall`: the volume recorded the writer's wall clock
+    (FAT, exFAT without an offset), stored as if UTC; `recorded_offset`: the offset the volume recorded with it."""
+    if ns is None:
+        return None
+    ns = int(ns)
+    if recorded_offset is not None:        # exFAT with an offset: UTC and local both recorded
+        return {"utc": _utc(ns), "local": _iso(ns, recorded_offset), "basis": "recorded"}
+    if not wall:
+        if zone is None:
+            return {"utc": _utc(ns), "local": None, "basis": "UTC recorded; no zone of record for a local time"}
+        return {"utc": _utc(ns), "local": _iso(ns, zone.offset_at_utc(ns)),
+                "basis": f"UTC recorded; local in {zone.name} ({zone.source})"}
+    if zone is None:
+        return {"utc": None, "local": _iso(ns, None),
+                "basis": "the writer's wall clock recorded, no zone: UTC unknown (set one with cdexp zone)"}
+    offsets = zone.offsets_at_wall(ns)
+    found = {"basis": f"the writer's wall clock recorded; UTC from {zone.name} ({zone.source})"}
+    def at(offset):   # (UTC, local) of the wall clock read at this offset
+        utc = ns - offset * 60 * NS
+        return _utc(utc), _iso(utc, offset)
+    if len(offsets) == 1:
+        found["utc"], found["local"] = at(offsets[0])
+    elif len(offsets) == 2:
+        found["utc"], found["local"] = at(offsets[0])
+        other = at(offsets[1])
+        found["note"] = (f"an hour {zone.name} repeats when daylight saving ends: also {other[0]} ({other[1]})")
+    else:
+        found.update(utc=None, local=_iso(ns, None),
+                     note=f"an hour {zone.name} skips when daylight saving starts: this clock never showed it")
+    return found
+
+
+def _utc(ns: int) -> str:
+    seconds, rest = divmod(int(ns), NS)
+    try:
+        whole = (EPOCH + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S")
+    except (OverflowError, ValueError):
+        return f"(out of range: {ns} ns since 1970)"
+    return whole + (f".{rest:09d}" if rest % 100 else f".{rest // 100:07d}") + "Z"
+
+
+# -- which times a volume records how ---------------------------------------------------------------
+
+WALL_CLOCK = {"fat"}                 # every time the writer's local time, no zone
+TIME_KEYS = ("btime", "mtime", "ctime", "atime")
+
+
+def wall_keys(row, fs_type: str | None) -> set:
+    """The keys of a row's times the volume recorded as the writer's wall clock (stored as if UTC)."""
+    if fs_type in WALL_CLOCK:
+        return set(TIME_KEYS)
+    if fs_type == "exfat":
+        try:
+            found = json.loads(row["ntfs"] or "{}").get("utc_offsets")
+        except (ValueError, TypeError, IndexError, KeyError):
+            found = None
+        if found:
+            return {key for key, offset in zip(("btime", "mtime", "atime"), found) if offset is None}
+    return set()
+
+
+def wall_to_utc_ns(ns: int, zone: Zone) -> int | None:
+    """A wall-clock time's UTC on the zone's clock (the first reading of a repeated hour), or None (a skipped hour)."""
+    offsets = zone.offsets_at_wall(int(ns))
+    return int(ns) - offsets[0] * 60 * NS if offsets else None
+
+
+def times(row, fs_type: str | None, zone: Zone | None) -> dict:
+    """Both clocks for each of an index row's times."""
+    offsets = {}
+    if fs_type == "exfat":
+        try:
+            found = json.loads(row["ntfs"] or "{}").get("utc_offsets")
+        except (ValueError, TypeError, IndexError, KeyError):
+            found = None
+        if found:
+            offsets = dict(zip(("btime", "mtime", "atime"), found))
+    out = {}
+    for key in TIME_KEYS:
+        try:
+            value = row[key]
+        except (IndexError, KeyError):
+            continue
+        if value is None:
+            continue
+        recorded = offsets.get(key) if fs_type == "exfat" else None
+        wall = fs_type in WALL_CLOCK or (fs_type == "exfat" and key in offsets and recorded is None)
+        out[key] = pair(int(value), wall, zone, recorded)
+    return out
+
+
+# -- where a volume's zone comes from ---------------------------------------------------------------
+
+ZONES_FILE = "zones.json"
+
+
+def examiner_zones(config) -> dict:
+    """{disk: {volume label or "*": zone}} the examiner set (`cdexp zone`)."""
+    path = config / ZONES_FILE
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def set_examiner_zone(config, disk: str, label: str | None, zone: str | None) -> None:
+    """Set (or with zone None, clear) the zone of `disk` (label None: all its volumes)."""
+    if zone is not None:
+        parse(zone, "check")
+    found = examiner_zones(config)
+    mine = found.setdefault(disk, {})
+    if zone is None:
+        mine.pop(label or "*", None)
+        if not mine:
+            found.pop(disk, None)
+    else:
+        mine[label or "*"] = zone
+    config.mkdir(parents=True, exist_ok=True)
+    (config / ZONES_FILE).write_text(json.dumps(found, indent=1, sort_keys=True), encoding="utf-8")
+
+
+def examiner_zone(config, disk: str, label: str) -> Zone | None:
+    mine = examiner_zones(config).get(disk) or {}
+    text = mine.get(label) or mine.get("*")
+    if not text:
+        return None
+    try:
+        return parse(text, "set by the examiner" + ("" if label in mine else " for the whole disk"))
+    except ZoneError:
+        return None
+
+
+ZONE_META = "zone_finding"      # the volume's own system zone, cached in its index's meta once found
+
+
+def system_finding(volume, disk, index) -> dict | None:
+    """The zone the system on this volume was set to (a timezone.find finding, the system location first), cached in
+    the index: reading hives costs a download on a remote disk."""
+    try:
+        cached = index.meta().get(ZONE_META)
+    except Exception:
+        cached = None
+    if cached is not None:
+        found = json.loads(cached)
+        return found or None
+    from . import timezone as tz
+
+    try:
+        findings = [f for f in tz.find(volume, disk, index) if not f.get("error")
+                    and f.get("source") in ("Windows registry", "Unix zoneinfo", "iOS", "Android property")]
+    except Exception:
+        findings = []
+    findings.sort(key=lambda f: f.get("location") != "system")
+    chosen = None
+    for finding in findings:
+        if from_finding(finding, "") is not None:
+            chosen = {k: finding.get(k) for k in ("source", "name", "artifact", "location", "standard_offset",
+                                                  "daylight_offset", "rules")}
+            break
+    try:
+        index.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (ZONE_META, json.dumps(chosen or {})))
+        index.db.commit()
+    except Exception:
+        pass
+    return chosen
+
+
+def resolve(config, disk_name: str, label: str, volume, disk, index, others=()) -> Zone | None:
+    """A volume's zone of record: the examiner's, its own system's, or (others: (label, volume, disk, index) of the
+    same disk's other indexed volumes, opened lazily by a callable) another volume's system's."""
+    found = examiner_zone(config, disk_name, label)
+    if found is not None:
+        return found
+    if index is not None:
+        finding = system_finding(volume, disk, index)
+        if finding:
+            return from_finding(finding, f"the system on this volume: {finding.get('artifact')}")
+    for other in others:
+        try:
+            other_label, other_volume, other_disk, other_index = other() if callable(other) else other
+        except Exception:
+            continue
+        finding = system_finding(other_volume, other_disk, other_index)
+        if finding:
+            return from_finding(finding, f"the system on volume {other_label} of this disk: {finding.get('artifact')}")
+    return None

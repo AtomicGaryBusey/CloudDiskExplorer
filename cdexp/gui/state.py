@@ -104,8 +104,13 @@ def iso_time(ns) -> str | None:
     return text + "Z"
 
 
-def entry_json(row, fs_type: str | None = None) -> dict:
+def entry_json(row, fs_type: str | None = None, zone=...) -> dict:
+    """An index row for the API; with `zone` (a zoneofrecord.Zone or None), each time on both clocks too."""
     found = _entry_json(row, fs_type)
+    if zone is not ...:
+        from .. import zoneofrecord
+
+        found["times"] = zoneofrecord.times(row, fs_type, zone)
     if fs_type == "exfat":   # the UTC offset each time was recorded at (minutes east), null for none recorded
         from ..cli import indexed_offsets
 
@@ -311,6 +316,7 @@ class VolumeState:
         self.volume = None
         self.index: SharedIndex | None = None
         self.index_job: str | None = None  # id of a running index build
+        self._zone = ...                   # the zone of record, once resolved (zoneofrecord)
 
     @property
     def index_path(self) -> Path:
@@ -402,6 +408,55 @@ class VolumeState:
             if self.index is not None:
                 self.index.db.close()
                 self.index = None
+        self._zone = ...
+
+    def _system_finding(self):
+        """This volume's own system zone finding (cached in its index), or None; under its locks."""
+        from .. import zoneofrecord
+
+        with self.fs_lock, self.index_lock:
+            index = self.get_index()
+            if index is None:
+                return None
+            return zoneofrecord.system_finding(self.open_volume(), self.disk_state.disk, index)
+
+    def zone(self):
+        """The zone of record (zoneofrecord): the examiner's, this volume's system's, or that of another volume of the
+        same disk already indexed. Resolved once; reset when the examiner sets one or the index is rebuilt."""
+        if self._zone is not ...:
+            return self._zone
+        from .. import zoneofrecord
+
+        library = getattr(self.disk_state, "library", None)
+        found = library.session_zone(self.disk_state.name, self.label) if library is not None else None
+        if found is None and not (library is not None and self.disk_state.name in library.transient):
+            found = zoneofrecord.examiner_zone(cli.CONFIG, self.disk_state.name, self.label)
+        if found is None:
+            try:
+                finding = self._system_finding()
+            except Exception:
+                finding = None
+            if finding:
+                found = zoneofrecord.from_finding(finding, f"the system on this volume: {finding.get('artifact')}")
+        if found is None:
+            try:
+                labels = self.disk_state.labels()
+            except Exception:
+                labels = []
+            for label in labels:
+                other = self.disk_state.volume(label)
+                if label == self.label or not other.is_indexed():
+                    continue
+                try:
+                    finding = other._system_finding()
+                except Exception:
+                    finding = None
+                if finding:
+                    found = zoneofrecord.from_finding(finding, f"the system on volume {label} of this disk: "
+                                                               f"{finding.get('artifact')}")
+                    break
+        self._zone = found
+        return found
 
     def close(self):
         self.reset_index()
@@ -801,6 +856,33 @@ class Library:
         self.transient: dict[str, str] = {}
         # Keys verified with save=false, in memory only: {disk name: {volume label: key}}
         self.memory_keys: dict[str, dict[str, dict]] = {}
+        # Zones of record set with save=false, for this GUI process only: {disk name: {volume label or "*": zone}}
+        self.memory_zones: dict[str, dict[str, str]] = {}
+
+    def session_zone(self, name: str, label: str):
+        """The zone set for this session only (save=false), or None: it comes before the saved ones."""
+        from .. import zoneofrecord
+
+        with self.lock:
+            mine = dict(self.memory_zones.get(name, {}))
+        text = mine.get(label) or mine.get("*")
+        if not text:
+            return None
+        try:
+            return zoneofrecord.parse(text, "set by the examiner for this session only, not saved"
+                                      + ("" if label in mine else ", for the whole disk"))
+        except zoneofrecord.ZoneError:
+            return None
+
+    def set_session_zone(self, name: str, label: str | None, zone: str | None) -> None:
+        with self.lock:
+            mine = self.memory_zones.setdefault(name, {})
+            if zone is None:
+                mine.pop(label or "*", None)
+            else:
+                mine[label or "*"] = zone
+            if not mine:
+                self.memory_zones.pop(name, None)
 
     def keys(self, name: str) -> dict:
         """Saved keys (none for a transient disk: nothing about it is on disk), then those held in memory."""
@@ -832,6 +914,7 @@ class Library:
         """Forget a removed disk's keys held in memory, and stop redacting them."""
         with self.lock:
             held = self.memory_keys.pop(name, {})
+            self.memory_zones.pop(name, None)
         for key in held.values():
             release_secret(*key.values())
 
