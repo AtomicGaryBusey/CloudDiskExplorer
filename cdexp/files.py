@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
@@ -745,25 +746,50 @@ def _seekable(out) -> bool:
         return False
 
 
+FREE_RESERVE = 1 << 30      # an export stops before it leaves less than this free where it writes
+SPACE_CHECK = 64 << 20      # bytes written between checks of the free space
+
+
+def _free_space(out) -> int | None:
+    """Free bytes on the file system `out` is written to, or None where that cannot be known (a pipe, stdout)."""
+    try:
+        stats = os.fstatvfs(out.fileno())
+        return stats.f_bavail * stats.f_frsize
+    except (AttributeError, OSError, ValueError, io.UnsupportedOperation):
+        return None
+
+
 def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None, ads: str = "") -> dict:
-    """Copy one file (or NTFS alternate data stream, or EA_TARGET) to `out`, returning its size and hashes."""
+    """Copy one file (or NTFS alternate data stream, or EA_TARGET) to `out`, returning its size and hashes.
+
+    The free space where `out` is written is checked every SPACE_CHECK bytes written: a copy that would leave less than
+    FREE_RESERVE stops with ENOSPC (callers delete the partial copy). A file that expands to far more than it seemed
+    (a decompression bomb inside an archive) cannot fill the disk this way; sparse runs written as holes don't count."""
     md5, sha1, sha256 = hashlib.md5(), hashlib.sha1(), hashlib.sha256()
     total = 0
     holes = _seekable(out)
     hole_at_end = False
+    written_since_check = SPACE_CHECK     # check before the first write too
 
     def copy(chunks, keep: int = 0) -> bytes:
         """Write and hash the chunks (streamed: the size comes from the evidence); return the first `keep` bytes.
         A chunk of zeros is skipped with a seek where the output allows it, so a sparse or mostly empty file (a
         2 GB dedup index, a preallocated database) is not written out byte by byte; the bytes read back the same."""
-        nonlocal total, hole_at_end
+        nonlocal total, hole_at_end, written_since_check
         head = bytearray()
         for data in chunks:
             if holes and len(data) >= HOLE_MIN and not data.strip(b"\0"):
                 out.seek(len(data), 1)
                 hole_at_end = True
             else:
+                if written_since_check >= SPACE_CHECK:
+                    free = _free_space(out)
+                    if free is not None and free < FREE_RESERVE + len(data):
+                        raise OSError(errno.ENOSPC, f"stopped after {total} bytes: only {free} bytes are free where the "
+                                                    f"copy is written, and {FREE_RESERVE} are kept free")
+                    written_since_check = 0
                 out.write(data)
+                written_since_check += len(data)
                 hole_at_end = False
             md5.update(data)
             sha1.update(data)

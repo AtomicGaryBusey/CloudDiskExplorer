@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Exports never fill the disk
+- **Fixed:** `cp`, `collect` and GUI exports check the free space where they write every 64 MiB written, and stop a
+  file with "no space" (deleting its partial copy) before less than 1 GiB would be left. A member that expands to
+  far more than it seemed, such as a decompression bomb inside an archive, could otherwise fill the disk. Zero runs
+  written as holes don't count, so sparse files are not refused.
+
 ### VMware VMDK
 - **New:** VMDK sparse extents are read: monolithicSparse (VMware Workstation and Fusion) and streamOptimized (OVA
   and OVF exports, deflate-compressed grains). NGDC 2012 Tracy's 12 GiB `VM.vmdk`, inside an E01 over HTTPS, opens to

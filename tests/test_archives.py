@@ -953,3 +953,23 @@ def test_formats_not_read_yet_are_refused_by_name_not_read_as_raw():
         with pytest.raises(cli.ContainerError, match=name):
             cli._open_container(io.BytesIO(data), "x")
     assert cli._open_container(io.BytesIO(bytes(4096)), "x") is None      # a raw disk is still a raw disk
+
+
+def test_an_export_stops_before_it_fills_the_disk(tmp_path, monkeypatch):
+    """A member that expands to far more than it seemed (a gzip of zeros standing in for a bomb) stops with ENOSPC
+    when the free space where the copy is written would fall below the reserve; holes (zero runs) don't count."""
+    import errno
+    import io
+
+    from cdexp import files
+
+    free = {"bytes": 10 << 30}
+    monkeypatch.setattr(files, "_free_space", lambda out: free["bytes"] - out.tell())   # shrinks as it is written
+    monkeypatch.setattr(files, "stream", lambda volume, disk, entry, **kw: iter([b"x" * (1 << 20)] * 300))
+    entry = {"path": "/bomb.bin", "size": 300 << 20, "ref": 1, "kind": "file", "streams": None}
+    out = io.BytesIO()
+    assert files.extract(None, None, entry, out)["size"] == 300 << 20          # 10 GiB free: copied
+    free["bytes"] = (1 << 30) + (100 << 20)                                    # the reserve plus 100 MiB
+    with pytest.raises(OSError) as stopped:
+        files.extract(None, None, entry, io.BytesIO())
+    assert stopped.value.errno == errno.ENOSPC and "kept free" in str(stopped.value)
