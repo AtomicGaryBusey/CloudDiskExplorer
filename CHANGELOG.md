@@ -10,6 +10,9 @@ measured and validated.
   lzfse library when the `lzfse` package is installed (the `apple` extra): about 60x dissect.util's pure Python, and
   reading such files end to end 11x faster (9.5 to 101 MB/s on a macOS 27 system volume). Every one of that volume's
   360,621 LZVN chunks decoded the same way; a chunk the library cannot take is decoded as before.
+- APFS volumes are walked and read faster: dissect.apfs's B-tree nodes are kept instead of rebuilt for every lookup,
+  and its records read with struct instead of cstruct. Indexing a macOS 27 system volume (514,409 entries) went from
+  73 to 26 s; every entry and every file checked read the same.
 - **Fixed:** a crafted LZFSE stream (a block header of size 0 with nothing in it) made cdexp loop forever while
   checking its declared size, in an LZFSE DMG and in an LZFSE-compressed APFS file. Such a block is now refused.
 

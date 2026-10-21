@@ -860,7 +860,28 @@ hashes. The rest is dissect.apfs's B-tree lookups (a profile: cstruct parsing no
 fork, then UF_COMPRESSED), with chunks from libcompression: LZVN and LZFSE, in the attribute and in the fork, the LZVN
 fork's chunks followed by bytes with a dozen copies of the end opcode. macOS read each back as written.
 
-## 38. Open questions
+## 38. Faster APFS B-tree lookups (2026-10-20)
+
+With LZVN decoded natively, reading compressed files spent most of its time looking records up. dissect.apfs searches
+a B-tree from its root for every lookup and builds each node on the way again (its block, its header and its table of
+contents parsed with cstruct, one object per key); its lru_cache on `_node_child` is keyed by the node object, new each
+time, so it never hits. Every attribute of `c_apfs` is resolved through cstruct's own `__getattr__` (3.8 million calls
+walking a 59,590-entry Data volume), and every key parsed into a cstruct struct and a fresh enum.
+
+`cdexp/apfsfast.py` keeps nodes per container (by address and cipher, at most 16,384), reads tables of contents,
+file-system keys, directory entries, inodes and their extended fields with struct into objects with the same field
+names, keeps object-map lookups, and compares integers where dissect compared cstruct enums. Measured on the macOS 27
+virtual Mac (seconds, before / after): walking the Data volume 8.1 / 3.1, the system volume 81 / 23 (`cdexp index` of
+it: 73 / 26), reading 6,460 compressed files 10.1 / about 3.5 (3.1 to 4.1 between runs). Every entry of both volumes
+(574,001 lines: path, kind, size, five times, inode, mode, link, firmlink, attribute names and sizes, and the problems
+noted) was the same with and without it, and so were the SHA-256s of every 25th file (13,349 files, 1 GiB; 90 s before,
+31 s after). Reading an inode and its attributes in one pass over its records was tried and dropped: 36 to 35 s, and
+it went around the bounded attribute read two tests check.
+
+The one file of that sample neither run could read uses LZBITMAP, which dissect.util's decoder fails on with a bare
+StopIteration (TODO).
+
+## 39. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
