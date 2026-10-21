@@ -397,6 +397,29 @@ def _protobuf_properties(data: bytes) -> dict:
     return found
 
 
+def _xml_settings(data: bytes, wanted) -> dict:
+    """{name: value} of the wanted <setting name=".." value=".."/> elements, in one pass over the file: each element
+    is cut at its '>' before its attributes are matched, so a file of unclosed elements costs linear time, not a
+    search from every '<setting' to the end (automated security review)."""
+    found = {}
+    pos = 0
+    while len(found) < len(wanted):
+        start = data.find(b"<setting ", pos)
+        if start < 0:
+            break
+        end = data.find(b">", start)
+        if end < 0:
+            break
+        element = data[start:end]
+        pos = end
+        name = re.search(rb' name="([^"]{1,64})"', element)
+        value = re.search(rb' value="([^"]{0,16})"', element)
+        key = name.group(1).decode("ascii", "replace") if name else None
+        if key in wanted and key not in found and value:
+            found[key] = value.group(1).decode("ascii", "replace")
+    return found
+
+
 def _settings(volume, disk, index, root: str, finding: dict) -> None:
     """auto_time_zone and auto_time: the zone and the time from the network (1) or set by hand (0)."""
     import sqlite3
@@ -410,10 +433,8 @@ def _settings(volume, disk, index, root: str, finding: dict) -> None:
             finding["notes"].append(f"{xml['path']} is Android Binary XML (Android 12 and later), not read yet: "
                                     f"auto_time_zone is not shown")
             return
-        for name in wanted:
-            match = re.search(rb'<setting [^>]*name="' + name.encode() + rb'" value="([^"]{0,16})"', data)
-            if match:
-                finding[name] = match.group(1).decode("ascii", "replace") == "1"
+        for name, value in _xml_settings(data, wanted).items():
+            finding[name] = value == "1"
         return
     db = _lookup(index, f"{root}/data/com.android.providers.settings/databases/settings.db")
     if db is None or db["kind"] != "file" or db["size"] > MAX_SETTINGS:

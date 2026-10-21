@@ -190,3 +190,14 @@ def test_a_commit_frame_cannot_make_the_replay_allocate_what_the_evidence_does_n
     start = time.perf_counter()
     data, report = sqlitewal.apply_wal(database, wal[:32] + bytes(frame))
     assert time.perf_counter() - start < 1 and len(data) == len(database) and "not applied" in report.notes[-1]
+
+
+def test_settings_xml_of_unclosed_elements_is_read_in_linear_time():
+    """A file of '<setting ' with no '>' once made the search quadratic (automated security review)."""
+    import time
+
+    start = time.perf_counter()
+    assert timezone._xml_settings(b"<setting " * ((32 << 20) // 9), ("auto_time_zone", "auto_time")) == {}
+    assert timezone._xml_settings(b'<setting name="x">' * 200_000, ("auto_time",)) == {}
+    assert time.perf_counter() - start < 2
+    assert timezone._xml_settings(b'<setting value="0" name="auto_time" id="5" />', ("auto_time",)) == {"auto_time": "0"}
