@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import files
+from . import fatdeleted, files
 from .blob import RemoteError, redact, scrub
 from .disk import (UnlockError, detect_encryption, detect_filesystem, encryption_of, find_detached_header, get_volume,
                    open_source, read_footer, resolve_key, unlock, volumes)
@@ -1411,6 +1411,25 @@ def cmd_stat(args):
                                          (row["ref"], row["deleted"])).fetchone()[0]
         if names > 1:
             fields.append(("hard links", f"{names} names for this {'MFT record' if session.volume.fs_type == 'ntfs' else 'file' if session.volume.fs_type == 'refs' else 'inode'}"))
+    recovered = _ntfs_extra(row).get("fat_deleted") if session.volume.fs_type == "fat" else None
+    if recovered:   # a deleted FAT entry (fatdeleted.py): what was recovered, and how far to trust it
+        fields.append(("8.3 name", f"{_ntfs_extra(row).get('fat_short')} (first character "
+                                   f"{recovered.get('first_char', '?')})"))
+        fields.append(("name from", f"{recovered['name_from']}; long name entries: {recovered.get('long_name', '?')}"))
+        if "cluster_candidates" in recovered:
+            shown = ", ".join(map(str, recovered["cluster_candidates"]))
+            fields.append(("first cluster", f"{recovered['cluster'] if recovered['cluster'] is not None else '?'} "
+                                            f"(from {recovered['cluster_from']}; candidates {shown})"))
+        else:
+            fields.append(("first cluster", recovered["cluster"]))
+        notes = {fatdeleted.READABLE: "read as one contiguous run from the first cluster, whose clusters are all free "
+                                      "(the FAT chain was freed: a fragmented file is wrong after its first fragment)",
+                 fatdeleted.IN_USE: "not readable: some of those clusters belong to other files now",
+                 fatdeleted.AMBIGUOUS: "not readable: the first cluster is one of the candidates (read them with "
+                                       "`cdexp read`)",
+                 fatdeleted.OUTSIDE: "not readable: the first cluster is outside the data area"}
+        if recovered["contents"] in notes:
+            fields.append(("contents", notes[recovered["contents"]]))
     attributes = row["attributes"] if "attributes" in row.keys() else None
     if attributes and session.volume.fs_type in ("hfs", "apfs"):
         fields.append(("mode", attribute_names(attributes, session.volume.fs_type)[0][len("mode "):]))
@@ -2547,6 +2566,15 @@ def cmd_mlog(args):
 
     session = Session(args)
     _emit(ops.run_mlog(session, args, log), args.format, args.output)
+    session.close()
+
+
+def cmd_fat_orphans(args):
+    """FAT: deleted directories no directory names any more, found in free clusters (see ops.run_fat_orphans)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_fat_orphans(session, args, log), args.format, args.output)
     session.close()
 
 
@@ -3831,6 +3859,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--only", action="append", choices=["added", "removed", "modified"])
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_diff)
+
+    p = disk_command("fat-orphans", cmd_fat_orphans, "FAT: deleted directories that no directory names any more, "
+                                                     "found by their \".\" entry at the start of a free cluster, and "
+                                                     "what each still lists (reads every free cluster's first bytes)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
     p = disk_command("mlog", cmd_mlog,
                      "ReFS: the metadata log (MLog) as a timeline of creates, renames, moves, hard links and deletes")

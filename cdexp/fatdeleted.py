@@ -1,0 +1,361 @@
+"""Deleted FAT directory entries: what deleting a file leaves in its directory, and deleted directories still there.
+
+Deleting a file on FAT overwrites the first byte of its 8.3 entry, and of each of its long-name entries, with 0xE5,
+and frees its clusters in the FAT (Microsoft's FAT specification, 6.1 and 7). Everything else stays until the slots or
+clusters are reused:
+
+- the long name, in the long-name entries before the 8.3 entry: each keeps 13 of its UTF-16 characters and the
+  checksum of the 8.3 name. Only their sequence numbers (the overwritten byte) are lost; they are stored last part
+  first, so the name is rebuilt from the run of deleted long-name entries just before the 8.3 entry whose checksums
+  agree. The checksum also restores the 8.3 name's lost first character when only one character gives it.
+- the 8.3 name less its first character, the attributes, the times, the size and the first cluster. The FAT no longer
+  links the clusters, so the contents can be read only on the assumption that they were contiguous, and only while
+  those clusters are still free (a cluster in use again belongs to another file).
+- on FAT32, Windows also clears the high 16 bits of the first cluster (seen on Windows 11: an entry at cluster 81927
+  kept only 16391). On a volume of more than 65535 clusters the first cluster is then one of several, 65536 apart: a
+  deleted directory's own "." entry still holds all 32 bits and settles it, a file's cannot be settled and is not
+  read.
+- a deleted directory's first cluster, which holds its own entries (deleted too: a directory is emptied before it is
+  removed) behind "." and ".." entries naming that cluster and its parent's.
+
+Each entry says how far to trust what was recovered (`recovery()`): where the name came from, whether the long name's
+checksum matched, how the first cluster was found, and whether the contents can be read. Nothing here writes.
+"""
+
+from __future__ import annotations
+
+import struct
+from datetime import datetime
+
+DELETED = 0xE5
+ATTR_LONG_NAME = 0x0F
+ATTR_VOLUME_ID, ATTR_DIRECTORY = 0x08, 0x10
+MAX_DIRECTORY = 2 << 20      # bytes: 65536 entries of 32, FAT's own limit for one directory
+MAX_CANDIDATES = 4096        # FAT32's 2^28 clusters, 65536 apart
+NAME_FROM_LONG, NAME_FROM_SHORT = "long name", "8.3 name"
+# Bytes an 8.3 name may begin with (FAT specification 6.1: upper-case letters, digits, these symbols, and 0x80 and up;
+# 0xE5 is stored as 0x05)
+VALID_FIRST = bytes(sorted(set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'()-@^_`{}~") | set(range(0x80, 0x100))))
+
+# What can be said of a deleted entry's contents (recovery()["contents"]).
+READABLE = "contiguous and free"        # read as one run from the first cluster: an assumption, not the FAT chain
+IN_USE = "clusters in use again"        # some of that run belongs to other files now: not read
+AMBIGUOUS = "first cluster ambiguous"   # FAT32 with the high 16 bits cleared: several places it could start
+OUTSIDE = "first cluster outside the data area"
+EMPTY = "empty"
+
+
+def short_checksum(name11: bytes) -> int:
+    """The long-name entries' checksum of an 8.3 name (FAT specification 7.2)."""
+    total = 0
+    for byte in name11:
+        total = (((total & 1) << 7) + (total >> 1) + byte) & 0xFF
+    return total
+
+
+def _long_piece(slot: bytes) -> str:
+    raw = slot[1:11] + slot[14:26] + slot[28:32]
+    return raw.decode("utf-16-le", "surrogatepass")
+
+
+def _short_text(name11: bytes, nt_res: int) -> str:
+    from .fatfix import cased_short_name
+
+    base = name11[:8].decode("cp437", "replace").rstrip(" ")
+    ext = name11[8:11].decode("cp437", "replace").rstrip(" ")
+    return cased_short_name(base + ("." + ext if ext else ""), nt_res)
+
+
+# -- clusters ------------------------------------------------------------------------------------
+
+def data_clusters(fs) -> int:
+    """One past the highest cluster number of the data area."""
+    return fs.data_stream.size // fs.cluster_size + 2
+
+
+def cluster_offset(fs, cluster: int) -> int | None:
+    """Volume byte offset of a data cluster, or None outside the data area."""
+    if not 2 <= cluster < data_clusters(fs):
+        return None
+    return fs.first_data_sector * fs.sector_size + (cluster - 2) * fs.cluster_size
+
+
+def run_is_free(fs, start: int, count: int) -> bool:
+    """Whether clusters start .. start+count-1 are all in the data area and free in the first FAT."""
+    if count <= 0:
+        return True
+    if start < 2 or start + count > data_clusters(fs):
+        return False
+    bits = getattr(fs.fat, "bits_per_entry", 0)
+    if bits in (16, 32):       # one read of that part of the FAT
+        width = bits // 8
+        fs.fh.seek(fs.bpb.BPB_RsvdSecCnt * fs.sector_size + start * width)
+        raw = fs.fh.read(count * width)
+        if len(raw) < count * width:
+            return False
+        if bits == 16:
+            return not any(raw)
+        return not any(value & 0x0FFFFFFF for value in struct.unpack(f"<{count}I", raw))
+    try:
+        return all(fs.fat.get(c) == 0 for c in range(start, start + count))
+    except Exception:
+        return False
+
+
+def cluster_is_free(fs, cluster: int) -> bool:
+    return run_is_free(fs, cluster, 1)
+
+
+def first_clusters(fs, hi: int, lo: int) -> list[int]:
+    """Where a deleted entry's contents may start: its first cluster, or on FAT32 with the high 16 bits cleared, each
+    cluster below the end of the data area with those low 16 bits."""
+    if hi or getattr(fs.fat, "bits_per_entry", 0) < 28 or data_clusters(fs) <= 0x10000:
+        return [(hi << 16) | lo]
+    return [c for c in range(lo, data_clusters(fs), 0x10000) if c >= 2][:MAX_CANDIDATES]
+
+
+def _dot_names(fs, cluster: int) -> bool:
+    """Whether a free cluster begins with the "." entry of a directory at that cluster (all 32 bits of it)."""
+    start = cluster_offset(fs, cluster)
+    if start is None or not cluster_is_free(fs, cluster):
+        return False
+    fs.fh.seek(start)
+    dot = fs.fh.read(64)
+    if len(dot) < 64 or dot[:11] != b".          " or not dot[11] & ATTR_DIRECTORY or dot[32:34] != b"..":
+        return False
+    return (struct.unpack_from("<H", dot, 20)[0] << 16 | struct.unpack_from("<H", dot, 26)[0]) == cluster
+
+
+# -- entries -------------------------------------------------------------------------------------
+
+class Deleted:
+    """One deleted entry, shaped like a dissect.fat DirectoryEntry for the index walk (index._walk)."""
+
+    cdexp_deleted = True
+
+    def __init__(self, fs, slot: bytes, name: dict, offset: int):
+        from dissect.fat.fat import dostimestamp
+
+        self.fs, self.offset = fs, offset
+        self.attributes = slot[11]
+        lead = (name["first_char"] or "?").encode("cp437", "replace")[:1]     # "?" when the first character is lost
+        self.short_name = _short_text(lead + slot[1:11], slot[12])
+        self.filename = self.name = name["long_name"] or self.short_name
+        self._name = name
+        hi, = struct.unpack_from("<H", slot, 20)
+        lo, size = struct.unpack_from("<HI", slot, 26)
+        self._size = size
+        # Only an entry Windows marked deleted had its high 16 bits cleared; one inside a deleted directory, left as
+        # it was, still has all 32.
+        self.candidates = [(hi << 16) | lo] if slot[0] != DELETED else (first_clusters(fs, hi, lo) if hi or lo else [0])
+        self.cluster = self.candidates[0] if len(self.candidates) == 1 else None
+        self.cluster_from = "the entry" if len(self.candidates) == 1 else None
+        if self.is_directory() and self.cluster is None:     # its "." entry has the high 16 bits too
+            found = [c for c in self.candidates if _dot_names(fs, c)]
+            if len(found) == 1:
+                self.cluster, self.cluster_from = found[0], "its own \".\" entry, which keeps all 32 bits"
+        crt_tenth, crt_time, crt_date, acc_date = struct.unpack_from("<BHHH", slot, 13)
+        wrt_time, wrt_date = struct.unpack_from("<HH", slot, 22)
+
+        def stamp(value, tenth=0):
+            try:
+                return dostimestamp(value, tenth)
+            except (ValueError, OverflowError):
+                return None
+        # As dissect.fat gives a live entry's (index._time reads these the same way).
+        self.ctime = stamp((crt_date << 16) | crt_time, crt_tenth) if crt_date and crt_time else datetime(1980, 1, 1)
+        self.atime = stamp(acc_date << 16) if acc_date else datetime(1980, 1, 1)
+        self.mtime = stamp((wrt_date << 16) | wrt_time)
+
+    @property
+    def size(self) -> int:
+        return 0 if self.is_directory() else self._size
+
+    def is_directory(self) -> bool:
+        return bool(self.attributes & ATTR_DIRECTORY)
+
+    def is_volume_id(self) -> bool:
+        return bool(self.attributes & ATTR_VOLUME_ID) and not self.is_directory()
+
+    def contents(self) -> str:
+        """What can be said of the contents (READABLE, IN_USE, AMBIGUOUS, OUTSIDE or EMPTY)."""
+        if self.is_directory():
+            return "directory"
+        return contents_state(self.fs, self.candidates, self._size)
+
+    def recovery(self) -> dict:
+        """How far to trust this entry: kept beside the index row (its JSON column), shown by stat and the GUI."""
+        found = {"name_from": NAME_FROM_LONG if self._name["long_name"] else NAME_FROM_SHORT,
+                 "long_name": self._name["long_name_status"], "first_char": self._name["first_char_status"],
+                 "cluster": self.cluster, "contents": self.contents()}
+        if len(self.candidates) > 1:
+            found["cluster_candidates"] = self.candidates[:16]
+            found["cluster_from"] = self.cluster_from or ("unknown: its high 16 bits are 0, as Windows leaves them "
+                                                          "when it deletes on FAT32")
+        return found
+
+    def extra(self) -> dict:
+        return {"fat_short": self.short_name, "fat_deleted": self.recovery()}
+
+    def children(self):
+        """(entry, volume offset of its 8.3 entry) of a deleted directory, from its first cluster: only when that
+        cluster is free and still begins with "." naming it (anything else there now belongs to something else)."""
+        if not self.is_directory() or self.cluster is None or not _dot_names(self.fs, self.cluster):
+            return
+        start = cluster_offset(self.fs, self.cluster)
+        self.fs.fh.seek(start)
+        data = self.fs.fh.read(self.fs.cluster_size)
+        yield from scan(self.fs, data, lambda position: start + position, everything=True)
+
+
+def contents_state(fs, candidates: list[int], size: int) -> str:
+    if size == 0:
+        return EMPTY
+    if len(candidates) > 1:
+        return AMBIGUOUS
+    if cluster_offset(fs, candidates[0]) is None:
+        return OUTSIDE
+    needed = -(-size // fs.cluster_size)
+    return READABLE if run_is_free(fs, candidates[0], needed) else IN_USE
+
+
+def scan(fs, data: bytes, offset_of, everything: bool = False):
+    """(Deleted, volume offset of its 8.3 entry) for each deleted entry in a directory's bytes, in order. With
+    `everything` (a deleted directory's cluster), entries not marked deleted are deleted too, as their directory is."""
+    pieces: list[bytes] = []          # the long-name entries just before this slot
+    for position in range(0, min(len(data), MAX_DIRECTORY) - 31, 32):
+        slot = data[position:position + 32]
+        first, attributes = slot[0], slot[11]
+        if first == 0:
+            break                     # the end of the directory: nothing after it was ever written
+        if attributes == ATTR_LONG_NAME:
+            if first == DELETED or everything:
+                pieces.append(slot)
+            else:
+                pieces.clear()        # a live file's long name
+            continue
+        if (first != DELETED and not everything) or slot[:2] in (b". ", b"..") or \
+                (attributes & ATTR_VOLUME_ID and not attributes & ATTR_DIRECTORY):
+            pieces.clear()
+            continue
+        name = recover_name(slot, pieces, kept=first != DELETED)
+        pieces.clear()
+        entry = Deleted(fs, slot, name, offset_of(position))
+        yield entry, entry.offset
+
+
+def recover_name(slot: bytes, pieces: list, kept: bool) -> dict:
+    """The long name and the 8.3 name's first character, from the long-name entries before `slot`, with how each was
+    found: {"long_name", "long_name_status", "first_char", "first_char_status"}. `kept`: the 8.3 entry still has its
+    first character (an entry inside a deleted directory)."""
+    if kept:
+        name11 = (b"\xe5" if slot[0] == 0x05 else slot[:1]) + slot[1:11]   # 0x05 stands for a real 0xE5
+        first = name11[:1].decode("cp437")
+        candidates, first_status = [first], "kept"
+        checksum = short_checksum(name11)
+    else:
+        candidates, first_status, checksum = [], "lost", None
+    # Walk back from the 8.3 entry: the nearest piece is the name's first 13 characters. A run ends where the
+    # checksum changes (another file's pieces).
+    run: list[bytes] = []
+    for piece in reversed(pieces):
+        if run and piece[13] != run[0][13]:
+            break
+        run.append(piece)
+    result = {"long_name": None, "long_name_status": "none", "first_char": candidates[0] if kept else None,
+              "first_char_status": first_status}
+    if not run:
+        return result
+    if not kept:
+        candidates = [bytes([c]).decode("cp437") for c in VALID_FIRST
+                      if short_checksum(bytes([c]) + slot[1:11]) == run[0][13]]
+        checksum = run[0][13] if candidates else None
+    if checksum is None or run[0][13] != checksum:
+        result["long_name_status"] = "present, but its checksum does not match the 8.3 entry: not used"
+        return result
+    text = "".join(_long_piece(piece) for piece in run)
+    name, terminated = text.split("\x00", 1)[0].rstrip("\uffff"), "\x00" in text   # a full last piece has none
+    if not name or "/" in name or any(ord(c) < 0x20 for c in name):
+        result["long_name_status"] = "present, but not a valid name: not used"
+        return result
+    result["long_name"] = name
+    result["long_name_status"] = ("checksum matched" if terminated else
+                                  "checksum matched; no terminator, so pieces before the first found may be missing")
+    if not kept:
+        # Windows makes the 8.3 name from the long one (its "basis name"): leading spaces and periods dropped, upper
+        # case, and +,;=[] as _. Its first character giving the checksum ties the long name to this entry; another
+        # character giving it (one of the 180 bytes an 8.3 name may begin with often will) does not.
+        basis = name.lstrip(" .")[:1].upper().translate(str.maketrans("+,;=[]", "______"))
+        guess = basis.encode("cp437", "replace").decode("cp437") if basis else ""
+        if guess in candidates:
+            result["first_char"], result["first_char_status"] = guess, "from the long name, checked by its checksum"
+        else:
+            result["long_name_status"] = (f"checksum matched only with a first character the long name does not give "
+                                          f"({len(candidates)} would): it may be another entry's long name")
+            result["first_char_status"] = "lost (the long name does not give one the checksum allows)"
+    return result
+
+
+# -- orphaned directories ------------------------------------------------------------------------
+
+SCAN_BATCH = 4096       # free clusters checked per batch (one prefetch, one progress line, one chance to cancel)
+FAT_PIECE = 4 << 20     # bytes of the FAT read at a time
+
+
+def free_clusters(fs):
+    """Each free cluster number of the data area, from the first FAT, in order."""
+    bits = getattr(fs.fat, "bits_per_entry", 0)
+    end = data_clusters(fs)
+    if bits not in (16, 32):
+        for c in range(2, end):
+            if fs.fat.get(c) == 0:
+                yield c
+        return
+    width = bits // 8
+    start = fs.bpb.BPB_RsvdSecCnt * fs.sector_size
+    per_piece = FAT_PIECE // width
+    for first in range(0, end, per_piece):
+        count = min(per_piece, end - first)
+        fs.fh.seek(start + first * width)
+        raw = fs.fh.read(count * width)
+        values = struct.unpack(f"<{len(raw) // width}{'H' if width == 2 else 'I'}", raw[:len(raw) // width * width])
+        mask = 0xFFFF if width == 2 else 0x0FFFFFFF
+        for i, value in enumerate(values):
+            if first + i >= 2 and not value & mask:
+                yield first + i
+
+
+def orphan_scan(fs, volume_offset: int | None, prefetch, log):
+    """(cluster, ".." cluster, entries) of every free cluster that begins with a directory's "." entry naming it:
+    the first cluster of a deleted directory. `entries` are (Deleted, offset) as `scan` gives them. `prefetch`
+    (absolute byte ranges) runs before each batch when the volume has a disk offset."""
+    pending: list[int] = []
+    checked = found = 0
+
+    def batch():
+        nonlocal checked, found
+        if prefetch is not None and volume_offset is not None:
+            prefetch([(volume_offset + cluster_offset(fs, c), 64) for c in pending])
+        for c in pending:
+            start = cluster_offset(fs, c)
+            fs.fh.seek(start)
+            head = fs.fh.read(64)
+            if len(head) < 64 or head[:11] != b".          " or not head[11] & ATTR_DIRECTORY or \
+                    head[32:43] != b"..         " or \
+                    (struct.unpack_from("<H", head, 20)[0] << 16 | struct.unpack_from("<H", head, 26)[0]) != c:
+                continue
+            parent = struct.unpack_from("<H", head, 52)[0] << 16 | struct.unpack_from("<H", head, 58)[0]
+            fs.fh.seek(start)
+            data = fs.fh.read(fs.cluster_size)
+            found += 1
+            yield c, parent, list(scan(fs, data, lambda position, start=start: start + position, everything=True))
+        checked += len(pending)
+        log(f"checked {checked} free clusters, {found} directories found")
+        pending.clear()
+
+    for c in free_clusters(fs):
+        pending.append(c)
+        if len(pending) >= SCAN_BATCH:
+            yield from batch()
+    if pending:
+        yield from batch()

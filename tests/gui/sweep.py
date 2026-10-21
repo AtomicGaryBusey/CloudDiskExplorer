@@ -115,6 +115,8 @@ class Sweep:
         with gzip.open(FIXTURES / "exfat.img.gz") as src, open(img / "exfat.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
         _exfat_offsets(img / "exfat.img", "known.txt", bytes([0x80 | 0x70, 0x00, 0x80 | 0x10]))
+        with tarfile.open(FIXTURES / "fat-deleted-windows.tar.xz") as tar:
+            tar.extractall(img / "fatdel", filter="data")
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n")
         self.image_password = json.loads((FIXTURES / "dmg-encrypted.json").read_text())["password"]
         self.chain = (chain / "child" / newest, chain / "vms")
@@ -125,6 +127,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
+                "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
@@ -174,7 +177,8 @@ class Sweep:
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
         for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
-                             ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"),
+                             ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
+                             ("fat-orphan", "0"),
                              *([("mac-real", MAC_MERGED)] if os.environ.get("CDEXP_SWEEP_MAC") else [])):
             self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
         jobs = self.wait_jobs("index")
@@ -434,6 +438,39 @@ class Sweep:
                     and page.get_by_role("row", name=re.compile("known.txt")).count() > 0
                     and page.get_by_role("row", name=re.compile("frag-a.bin")).count() == 0)
 
+    def step_fat_deleted(self, page):
+        self.open_volume(page, "fat-win")
+        page.get_by_text("A long deleted name.txt", exact=True).first.click()
+        page.wait_for_timeout(800)
+        page.get_by_text("First cluster", exact=True).first.scroll_into_view_if_needed()
+        page.wait_for_timeout(300)
+        self.shot(page, "fat-deleted-properties")
+        self.record("fat-deleted", "a deleted FAT32 file shows its 8.3 name, name source and candidate clusters",
+                    page.get_by_text("ALONGD~1.TXT", exact=True).count() > 0
+                    and page.get_by_text(re.compile("Unknown: one of 16391, 81927")).count() > 0
+                    and page.get_by_text(re.compile("Not readable: first cluster ambiguous")).count() > 0)
+        note = page.get_by_text(re.compile("as Windows leaves them when it deletes on FAT32")).first
+        self.record("fat-deleted", "the high-bits note fits the pane (wrapped, not cut off)",
+                    note.count() > 0 and note.evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
+        page.get_by_text("Gone dir", exact=True).first.dblclick()
+        page.wait_for_timeout(1200)
+        page.get_by_text("inner file.txt", exact=True).first.click()
+        page.wait_for_timeout(800)
+        self.shot(page, "fat-deleted-in-a-deleted-directory")
+        self.record("fat-deleted", "a file inside a deleted directory is listed and readable",
+                    page.get_by_text(re.compile("Read as one contiguous run")).count() > 0)
+        self.open_volume(page, "fat-orphan")
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Orphaned directories…").first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "fat-orphans-dialog")
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(4000)
+        self.shot(page, "fat-orphans-results")
+        self.record("fat-deleted", "Orphaned directories finds the child folder Windows left without a parent",
+                    page.get_by_text("secret notes.txt").count() > 0 and page.get_by_text(re.compile(r"\b2 row\(s\)")).count() > 0)
+
     def step_mac_real(self, page):
         """CDEXP_SWEEP_MAC=<a macOS system disk>: the Mac as it boots, and inode numbers past 2^53 (a browser rounded
         them, and Properties and exports of system files then failed with "not found")."""
@@ -645,7 +682,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "fat_deleted", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

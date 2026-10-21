@@ -285,6 +285,81 @@ def run_mlog(session, opts, log) -> Result:
     return result
 
 
+# -- fat-orphans ------------------------------------------------------------------------------------
+
+ORPHAN_COLUMNS = ["directory", "parent", "name", "kind", "size", "first_cluster", "data_offset", "contents", "name_from",
+                  "created", "modified", "accessed", "entry_offset"]
+
+
+def run_fat_orphans(session, opts, log) -> Result:
+    """FAT: deleted directories no directory names any more, found by the "." entry at the start of a free cluster
+    (fatdeleted.orphan_scan), with what each still lists. Reads the first 64 bytes of every free cluster."""
+    import struct
+
+    from . import fatdeleted
+    from .index import _time
+
+    if session.volume.fs_type != "fat":
+        raise SystemExit("fat-orphans works on FAT volumes only")
+    fs = session.volume.fs
+    # Directories the index already reaches: the root, the live ones, and the deleted ones a directory still names.
+    known = {0: "/", getattr(fs.bpb, "BPB_RootClus", 0) or 0: "/"} if getattr(fs.fat, "bits_per_entry", 0) >= 28 \
+        else {0: "/"}
+    for ref, path, deleted, extra in session.index.db.execute(
+            "SELECT ref, path, deleted, ntfs FROM entries WHERE kind = 'dir' AND ref IS NOT NULL"):
+        if deleted:
+            cluster = (json.loads(extra or "{}").get("fat_deleted") or {}).get("cluster")
+        else:
+            fs.fh.seek(ref)
+            raw = fs.fh.read(32)
+            cluster = struct.unpack_from("<H", raw, 20)[0] << 16 | struct.unpack_from("<H", raw, 26)[0] \
+                if len(raw) == 32 else None
+        if cluster:
+            known.setdefault(cluster, f"{path} (deleted)" if deleted else path)
+    log("reading the FAT for free clusters")
+    place = session.volume.offset if session.volume.is_contiguous else None
+    found = [(c, parent, entries) for c, parent, entries in
+             fatdeleted.orphan_scan(fs, place, getattr(session.disk, "prefetch_ranges", None), log) if c not in known]
+    orphans = {c for c, _, _ in found}
+    result = Result("fat-orphans", [(c, c.replace("_", " ")) for c in ORPHAN_COLUMNS], [], {})
+
+    def parent_name(cluster):
+        if cluster in known:
+            return known[cluster]
+        return f"orphan@{cluster}" if cluster in orphans else f"cluster {cluster} (no directory found there)"
+
+    def rows():
+        for cluster, parent, entries in found:
+            yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": "", "kind": "dir",
+                   "size": None, "first_cluster": cluster, "data_offset": fatdeleted.cluster_offset(fs, cluster),
+                   "contents": "directory", "name_from": None,
+                   "created": None, "modified": None, "accessed": None,
+                   "entry_offset": fatdeleted.cluster_offset(fs, cluster)}
+            for entry, offset in entries:
+                recovery = entry.recovery()
+                yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": entry.name,
+                       "kind": "dir" if entry.is_directory() else "file", "size": entry.size,
+                       "first_cluster": entry.cluster if entry.cluster is not None else
+                       "|".join(map(str, entry.candidates[:16])),
+                       # Where `cdexp read -v LABEL DATA_OFFSET SIZE` finds the contents (as one contiguous run)
+                       "data_offset": fatdeleted.cluster_offset(fs, entry.cluster) if entry.cluster else None,
+                       "contents": recovery["contents"], "name_from": recovery["name_from"],
+                       "created": cli._time_full(_time(entry, "ctime")), "modified": cli._time_full(_time(entry, "mtime")),
+                       "accessed": cli._time_full(_time(entry, "atime")), "entry_offset": offset}
+        result.summary["orphaned_directories"] = len(found)
+        result.notes.append(f"{len(found)} orphaned directories (deleted, and named by no directory still on the "
+                            f"volume); each is read from its first cluster only, as its FAT chain was freed")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(ORPHAN_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in ORPHAN_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- logfile ----------------------------------------------------------------------------------------
 
 LOGFILE_COLUMNS = ["lsn", "transaction", "redo", "undo", "record", "attribute", "path", "now", "created",

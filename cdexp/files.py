@@ -269,6 +269,8 @@ def _open_fat(fs, entry):
         raise ContentsUnavailable(f"FAT entry {entry['path']} has no directory entry position; rebuild the index")
     fs.fh.seek(entry["ref"])
     raw = fs.fh.read(32)
+    if entry["deleted"] and len(raw) == 32:
+        return _open_fat_deleted(fs, entry, raw), [], 1
     if len(raw) < 32 or raw[0] in (0x00, 0xE5):
         raise ContentsUnavailable(f"no FAT directory entry at volume offset {entry['ref']}")
     dirent = c_fat.Dirent(raw)
@@ -277,6 +279,36 @@ def _open_fat(fs, entry):
     cluster = (dirent.DIR_FstClusHI << 16) | dirent.DIR_FstClusLO
     size = dirent.DIR_FileSize
     return RunlistStream(fs.data_stream, _fat_runs(fs, cluster, size), size, fs.cluster_size), [], 1
+
+
+def _open_fat_deleted(fs, entry, raw: bytes):
+    """A deleted FAT file (fatdeleted.py): its FAT chain was freed, so its clusters are read as one contiguous run from
+    the first cluster its entry still names, and only while every one of them is still free. A fragmented file read
+    this way is wrong past its first fragment, which nothing on the volume can tell."""
+    from dissect.util.stream import RunlistStream
+
+    from . import fatdeleted
+
+    if raw[11] & 0x10:
+        return io.BytesIO(b"")
+    hi, = struct.unpack_from("<H", raw, 20)
+    lo, size = struct.unpack_from("<HI", raw, 26)
+    candidates = [(hi << 16) | lo] if raw[0] != fatdeleted.DELETED else \
+        (fatdeleted.first_clusters(fs, hi, lo) if hi or lo else [0])
+    state = fatdeleted.contents_state(fs, candidates, size)
+    if state == fatdeleted.EMPTY:
+        return io.BytesIO(b"")
+    if state == fatdeleted.READABLE:
+        return RunlistStream(fs.data_stream, [(candidates[0] - 2, -(-size // fs.cluster_size))], size, fs.cluster_size)
+    if state == fatdeleted.AMBIGUOUS:
+        places = ", ".join(f"{c} (byte {fatdeleted.cluster_offset(fs, c)})" for c in candidates[:8])
+        raise ContentsUnavailable(f"deleted file {entry['path']}: the high 16 bits of its first cluster are 0, as "
+                                  f"Windows leaves them when it deletes a file on FAT32 (it clears them), so it starts "
+                                  f"at one of {len(candidates)} clusters ({places}"
+                                  f"{', ...' if len(candidates) > 8 else ''}); read those places with `cdexp read -v "
+                                  f"LABEL OFFSET {size}` to tell")
+    raise ContentsUnavailable(f"deleted file {entry['path']}: {state} (from cluster {candidates[0]}, "
+                              f"{-(-size // fs.cluster_size)} clusters), so its old contents cannot be read from there")
 
 
 def _fat_runs(fs, cluster: int, size: int) -> list[tuple[int, int]]:

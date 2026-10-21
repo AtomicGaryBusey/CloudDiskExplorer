@@ -32,6 +32,20 @@ export interface Entry {
   attributes?: string[] | null;
   /** exFAT: the UTC offset each time was recorded at, in minutes east of UTC; null: recorded without one. */
   utc_offsets?: { btime: number | null; mtime: number | null; atime: number | null };
+  /** FAT: a deleted entry's recovery and how far to trust it: its 8.3 name ("?" for a lost first character), where
+   * its name came from, the long-name checksum result, the first cluster (null when FAT32 cleared its high 16 bits and
+   * the candidates leave it open), and `contents`: "contiguous and free" (read on that assumption), "clusters in use
+   * again", "first cluster ambiguous", "first cluster outside the data area", "empty" or "directory". */
+  fat_recovery?: {
+    short_name: string | null;
+    name_from: string;
+    long_name: string;
+    first_char: string;
+    cluster: number | null;
+    cluster_candidates?: number[];
+    cluster_from?: string;
+    contents: string;
+  };
   /** NTFS reparse point type, e.g. "symlink (0xa000000c)". */
   reparse?: string | null;
   /** Only in search results: this result is the entry's NTFS alternate data stream of this name. */
@@ -182,6 +196,7 @@ export type AnalysisKind =
   | "logfile"
   | "dedup"
   | "mlog"
+  | "fat-orphans"
   | "timeline"
   | "collect"
   | "diff"

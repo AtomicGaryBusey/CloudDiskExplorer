@@ -180,6 +180,38 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
           }
         />
       )}
+      {entry.fat_recovery && (
+        <>
+          <Prop name="8.3 name" value={printable(entry.fat_recovery.short_name ?? "")} mono />
+          <Prop name="Name from" value={`${entry.fat_recovery.name_from}; long name entries: ${entry.fat_recovery.long_name}`} prose />
+          <Prop
+            name="First cluster"
+            value={
+              entry.fat_recovery.cluster === null
+                ? `Unknown: one of ${(entry.fat_recovery.cluster_candidates ?? []).join(", ")}`
+                : String(entry.fat_recovery.cluster)
+            }
+            mono
+            warn={entry.fat_recovery.cluster_from && entry.fat_recovery.cluster === null ? "The high 16 bits of the first cluster are 0, as Windows leaves them when it deletes on FAT32" : undefined}
+          />
+          {entry.kind === "file" && entry.fat_recovery.contents !== "empty" && (
+            <Prop
+              name="Contents"
+              prose
+              value={
+                entry.fat_recovery.contents === "contiguous and free"
+                  ? "Read as one contiguous run from the first cluster (all its clusters are free)"
+                  : `Not readable: ${entry.fat_recovery.contents}`
+              }
+              warn={
+                entry.fat_recovery.contents === "contiguous and free"
+                  ? "The FAT chain was freed: a fragmented file is wrong after its first fragment."
+                  : undefined
+              }
+            />
+          )}
+        </>
+      )}
       {entry.link && <Prop name="Link target" value={printable(entry.link)} mono copy={entry.link} />}
       {entry.attributes && entry.attributes.length > 0 && (
         <Prop

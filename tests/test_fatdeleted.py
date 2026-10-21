@@ -1,0 +1,175 @@
+"""Deleted FAT entries (cdexp/fatdeleted.py): 0xE5 entries and deleted directories in the index, their contents read
+from free contiguous clusters, FAT32's cleared high cluster bits, and orphaned directories (cdexp fat-orphans).
+
+The volumes are Windows 11's own (tests/fixtures/make-fat-deleted-windows.ps1, make-fat-orphan-windows.ps1): files
+deleted by Windows after their data was flushed, a FAT32 image kept before the deletions too, and a directory left
+with no parent when Windows reused its parent's cluster."""
+
+import json
+import struct
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, fatdeleted, files
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+LONG = b"deleted contents " * 1000
+
+
+@pytest.fixture(scope="module")
+def windows(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("fatdel")
+    with tarfile.open(FIXTURES / "fat-deleted-windows.tar.xz") as tar:
+        tar.extractall(folder, filter="data")
+    return folder
+
+
+def _out(capsysbinary) -> str:
+    return capsysbinary.readouterr().out.decode()
+
+
+def _err(capsysbinary) -> str:
+    return capsysbinary.readouterr().err.decode()
+
+
+def _paths(capsysbinary, image) -> set:
+    cli.main(["find", "--deleted-only", str(image), "*"])
+    return {line.split("  /", 1)[1].rsplit("  @", 1)[0] for line in _out(capsysbinary).splitlines() if "  /" in line}
+
+
+def _cat(image, path, capsysbinary) -> bytes:
+    cli.main(["cat", str(image), path])
+    return capsysbinary.readouterr().out
+
+
+def test_windows_fat16_deletions(env, windows, capsysbinary):
+    image = windows / "windel-FAT.vhd"
+    assert _paths(capsysbinary, image) == {"A long deleted name.txt", "?HORT.TXT", "?ower.txt", "Gone dir",
+                                     "Gone dir/B.TXT", "Gone dir/inner file.txt"}
+    assert _cat(image, "/A long deleted name.txt", capsysbinary) == LONG
+    assert _cat(image, "/?HORT.TXT", capsysbinary) == b"short"
+    assert _cat(image, "/?ower.txt", capsysbinary) == b"lower"          # lower case kept from DIR_NTRes
+    assert _cat(image, "/Gone dir/inner file.txt", capsysbinary) == b"inside"
+    cli.main(["stat", str(image), "/A long deleted name.txt"])
+    out = _out(capsysbinary)
+    assert "ALONGD~1.TXT (first character from the long name, checked by its checksum)" in out
+    assert "long name entries: checksum matched" in out and "contiguous run" in out
+    cli.main(["stat", str(image), "/?HORT.TXT"])
+    assert "?HORT.TXT (first character lost)" in _out(capsysbinary)
+
+
+def test_windows_clears_fat32s_high_cluster_bits(env, windows, capsysbinary):
+    before = (windows / "windel-FAT32-before.vhd").read_bytes()
+    after = (windows / "windel-FAT32.vhd").read_bytes()
+    at = before.find(b"LONGD~1TXT") - 1
+    assert before[at] == ord("A") and after[at] == 0xE5
+    assert struct.unpack_from("<HH", before, at + 20)[0] == 1 and struct.unpack_from("<H", after, at + 20)[0] == 0
+    image = windows / "windel-FAT32.vhd"
+    with pytest.raises(SystemExit):
+        cli.main(["cat", str(image), "/A long deleted name.txt"])
+    err = _err(capsysbinary)
+    assert "starts at one of 2 clusters (16391" in err and "81927" in err
+    cli.main(["stat", str(image), "/A long deleted name.txt"])
+    out = _out(capsysbinary)
+    assert "candidates 16391, 81927" in out and "not readable: the first cluster is one of the candidates" in out
+    # The second candidate holds it, as `cdexp read` shows: the place the 'before' entry named.
+    cli.main(["stat", str(image), "/A long deleted name.txt"])
+    capsysbinary.readouterr()
+    part = struct.unpack_from("<I", after, 446 + 8)[0] * 512
+    bps, spc, reserved, nfats = struct.unpack_from("<HBHB", after, part + 11)
+    fat_size, = struct.unpack_from("<I", after, part + 36)
+    offset = (reserved + nfats * fat_size) * bps + (81927 - 2) * bps * spc
+    cli.main(["read", "-v", "0", str(image), str(offset), str(len(LONG))])
+    assert capsysbinary.readouterr().out == LONG
+    # A deleted directory's own "." entry keeps all 32 bits: its contents are found.
+    assert _cat(image, "/Gone dir/inner file.txt", capsysbinary) == b"inside"
+    cli.main(["stat", str(image), "/Gone dir"])
+    assert "its own \".\" entry, which keeps all 32 bits" in _out(capsysbinary)
+
+
+def test_orphaned_directory(env, windows, capsysbinary):
+    image = windows / "winorph.vhd"
+    assert _paths(capsysbinary, image) == {"Parent folder"}     # its cluster is in use again: nothing below it reachable
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    rows = [json.loads(line) for line in _out(capsysbinary).splitlines()]
+    assert [r["name"] for r in rows] == ["", "secret notes.txt"]
+    assert all(r["directory"] == "orphan@5" and r["parent"] == "/Parent folder (deleted)" for r in rows)
+    secret = rows[1]
+    assert secret["contents"] == fatdeleted.READABLE and secret["size"] == 12 and secret["name_from"] == "long name"
+    data = image.read_bytes()                     # its contents, where the entry says, while that cluster is free
+    part = struct.unpack_from("<I", data, 446 + 8)[0] * 512
+    bps, spc, reserved, nfats, root_entries, _, _, fat_size = struct.unpack_from("<HBHBHHBH", data, part + 11)
+    first_data = (reserved + nfats * fat_size) * bps + root_entries * 32
+    cli.main(["read", "-v", "0", str(image), str(first_data + (secret["first_cluster"] - 2) * bps * spc), "12"])
+    assert capsysbinary.readouterr().out == b"child secret"
+
+
+def _lfn(name: str, checksum: int, order: int) -> bytes:
+    chars = (name.encode("utf-16-le") + b"\x00\x00" + b"\xff\xff" * 13)[:26]
+    return bytes([order]) + chars[:10] + b"\x0f\x00" + bytes([checksum]) + chars[10:22] + b"\x00\x00" + chars[22:26]
+
+
+def _short(name11: bytes, first=0xE5) -> bytes:
+    return bytes([first]) + name11[1:] + b"\x20" + bytes(20)
+
+
+def test_long_name_recovery_rules():
+    name11 = b"REPORT~1DOC"
+    good = fatdeleted.short_checksum(name11)
+    slot = _short(name11)
+    found = fatdeleted.recover_name(slot, [b"\xe5" + _lfn("report.doc", good, 0x41)[1:]], kept=False)
+    assert found["long_name"] == "report.doc" and found["first_char"] == "R" and \
+        found["first_char_status"] == "from the long name, checked by its checksum"
+    wrong = fatdeleted.recover_name(slot, [b"\xe5" + _lfn("other.doc", good ^ 0x55, 0x41)[1:]], kept=False)
+    assert "may be another entry's long name" in wrong["long_name_status"] and wrong["first_char"] is None
+    kept = fatdeleted.recover_name(_short(name11, first=ord("R")), [_lfn("other.doc", good ^ 0x55, 0x41)], kept=True)
+    assert kept["long_name"] is None and "does not match" in kept["long_name_status"]
+    thirteen, basis = "abcdefghijklm", b"ABCDEF~1   "                # fills its piece: no terminator written
+    sum13 = fatdeleted.short_checksum(basis)
+    full = fatdeleted.recover_name(_short(basis), [b"\xe5" + _lfn(thirteen, sum13, 0x41)[1:13] + bytes([sum13]) +
+                                                   thirteen.encode("utf-16-le")[10:22] + b"\x00\x00" +
+                                                   thirteen.encode("utf-16-le")[22:26]], kept=False)
+    assert full["long_name"] == thirteen and "may be missing" in full["long_name_status"]
+    alone = fatdeleted.recover_name(slot, [], kept=False)
+    assert alone == {"long_name": None, "long_name_status": "none", "first_char": None, "first_char_status": "lost"}
+
+
+def test_an_older_fat_index_is_rebuilt(env, windows, capsysbinary):
+    from cdexp.index import open_index
+
+    image = windows / "windel-FAT.vhd"
+    cli.main(["index", str(image)])
+    capsysbinary.readouterr()
+    path = next(Path(cli.CACHE).rglob("index-0.sqlite"))
+    index = open_index(path)
+    assert index.complete
+    index.db.execute("DELETE FROM meta WHERE key = 'fat_reader'")
+    index.db.commit()
+    assert not index.complete                                   # built before deleted entries were indexed
+
+
+def test_gui_recovery_fields_and_the_orphan_analysis(server, windows):
+    server.json("POST", "/api/disks", {"name": "w", "url": str(windows / "windel-FAT32.vhd")}, expect=201)
+    job = server.json("POST", vol_url("w", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    entry = server.json("GET", vol_url("w", "0", "entry", path="/A long deleted name.txt"))
+    recovery = entry["fat_recovery"]
+    assert entry["deleted"] and recovery["short_name"] == "ALONGD~1.TXT" and recovery["cluster"] is None
+    assert recovery["cluster_candidates"] == [16391, 81927] and recovery["contents"] == fatdeleted.AMBIGUOUS
+    response, raw = server.request("GET", vol_url("w", "0", "download", path="/A long deleted name.txt"))
+    assert response.status == 502 and b"one of 2 clusters" in raw
+    server.json("POST", "/api/disks", {"name": "o", "url": str(windows / "winorph.vhd")}, expect=201)
+    job = server.json("POST", vol_url("o", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    job = server.json("POST", vol_url("o", "0", "analysis/fat-orphans"), {}, expect=202)["job"]
+    done = server.wait_job(job["id"])
+    assert done["status"] == "done", done
+    page = server.json("GET", f"/api/jobs/{job['id']}/result")
+    assert [r["name"] for r in page["rows"]] == ["", "secret notes.txt"]
+    response, raw = server.request("POST", vol_url("w", "0", "analysis/fat-orphans"), {})
+    assert response.status == 202
+    info = server.json("GET", "/api/info")
+    assert {"fat-deleted", "fat-orphans"} <= set(info["features"])

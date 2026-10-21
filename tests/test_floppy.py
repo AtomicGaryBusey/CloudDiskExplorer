@@ -45,8 +45,10 @@ def test_floppy_opens_as_a_whole_disk_fat12_volume(size, suffix, env, tmp_path):
         entry = idx.lookup(p)
         assert entry is not None, f"{p!r} missing"
         assert b"".join(files.stream(volume, disk, entry)) == content, p
-    root = {row["name"] for row in idx.children("/")}
+    root = {row["name"] for row in idx.children("/") if not row["deleted"]}
     assert "FLOPPY" not in root and not any(n.startswith("._") for n in root)
+    # The image maker removed macOS's ._ files: they are listed as deleted, as FAT keeps them.
+    assert all(row["deleted"] for row in idx.children("/") if row["name"].startswith("._"))
 
 
 def test_gui_reads_a_floppy(env, server, tmp_path):  # noqa: F811

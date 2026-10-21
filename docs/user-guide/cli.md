@@ -94,6 +94,7 @@ tools.
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
 | [`logfile`](#logfile) | NTFS: list the `$LogFile`: each logged operation, the MFT record it acts on, and the names and times it writes | yes |
 | [`mlog`](#mlog) | ReFS 3.x: list the metadata log as a timeline of creates, renames, moves, hard links and deletes | yes |
+| [`fat-orphans`](#fat-orphans) | FAT: deleted directories no directory names any more, found in free clusters, and what each still lists | yes |
 | [`index-slack`](#index-slack) | NTFS and ReFS: recover deleted, renamed and moved entries from directory index slack (`$I30` on NTFS; node slack and, with `--old-pages`, old directory pages on ReFS) | yes |
 | [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
@@ -638,14 +639,37 @@ How the index is built depends on the filesystem:
 | NTFS | The whole `$MFT`, in one batch of parallel requests (when the volume is contiguous on disk) | Cloud Disk Explorer's own MFT record parser (`cdexp/mftfast.py`) | Yes: MFT records not in use, flagged deleted |
 | ext2/3/4 | Used inode tables, then directory blocks (when contiguous). ext2 and ext3 group descriptors have no unused-inode count, so their whole inode tables are fetched. If the planner fails, the build logs `ext prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.extfs` | No |
 | XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs `xfs prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.xfs` | No |
-| FAT | None | Directory walk with dissect | No |
+| FAT | None | Directory walk with dissect, and Cloud Disk Explorer's own reader of deleted entries (`cdexp/fatdeleted.py`) | Yes: entries marked deleted (0xE5), with the long name rebuilt from its deleted long-name entries, and deleted directories whose first cluster is still free. See [Deleted FAT entries](#deleted-fat-entries). Directories no directory names any more: [`fat-orphans`](#fat-orphans) |
 | ISO 9660, Joliet, Rock Ridge | None (directory records are read when the image is opened) | pycdlib (`cdexp/optical.py`) | No |
-| UDF | None | Cloud Disk Explorer's own reader (`cdexp/udf.py`) | Yes: file identifiers marked deleted. If their file entry is gone, only the name is listed. |
+| UDF | None | Cloud Disk Explorer's own reader (`cdexp/udf.py`) | Yes: file identifiers marked deleted. If their file entry is gone, their address was cleared (Windows clears it) or the entry there belongs to another file (its unique ID differs), only the name is listed. Older versions of directories left on write-once media are not walked yet. |
 | HFS+ | None | libfshfs (`cdexp/apple.py`) | No |
 | APFS | None | dissect.apfs (`cdexp/apple.py`) | No |
 | exFAT | None | Cloud Disk Explorer's own reader (`cdexp/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters (which may have been reused); fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are listed but not entered. |
 | ReFS | ReFS 3.x: the root page of every directory's table (listed in the object table) in one batch of parallel requests, then their child pages level by level (when contiguous). ReFS 1.x: none | Cloud Disk Explorer's own reader (`cdexp/refs`) | Yes: entries still in the directory pages' node slack (see [index-slack on ReFS](#index-slack-on-refs)) |
 | Archives; Amiga and Commodore disks | None (the archive's file list is read when it is opened) | Cloud Disk Explorer's own readers (`cdexp/archive`) | Commodore disks only: scratched files |
+
+#### Deleted FAT entries
+
+Deleting a file on FAT overwrites the first byte of its directory entries with 0xE5 and frees its clusters in the
+FAT; the rest of the entry stays until the slot is reused. The index lists such entries as deleted:
+
+- **Names.** The long name is rebuilt from the deleted long-name entries before the 8.3 entry when their checksum
+  matches it with the first character the long name itself gives (Windows makes the 8.3 name from the long one);
+  then the 8.3 name's lost first character is restored too. An 8.3-only name keeps a `?` for it (`?HORT.TXT`).
+  `stat` (and the GUI's properties) say where the name came from and how well it checks: a long name that matches
+  only with another first character is shown but flagged as possibly another entry's.
+- **Contents.** The FAT chain is gone, so a deleted file is read as one contiguous run from its first cluster, and
+  only while every cluster of that run is still free; a fragmented file read this way is wrong after its first
+  fragment, which nothing on the volume can show. Files whose clusters are in use again are listed but not read.
+- **FAT32.** Windows clears the high 16 bits of the first cluster when it deletes a file (checked on Windows 11). On a
+  volume of more than 65535 clusters such a file could start at any of several clusters 65536 apart: `stat` lists
+  them, `cat` refuses with their byte offsets, and [`read`](#read) shows what is there. A deleted directory is not
+  affected: its own `.` entry keeps all 32 bits.
+- **Deleted directories** are entered when their first cluster is free and still begins with a `.` entry naming it
+  (only that first cluster: the rest of the chain is gone). Windows leaves the entries inside such a directory
+  unmarked when it deletes a tree; they are listed as deleted, with their first characters.
+- Windows writes a file's data lazily: a file deleted moments after it was written may never have reached the disk,
+  and its clusters then hold whatever was there before.
 
 "Contiguous" means the volume has an absolute offset on the disk: a partition, a linear LVM
 volume in one segment, a BitLocker volume, or a LUKS volume on one of these (its offset is shifted
@@ -1823,6 +1847,34 @@ could describe terabytes.
 On test volumes from Windows Server 2012 R2, 2016, 2019, 2022 and 2025 with garbage collection turned off, three deleted
 files and a file overwritten and optimized again were all rebuilt, each matching the hash Windows gave it before
 (`tests/test_dedup.py`; [findings](../findings/data-deduplication.md#what-the-chunk-store-keeps-after-a-delete)).
+
+### fat-orphans
+
+FAT: find deleted directories that no directory names any more, and list what each still holds.
+
+```
+cdexp fat-orphans [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+A directory's first cluster begins with its `.` entry (naming that cluster) and its `..` entry (naming its parent).
+When a directory and its parent are deleted and the parent's own entry or cluster is reused, nothing leads to the
+directory any more, but its cluster still holds its entries. `fat-orphans` reads the start of every free cluster,
+keeps those that begin with a `.` entry naming themselves, leaves out the deleted directories the index already
+reaches, and lists each one (`orphan@CLUSTER`, `name` empty) and then its entries, read as
+[deleted entries](#deleted-fat-entries) are: name, kind, size, first cluster, `contents`
+(`contiguous and free` or why not), how the name was found, times, and the byte offset of the entry. `parent` is the
+directory `..` names when the volume still knows it (the root, a live directory, or a deleted one with `(deleted)`),
+another orphan (`orphan@N`), or the bare cluster number.
+
+It reads the first 64 bytes of every free cluster (in batches, with progress), which on a large remote volume means
+reading across all of its free space; only the first cluster of each directory is read. In the GUI it is
+**Analyze > Orphaned directories…**. Lost directories whose clusters are still allocated (what chkdsk turns into
+`FOUND.000`) are not looked for yet.
+
+```sh
+cdexp fat-orphans usb01
+cdexp fat-orphans usb01 --format json -o orphans.jsonl
+```
 
 ### mlog
 

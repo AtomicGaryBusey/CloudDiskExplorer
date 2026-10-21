@@ -1056,7 +1056,46 @@ attached. All matched.
 - **NTFS serial**: read from the boot sector's bytes and shown as `vol` (low 32 bits) and `fsutil` (64 bits) print
   it; not yet compared with Windows' own output on the same volume (TODO).
 
-## 45. Open questions
+## 45. Deleted FAT entries (2026-10-21)
+
+dissect.fat skips 0xE5 entries, so FAT volumes had no deleted entries at all. `cdexp/fatdeleted.py` reads them from
+each directory's bytes. Windows 11 made and deleted the test volumes (`tests/fixtures/make-fat-*-windows.ps1`):
+
+- **Windows clears FAT32's high cluster word.** The same entry before and after deletion: `A LONGD~1TXT`, cluster high
+  1, low 16391, then `0xE5`, high 0, low 16391; the data stayed at cluster 81927. On volumes of more than 65535
+  clusters the first cluster is then ambiguous; the file is listed with its candidates and not read. A deleted
+  directory is resolved by its own `.` entry, whose 32 bits are untouched (on the same volume: candidates 16427 and
+  81963, `.` says 81963).
+- **Lazy writes.** The first run deleted files a moment after writing them: their clusters held zeros, the data never
+  having left the cache. With `Write-VolumeCache` before deleting, the data was on the volume. Deleted files on real
+  evidence can have the same gap.
+- **Recursive delete.** `Remove-Item -Recurse` left the entries inside the deleted directory unmarked (first
+  characters intact), only the directory's own entry 0xE5.
+- **Orphans.** After deleting `Parent folder\Child folder` and creating files, Windows reused the parent's first
+  cluster (cluster 4: System Volume Information's data) while `Child folder` (cluster 5) stayed free with its `.`,
+  its `..` naming cluster 4 and its deleted file: what `fat-orphans` finds, with `parent` the deleted
+  `/Parent folder` whose entry still names cluster 4.
+- **Long names.** For a deleted entry the first character is unknown, and about two thirds of the 256 byte values can
+  begin an 8.3 name, so a long-name checksum almost always matches *some* first character. The name is tied to the
+  entry only when the first character the long name gives (Windows' basis name) produces the checksum; otherwise it
+  is shown, flagged as possibly another entry's.
+- **CFReDS Data Leakage rm#2** (a 4 GB stick reformatted with one FAT32 partition, FSInfo: 261119 of 261120
+  clusters free; read over HTTP). `fat-orphans` found seven directories in free clusters: the tree the MCP server's
+  agent had found by reading raw bytes (`design`, `pricing decision`, `progress`, `proposal`, `technical review`
+  under cluster 3, 17 files) and a `desktop.ini`. Each file starts with its format's signature where its entry says, and the agent's check
+  holds: `diary_#3p.txt` (cluster 25360, 325120 bytes) ends at disk byte 108451328, where its OLE directory ends. The
+  entries inside a deleted directory keep their high 16 bits (Windows did not mark them deleted), so only 0xE5
+  entries are treated as ambiguous; the first version treated all of them so and read none.
+- **UDF, CFReDS Data Leakage rm#3** (a DVD±RW written by Windows, UDF 2.01, integrity open). Its ten deleted folders
+  had the same times, the volume's creation time: Windows clears a deleted identifier's address to (0, 0, 0), which is
+  partition block 0, the root directory's file entry (unique ID 0), and the reader took that entry's times. A deleted
+  identifier with a cleared address, or one whose entry's unique ID differs from the identifier's (ECMA-167 4/14.9.20;
+  the FID's ICB carries it, UDF 2.3.4.3), is now listed by name alone. The folders' contents are in earlier
+  directory versions left on the disc, which the reader does not walk yet.
+- macOS's msdos driver, the other writer tried, writes AppleDouble `._` files beside each file, which took the freed
+  clusters in the orphan scenario; its deletions otherwise read the same way.
+
+## 46. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

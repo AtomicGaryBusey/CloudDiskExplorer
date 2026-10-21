@@ -53,6 +53,11 @@ SCHEMA_VERSION = "17"  # 17: APFS date_added (added), and APFS times to the nano
 VSS_READER = "2"
 # exFAT volumes indexed by this version of _build_exfat. 1: each entry's recorded UTC offsets in the ntfs column.
 EXFAT_READER = "1"
+# FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py).
+FAT_READER = "1"
+# UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
+# now belongs to another file, is listed by name alone (it had been given that other entry's times).
+UDF_READER = "1"
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 
@@ -127,11 +132,15 @@ class Index:
     @property
     def complete(self) -> bool:
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
-                                    "'vss_reader', 'fs_type', 'exfat_reader')"))
+                                    "'vss_reader', 'fs_type', 'exfat_reader', 'fat_reader', 'udf_reader')"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
             return False   # built before the UTC offsets were indexed: built again (exFAT volumes only)
+        if meta.get("fs_type") == "fat" and meta.get("fat_reader") != FAT_READER:
+            return False   # built before deleted entries were indexed: built again (FAT volumes only)
+        if meta.get("fs_type") == "udf" and meta.get("udf_reader") != UDF_READER:
+            return False   # deleted identifiers given another entry's times: built again (UDF volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
         return "@vss" not in (meta.get("volume") or "") or meta.get("vss_reader") == VSS_READER
 
@@ -229,6 +238,8 @@ class Index:
         info["schema"] = SCHEMA_VERSION
         info["vss_reader"] = VSS_READER
         info["exfat_reader"] = EXFAT_READER
+        info["fat_reader"] = FAT_READER
+        info["udf_reader"] = UDF_READER
         info["built_at"] = str(int(time.time()))
         self.db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)", [(k, str(v)) for k, v in info.items()])
         self.db.commit()
@@ -1031,7 +1042,11 @@ def _children(node):
     """(name, child, ref) for each entry of a directory. `ref` is the inode number, or for FAT (which has none) the
     volume byte offset of the entry's 8.3 directory entry, so files.open_entry reads that exact entry again even
     when several share a name."""
-    if _is_fat(node) and _is_dissect_fat(node):
+    from .fatdeleted import Deleted
+
+    if isinstance(node, Deleted):
+        entries = node.children()          # a deleted directory: what its first cluster still holds
+    elif _is_fat(node) and _is_dissect_fat(node):
         entries = _fat_entries(node)
     elif hasattr(node, "iterdir"):
         entries = ((child, getattr(child, "inum", None)) for child in node.iterdir())
@@ -1054,7 +1069,8 @@ def _is_dissect_fat(node) -> bool:
 
 
 def _fat_entries(directory):
-    """dissect.fat's iterdir, also giving where each entry's 8.3 directory entry is on the volume."""
+    """dissect.fat's iterdir, also giving where each entry's 8.3 directory entry is on the volume; then the deleted
+    entries dissect skips (fatdeleted.py)."""
     from dissect.fat.exceptions import EmptyDirectoryError, LastEmptyDirectoryError
     from dissect.fat.fat import DirectoryEntry, RootDirectory
 
@@ -1062,6 +1078,11 @@ def _fat_entries(directory):
     fh = directory.open()
     fixed_root = isinstance(directory, RootDirectory) and directory.cluster is None   # FAT12/16
     runs = None if fixed_root else directory.dataruns()
+    root_start = (fs.bpb.BPB_RsvdSecCnt + fs.fat_size * fs.bpb.BPB_NumFATs) * fs.sector_size
+
+    def offset_of(position):
+        return root_start + position if fixed_root else _fat_offset(fs, runs, position)
+
     while True:
         try:
             child = DirectoryEntry(fs, fh, directory)
@@ -1070,11 +1091,11 @@ def _fat_entries(directory):
         except (LastEmptyDirectoryError, EOFError):
             break
         position = fh.tell() - 32
-        if fixed_root:
-            offset = (fs.bpb.BPB_RsvdSecCnt + fs.fat_size * fs.bpb.BPB_NumFATs) * fs.sector_size + position
-        else:
-            offset = _fat_offset(fs, runs, position)
-        yield child, offset
+        yield child, offset_of(position)
+    fh.seek(0)
+    from . import fatdeleted
+
+    yield from fatdeleted.scan(fs, fh.read(fatdeleted.MAX_DIRECTORY), offset_of)
 
 
 def _fat_offset(fs, runs, position: int) -> int | None:
@@ -1121,13 +1142,15 @@ def _walk(root, index: Index, log, kind_of) -> dict:
                     link = child.link
                 except Exception:
                     pass
+            deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
             rows.append((
                 child_path, parent_path, name, kind,
                 _safe(lambda: child.size) if kind != "dir" else 0,
-                ref, 0,
+                ref, 1 if deleted else 0,
                 _time(child, "ctime") if _is_fat(child) else _time(child, "crtime"), _time(child, "mtime"),
                 _time(child, "ctime") if not _is_fat(child) else None, _time(child, "atime"),
                 None, None, link,
+                *((None, None, None, json.dumps(child.extra())) if deleted else ()),
             ))
             count += 1
             if kind == "dir":
@@ -1135,6 +1158,8 @@ def _walk(root, index: Index, log, kind_of) -> dict:
                 inum = getattr(child, "inum", None)
                 if inum is None and getattr(child, "cluster", None) is not None:
                     inum = ("cluster", child.cluster)
+                if deleted and (inum in seen or child.cluster is None or not 2 <= child.cluster):
+                    continue     # an older entry of the same directory (renamed, moved), or no cluster: not a loop
                 if inum is not None and inum in seen:
                     loops += 1
                     continue

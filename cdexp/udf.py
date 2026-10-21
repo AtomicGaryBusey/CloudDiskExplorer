@@ -136,6 +136,11 @@ def _note(problems: list, text: str) -> None:
         problems.append("more problems not listed")
 
 
+def _unique_id(fe: bytes) -> int:
+    """A file entry's Unique ID (ECMA-167 4/14.9.20; 4/14.17.22 in an extended file entry)."""
+    return struct.unpack_from("<Q", fe, 200 if _tag(fe) == TAG_EFE else 160)[0]
+
+
 def _tag(raw: bytes) -> int | None:
     """The descriptor tag identifier, if the tag's checksum holds."""
     if len(raw) < 16:
@@ -544,6 +549,7 @@ class UdfFS:
                 break
             characteristics, l_fi = data[pos + 18], data[pos + 19]
             icb = struct.unpack_from("<IIH", data, pos + 20)
+            fid_unique, = struct.unpack_from("<I", data, pos + 32)   # the ICB's implementation use (UDF 2.3.4.3)
             l_iu, = struct.unpack_from("<H", data, pos + 36)
             name_raw = data[pos + 38 + l_iu:pos + 38 + l_iu + l_fi]
             pos += (38 + l_iu + l_fi + 3) & ~3
@@ -553,7 +559,13 @@ class UdfFS:
             deleted = bool(characteristics & CHAR_DELETED)
             child = f"/{name}" if path == "/" else f"{path}/{name}"
             try:
+                if deleted and not icb[0] & 0x3FFFFFFF:
+                    # Windows zeroes a deleted identifier's address: (0, 0, 0) is partition block 0, another entry
+                    # (the root directory's on a Windows disc), whose times and contents are not this file's.
+                    raise UdfError("deleted, its address cleared")
                 child_fe, child_ref = self._file_entry(icb)
+                if deleted and _unique_id(child_fe) & 0xFFFFFFFF != fid_unique:
+                    raise UdfError("deleted, its file entry reused by another file")
             except UdfError:
                 if deleted:  # its file entry is gone or reused: list the name alone
                     out.append(Entry(child, name, "dir" if characteristics & CHAR_DIR else "file", 0,

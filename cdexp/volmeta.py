@@ -137,6 +137,10 @@ def _fat(volume, fields: dict, notes: list) -> None:
                 free, next_free = struct.unpack_from("<II", info, 488)
                 fields["fsinfo_free_clusters"] = None if free == 0xFFFFFFFF else free
                 fields["fsinfo_next_free"] = None if next_free == 0xFFFFFFFF else next_free
+                if free != 0xFFFFFFFF and clusters and clusters - free <= max(2, clusters // 1000):
+                    notes.append(f"FSInfo says {free} of {clusters} clusters are free: the volume is empty or was "
+                                 f"formatted again; what was there before can still be in the free clusters "
+                                 f"(`fat-orphans` finds directories there)")
             else:
                 notes.append(f"the FSInfo sector ({fsinfo}) has no FSInfo signatures")
         if backup and backup != 0xFFFF:
@@ -148,6 +152,9 @@ def _fat(volume, fields: dict, notes: list) -> None:
                              f"{len(differ)} bytes, the first at byte {differ[0] if differ else len(copy)}")
     else:
         root = _at(fh, (reserved + nfats * fatsz) * bps, root_entries * 32)
+    if root and not any(root):
+        notes.append("the root directory reads as zeros: no file system is left here (it was overwritten or wiped), "
+                     "whatever the boot sector says")
     label, deleted = None, []
     for at in range(0, len(root) - 31, 32):
         entry = root[at:at + 32]

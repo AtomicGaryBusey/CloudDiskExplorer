@@ -44,7 +44,8 @@ def test_each_formatters_values(images, name):
     meta = _meta(images / name, LABELS.get(name, "auto"))
     for key, value in EXPECTED[name].items():
         assert meta["fields"].get(key) == value, (name, key, meta)
-    assert not meta["notes"], meta["notes"]
+    # The formatters' volumes are empty: only FSInfo's "all but empty" note may be there.
+    assert all(note.startswith("FSInfo says") for note in meta["notes"]), meta["notes"]
 
 
 def test_what_else_is_read(images):

@@ -5,6 +5,29 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Deleted FAT entries and orphaned FAT directories
+- **Added:** FAT indexes list deleted entries (0xE5) and the contents of deleted directories whose first cluster is
+  still free. Long names are rebuilt from their deleted long-name entries and checked against the 8.3 entry's
+  checksum with the first character the long name gives, which also restores the 8.3 name's lost first character.
+  Contents are read as one contiguous run from the first cluster while all of it is free. Each entry says how far to
+  trust it (`stat`; `fat_recovery` in the GUI API): where its name came from, the checksum result, the first cluster
+  and the state of its contents. FAT indexes are rebuilt once (FAT volumes only).
+- **Found:** Windows 11 clears the high 16 bits of a FAT32 entry's first cluster when it deletes the file (an entry
+  at cluster 81927 kept 16391). On volumes over 65535 clusters such files list their candidate clusters and are not
+  read; deleted directories are resolved by their own `.` entry.
+- **Added:** `cdexp fat-orphans` and the `fat-orphans` analysis (GUI: Analyze > Orphaned directories…): deleted
+  directories that no directory names any more, found by the `.` entry at the start of a free cluster, with what
+  each still lists. Features `fat-deleted` and `fat-orphans`. Checked on volumes Windows 11 made and deleted from
+  (`tests/fixtures/fat-deleted-windows.tar.xz`).
+- **Fixed:** a deleted UDF file identifier whose address Windows had cleared (0, 0, 0), or whose file entry belongs to
+  another file now (the unique IDs differ), was given the times of whatever entry its address named: on CFReDS's Data
+  Leakage rm#3 disc, ten deleted folders all showed the root directory's. They are listed by name alone; UDF indexes
+  are rebuilt once.
+- **Added:** `volinfo` notes on FAT: a volume FSInfo says is all but empty (formatted again: try `fat-orphans`), and a
+  root directory that reads as zeros (no file system left there, whatever its boot sector says).
+- Checked on CFReDS's Data Leakage rm#2 stick: `fat-orphans` finds the reformatted volume's orphaned tree (seven
+  directories and 17 files, the tree an agent had found by reading raw bytes), each file contiguous and free.
+
 ### Volume metadata
 - **Added:** `cdexp volinfo` and `GET /api/disks/{disk}/volumes/{label}/metadata` (feature `volume-metadata`): what a
   volume records about itself, read from its boot sector, superblock or volume descriptors. FAT (subtype by cluster

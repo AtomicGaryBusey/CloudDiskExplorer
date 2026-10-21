@@ -40,6 +40,7 @@ KINDS = {
     "logfile": (NTFS, {"record": None, "format": "csv", "output": None}),
     "dedup": (NTFS, {"extract": None, "max_size": MAX_FILE_SIZE, "format": "csv", "output": None}),
     "mlog": (("refs",), {"format": "csv", "output": None}),
+    "fat-orphans": (("fat",), {"format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
@@ -241,7 +242,7 @@ class Analyses:
         allowed, _ = KINDS[kind]
         layout = next((v for v in app.disk_info(name)["volumes"] if v["label"] == label), {})
         if allowed and layout.get("fs_type") not in allowed:
-            names = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS"}
+            names = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS", "fat": "FAT"}
             raise ApiError(400, f"{kind} works on {' and '.join(names[f] for f in allowed)} volumes only", "bad_request")
         if not state.is_indexed() or self.app.index_running(state):
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
@@ -249,7 +250,8 @@ class Analyses:
         opts = self._options(kind, body)
         title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
-                 "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive"}[kind] + f" {name} / {label}"
+                 "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
+                 "fat-orphans": "Orphaned FAT directories"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -287,6 +289,8 @@ class Analyses:
                 return ops.run_dedup(session, opts, log)
             if kind == "mlog":
                 return ops.run_mlog(session, opts, log)
+            if kind == "fat-orphans":
+                return ops.run_fat_orphans(session, opts, log)
             if kind == "timeline":
                 return ops.run_timeline(session, opts)
             return ops.run_collect_dry(session, opts)

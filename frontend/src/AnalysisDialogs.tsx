@@ -53,6 +53,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   logfile: "$LogFile",
   dedup: "Deduplication",
   mlog: "Metadata log",
+  "fat-orphans": "Orphaned FAT directories",
   timeline: "Timeline",
   collect: "Collect",
   diff: "Compare volumes",
@@ -71,6 +72,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   logfile: ["ntfs"],
   dedup: ["ntfs"],
   mlog: ["refs"],
+  "fat-orphans": ["fat"],
 };
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string }[] = [
@@ -81,6 +83,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "logfile", label: "$LogFile…", icon: <History16Regular />, hint: "cdexp logfile: NTFS's transaction log: each logged operation, the MFT record it acts on, and the names and times it writes" },
   { kind: "dedup", label: "Deduplication…", icon: <DocumentSearch16Regular />, hint: "cdexp dedup: every stream in the Data Deduplication chunk store and the files that name it; streams no file names (deleted or rewritten files, until garbage collection) are rebuilt" },
   { kind: "mlog", label: "Metadata log…", icon: <DocumentSearch16Regular />, hint: "cdexp mlog: ReFS's metadata log as a timeline of creates, renames, moves, hard links and deletes" },
+  { kind: "fat-orphans", label: "Orphaned directories…", icon: <DocumentSearch16Regular />, hint: "cdexp fat-orphans: FAT directories deleted with their parent, found by their \".\" entry at the start of a free cluster (reads the start of every free cluster)" },
   { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted, renamed and moved entries (NTFS $I30 slack; ReFS node slack and old directory pages)" },
   { kind: "timeline", label: "Timeline…", icon: <CalendarLtr16Regular />, hint: "cdexp timeline: a bodyfile for mactime" },
   { kind: "collect", label: "Collect…", icon: <Toolbox16Regular />, hint: "cdexp collect: a built-in triage artifact set" },
@@ -313,6 +316,7 @@ export function AnalysisDialog({
       case "dedup":
         return extractDeleted ? { extract: folder.trim() } : {};
       case "mlog":
+      case "fat-orphans":
         return {};
       case "check-archive":
         return {};
