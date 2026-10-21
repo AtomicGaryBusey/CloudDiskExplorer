@@ -901,3 +901,35 @@ def test_inner_names_a_file_with_a_hash_in_its_name():
     assert cli._describe("inner:https://h/a.7z#0:/x#2.dd") == "inner:https://h/a.7z#0:/x#2.dd"
     with pytest.raises(ValueError, match="must start with /"):
         split("inner:a.zip#disk.vhd")
+
+
+def test_gui_opens_an_image_inside_a_saved_disk_without_saving_it(env, server, tmp_path):  # noqa: F811
+    """POST .../open-inner: a disk image on a saved disk's volume, browsable through the usual routes under the name it
+    returns, never written to sources.json, and forgotten with DELETE."""
+    evidence = tmp_path / "evidence.zip"
+    with zipfile.ZipFile(evidence, "w") as z:
+        z.writestr("images/floppy.img", gzip.decompress((HERE.parent / "floppy-1440.img.gz").read_bytes()))
+    server.json("POST", "/api/disks", {"name": "case", "url": str(evidence)}, expect=201)
+    label = server.json("GET", "/api/disks/case")["volumes"][0]["label"]
+    job = server.json("POST", f"/api/disks/case/volumes/{label}/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    saved = (env / "config" / "sources.json").read_text()
+    opened = server.json("POST", f"/api/disks/case/volumes/{label}/open-inner", {"path": "/images/floppy.img"},
+                         expect=201)
+    name = opened["name"]
+    assert name.startswith("inner-") and opened["transient"] and opened["volumes"][0]["fs_type"] == "fat"
+    again = server.json("POST", f"/api/disks/case/volumes/{label}/open-inner", {"path": "/images/floppy.img"},
+                        expect=201)
+    assert again["name"] == name                                # the same image keeps its name
+    job = server.json("POST", f"/api/disks/{name}/volumes/0/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    assert "README.TXT" in {row["name"] for row in server.json("GET", vol_url(name, "0", "ls", path="/"))}
+    assert (env / "config" / "sources.json").read_text() == saved          # nothing saved
+    listed = {d["name"]: d for d in server.json("GET", "/api/disks")}
+    assert listed[name]["transient"] and "case" in listed
+    for body, status in (({"path": "/images"}, 400), ({"path": "/nope.img"}, 404), ({}, 400)):
+        server.json("POST", f"/api/disks/case/volumes/{label}/open-inner", body, expect=status)
+    server.json("POST", f"/api/disks/{name}/volumes/0/open-inner", {"path": "/README.TXT"}, expect=404)  # saved only
+    server.json("DELETE", f"/api/disks/{name}", expect=200)
+    assert name not in {d["name"] for d in server.json("GET", "/api/disks")}
+    server.json("GET", f"/api/disks/{name}", expect=404)

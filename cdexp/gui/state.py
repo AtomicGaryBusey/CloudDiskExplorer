@@ -709,6 +709,8 @@ class Library:
         self._opening: dict[str, threading.Lock] = {}
         self._image_unlock = threading.Lock()
         self._image_failures: dict[str, list[float]] = {}
+        # Disks opened for browsing only, never saved to sources.json: {name: inner:SAVED#VOLUME:PATH}
+        self.transient: dict[str, str] = {}
 
     def disk(self, name: str) -> DiskState:
         with self.lock:
@@ -742,6 +744,8 @@ class Library:
 
     def _source(self, name: str) -> str:
         """What a saved name stands for (404 for an unknown name; nothing a referenced file holds is echoed)."""
+        if name in self.transient:
+            return self.transient[name]
         sources = cli._load_sources()
         if name not in sources:
             raise ApiError(404, f"unknown disk {name!r}", "no_disk")

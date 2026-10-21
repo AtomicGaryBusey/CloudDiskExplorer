@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import heapq
 import hmac
 import itertools
@@ -51,9 +52,10 @@ from .state import MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, e
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["find-filters", "timezone", "registry"]   # GET /api/info: what this server offers beyond the original API
+FEATURES = ["find-filters", "timezone", "registry", "open-inner"]   # GET /api/info: what this server offers beyond the original API
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
+MAX_TRANSIENT = 32         # images open through open-inner at once
 LS_LIMIT = 10000  # entries per page of a directory listing
 TICKET_SECONDS = 60
 LAUNCH_FILE_SECONDS = 15  # how long the browser launch page (which holds the token) exists
@@ -153,8 +155,46 @@ class App:
     def list_disks(self):
         from .. import placement
 
-        return [{"name": name, "description": cli._describe(value), "placement": _scrubbed(placement.of(name, value))}
-                for name, value in sorted(cli._load_sources().items())]
+        saved = [{"name": name, "description": cli._describe(value), "placement": _scrubbed(placement.of(name, value))}
+                 for name, value in sorted(cli._load_sources().items())]
+        return saved + [{"name": name, "description": cli._describe(source), "placement": None, "transient": True}
+                        for name, source in sorted(self.library.transient.items())]
+
+    def open_inner(self, name, label, body) -> dict:
+        """Open a disk image stored as a file on a saved disk's volume (`inner:NAME#LABEL:PATH`) for browsing, without
+        saving it: it lasts until the server stops or it is removed. Returns its name for the other routes."""
+        from ..inner import split
+
+        if name not in cli._load_sources():
+            raise ApiError(404, f"unknown disk {name!r}: open-inner reads images on saved disks only", "no_disk")
+        state = self.volume(name, label)
+        path = str(body.get("path", "")).strip()
+        if not path:
+            raise ApiError(400, "path (the image file on this volume) is required", "bad_request")
+        with state.index_lock:
+            row = resolve_entry(state.require_index(), path, None)
+        if row is None:
+            raise ApiError(404, f"not found: {path}", "not_found")
+        if row["kind"] != "file":
+            raise ApiError(400, f"{row['path']} is a {row['kind']}, not an image file", "bad_request")
+        source = f"inner:{name}#{label}:{row['path']}"
+        try:
+            split(source)
+        except ValueError as exc:
+            raise ApiError(400, str(exc), "bad_request") from None
+        inner_name = "inner-" + hashlib.sha256(source.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+        with self.lock:
+            if inner_name not in self.library.transient and len(self.library.transient) >= MAX_TRANSIENT:
+                raise ApiError(409, f"at most {MAX_TRANSIENT} images are open this way; remove one first", "busy")
+            self.library.transient[inner_name] = source
+        try:
+            layout = self._layout(inner_name)
+        except ApiError:
+            with self.lock:
+                self.library.transient.pop(inner_name, None)
+            self.library.forget(inner_name)
+            raise
+        return {"name": inner_name, "description": cli._describe(source), "transient": True, **layout}
 
     def add_disk(self, body):
         name = str(body.get("name", "")).strip()
@@ -228,6 +268,11 @@ class App:
         return {"name": name, "description": cli._describe(cli._load_sources()[name])}
 
     def remove_disk(self, name):
+        if name in self.library.transient:   # opened with open-inner: forget it, nothing is saved
+            with self.lock:
+                self.library.transient.pop(name, None)
+            self.library.forget(name)
+            return {"removed": name}
         sources = cli._load_sources()
         if name not in sources:
             raise ApiError(404, f"unknown disk {name!r}", "no_disk")
@@ -257,7 +302,9 @@ class App:
             busy = any(j["status"] == "running" and j.get("disk") == name for j in self.jobs.list())
             self.library.refresh(name, busy=busy)
         layout = self._layout(name)
-        return {"name": name, "description": cli._describe(cli._load_sources().get(name, "")), **layout}
+        source = self.library.transient.get(name) or cli._load_sources().get(name, "")
+        return {"name": name, "description": cli._describe(source), **layout,
+                **({"transient": True} if name in self.library.transient else {})}
 
     def volume(self, name, label, allow_locked=False) -> VolumeState:
         info = next((v for v in self._layout(name)["volumes"] if v["label"] == label), None)
@@ -1116,6 +1163,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, rows, {"X-Cdexp-Truncated": "1" if truncated else "0"})
             case ("GET", "disks", name, "volumes", label, "entry"):
                 return self._json(200, app.entry(name, label, query))
+            case ("POST", "disks", name, "volumes", label, "open-inner"):
+                return self._json(201, app.open_inner(name, label, self._body()))
             case ("GET", "disks", name, "volumes", label, "timezone"):
                 return self._json(200, app.timezone(name, label))
             case ("GET", "disks", name, "volumes", label, "registry"):

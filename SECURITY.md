@@ -407,6 +407,10 @@ try to reach.
 | SAS tokens in responses | Error scrubbing and a final check of every JSON body |
 | Evidence names in logs | The server does not log request paths, except in the one line it prints for an unexpected error, which is scrubbed and escaped like the CLI's output |
 
+`POST .../open-inner` opens an image stored on a saved disk without saving it: it reads only what the saved disks
+already give the token holder, cannot name a path or URL of its own, cannot nest (the outer disk must be saved),
+writes nothing but the cache an opened disk always has, and is capped at 32 open images.
+
 Out of scope: anyone who has the session token, and any process running as your user. The token is
 equivalent to your user account for Cloud Disk Explorer's purposes: it can add disks (including `@FILE` entries
 that make Cloud Disk Explorer read a file you can read, although its contents are not returned), read any indexed

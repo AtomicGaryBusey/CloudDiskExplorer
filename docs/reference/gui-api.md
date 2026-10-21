@@ -224,6 +224,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `POST` | [`/api/disks`](#post-apidisks) | 201 | Save a disk |
 | `GET` | [`/api/disks/{disk}`](#get-apidisksdisk) | 200 | Open a disk; layout and volumes |
 | `DELETE` | [`/api/disks/{disk}`](#delete-apidisksdisk) | 200 | Remove a saved disk |
+| `POST` | [`/api/disks/{disk}/volumes/{label}/open-inner`](#post-apidisksdiskvolumeslabelopen-inner) | 201 | Open an image file on the volume, unsaved |
 | `POST` | [`/api/disks/{disk}/unlock-image`](#post-apidisksdiskunlock-image) | 200 | Verify and save an encrypted Apple disk image's password |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/unlock`](#post-apidisksdiskvolumeslabelunlock) | 200 | Verify and save a key for an encrypted volume |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/index`](#post-apidisksdiskvolumeslabelindex) | 202 | Start an index build |
@@ -311,7 +312,7 @@ Response `200`:
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry` |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner` |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -418,12 +419,31 @@ the body has `unlock`, the equivalent `cdexp unlock NAME -v image` command; give
 ### DELETE /api/disks/{disk}
 
 Remove the name from `sources.json` and close the disk if it is open. Cache, index and keys are kept.
-Nothing in Azure is changed.
+Nothing in Azure is changed. A disk opened with [`open-inner`](#post-apidisksdiskvolumeslabelopen-inner) is only
+closed and forgotten: it was never saved.
 
 Response `200`: `{"removed": "web01"}`
 
 Errors: `404 no_disk`, `409 cloud_opened` (the name was made by `azure open`, `aws open` or `gcp open`:
 close it with that cloud's `close`, which also revokes its access or deletes its reader VM).
+
+### POST /api/disks/{disk}/volumes/{label}/open-inner
+
+Open a disk image stored as a file on a saved disk's volume (a VM's `.vmdk`, a `.vhd`, an `.E01` in a folder, a
+`.dmg`) for browsing, as the source `inner:DISK#LABEL:PATH` would, **without saving it**: nothing is written to
+`sources.json`, and the disk lasts until the server stops or it is removed with `DELETE /api/disks/{name}`. The
+volume must be indexed, `DISK` must be a saved disk (not another opened image), and at most 32 images are open this
+way at once. Opening the same file again returns the same name.
+
+Request body: `{"path": "/Users/tracy/VM/VM.vmdk"}`
+
+Response `201`: the [disk](#get-apidisksdisk) under its new name, with `"transient": true`:
+`{"name": "inner-3f9a1c0e2b7d", "description": "inner:case#0:/Users/tracy/VM/VM.vmdk", "transient": true,
+"volumes": [...]}`. Use that name with every other route. `GET /api/disks` lists such disks with `"transient": true`.
+
+Errors: common volume errors, `404 no_disk` (not a saved disk), `409 not_indexed`, `400 bad_request` (no `path`, or
+not a file), `404 not_found`, `409 busy` (32 open), and the errors of opening a disk (`502 open_failed` when the file
+is not an image cdexp reads).
 
 ### POST /api/disks/{disk}/unlock-image
 

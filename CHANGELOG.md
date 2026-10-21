@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Images inside saved disks, opened without saving them
+- **New:** the GUI API's `POST .../open-inner` opens a disk image stored on a saved disk's volume (a VM's `.vmdk`,
+  a `.vhd`, an `.E01` in a folder) for browsing, without adding it to `sources.json`; it lasts until the server stops
+  or it is removed. For the cdexp MCP server, whose agents may browse but not save sources (NGDC 2012 Tracy's drive
+  is mostly a `VM.vmdk`).
+
 ### Time zones and the registry
 - **New:** `cdexp timezone`: the time zone the system on a volume was set to, with the artifact it came from. Windows:
   the SYSTEM hive's `TimeZoneInformation` in the control set in use (zone, standard and daylight offsets, the
