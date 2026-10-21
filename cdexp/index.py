@@ -257,6 +257,12 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     start = time.perf_counter()
     info = builder(volume, disk, index, log)
     info.update(fs_type=volume.fs_type, volume=volume.label, seconds=round(time.perf_counter() - start, 1))
+    place = getattr(volume, "place", getattr(volume, "offset", None))
+    if isinstance(place, int):
+        # Where the volume was: a corrected reading of the partition table can move a label (an MBR in 4096-byte
+        # sectors read in 512-byte ones), and an index of the old place must not be used for the new one. The
+        # partition's offset, not the one unlocking LUKS moves past its header.
+        info["volume_offset"] = place
     index._finish(info)
     return index
 

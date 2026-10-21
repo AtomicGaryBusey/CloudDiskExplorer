@@ -33,10 +33,16 @@ class Volume:
     encryption: str | None = None    # "bitlocker", "luks" or "apfs" (FileVault, in the file system) when encrypted
     unlocked: bool = False
     tree: str | None = None          # optical images: which directory tree (optical.TREES)
+    placed_at: int | None = None     # the partition's own offset, once unlocking has moved `offset` past a header
 
     @property
     def is_contiguous(self) -> bool:
         return self.offset is not None
+
+    @property
+    def place(self) -> int | None:
+        """Where the partition table puts the volume (what an index records), whatever unlocking did to `offset`."""
+        return self.placed_at if self.placed_at is not None else self.offset
 
 
 class SubFile(io.RawIOBase):
@@ -219,7 +225,31 @@ def detect_filesystem(fh, tree: str | None = None):
     refs = open_refs(fh)  # a RefsFS, or the boot record's facts with why the metadata cannot be read
     if refs is not None:
         return "refs", refs
+    known = recognize_unread(fh)
+    if known:
+        fh.cdexp_unreadable = known
     return None, None
+
+
+# File systems recognised by their superblock's magic number but not read: named, so a volume is not just blank.
+UNREAD_FILESYSTEMS = (
+    (1024, struct.pack("<I", 0xF2F52010), "F2FS (Flash-Friendly File System; Android's userdata on many phones)"),
+    (1024, struct.pack("<I", 0xE0F5E1E2), "EROFS (Android 10 and later system partitions)"),
+    (0, b"hsqs", "SquashFS"),
+    (0x10040, b"_BHRfS_M", "Btrfs"),
+)
+
+
+def recognize_unread(fh) -> str | None:
+    """What a volume is, when its superblock is one Cloud Disk Explorer recognises but cannot read; else None."""
+    for offset, magic, name in UNREAD_FILESYSTEMS:
+        try:
+            fh.seek(offset)
+            if fh.read(len(magic)) == magic:
+                return f"{name}, recognised by its superblock"
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def _lvm_volumes(pv_fh, pv_offset: int):
@@ -335,6 +365,56 @@ def _mbr_fallback(disk, sector: int, exc: Exception) -> tuple[list, str | None]:
     return found, reason
 
 
+_FS_MARKS = (b"FAT", b"NTFS", b"EXFAT", b"MSDOS", b"MSWIN")
+
+
+def _mbr_behind_a_boot_header(disk) -> tuple[list, int] | None:
+    """(partitions, sector size) when sector 0 is a partition table that also carries a boot-sector header, which
+    dissect takes for a file system: a FAT-looking OEM name and BIOS parameter block, but neither FAT size set, so
+    it describes no file system, and primary entries that each start at a real boot sector, counted in 512- or
+    4096-byte sectors. Seen on an iPod classic formatted by Windows (NPS 2008 iPod0: 4096-byte sectors, the FAT32
+    volume at sector 63). None otherwise, so a real superfloppy is never read as a partition table."""
+    from types import SimpleNamespace
+
+    try:
+        disk.seek(0)
+        head = disk.read(512)
+    except Exception:
+        return None
+    if len(head) < 512 or head[510:512] != b"\x55\xaa" or not any(m in head[3:11] for m in _VBR_MARKS):
+        return None
+    if struct.unpack_from("<H", head, 22)[0] or struct.unpack_from("<I", head, 36)[0]:
+        return None      # a usable FAT boot sector: the volume starts here
+    entries = []
+    for i in range(4):
+        boot, kind = head[446 + 16 * i], head[450 + 16 * i]
+        start, count = struct.unpack_from("<II", head, 454 + 16 * i)
+        if kind == 0:
+            continue
+        if boot not in (0x00, 0x80) or not count or not start or kind in _EXTENDED or kind == 0xEE:
+            return None
+        entries.append((kind, start, count))
+    if not entries:
+        return None
+    for sector in (512, 4096):
+        good = True
+        for _kind, start, _count in entries:
+            try:
+                disk.seek(start * sector)
+                boot_sector = disk.read(512)
+            except Exception:
+                good = False
+                break
+            if len(boot_sector) < 512 or boot_sector[510:512] != b"\x55\xaa" or not any(
+                    m in boot_sector[3:90] for m in _FS_MARKS):
+                good = False
+                break
+        if good:
+            return [SimpleNamespace(offset=start * sector, size=min(count * sector, disk.size - start * sector),
+                                    type=kind, name=None) for kind, start, count in entries], sector
+    return None
+
+
 def volumes(disk, detect: bool = True) -> list[Volume]:
     """List partitions (and LVM logical volumes inside them). A bare filesystem is volume "0"."""
     from dissect.volume.disk import Disk
@@ -350,6 +430,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     sector = 512
     try:
         disk.cdexp_partition_problem = None
+        disk.cdexp_partition_note = None
     except AttributeError:
         pass
     try:
@@ -359,7 +440,16 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     except Exception as exc:
         # A table dissect can't read whole (a BSD slice with no disklabel, a stray 0xEE entry, a looping EBR, a
         # GPT with an impossible entry array) must not hide the partitions the MBR does list, nor pass silently.
-        partitions, problem = _mbr_fallback(disk, sector, exc)
+        behind = _mbr_behind_a_boot_header(disk)
+        if behind:
+            partitions, sector = behind
+            try:
+                disk.cdexp_partition_note = (f"sector 0 is a partition table that also carries a boot-sector header; "
+                                             f"{sector}-byte sectors")
+            except AttributeError:
+                pass
+        else:
+            partitions, problem = _mbr_fallback(disk, sector, exc)
 
     # An optical image (ISO 9660, UDF): one volume per directory tree, over the whole image. A hybrid ISO
     # (most Linux install media) also has an MBR/GPT whose partitions are listed as well.
@@ -431,6 +521,9 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     for i, part in enumerate(partitions):
         name = f" {part.name}" if part.name else ""
         desc = f"type={part.type}{name}"
+        note = getattr(disk, "cdexp_partition_note", None)
+        if note and i == 0:   # how the table was read, said once
+            desc += f" ({note})"
         if problem:
             desc += f" (from the MBR's own entries; the partition table is not fully readable: {problem})"
         vol = Volume(str(i), part.offset, part.size, desc, SubFile(disk, part.offset, part.size))
@@ -711,6 +804,7 @@ def unlock(vol: Volume, key: dict) -> None:
             # LUKS maps sectors linearly after its header: plaintext offset X is ciphertext at
             # header offset + X. Shift the absolute offset so prefetch planners keep working.
             data_offset = getattr(stream, "offset", None)
+            vol.placed_at = vol.place
             vol.offset = vol.offset + data_offset if vol.offset is not None and data_offset is not None else None
         else:
             raise UnlockError(f"volume {vol.label} is not encrypted")

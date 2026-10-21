@@ -9,11 +9,23 @@ it can be checked and cited.
   daylight-saving rules, and ActiveTimeBias, the offset in effect when Windows last wrote the key.
 - Linux and macOS: /etc/localtime (a symlink into a zoneinfo folder names the zone; a copied file still ends with a
   POSIX TZ rule in TZif version 2 and later) and /etc/timezone (Debian and Ubuntu).
+- iOS: /private/var/db/timezone/localtime (a symlink, as on macOS; on the data volume alone, /db/timezone/localtime)
+  and the Settings app's com.apple.preferences.datetime.plist (the city shown, and whether a zone was chosen).
+- Android: the persist.sys.timezone system property (a file of its own under /data/property before Android 9, one
+  protobuf file, persistent_properties, since), with auto_time_zone and auto_time from the settings provider
+  (settings.db before Android 7, with its write-ahead log applied in memory (sqlitewal.py);
+  /data/system/users/0/settings_global.xml since; Android 12's binary XML is not read yet). A property's write time is the device's clock then: a phone set up before its clock was set writes
+  dates in 1970 or 2000.
+
+A named zone (Unix, iOS, Android) also gets its UTC offsets, from the tz database installed on this computer, for the
+year the artifact was written (rules change: a zone's offsets in 2012 are not always today's).
 """
 
 from __future__ import annotations
 
+import re
 import struct
+from datetime import datetime, timezone as _utc_tz
 
 from . import files, registry
 
@@ -229,7 +241,238 @@ def unix(volume, disk, index) -> dict | None:
             finding["artifact"] = finding["artifact"] or timezone_file["path"]
         elif text and text != finding["name"]:
             finding["notes"].append(f"{timezone_file['path']} says {text!r}, which differs from /etc/localtime")
-    return finding if finding["name"] or finding["rule"] else None
+    if not (finding["name"] or finding["rule"]):
+        return None
+    written = _as_ns(localtime["mtime"]) if localtime is not None else None
+    return _named(finding, written) if finding["name"] else finding
+
+
+ZONE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_+\-]*(?:/[A-Za-z0-9_+\-]+){0,3}")
+CLOCK_NOT_SET_BEFORE = 2008      # Android and the iPhone appeared in 2007-2008: earlier write times are a clock not set
+
+
+def _as_ns(value) -> int | None:
+    """An index time (ns since 1970, or decimal text outside 64 bits) as an int."""
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def zone_offsets(name, written_ns: int | None = None) -> dict | None:
+    """A tz database zone's standard and daylight offsets (minutes east of UTC) in the year `written_ns` falls in (this
+    year if that is not a real date), and the offset in effect then; None for a name the database does not have."""
+    import zoneinfo
+
+    if not isinstance(name, str) or len(name) > 64 or not ZONE_NAME.fullmatch(name):
+        return None
+    try:
+        zone = zoneinfo.ZoneInfo(name)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        return None
+    when = None
+    if written_ns is not None:
+        try:
+            when = datetime.fromtimestamp(written_ns / 1e9, _utc_tz.utc)
+        except (OverflowError, OSError, ValueError):
+            when = None
+    real = when is not None and when.year >= CLOCK_NOT_SET_BEFORE
+    year = when.year if real else datetime.now(_utc_tz.utc).year
+    seen = []
+    for month in (1, 7):
+        local = datetime(year, month, 15, 12, tzinfo=zone)
+        offset, dst = local.utcoffset(), local.dst()
+        seen.append((int((offset - dst).total_seconds() // 60), int(offset.total_seconds() // 60), bool(dst)))
+    standard = seen[0][0]
+    daylight = next((total for _, total, dst in seen if dst), None)
+    then = int(when.astimezone(zone).utcoffset().total_seconds() // 60) if real else None
+    return {"standard_offset": standard, "daylight_offset": daylight, "offset_then": then, "rules_year": year}
+
+
+def _named(finding: dict, written_ns: int | None) -> dict:
+    offsets = zone_offsets(finding.get("name"), written_ns)
+    if offsets:
+        finding.update(offsets)
+    elif finding.get("name"):
+        finding["notes"].append(f"{finding['name']!r} is not a zone in this computer's tz database: no offsets shown")
+    return finding
+
+
+def _time_note(finding: dict, written_ns: int | None, what: str) -> None:
+    if written_ns is None:
+        return
+    year = datetime.fromtimestamp(max(written_ns, 0) / 1e9, _utc_tz.utc).year if written_ns < 1 << 62 else 9999
+    if year < CLOCK_NOT_SET_BEFORE:
+        finding["notes"].append(f"{what} was written at a {year} date: the device's clock was not set yet (it counts "
+                                f"from 1970 or 2000 until it gets the time), so that write time is not real time")
+
+
+def ios(volume, disk, index) -> dict | None:
+    """An iOS device's zone: the localtime link under /private/var/db/timezone (or /db/timezone on the data volume
+    alone) and the Settings app's date and time preferences."""
+    import plistlib
+
+    for base in ("/private/var", ""):
+        link = _lookup(index, f"{base}/db/timezone/localtime")
+        prefs = _lookup(index, f"{base}/mobile/Library/Preferences/com.apple.preferences.datetime.plist")
+        if link is not None or prefs is not None:
+            break
+    else:
+        return None
+    finding = {"source": "iOS", "artifact": None, "name": None, "notes": []}
+    written = None
+    if link is not None and link["kind"] == "symlink" and link["link"]:
+        finding["artifact"], finding["link"] = link["path"], link["link"]
+        finding["name"] = link["link"].split("zoneinfo/", 1)[1] if "zoneinfo/" in link["link"] else None
+        written = _as_ns(link["mtime"])
+        finding["written"] = written
+    if prefs is not None and prefs["kind"] == "file" and prefs["size"] <= MAX_SMALL_FILE:
+        finding["settings"] = prefs["path"]
+        try:
+            data = plistlib.loads(_read(volume, disk, prefs, MAX_SMALL_FILE))
+        except Exception:   # plistlib raises several kinds on a damaged or crafted plist
+            finding["notes"].append(f"{prefs['path']} could not be read as a property list")
+            data = {}
+        if isinstance(data, dict):
+            city = data.get("timezone")
+            finding["settings_city"] = city if isinstance(city, str) else None
+            chosen = data.get("timezoneset")
+            finding["zone_chosen"] = chosen if isinstance(chosen, bool) else None
+        if finding["artifact"] is None:
+            finding["artifact"] = prefs["path"]
+    if not finding["name"] and not finding.get("settings_city"):
+        return None
+    _time_note(finding, written, "the localtime link")
+    return _named(finding, written)
+
+
+ANDROID_ROOTS = ("", "/data")      # the userdata volume alone, or a whole Android file system (a collection)
+MAX_SETTINGS = 32 << 20
+
+
+def _protobuf_properties(data: bytes) -> dict:
+    """persistent_properties (Android 9 and later): PersistentProperties { repeated Record properties = 1 }, each
+    Record { string name = 1; string value = 2; }. Unknown fields are skipped; anything malformed ends the read."""
+    def varint(buf, pos):
+        value = shift = 0
+        while pos < len(buf) and shift < 64:
+            byte = buf[pos]
+            pos += 1
+            value |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                return value, pos
+            shift += 7
+        raise ValueError("bad varint")
+
+    def fields(buf):
+        pos = 0
+        while pos < len(buf):
+            key, pos = varint(buf, pos)
+            kind = key & 7
+            if kind == 0:
+                _, pos = varint(buf, pos)
+            elif kind == 2:
+                length, pos = varint(buf, pos)
+                if pos + length > len(buf):
+                    raise ValueError("field past the end")
+                yield key >> 3, buf[pos:pos + length]
+                pos += length
+            elif kind == 1:
+                pos += 8
+            elif kind == 5:
+                pos += 4
+            else:
+                raise ValueError(f"wire type {kind}")
+
+    found = {}
+    try:
+        for number, record in fields(data):
+            if number != 1:
+                continue
+            item = dict(fields(record))
+            if 1 in item:
+                found[item[1].decode("utf-8", "replace")] = item.get(2, b"").decode("utf-8", "replace")
+    except ValueError:
+        pass
+    return found
+
+
+def _settings(volume, disk, index, root: str, finding: dict) -> None:
+    """auto_time_zone and auto_time: the zone and the time from the network (1) or set by hand (0)."""
+    import sqlite3
+
+    wanted = ("auto_time_zone", "auto_time")
+    xml = _lookup(index, f"{root}/system/users/0/settings_global.xml")
+    if xml is not None and xml["kind"] == "file" and xml["size"] <= MAX_SETTINGS:
+        data = _read(volume, disk, xml, MAX_SETTINGS)
+        finding["settings"] = xml["path"]
+        if data.startswith(b"ABX\x00"):
+            finding["notes"].append(f"{xml['path']} is Android Binary XML (Android 12 and later), not read yet: "
+                                    f"auto_time_zone is not shown")
+            return
+        for name in wanted:
+            match = re.search(rb'<setting [^>]*name="' + name.encode() + rb'" value="([^"]{0,16})"', data)
+            if match:
+                finding[name] = match.group(1).decode("ascii", "replace") == "1"
+        return
+    db = _lookup(index, f"{root}/data/com.android.providers.settings/databases/settings.db")
+    if db is None or db["kind"] != "file" or db["size"] > MAX_SETTINGS:
+        return
+    finding["settings"] = db["path"]
+    from .sqlitewal import open_bytes
+
+    wal_row = _lookup(index, db["path"] + "-wal")
+    wal = _read(volume, disk, wal_row, MAX_SETTINGS) if wal_row is not None and wal_row["kind"] == "file" and \
+        0 < wal_row["size"] <= MAX_SETTINGS else b""
+    connection = None
+    try:
+        connection, replayed = open_bytes(_read(volume, disk, db, MAX_SETTINGS), wal)
+        if wal:
+            finding["settings_wal"] = {"path": wal_row["path"], "frames": replayed.frames,
+                                       "applied": replayed.applied, "pages": replayed.pages}
+            finding["notes"] += [f"{wal_row['path']}: {note}" for note in replayed.notes]
+        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        for table in ("global", "system", "secure"):     # global since Android 4.2; system before
+            if table not in tables:
+                continue
+            for name, value in connection.execute(f"SELECT name, value FROM {table} WHERE name IN (?, ?)", wanted):
+                if name in wanted and name not in finding:
+                    finding[name] = str(value) == "1"
+    except sqlite3.Error as exc:
+        finding["notes"].append(f"{db['path']} could not be read: {exc}")
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def android(volume, disk, index) -> dict | None:
+    """An Android device's zone from its persist.sys.timezone property and the settings provider."""
+    for root in ANDROID_ROOTS:
+        single = _lookup(index, f"{root}/property/persist.sys.timezone")
+        combined = _lookup(index, f"{root}/property/persistent_properties")
+        if single is not None or combined is not None:
+            break
+    else:
+        return None
+    finding = {"source": "Android property", "artifact": None, "name": None, "notes": []}
+    written = None
+    if single is not None and single["kind"] == "file" and single["size"] <= 4096:
+        finding["artifact"] = single["path"]
+        finding["name"] = _read(volume, disk, single, 4096).decode("utf-8", "replace").strip("\x00\n ")
+        written = _as_ns(single["mtime"])
+    if combined is not None and combined["kind"] == "file" and combined["size"] <= MAX_SMALL_FILE:
+        value = _protobuf_properties(_read(volume, disk, combined, MAX_SMALL_FILE)).get("persist.sys.timezone")
+        if value is not None:
+            if finding["name"] is None:
+                finding["artifact"], finding["name"], written = combined["path"], value, _as_ns(combined["mtime"])
+            elif value != finding["name"]:
+                finding["notes"].append(f"{combined['path']} says {value!r}, {single['path']} {finding['name']!r}")
+    if not finding["name"]:
+        return None
+    finding["written"] = written
+    _settings(volume, disk, index, root, finding)
+    _time_note(finding, written, "persist.sys.timezone")
+    return _named(finding, written)
 
 
 MAX_EXFAT_ENTRIES = 500_000
@@ -296,7 +539,11 @@ def find(volume, disk, index) -> list[dict]:
         result = exfat(volume, index)
         if result:
             found.append(result)
-    result = unix(volume, disk, index)
-    if result:
-        found.append(result)
+    for detect, source in ((unix, "Unix zoneinfo"), (ios, "iOS"), (android, "Android property")):
+        try:
+            result = detect(volume, disk, index)
+        except files.ContentsUnavailable as exc:
+            result = {"source": source, "artifact": None, "error": str(exc), "notes": []}
+        if result:
+            found.append(result)
     return found

@@ -645,6 +645,14 @@ and the others are still read. A Unix finding has `source`
 `source` `"exFAT timestamps"`, `offsets` (`{"-240": 47, "240": 383}`: minutes east of UTC to the number of
 timestamps) and `without_offset`.
 
+An iOS finding has `source` `"iOS"`, `artifact`, `name`, `link`, `written` (ns), `settings` (the plist's path),
+`settings_city` and `zone_chosen` (its `timezoneset`). An Android finding has `source` `"Android property"`,
+`artifact`, `name`, `written`, `settings` (settings.db or settings_global.xml), `auto_time_zone` and `auto_time`
+(booleans, when found) and `settings_wal` (`{"path", "frames", "applied", "pages"}` when settings.db's write-ahead
+log was applied). A Unix, iOS or Android finding whose zone the tz database knows also has `standard_offset`,
+`daylight_offset` (or null), `offset_then` (the offset when it was written, or null when that date is not real)
+and `rules_year`. `notes` says when a write time comes from a clock that was not set (a date before 2008).
+
 Errors: common volume errors, `409 not_indexed`, `422 unreadable` (a damaged hive).
 
 ### GET /api/disks/{disk}/volumes/{label}/accounts

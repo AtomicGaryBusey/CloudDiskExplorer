@@ -5,6 +5,25 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Phone and tablet time zones, and three partition-table readings fixed
+- **Added:** `timezone` reads iOS (the `/private/var/db/timezone/localtime` link and the Settings app's plist) and
+  Android (`persist.sys.timezone`, in its own file or Android 9's `persistent_properties`, with `auto_time_zone` and
+  `auto_time` from the settings provider). A named zone also shows its standard and daylight offsets for the year it
+  was written, and the offset in effect then; a write time before 2008 is called out as a clock not yet set.
+- **Added:** SQLite write-ahead logs applied in memory (`cdexp/sqlitewal.py`): Android's `settings.db` is read with
+  its `-wal`, as SQLite would read it (checked against SQLite itself on two devices' databases).
+- **Fixed:** an MBR's extended chain ended by a link of length 0 (HTC phones) was called a loop, and the partitions
+  after it, an HTC One Mini's 11.4 GB userdata among them, were not listed. Entries of no sectors are now skipped,
+  as Linux skips them.
+- **Fixed:** a GPT whose protective MBR entry starts at LBA 0 (a ZTE Z970) showed no partitions: the header is now
+  also looked for at LBA 1, where the specification puts it.
+- **Fixed:** an MBR that also carries a FAT-looking boot header, on a disk of 4096-byte sectors (an iPod classic
+  formatted by Windows), was read as an empty whole-disk FAT volume; the FAT32 volume at sector 63 is now found.
+- **Added:** F2FS (Android userdata on many phones), EROFS, SquashFS and Btrfs volumes are named as such instead of
+  showing no file system; they are not read yet.
+- **Fixed:** an index records its volume's offset and is built again if the partition table now puts the volume
+  elsewhere (indexes from before this version are not checked).
+
 ### Memory-only secrets (GUI API)
 - **Added:** `POST /api/disks` with `"transient": true` holds a disk's URL in memory only (never in `sources.json`
   or `sas/`), and unlocks with `"save": false` (volumes and Apple disk images) hold the key in memory only, so a

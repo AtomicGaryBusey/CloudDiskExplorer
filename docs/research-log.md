@@ -1000,7 +1000,43 @@ hives, with the same hive discovery and log replay as `timezone`.
 - Not seen on a real image yet: Windows 10's per-network subkeys under an interface (none on the Magnet image); the
   decoder reads them as the tests' hives lay them out.
 
-## 43. Open questions
+## 43. Phone and tablet time zones (2026-10-21)
+
+The owner asked for the time zone of every device, phones and tablets included. What each image held:
+
+| Device (source) | Zone | Written | Notes |
+|---|---|---|---|
+| HTC Desire 626 (CFReDS chip-off) | America/New_York | 2018-04-03 13:09 UTC | settings_global.xml (text): auto_time_zone 1 |
+| LG K7 (CFReDS) | America/New_York | 1970-03-31 21:55 | clock not set: 842 files dated 1970, the setup wizard's among them, in the same minute |
+| Samsung Galaxy S4 (CFReDS) | America/New_York | 2018-11-14 20:56 UTC | settings.db in WAL mode: 753 frames, the database alone differs |
+| Samsung Galaxy S2 (CFReDS) | America/New_York | 2000-01-01 02:55 | clock not set (the other default) |
+| HTC Desire S, One XL, One Mini (CFReDS) | America/New_York | 2018-02-22, 2018-02-14, 2019-02-12 | One Mini's userdata found only after the EBR fix |
+| ZTE Z970 (CFReDS) | America/New_York | 2014-12-30 08:00 UTC | found only after the GPT fix |
+| Moto E (CFReDS) | - | - | userdata is F2FS, not read |
+| NGDC 2012 carry tablet (Android) | America/New_York | 2012-07-06 14:53 UTC | |
+| NGDC 2012 Tracy's iPhone (iOS 5) | America/New_York | 2012-06-06 19:04 UTC | Settings: "New York", timezoneset true |
+| NGDC 2012 carry phone | - | - | the image is its FAT SD card only: local times, no zone |
+| NPS 2008 iPod classic | - | - | Preferences and clock undocumented, identical in virgin and reboot2 |
+
+The checks behind the anomalies:
+
+- **Three partition tables cdexp misread, each a tool bug.** (1) HTC's MBR chains end with an extended link of start
+  0 and length 0; followed, it pointed back to the first EBR, so the chain was called a loop, and the One Mini's
+  11.4 GB userdata and the One XL's 9.9 GB FAT32 storage were missing. Linux's msdos.c skips entries of no sectors;
+  so does cdexp now. (2) The ZTE Z970's protective MBR entry starts at LBA 0; dissect.volume reads the GPT header
+  where that entry starts, found the MBR, and gave up ("maybe 4K sector size"). The header is at LBA 1, where the
+  UEFI specification puts it. (3) The iPod classic's sector 0 is an MBR whose first bytes look like a FAT boot sector
+  (OEM "MSDOS5.0", label "iPod", both FAT sizes 0), on a disk of 4096-byte sectors; it was read as an empty
+  whole-disk FAT. Its entry (type 0x0B at sector 63) holds the FAT32 volume "IPOD": Calendars, Contacts, Notes,
+  Recordings, iPod_Control.
+- **A stale index.** The iPod's old index (of the misread volume "0") was reused after the fix: indexes now record the
+  volume's offset and are rebuilt when it moves.
+- **The WAL replay** (`cdexp/sqlitewal.py`) was compared with SQLite reading the same copies itself: identical dumps
+  for the S4's and the tablet's settings.db.
+- Clocks not set: Android writes the property during setup; both 1970 and 2000 dates are device defaults before
+  network time (on the LG K7 auto_time was 1, so the network time came later).
+
+## 44. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

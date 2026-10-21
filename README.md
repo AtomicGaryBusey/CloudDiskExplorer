@@ -664,10 +664,11 @@ published, thanks to the people who build, curate and share it. Thank you.
 | Hacking Case | NIST | The cdexp MCP server's agents answered the case's questions from it, and showed that time zones, the registry, accounts and network settings were missing |
 | Data Leakage Case | NIST | A file named `#` inside a 7z (`inner:`), and a USB drive repartitioned and reformatted over three FAT32 generations |
 | String Search, V1.1 | NIST | Raw images, read as published |
-| Mobile Device Images; DCFL; Basic Mac Image; Russian Tea Room; ASB Image, DD, E01 | NIST | In the test pass (raw, E01 and split images) |
-| NPS 2008 iPod0; NPS 2009 iPod160 | Digital Corpora | Apple partition maps with 4,096-byte blocks, and a TrueCrypt container (backlogged); the AFF copy is not read yet |
+| Mobile Device Images | NIST | Android chip-offs: phone time zones, and an HTC partition chain, a ZTE GPT and an F2FS userdata that Cloud Disk Explorer misread or could not name |
+| DCFL; Basic Mac Image; Russian Tea Room; ASB Image, DD, E01 | NIST | In the test pass (raw, E01 and split images) |
+| NPS 2008 iPod0; NPS 2009 iPod160 | Digital Corpora | Apple partition maps with 4,096-byte blocks, an MBR on 4,096-byte sectors that was read as an empty FAT volume, and a TrueCrypt container (backlogged); the AFF copy is not read yet |
 | NPS 2011 Drug Traffic Scenario | Digital Corpora | Eighteen shadow copies that exposed three bugs in dissect's VSS reader (reported upstream) |
-| 2012 National Gallery DC Scenario | Digital Corpora | 57 images of phones, tablets, an exFAT drive and a home PC over two weeks; two corrupt tablet images (as the scenario's own FTK Imager reports say), logical `.L01` files (not read yet) and Android tablet volumes still to be understood |
+| 2012 National Gallery DC Scenario | Digital Corpora | 57 images of phones, tablets, an exFAT drive and a home PC over two weeks, with the iPhone's and the tablet's time zones; two corrupt tablet images (as the scenario's own FTK Imager reports say), logical `.L01` files (not read yet) and Android tablet volumes still to be understood |
 | NPS 2008 Seed 1 | Digital Corpora | A partition wiped with Gutmann patterns, interrupted part way; the AFF copy is not read yet |
 | 2019 Tuck Scenario | Digital Corpora | A macOS APFS system, read as the Mac boots it |
 | NPS 2009 Casper RW; NPS 2010 Emails; NPS 2013 Canon1; NPS 2011 Weapon Deletion, Weapons 2 and Control Scenarios | Digital Corpora | Read as published |

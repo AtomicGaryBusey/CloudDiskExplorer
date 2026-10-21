@@ -808,7 +808,11 @@ class Session:
             path = self.index_path
             if path.exists() and not self.rebuild:
                 index = open_index(path)
-                if index.complete and index.meta().get("volume") == self.volume.label:  # built for this volume
+                meta = index.meta()
+                place = getattr(self.volume, "place", getattr(self.volume, "offset", None))
+                # An earlier reading of the partition table put it elsewhere:
+                moved = isinstance(place, int) and meta.get("volume_offset") not in (None, str(place))
+                if index.complete and meta.get("volume") == self.volume.label and not moved:  # built for this volume
                     self._index = index
                     return index
                 index.db.close()
@@ -1707,12 +1711,35 @@ def timezone_lines(finding: dict) -> list[str]:
                          f"local time without its offset)")
     else:
         lines.append(f"time zone:       {_printable(str(finding['name'] or '-'))}")
+        if "standard_offset" in finding:
+            daylight = (f", daylight {offset(finding['daylight_offset'])}" if finding.get("daylight_offset") is not None
+                        else ", no daylight saving")
+            then = (f"; {offset(finding['offset_then'])} when written" if finding.get("offset_then") is not None
+                    else "")
+            lines.append(f"offsets:         standard {offset(finding['standard_offset'])}{daylight} "
+                         f"({finding['rules_year']} rules, from this computer's tz database){then}")
         if finding.get("link"):
             lines.append(f"link:            {_printable(finding['artifact'])} -> {_printable(finding['link'])}")
+        if finding.get("written") is not None:
+            lines.append(f"written:         {_time(finding['written'])}")
         if finding.get("rule"):
             lines.append(f"POSIX rule:      {_printable(finding['rule'])}")
         if finding.get("timezone_file") is not None:
             lines.append(f"/etc/timezone:   {_printable(finding['timezone_file'])}")
+        if finding.get("settings"):
+            parts = []
+            if finding.get("settings_city"):
+                parts.append(f"city shown {_printable(finding['settings_city'])!r}")
+            if finding.get("zone_chosen") is not None:
+                parts.append(f"timezoneset = {str(finding['zone_chosen']).lower()}")
+            for key in ("auto_time_zone", "auto_time"):
+                if key in finding:
+                    parts.append(f"{key} = {int(finding[key])} ({'from the network' if finding[key] else 'set by hand'})")
+            lines.append(f"settings:        {_printable(finding['settings'])}: {'; '.join(parts) or 'nothing about the zone'}")
+            wal = finding.get("settings_wal")
+            if wal:
+                lines.append(f"                 its write-ahead log {_printable(wal['path'].rsplit('/', 1)[-1])}: "
+                             f"{wal['applied']} of {wal['frames']} frames applied ({wal['pages']} pages), in memory")
     lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
     return lines
 
@@ -1730,8 +1757,11 @@ def cmd_timezone(args):
         print(json.dumps({"volume": session.volume.label, "fs_type": session.volume.fs_type, "found": found},
                          indent=2))
     elif not found:
+        why = (" A FAT volume (a memory card, a USB drive) records local times with no offset, so it cannot tell the "
+               "zone itself." if session.volume.fs_type == "fat" else "")
         print(f"volume {session.volume.label} ({session.volume.fs_type}): no time zone setting found (looked for "
-              f"a Windows SYSTEM hive, /etc/localtime and /etc/timezone)")
+              f"a Windows SYSTEM hive, /etc/localtime and /etc/timezone, iOS's /private/var/db/timezone and Android's "
+              f"persist.sys.timezone).{why}")
     for finding in found if not args.json else ():
         print(f"volume {session.volume.label} ({session.volume.fs_type})")
         for line in timezone_lines(finding):
@@ -3634,7 +3664,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "holds it (the ranges written since as they were before)")
 
     p = disk_command("timezone", cmd_timezone, "the time zone the system on a volume was set to (Windows registry, "
-                                               "/etc/localtime, /etc/timezone), and where that was read")
+                                               "/etc/localtime, /etc/timezone, iOS, Android, exFAT's offsets), and "
+                                               "where that was read")
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("accounts", cmd_accounts, "Windows local accounts and groups from the SAM hive: names, SIDs, "

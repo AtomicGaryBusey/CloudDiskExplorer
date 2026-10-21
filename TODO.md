@@ -45,6 +45,12 @@ maintainer's (the project owner's) decision first.
   read through the raw route; kept backlogged by the owner on 2026-10-21 when the MCP server relayed it; see the carving item below).
   Backlog, no urgency: hash-set lookup (NSRL RDS, known-bad lists; MD5, SHA-1, SHA-256) and case notes and bookmarks
   kept per case.
+- **F2FS (requested by the CFReDS pass, 2026-10-21).** Moto-E's userdata (NIST CFReDS chip-off) is F2FS, and many
+  Android phones use it; volumes are now named "F2FS ..." but not read. Also EROFS (Android 10+ system partitions).
+- **Android 12+ settings_global.xml** is Android Binary XML (ABX): auto_time_zone is not shown for those phones (no
+  sample here yet; the zone itself is found).
+- **iPod classic (non-iOS) settings**: /iPod_Control/Device/Preferences and clock are undocumented binary files; the
+  NPS 2008 iPod0 images hold the same bytes in both (virgin and reboot2), so there is nothing to decode against.
 - **VMware VMDK, the rest.** Sparse extents (monolithicSparse, streamOptimized) are read (2026-10-21). Still to do:
   descriptor files with separate extents (twoGbMaxExtentSparse, monolithicFlat, a descriptor beside its `-s001` or
   `-flat` files, as VHD Sets and split images are opened), VMware snapshots (delta disks with a parent chain, like

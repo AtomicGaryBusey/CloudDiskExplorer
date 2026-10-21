@@ -395,6 +395,51 @@ def test_one_stray_mbr_entry_does_not_hide_the_partitions(tmp_path, name, extra,
     assert all("not fully readable" in v.description for v in vols)
 
 
+def test_an_ebr_chain_ended_by_an_empty_link_is_read_whole(tmp_path):
+    """HTC phones end the extended chain with a type-5 link of start 0 and length 0 (NIST CFReDS's HTC One XL and One
+    Mini chip-offs). Linux skips an entry of no sectors; read as a link, it led back to the first EBR, so the chain
+    was called a loop and its last partitions (an 11.4 GB userdata) were not listed."""
+    vols = _fat_disk(tmp_path, "htc", [lambda t: _entry(0x05, t, 64)],
+                     lambda t: {t: _mbr([_entry(0x83, 1, 8), _entry(0x05, 16, 16)]),
+                                t + 16: _mbr([_entry(0x83, 1, 8), _entry(0x05, 0, 0)])})
+    assert [v.description for v in vols][1:] == ["type=131", "type=131"]
+    assert not any("not fully readable" in v.description for v in vols)
+
+
+def test_a_gpt_whose_protective_entry_starts_at_lba_0_is_read_at_lba_1(tmp_path):
+    """The UEFI specification puts the GPT header at LBA 1; a ZTE Z970 chip-off (NIST CFReDS) has its protective MBR
+    entry at LBA 0, where dissect looked for the header, so the disk showed no partitions at all."""
+    fat = gzip.open(FIXTURES / "floppy-1440.img.gz").read()
+    img = bytearray((START + len(fat) // 512 + 64) * 512)
+    img[0:512] = _mbr([_entry(0xEE, 0, 0xFFFFFFFF)])
+    header = bytearray(512)
+    header[0:8] = b"EFI PART"
+    struct.pack_into("<IIIIQQQQ16sQII", header, 8, 0x10000, 92, 0, 0, 1, len(img) // 512 - 1, 34,
+                     len(img) // 512 - 34, bytes(16), 2, 128, 128)
+    img[512:1024] = header
+    struct.pack_into("<16s16sQQQ72s", img, 1024, b"\xa2\xa0\xd0\xeb\xe5\xb9\x33\x44\x87\xc0\x68\xb6\xb7\x26\x99\xc7",
+                     b"\x01" * 16, START, START + len(fat) // 512 - 1, 0, "userdata".encode("utf-16-le"))
+    img[START * 512:START * 512 + len(fat)] = fat
+    path = tmp_path / "zte.img"
+    path.write_bytes(img)
+    vols = volumes(open_source(str(path)))
+    assert [(v.offset, v.fs_type) for v in vols] == [(START * 512, "fat")]
+    assert "userdata" in vols[0].description and "GPT read at LBA 1" in vols[0].description
+
+
+@pytest.mark.parametrize("offset,magic,name", [(1024, struct.pack("<I", 0xF2F52010), "F2FS"),
+                                               (1024, struct.pack("<I", 0xE0F5E1E2), "EROFS"),
+                                               (0, b"hsqs", "SquashFS"), (0x10040, b"_BHRfS_M", "Btrfs")])
+def test_a_file_system_recognised_but_not_read_is_named(tmp_path, offset, magic, name):
+    """Moto-E's userdata (NIST CFReDS) is F2FS: the volume said nothing at all before."""
+    data = bytearray(1 * MB)
+    data[offset:offset + len(magic)] = magic
+    path = tmp_path / "fs.img"
+    path.write_bytes(data)
+    vol, = volumes(open_source(str(path)))
+    assert vol.fs_type is None and f"{name}" in vol.description and "recognised by its superblock" in vol.description
+
+
 # -- containers-06: VSS block chains that loop -------------------------------------------------------------------
 
 def test_vss_catalog_naming_itself_ends(tmp_path):

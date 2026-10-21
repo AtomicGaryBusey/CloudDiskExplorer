@@ -1019,8 +1019,23 @@ that is not a readable hive is reported as such, and does not stop the others be
 | Windows | The SYSTEM hive: `Select\Current`, then `ControlSetNNN\Control\TimeZoneInformation` | The zone's name (`TimeZoneKeyName`, Vista and later; `StandardName` before), its standard and daylight UTC offsets, the daylight-saving rules, and the offset in effect when Windows last wrote the key (`ActiveTimeBias`), with that time |
 | Linux, macOS | `/etc/localtime` (or `/private/etc/localtime`) and `/etc/timezone` | The zone named by the `/etc/localtime` link, the POSIX rule at the end of the zone file, and `/etc/timezone` |
 | exFAT volumes (USB drives, SD cards) | The UTC offset recorded with each timestamp | How many timestamps carry each offset: each is the zone of the device that wrote them |
+| iOS (iPhone, iPad) | `/private/var/db/timezone/localtime` (`/db/timezone/localtime` on the data volume alone) and `mobile/Library/Preferences/com.apple.preferences.datetime.plist` | The zone the link names, when it was written, and the Settings app's city and `timezoneset` |
+| Android | `persist.sys.timezone`: `/data/property/persist.sys.timezone` before Android 9, the `persistent_properties` file since (`/property/...` on the userdata volume alone); `auto_time_zone` and `auto_time` from `settings.db` (with its write-ahead log applied in memory) or `/data/system/users/0/settings_global.xml` | The zone, when the property was written, and whether the zone and the time came from the network or were set by hand |
 
-Times in Windows' key are shown in UTC; offsets are east of UTC (`UTC-05:00` is five hours behind).
+Times in Windows' key are shown in UTC; offsets are east of UTC (`UTC-05:00` is five hours behind). A zone given
+by name (Unix, iOS, Android) also shows its standard and daylight offsets, from the tz database installed on this
+computer, for the year the setting was written, and the offset in effect at that moment.
+
+**Phones whose clock was not set.** An Android property or iOS file is dated by the device's clock when it was
+written. A phone set up before it got the time from the network writes dates in 1970 or 2000 (NIST's LG K7 chip-off:
+its setup wizard, wallpaper and time zone, all at 1970-03-31 21:55). `timezone` says so for any date before 2008,
+and gives no "offset when written" then.
+
+**A memory card or USB drive formatted FAT** records local times with no offset, so it cannot say its zone: look at
+the device or computer that wrote it.
+
+Android 12 and later write `settings_global.xml` as Android Binary XML, which is not read yet: the zone itself
+(`persist.sys.timezone`) is still found.
 `TimeZoneInformation` stores its daylight-saving dates as the kernel's `TIME_FIELDS` (the weekday last), not as a
 `SYSTEMTIME` like the `TZI` value under `Time Zones` in the SOFTWARE hive; both are read correctly.
 

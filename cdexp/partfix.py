@@ -2,7 +2,8 @@
 
 - MBR: extended partitions are followed into their EBRs with no record of where they have been, so an EBR that
   points to itself recurses until RecursionError, and EBRs naming several extended entries each (a DAG) are
-  walked once per path: 4^k partitions from k sectors.
+  walked once per path: 4^k partitions from k sectors. An entry of zero sectors is skipped, as Linux skips it: HTC
+  phones end the chain with an extended link of length 0 (NIST CFReDS's HTC One XL and One Mini chip-offs).
 - GPT: the header's entry count and entry size are used as given. A count of 0xFFFFFFFF with an entry size of 0
   re-reads one entry four billion times and keeps every partition it finds.
 - APM: entries after the first are read 512 bytes apart and partitions placed in 512-byte blocks, whatever block size
@@ -45,7 +46,9 @@ def patch() -> None:
         # dissect.volume.disk.schemes.mbr.MBR._partitions, with each EBR visited once
         seen = set() if _seen is None else _seen
         for num, partition in enumerate(table.part):
-            if partition.type == 0x00:
+            # An entry of no sectors is empty, as Linux reads it (block/partitions/msdos.c): HTC phones end their EBR
+            # chain with a type-5 link of start 0 and length 0, which would otherwise lead back to the first EBR.
+            if partition.type == 0x00 or partition.sector_size == 0:
                 continue
             part_offset = offset + partition.sector_ofs * self.sector_size
             if partition.type in (0x05, 0x0F, 0x85):  # extended
@@ -83,6 +86,35 @@ def patch() -> None:
 
     mbr.MBR._partitions = _partitions
     gpt.GPT._partitions = _gpt_partitions
+
+    original_gpt_init = gpt.GPT.__init__
+
+    def _gpt_init(self, fh, sector_size: int = 512):
+        # dissect.volume reads the GPT header where the protective MBR's 0xEE entry starts; the UEFI specification
+        # puts it at LBA 1 whatever that entry says. A ZTE Z970 chip-off (NIST CFReDS) has the entry at LBA 0.
+        start = fh.tell()
+        try:
+            original_gpt_init(self, fh, sector_size)
+            return
+        except DiskError as exc:
+            if "Invalid GPT signature" not in str(exc):
+                raise
+            fh.seek(start + sector_size)
+            if fh.read(8) != b"EFI PART":
+                raise
+        self.fh, self.sector_size = fh, sector_size
+        fh.seek(start)
+        self.mbr = mbr.MBR(fh, sector_size=sector_size)
+        fh.seek(start + sector_size)
+        self.gpt = gpt.c_gpt.GPT_HEADER(fh)
+        self.partitions = list(self._partitions())
+        try:
+            fh.cdexp_partition_note = ("GPT read at LBA 1, where the specification puts it: the protective MBR's 0xEE "
+                                       "entry names another sector")
+        except AttributeError:
+            pass
+
+    gpt.GPT.__init__ = _gpt_init
 
     from dissect.volume.disk.schemes import apm
 
