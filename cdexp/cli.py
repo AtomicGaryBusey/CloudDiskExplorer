@@ -1678,6 +1678,137 @@ def cmd_timezone(args):
     session.close()
 
 
+def _hive_header(finding: dict) -> list[str]:
+    where = f" ({finding['location']} location)" if finding.get("location") in ("system", "elsewhere") else \
+        (f" ({finding['location']})" if finding.get("location") else "")
+    lines = [f"hive:            {_printable(finding['artifact'] or '-')}{where}"]
+    if finding.get("error"):
+        lines.append(f"error:           {_printable(finding['error'])}")
+    return lines
+
+
+def _replay_line(finding: dict) -> list[str]:
+    replay = finding["replay"]
+    logs = ", ".join(_printable(p.rsplit("/", 1)[-1]) for p in finding["logs"]) or "none"
+    state = "the hive's last write did not finish" if replay["dirty"] else "the hive was clean"
+    done = (f"{replay['applied']} {'entries' if replay['format'] == 'new' else 'pages'} replayed"
+            if replay["applied"] else "nothing replayed")
+    return ([f"transaction logs: {logs}; {state}; {done}"]
+            + [f"note:            {_printable(n)}" for n in replay["notes"]])
+
+
+def accounts_lines(finding: dict) -> list[str]:
+    """An `accounts` finding as text lines."""
+    lines = _hive_header(finding)
+    if finding.get("error"):
+        return lines
+    lines.append(f"computer SID:    {finding['machine_sid'] or '-'}")
+    for user in finding["users"]:
+        lines.append(f"account {user['rid']}: {_printable(str(user.get('name')))}"
+                     + (f"  ({_printable(user['full_name'])})" if user.get("full_name") else ""))
+        lines.append(f"  SID:              {user['sid'] or '-'}")
+        if user.get("microsoft_account"):
+            lines.append(f"  Microsoft account: {_printable(user['microsoft_account'])}")
+        lines.append(f"  flags:            {', '.join(user.get('flag_names', [])) or '-'}")
+        lines.append(f"  groups:           {_printable(', '.join(user['groups'])) or '-'}")
+        lines.append(f"  last logon:       {_time(user.get('last_logon'))}  (logons: {user.get('logon_count', '-')})")
+        lines.append(f"  last failed:      {_time(user.get('last_failed_logon'))}  (bad password count: "
+                     f"{user.get('failed_logon_count', '-')})")
+        lines.append(f"  password set:     {_time(user.get('password_last_set'))}")
+        if user.get("account_expires"):
+            lines.append(f"  expires:          {_time(user['account_expires'])}")
+        lines.append(f"  name key written: {_time(user.get('names_key_written'))}  (often when the account was "
+                     f"made)")
+        for field, label in (("comment", "comment"), ("user_comment", "user comment"), ("profile_path", "profile"),
+                             ("home_directory", "home folder"), ("logon_script", "logon script"),
+                             ("password_hint", "password hint")):
+            if user.get(field):
+                lines.append(f"  {label + ':':<17} {_printable(user[field])}")
+        lines += [f"  note:             {_printable(n)}" for n in user["notes"]]
+    lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
+    return lines + _replay_line(finding)
+
+
+def _adapter_lines(adapter: dict, indent: str) -> list[str]:
+    lines = []
+    kind = "DHCP" if adapter["dhcp"] else "static"
+    lines.append(f"{indent}addresses:   {', '.join(adapter['addresses']) or '-'} ({kind})"
+                 + (f", mask {', '.join(adapter['subnet_masks'])}" if adapter["subnet_masks"] else ""))
+    lines.append(f"{indent}gateways:    {', '.join(adapter['gateways']) or '-'}")
+    lines.append(f"{indent}DNS servers: {', '.join(adapter['dns_servers']) or '-'}")
+    if adapter.get("domain"):
+        lines.append(f"{indent}domain:      {_printable(adapter['domain'])}")
+    if adapter["dhcp"] and (adapter.get("dhcp_server") or adapter.get("lease_obtained")):
+        lines.append(f"{indent}DHCP server: {adapter.get('dhcp_server') or '-'}, lease from "
+                     f"{_time(adapter.get('lease_obtained'))} to {_time(adapter.get('lease_expires'))}")
+    lines += [f"{indent}note:        {_printable(n)}" for n in adapter.get("notes", [])]
+    return lines
+
+
+def network_lines(finding: dict) -> list[str]:
+    """A `network` finding as text lines."""
+    lines = _hive_header(finding)
+    if finding.get("error"):
+        return lines
+    lines.append(f"computer name:   {_printable(str(finding['computer_name'] or '-'))}"
+                 + (f" (host name {_printable(finding['host_name'])})" if finding.get("host_name")
+                    and finding["host_name"] != finding["computer_name"] else ""))
+    if finding.get("domain"):
+        lines.append(f"domain:          {_printable(finding['domain'])}")
+    for adapter in finding["adapters"]:
+        name = adapter.get("connection_name") or "(no connection name)"
+        about = f", {adapter['description']}" if adapter.get("description") else ""
+        lines.append(f"adapter {_printable(name)}{_printable(about)}  {adapter['guid']}"
+                     + ("" if adapter["has_address"] else "  [no address]"))
+        lines += _adapter_lines(adapter, "  ")
+        for earlier in adapter["earlier_networks"]:
+            lines.append(f"  earlier network (key written {_time(earlier['written'])}):")
+            lines += _adapter_lines(earlier, "    ")
+    for profile in finding["profiles"]:
+        lines.append(f"network profile {_printable(str(profile['name']))} ({profile['type'] or '?'}, "
+                     f"{profile['category'] or '?'}): first {profile['created_local'] or '-'}, last "
+                     f"{profile['last_connected_local'] or '-'} (local time)")
+        for signature in profile["signatures"]:
+            lines.append(f"  gateway MAC {signature['gateway_mac'] or '-'}"
+                         + (f", DNS suffix {_printable(signature['dns_suffix'])}" if signature.get("dns_suffix")
+                            else ""))
+    if finding.get("software"):
+        lines.append(f"descriptions and profiles from {_printable(finding['software'])}")
+    if finding.get("software_error"):
+        lines.append(f"note:            SOFTWARE hive: {_printable(finding['software_error'])}")
+    lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
+    return lines + _replay_line(finding)
+
+
+def _registry_view(args, find, lines, what: str):
+    session = Session(args)
+    found = find(session.volume, session.disk, session.index)
+    if args.json:
+        print(json.dumps({"volume": session.volume.label, "fs_type": session.volume.fs_type, "found": found},
+                         indent=2, default=str))
+    elif not found:
+        print(f"volume {session.volume.label} ({session.volume.fs_type}): no {what} found")
+    for finding in found if not args.json else ():
+        print(f"volume {session.volume.label} ({session.volume.fs_type})")
+        for line in lines(finding):
+            print(f"  {line}")
+    session.close()
+
+
+def cmd_accounts(args):
+    """The local accounts and groups in each Windows installation's SAM hive on a volume."""
+    from . import winsys
+
+    _registry_view(args, winsys.find_accounts, accounts_lines, "SAM hive (.../System32/config/SAM)")
+
+
+def cmd_network(args):
+    """The computer name, network adapters and remembered networks of each Windows installation on a volume."""
+    from . import winsys
+
+    _registry_view(args, winsys.find_network, network_lines, "SYSTEM hive (.../System32/config/SYSTEM)")
+
+
 def cmd_reg(args):
     """A registry key in a hive file on the volume: its last-write time, subkeys and values."""
     from . import registry
@@ -3439,6 +3570,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = disk_command("timezone", cmd_timezone, "the time zone the system on a volume was set to (Windows registry, "
                                                "/etc/localtime, /etc/timezone), and where that was read")
+    p.add_argument("--json", action="store_true", help="print the findings as JSON")
+
+    p = disk_command("accounts", cmd_accounts, "Windows local accounts and groups from the SAM hive: names, SIDs, "
+                                               "logon times and counts, flags (never password hashes)")
+    p.add_argument("--json", action="store_true", help="print the findings as JSON")
+
+    p = disk_command("network", cmd_network, "Windows computer name, network adapters (addresses, DHCP leases, "
+                                             "DNS) and remembered networks, from the SYSTEM and SOFTWARE hives")
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("reg", cmd_reg, "read a key of a registry hive file on the volume (transaction logs replayed)")

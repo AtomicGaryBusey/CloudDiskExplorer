@@ -1,0 +1,426 @@
+"""What a Windows installation's registry says about its user accounts and its network, decoded from the hives.
+
+Each finding names the hive it came from and the keys behind it, so it can be checked with `cdexp reg`.
+
+- Accounts (the SAM hive, `SAM\\Domains\\Account`): each local user's name, RID and SID, the times in its F value
+  (last logon, password last set, account expiry, last failed logon), its logon and failed-logon counts and account
+  flags, the strings in its V value (full name, comments, home folder, profile path, logon script), Windows 8 and
+  later's Microsoft account name and password hint, and the local groups (aliases) it belongs to. Password hashes
+  are never read: they are credential material, not evidence this needs.
+- Network (SYSTEM, and SOFTWARE when present): the computer's name, each adapter's TCP/IP settings (DHCP lease or
+  static addresses, gateways, DNS servers, the lease times) with its connection name and description, the earlier
+  networks Windows 10 and later kept per adapter, and the network profiles Windows Vista and later remembered (names,
+  first and last connected, the gateway's MAC address).
+
+The SAM layouts (F, V and C values) are the ones regipy's samparse plugin (MIT) reads, which the tests compare against;
+the decoder was checked on real XP, 7 and 10 hives (docs/research-log.md).
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import struct
+
+from . import registry, timezone
+
+FILETIME_EPOCH = 116_444_736_000_000_000     # 1601 to 1970 in 100 ns
+NEVER = (0, 0x7FFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF)
+V_HEADER = 0xCC
+# V value: (offset, length, unknown) entries in its header; data offsets count from V_HEADER.
+V_STRINGS = {1: "name", 2: "full_name", 3: "comment", 4: "user_comment", 6: "home_directory",
+             7: "home_drive", 8: "logon_script", 9: "profile_path", 10: "workstations"}
+ACCOUNT_FLAGS = {0x0001: "disabled", 0x0002: "home folder required", 0x0004: "password not required",
+                 0x0008: "temporary duplicate account", 0x0010: "normal account", 0x0020: "MNS logon account",
+                 0x0040: "interdomain trust", 0x0080: "workstation trust", 0x0100: "server trust",
+                 0x0200: "password does not expire", 0x0400: "locked out", 0x0800: "encrypted text password allowed",
+                 0x1000: "smart card required", 0x2000: "trusted for delegation", 0x4000: "not delegated",
+                 0x8000: "DES keys only", 0x10000: "preauthentication not required", 0x20000: "password expired"}
+MAX_ACCOUNTS = 10_000
+MAX_MEMBERS = 10_000
+NETWORK_CLASS = "{4D36E972-E325-11CE-BFC1-08002BE10318}"
+NAME_TYPES = {6: "wired", 23: "VPN", 71: "wireless", 243: "mobile broadband"}
+CATEGORIES = {0: "public", 1: "private", 2: "domain"}
+
+
+class WinsysError(Exception):
+    pass
+
+
+def filetime(value: int) -> int | None:
+    """A FILETIME as nanoseconds since 1970 (UTC); None for 0 and "never"."""
+    if value in NEVER or value < FILETIME_EPOCH // 2:
+        return None
+    return (value - FILETIME_EPOCH) * 100
+
+
+def _open(hive, path: str):
+    try:
+        return hive.open(path)
+    except Exception:
+        return None
+
+
+class _Values(dict):
+    """A key's values by name, looked up ignoring case as Windows does (XP writes Hostname, Windows 10 HostName)."""
+
+    def get(self, name, default=None):
+        return super().get(name.lower(), default)
+
+    def __getitem__(self, name):
+        return super().__getitem__(name.lower())
+
+
+def _values(key) -> _Values:
+    """{name: data} of a key's values; a value that cannot be read is left out."""
+    found = _Values()
+    for value in key.values():
+        try:
+            found.setdefault(value.name.lower(), value.value)
+        except Exception:
+            continue
+    return found
+
+
+def _utf16(data: bytes) -> str:
+    return data.decode("utf-16-le", "replace").rstrip("\0")
+
+
+def sid_text(data: bytes) -> tuple[str, int] | None:
+    """(S-1-..., its length in bytes) for a binary SID at the start of `data`, or None."""
+    if len(data) < 8 or data[0] != 1 or data[1] > 15:
+        return None
+    count = data[1]
+    length = 8 + 4 * count
+    if len(data) < length:
+        return None
+    authority = int.from_bytes(data[2:8], "big")
+    subs = struct.unpack_from(f"<{count}I", data, 8)
+    return "S-1-" + "-".join(str(n) for n in (authority, *subs)), length
+
+
+def parse_f(data: bytes) -> dict:
+    """A user's F value (fixed-length account data)."""
+    if len(data) < 0x44:
+        raise WinsysError(f"an F value of {len(data)} bytes; at least 68 expected")
+    last_logon, _logoff, password_set, expires, failed = struct.unpack_from("<5Q", data, 0x08)
+    rid, = struct.unpack_from("<I", data, 0x30)
+    flags, = struct.unpack_from("<H", data, 0x38)
+    failed_count, logons = struct.unpack_from("<HH", data, 0x40)
+    return {"f_rid": rid, "last_logon": filetime(last_logon), "password_last_set": filetime(password_set),
+            "account_expires": filetime(expires), "last_failed_logon": filetime(failed), "flags": flags,
+            "flag_names": [text for bit, text in ACCOUNT_FLAGS.items() if flags & bit],
+            "logon_count": logons, "failed_logon_count": failed_count}
+
+
+def parse_v(data: bytes) -> dict:
+    """A user's V value: the strings in it (the password hashes in entries 13 and 14 are not read)."""
+    if len(data) < V_HEADER:
+        raise WinsysError(f"a V value of {len(data)} bytes; at least {V_HEADER} expected")
+    found = {}
+    for entry, field in V_STRINGS.items():
+        offset, length = struct.unpack_from("<II", data, entry * 12)
+        start = V_HEADER + offset
+        if length and start + length <= len(data):
+            found[field] = _utf16(data[start:start + length])
+    return found
+
+
+def parse_c(data: bytes) -> dict:
+    """A local group's (alias's) C value: its name, comment and member SIDs."""
+    if len(data) < 0x34:
+        raise WinsysError(f"a C value of {len(data)} bytes; at least 52 expected")
+    rid, = struct.unpack_from("<I", data, 0)
+    name_offset, name_length = struct.unpack_from("<II", data, 0x10)
+    comment_offset, comment_length = struct.unpack_from("<II", data, 0x1C)
+    members_offset, = struct.unpack_from("<I", data, 0x28)
+    count, = struct.unpack_from("<I", data, 0x30)
+    body = data[0x34:]
+    members, at = [], members_offset
+    for _ in range(min(count, MAX_MEMBERS)):
+        sid = sid_text(body[at:])
+        if sid is None:
+            break
+        members.append(sid[0])
+        at += sid[1]
+    return {"rid": rid, "name": _utf16(body[name_offset:name_offset + name_length]),
+            "comment": _utf16(body[comment_offset:comment_offset + comment_length]), "members": members,
+            "member_count": count}
+
+
+def machine_sid(hive) -> str | None:
+    """The computer's SID (S-1-5-21-a-b-c), from the end of SAM\\Domains\\Account's V value."""
+    key = _open(hive, "SAM\\Domains\\Account")
+    data = _values(key).get("V") if key is not None else None
+    if not isinstance(data, (bytes, bytearray)) or len(data) < 24:
+        return None
+    found = sid_text(bytes(data[-24:]))
+    return found[0] if found and found[0].startswith("S-1-5-21-") else None
+
+
+def accounts(hive) -> dict:
+    """The local accounts and groups in a SAM hive."""
+    users_key = _open(hive, "SAM\\Domains\\Account\\Users")
+    if users_key is None:
+        raise WinsysError("no SAM\\Domains\\Account\\Users key: not a SAM hive, or damaged")
+    domain = machine_sid(hive)
+    names = {}
+    names_key = _open(hive, "SAM\\Domains\\Account\\Users\\Names")
+    for sub in names_key.subkeys() if names_key is not None else ():
+        for value in sub.values():
+            if value.name in ("", "(Default)"):        # the default value's TYPE is the account's RID
+                names.setdefault(value.type, {"name": sub.name, "written": registry.filetime_ns(sub.timestamp)})
+                break
+    groups = []
+    for path in ("SAM\\Domains\\Builtin\\Aliases", "SAM\\Domains\\Account\\Aliases"):
+        key = _open(hive, path)
+        for sub in key.subkeys() if key is not None else ():
+            data = _values(sub).get("C")
+            if isinstance(data, (bytes, bytearray)):
+                try:
+                    groups.append({**parse_c(bytes(data)), "key": f"{path}\\{sub.name}"})
+                except (WinsysError, struct.error):
+                    continue
+    users, notes = [], []
+    for i, sub in enumerate(users_key.subkeys()):
+        if i >= MAX_ACCOUNTS:
+            notes.append(f"more than {MAX_ACCOUNTS} accounts; the rest were not read")
+            break
+        if sub.name == "Names":
+            continue
+        try:
+            rid = int(sub.name, 16)
+        except ValueError:
+            continue
+        values = _values(sub)
+        user = {"rid": rid, "sid": f"{domain}-{rid}" if domain else None,
+                "key": f"SAM\\Domains\\Account\\Users\\{sub.name}", "written": registry.filetime_ns(sub.timestamp),
+                "notes": []}
+        for name, parse in (("F", parse_f), ("V", parse_v)):
+            data = values.get(name)
+            if not isinstance(data, (bytes, bytearray)):
+                user["notes"].append(f"no {name} value")
+                continue
+            try:
+                user.update(parse(bytes(data)))
+            except (WinsysError, struct.error) as exc:
+                user["notes"].append(f"{name} value: {exc}")
+        if user.get("f_rid") not in (None, rid):
+            user["notes"].append(f"the F value names RID {user['f_rid']}, not the key's {rid}")
+        user.pop("f_rid", None)
+        listed = names.get(rid)
+        user["names_key"] = listed["name"] if listed else None
+        user["names_key_written"] = listed["written"] if listed else None
+        if listed and user.get("name") is not None and listed["name"] != user["name"]:
+            user["notes"].append(f"the Names key calls it {listed['name']!r}, the V value {user['name']!r}")
+        for field, value_name in (("microsoft_account", "InternetUserName"), ("given_name", "GivenName"),
+                                  ("surname", "Surname"), ("password_hint", "UserPasswordHint")):
+            data = values.get(value_name)
+            if isinstance(data, (bytes, bytearray)) and data:
+                user[field] = _utf16(bytes(data))
+        user["groups"] = [g["name"] for g in groups if user["sid"] and user["sid"] in g["members"]]
+        if user.get("microsoft_account") and not user.get("logon_count") and not user.get("last_logon"):
+            user["notes"].append("a Microsoft account with no logon time or count in its F value; Windows may not "
+                                 "record Microsoft-account sign-ins there, so check the Security event log")
+        users.append(user)
+    for rid in sorted(set(names) - {u["rid"] for u in users}):
+        notes.append(f"the Names key lists {names[rid]['name']!r} (RID {rid}) with no account key")
+    return {"machine_sid": domain, "users": users, "groups": groups, "notes": notes}
+
+
+def _strings(value) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (list, tuple)):
+        return [v for v in value if isinstance(v, str) and v]
+    return []
+
+
+def _address_list(value) -> list[str]:
+    """REG_SZ addresses separated by spaces or commas, or a REG_MULTI_SZ; 0.0.0.0 and empty entries left out."""
+    found = []
+    for text in _strings(value):
+        for part in text.replace(",", " ").split():
+            if part != "0.0.0.0":
+                found.append(part)
+    return found
+
+
+def _lease_time(value) -> int | None:
+    return value * 1_000_000_000 if isinstance(value, int) and value > 0 else None
+
+
+def _tcpip(values: dict) -> dict:
+    """An interface key's TCP/IP settings."""
+    dhcp = bool(values.get("EnableDHCP"))
+    found = {"dhcp": dhcp,
+             "addresses": _address_list(values.get("DhcpIPAddress")) if dhcp else _address_list(values.get("IPAddress")),
+             "subnet_masks": _address_list(values.get("DhcpSubnetMask" if dhcp else "SubnetMask")),
+             "gateways": _address_list(values.get("DhcpDefaultGateway" if dhcp else "DefaultGateway")),
+             "dns_servers": _address_list(values.get("NameServer")) or _address_list(values.get("DhcpNameServer")),
+             "domain": values.get("Domain") or values.get("DhcpDomain") or None,
+             "dhcp_server": next(iter(_address_list(values.get("DhcpServer"))), None) if dhcp else None,
+             "lease_obtained": _lease_time(values.get("LeaseObtainedTime")) if dhcp else None,
+             "lease_expires": _lease_time(values.get("LeaseTerminatesTime")) if dhcp else None}
+    if not dhcp and _address_list(values.get("DhcpIPAddress")):
+        found["earlier_dhcp_address"] = _address_list(values.get("DhcpIPAddress"))
+    found["notes"] = []
+    if dhcp and not found["addresses"] and found["dhcp_server"] == "255.255.255.255":
+        found["notes"].append("no DHCP lease recorded: no DhcpIPAddress, and DhcpServer is the broadcast address "
+                              "255.255.255.255")
+    return found
+
+
+def _usable(address: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return not (ip.is_unspecified or ip.is_loopback or ip.is_link_local)
+
+
+def _systemtime(data) -> str | None:
+    """A 16-byte SYSTEMTIME as "YYYY-MM-DD HH:MM:SS" (the NetworkList dates are local time)."""
+    if not isinstance(data, (bytes, bytearray)) or len(data) < 16:
+        return None
+    year, month, _dow, day, hour, minute, second, _ms = struct.unpack_from("<8H", data)
+    if not (1601 <= year <= 30827 and 1 <= month <= 12 and 1 <= day <= 31 and hour < 24 and minute < 60
+            and second < 60):
+        return None
+    return f"{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}"
+
+
+def _mac(data) -> str | None:
+    if isinstance(data, (bytes, bytearray)) and len(data) == 6:
+        return ":".join(f"{b:02x}" for b in data)
+    return None
+
+
+def network(system, software=None) -> dict:
+    """The computer's name, its network adapters and the networks it remembered, from SYSTEM (and SOFTWARE)."""
+    try:
+        current = int(_values(system.open("Select"))["Current"])
+    except Exception:
+        raise WinsysError("no Select\\Current value: not a SYSTEM hive, or damaged") from None
+    control_set = f"ControlSet{current:03}"
+    found = {"control_set": current, "notes": []}
+    key = _open(system, f"{control_set}\\Control\\ComputerName\\ComputerName")
+    found["computer_name"] = _values(key).get("ComputerName") if key is not None else None
+    params = _open(system, f"{control_set}\\Services\\Tcpip\\Parameters")
+    params_values = _values(params) if params is not None else {}
+    found["host_name"] = params_values.get("Hostname") or None
+    found["domain"] = params_values.get("Domain") or params_values.get("DhcpDomain") or None
+    cards = {}
+    cards_key = _open(software, "Microsoft\\Windows NT\\CurrentVersion\\NetworkCards") if software else None
+    for sub in cards_key.subkeys() if cards_key is not None else ():
+        values = _values(sub)
+        if isinstance(values.get("ServiceName"), str):
+            cards[values["ServiceName"].upper()] = values.get("Description")
+    adapters = []
+    interfaces = _open(system, f"{control_set}\\Services\\Tcpip\\Parameters\\Interfaces")
+    for sub in interfaces.subkeys() if interfaces is not None else ():
+        guid = sub.name
+        adapter = {"guid": guid, "key": f"{control_set}\\Services\\Tcpip\\Parameters\\Interfaces\\{guid}",
+                   "written": registry.filetime_ns(sub.timestamp), **_tcpip(_values(sub))}
+        connection = _open(system, f"{control_set}\\Control\\Network\\{NETWORK_CLASS}\\{guid}\\Connection")
+        adapter["connection_name"] = _values(connection).get("Name") if connection is not None else None
+        adapter["description"] = cards.get(guid.upper())
+        adapter["has_address"] = any(_usable(a) for a in adapter["addresses"])
+        earlier = []
+        for past in sub.subkeys():                       # Windows 10 and later: one subkey per network joined
+            values = _values(past)
+            if values:
+                earlier.append({"key": f"{adapter['key']}\\{past.name}", "written": registry.filetime_ns(past.timestamp),
+                                **_tcpip(values)})
+        adapter["earlier_networks"] = earlier
+        adapters.append(adapter)
+    adapters.sort(key=lambda a: (not a["has_address"], -(a["lease_obtained"] or 0), -(a["written"] or 0)))
+    found["adapters"] = adapters
+    found["profiles"] = _profiles(software) if software else []
+    if software is None:
+        found["notes"].append("no SOFTWARE hive: adapter descriptions and remembered networks are not shown")
+    return found
+
+
+def _profiles(software) -> list[dict]:
+    """The networks Windows Vista and later remembered (NetworkList), with the gateway MAC addresses seen."""
+    base = "Microsoft\\Windows NT\\CurrentVersion\\NetworkList"
+    gateways = {}
+    for kind in ("Managed", "Unmanaged"):
+        key = _open(software, f"{base}\\Signatures\\{kind}")
+        for sub in key.subkeys() if key is not None else ():
+            values = _values(sub)
+            guid = values.get("ProfileGuid")
+            if isinstance(guid, str):
+                gateways.setdefault(guid.upper(), []).append(
+                    {"gateway_mac": _mac(values.get("DefaultGatewayMac")), "dns_suffix": values.get("DnsSuffix"),
+                     "first_network": values.get("FirstNetwork"), "managed": kind == "Managed"})
+    profiles = []
+    key = _open(software, f"{base}\\Profiles")
+    for sub in key.subkeys() if key is not None else ():
+        values = _values(sub)
+        profiles.append({"guid": sub.name, "key": f"{base}\\Profiles\\{sub.name}",
+                         "written": registry.filetime_ns(sub.timestamp), "name": values.get("ProfileName"),
+                         "description": values.get("Description"),
+                         "type": NAME_TYPES.get(values.get("NameType"), values.get("NameType")),
+                         "category": CATEGORIES.get(values.get("Category"), values.get("Category")),
+                         "created_local": _systemtime(values.get("DateCreated")),
+                         "last_connected_local": _systemtime(values.get("DateLastConnected")),
+                         "signatures": gateways.get(sub.name.upper(), [])})
+    return profiles
+
+
+def _hive_error(path: str, exc: Exception) -> str:
+    known = (WinsysError, timezone.TimezoneError, registry.HiveError, timezone.files.ContentsUnavailable)
+    return str(exc) if isinstance(exc, known) else f"the hive cannot be read: {type(exc).__name__}: {exc}"
+
+
+def _each_installation(index, name: str):
+    """(row, location) for every hive called `name`, Windows' own places first (timezone.config_hives)."""
+    rows, more = timezone.config_hives(index, name)
+    return [(row, timezone.location(row["path"])) for row in rows], more
+
+
+def find_accounts(volume, disk, index) -> list[dict]:
+    """The accounts in every SAM hive on the volume; an unreadable hive is one error finding, not a failure."""
+    found = []
+    rows, more = _each_installation(index, "sam")
+    for row, where in rows:
+        finding = {"artifact": row["path"], "location": where}
+        try:
+            hive, replayed, logs = timezone.load_hive(volume, disk, index, row)
+            finding.update(logs=logs, replay=timezone.replay_json(replayed), **accounts(hive))
+        except Exception as exc:   # a crafted hive can fail anywhere in the parser
+            finding["error"] = _hive_error(row["path"], exc)
+        found.append(finding)
+    if more:
+        found.append({"artifact": None, "location": "elsewhere",
+                      "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SAM; only the "
+                               f"first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
+    return found
+
+
+def find_network(volume, disk, index) -> list[dict]:
+    """The network settings from every SYSTEM hive on the volume, with the SOFTWARE hive beside it."""
+    found = []
+    rows, more = _each_installation(index, "system")
+    for row, where in rows:
+        finding = {"artifact": row["path"], "location": where, "software": None}
+        try:
+            system, replayed, logs = timezone.load_hive(volume, disk, index, row)
+            software = None
+            software_row = timezone._lookup(index, row["path"].rpartition("/")[0] + "/SOFTWARE")
+            if software_row is not None and software_row["kind"] == "file":
+                try:
+                    software, _, _ = timezone.load_hive(volume, disk, index, software_row)
+                    finding["software"] = software_row["path"]
+                except Exception as exc:
+                    finding["software_error"] = _hive_error(software_row["path"], exc)
+            finding.update(logs=logs, replay=timezone.replay_json(replayed), **network(system, software))
+        except Exception as exc:
+            finding["error"] = _hive_error(row["path"], exc)
+        found.append(finding)
+    if more:
+        found.append({"artifact": None, "location": "elsewhere",
+                      "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SYSTEM; only "
+                               f"the first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
+    return found

@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Windows accounts and network settings
+- **Added:** `cdexp accounts` and `GET .../accounts`: each Windows installation's local accounts from its SAM hive
+  (name, RID, SID, last logon, logon and bad-password counts, password set, expiry, flags, full name, profile path,
+  Microsoft account, password hint) and the local groups each belongs to. Password hashes are never read.
+- **Added:** `cdexp network` and `GET .../network`: the computer name, each adapter's addresses, DHCP lease, gateways
+  and DNS servers with its connection name and description, Windows 10's earlier networks per adapter, and the
+  networks Windows remembered (NetworkList, with the gateway MAC addresses; their dates are local time).
+- Checked on NIST's Hacking Case (Windows XP), the NPS 2011 Drug Traffic image (Windows 7) and the Magnet Virtual
+  Summit 2023 image (Windows 10); regipy's SAM parser reads the tests' hives the same way.
+
 ### Exports never fill the disk
 - **Fixed:** `cp`, `collect` and GUI exports check the free space where they write every 64 MiB written, and stop a
   file with "no space" (deleting its partial copy) before less than 1 GiB would be left. A member that expands to

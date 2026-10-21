@@ -976,7 +976,31 @@ reader, and nothing said so. VMDKs, AFF, QCOW and VDI files are now named when t
 - A snapshot (delta) disk is refused: its unwritten grains are the parent's, and reading them as zeros would be
   wrong evidence with nothing to show it.
 
-## 42. Open questions
+## 42. Windows accounts and network settings (2026-10-21)
+
+The cdexp MCP server's agents asked for a decoded SAM and the adapter in use. `cdexp/winsys.py` decodes them from the
+hives, with the same hive discovery and log replay as `timezone`.
+
+- **Hacking Case (Windows XP).** Five accounts; "Mr. Evil" (RID 1003, Administrators) logged on 15 times, last
+  2004-08-27 15:08:23 UTC, as CFReDS's answers say. regipy's samparse gives the same times, flags and counts. Both
+  adapters (Xircom Ethernet, Compaq WL110 wireless) have `EnableDHCP` 1, no `DhcpIPAddress` and `DhcpServer`
+  255.255.255.255, so no lease was recorded; the case's known address, 192.168.1.111, is from Look@LAN's
+  `irunin.ini`, not the registry. The lease times there (15:30 and 15:46 UTC, after the last logon at 15:08) are
+  shown with a note, not as a lease. The wireless card's interface is in ControlSet001 but not in ControlSet002
+  (LastKnownGood): it was added in the last session.
+- **NPS 2011 Drug Traffic (Windows 7).** IT153129 in ern.nps.edu, DHCP 172.20.105.86, one domain network profile
+  first seen 2011-06-09 and last 2011-08-02 (local time).
+- **Magnet Virtual Summit 2023 (Windows 10).** DESKTOP-EU4ENEM, Wi-Fi 192.168.1.19 leased 2023-01-06 16:38 UTC,
+  network NETGEAR91 (gateway MAC bc:a5:11:bc:8f:4f) last connected 2023-01-06 09:37 local, which is 14:37 UTC at
+  the SYSTEM hive's Eastern Standard Time (UTC-5); the lease obtained two hours later is not explained by these keys
+  alone (a renewal while connected would fit, but was not checked). User "borch" (RID 1001) is a Microsoft account whose F value has no logon time
+  and a logon count of 0; the raw value was checked, so this is the data, not a decoding error.
+- **Value names differ in case between versions** (`Hostname` on XP, `HostName` on Windows 10; `Surname`), so the
+  decoder compares value names ignoring case, as Windows does.
+- Not seen on a real image yet: Windows 10's per-network subkeys under an interface (none on the Magnet image); the
+  decoder reads them as the tests' hives lay them out.
+
+## 43. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

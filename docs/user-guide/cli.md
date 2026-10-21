@@ -1048,6 +1048,52 @@ hive, and replaying them would have rolled the registry back.
 > choice, to record in your case notes, never something to do to a system you must preserve as found. cdexp itself
 > never writes to evidence.
 
+### accounts
+
+The local user accounts and groups of each Windows installation on a volume, decoded from its SAM hive.
+
+```
+cdexp accounts [-v LABEL] [--json] DISK
+```
+
+Hives are found as for [`timezone`](#timezone) (`.../System32/config/SAM` at any depth, Windows' own location
+first), and their transaction logs are replayed the same way. For each account:
+
+| Shown | Source |
+|---|---|
+| Name, RID, SID | The account's key under `SAM\Domains\Account\Users`, its V value, and the computer's SID at the end of `SAM\Domains\Account`'s V value |
+| Last logon, password last set, account expiry, last failed logon, logon count, bad password count, flags (disabled, password not required, ...) | The F value |
+| Full name, comments, profile path, home folder, logon script | The V value |
+| Microsoft account, password hint | `InternetUserName` and `UserPasswordHint` (Windows 8 and later) |
+| Groups | The local groups (`Builtin\Aliases`, `Account\Aliases`) whose C value lists the account's SID |
+| When the name key was written | The account's subkey under `Users\Names`; often when the account was made |
+
+The `Names` subkey and the V value both hold the account's name; when they differ (a renamed account, or an edited
+hive) both are shown, with a note. **Password hashes are never read.** On the Windows 10 image of the Magnet
+Virtual Summit 2023, the Microsoft account had no logon time or count in its F value; check the Security event log
+for such accounts.
+
+### network
+
+The computer's name, network adapters and remembered networks of each Windows installation on a volume.
+
+```
+cdexp network [-v LABEL] [--json] DISK
+```
+
+From the SYSTEM hive (in the control set `Select\Current` names): the computer name, the host name and domain, and
+for each adapter under `Services\Tcpip\Parameters\Interfaces` its connection name (`Control\Network`), its DHCP
+lease (address, mask, gateway, DNS servers, DHCP server, when the lease was obtained and when it ends, in UTC) or its
+static addresses, and on Windows 10 and later the earlier networks kept in the adapter's subkeys. Adapters with an
+address come first. From the SOFTWARE hive in the same folder, when there is one: each adapter's description
+(`NetworkCards`) and the networks Windows Vista and later remembered (`NetworkList`): their names, wired or wireless,
+public, private or domain, first and last connected, and the gateway MAC addresses seen. **NetworkList's dates are
+local time**, as Windows writes them; [`timezone`](#timezone) gives the offset.
+
+An adapter with no `DhcpIPAddress` and the DHCP server `255.255.255.255` never recorded a lease: on NIST's Hacking
+Case both adapters are like that, and the laptop's address (192.168.1.111) is known only from Look@LAN's
+`irunin.ini`, not from the registry.
+
 ### reg
 
 A key of a registry hive file on the volume: its last-write time, subkeys and values, with the hive's transaction

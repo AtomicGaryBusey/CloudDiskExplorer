@@ -78,27 +78,29 @@ def _read(volume, disk, row, limit: int) -> bytes:
 
 
 MAX_HIVES = 16
-# Where Windows keeps the SYSTEM hive of the installation on this volume, and of the one an upgrade set aside.
-SYSTEM_LOCATIONS = {"/windows/system32/config/system": "system", "/winnt/system32/config/system": "system",
-                    "/windows.old/windows/system32/config/system": "older installation",
-                    "/windows.old/winnt/system32/config/system": "older installation"}
+# The folders where Windows keeps the hives of the installation on this volume, and of the one an upgrade set aside.
+CONFIG_FOLDERS = {"/windows/system32/config": "system", "/winnt/system32/config": "system",
+                  "/windows.old/windows/system32/config": "older installation",
+                  "/windows.old/winnt/system32/config": "older installation"}
 
 
-def system_hives(index) -> tuple[list, bool]:
-    """(the live SYSTEM hives on the volume, whether more were left out). The places Windows itself uses come first,
-    always; then any other file at .../System32/config/SYSTEM (a collection's /C/Windows/..., an archive's members,
-    or a copy a user put anywhere), up to MAX_HIVES in all. Paths are compared ignoring case."""
+def config_hives(index, name: str) -> tuple[list, bool]:
+    """(the live hives called `name` (SYSTEM, SAM, SOFTWARE) on the volume, whether more were left out). The places
+    Windows itself uses come first, always; then any other file at .../System32/config/NAME (a collection's
+    /C/Windows/..., an archive's members, or a copy a user put anywhere), up to MAX_HIVES in all. Paths are compared
+    ignoring case."""
+    name = name.lower()
     rows = []
-    for location in SYSTEM_LOCATIONS:
-        found = _lookup(index, location)
+    for folder in CONFIG_FOLDERS:
+        found = _lookup(index, f"{folder}/{name}")
         if found is not None and found["kind"] == "file":
             rows.append(found)
     seen = {row["path"] for row in rows}
-    others = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = 'system' "
-                              "AND lower(path) LIKE '%/system32/config/system' ORDER BY length(path), path")
+    others = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = ? "
+                              "AND lower(path) LIKE ? ORDER BY length(path), path", (name, f"%/system32/config/{name}"))
     more = False
     for row in others:
-        if row["path"] in seen or not row["path"].lower().endswith("/system32/config/system"):
+        if row["path"] in seen or not row["path"].lower().endswith(f"/system32/config/{name}"):
             continue
         if len(rows) >= MAX_HIVES:
             more = True
@@ -107,26 +109,38 @@ def system_hives(index) -> tuple[list, bool]:
     return rows, more
 
 
+def system_hives(index) -> tuple[list, bool]:
+    return config_hives(index, "system")
+
+
 def location(path: str) -> str:
     """"system", "older installation" or "elsewhere" (a collection, an archive, or a copy in any folder)."""
-    return SYSTEM_LOCATIONS.get(path.lower(), "elsewhere")
+    return CONFIG_FOLDERS.get(path.lower().rpartition("/")[0], "elsewhere")
+
+
+def load_hive(volume, disk, index, row):
+    """(dissect.regf hive, registry.Replay, the paths of the logs used) for a hive file and its transaction logs."""
+    primary = _read(volume, disk, row, MAX_HIVE_READ)
+    logs, log_paths = [], []
+    for suffix in (".LOG", ".LOG1", ".LOG2"):
+        log_row = _lookup(index, row["path"] + suffix)
+        if log_row is not None and log_row["kind"] == "file" and log_row["size"]:
+            logs.append(_read(volume, disk, log_row, MAX_HIVE_READ))
+            log_paths.append(log_row["path"])
+    hive, replayed = registry.open_hive(primary, logs)
+    return hive, replayed, log_paths
+
+
+def replay_json(replayed) -> dict:
+    return {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied, "notes": replayed.notes}
 
 
 def windows(volume, disk, index, row) -> dict:
     """The Windows time zone from one SYSTEM hive (`row`, its index entry) and its transaction logs."""
     hive_path = row["path"]
-    primary = _read(volume, disk, row, MAX_HIVE_READ)
-    logs, log_paths = [], []
-    for suffix in (".LOG", ".LOG1", ".LOG2"):
-        log_row = _lookup(index, hive_path + suffix)
-        if log_row is not None and log_row["size"]:
-            logs.append(_read(volume, disk, log_row, MAX_HIVE_READ))
-            log_paths.append(log_row["path"])
-    hive, replayed = registry.open_hive(primary, logs)
+    hive, replayed, log_paths = load_hive(volume, disk, index, row)
     finding = {"source": "Windows registry", "artifact": hive_path, "location": location(hive_path), "logs": log_paths,
-               "replay": {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied,
-                          "notes": replayed.notes},
-               "notes": []}
+               "replay": replay_json(replayed), "notes": []}
     try:
         select = {v.name: v.value for v in hive.open("Select").values()}
         current = int(select["Current"])

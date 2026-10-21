@@ -52,7 +52,7 @@ from .state import MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, Library, VolumeState, e
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["find-filters", "timezone", "registry", "open-inner"]   # GET /api/info: what this server offers beyond the original API
+FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network"]   # GET /api/info: what this server offers beyond the original API
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
 MAX_TRANSIENT = 32         # images open through open-inner at once
@@ -607,6 +607,23 @@ class App:
                 found = timezone.find(volume, state.disk_state.disk, index)
             except (timezone.TimezoneError, registry.HiveError, files.ContentsUnavailable) as exc:
                 raise ApiError(422, scrub(str(exc)), "unreadable") from None
+        return {"volume": label, "fs_type": volume.fs_type, "found": found}
+
+    def windows_view(self, name, label, view: str) -> dict:
+        """`cdexp accounts` and `cdexp network`: what each Windows installation's hives say about its accounts or
+        its network. An unreadable hive is an error finding, not a failed request."""
+        from .. import winsys
+
+        find = {"accounts": winsys.find_accounts, "network": winsys.find_network}[view]
+        state = self.volume(name, label)
+        with state.fs_lock, state.index_lock:
+            volume = state.open_volume()
+            index = state.require_index()
+            found = find(volume, state.disk_state.disk, index)
+        for finding in found:
+            for field in ("error", "software_error"):
+                if finding.get(field):
+                    finding[field] = scrub(finding[field])
         return {"volume": label, "fs_type": volume.fs_type, "found": found}
 
     def registry_key(self, name, label, query) -> dict:
@@ -1170,6 +1187,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(201, app.open_inner(name, label, self._body()))
             case ("GET", "disks", name, "volumes", label, "timezone"):
                 return self._json(200, app.timezone(name, label))
+            case ("GET", "disks", name, "volumes", label, ("accounts" | "network") as view):
+                return self._json(200, app.windows_view(name, label, view))
             case ("GET", "disks", name, "volumes", label, "registry"):
                 return self._json(200, app.registry_key(name, label, query))
             case ("GET", "disks", name, "volumes", label, "find"):

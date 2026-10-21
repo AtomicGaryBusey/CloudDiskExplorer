@@ -231,6 +231,8 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/disks/{disk}/volumes/{label}/ls`](#get-apidisksdiskvolumeslabells) | 200 | List a directory |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/entry`](#get-apidisksdiskvolumeslabelentry) | 200 | One entry |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/timezone`](#get-apidisksdiskvolumeslabeltimezone) | 200 | The time zone the system was set to |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/accounts`](#get-apidisksdiskvolumeslabelaccounts) | 200 | Windows accounts and groups (SAM) |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/network`](#get-apidisksdiskvolumeslabelnetwork) | 200 | Windows computer name, adapters and remembered networks |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/registry`](#get-apidisksdiskvolumeslabelregistry) | 200 | A registry key in a hive file |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/find`](#get-apidisksdiskvolumeslabelfind) | 200 | Search by name |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket) | 201 | Get a single-use download ticket |
@@ -305,14 +307,14 @@ Response `200`:
            "independence": "Cloud Disk Explorer is an independent open-source project. ...",
            "also_independent": "It is likewise independent of Fox-IT, ...",
            "trademarks": "Microsoft, Azure, Windows, BitLocker and Fluent are trademarks of ..."},
- "features": ["find-filters", "timezone", "registry"]}
+ "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner` |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network` |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -617,6 +619,57 @@ and the others are still read. A Unix finding has `source`
 timestamps) and `without_offset`.
 
 Errors: common volume errors, `409 not_indexed`, `422 unreadable` (a damaged hive).
+
+### GET /api/disks/{disk}/volumes/{label}/accounts
+
+The local accounts and groups in each Windows installation's SAM hive on this volume, as
+[`cdexp accounts`](../user-guide/cli.md#accounts) reads them. Needs the volume's index. Password hashes are never
+read.
+
+Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding:
+
+```json
+{"artifact": "/WINDOWS/system32/config/SAM", "location": "system", "logs": [".../SAM.LOG"],
+ "replay": {"dirty": false, "format": "old", "applied": 0, "notes": []},
+ "machine_sid": "S-1-5-21-2000478354-688789844-1708537768",
+ "users": [{"rid": 1003, "sid": "S-1-5-21-...-1003", "name": "Mr. Evil", "names_key": "Mr. Evil",
+            "key": "SAM\\Domains\\Account\\Users\\000003EB", "written": 1093619303474474000,
+            "names_key_written": 1092956634665634000, "last_logon": 1093619303474473600,
+            "password_last_set": 1092956634715707200, "account_expires": null, "last_failed_logon": null,
+            "flags": 528, "flag_names": ["normal account", "password does not expire"], "logon_count": 15,
+            "failed_logon_count": 0, "groups": ["Administrators"], "notes": []}],
+ "groups": [{"rid": 544, "name": "Administrators", "comment": "...", "members": ["S-1-5-21-...-500"],
+             "member_count": 2, "key": "SAM\\Domains\\Builtin\\Aliases\\00000220"}],
+ "notes": []}
+```
+
+Times are ns since 1970, UTC, `null` for none or never. A user can also have `full_name`, `comment`,
+`user_comment`, `home_directory`, `home_drive`, `logon_script`, `profile_path`, `workstations`,
+`microsoft_account`, `given_name`, `surname` and `password_hint`. `location` and the error handling are as for
+`timezone`: a hive that cannot be read is a finding with `error`.
+
+Errors: common volume errors, `409 not_indexed`.
+
+### GET /api/disks/{disk}/volumes/{label}/network
+
+The computer name, network adapters and remembered networks of each Windows installation on this volume, as
+[`cdexp network`](../user-guide/cli.md#network) reads them, from each SYSTEM hive and the SOFTWARE hive beside it.
+
+Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding has `artifact`, `location`, `logs`,
+`replay`, `software` (the SOFTWARE hive's path, or `null`), `control_set`, `computer_name`, `host_name`, `domain`,
+`notes`, and:
+
+- `adapters`: `{"guid", "key", "written", "connection_name", "description", "dhcp", "addresses", "subnet_masks",
+  "gateways", "dns_servers", "domain", "dhcp_server", "lease_obtained", "lease_expires", "has_address", "notes",
+  "earlier_networks": [...]}`, adapters with an address first. Lease times are ns since 1970, UTC.
+- `profiles`: `{"guid", "key", "written", "name", "description", "type" ("wired", "wireless", ...), "category"
+  ("public", "private", "domain"), "created_local", "last_connected_local", "signatures": [{"gateway_mac",
+  "dns_suffix", "first_network", "managed"}]}`. **`created_local` and `last_connected_local` are local time**
+  (`"2023-01-06 09:37:28"`), as Windows writes them.
+
+A SOFTWARE hive that cannot be read gives `software_error`; the SYSTEM hive's findings are still shown.
+
+Errors: common volume errors, `409 not_indexed`.
 
 ### GET /api/disks/{disk}/volumes/{label}/registry
 

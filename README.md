@@ -636,7 +636,7 @@ Registry hives are read with **[dissect.regf](https://github.com/fox-it/dissect.
 transaction-log formats follow **Maxim Suhanov**'s
 [Windows registry file format specification](https://github.com/msuhanov/regf); and
 **[regipy](https://github.com/mkorman90/regipy)** by Martin Korman (MIT) is the independent reader the registry tests
-check against (it is not used at run time).
+check against, its SAM parser included (it is not used at run time).
 The three shadow-copy reports (#68 to #70) were checked against **Joachim Metz**'s
 [libvshadow](https://github.com/libyal/libvshadow) (LGPL-3.0) and its VSS format documentation, used only as a
 reference reader in testing.
@@ -661,7 +661,7 @@ published, thanks to the people who build, curate and share it. Thank you.
 
 | Dataset (CFReDS title) | Author | What it taught Cloud Disk Explorer |
 |---|---|---|
-| Hacking Case | NIST | The cdexp MCP server's agents answered the case's questions from it, and showed that time zones and the registry were missing |
+| Hacking Case | NIST | The cdexp MCP server's agents answered the case's questions from it, and showed that time zones, the registry, accounts and network settings were missing |
 | Data Leakage Case | NIST | A file named `#` inside a 7z (`inner:`), and a USB drive repartitioned and reformatted over three FAT32 generations |
 | String Search, V1.1 | NIST | Raw images, read as published |
 | Mobile Device Images; DCFL; Basic Mac Image; Russian Tea Room; ASB Image, DD, E01 | NIST | In the test pass (raw, E01 and split images) |
@@ -674,7 +674,7 @@ published, thanks to the people who build, curate and share it. Thank you.
 | NPS 2009 Domexusers | Digital Corpora | In the test pass |
 | NPS 2009 HFS Journal Test | Simson Garfinkel | DMG images with HFS+, read as published |
 | Media Samples 10 (Video) | Arizona State University | In the test pass |
-| Magnet Virtual Summit 2023 | Magnet Forensics | In the test pass |
+| Magnet Virtual Summit 2023 | Magnet Forensics | A Windows 10 registry: transaction logs older than the hive (regipy#356), a Microsoft account in the SAM, and the network a laptop last joined |
 
 No CFReDS or Digital Corpora image is copied into this repository; the tests that use them read them from their
 publishers' servers. Findings about the images themselves are in [docs/research-log.md](docs/research-log.md).
