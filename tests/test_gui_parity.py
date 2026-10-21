@@ -201,6 +201,7 @@ def test_diff_options_like_the_cli(gui, images):
     response, raw = gui.request("POST", f"/api/disks/ntfs-slack/volumes/{_label(gui, 'ntfs-slack')}/analysis/diff",
                                 {**body, "only": ["renamed"]})
     assert response.status == 400 and b"renamed" in raw
+    assert "diff-filters" in gui.json("GET", "/api/info")["features"]
 
 
 def test_collect_exports_like_the_cli(gui, images, tmp_path):

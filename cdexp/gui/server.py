@@ -55,7 +55,8 @@ from .state import (MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, Vol
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
-            "volume-metadata", "fat-deleted", "fat-orphans"]   # GET /api/info: what this server offers beyond the original API
+            "volume-metadata", "fat-deleted", "fat-orphans",
+            "diff-filters"]   # GET /api/info: what this server offers beyond the original API
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
