@@ -1791,7 +1791,7 @@ def _registry_view(args, find, lines, what: str):
     for finding in found if not args.json else ():
         print(f"volume {session.volume.label} ({session.volume.fs_type})")
         for line in lines(finding):
-            print(f"  {line}")
+            print(f"  {_printable(line)}")   # every line carries hive strings: escaped here once, whatever a field missed
     session.close()
 
 

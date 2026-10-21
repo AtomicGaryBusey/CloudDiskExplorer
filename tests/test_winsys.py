@@ -252,6 +252,29 @@ def test_every_installation_and_a_damaged_hive(monkeypatch, tmp_path):
     assert "Mr. Evil" in text and "logons: 15" in text and "error:" in text and "NETGEAR91" in text
 
 
+def test_network_text_from_the_hive_is_escaped(monkeypatch, capsys):
+    """Addresses, GUIDs and profile types are strings from the hive too (automated security review)."""
+    from types import SimpleNamespace
+
+    from cdexp import cli
+
+    finding = {"artifact": "/Windows/System32/config/SYSTEM", "location": "system", "computer_name": "PC",
+               "host_name": None, "domain": None, "notes": [], "logs": [], "software": None,
+               "replay": {"dirty": False, "format": None, "applied": 0, "notes": []},
+               "adapters": [{"guid": "{G}\x1b[2J", "connection_name": "x", "description": None, "dhcp": True,
+                             "addresses": ["1.2.3.4\x1b]0;t\x07"], "subnet_masks": [], "gateways": ["\x1b[H"],
+                             "dns_servers": [], "dhcp_server": "\x1b[1m", "lease_obtained": 1, "lease_expires": 2,
+                             "has_address": True, "notes": [], "earlier_networks": []}],
+               "profiles": [{"name": "n", "type": "\x1b[31m", "category": "\x1b[0m", "created_local": None,
+                             "last_connected_local": None, "signatures": []}]}
+    session = SimpleNamespace(volume=SimpleNamespace(label="0", fs_type="ntfs"), disk=None, index=None,
+                              close=lambda: None)
+    monkeypatch.setattr(cli, "Session", lambda args: session)
+    cli._registry_view(SimpleNamespace(json=False), lambda *a: [finding], cli.network_lines, "x")
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "\x07" not in out and "1.2.3.4" in out
+
+
 def test_evidence_text_is_escaped():
     from cdexp.cli import accounts_lines
 
