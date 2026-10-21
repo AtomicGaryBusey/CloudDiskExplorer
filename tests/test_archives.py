@@ -973,3 +973,33 @@ def test_an_export_stops_before_it_fills_the_disk(tmp_path, monkeypatch):
     with pytest.raises(OSError) as stopped:
         files.extract(None, None, entry, io.BytesIO())
     assert stopped.value.errno == errno.ENOSPC and "kept free" in str(stopped.value)
+
+
+def test_learning_a_compressed_files_size_reports_progress_and_can_be_cancelled(env, server, tmp_path, monkeypatch):  # noqa: F811
+    """A .gz of unknown size is decompressed once to learn its size: the index build reports progress while it does,
+    and the GUI's index job (now cancellable) stops there when cancelled, so a decompression bomb costs a click."""
+    from cdexp.archive import stream
+    from cdexp.gui import jobs
+
+    monkeypatch.setattr(stream, "PROGRESS_EVERY", 1 << 20)
+    bomb = tmp_path / "zeros.img.gz"
+    with gzip.open(bomb, "wb") as out:
+        for _ in range(16):
+            out.write(bytes(1 << 20))
+    seen = []
+    with stream.progress_hook(seen.append):
+        assert stream.Decompressed(open(bomb, "rb"), 0, None, stream.FACTORIES["gzip"], multi="gzip").size == 16 << 20
+    assert seen and seen[0] >= 1 << 20 and all(b > a for a, b in zip(seen, seen[1:]))
+    original = jobs.Job.__init__
+
+    def cancelled_at_once(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        if self.kind == "index":
+            self.cancel_requested.set()
+
+    monkeypatch.setattr(jobs.Job, "__init__", cancelled_at_once)
+    server.json("POST", "/api/disks", {"name": "bomb", "url": str(bomb)}, expect=201)
+    job = server.json("POST", "/api/disks/bomb/volumes/0/index", {}, expect=202)["job"]
+    assert job["cancellable"]
+    assert server.wait_job(job["id"])["status"] == "cancelled"
+    assert not server.json("GET", "/api/disks/bomb")["volumes"][0].get("indexed")

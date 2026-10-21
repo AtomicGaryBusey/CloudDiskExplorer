@@ -25,6 +25,9 @@ maintainer's (the project owner's) decision first.
 
 ## Feature candidates
 
+- **GUI sweep: the Shift+F10 menu check fails in full sweeps at 1100x750** (2026-10-20 and -21), and passes when the
+  `menus` step runs alone: a timing dependence in the step or the focus handling, not yet understood.
+
 - **VMware VMDK, the rest.** Sparse extents (monolithicSparse, streamOptimized) are read (2026-10-21). Still to do:
   descriptor files with separate extents (twoGbMaxExtentSparse, monolithicFlat, a descriptor beside its `-s001` or
   `-flat` files, as VHD Sets and split images are opened), VMware snapshots (delta disks with a parent chain, like

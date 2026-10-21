@@ -39,7 +39,7 @@ class Job:
     def to_json(self) -> dict:
         return {"id": self.id, "kind": self.kind, "title": self.title, "progress": self.progress,
                 "status": self.status, "message": self.message, "started": self.started,
-                "finished": self.finished, "cancellable": self.kind in ("export", "analysis"), **self.meta}
+                "finished": self.finished, "cancellable": self.kind in ("export", "analysis", "index"), **self.meta}
 
 
 class JobManager:

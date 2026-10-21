@@ -10,12 +10,17 @@ again from the beginning. Compressed input is fetched ahead in large batches whe
 from __future__ import annotations
 
 import bz2
+import contextlib
 import io
 import os
 import lzma
+import threading
 import zlib
 
 from .. import seeking
+
+_progress = threading.local()   # this thread's hook for long decompressions (progress_hook)
+PROGRESS_EVERY = 1 << 30        # output bytes between calls of the hook
 
 CHECKPOINT = 16 << 20   # output bytes between kept zlib states
 CHUNK = 256 << 10       # compressed bytes fed at a time
@@ -24,6 +29,19 @@ AHEAD = 32 << 20        # compressed bytes fetched ahead from a remote archive
 
 class ArchiveError(Exception):
     pass
+
+
+@contextlib.contextmanager
+def progress_hook(callback):
+    """Call `callback(bytes decompressed)` every PROGRESS_EVERY bytes while this thread decompresses a stream of unknown
+    size to the end (a .gz/.bz2/.xz file is decompressed once to learn its size): the index build reports progress,
+    and the GUI's index job can stop there when it is cancelled (a decompression bomb costs time, not memory)."""
+    previous = getattr(_progress, "callback", None)
+    _progress.callback = callback
+    try:
+        yield
+    finally:
+        _progress.callback = previous
 
 
 def root_of(fh):
@@ -343,8 +361,12 @@ class Decompressed(io.RawIOBase):
     def size(self) -> int:
         if self._size is None:
             state = self._state_at(None)
+            callback, reported = getattr(_progress, "callback", None), 0
             while not state.done:
                 self._produce(state, 1 << 20)
+                if callback is not None and state.out - reported >= PROGRESS_EVERY:
+                    reported = state.out
+                    callback(state.out)
             self._size = state.out
         return self._size
 

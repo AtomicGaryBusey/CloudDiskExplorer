@@ -447,6 +447,7 @@ class App:
                 pattern = re.compile(r"(\d+)/(\d+) chunks")
 
                 def log(message):
+                    job.check_cancelled()   # a cancelled build stops at its next message (Cancelled is not an Exception)
                     match = pattern.search(message)
                     progress = int(match[1]) / max(1, int(match[2])) if match else None
                     job.update(message.strip(), progress)

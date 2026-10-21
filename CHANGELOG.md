@@ -10,6 +10,8 @@ measured and validated.
   file with "no space" (deleting its partial copy) before less than 1 GiB would be left. A member that expands to
   far more than it seemed, such as a decompression bomb inside an archive, could otherwise fill the disk. Zero runs
   written as holes don't count, so sparse files are not refused.
+- **Changed:** GUI index jobs can be cancelled, and learning the size of a `.gz`, `.bz2` or `.xz` file of unknown
+  size reports progress every GiB, so a decompression bomb costs a click, not a job that never ends.
 
 ### VMware VMDK
 - **New:** VMDK sparse extents are read: monolithicSparse (VMware Workstation and Fusion) and streamOptimized (OVA

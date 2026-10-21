@@ -163,8 +163,8 @@ code:
   unpacked wholesale, and nested archives are opened only when asked (`inner:`), so a 42.zip-style bomb is not
   expanded by listing it. Writing one out is bounded too: `cp`, `collect` and GUI exports check the free space every
   64 MiB written and stop that file (deleting its partial copy) before less than 1 GiB would be left. Indexing a
-  `.gz`, `.bz2` or `.xz` file of unknown size still decompresses it once to learn its size: memory stays bounded,
-  but a bomb costs time.
+  `.gz`, `.bz2` or `.xz` file of unknown size decompresses it once to learn its size: memory stays bounded and
+  progress is reported every GiB; a bomb costs time, and in the GUI the index job can be cancelled.
 - **Decompression bombs in DMGs.** A DMG chunk could be a few kilobytes that expand to gigabytes. Since
   commit `ae3a28c`, zlib, bzip2 and LZMA chunks stop at the chunk's declared size; LZFSE streams are
   walked block by block (Apple's header layouts) and refused before decompressing if they declare more;

@@ -949,7 +949,10 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     offset or position in the archive's list as `ref`, Windows attributes where the archive records them)."""
     fs = volume.fs
     log(f"reading the {fs.describe()}")
-    entries = fs.entries()
+    from .archive.stream import progress_hook
+
+    with progress_hook(lambda done: log(f"  decompressed {done / 2**30:.0f} GiB to learn its size")):
+        entries = fs.entries()
     root = getattr(fs, "root_entry", None)   # UDF, HFS+, APFS: the root directory's own streams
     root_streams = {st.name: st.size for st in getattr(root, "streams", ()) if not st.deleted}
     rows = [("/", None, "", "dir", 0, None, 0, None, None, None, None, None, None, None,
