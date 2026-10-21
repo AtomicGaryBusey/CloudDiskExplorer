@@ -636,7 +636,10 @@ published, thanks to the people who build, curate and share it. Thank you.
   records we used were entered by **Divya Koya** and **Curtis Mutter**.
 - **[Digital Corpora](https://digitalcorpora.org)**, founded by **Simson Garfinkel**, and the **Naval Postgraduate
   School (NPS)**, whose realistic scenarios and drive images (hosted by Digital Corpora) are most of the images
-  below.
+  below. As Digital Corpora asks of those who use its data, we cite: Simson Garfinkel, Paul Farrell, Vassil Roussev
+  and George Dinolt, "Bringing science to digital forensics with standardized forensic corpora", *Digital
+  Investigation* 6 (2009), S2-S11, proceedings of DFRWS 2009, Montreal,
+  [doi:10.1016/j.diin.2009.06.016](https://doi.org/10.1016/j.diin.2009.06.016).
 - The authors of each dataset, as the CFReDS catalogue names them:
 
 | Dataset (CFReDS title) | Author | What it taught Cloud Disk Explorer |
