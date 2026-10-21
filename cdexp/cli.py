@@ -1581,7 +1581,11 @@ def timezone_lines(finding: dict) -> list[str]:
     def offset(minutes):
         return utc_offset(minutes) if isinstance(minutes, int) else "-"
 
-    lines = [f"source:          {finding['source']}, {_printable(finding['artifact'] or '-')}"]
+    where = f" ({finding['location']} location)" if finding.get("location") in ("system", "elsewhere") else \
+        (f" ({finding['location']})" if finding.get("location") else "")
+    lines = [f"source:          {finding['source']}, {_printable(finding['artifact'] or '-')}{where}"]
+    if finding.get("error"):
+        return lines + [f"error:           {_printable(finding['error'])}"]
     if finding["source"] == "Windows registry":
         lines.append(f"time zone:       {_printable(str(finding['name']))}")
         lines.append(f"standard time:   {offset(finding['standard_offset'])}"

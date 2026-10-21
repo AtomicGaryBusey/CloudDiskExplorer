@@ -587,7 +587,11 @@ was found. A Windows finding:
  "replay": {"dirty": true, "format": "new", "applied": 0, "notes": ["..."]}, "notes": []}
 ```
 
-Offsets are minutes east of UTC; `written` is ns since 1970 (a string above 2^53). A Unix finding has `source`
+Offsets are minutes east of UTC; `written` is ns since 1970 (a string above 2^53). A Windows finding also has
+`location`: `system` (Windows' own `/Windows` or `/WINNT`), `older installation` (`/Windows.old/...`) or `elsewhere`
+(a collection, an archive, or a copy in any folder, which anyone could have put there). Windows' own locations always
+come first, and at most 16 hives are read; a hive that cannot be read is a finding with `error` instead of the zone,
+and the others are still read. A Unix finding has `source`
 `"Unix zoneinfo"`, `artifact`, `name`, `link`, `rule` (the POSIX TZ rule) and `timezone_file`; an exFAT finding has
 `source` `"exFAT timestamps"`, `offsets` (`{"-240": 47, "240": 383}`: minutes east of UTC to the number of
 timestamps) and `without_offset`.

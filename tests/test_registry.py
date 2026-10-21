@@ -276,3 +276,19 @@ def test_every_system_hive_on_any_file_system(monkeypatch, tmp_path):
     for fs_type in ("archive", "ext", "fat"):
         found = [f for f in _windows(kape, monkeypatch, tmp_path, fs_type) if f["source"] == "Windows registry"]
         assert [f["name"] for f in found] == ["Central Standard Time"], fs_type
+
+
+def test_decoy_and_damaged_hives_cannot_hide_the_real_one(monkeypatch, tmp_path):
+    """Files a user can plant at .../System32/config/SYSTEM (shorter paths, damaged, more than the cap) neither push
+    Windows' own hive out of the report nor stop it being read (automated security review)."""
+    files = {f"/u{i:02}/System32/config/SYSTEM": b"regf" + bytes(5000) for i in range(timezone.MAX_HIVES + 4)}
+    files["/Windows/System32/config/SYSTEM"] = hw.hive(_system(XP_CENTRAL))
+    found = _windows(files, monkeypatch, tmp_path)
+    assert found[0]["artifact"] == "/Windows/System32/config/SYSTEM" and found[0]["location"] == "system"
+    assert found[0]["name"] == "Central Standard Time"
+    planted = [f for f in found[1:] if f["artifact"]]
+    assert len(planted) == timezone.MAX_HIVES - 1 and all(f["location"] == "elsewhere" and f["error"] for f in planted)
+    assert found[-1]["artifact"] is None and "only the first" in found[-1]["error"]
+    from cdexp.cli import timezone_lines
+
+    assert any(line.startswith("error:") for line in timezone_lines(planted[0]))

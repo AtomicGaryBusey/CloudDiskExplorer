@@ -1010,7 +1010,9 @@ cdexp timezone [-v LABEL] [--json] DISK
 
 Every volume is searched, whatever its file system, so an archive or a collection (KAPE's `C/Windows/...`) works
 too; each Windows SYSTEM hive found (`.../System32/config/SYSTEM` at any depth, such as `Windows.old` beside the
-current Windows) is reported separately.
+current Windows) is reported separately, with where it was found: Windows' own location first, then an older
+installation (`Windows.old`), then anywhere else (a collection, or a copy anyone could have put there). A file there
+that is not a readable hive is reported as such, and does not stop the others being read.
 
 | System | Source | What is shown |
 |---|---|---|

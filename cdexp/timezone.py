@@ -78,15 +78,38 @@ def _read(volume, disk, row, limit: int) -> bytes:
 
 
 MAX_HIVES = 16
+# Where Windows keeps the SYSTEM hive of the installation on this volume, and of the one an upgrade set aside.
+SYSTEM_LOCATIONS = {"/windows/system32/config/system": "system", "/winnt/system32/config/system": "system",
+                    "/windows.old/windows/system32/config/system": "older installation",
+                    "/windows.old/winnt/system32/config/system": "older installation"}
 
 
-def system_hives(index) -> list:
-    """Every live SYSTEM hive on the volume, at any depth: /Windows/..., /Windows.old/Windows/..., a collection's
-    /C/Windows/... (KAPE), or an archive's members. Compared ignoring case."""
-    rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = 'system' "
-                            "AND lower(path) LIKE '%/system32/config/system' ORDER BY length(path), path LIMIT ?",
-                            (MAX_HIVES,))
-    return [row for row in rows if row["path"].lower().endswith("/system32/config/system")]
+def system_hives(index) -> tuple[list, bool]:
+    """(the live SYSTEM hives on the volume, whether more were left out). The places Windows itself uses come first,
+    always; then any other file at .../System32/config/SYSTEM (a collection's /C/Windows/..., an archive's members,
+    or a copy a user put anywhere), up to MAX_HIVES in all. Paths are compared ignoring case."""
+    rows = []
+    for location in SYSTEM_LOCATIONS:
+        found = _lookup(index, location)
+        if found is not None and found["kind"] == "file":
+            rows.append(found)
+    seen = {row["path"] for row in rows}
+    others = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = 'system' "
+                              "AND lower(path) LIKE '%/system32/config/system' ORDER BY length(path), path")
+    more = False
+    for row in others:
+        if row["path"] in seen or not row["path"].lower().endswith("/system32/config/system"):
+            continue
+        if len(rows) >= MAX_HIVES:
+            more = True
+            break
+        rows.append(row)
+    return rows, more
+
+
+def location(path: str) -> str:
+    """"system", "older installation" or "elsewhere" (a collection, an archive, or a copy in any folder)."""
+    return SYSTEM_LOCATIONS.get(path.lower(), "elsewhere")
 
 
 def windows(volume, disk, index, row) -> dict:
@@ -100,7 +123,7 @@ def windows(volume, disk, index, row) -> dict:
             logs.append(_read(volume, disk, log_row, MAX_HIVE_READ))
             log_paths.append(log_row["path"])
     hive, replayed = registry.open_hive(primary, logs)
-    finding = {"source": "Windows registry", "artifact": hive_path, "logs": log_paths,
+    finding = {"source": "Windows registry", "artifact": hive_path, "location": location(hive_path), "logs": log_paths,
                "replay": {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied,
                           "notes": replayed.notes},
                "notes": []}
@@ -240,7 +263,19 @@ def exfat(volume, index) -> dict | None:
 def find(volume, disk, index) -> list[dict]:
     """Every time zone setting found on one volume, whatever its file system: each Windows installation's SYSTEM hive
     (a collection or an archive can hold one too), a Unix /etc, and exFAT's per-timestamp offsets."""
-    found = [windows(volume, disk, index, row) for row in system_hives(index)]
+    hives, more = system_hives(index)
+    found = []
+    for row in hives:
+        try:
+            found.append(windows(volume, disk, index, row))
+        except (TimezoneError, registry.HiveError, files.ContentsUnavailable, files.ShortRead) as exc:
+            # One unreadable or planted file must not hide the others: report it and go on.
+            found.append({"source": "Windows registry", "artifact": row["path"], "location": location(row["path"]),
+                          "error": str(exc), "notes": []})
+    if more:
+        found.append({"source": "Windows registry", "artifact": None, "location": "elsewhere", "notes": [],
+                      "error": f"more than {MAX_HIVES} files are named .../System32/config/SYSTEM; only the first "
+                               f"{MAX_HIVES} (Windows' own locations first) were read"})
     if volume.fs_type == "exfat":
         result = exfat(volume, index)
         if result:
