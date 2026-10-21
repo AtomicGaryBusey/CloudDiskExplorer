@@ -572,7 +572,9 @@ def _local_identity(source: str) -> str:
     member (a differencing disk's contents depend on its parents too), plus what follows "#"."""
     parts, selector = [source], ""
     if source.startswith("inner:"):   # the outer source's identity, plus the file inside it
-        outer, _, selector = source[len("inner:"):].rpartition("#")
+        from .inner import split_outer
+
+        outer, selector = split_outer(source)
         return f"inner:{_local_identity(outer)}#{selector}"
     if source.startswith("parents:"):   # the child's identity; the parents found are added by _chain_identity
         folders, _, child = source[len("parents:"):].partition("#")
@@ -1040,7 +1042,9 @@ def _describe(value: str) -> str:
     if value.startswith("@"):
         return f"URL in {value[1:]}"
     if value.startswith("inner:"):
-        outer, _, selector = value[len("inner:"):].rpartition("#")
+        from .inner import split_outer
+
+        outer, selector = split_outer(value)
         return f"inner:{_describe(outer)}#{selector}"
     if value.startswith("parents:"):   # folders, then the child: each URL redacted
         folders, sep, child = value[len("parents:"):].partition("#")

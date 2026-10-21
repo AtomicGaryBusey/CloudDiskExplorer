@@ -20,10 +20,27 @@ import io
 from . import seeking
 
 
+def split_outer(source: str) -> tuple[str, str]:
+    """(outer source, "[VOLUME:]PATH") of an inner: source, at the last "#" that a path follows ("/..." or
+    "VOLUME:/..."): a file inside may have "#" in its name (NIST's cfreds_2015_data_leakage_rm#2.dd). Any source that
+    split at its last "#" before splits the same way. With no such "#", at the last one (for the error to name)."""
+    body = source[len("inner:"):]
+    at = len(body)
+    while True:
+        at = body.rfind("#", 0, at)
+        if at < 0:
+            outer, _, selector = body.rpartition("#")
+            return outer, selector
+        rest = body[at + 1:]
+        colon = rest.find(":/")
+        if rest.startswith("/") or (colon > 0 and "/" not in rest[:colon] and "#" not in rest[:colon]):
+            return body[:at], rest
+
+
 def split(source: str) -> tuple[str, str, str]:
     """(outer source, volume label, path) of an inner: source."""
-    body = source[len("inner:"):]
-    outer, sep, selector = body.rpartition("#")
+    outer, selector = split_outer(source)
+    sep = "#" if "#" in source[len("inner:"):] else ""
     if not sep or not outer or not selector:
         raise ValueError("inner:SOURCE#[VOLUME:]PATH, for example inner:evidence.zip#/disk.vhd")
     label, path = "auto", selector

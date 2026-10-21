@@ -886,3 +886,18 @@ def test_gzip_index_over_http(small_gzip_index, range_server, monkeypatch):
     assert list(small_gzip_index.rglob("gzip-index-*.idx")), "the index is kept in the remote disk's cache"
     again = get_volume(cli.open_any(url), "0").fs
     assert again.fh.reused and {m.path: again.open(m).read() for m in again.entries() if m.kind == "file"} == names
+
+
+def test_inner_names_a_file_with_a_hash_in_its_name():
+    """inner: split at its last "#", so a file named with "#" (NIST CFReDS's cfreds_2015_data_leakage_rm#2.dd, in a
+    7z) could not be named; it splits at the last "#" that a path follows, as every source that worked still does."""
+    from cdexp import cli
+    from cdexp.inner import split
+
+    assert split("inner:case.7z#0:/cfreds_2015_data_leakage_rm#2.dd") == ("case.7z", "0", "/cfreds_2015_data_leakage_rm#2.dd")
+    assert split("inner:case.7z#/dir/a#b/c#2.dd") == ("case.7z", "auto", "/dir/a#b/c#2.dd")
+    assert split("inner:/cases/#1/evidence.zip#/disk.vhd") == ("/cases/#1/evidence.zip", "auto", "/disk.vhd")
+    assert split("inner:evidence.zip#1:/disk.vhd") == ("evidence.zip", "1", "/disk.vhd")
+    assert cli._describe("inner:https://h/a.7z#0:/x#2.dd") == "inner:https://h/a.7z#0:/x#2.dd"
+    with pytest.raises(ValueError, match="must start with /"):
+        split("inner:a.zip#disk.vhd")

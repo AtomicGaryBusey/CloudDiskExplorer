@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### A file with "#" in its name, inside an archive
+- **Fixed:** `inner:` could not name a file with "#" in its name (NIST CFReDS's Data Leakage case ships
+  `cfreds_2015_data_leakage_rm#2.dd` in a 7z): it split at the last "#". It now splits at the last "#" that a path
+  follows (`/...` or `VOLUME:/...`); every source that worked splits as before.
+
 ### Faster compressed files on APFS
 - APFS files compressed with LZVN or LZFSE (all of a macOS system volume's compressed files) are decoded by Apple's
   lzfse library when the `lzfse` package is installed (the `apple` extra): about 60x dissect.util's pure Python, and
