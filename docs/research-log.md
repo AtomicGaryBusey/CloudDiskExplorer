@@ -949,6 +949,12 @@ name the zone without the registry. `cdexp timezone` reads it, and `cdexp reg` r
   the zone is mirrored. The +04:00 timestamps are a Mac on Eastern daylight time, the +07:00 ones a Mac on Pacific
   daylight time. That the -04:00 ones come from a writer following the specification (Windows) is not yet checked.
 
+Reported upstream, after running regipy master (c6de929) on the same public hives: its old-format recovery reads
+pages from offset 1024 and applies a log to a clean hive, which on the Drug Traffic SYSTEM hive changed 32 sectors
+and left a hive that cannot be walked (regipy#355); its new-format recovery, though it now checks sequence order and
+hashes (#352), applies entries that do not continue the hive after a warning, which rolls the Magnet hive back 14
+minutes (regipy#356).
+
 Results: Hacking Case, Central Standard Time (UTC-6, UTC-5 in effect, the US rules before 2007), the published
 answer; Drug Traffic, Pacific Standard Time; Magnet, Eastern Standard Time (UTC-5 in effect in January).
 
