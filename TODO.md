@@ -71,6 +71,8 @@ maintainer's (the project owner's) decision first.
   Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
+- **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
+  take, what to build, in what order; researched, not yet tried).
 - **The MCP server's real-world round 13 (2026-10-22; Africa DFIR CTF 2021 Win10, OSDFCon 2019 Linux, CFReDS Data
   Leakage PC).** No hallucinations; misses were for want of parsers. Most useful first: 1. EXIF/GPS (the Win10 photo's
   location; to be cdexp's, beside file types); 2. browser history SQLite with visits and keyword_search_terms (WebKit
