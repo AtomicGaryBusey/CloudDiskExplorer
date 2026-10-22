@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Descriptions never show a URL's credentials
+- **Security:** a disk's description drops any `user:password@` from its URL (so do logs and manifests, through
+  `redact`), and a transient disk's URL is described by its host alone, since a path can carry a token too (a
+  Dropbox `/s/` or SharePoint "anyone" link). Found by the MCP server's security scan.
+
 ### Windows program execution: prefetch, UserAssist, Shimcache, Amcache
 - **Added:** `cdexp prefetch` (analysis and feature `prefetch`): Windows Prefetch files from XP to 11, MAM-compressed
   or not, one row per file with the executable, prefetch hash, version, run count, up to eight last run times,

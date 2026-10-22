@@ -220,3 +220,9 @@ def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fa
     assert [r["path"] for r in rows] == ["/Windows/System32/hello.txt"]
     assert (out / "Windows" / "System32" / "hello.txt").read_text() == "hello from fat\n"
     assert not (out / "big.bin").exists()
+
+
+def test_redact_drops_user_and_password():
+    """A credential in the userinfo goes too (the MCP server's security scan)."""
+    assert redact("https://user:pass@h.example/d.vhd?sig=x") == "https://h.example/d.vhd"
+    assert redact("https://token@h.example:8443/d.vhd") == "https://h.example:8443/d.vhd"

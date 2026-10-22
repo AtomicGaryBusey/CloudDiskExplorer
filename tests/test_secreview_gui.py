@@ -391,3 +391,17 @@ def test_a_secret_two_disks_share_stays_redacted_until_both_are_gone(monkeypatch
     assert "newer-pass-99" not in scrub("newer-pass-99")
     library.drop("b")
     assert "shared-pass-77" in scrub("shared-pass-77") and "newer-pass-99" in scrub("newer-pass-99")
+
+
+def test_a_transient_url_is_described_by_its_host_alone():
+    """A disk opened for the session holds its whole URL as a secret, and a path can carry a token (a Dropbox /s/
+    link, a SharePoint "anyone" link): its description names the host only. A saved disk keeps its path, never its
+    user:password@ (the MCP server's security scan)."""
+    from cdexp import cli
+
+    url = "https://user:pass@www.dropbox.com/s/t0k3nSECRET/disk.vhd?dl=1"
+    shown = cli._describe(url, hide_paths=True)
+    assert shown == "URL on www.dropbox.com (its path is not shown)"
+    assert "t0k3nSECRET" not in cli._describe(f"inner:{url}#/a.vhd", hide_paths=True)
+    assert cli._describe(url) == "https://www.dropbox.com/s/t0k3nSECRET/disk.vhd"     # saved: no user:password
+    assert "pass" not in cli._describe(url)

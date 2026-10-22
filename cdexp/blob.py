@@ -82,9 +82,9 @@ def scrub(text: str) -> str:
 
 
 def redact(url: str) -> str:
-    """Drop the query string (the SAS token) from a URL for display and logs."""
+    """Drop the query string (the SAS token) and any user:password@ from a URL for display and logs."""
     parts = urlsplit(url)
-    return f"{parts.scheme}://{parts.netloc}{parts.path}"
+    return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
 
 
 # Query parameters that grant access rather than choose what is read: an Azure SAS (and its response-header

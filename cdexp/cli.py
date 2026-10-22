@@ -1153,21 +1153,33 @@ def cmd_add(args):
     log(f"saved {args.name} -> {_describe(url)}")
 
 
-def _describe(value: str) -> str:
+def _describe(value: str, hide_paths: bool = False) -> str:
+    """A disk source as it may be shown: URLs without their query or user:password@; with `hide_paths` (a disk
+    opened for the session, whose whole URL is held as a secret), a URL as its host alone, since a path can carry
+    a token too (a share link)."""
+    def again(part: str) -> str:
+        return _describe(part, hide_paths)
     if value.startswith("@"):
         return f"URL in {value[1:]}"
     if value.startswith("inner:"):
         from .inner import split_outer
 
         outer, selector = split_outer(value)
-        return f"inner:{_describe(outer)}#{selector}"
+        return f"inner:{again(outer)}#{selector}"
     if value.startswith("parents:"):   # folders, then the child: each URL redacted
         folders, sep, child = value[len("parents:"):].partition("#")
-        return "parents:" + "+".join(_describe(f) for f in folders.split("+")) + (f"#{_describe(child)}" if sep else "")
+        return "parents:" + "+".join(again(f) for f in folders.split("+")) + (f"#{again(child)}" if sep else "")
     for prefix in ("chain:", "optical:", "spaces:", "parts:"):  # chains of names, paths and URLs: redact each URL
         if value.startswith(prefix):
-            return prefix + "+".join(_describe(part) for part in value[len(prefix):].split("+"))
-    return redact(value) if value.startswith(("http://", "https://")) else value
+            return prefix + "+".join(again(part) for part in value[len(prefix):].split("+"))
+    if not value.startswith(("http://", "https://")):
+        return value
+    if hide_paths:
+        from urllib.parse import urlsplit
+
+        host = urlsplit(value).netloc.rpartition("@")[2]
+        return f"URL on {host} (its path is not shown)"
+    return redact(value)
 
 
 def cmd_remove(args):

@@ -258,7 +258,8 @@ class App:
 
         saved = [{"name": name, "description": cli._describe(value), "placement": _scrubbed(placement.of(name, value))}
                  for name, value in sorted(cli._load_sources().items())]
-        return saved + [{"name": name, "description": cli._describe(source), "placement": None, "transient": True}
+        return saved + [{"name": name, "description": cli._describe(source, hide_paths=True), "placement": None,
+                         "transient": True}
                         for name, source in sorted(self.library.transient.items())]
 
     def open_inner(self, name, label, body) -> dict:
@@ -297,7 +298,7 @@ class App:
                 self.library.transient.pop(inner_name, None)
             self.library.forget(inner_name)
             raise
-        return {"name": inner_name, "description": cli._describe(source), "transient": True, **layout}
+        return {"name": inner_name, "description": cli._describe(source, hide_paths=True), "transient": True, **layout}
 
     def add_disk(self, body):
         transient = body.get("transient", False)
@@ -403,7 +404,7 @@ class App:
         except ApiError:
             self.remove_disk(name)
             raise
-        return {"name": name, "description": cli._describe(url), "transient": True, **layout}
+        return {"name": name, "description": cli._describe(url, hide_paths=True), "transient": True, **layout}
 
     @staticmethod
     def _release_source(source: str) -> None:
@@ -451,8 +452,9 @@ class App:
             self.library.refresh(name, busy=busy)
         layout = self._layout(name)
         source = self.library.transient.get(name) or cli._load_sources().get(name, "")
-        return {"name": name, "description": cli._describe(source), **layout,
-                **({"transient": True} if name in self.library.transient else {})}
+        transient = name in self.library.transient
+        return {"name": name, "description": cli._describe(source, hide_paths=transient), **layout,
+                **({"transient": True} if transient else {})}
 
     def volume(self, name, label, allow_locked=False) -> VolumeState:
         info = next((v for v in self._layout(name)["volumes"] if v["label"] == label), None)
