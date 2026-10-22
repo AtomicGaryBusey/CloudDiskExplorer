@@ -72,6 +72,14 @@ maintainer's (the project owner's) decision first.
   Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
+- **The MCP server's eval round 10 (2026-10-21).** 1. owner on UDF: tell free space from file system metadata by the
+  partition layout and space bitmap (as FAT clusters are told); 2. fat-orphans: a `folder_name` (or path) on each row,
+  from the parent orphan's entry for it, so a row stands alone (match_hashes showed /orphan@4/...); 3. fat-orphans:
+  coverage ("N free clusters read, M directory candidates"), to tell "searched, nothing" from "nothing to search"
+  (at:16384 gave 0 rows in 7 s); 4. check-disk: name boot-sector-like regions and link them (16384, 19456, 27648: an
+  earlier FAT32's boot, backup boot and FAT: "try volume at:16384") (repeat); 5. network on XP: where the address is
+  when the registry has none (a note: application INI files, logs, captures) (repeat); 6. INFO2 / $I parsing (agents
+  read INFO2's 800-byte records by hand).
 - **The MCP server's eval round 9 (2026-10-21).** 1. (done: diff's lowercase `from` of a moved directory); 2. (done: fat-orphans says an orphan's name is
   unrecoverable); 3. (done: check-image names the files in its damaged
   ranges); 4. (done: the notes name the API route,
