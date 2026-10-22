@@ -886,6 +886,164 @@ def run_logins(session, opts, log) -> Result:
     return result
 
 
+# -- prefetch --------------------------------------------------------------------------------------------
+
+PREFETCH_COLUMNS = ["executable", "prefetch_hash", "version", "run_count", "last_run", "run_times", "volumes", "files",
+                    "files_total", "file", "compressed", "note"]
+PREFETCH_DEFAULT = "/Windows/Prefetch"
+
+
+def _json_cells(row: dict, columns: list[str]) -> list:
+    """CSV cells of a row whose lists are written as compact JSON."""
+    return ["" if row[c] is None else json.dumps(row[c], separators=(",", ":"), ensure_ascii=False)
+            if isinstance(row[c], (list, dict)) else row[c] for c in columns]
+
+
+def run_prefetch(session, opts, log) -> Result:
+    """Windows Prefetch files (prefetch.py): each .pf file named, or under each folder named, with the executable,
+    its run count, up to eight last run times, the volumes and the files it loaded."""
+    from . import files, prefetch
+
+    index = session.index
+    found, missing = {}, []
+    for path in opts.path or [PREFETCH_DEFAULT]:
+        entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+        if not entries:
+            missing.append(path)
+            continue
+        entry = entries[0]          # a live entry before a deleted one at the same path
+        if entry["kind"] == "dir":
+            for row in index.walk(entry["path"]):
+                if row["kind"] == "file" and not row["deleted"] and row["name"].lower().endswith(".pf"):
+                    found.setdefault(row["path"], row)
+        elif entry["kind"] == "file":
+            found.setdefault(entry["path"], entry)
+    log(f"reading {len(found)} prefetch file(s)")
+    problems = []
+
+    def rows():
+        for path, row in sorted(found.items()):
+            if (row["size"] or 0) > prefetch.MAX_PF:
+                problems.append(f"{cli._printable(path)}: {row['size']} bytes, larger than {prefetch.MAX_PF}; not read")
+                continue
+            try:
+                pf = prefetch.parse(b"".join(files.stream(session.volume, session.disk, row)))
+            except Exception as exc:     # PrefetchError, or the file's contents unavailable
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                continue
+            times = [cli._time_full(ns) for ns in pf.run_times_ns]
+            yield {"executable": pf.executable, "prefetch_hash": pf.prefetch_hash, "version": pf.version,
+                   "run_count": pf.run_count, "last_run": times[0] if times else None, "run_times": times,
+                   "volumes": [{"serial": v.serial, "created": cli._time_full(v.created_ns)
+                                if v.created_ns is not None else None, "device_path": v.device_path}
+                               for v in pf.volumes],
+                   "files": pf.files, "files_total": pf.files_total, "file": path, "compressed": pf.compressed,
+                   "note": "; ".join(pf.notes) or None}
+        result.summary.update(files=len(found), unreadable=len(problems))
+        result.notes.append(f"{len(found)} prefetch file(s); times are UTC; run_times holds up to 8 (Windows 8 on), "
+                            f"most recent first; files lists at most {prefetch.MAX_FILES} per prefetch file")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    def as_csv(rows, _summary):
+        yield _csv_line(PREFETCH_COLUMNS)
+        for r in rows:
+            yield _csv_line(_json_cells(r, PREFETCH_COLUMNS))
+
+    result = Result("prefetch", [(c, c.replace("_", " ")) for c in PREFETCH_COLUMNS], [], {})
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
+# -- execution -------------------------------------------------------------------------------------------
+
+EXECUTION_COLUMNS = ["source", "path", "time", "time_is", "run_count", "focus_count", "focus_time_ms", "position",
+                     "sha1", "size", "link_date", "user", "artifact", "key", "note"]
+EXECUTION_SOURCES = ("userassist", "shimcache", "amcache")
+
+
+def run_execution(session, opts, log) -> Result:
+    """Program execution evidence in the registry (execution.py): UserAssist from every NTUSER.DAT, the Shimcache
+    from every SYSTEM hive (in its order), and Amcache.hve's files; hives are read with their logs replayed."""
+    from . import execution, timezone
+
+    index, volume, disk = session.index, session.volume, session.disk
+    sources = [s for s in EXECUTION_SOURCES if s in (opts.sources or EXECUTION_SOURCES)]
+    problems, counts = [], {s: 0 for s in sources}
+
+    def row(source, path, **fields):
+        counts[source] += 1
+        out = dict.fromkeys(EXECUTION_COLUMNS)
+        out.update(source=source, path=path, **fields)
+        return out
+
+    def when(ns):
+        return cli._time_full(ns) if ns is not None else None
+
+    def hive_of(hive_row, read):
+        """read(hive) for one hive file, or None with the reason in the notes."""
+        try:
+            hive, _ = execution.load(volume, disk, index, hive_row)
+            found, notes = read(hive)
+        except Exception as exc:     # a crafted hive can fail anywhere in the parser
+            problems.append(f"{cli._printable(hive_row['path'])}: {cli._printable(str(exc))[:200]}")
+            return None
+        problems.extend(f"{cli._printable(hive_row['path'])}: {cli._printable(n)}" for n in notes)
+        return found
+
+    def rows():
+        if "userassist" in sources:
+            hives, more = execution.user_hives(index)
+            log(f"reading UserAssist from {len(hives)} NTUSER.DAT hive(s)")
+            if more:
+                problems.append(f"more than {execution.MAX_USER_HIVES} NTUSER.DAT files: only the first ones read")
+            for hive_row in hives:
+                parts = hive_row["path"].rsplit("/", 2)
+                user = parts[-2] if len(parts) == 3 and parts[-2] else None
+                for e in hive_of(hive_row, execution.userassist) or ():
+                    yield row("userassist", e["path"], time=when(e["last_run"]), time_is="last run",
+                              run_count=e["run_count"], focus_count=e["focus_count"], focus_time_ms=e["focus_time_ms"],
+                              user=user, artifact=hive_row["path"], key=e["key"],
+                              note="version 3: the stored count less 5" if e["format"] == "version 3" else None)
+        if "shimcache" in sources:
+            hives, more = timezone.config_hives(index, "system")
+            log(f"reading the Shimcache from {len(hives)} SYSTEM hive(s)")
+            for hive_row in hives:
+                for key, data in hive_of(hive_row, execution.shimcache_values) or ():
+                    try:
+                        what, entries = execution.shimcache(data)
+                    except Exception as exc:
+                        problems.append(f"{cli._printable(hive_row['path'])} {key}: {cli._printable(str(exc))[:200]}")
+                        continue
+                    for e in entries:
+                        yield row("shimcache", e["path"], time=when(e["last_modified"]), time_is="file last modified",
+                                  position=e["position"], size=e["size"], artifact=hive_row["path"],
+                                  key=f"{key}\\AppCompatCache", note="; ".join(p for p in (what, e["note"]) if p))
+        if "amcache" in sources:
+            hives, more = execution.amcache_hives(index)
+            log(f"reading {len(hives)} Amcache.hve hive(s)")
+            for hive_row in hives:
+                for e in hive_of(hive_row, execution.amcache) or ():
+                    yield row("amcache", e["path"], time=when(e["written"]), time_is="key written", sha1=e["sha1"],
+                              size=e["size"], link_date=e["link_date"], artifact=hive_row["path"], key=e["key"],
+                              note=f"product {e['product']}" if e["product"] else None)
+        result.summary.update(counts, problems=len(problems))
+        result.notes.append("times are UTC; a Shimcache time is the file's last-modified time, not a run time, and "
+                            "position 0 is the most recent entry; UserAssist counts what Explorer started")
+        result.notes.extend(problems)
+
+    def as_csv(rows, _summary):
+        yield _csv_line(EXECUTION_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in EXECUTION_COLUMNS])
+
+    result = Result("execution", [(c, c.replace("_", " ")) for c in EXECUTION_COLUMNS], [], {})
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- lnk, jumplists, shellbags -----------------------------------------------------------------------------------
 
 LINK_COLUMNS = ["target_path", "arguments", "working_dir", "target_created", "target_modified", "target_accessed",

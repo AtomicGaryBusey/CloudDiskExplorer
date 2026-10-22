@@ -55,6 +55,8 @@ KINDS = {
     "jumplists": (None, {"path": None, "format": "csv", "output": None}),
     "shellbags": (None, {"path": None, "format": "csv", "output": None}),
     "exif": (None, {"path": None, "format": "csv", "output": None}),
+    "prefetch": (None, {"path": None, "format": "csv", "output": None}),
+    "execution": (None, {"sources": None, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
@@ -277,6 +279,12 @@ class Analyses:
                                "bad_request")
             body = dict(body, path=path)
             opts["path"] = strings("path")
+        elif kind == "prefetch":
+            path = body.get("path")
+            body = dict(body, path=[path] if isinstance(path, str) and path else None if path == "" else path)
+            opts["path"] = strings("path")
+        elif kind == "execution":
+            opts["sources"] = strings("sources", set(ops.EXECUTION_SOURCES))
         elif kind == "dedup":
             opts.update(extract=folder("extract"), max_size=_max_size(body.get("max_size", MAX_FILE_SIZE)))
         elif kind == "index-slack":
@@ -357,7 +365,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "logins": "Login records"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "logins": "Login records", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -417,6 +425,10 @@ class Analyses:
                 return ops.run_exif(session, opts, log)
             if kind == "logins":
                 return ops.run_logins(session, opts, log)
+            if kind == "prefetch":
+                return ops.run_prefetch(session, opts, log)
+            if kind == "execution":
+                return ops.run_execution(session, opts, log)
             if kind == "timeline":
                 return ops.run_timeline(session, opts)
             return ops.run_collect_dry(session, opts)

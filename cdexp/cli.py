@@ -3029,6 +3029,21 @@ def cmd_logins(args):
 
     session = Session(args)
     _emit(ops.run_logins(session, args, log), args.format, args.output)
+def cmd_prefetch(args):
+    """Windows Prefetch files (see ops.run_prefetch)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_prefetch(session, args, log), args.format, args.output)
+    session.close()
+
+
+def cmd_execution(args):
+    """Program execution evidence in the registry (see ops.run_execution)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_execution(session, args, log), args.format, args.output)
     session.close()
 
 
@@ -4446,6 +4461,18 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                        "times without an offset are the camera's local clock")
     p.add_argument("path", nargs="+", metavar="PATH", help="an image file, or a folder for every image under it (by "
                                                            "extension, or by its first bytes), deleted ones too")
+    p = disk_command("prefetch", cmd_prefetch, "Windows Prefetch files (.pf, XP to 11, compressed or not): one row "
+                                               "per file: the executable, its run count, up to eight last run "
+                                               "times, the volumes and the files it loaded")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a .pf file, or a folder for every .pf under it "
+                                                           "(default /Windows/Prefetch)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("execution", cmd_execution, "program execution evidence in the registry: UserAssist (each "
+                                                 "NTUSER.DAT), the Shimcache (SYSTEM, in its order) and Amcache.hve")
+    p.add_argument("--source", dest="sources", action="append", choices=["userassist", "shimcache", "amcache"],
+                   help="only this source (repeatable; default all three)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

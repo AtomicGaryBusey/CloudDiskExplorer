@@ -1,0 +1,512 @@
+"""Program execution evidence: Prefetch (cdexp/prefetch.py; cdexp prefetch) and UserAssist, Shimcache and Amcache
+(cdexp/execution.py; cdexp execution), and their analyses.
+
+Prefetch files are built here byte by byte from libscca's documentation of each version, with decoy values where
+another version (or dissect.target's table) would look, and compressed with a small XPRESS Huffman encoder (every
+symbol a 9-bit code), since neither dissect.util nor the standard library has one. Hives are written with
+hivewriter."""
+
+import codecs
+import json
+import struct
+import types
+import zlib
+
+import pytest
+
+import hivewriter as hw
+from cdexp import cli, execution, files, ops, prefetch, xpress
+
+NS = 1_000_000_000
+EPOCH = 116_444_736_000_000_000
+T0 = 133_000_000_000_000_000          # 2022-06-18T...: a FILETIME
+
+
+def _iso(filetime):
+    return cli._time_full((filetime - EPOCH) * 100)
+
+
+# -- XPRESS Huffman, for MAM -----------------------------------------------------------------------------
+
+class _Bits:
+    def __init__(self):
+        self.bits = []
+
+    def put(self, value, count):
+        self.bits += [(value >> (count - 1 - i)) & 1 for i in range(count)]
+
+    def words(self, total):
+        bits = self.bits + [0] * (16 * total - len(self.bits))
+        out = bytearray()
+        for i in range(0, len(bits), 16):
+            out += struct.pack("<H", int("".join(map(str, bits[i:i + 16])), 2))
+        return bytes(out)
+
+
+def _xpress_huffman(data: bytes) -> bytes:
+    """MS-XCA XPRESS Huffman with all 512 symbols 9 bits long (symbol n's code is n): literals and short matches,
+    a fresh table every 64 KiB of output, padded as the decoder reads ahead."""
+    out = bytearray()
+    for block in range(0, len(data), 65536):
+        end = min(len(data), block + 65536)
+        bits, pos, last = _Bits(), block, {}
+        while pos < end:
+            key = data[pos:pos + 3]
+            match = last.get(key)
+            last[key] = pos
+            length = 0
+            if match is not None and pos - match >= 1:
+                while length < 17 and pos + length < end and data[match + length] == data[pos + length]:
+                    length += 1
+            if length >= 3:
+                offset = pos - match
+                offset_bits = offset.bit_length() - 1
+                bits.put(256 + (offset_bits << 4) + (length - 3), 9)
+                bits.put(offset - (1 << offset_bits), offset_bits)
+                pos += length
+            else:
+                bits.put(data[pos], 9)
+                pos += 1
+        used = len(bits.bits)
+        out += bytes([0x99]) * 256 + bits.words(2 + (used - 1) // 16 if used else 2)
+    return bytes(out)
+
+
+def _mam(data: bytes, checksum=False) -> bytes:
+    body = _xpress_huffman(data)
+    if checksum:
+        return b"MAM\x84" + struct.pack("<II", len(data), 0) + body
+    return b"MAM\x04" + struct.pack("<I", len(data)) + body
+
+
+def test_the_test_encoder_round_trips_through_cdexps_decoder():
+    data = bytes(range(256)) * 300 + b"abcabcabcabc" * 9000          # past one 64 KiB block, with matches
+    assert xpress.decompress(_xpress_huffman(data), len(data)) == data
+
+
+# -- SCCA ------------------------------------------------------------------------------------------------
+
+INFO = {17: 68, 23: 156, 26: 220, 30: 220, 31: 212}
+VOLUME = {17: 40, 23: 104, 26: 104, 30: 96, 31: 96}
+
+
+def _scca(version, name="NC.EXE", runs=(T0,), run_count=7, names=("\\DEVICE\\HARDDISKVOLUME1\\TOOLS\\NC.EXE",),
+          volumes=(("\\DEVICE\\HARDDISKVOLUME1", 0x1C2D3E4F, T0 - 10 ** 15),), info_size=None, pf_hash=0x1A2B3C4D):
+    info_size = info_size or INFO[version]
+    metric_size = 20 if version == 17 else 32
+    metrics_at = 84 + info_size
+    names_at = metrics_at + len(names) * metric_size
+    blob, metrics = b"", b""
+    for text in names:
+        raw = text.encode("utf-16-le")
+        if version == 17:
+            metrics += struct.pack("<5I", 0, 1, len(blob), len(text), 0x200)
+        else:
+            metrics += struct.pack("<6IQ", 0, 1, 1, len(blob), len(text), 0x200, 0)
+        blob += raw + b"\0\0"
+    volumes_at = names_at + len(blob)
+    entries, paths = b"", b""
+    table = len(volumes) * VOLUME[version]
+    for path, serial, created in volumes:
+        raw = path.encode("utf-16-le") + b"\0\0"
+        entry = bytearray(VOLUME[version])
+        struct.pack_into("<IIQI", entry, 0, table + len(paths), len(path), created, serial)
+        entries += bytes(entry)
+        paths += raw
+    vol_blob = entries + paths
+    total = volumes_at + len(vol_blob)
+    header = bytearray(84)
+    struct.pack_into("<I4sII", header, 0, version, b"SCCA", 0x11, total)
+    header[16:16 + 2 * len(name)] = name.encode("utf-16-le")
+    struct.pack_into("<II", header, 76, pf_hash, 0)
+    info = bytearray(info_size)
+    struct.pack_into("<9I", info, 0, metrics_at, len(names), 0, 0, names_at, len(blob), volumes_at, len(volumes),
+                     len(vol_blob))
+    if version == 17:
+        struct.pack_into("<Q", info, 36, runs[0])
+        struct.pack_into("<I", info, 60, run_count)
+        struct.pack_into("<I", info, 44, 0xDEAD)          # where dissect.target reads the run count
+    elif version == 23:
+        struct.pack_into("<Q", info, 44, runs[0])
+        struct.pack_into("<QQ", info, 52, T0 + 1, T0 + 2)     # unknown: not run times
+        struct.pack_into("<I", info, 68, run_count)
+    else:
+        struct.pack_into(f"<{len(runs)}Q", info, 44, *runs)
+        if info_size == 212:
+            struct.pack_into("<III", info, 116, run_count, 1, 3)
+        else:
+            struct.pack_into("<IIII", info, 120, 0xDEAD, run_count, 2, 0)
+    return bytes(header) + bytes(info) + metrics + blob + vol_blob
+
+
+RUNS = tuple(T0 - n * 36_000_000_000 for n in range(8))      # an hour apart, most recent first
+
+
+def test_version_17_windows_xp():
+    pf = prefetch.parse(_scca(17))
+    assert (pf.version, pf.executable, pf.prefetch_hash, pf.run_count) == (17, "NC.EXE", "1A2B3C4D", 7)
+    assert pf.run_times_ns == [(T0 - EPOCH) * 100]          # all 8 bytes of the FILETIME
+    assert pf.files == ["\\DEVICE\\HARDDISKVOLUME1\\TOOLS\\NC.EXE"] and pf.files_total == 1
+    volume, = pf.volumes
+    assert (volume.device_path, volume.serial) == ("\\DEVICE\\HARDDISKVOLUME1", "1C2D-3E4F")
+    assert volume.created_ns == (T0 - 10 ** 15 - EPOCH) * 100 and not pf.compressed
+
+
+def test_version_23_has_one_run_time():
+    pf = prefetch.parse(_scca(23, run_count=12))
+    assert pf.run_count == 12 and pf.run_times_ns == [(T0 - EPOCH) * 100]
+
+
+def test_version_26_windows_8_has_eight_run_times():
+    pf = prefetch.parse(_scca(26, runs=RUNS, run_count=31))
+    assert pf.version == 26 and pf.run_count == 31
+    assert [cli._time_full(ns) for ns in pf.run_times_ns] == [_iso(t) for t in RUNS]
+
+
+def test_version_26_with_fewer_runs_than_eight():
+    pf = prefetch.parse(_scca(26, runs=RUNS[:3], run_count=3))
+    assert len(pf.run_times_ns) == 3 and pf.run_count == 3
+
+
+@pytest.mark.parametrize("version,info_size", [(30, 220), (30, 212), (31, 212)])
+def test_version_30_and_31_layouts(version, info_size):
+    pf = prefetch.parse(_scca(version, runs=RUNS, run_count=42, info_size=info_size))
+    assert pf.run_count == 42 and len(pf.run_times_ns) == 8
+
+
+@pytest.mark.parametrize("checksum", [False, True])
+def test_mam_compressed_version_30(checksum):
+    names = tuple(f"\\VOLUME{{01d2-x}}\\WINDOWS\\SYSTEM32\\LIB{n:04}.DLL" for n in range(900))   # > 64 KiB
+    raw = _scca(30, name="TOR.EXE", runs=RUNS, run_count=9, names=names, info_size=212)
+    assert len(raw) > 65536
+    pf = prefetch.parse(_mam(raw, checksum))
+    assert pf.compressed and pf.executable == "TOR.EXE" and pf.run_count == 9
+    assert pf.files_total == 900 and pf.files[-1].endswith("LIB0899.DLL")
+
+
+def test_files_are_capped(monkeypatch):
+    monkeypatch.setattr(prefetch, "MAX_FILES", 2)
+    pf = prefetch.parse(_scca(23, names=("A", "B", "C")))
+    assert pf.files == ["A", "B"] and pf.files_total == 3 and "first 2" in pf.notes[0]
+
+
+def _hostile():
+    good = _scca(30, runs=RUNS)
+    yield b""
+    yield b"MAM\x04"
+    yield b"MAM\x04" + struct.pack("<I", 1 << 30) + bytes(300)      # says 1 GiB
+    yield b"MAM\x04" + struct.pack("<I", 1000) + bytes(10)           # truncated table
+    yield b"MAM\x04" + struct.pack("<I", 1000) + bytes(300)          # all-zero code lengths
+    yield _mam(good)[:200]
+    yield good[:90]
+    yield struct.pack("<I", 99) + good[4:]                           # unknown version
+    yield good[:84 + 220]                                            # nothing after the file information
+    damaged = bytearray(good)
+    struct.pack_into("<I", damaged, 84 + 4, 0xFFFFFFFF)              # file metrics count
+    yield bytes(damaged)
+    damaged = bytearray(good)
+    struct.pack_into("<I", damaged, 84 + 28, 0xFFFFFFF)              # volume count
+    yield bytes(damaged)
+    damaged = bytearray(good)
+    struct.pack_into("<I", damaged, 84 + 24, 0xFFFFFFF0)             # volumes offset
+    yield bytes(damaged)
+    damaged = bytearray(good)
+    struct.pack_into("<I", damaged, 84 + 16, len(good) - 4)          # names offset near the end
+    yield bytes(damaged)
+
+
+@pytest.mark.parametrize("data", list(_hostile()))
+def test_damaged_and_hostile_prefetch_never_raises_anything_else(data):
+    try:
+        pf = prefetch.parse(data)
+    except prefetch.PrefetchError:
+        return
+    assert pf.notes          # read, and what could not be is said
+
+
+# -- the prefetch command over an index -----------------------------------------------------------------
+
+def _index(tmp_path, contents):
+    from cdexp.index import Index
+
+    index = Index(tmp_path / f"x-{len(list(tmp_path.iterdir()))}.sqlite")
+    blank = (None,) * 7
+    rows, dirs = [], {"/"}
+    for path in contents:
+        parts = path.split("/")
+        for i in range(2, len(parts)):
+            dirs.add("/".join(parts[:i]))
+    for d in sorted(dirs):
+        parent = d.rsplit("/", 1)[0] or "/" if d != "/" else None
+        rows.append((d, parent, d.rsplit("/", 1)[-1], "dir", 0, len(rows) + 5, 0, *blank))
+    for path, data in contents.items():
+        rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[-1], "file", len(data), len(rows) + 5, 0,
+                     *blank))
+    index._insert(rows)
+    index._finish({"fs_type": "ntfs"})
+    index.db.row_factory = __import__("sqlite3").Row
+    return index
+
+
+def _session(tmp_path, monkeypatch, contents):
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    return types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=True, disk=None,
+                                 volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+
+
+def test_the_prefetch_command(tmp_path, monkeypatch):
+    contents = {"/Windows/Prefetch/NC.EXE-1A2B3C4D.pf": _scca(17),
+                "/Windows/Prefetch/TOR.EXE-00000001.pf": _mam(_scca(30, name="TOR.EXE", runs=RUNS, info_size=212)),
+                "/Windows/Prefetch/BAD.EXE-00000002.pf": b"MAM\x04junk",
+                "/Windows/Prefetch/Layout.ini": b"x"}
+    session = _session(tmp_path, monkeypatch, contents)
+    result = ops.run_prefetch(session, types.SimpleNamespace(path=None), lambda m: None)
+    found = {r["executable"]: r for r in result.rows}
+    assert set(found) == {"NC.EXE", "TOR.EXE"} and result.summary == {"files": 3, "unreadable": 1}
+    tor = found["TOR.EXE"]
+    assert tor["compressed"] and tor["last_run"] == _iso(RUNS[0]) and len(tor["run_times"]) == 8
+    assert tor["volumes"] == [{"serial": "1C2D-3E4F", "created": _iso(T0 - 10 ** 15),
+                               "device_path": "\\DEVICE\\HARDDISKVOLUME1"}]
+    assert any("BAD.EXE" in n for n in result.notes)
+    csv = "".join(result.renderers["csv"]([tor], {}))
+    header, row = list(__import__("csv").reader(csv.splitlines()))
+    cell = dict(zip(header, row))
+    assert json.loads(cell["run_times"])[0] == _iso(RUNS[0]) and json.loads(cell["volumes"])[0]["serial"] == "1C2D-3E4F"
+    assert json.loads("".join(result.renderers["json"]([tor], {})))["run_count"] == 7
+    one = ops.run_prefetch(session, types.SimpleNamespace(path=["/windows/prefetch/nc.exe-1a2b3c4d.pf"]),
+                           lambda m: None)
+    assert [r["executable"] for r in one.rows] == ["NC.EXE"]
+
+
+# -- UserAssist ------------------------------------------------------------------------------------------
+
+UA7 = "{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}"
+UAXP = "{75048700-EF1F-11D0-9888-006097DEACF9}"
+
+
+def _v5(count, focus, focus_ms, last):
+    data = bytearray(72)
+    struct.pack_into("<III", data, 4, count, focus, focus_ms)
+    struct.pack_into("<Q", data, 60, last)
+    return bytes(data)
+
+
+def _ntuser(xp=False):
+    root = hw.Key("ROOT")
+    ua = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer") \
+        .key("UserAssist")
+    if xp:
+        count = ua.key(UAXP).key("Count", T0)
+        count.value(codecs.encode("UEME_RUNPATH:C:\\Program Files\\Ethereal\\ethereal.exe", "rot-13"), hw.REG_BINARY,
+                    struct.pack("<IIQ", 3, 5 + 4, T0))
+        count.value(codecs.encode("UEME_CTLSESSION", "rot-13"), hw.REG_BINARY, struct.pack("<II", 1, 2))
+    else:
+        count = ua.key(UA7).key("Count", T0)
+        count.value(codecs.encode("C:\\Tools\\nc.exe", "rot-13"), hw.REG_BINARY, _v5(3, 4, 65000, T0))
+        count.value(codecs.encode("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\cmd.exe", "rot-13"), hw.REG_BINARY,
+                    _v5(1, 0, 0, 0))
+    return hw.hive(root)
+
+
+def _open(data):
+    from cdexp import registry
+
+    return registry.open_hive(data)[0]
+
+
+def test_userassist_windows_7_and_xp():
+    entries, notes = execution.userassist(_open(_ntuser()))
+    nc = next(e for e in entries if e["path"] == "C:\\Tools\\nc.exe")
+    assert (nc["run_count"], nc["focus_count"], nc["focus_time_ms"]) == (3, 4, 65000)
+    assert nc["last_run"] == (T0 - EPOCH) * 100 and nc["key"].endswith(f"{UA7}\\Count") and not notes
+    assert next(e for e in entries if e["path"].endswith("cmd.exe"))["last_run"] is None
+    xp, _ = execution.userassist(_open(_ntuser(xp=True)))
+    assert [(e["path"], e["run_count"], e["format"]) for e in xp] == [
+        ("UEME_RUNPATH:C:\\Program Files\\Ethereal\\ethereal.exe", 4, "version 3")]      # 9 stored, less 5
+
+
+# -- Shimcache -------------------------------------------------------------------------------------------
+
+def _win10_cache(paths, header=0x34):
+    out = bytearray(header)
+    struct.pack_into("<I", out, 0, header)
+    for n, path in enumerate(paths):
+        raw = path.encode("utf-16-le")
+        body = struct.pack("<H", len(raw)) + raw + struct.pack("<QI", T0 - n * NS, 4) + b"blob"
+        out += b"10ts" + struct.pack("<II", zlib.crc32(body), len(body)) + body
+    return bytes(out)
+
+
+def _xp_cache(paths, lru):
+    out = bytearray(0x190)
+    struct.pack_into("<III", out, 0, 0xDEADBEEF, 0, len(paths))
+    struct.pack_into(f"<{len(lru)}i", out, 0x10, *lru)
+    for n, path in enumerate(paths):
+        entry = bytearray(552)
+        raw = path.encode("utf-16-le")
+        entry[:len(raw)] = raw
+        struct.pack_into("<QQQ", entry, 528, T0 + n, 1000 + n, T0 + 99)
+        out += entry
+    return bytes(out)
+
+
+def _win7_cache(paths, wide):
+    size = 48 if wide else 32
+    out = bytearray(0x80)
+    struct.pack_into("<II", out, 0, 0xBADC0FEE, len(paths))
+    table = bytearray()
+    strings = bytearray()
+    base = 0x80 + size * len(paths)
+    for n, path in enumerate(paths):
+        raw = path.encode("utf-16-le")
+        entry = bytearray(size)
+        if wide:
+            struct.pack_into("<HHIQQ", entry, 0, len(raw), len(raw) + 2, 0, base + len(strings), T0 + n)
+        else:
+            struct.pack_into("<HHIQ", entry, 0, len(raw), len(raw) + 2, base + len(strings), T0 + n)
+        table += entry
+        strings += raw + b"\0\0"
+    return bytes(out + table + strings)
+
+
+def _win8_cache(paths, magic=b"10ts"):
+    out = bytearray(0x80)
+    struct.pack_into("<I", out, 0, 0x80)
+    for n, path in enumerate(paths):
+        raw = path.encode("utf-16-le")
+        body = struct.pack("<H", len(raw)) + raw + struct.pack("<H", 0) + struct.pack("<IIQI", 0, 0, T0 + n, 0)
+        out += magic + struct.pack("<II", zlib.crc32(body), len(body)) + body
+    return bytes(out)
+
+
+def test_shimcache_windows_10_keeps_its_order():
+    what, entries = execution.shimcache(_win10_cache(["C:\\b.exe", "C:\\a.exe", "C:\\c.exe"]))
+    assert what == "Windows 10/11"
+    assert [(e["position"], e["path"]) for e in entries] == [(0, "C:\\b.exe"), (1, "C:\\a.exe"), (2, "C:\\c.exe")]
+    assert entries[1]["last_modified"] == (T0 - NS - EPOCH) * 100
+    assert execution.shimcache(_win10_cache(["C:\\x.exe"], header=0x30))[1][0]["path"] == "C:\\x.exe"
+
+
+def test_shimcache_xp_in_lru_order():
+    what, entries = execution.shimcache(_xp_cache(["C:\\one.exe", "C:\\two.exe", "C:\\three.exe"], [2, 0, 1]))
+    assert what == "Windows XP (32-bit)"
+    assert [e["path"] for e in entries] == ["C:\\three.exe", "C:\\one.exe", "C:\\two.exe"]
+    assert entries[0]["size"] == 1002 and entries[0]["last_modified"] == (T0 + 2 - EPOCH) * 100
+
+
+@pytest.mark.parametrize("wide", [True, False])
+def test_shimcache_windows_7_both_widths(wide):
+    what, entries = execution.shimcache(_win7_cache(["C:\\p.exe", "D:\\q.exe"], wide))
+    assert what == f"Windows 7 ({64 if wide else 32}-bit)"
+    assert [e["path"] for e in entries] == ["C:\\p.exe", "D:\\q.exe"]
+    assert entries[1]["last_modified"] == (T0 + 1 - EPOCH) * 100
+
+
+@pytest.mark.parametrize("magic,what", [(b"00ts", "Windows 8.0"), (b"10ts", "Windows 8.1")])
+def test_shimcache_windows_8(magic, what):
+    found, entries = execution.shimcache(_win8_cache(["C:\\w.exe"], magic))
+    assert found == what and entries[0]["path"] == "C:\\w.exe"
+
+
+def test_shimcache_crc_mismatch_is_said():
+    data = bytearray(_win10_cache(["C:\\a.exe"]))
+    data[-1] ^= 1
+    assert execution.shimcache(bytes(data))[1][0]["note"] == "CRC32 mismatch"
+
+
+@pytest.mark.parametrize("data", [b"", b"\xef\xbe\xad\xde" + bytes(8), struct.pack("<II", 0xDEADBEEF, 0) +
+                                  struct.pack("<I", 5000), struct.pack("<II", 0xBADC0FEE, 10 ** 6),
+                                  struct.pack("<II", 0xBADC0FEE, 3) + bytes(200), b"\x34" + bytes(51) + b"10ts" +
+                                  struct.pack("<II", 0, 10 ** 9), _win10_cache(["C:\\a"])[:70], b"nothing known" * 20,
+                                  _win7_cache(["C:\\p.exe"], True)[:0x80 + 48]])
+def test_damaged_shimcache_never_raises_anything_else(data):
+    try:
+        execution.shimcache(data)
+    except execution.ExecutionError:
+        pass
+
+
+# -- Amcache ---------------------------------------------------------------------------------------------
+
+SHA1 = "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"
+
+
+def _amcache():
+    root = hw.Key("ROOT")
+    inv = root.key("Root").key("InventoryApplicationFile")
+    nc = inv.key("nc.exe|5d3e1a2b3c4d5e6f", T0)
+    nc.value("LowerCaseLongPath", hw.REG_SZ, "c:\\tools\\nc.exe").value("FileId", hw.REG_SZ, "0000" + SHA1)
+    nc.value("Size", 11, struct.pack("<Q", 59392)).value("LinkDate", hw.REG_SZ, "12/30/2004 23:01:45")
+    nc.value("ProductName", hw.REG_SZ, "netcat")
+    old = root.subkeys[0].key("File").key("{11111111-2222-3333-4444-555555555555}").key("0001", T0 + NS)
+    old.value("15", hw.REG_SZ, "C:\\Old\\tool.exe").value("101", hw.REG_SZ, "0000" + SHA1)
+    old.value("6", hw.REG_DWORD, 4096).value("f", hw.REG_DWORD, 1104447705)
+    return hw.hive(root)
+
+
+def test_amcache_both_layouts():
+    found, notes = execution.amcache(_open(_amcache()))
+    new, old = found
+    assert (new["path"], new["sha1"], new["size"], new["link_date"]) == \
+        ("c:\\tools\\nc.exe", SHA1, 59392, "12/30/2004 23:01:45")
+    assert new["written"] == (T0 - EPOCH) * 100 and new["product"] == "netcat" and not notes
+    assert (old["path"], old["sha1"], old["size"], old["link_date"]) == \
+        ("C:\\Old\\tool.exe", SHA1, 4096, "2004-12-30T23:01:45Z")
+    assert old["key"] == "Root\\File\\{11111111-2222-3333-4444-555555555555}\\0001"
+
+
+def test_amcache_of_another_hive_says_so():
+    found, notes = execution.amcache(_open(_ntuser()))
+    assert found == [] and "not an Amcache.hve" in notes[0]
+
+
+# -- the execution command over an index ----------------------------------------------------------------
+
+def _system(cache, xp=False):
+    root = hw.Key("SYSTEM")
+    root.key("Select").value("Current", hw.REG_DWORD, 2)
+    root.key("ControlSet001").key("Control").key("Session Manager").key("AppCompatCache") \
+        .value("AppCompatCache", hw.REG_BINARY, _win10_cache(["C:\\stale.exe"]))      # not the current set
+    sm = root.key("ControlSet002").key("Control").key("Session Manager")
+    sm.key("AppCompatibility" if xp else "AppCompatCache").value("AppCompatCache", hw.REG_BINARY, cache)
+    return hw.hive(root)
+
+
+def test_the_execution_command(tmp_path, monkeypatch):
+    contents = {"/Documents and Settings/Mr. Evil/NTUSER.DAT": _ntuser(xp=True),
+                "/Users/borch/NTUSER.DAT": _ntuser(),
+                "/Users/broken/NTUSER.DAT": b"regf" + bytes(100),
+                "/WINDOWS/system32/config/system": _system(_xp_cache(["C:\\a.exe", "C:\\b.exe"], [1, 0]), xp=True),
+                "/Windows/AppCompat/Programs/Amcache.hve": _amcache()}
+    session = _session(tmp_path, monkeypatch, contents)
+    result = ops.run_execution(session, types.SimpleNamespace(sources=None), lambda m: None)
+    found = list(result.rows)
+    assert result.summary == {"userassist": 3, "shimcache": 2, "amcache": 2, "problems": 1}
+    evil = next(r for r in found if r["user"] == "Mr. Evil")
+    assert evil["run_count"] == 4 and evil["time_is"] == "last run" and evil["time"] == _iso(T0)
+    shim = [r for r in found if r["source"] == "shimcache"]
+    assert [(r["position"], r["path"]) for r in shim] == [(0, "C:\\b.exe"), (1, "C:\\a.exe")]
+    assert shim[0]["key"] == "ControlSet002\\Control\\Session Manager\\AppCompatibility\\AppCompatCache"
+    assert shim[0]["time_is"] == "file last modified" and "Windows XP" in shim[0]["note"]
+    amc = next(r for r in found if r["source"] == "amcache" and r["path"] == "c:\\tools\\nc.exe")
+    assert amc["sha1"] == SHA1 and amc["time_is"] == "key written"
+    assert any("/Users/broken/NTUSER.DAT" in n for n in result.notes)
+    assert "".join(result.renderers["csv"]([amc], {})).startswith("source,path,time,time_is,")
+    only = ops.run_execution(session, types.SimpleNamespace(sources=["shimcache"]), lambda m: None)
+    assert {r["source"] for r in only.rows} == {"shimcache"} and set(only.summary) == {"shimcache", "problems"}
+
+
+def test_cli_and_gui_registration():
+    from cdexp.gui import analysis, server
+
+    args = cli.build_parser().parse_args(["execution", "--source", "amcache", "--source", "userassist", "d"])
+    assert args.sources == ["amcache", "userassist"] and args.func is cli.cmd_execution
+    args = cli.build_parser().parse_args(["prefetch", "--format", "json", "d", "/Windows/Prefetch/X.pf"])
+    assert args.path == ["/Windows/Prefetch/X.pf"] and args.func is cli.cmd_prefetch
+    assert analysis.KINDS["prefetch"][0] is None and analysis.KINDS["execution"][0] is None
+    assert {"prefetch", "execution"} <= set(server.FEATURES)
+    opts = analysis.Analyses._options("execution", {"sources": ["amcache"]})
+    assert opts.sources == ["amcache"]
+    with pytest.raises(Exception):
+        analysis.Analyses._options("execution", {"sources": ["bogus"]})
+    assert analysis.Analyses._options("prefetch", {"path": "/x"}).path == ["/x"]

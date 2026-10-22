@@ -1805,6 +1805,61 @@ The tags are read by [ExifRead](https://github.com/ianare/exif-py) (BSD-3-Clause
 JPEG, TIFF, HEIC, PNG, WebP and raw files. At most the first 16 MiB of a file are read for it, so damaged counts and
 offsets cannot make it read a whole large file; damaged EXIF (truncated, offsets out of range, huge counts, IFD
 loops) becomes a note on the row, never an error. MakerNotes and thumbnails are not read.
+### prefetch
+
+List what Windows Prefetch files say about the programs that ran: the executable, how many times, when last, and the
+volumes and files it loaded.
+
+```
+cdexp prefetch [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+Each PATH is a `.pf` file on the volume, or a folder for every `.pf` file under it (any case, live files only); the
+default is `/Windows/Prefetch`. Every format version is read: 17 (Windows XP, 2003), 23 (Vista, 7), 26 (8, 8.1), 30
+(Windows 10, both layouts of its header) and 31 (Windows 11), and the files Windows 10 and later compress (`MAM`,
+XPRESS Huffman). One row per file: `executable` (as the file names it, at most 29 characters), `prefetch_hash` (as in
+the file name), `version`, `run_count`, `last_run` and `run_times` (UTC; one time to Windows 7, up to eight from
+Windows 8 on, most recent first), `volumes` (each volume's `serial`, as `dir` shows it, `created` and
+`device_path`), `files` (the files the program loaded in its first ten seconds, at most 1024) and `files_total`,
+`file` (the `.pf` file), `compressed`, and `note` (what could not be read). In CSV, the lists are compact JSON. A file
+that cannot be read is named in the notes.
+
+The parser is ported from dissect.target's (Fox-IT, AGPL-3.0) and checked against libscca's documentation of the
+format, which corrects it in places: version 17's run count and last run time are read from where Windows writes
+them, version 26 is added, and the later Windows 10 layout's run count is read from its own place.
+
+Verified on the 81 version 17 files of NIST's Hacking Case (Windows XP): Cain, Ethereal, NetStumbler, Look@LAN,
+mIRC and their installers, with run counts that match UserAssist's.
+
+### execution
+
+List the program execution evidence in the registry: UserAssist, the Shimcache and Amcache.
+
+```
+cdexp execution [-v LABEL] [--source userassist|shimcache|amcache ...] [--format csv|json] [-o FILE] DISK
+```
+
+`--source` can be given more than once; the default is all three. Hives are read with their transaction logs
+replayed. One row per entry: `source`, `path`, `time` and `time_is` (what the time is), `run_count`, `focus_count`
+and `focus_time_ms`, `position`, `sha1`, `size`, `link_date`, `user`, `artifact` (the hive), `key` and `note`.
+
+- **UserAssist** (every `NTUSER.DAT`, `Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{GUID}\Count`):
+  what Explorer started for that user, the name decoded from ROT13; `time` is the last run. Windows 2000 to 2003
+  store the count plus 5 (`run_count` is the count less 5, and the note says so); Windows 7 and later also keep the
+  focus count and time. `user` is the profile folder. Programs started another way (a command line, a service) are
+  not recorded here.
+- **Shimcache** (`AppCompatCache` in the SYSTEM hive's current control set; `AppCompatibility` on XP): the files
+  Windows checked for compatibility, in the cache's order (`position` 0 is the most recent); `time` is the file's
+  last-modified time, not when it ran, and an entry does not prove it ran. Windows XP (32-bit), Vista and 2003, 7
+  (32- and 64-bit), 8.0, 8.1, 10 and 11 are read; `note` names the format, and a CRC32 mismatch.
+- **Amcache** (`Amcache.hve`, Windows 8 on and 7 with updates): `Root\InventoryApplicationFile` and the older
+  `Root\File` keys: the path, the SHA-1 of the file's first 31,457,280 bytes (its leading `0000` removed), the size,
+  the PE link date, and `time` the key's last write.
+
+The Shimcache parser is ported from dissect.target's, with Windows XP, 7 32-bit and 8.0 added. Verified on NIST's
+Hacking Case: Mr. Evil's UserAssist (122 entries, among them Cain, Ethereal, NetStumbler, Look@LAN, WinPcap and mIRC,
+with run counts that match the prefetch files) and its XP Shimcache (74 entries, Ethereal and Cain at positions 4 and
+5).
 
 ### owner
 
