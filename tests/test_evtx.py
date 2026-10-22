@@ -1,0 +1,202 @@
+"""Windows event logs (cdexp/evtx.py; cdexp evtx and the evtx analysis).
+
+tests/fixtures/evtx-dissect-testlogx.evtx is TestLogX.evtx from dissect.eventlog's own tests (Fox-IT, AGPL-3.0): five
+events Windows wrote with Write-EventLog to a log of their own (source TestAppX), as its test file records.
+tests/fixtures/evtx-windows.evtx, when present, is the log make-evtx-windows.ps1 makes in a Windows 11 VM: 20 known
+events in a log of their own, exported with wevtutil."""
+
+import json
+import struct
+import types
+import zlib
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, evtx, files, ops
+from cdexp.index import Index
+
+FIXTURES = Path(__file__).parent / "fixtures"
+DISSECT_LOG = FIXTURES / "evtx-dissect-testlogx.evtx"
+WINDOWS_LOG = FIXTURES / "evtx-windows.evtx"
+LOGS = "/Windows/System32/winevt/Logs"
+
+
+def _read(data):
+    problems = []
+    return list(evtx.read(data, problems)), problems
+
+
+def _with_header(data, chunks=None, flags=None):
+    """The log with its file header changed (and its checksum made good again)."""
+    out = bytearray(data)
+    if chunks is not None:
+        struct.pack_into("<H", out, 42, chunks)
+    if flags is not None:
+        struct.pack_into("<I", out, 120, flags)
+    struct.pack_into("<I", out, 124, zlib.crc32(out[:120]))
+    return bytes(out)
+
+
+def test_every_record_of_a_windows_log():
+    records, problems = _read(DISSECT_LOG.read_bytes())
+    assert problems == []
+    # Write-EventLog's entry types as levels: Information 4, Error 2, Warning 3, both audits 0
+    assert [(r.record, r.event_id, r.level) for r in records] == [(1, 1, 4), (2, 2, 2), (3, 3, 3), (4, 65534, 0),
+                                                                  (5, 5, 0)]
+    assert {(r.provider, r.channel, r.computer, r.chunk, r.recovered) for r in records} == {
+        ("TestAppX", "TestLogX", "DESKTOP-PJOQLJS", 0, None)}
+    times = [r.time_created for r in records]
+    assert times == sorted(times) and times[0].isoformat() == "2021-07-22T15:44:21.416718+00:00"
+    assert records[0].data == {"Data": ["Test log message, information"]}
+    assert bytes.fromhex(records[3].data["Binary"]).decode("utf-16-le") == "Test Binary Data"
+
+
+def _session(tmp_path, monkeypatch, contents):
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    dirs = set()
+    for path in contents:
+        parts = path.strip("/").split("/")
+        for n in range(1, len(parts)):
+            d = "/" + "/".join(parts[:n])
+            if d not in dirs:
+                dirs.add(d)
+                rows.append((d, d.rsplit("/", 1)[0] or "/", parts[n - 1], "dir", 0, 10 + len(rows), 0))
+    for path, data in contents.items():
+        parent, name = path.rsplit("/", 1)
+        rows.append((path, parent or "/", name, "file", len(data), 10 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    return types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                 volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+
+
+def _opts(path=None, ids=None, providers=None, after=None, before=None):
+    return types.SimpleNamespace(path=path, ids=ids, providers=providers, after=after, before=before)
+
+
+def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
+    data = DISSECT_LOG.read_bytes()
+    session = _session(tmp_path, monkeypatch, {f"{LOGS}/TestLogX.evtx": data, f"{LOGS}/notes.txt": b"x",
+                                               f"{LOGS}/Sub/Other.EVTX": data})
+
+    def run(**kw):
+        result = ops.run_evtx(session, _opts(**kw), lambda m: None)
+        return list(result.rows), result
+
+    rows, result = run()     # the default folder: every .evtx under it, any case, nothing else
+    assert len(rows) == 10 and {r["file"] for r in rows} == {f"{LOGS}/TestLogX.evtx", f"{LOGS}/Sub/Other.EVTX"}
+    assert result.summary == {"files": 2, "records": 10, "shown": 10, "recovered": 0, "problems": 0}
+    first = rows[0]
+    assert first["time_created"] == "2021-07-22T15:44:21.4167180Z" and first["provider"] == "TestAppX"
+    assert first["data"] == '{"Data":["Test log message, information"]}'      # compact JSON
+    assert json.loads(next(iter(result.renderers["json"]([first], {}))))["event_id"] == 1
+
+    rows, result = run(path=[f"{LOGS}/testlogx.evtx"], ids=[2, 65534])
+    assert [r["event_id"] for r in rows] == [2, 65534] and result.summary["records"] == 5
+    assert run(path=[f"{LOGS}/TestLogX.evtx"], providers=["testappx"])[1].summary["shown"] == 5
+    assert run(path=[f"{LOGS}/TestLogX.evtx"], providers=["Other"])[0] == []
+    # --after is inclusive, --before is not (records 4 and 5 share a time)
+    rows, _ = run(path=[f"{LOGS}/TestLogX.evtx"], after="2021-07-22T15:45:44.663879Z",
+                  before="2021-07-22T15:50:23.212521Z")
+    assert [r["record"] for r in rows] == [2, 3]
+    rows, _ = run(path=[f"{LOGS}/TestLogX.evtx"], after="2021-07-22T17:50:23.212521+02:00")
+    assert [r["record"] for r in rows] == [4, 5]
+    rows, result = run(path=["/nowhere.evtx"])
+    assert rows == [] and "not found: /nowhere.evtx" in result.notes
+    csv = "".join(result.renderers["csv"](run(path=[f"{LOGS}/TestLogX.evtx"], ids=[1])[0], {}))
+    assert csv.splitlines()[0] == ",".join(ops.EVTX_COLUMNS) and "TestAppX" in csv
+
+
+def test_a_damaged_chunk_is_reported_not_raised(tmp_path, monkeypatch):
+    data = bytearray(DISSECT_LOG.read_bytes())
+    for i in range(4096 + 3000, 4096 + 3100):      # inside the records: their checksum fails, and a record is lost
+        data[i] ^= 0xFF
+    records, problems = _read(bytes(data))
+    assert 0 < len(records) < 5
+    assert any("records fail their checksum" in p for p in problems)
+    assert any("5 record header(s), " in p for p in problems) or any("could not be decoded" in p for p in problems)
+    header = bytearray(DISSECT_LOG.read_bytes())
+    header[4096 + 20] ^= 0xFF                      # the chunk header's own checksum
+    assert any("its header fails its checksum" in p for p in _read(bytes(header))[1])
+
+    session = _session(tmp_path, monkeypatch, {"/bad.evtx": bytes(data), "/junk.evtx": b"\x1b[31m not a log"})
+    result = ops.run_evtx(session, _opts(path=["/"]), lambda m: None)
+    assert len(list(result.rows)) == len(records) and result.summary["problems"] >= 2
+    assert any(n.startswith("/bad.evtx: chunk 0 (offset 4096)") for n in result.notes)
+    assert "/junk.evtx: no EVTX file header (ElfFile) at the start" in result.notes
+
+
+@pytest.mark.parametrize("size", [0, 50, 128, 4096, 4096 + 600, 4096 + 2000, 69632 - 1])
+def test_a_truncated_log_does_not_raise(size):
+    data = DISSECT_LOG.read_bytes()[:size]
+    records, problems = _read(data)
+    assert len(records) <= 5 and problems           # always says what it could not read
+    if size > 4096:
+        assert any("the file is cut short" in p for p in problems)
+    if size == 69632 - 1:                            # a cut-off chunk is read as far as its records go
+        assert len(records) == 5
+
+
+def test_records_the_file_header_does_not_account_for():
+    data = DISSECT_LOG.read_bytes()
+    # a chunk past the header's last one (a log whose header was not flushed): its records are recovered and marked
+    longer = data + data[4096:4096 + evtx.CHUNK_SIZE]
+    records, problems = _read(longer)
+    assert len(records) == 10 and [r.chunk for r in records[5:]] == [1] * 5
+    assert all(r.recovered is None for r in records[:5])
+    assert all(r.recovered.startswith("chunk 1: past the 1 chunk(s)") for r in records[5:])
+    assert "5 record(s) the file header does not account for" in problems[-1]
+    # a dirty header that counts no chunk at all
+    records, problems = _read(_with_header(data, chunks=0, flags=evtx.DIRTY))
+    assert len(records) == 5 and all(r.recovered for r in records)
+    assert any("marked dirty" in p for p in problems)
+    # a damaged file header is reported, and the chunks are read all the same
+    bad = bytearray(data)
+    bad[16] ^= 1
+    records, problems = _read(bytes(bad))
+    assert len(records) == 5 and "the file header fails its checksum" in problems
+
+
+def test_gui_kind_and_feature():
+    from cdexp.gui import analysis
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import ApiError
+
+    assert "evtx" in gui_server.FEATURES and analysis.KINDS["evtx"][0] is None
+    opts = analysis.Analyses._options("evtx", {"path": "/Logs/System.evtx", "ids": [4624, 4625],
+                                               "providers": ["Microsoft-Windows-Security-Auditing"],
+                                               "after": "2024-01-01T00:00:00Z"})
+    assert (opts.path, opts.ids, opts.providers, opts.after, opts.before) == (
+        ["/Logs/System.evtx"], [4624, 4625], ["Microsoft-Windows-Security-Auditing"], "2024-01-01T00:00:00Z", None)
+    assert analysis.Analyses._options("evtx", {}).path is None
+    for bad in ({"ids": ["4624"]}, {"ids": [70000]}, {"after": "yesterday"}, {"providers": "x"}):
+        with pytest.raises(ApiError):
+            analysis.Analyses._options("evtx", bad)
+
+
+def test_the_cli_parses_the_command():
+    args = cli.build_parser().parse_args(["evtx", "disk", "--id", "4624", "--id", "1102", "--provider", "EventLog",
+                                          "--after", "2024-01-01", "/Windows/System32/winevt/Logs/Security.evtx"])
+    assert (args.func, args.ids, args.providers, args.path) == (cli.cmd_evtx, [4624, 1102], ["EventLog"],
+                                                                ["/Windows/System32/winevt/Logs/Security.evtx"])
+
+
+# What make-evtx-windows.ps1 writes: event 1000+n from cdexp-other when n is a multiple of 4, else cdexp-test, its
+# entry type cycling Information, Warning, Error, SuccessAudit, FailureAudit (levels 4, 3, 2, 0, 0)
+@pytest.mark.skipif(not WINDOWS_LOG.exists(), reason="make it with tests/fixtures/make-evtx-windows.ps1")
+def test_the_log_windows_11_wrote():
+    records, problems = _read(WINDOWS_LOG.read_bytes())
+    assert problems == []
+    assert [r.event_id for r in records] == list(range(1001, 1021))
+    assert [r.provider for r in records] == ["cdexp-other" if n % 4 == 0 else "cdexp-test" for n in range(1, 21)]
+    assert [r.level for r in records] == [(4, 3, 2, 0, 0)[(n - 1) % 5] for n in range(1, 21)]
+    assert {r.channel for r in records} == {"CdexpTest"}
+    times = [r.time_created for r in records]
+    assert times == sorted(times) and len(set(times)) == 20
+    assert records[6].data["Data"] == ["cdexp test event 7: Données privées, esc \x1b[31m red"]
+    assert cli._printable(records[6].data["Data"][0]).endswith("esc \\x1b[31m red")
+    assert bytes.fromhex(records[10].data["Binary"]).decode("utf-16-le") == "cdexp raw data"

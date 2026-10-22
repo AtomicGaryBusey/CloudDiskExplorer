@@ -2886,6 +2886,15 @@ def cmd_recycle_bin(args):
     session.close()
 
 
+def cmd_evtx(args):
+    """Windows event log records (see ops.run_evtx)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_evtx(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_owner(args):
     """Which file's data is at a byte offset (see ops.run_owner)."""
     from . import ops
@@ -4230,6 +4239,21 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("recycle-bin", cmd_recycle_bin, "the Recycle Bin's records (INFO2 to Windows XP, $I from Vista): "
                                                      "each deleted item's original path, when it was deleted, its "
                                                      "size, and whether the item is still beside it")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("evtx", cmd_evtx, "Windows event logs (.evtx): one row per record (time created, event ID, "
+                                       "level, provider, channel, computer, user SID, event data as JSON), filtered "
+                                       "as read; reports damaged chunks and records the file header does not "
+                                       "account for (a log not closed cleanly)")
+    p.add_argument("path", nargs="*", metavar="PATH", help="an .evtx file, or a folder for every .evtx under it "
+                                                           "(default /Windows/System32/winevt/Logs)")
+    p.add_argument("--id", dest="ids", type=int, action="append", metavar="N", help="only this event ID (repeatable)")
+    p.add_argument("--provider", dest="providers", action="append", metavar="NAME",
+                   help="only this provider (source), any case (repeatable)")
+    p.add_argument("--after", metavar="TIME", help="only records created at or after this ISO 8601 time (UTC unless "
+                                                   "it says otherwise)")
+    p.add_argument("--before", metavar="TIME", help="only records created before this ISO 8601 time")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

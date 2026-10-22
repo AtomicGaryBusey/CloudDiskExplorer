@@ -12,6 +12,7 @@ dependencies = [
     "cryptography>=42",
     "dissect.ntfs>=3",
     "dissect.regf>=3",
+    "dissect.eventlog>=3",
     "dissect.volume>=3",
     "dissect.xfs>=3",
     "defusedxml>=0.7",

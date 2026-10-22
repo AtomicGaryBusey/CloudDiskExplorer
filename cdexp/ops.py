@@ -520,6 +520,86 @@ def run_recycle_bin(session, opts, log) -> Result:
     return result
 
 
+# -- evtx ------------------------------------------------------------------------------------------------
+
+EVTX_COLUMNS = ["file", "record", "time_created", "event_id", "level", "provider", "channel", "computer", "user_sid",
+                "data", "chunk", "recovered"]
+EVTX_DEFAULT = "/Windows/System32/winevt/Logs"
+
+
+def run_evtx(session, opts, log) -> Result:
+    """Windows event log records (evtx.py): each .evtx file named, or under each folder named, record by record,
+    filtered by event ID, provider and time as it is read; damaged chunks and records the file header does not
+    account for are reported in the notes."""
+    from . import evtx, files
+
+    index = session.index
+    ids = {int(i) for i in opts.ids or []}
+    providers = {p.lower() for p in opts.providers or []}
+    after, before = cli._when(opts.after), cli._when(opts.before)
+    found, missing = {}, []
+    for path in opts.path or [EVTX_DEFAULT]:
+        entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+        if not entries:
+            missing.append(path)
+            continue
+        entry = entries[0]          # a live entry before a deleted one at the same path
+        if entry["kind"] == "dir":
+            for row in index.walk(entry["path"]):
+                if row["kind"] == "file" and not row["deleted"] and row["name"].lower().endswith(".evtx"):
+                    found.setdefault(row["path"], row)
+        elif entry["kind"] == "file":
+            found.setdefault(entry["path"], entry)
+    log(f"reading {len(found)} event log file(s)")
+    problems, counts = [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0}
+
+    def rows():
+        for path, row in sorted(found.items()):
+            if (row["size"] or 0) > evtx.MAX_EVTX:
+                problems.append(f"{cli._printable(path)}: {row['size']} bytes, larger than {evtx.MAX_EVTX}; not read")
+                continue
+            try:
+                data = b"".join(files.stream(session.volume, session.disk, row))
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                continue
+            told = []
+            for rec in evtx.read(data, told):
+                counts["records"] += 1
+                counts["recovered"] += rec.recovered is not None
+                ns = None
+                if rec.time_created is not None:
+                    delta = rec.time_created - cli._EPOCH
+                    ns = (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
+                if ids and rec.event_id not in ids or providers and (rec.provider or "").lower() not in providers:
+                    continue
+                if after is not None and (ns is None or ns < after) or before is not None and (ns is None or ns >= before):
+                    continue
+                counts["shown"] += 1
+                yield {"file": path, "record": rec.record, "time_created": cli._time_full(ns) if ns is not None else None,
+                       "event_id": rec.event_id, "level": rec.level, "provider": rec.provider, "channel": rec.channel,
+                       "computer": rec.computer, "user_sid": rec.user_sid,
+                       "data": json.dumps(rec.data, separators=(",", ":"), ensure_ascii=False), "chunk": rec.chunk,
+                       "recovered": rec.recovered}
+            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+        result.summary.update(counts, problems=len(problems))
+        result.notes.append(f"{counts['files']} event log file(s), {counts['records']} record(s) read, {counts['shown']} "
+                            f"shown; times are UTC, to the microsecond (as dissect.eventlog decodes them); level 1 "
+                            f"Critical, 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any (audits)")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    def as_csv(rows, _summary):
+        yield _csv_line(EVTX_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in EVTX_COLUMNS])
+
+    result = Result("evtx", [(c, c.replace("_", " ")) for c in EVTX_COLUMNS], [], {})
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- owner -----------------------------------------------------------------------------------------------
 
 OWNER_COLUMNS = ["offset", "disk_offset", "cluster", "path", "stream", "deleted", "claimed", "offset_in_file", "extent",

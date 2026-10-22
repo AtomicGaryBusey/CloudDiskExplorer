@@ -1547,6 +1547,40 @@ Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`)
 Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times
 within 0.11 s after the moment of each delete.
 
+### evtx
+
+List the records of Windows event logs (`.evtx`, Windows Vista and later), filtered as they are read.
+
+```
+cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--after TIME] [--before TIME] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+Each PATH is an `.evtx` file on the volume, or a folder for every `.evtx` file under it (any case, live files only);
+the default is `/Windows/System32/winevt/Logs`. `--id` and `--provider` (any case) can be given more than once;
+`--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC unless they say otherwise. One row per
+record: `file`, `record` (EventRecordID), `time_created` (UTC, to the microsecond), `event_id`, `level` (1 Critical,
+2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any; audits are 0), `provider`, `channel`, `computer`, `user_sid`
+(when the event has one), `data` (the event's own data, everything outside `<System>`, as compact JSON; binary data
+as hex), `chunk` (the 64 KiB chunk it was read from) and `recovered`.
+
+Records are decoded by [dissect.eventlog](https://github.com/fox-it/dissect.eventlog). Every chunk in the file is
+read, whatever the file header says, and each chunk's header and records are checked against their CRC32s:
+
+- a record in a chunk past the ones the file header counts, or numbered at or past its next record number, is
+  listed with `recovered` saying why. Windows writes chunks before it updates the header, so a log that was not
+  closed cleanly (its header marked dirty, which a note says) can hold records the header does not count yet;
+- a chunk or record that fails its checksum, a record that cannot be decoded (the chunk's later records are then
+  lost too: dissect.eventlog stops there), or fewer records decoded than the chunk's record headers chain through,
+  is named in the notes, by chunk number and file offset, and reading carries on;
+- a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
+
+Records in a chunk's free space after its last record (older, overwritten in part) and chunks elsewhere on the volume
+are not searched for.
+
+Verified on `TestLogX.evtx` from dissect.eventlog's tests (five events Windows wrote with `Write-EventLog`), and on
+copies of it with damaged records, a damaged chunk header, a dirty header counting no chunks, an extra chunk past the
+header's last, and every kind of truncation.
+
 ### owner
 
 Say which file's data is at a byte offset: the reverse of [`read`](#read), for an offset found by a search, a carving

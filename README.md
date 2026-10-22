@@ -462,7 +462,7 @@ listed here.
 
 | Project | What Cloud Disk Explorer uses it for | License |
 |---|---|---|
-| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Volume Shadow Copies, the NTFS, ext2/3/4, XFS and FAT parsers, BitLocker and LUKS, Windows registry hives. The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`: Apache-2.0) |
+| [dissect](https://github.com/fox-it/dissect) by Fox-IT ([docs](https://docs.dissect.tools)): `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat`, `dissect.volume`, `dissect.fve`, `dissect.regf`, `dissect.eventlog`, with [`dissect.cstruct`](https://github.com/fox-it/dissect.cstruct) and [`dissect.util`](https://github.com/fox-it/dissect.util) | Partition tables, LVM2, Volume Shadow Copies, the NTFS, ext2/3/4, XFS and FAT parsers, BitLocker and LUKS, Windows registry hives, Windows event logs (EVTX). The `*fix.py` modules patch dissect code in place to work around bugs that were reported upstream (below) | AGPL-3.0 (`cstruct`, `util`: Apache-2.0) |
 | [cryptography](https://cryptography.io) (with [cffi](https://github.com/python-cffi/cffi) and [pycparser](https://github.com/eliben/pycparser)) | Native AES-XTS for BitLocker and LUKS (`cdexp/fastcrypto.py`), and AES for encrypted archives: zip (WinZip AES), 7z, RAR and SecureZIP (`cdexp/archive/crypto.py`) | Apache-2.0 or BSD-3-Clause |
 | [PyCryptodome](https://www.pycryptodome.org) | AES used by `dissect.fve` | BSD-2-Clause and public domain |
 | [Requests](https://requests.readthedocs.io), with [urllib3](https://github.com/urllib3/urllib3), [idna](https://github.com/kjd/idna), [charset-normalizer](https://github.com/jawah/charset_normalizer) and [certifi](https://github.com/certifi/python-certifi) | HTTP range reads from Azure | Apache-2.0, MIT, BSD-3-Clause, MIT, MPL-2.0 |
@@ -713,6 +713,9 @@ publishers' servers. Findings about the images themselves are in [docs/research-
   from Windows Server 2012 R2, 2019, 2022 and 2025 (`refs-*.vhd.xz`) and a Dev Drive
   (`refs-devdrive.vhdx.xz`), VHDX files and a Storage Spaces mirror from Windows Server 2022, and, in
   `tests/fixtures/wof`, two small WOF streams of synthetic text that Windows compressed.
+- `tests/fixtures/evtx-dissect-testlogx.evtx` is `TestLogX.evtx` from the tests of
+  [dissect.eventlog](https://github.com/fox-it/dissect.eventlog) (Fox-IT, AGPL-3.0): five events Windows wrote
+  to a log of their own with `Write-EventLog`, as its test file records.
 - The screenshots in `docs/screenshots` were captured with [Puppeteer](https://pptr.dev) and headless
   Google Chrome.
 

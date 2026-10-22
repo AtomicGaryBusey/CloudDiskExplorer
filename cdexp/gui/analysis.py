@@ -46,6 +46,8 @@ KINDS = {
     "udf-history": (("udf",), {"extract": None, "no_hash": False, "format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"format": "csv", "output": None}),
+    "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "format": "csv",
+                    "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
@@ -222,6 +224,22 @@ class Analyses:
                                     f"or strings with 0x for hex)", "bad_request")
             opts.update(offsets=[str(o) for o in offsets], disk_offset=bool(body.get("disk_offset")),
                         cluster=bool(body.get("cluster")))
+        elif kind == "evtx":
+            path = body.get("path")
+            if isinstance(path, str):
+                path = [path] if path else None
+            ids = body.get("ids")
+            if ids not in (None, []) and (not isinstance(ids, list) or not all(
+                    isinstance(i, int) and not isinstance(i, bool) and 0 <= i <= 0xFFFF for i in ids)):
+                raise ApiError(400, "ids must be a list of event IDs (0 to 65535)", "bad_request")
+            for key in ("after", "before"):
+                try:
+                    cli._when(text(key))
+                except SystemExit as exc:
+                    raise ApiError(400, f"{key}: {exc}", "bad_request")
+            body = dict(body, path=path)
+            opts.update(path=strings("path"), ids=ids or None, providers=strings("providers"), after=text("after"),
+                        before=text("before"))
         elif kind == "dedup":
             opts.update(extract=folder("extract"), max_size=_max_size(body.get("max_size", MAX_FILE_SIZE)))
         elif kind == "index-slack":
@@ -301,7 +319,8 @@ class Analyses:
         title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
-                 "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin"}[kind] + f" {name} / {label}"
+                 "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
+                 "evtx": "Event logs"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -347,6 +366,8 @@ class Analyses:
                 return ops.run_owner(session, opts, log)
             if kind == "recycle-bin":
                 return ops.run_recycle_bin(session, opts, log)
+            if kind == "evtx":
+                return ops.run_evtx(session, opts, log)
             if kind == "timeline":
                 return ops.run_timeline(session, opts)
             return ops.run_collect_dry(session, opts)

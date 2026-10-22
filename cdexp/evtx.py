@@ -1,0 +1,194 @@
+"""Windows event logs (EVTX, Vista on): every record of a .evtx file, with what the file header does and does not
+account for.
+
+A .evtx file is a 4096-byte file header ("ElfFile", the number of chunks in use, the next record number, a dirty flag
+and a CRC32 of its first 120 bytes) and then 64 KiB chunks ("ElfChnk"). Each chunk has its own header (its first and
+last record numbers, where its free space starts, a CRC32 of its records and a CRC32 of its header) and its records:
+binary XML, with templates and names kept in the chunk. Windows writes a chunk's records before the file header, so
+a log that was not closed cleanly (the dirty flag set) can hold chunks and records the file header does not count yet.
+
+Records are decoded by dissect.eventlog (Fox-IT, AGPL-3.0-or-later). It reads every whole chunk, whatever the header
+says, but checks no checksum, skips a torn record silently and stops at the end of the last whole chunk, so this
+module reads the chunks one at a time itself: it checks both checksums of each, counts the record headers it sees
+against the records decoded, marks records the file header does not account for, and reads a trailing partial
+chunk (a truncated copy) as far as its records go. A damaged chunk or record is reported, never raised.
+
+Read from the evidence as bytes; nothing here writes.
+"""
+
+from __future__ import annotations
+
+import datetime
+import struct
+import zlib
+from dataclasses import dataclass, field
+
+FILE_MAGIC = b"ElfFile\x00"
+CHUNK_MAGIC = b"ElfChnk\x00"
+CHUNK_SIZE = 0x10000
+CHUNK_HEADER = 512
+RECORD_MAGIC = 0x2A2A
+MAX_EVTX = 1 << 30          # a log larger than this is not read (Windows' own default maximum is 20 MB to 1 GB)
+DIRTY, FULL = 1, 2
+LEVELS = {0: "LogAlways", 1: "Critical", 2: "Error", 3: "Warning", 4: "Information", 5: "Verbose"}
+# The <System> part of a record, as dissect.eventlog names its fields; everything else is the event's own data.
+SYSTEM_FIELDS = {"EventID", "EventID_Qualifiers", "Version", "Level", "Task", "Opcode", "Keywords", "EventRecordID",
+                 "Channel", "Computer"}
+SYSTEM_PREFIXES = ("Provider_", "TimeCreated_", "Correlation_", "Execution_", "Security_")
+
+
+@dataclass
+class Record:
+    record: int | None
+    time_created: datetime.datetime | None
+    event_id: int | None
+    level: int | None
+    provider: str | None
+    channel: str | None
+    computer: str | None
+    user_sid: str | None
+    data: dict
+    chunk: int
+    recovered: str | None = None    # why the file header does not account for it, if it does not
+
+
+@dataclass
+class Header:
+    chunks: int = 0                 # chunks the file header says are in use
+    next_record: int = 0
+    dirty: bool = False
+    full: bool = False
+    problems: list[str] = field(default_factory=list)
+
+
+def _value(value):
+    """A decoded value as plain JSON: sub-values resolved, bytes as hex, times as ISO text."""
+    if hasattr(value, "sub_id") and hasattr(value, "get"):    # dissect.eventlog's BxmlSub: a template's value
+        value = value.get()
+    if isinstance(value, (bytes, bytearray)):   # dissect.eventlog gives binary data (BinHex) as hex text already
+        text = bytes(value)
+        return text.decode() if text and len(text) % 2 == 0 and all(c in b"0123456789abcdefABCDEF" for c in text) \
+            else text.hex()
+    if isinstance(value, datetime.datetime):
+        return value.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    if isinstance(value, (list, tuple)):
+        return [_value(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _value(v) for k, v in value.items()}
+    if value is None or isinstance(value, (bool, float)):
+        return value
+    if isinstance(value, int):
+        return int(value)
+    return str(value)
+
+
+def _int(value):
+    value = _value(value)
+    if isinstance(value, str):
+        try:
+            return int(value, 0)
+        except ValueError:
+            return None
+    return value if isinstance(value, int) else None
+
+
+def read_header(data: bytes) -> Header:
+    """The file header, and what is wrong with it (never raises)."""
+    header = Header()
+    if len(data) < 128 or data[:8] != FILE_MAGIC:
+        header.problems.append("no EVTX file header (ElfFile) at the start")
+        return header
+    _first, last, header.next_record, _size, minor, major, _block, header.chunks = struct.unpack_from("<QQQIHHHH",
+                                                                                                    data, 8)
+    flags, checksum = struct.unpack_from("<II", data, 120)
+    header.dirty, header.full = bool(flags & DIRTY), bool(flags & FULL)
+    if zlib.crc32(data[:120]) != checksum:
+        header.problems.append("the file header fails its checksum")
+    if header.dirty:
+        header.problems.append("the file header is marked dirty: the log was not closed cleanly, so it may not count "
+                               "the newest chunks and records")
+    if (major, minor) not in ((3, 1), (3, 2)):
+        header.problems.append(f"unknown EVTX version {major}.{minor}")
+    return header
+
+
+def _record_headers(chunk: bytes, end: int) -> int:
+    """How many records a chunk's record headers chain through, from its header to `end` (its free space)."""
+    count, offset = 0, CHUNK_HEADER
+    while offset + 28 <= min(end, len(chunk)):
+        magic, size = struct.unpack_from("<II", chunk, offset)
+        if magic != RECORD_MAGIC or size < 28 or offset + size > len(chunk):
+            break
+        count += 1
+        offset += size
+    return count
+
+
+def read(data: bytes, problems: list[str]):
+    """Every record dissect.eventlog can decode, chunk by chunk, as Records. What is damaged or not accounted for
+    goes in `problems`, one line each, and reading carries on."""
+    from dissect.eventlog.evtx import ElfChnk
+
+    header = read_header(data)
+    problems.extend(header.problems)
+    if data[:8] != FILE_MAGIC and data[4096:4104] != CHUNK_MAGIC:
+        return
+    whole, partial = divmod(max(0, len(data) - 4096), CHUNK_SIZE)
+    if header.chunks > whole + (1 if partial else 0):
+        problems.append(f"the file header counts {header.chunks} chunk(s), but the file ends at byte {len(data)}, "
+                        f"in or before chunk {whole}: it is cut short")
+    beyond_records = 0
+    for number in range(whole + (1 if partial else 0)):
+        start = 4096 + number * CHUNK_SIZE
+        chunk = data[start:start + CHUNK_SIZE]
+        short = len(chunk) < CHUNK_SIZE
+        if chunk[:8] != CHUNK_MAGIC:
+            if chunk.strip(b"\x00"):
+                problems.append(f"chunk {number} (offset {start}): no chunk header (ElfChnk); not read")
+            continue
+        if short:
+            problems.append(f"chunk {number} (offset {start}): only {len(chunk)} of {CHUNK_SIZE} bytes (the file is "
+                            f"cut short); its records are read as far as they go")
+            chunk = chunk + bytes(CHUNK_SIZE - len(chunk))
+        free, records_crc = struct.unpack_from("<II", chunk, 48)
+        header_crc = struct.unpack_from("<I", chunk, 124)[0]
+        if zlib.crc32(chunk[:120] + chunk[128:CHUNK_HEADER]) != header_crc:
+            problems.append(f"chunk {number} (offset {start}): its header fails its checksum")
+        if not short and CHUNK_HEADER <= free <= CHUNK_SIZE and zlib.crc32(chunk[CHUNK_HEADER:free]) != records_crc:
+            problems.append(f"chunk {number} (offset {start}): its records fail their checksum")
+        seen = _record_headers(chunk, free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE)
+        decoded = 0
+        try:
+            for raw in ElfChnk(chunk).read():
+                rec = _record(raw, number)
+                if number >= header.chunks:
+                    rec.recovered = f"chunk {number}: past the {header.chunks} chunk(s) the file header counts"
+                elif rec.record is not None and header.next_record and rec.record >= header.next_record:
+                    rec.recovered = f"record number at or past the file header's next ({header.next_record})"
+                if rec.recovered:
+                    beyond_records += 1
+                decoded += 1
+                yield rec
+        except Exception as exc:   # dissect.eventlog stops a chunk at the first record it cannot decode
+            problems.append(f"chunk {number} (offset {start}): a record could not be decoded "
+                            f"({type(exc).__name__}); the chunk's later records are not read")
+        if decoded < seen:
+            problems.append(f"chunk {number} (offset {start}): {seen} record header(s), {decoded} record(s) decoded")
+    if beyond_records:
+        problems.append(f"{beyond_records} record(s) the file header does not account for (recovered from chunks "
+                        f"written after it was last flushed); each says why in `recovered`")
+
+
+def _record(raw, chunk: int) -> Record:
+    get = raw.get
+    when = get("TimeCreated_SystemTime")
+    when = when.get() if hasattr(when, "sub_id") else when
+    data = {str(k): _value(v) for k, v in raw.items()
+            if k not in SYSTEM_FIELDS and not str(k).startswith(SYSTEM_PREFIXES)}
+    data = {k: v for k, v in data.items() if v is not None}
+    sid = _value(get("Security_UserID"))
+    return Record(record=_int(get("EventRecordID")),
+                  time_created=when if isinstance(when, datetime.datetime) else None, event_id=_int(get("EventID")),
+                  level=_int(get("Level")), provider=_value(get("Provider_Name")) or None,
+                  channel=_value(get("Channel")) or None, computer=_value(get("Computer")) or None,
+                  user_sid=sid or None, data=data, chunk=chunk)
