@@ -144,7 +144,7 @@ def survey(disk) -> dict:
             regions += _classify(disk, position, stop, gap, after_partition, bitlocker, boots)
             position = stop
     regions = _merge(regions)
-    unexplained = [r for r in regions if r.kind == "unexplained" and r.nonzero]
+    unexplained = [r for r in regions if unexplained_kind(r.kind) and r.nonzero]
     return {"size": size, "partitions": [(s, e, label) for s, e, label in partitions], "gpt": gpt,
             "file_systems": boots.found,
             "page_ranges": disk.allocated is not None, "regions": regions, "unexplained": unexplained,
@@ -412,15 +412,21 @@ def later_text(later: list[dict]) -> str:
     return "; ".join(proven)
 
 
+def unexplained_kind(kind: str) -> bool:
+    """Whether a region is unexplained: nothing names it, or only its shape does (a fill)."""
+    return kind == "unexplained" or kind.startswith("unexplained: ")
+
+
 def _fill(sector: bytes) -> str | None:
-    """A sector of one short pattern repeated (1 to 16 bytes): a fill or wipe, not data. Erased flash reads as FF;
-    which tool wrote another pattern is not known here (the region's first bytes show it)."""
+    """A sector of one short pattern repeated (1 to 16 bytes): what a fill or wipe tool writes, said of the region.
+    It stays unexplained (flagged, counted, extracted): a pattern of up to 16 bytes per sector can still carry data,
+    so the name describes its shape and never clears it. Erased flash reads as FF."""
     for period in (1, 2, 4, 8, 16):
         if sector == sector[:period] * (len(sector) // period):
             if not sector.strip(b"\xff"):
-                return "fill: FF bytes (erased flash or a wipe), no data"
+                return "unexplained: FF bytes repeated (erased flash, or a wipe)"
             # One name for every pattern, so a run of sectors filled in turn (rm#2: cc 33 and c3) is one region
-            return "fill: each sector one short byte pattern repeated, no data (a tool's fill or wipe pattern)"
+            return "unexplained: each sector one short byte pattern repeated (a fill or wipe tool's, likely)"
     return None
 
 

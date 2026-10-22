@@ -19,9 +19,10 @@ measured and validated.
   dependency (the MCP server's queue).
 
 ### check-disk names fills
-- **Added:** sectors of one short byte pattern repeated are named a fill, not left unexplained; rm#2's 1 MiB of
-  alternating `cc 33` and `c3` sectors is one region, and the disk has no unexplained region left (the MCP server's
-  round 12).
+- **Added:** sectors of one short byte pattern repeated are named as a fill (`unexplained: each sector one short byte
+  pattern repeated ...`, or FF bytes): rm#2's 1 MiB of alternating `cc 33` and `c3` sectors is one region (the MCP
+  server's round 12). They stay unexplained findings, flagged and extracted: a pattern of up to 16 bytes a sector can
+  still carry data, so the name only describes the region's shape.
 
 ### volinfo: when the FAT label entry was written
 - **Added:** `label_written_local`, the root directory's label entry's time (local, no zone): on rm#2 the only trace

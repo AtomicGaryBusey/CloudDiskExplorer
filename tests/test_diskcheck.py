@@ -242,8 +242,8 @@ def test_a_declared_part_names_only_what_reads_as_it(env, tmp_path, monkeypatch)
 
 
 def test_fill_patterns_are_named(env, tmp_path):
-    """Sectors of one short pattern repeated are a fill, not data: rm#2's 1 MiB of alternating cc 33 and c3 sectors is
-    one region (MCP round 12); FF bytes are named as erased flash or a wipe."""
+    """Sectors of one short pattern repeated are named a fill: rm#2's 1 MiB of alternating cc 33 and c3 sectors is one
+    region (MCP round 12), FF bytes erased flash or a wipe. They stay findings: a pattern can still carry data."""
     disk = _copy("luks-detached.img.gz", tmp_path)       # its first partition starts at 1 MiB
     with open(disk, "r+b") as fh:
         fh.seek(64 * 512)
@@ -253,6 +253,10 @@ def test_fill_patterns_are_named(env, tmp_path):
         fh.seek(300 * 512)
         fh.write(b"\xcc\x33" * 255 + b"\x00\x01")       # not quite a pattern: stays unexplained
     regions = {r["offset"]: r for r in _report(["check-disk", str(disk)])["regions"]}
-    assert regions[64 * 512]["length"] == 8 * 512 and regions[64 * 512]["what"].startswith("fill: each sector")
-    assert regions[200 * 512]["what"].startswith("fill: FF bytes")
+    assert regions[64 * 512]["length"] == 8 * 512
+    assert regions[64 * 512]["what"].startswith("unexplained: each sector one short byte pattern repeated")
+    assert regions[200 * 512]["what"].startswith("unexplained: FF bytes repeated")
     assert regions[300 * 512]["what"] == "unexplained"
+    # A pattern can still carry data (16 bytes a sector): a fill is named, never cleared
+    report = _report(["check-disk", str(disk)])
+    assert {64 * 512, 200 * 512, 300 * 512} <= {r["offset"] for r in report["regions"] if r["finding"]}

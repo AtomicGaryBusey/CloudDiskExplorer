@@ -2220,7 +2220,7 @@ def run_check_disk(disk, opts, log) -> Result:
     log("surveying the space outside the partitions")
     report = diskcheck.survey(disk)
     rows = [{"offset": r.start, "length": r.end - r.start, "nonzero": r.nonzero, "what": r.kind,
-             "first_bytes": r.head[:16].hex(), "finding": r.kind == "unexplained" and r.nonzero > 0}
+             "first_bytes": r.head[:16].hex(), "finding": diskcheck.unexplained_kind(r.kind) and r.nonzero > 0}
             for r in report["regions"]]
     mirror = None
     if getattr(disk, "copies", 1) > 1 and hasattr(disk, "compare_copies"):
@@ -2231,7 +2231,7 @@ def run_check_disk(disk, opts, log) -> Result:
             rows.append({"offset": offset, "length": length, "nonzero": None, "first_bytes": "",
                          "what": "mirror copies differ (Storage Spaces; reads use the lowest-numbered copy)",
                          "finding": True})
-    chosen = [r for r in report["regions"] if r.nonzero and (opts.extract_all or r.kind == "unexplained")]
+    chosen = [r for r in report["regions"] if r.nonzero and (opts.extract_all or diskcheck.unexplained_kind(r.kind))]
     extracted = diskcheck.extract(disk, chosen, Path(opts.extract)) if opts.extract and chosen else []
     summary = {"size": report["size"], "gpt": report["gpt"], "partitions": len(report["partitions"]),
                "written ranges from": "Get Page Ranges" if report["page_ranges"] else "a scan for non-zero sectors",
