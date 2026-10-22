@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, journal
+from test_gui import server  # noqa: F401 (fixture)
 import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
@@ -130,3 +131,41 @@ def test_under_keeps_records_in_a_folder(env, image, capsys):
     rows = _csv(capsys, str(image), "--name", "g1000.txt", "--under", "/CHURN2")
     assert rows and {r["path"] for r in rows} == {"/churn2/g1000.txt"}
     assert not _csv(capsys, str(image), "--under", "/no such folder")
+
+
+def test_ref_with_sequence_exclude_and_rename_pairs(env, image, capsys):
+    """--ref SEGMENT-SEQUENCE picks one file, not every reuse of its segment; --exclude drops paths; a RENAME_NEW_NAME
+    row names the path its RENAME_OLD_NAME record had (the MCP server's round 13)."""
+    from cdexp import journal
+
+    renamed = _csv(capsys, str(image), "--name", "g1000.txt", "--reason", "RENAME_NEW_NAME")
+    assert renamed and all(r["renamed_from"] for r in renamed)
+    assert all(r["renamed_from"] != r["path"] for r in renamed)
+    file_ref = renamed[0]["file"]
+    segment = file_ref.split("-")[0]
+    exact = _csv(capsys, str(image), "--ref", file_ref)
+    loose = _csv(capsys, str(image), "--ref", segment)
+    assert exact and all(file_ref in (r["file"], r["parent"]) for r in exact) and len(loose) >= len(exact)
+    every = _csv(capsys, str(image), "--name", "g1000.txt")
+    kept = _csv(capsys, str(image), "--name", "g1000.txt", "--exclude", "*/CHURN1/*")
+    assert kept and len(kept) < len(every) and not any("/churn1/" in r["path"] for r in kept)
+    assert journal.parse_ref("223154-6") == (223154, 6) and journal.parse_ref("0x10") == (16, None)
+    with pytest.raises(ValueError):
+        journal.parse_ref("12-x")
+    record = journal.Record.__new__(journal.Record)
+    record.ref, record.parent, record.reason, record.time, record.name = (223154, 7), (5, 5), 0, None, "x"
+    assert not journal.Filter(segment=223154, sequence=6).match(record)       # a reuse of the segment
+    assert journal.Filter(segment=223154).match(record)
+
+
+def test_the_api_takes_a_ref_with_its_sequence(server, image):
+    from test_gui import vol_url
+
+    server.json("POST", "/api/disks", {"name": "j", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/j")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("j", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    server.json("POST", vol_url("j", label, "analysis/journal"), {"ref": "12-x"}, expect=400)
+    server.json("POST", vol_url("j", label, "analysis/journal"), {"ref": True}, expect=400)
+    server.json("POST", vol_url("j", label, "analysis/journal"), {"exclude": "not a list"}, expect=400)
+    assert "journal-filters" in server.json("GET", "/api/info")["features"]

@@ -4611,9 +4611,15 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--name", metavar="GLOB", help="only records whose name matches (wildcards * and ?; any case)")
     p.add_argument("--under", metavar="PATH", help="only records whose reconstructed path is inside this folder (any "
                                                    "case)")
-    p.add_argument("--ref", type=lambda s: int(s, 0), metavar="SEGMENT",
-                   help="only records of this MFT segment or its children (NTFS); on ReFS, of this directory object "
+    p.add_argument("--ref", metavar="SEGMENT[-SEQUENCE]",
+                   help="only records of this MFT segment or its children (NTFS), any reuse of it; SEGMENT-SEQUENCE "
+                        "(as the file column shows it, 223154-6) for that one file; on ReFS, of this directory object "
                         "ID (for example 0x706), its files and its children; decimal or 0x hex")
+    p.add_argument("--exclude", action="append", metavar="PATTERN",
+                   help="leave out records whose reconstructed path matches (* and ?, any case; repeatable)")
+    p.add_argument("--keep-unresolved", action="store_true",
+                   help="with --under: also keep records whose folder the journal and the volume no longer place "
+                        "(their path starts with <parent N-S>): they may be inside it")
     p.add_argument("--rules", metavar="FILE|default",
                    help="only records that match a rule; ntfstool usn.analyze format, or 'default' for the "
                         "built-in set (credential theft, log deletion, web shells, staging)")

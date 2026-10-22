@@ -305,13 +305,34 @@ class Filter:
     until: int | None = None
     name: str | None = None                # glob, case-insensitive
     segment: int | None = None
+    sequence: int | None = None            # with segment: that one file (a segment is reused with a new sequence)
 
     def match(self, record: Record) -> bool:
+        if self.segment is None:
+            wanted = True
+        elif self.sequence is None:
+            wanted = self.segment in (record.ref[0], record.parent[0])
+        else:
+            wanted = (self.segment, self.sequence) in (tuple(record.ref), tuple(record.parent))
         return ((not self.reasons or record.reason & self.reasons)
                 and (self.since is None or (record.time is not None and record.time >= self.since))
                 and (self.until is None or (record.time is not None and record.time <= self.until))
-                and (self.segment is None or self.segment in (record.ref[0], record.parent[0]))
+                and wanted
                 and (self.name is None or fnmatch.fnmatch(record.name.lower(), self.name.lower())))
+
+
+def parse_ref(text) -> tuple[int, int | None]:
+    """SEGMENT or SEGMENT-SEQUENCE (as journal rows show a file: 223154-6), decimal or 0x hex."""
+    if isinstance(text, int):
+        return text, None
+    segment, _, sequence = str(text).strip().partition("-")
+    try:
+        return int(segment, 0), (int(sequence, 0) if sequence else None)
+    except ValueError:
+        raise ValueError(f"not a segment or SEGMENT-SEQUENCE: {text!r}") from None
+
+
+UNRESOLVED = "<parent "      # how Paths.directory names a folder neither the journal nor the volume places
 
 
 def reason_mask(names: list[str]) -> int:

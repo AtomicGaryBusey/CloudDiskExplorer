@@ -37,7 +37,7 @@ KINDS = {
     "check-archive": (("archive",), {"all": True, "json": False, "csv": False}),
     "check-times": (("ntfs", "apfs"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
-                                   "under": None,
+                                   "under": None, "exclude": None, "keep_unresolved": False,
                        "summary": False, "format": "csv", "output": None}),
     "logfile": (NTFS, {"record": None, "format": "csv", "output": None}),
     "dedup": (NTFS, {"extract": None, "max_size": MAX_FILE_SIZE, "format": "csv", "output": None}),
@@ -211,11 +211,20 @@ class Analyses:
                         also=also)
         elif kind == "journal":
             ref = body.get("ref")
-            if ref not in (None, "") and (not isinstance(ref, int) or isinstance(ref, bool) or ref < 0):
-                raise ApiError(400, "ref must be a segment number", "bad_request")
+            if isinstance(ref, bool) or (isinstance(ref, int) and ref < 0) or \
+                    (ref not in (None, "") and not isinstance(ref, (int, str))):
+                raise ApiError(400, "ref must be a segment number, or SEGMENT-SEQUENCE", "bad_request")
+            if isinstance(ref, str) and ref:
+                from .. import journal
+
+                try:
+                    journal.parse_ref(ref)
+                except ValueError as exc:
+                    raise ApiError(400, str(exc), "bad_request") from None
             opts.update(reason=strings("reason"), since=text("since"), until=text("until"), name=text("name"),
                         ref=None if ref in (None, "") else ref, rules=text("rules"), summary=bool(body.get("summary")),
-                        under=text("under"))
+                        under=text("under"), exclude=strings("exclude"),
+                        keep_unresolved=bool(body.get("keep_unresolved")))
         elif kind == "logfile":
             record = body.get("record")
             if record not in (None, "") and (not isinstance(record, int) or isinstance(record, bool) or record < 0):

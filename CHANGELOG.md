@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### journal: one file by its sequence, renames paired, excludes
+- **Added:** `--ref SEGMENT-SEQUENCE` (`223154-6`) picks one file rather than every file that reused the segment;
+  `renamed_from` gives a RENAME_NEW_NAME record the path its RENAME_OLD_NAME record had; `--exclude PATTERN`
+  (repeatable) drops paths such as Office's temporary files; `--keep-unresolved` keeps, with `--under`, records whose
+  folder can no longer be placed. API: the same options, feature `journal-filters` (the MCP server's round 13).
+- **Fixed:** `--under`'s note named unplaced paths as starting with `?`; they start with `<parent N-S>`.
+
 ### Internet Explorer history (WebCacheV01)
 - **Added:** `browser-history` reads Internet Explorer 10/11 and Edge-legacy `WebCacheV01.dat` with dissect.database's
   ESE reader, in memory: visits from the History and daily/weekly MSHist containers (URL, user, page title, access

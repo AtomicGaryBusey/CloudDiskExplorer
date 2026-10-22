@@ -95,7 +95,8 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 # -- journal ----------------------------------------------------------------------------------------
 
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
-                   "security_id", "version"]
+                   "security_id", "version", "renamed_from"]
+MAX_PENDING_RENAMES = 100_000   # RENAME_OLD_NAME records held until their RENAME_NEW_NAME
 
 
 def run_journal(session, opts, log) -> Result:
@@ -106,8 +107,11 @@ def run_journal(session, opts, log) -> Result:
         _require_ntfs(session, "journal")
     try:
         rules = journal.load_rules(opts.rules) if opts.rules else []
+        segment, sequence = journal.parse_ref(opts.ref) if opts.ref not in (None, "") else (None, None)
+        if refs and sequence is not None:
+            raise ValueError("on ReFS --ref is a directory object ID, with no sequence number")
         wanted = journal.Filter(journal.reason_mask(opts.reason or []), cli._when(opts.since), cli._when(opts.until),
-                                opts.name, opts.ref)
+                                opts.name, segment, sequence)
     except (ValueError, OSError) as exc:
         raise SystemExit(str(exc))
     try:
@@ -130,9 +134,18 @@ def run_journal(session, opts, log) -> Result:
     result = Result("journal", [], [], {})
     under = (getattr(opts, "under", None) or "").strip("/")
     inside = ("/" + under + "/").casefold() if under else None   # NTFS and ReFS names ignore case
+    keep_unresolved = bool(getattr(opts, "keep_unresolved", False))
     if inside:
         result.notes.append(f"only records whose path is under /{cli._printable(under)}: a record whose folder the "
-                            f"journal and the volume no longer place (a path starting with ?) is left out")
+                            f"journal and the volume no longer place (a path starting with {journal.UNRESOLVED}...) "
+                            + ("is kept too, as it may be there (--keep-unresolved)" if keep_unresolved else
+                               "is left out (--keep-unresolved keeps them)"))
+    excludes = [re.compile("".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in pattern),
+                           re.IGNORECASE | re.DOTALL) for pattern in (getattr(opts, "exclude", None) or ())]
+    if excludes:
+        result.notes.append("leaving out records whose path matches " + ", ".join(
+            cli._printable(p) for p in opts.exclude))
+    pending_renames: dict = {}     # file ref -> the path its RENAME_OLD_NAME record gave, until its RENAME_NEW_NAME
 
     def rows():
         listed = 0
@@ -141,10 +154,20 @@ def run_journal(session, opts, log) -> Result:
                 paths.learn_ahead(record)
             for record in reader(session.volume, session.disk, lambda *_: None, versions):
                 paths.learn(record)
+                renamed_from = None
+                if record.reason & 0x1000:          # RENAME_OLD_NAME: remembered (filtered or not) for the new name
+                    if len(pending_renames) < MAX_PENDING_RENAMES or tuple(record.ref) in pending_renames:
+                        pending_renames[tuple(record.ref)] = paths.path(record)
+                elif record.reason & 0x2000:        # RENAME_NEW_NAME: the old name it pairs with, by file ref
+                    renamed_from = pending_renames.pop(tuple(record.ref), None) if record.reason & 0x80000000 \
+                        else pending_renames.get(tuple(record.ref))
                 if not wanted.match(record):
                     continue
                 record.path = paths.path(record)
-                if inside and not (record.path or "").casefold().startswith(inside):
+                if inside and not (record.path or "").casefold().startswith(inside) and not (
+                        keep_unresolved and (record.path or "").startswith(journal.UNRESOLVED)):
+                    continue
+                if any(rx.fullmatch(record.path or "") for rx in excludes):
                     continue
                 record.rules = [rule.id for rule in rules if rule.match(record)]
                 if rules and not record.rules:
@@ -159,7 +182,7 @@ def run_journal(session, opts, log) -> Result:
                        "name": record.name, "path": record.path,
                        "attributes": journal.flag_names(record.attributes, journal.ATTRIBUTES),
                        "source": journal.flag_names(record.source, journal.SOURCES),
-                       "security_id": record.security_id, "version": record.version,
+                       "security_id": record.security_id, "version": record.version, "renamed_from": renamed_from,
                        **({"rules": record.rules} if rules else {}),
                        "_seconds": 0 if record.time is None else record.time // 1_000_000_000,
                        "_segment": (record.ref[0] << 32 | record.ref[1]) if refs else record.ref[0],
@@ -180,7 +203,8 @@ def run_journal(session, opts, log) -> Result:
         for row in rows:
             yield _csv_line([row["usn"], row["time"], "|".join(row["reasons"]), row["file"], row["parent"],
                              row["name"], row["path"], "|".join(row["attributes"]), "|".join(row["source"]),
-                             row["security_id"], row["version"]] + (["|".join(row["rules"])] if rules else []))
+                             row["security_id"], row["version"], row["renamed_from"]]
+                            + (["|".join(row["rules"])] if rules else []))
 
     def as_bodyfile(rows, _summary):
         for row in rows:
