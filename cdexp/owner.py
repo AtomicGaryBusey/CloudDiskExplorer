@@ -83,7 +83,7 @@ def _claimed(volume, row):
     return [(start, -(-row["size"] // fs.cluster_size) * fs.cluster_size)], 1     # in bytes
 
 
-def _udf_runs(volume, row):
+def _udf_runs(volume, row, seen: set):
     """A UDF entry's File Entry block, its data (a directory's: its file identifiers), its named streams with their
     file entries, and its stream directory and extended attribute file, in bytes. The reader's own runs: those
     files.open_entry gives are 2 KiB prefetch units, which leave out runs of a disc with smaller blocks."""
@@ -97,7 +97,9 @@ def _udf_runs(volume, row):
     elif found.kind == "file" and found.runs:
         yield "", found.runs, 1
     for stream in found.streams:
-        if not stream.deleted:
+        # A stream directory several entries name gives them one list (udf.py): its streams are written once
+        if not stream.deleted and id(stream) not in seen:
+            seen.add(id(stream))
             yield stream.name, stream.runs, 1
             if stream.fe_offset is not None:
                 yield f"{stream.name} {FILE_ENTRY}", [(stream.fe_offset, fs.block)], 1
@@ -105,11 +107,11 @@ def _udf_runs(volume, row):
         yield what, [(offset, length)], 1
 
 
-def _other_runs(volume, row):
+def _other_runs(volume, row, seen: set):
     from . import files
 
     if volume.fs_type == "udf" and hasattr(volume.fs, "space_at"):
-        yield from list(_udf_runs(volume, row))
+        yield from list(_udf_runs(volume, row, seen))
         return
     if row["kind"] != "file" or not row["size"]:
         return
@@ -148,7 +150,8 @@ def build(volume, index, log=lambda message: None) -> Path:
     partial.unlink(missing_ok=True)
     db = sqlite3.connect(partial)
     db.executescript(SCHEMA)
-    runs_of = _ntfs_runs if volume.fs_type == "ntfs" else _other_runs
+    seen: set = set()     # UDF streams already written
+    runs_of = _ntfs_runs if volume.fs_type == "ntfs" else lambda volume, row: _other_runs(volume, row, seen)
     # The root's ref is NULL on UDF (its own file entry and directory are still where they are)
     query = ("SELECT rowid AS entry_rowid, * FROM entries WHERE (ref IS NOT NULL OR path = '/') "
              "AND (kind = 'file' OR kind = 'dir')")

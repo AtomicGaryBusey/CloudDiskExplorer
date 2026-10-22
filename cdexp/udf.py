@@ -172,8 +172,10 @@ class UdfFS:
         self._failed_stream_dirs: dict[int, str] = {}   # ones that could not be read: the reason, so none is read twice
         self._streams_listed = 0
         self._shared_stream_dirs = 0
-        # Where a stream directory or extended attribute file read is, by its file entry's byte offset
+        # Where a stream directory or extended attribute file read is, by its file entry's byte offset; each is given
+        # to the first entry that names it only (_structures), so entries sharing a large one cannot multiply it
         self._places: dict[int, list[tuple[str, int, int]]] = {}
+        self._placed: set[int] = set()
         self.problems: list[str] = []            # shown when the volume is indexed (at most MAX_PROBLEMS)
 
     # -- low level ------------------------------------------------------------------------------
@@ -864,15 +866,19 @@ class UdfFS:
         return []
 
     def _structures(self, fe: bytes) -> list[tuple[str, int, int]]:
-        """Where the stream directory and extended attribute file of the entry `fe` are, as far as they were read."""
+        """Where the stream directory and extended attribute file of the entry `fe` are, as far as they were read;
+        one another entry named first is left to that entry."""
         out = []
         for at in ((152, 136) if _tag(fe) == TAG_EFE else (112,)):
             icb = struct.unpack_from("<IIH", fe, at)
             if icb[0] & 0x3FFFFFFF:
                 try:
-                    out += self._places.get(self._address(icb[2], icb[1]), [])
+                    key = self._address(icb[2], icb[1])
                 except UdfError:
-                    pass
+                    continue
+                if key in self._places and key not in self._placed:
+                    self._placed.add(key)
+                    out += self._places[key]
         return out
 
     def _listed(self, streams: list[Stream], path: str) -> list[Stream]:

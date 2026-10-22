@@ -285,6 +285,24 @@ def test_udf_stream_directory_named_by_two_files(windows_udf, tmp_path, monkeypa
     assert entries["/hello.txt"].streams is entries["/random.bin"].streams
     assert [s.name for s in entries["/random.bin"].streams] == ["note"]
     assert fs.problems == ["/random.bin names the stream directory of /hello.txt; both list its streams"]
+    # Its place goes to the first entry only, and owner's table holds the shared stream once
+    assert [w for w, _, _ in entries["/hello.txt"].structures] == ["(stream directory)"]
+    assert entries["/random.bin"].structures == []
+    import argparse
+    import sqlite3
+
+    from cdexp import owner
+
+    monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    session = cli.Session(argparse.Namespace(disk=str(tmp_path / "shared.vhd"), volume="auto"))
+    try:
+        with sqlite3.connect(owner.build(session.volume, session.index)) as db:
+            shared = entries["/hello.txt"].structures[0][1]
+            assert db.execute("SELECT count(*) FROM extents WHERE stream = 'note (file entry)'").fetchone()[0] == 1
+            assert db.execute("SELECT count(*) FROM extents WHERE start = ?", (shared,)).fetchone()[0] == 1
+    finally:
+        session.close()
 
     monkeypatch.setattr(udf, "MAX_VOLUME_STREAMS", 2)   # the root directory's stream and hello.txt's
     fs = _udf_of(data, tmp_path / "capped.vhd")

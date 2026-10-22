@@ -65,7 +65,8 @@ measured and validated.
   bitmap (system area, recognition sequence, anchor, descriptor sequences, file set descriptor, system stream
   directory, the bitmap, UDF 2.50's metadata files, the VAT; free or in use), as FAT clusters are told. Every in-use
   block of the UDF fixtures (an mkudffs image, Windows 11's UDF 2.01 and 2.50, rm#3's write-once disc) is accounted
-  for; on rm#3 the blocks no current entry has are the earlier versions udf-history lists.
+  for; on rm#3 the blocks no current entry has are the earlier versions udf-history lists. A stream directory or
+  extended attribute file several entries name is placed once, under the first, so a crafted volume cannot multiply it.
 - **Fixed:** `owner` and `check-image` missed a UDF file's data on discs with blocks smaller than 2 KiB (Windows'
   512-byte UDF): its runs were read in 2 KiB units, which drop runs that don't start on one. The table is built again
   (version 2).
