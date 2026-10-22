@@ -2901,6 +2901,15 @@ def cmd_evtx(args):
     session.close()
 
 
+def cmd_browser_history(args):
+    """Browser history: visits, searches and downloads (see ops.run_browser_history)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_browser_history(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_owner(args):
     """Which file's data is at a byte offset (see ops.run_owner)."""
     from . import ops
@@ -4260,6 +4269,21 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--after", metavar="TIME", help="only records created at or after this ISO 8601 time (UTC unless "
                                                    "it says otherwise)")
     p.add_argument("--before", metavar="TIME", help="only records created before this ISO 8601 time")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("browser-history", cmd_browser_history,
+                     "browser history: one row per visit, search and download in Chrome, Edge and other Chromium "
+                     "History files, Firefox places.sqlite and Safari History.db (with each write-ahead log applied "
+                     "in memory); every profile under every user folder unless paths are given")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a history database, or a folder for every History, "
+                                                           "places.sqlite and History.db under it (default: every "
+                                                           "profile the index has)")
+    p.add_argument("--kind", dest="kinds", action="append", choices=["visit", "search", "download"],
+                   help="only this kind of event (repeatable)")
+    p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says "
+                                                   "otherwise)")
+    p.add_argument("--before", metavar="TIME", help="only events before this ISO 8601 time")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

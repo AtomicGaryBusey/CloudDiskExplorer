@@ -1585,6 +1585,47 @@ Verified on `TestLogX.evtx` from dissect.eventlog's tests (five events Windows w
 copies of it with damaged records, a damaged chunk header, a dirty header counting no chunks, an extra chunk past the
 header's last, and every kind of truncation.
 
+### browser-history
+
+List browser history: the visits, searches and downloads of Chromium browsers (Chrome, Edge, Brave, Opera,
+Vivaldi), Firefox and Safari, one row per event.
+
+```
+cdexp browser-history [-v LABEL] [--kind visit|search|download ...] [--after TIME] [--before TIME] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
+`History` file under a known Chromium folder (`AppData/Local/Google/Chrome/User Data/*/`, `Microsoft/Edge`,
+`BraveSoftware`, `Library/Application Support/Google/Chrome/`, `.config/google-chrome/`, `.config/chromium/` and the
+like), any `places.sqlite` (Firefox's `Profiles/*/`, Thunderbird's too), and `Library/Safari/History.db`, under every
+user folder. Each PATH is a database, or a folder for every `History`, `places.sqlite` and `History.db` under it.
+`--kind` can be given more than once; `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
+unless they say otherwise.
+
+One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
+(the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `title`, `search_terms`,
+`visit_count` and `typed` (the URL's counts), `transition`, `visit_id`, `from_visit`, and for downloads
+`download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer` and `mime_type`.
+
+- **visit**: Chromium's `visits` with the URL's row in `urls`; `transition` is the core type and its qualifiers
+  (`TYPED|FROM_ADDRESS_BAR|CHAIN_START|CHAIN_END`). Firefox's `moz_historyvisits` with `moz_places`; `transition` is
+  its visit type (`LINK`, `TYPED`, `BOOKMARK`, `REDIRECT_PERMANENT`, ...). Safari's `history_visits` with
+  `history_items`; `from_visit` is the visit that redirected to it.
+- **search**: Chromium's `keyword_search_terms`, the text typed into a search engine, one row per visit of the
+  search's URL, at that visit's time.
+- **download**: Chromium's `downloads` with the last URL of its `downloads_url_chains` (older History files keep
+  the URL and Unix times in `downloads` itself); Firefox's download annotations (`downloads/destinationFileURI` and
+  `downloads/metaData` in `moz_annos`, Firefox 26 on), at the time the download was added.
+
+Times are converted from each browser's clock: Chromium's microseconds since 1601, Firefox's microseconds since 1970
+and Safari's seconds since 2001. Databases are read by
+[dissect.database](https://github.com/fox-it/dissect.database), in memory: a browser that was running keeps its
+newest changes in the write-ahead log beside the database (`History-wal`, `places.sqlite-wal`), and when there is
+one its committed frames are applied, as SQLite would on opening it, and a note says so. Nothing is written to disk.
+A file that is not a SQLite database, a table that is damaged (read up to the damage), and a log that cannot be
+applied are named in the notes, and reading carries on. Records SQLite has freed (deleted history) are not
+recovered, and Internet Explorer's `WebCacheV01.dat` is not read yet.
+
 ### owner
 
 Say which file's data is at a byte offset: the reverse of [`read`](#read), for an offset found by a search, a carving

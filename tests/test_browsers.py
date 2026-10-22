@@ -1,0 +1,340 @@
+"""Browser history (cdexp/browsers.py; cdexp browser-history and the browser-history analysis).
+
+The databases are made here with Python's sqlite3, with the tables and columns the browsers create (Chromium's
+history_database.cc and download_database.cc, Firefox's nsPlacesTables.h, Safari's History.db as it is on macOS 14),
+a few rows each, at known times."""
+
+import shutil
+import sqlite3
+import types
+
+import pytest
+
+from cdexp import browsers, cli, files, ops
+from cdexp.index import Index
+
+# 2024-03-01T12:00:00Z in each browser's clock
+UNIX = 1709294400
+WEBKIT = (UNIX + 11644473600) * 1_000_000
+PRTIME = UNIX * 1_000_000
+MAC = UNIX - 978307200
+
+CHROME_SCHEMA = """
+CREATE TABLE urls(id INTEGER PRIMARY KEY AUTOINCREMENT,url LONGVARCHAR,title LONGVARCHAR,visit_count INTEGER DEFAULT 0
+  NOT NULL,typed_count INTEGER DEFAULT 0 NOT NULL,last_visit_time INTEGER NOT NULL,hidden INTEGER DEFAULT 0 NOT NULL);
+CREATE TABLE visits(id INTEGER PRIMARY KEY AUTOINCREMENT,url INTEGER NOT NULL,visit_time INTEGER NOT NULL,from_visit
+  INTEGER,transition INTEGER DEFAULT 0 NOT NULL,segment_id INTEGER,visit_duration INTEGER DEFAULT 0 NOT NULL,
+  incremented_omnibox_typed_score BOOLEAN DEFAULT FALSE NOT NULL,opener_visit INTEGER);
+CREATE TABLE keyword_search_terms (keyword_id INTEGER NOT NULL,url_id INTEGER NOT NULL,term LONGVARCHAR NOT NULL,
+  normalized_term LONGVARCHAR NOT NULL);
+CREATE TABLE downloads (id INTEGER PRIMARY KEY,guid VARCHAR NOT NULL,current_path LONGVARCHAR NOT NULL,target_path
+  LONGVARCHAR NOT NULL,start_time INTEGER NOT NULL,received_bytes INTEGER NOT NULL,total_bytes INTEGER NOT NULL,state
+  INTEGER NOT NULL,danger_type INTEGER NOT NULL,interrupt_reason INTEGER NOT NULL,hash BLOB NOT NULL,end_time INTEGER
+  NOT NULL,opened INTEGER NOT NULL,last_access_time INTEGER NOT NULL,transient INTEGER NOT NULL,referrer VARCHAR NOT
+  NULL,site_url VARCHAR NOT NULL,tab_url VARCHAR NOT NULL,tab_referrer_url VARCHAR NOT NULL,http_method VARCHAR NOT
+  NULL,by_ext_id VARCHAR NOT NULL,by_ext_name VARCHAR NOT NULL,etag VARCHAR NOT NULL,last_modified VARCHAR NOT NULL,
+  mime_type VARCHAR(255) NOT NULL,original_mime_type VARCHAR(255) NOT NULL);
+CREATE TABLE downloads_url_chains (id INTEGER NOT NULL,chain_index INTEGER NOT NULL,url LONGVARCHAR NOT NULL,
+  PRIMARY KEY (id, chain_index));
+"""
+
+FIREFOX_SCHEMA = """
+CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url LONGVARCHAR, title LONGVARCHAR, rev_host LONGVARCHAR,
+  visit_count INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0 NOT NULL, typed INTEGER DEFAULT 0 NOT NULL, frecency INTEGER
+  DEFAULT -1 NOT NULL, last_visit_date INTEGER , guid TEXT, foreign_count INTEGER DEFAULT 0 NOT NULL, url_hash INTEGER
+  DEFAULT 0 NOT NULL , description TEXT, preview_image_url TEXT, origin_id INTEGER);
+CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, from_visit INTEGER, place_id INTEGER, visit_date INTEGER,
+  visit_type INTEGER, session INTEGER, source INTEGER DEFAULT 0 NOT NULL, triggeringPlaceId INTEGER);
+CREATE TABLE moz_anno_attributes (id INTEGER PRIMARY KEY, name VARCHAR(32) UNIQUE NOT NULL);
+CREATE TABLE moz_annos (id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, anno_attribute_id INTEGER, content
+  LONGVARCHAR, flags INTEGER DEFAULT 0, expiration INTEGER DEFAULT 0, type INTEGER DEFAULT 0, dateAdded INTEGER
+  DEFAULT 0, lastModified INTEGER DEFAULT 0);
+"""
+
+SAFARI_SCHEMA = """
+CREATE TABLE history_items (id INTEGER PRIMARY KEY AUTOINCREMENT,url TEXT NOT NULL UNIQUE,domain_expansion TEXT NULL,
+  visit_count INTEGER NOT NULL,daily_visit_counts BLOB NOT NULL,weekly_visit_counts BLOB NULL,autocomplete_triggers
+  BLOB NULL,should_recompute_derived_visit_counts INTEGER NOT NULL,visit_count_score INTEGER NOT NULL,
+  status_code INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE history_visits (id INTEGER PRIMARY KEY AUTOINCREMENT,history_item INTEGER NOT NULL REFERENCES
+  history_items(id) ON DELETE CASCADE,visit_time REAL NOT NULL,title TEXT NULL,load_successful BOOLEAN NOT NULL
+  DEFAULT 1,http_non_get BOOLEAN NOT NULL DEFAULT 0,synthesized BOOLEAN NOT NULL DEFAULT 0,redirect_source INTEGER NULL
+  UNIQUE REFERENCES history_visits(id) ON DELETE CASCADE,redirect_destination INTEGER NULL UNIQUE REFERENCES
+  history_visits(id) ON DELETE CASCADE,origin INTEGER NOT NULL DEFAULT 0,generation INTEGER NOT NULL DEFAULT 0,
+  attributes INTEGER NOT NULL DEFAULT 0,score INTEGER NOT NULL DEFAULT 0);
+"""
+
+
+def _download(con, id, path, url, start, end, state, size):
+    con.execute("INSERT INTO downloads VALUES (?,?,?,?,?,?,?,?,0,0,x'',?,0,0,0,?,'','','','GET','','','','',"
+                "'application/zip','application/zip')",
+                (id, f"guid-{id}", path, path, start, size, size, state, end, "https://example.org/"))
+    con.execute("INSERT INTO downloads_url_chains VALUES (?,0,?)", (id, "https://example.org/redirect"))
+    con.execute("INSERT INTO downloads_url_chains VALUES (?,1,?)", (id, url))
+
+
+def make_chrome(path):
+    con = sqlite3.connect(path)
+    con.executescript(CHROME_SCHEMA)
+    con.execute("INSERT INTO urls VALUES (1,'https://example.com/','Example',2,1,?,0)", (WEBKIT + 60_000_000,))
+    con.execute("INSERT INTO urls VALUES (2,'https://www.google.com/search?q=cdexp+forensics','cdexp forensics - "
+                "Google Search',1,0,?,0)", (WEBKIT + 30_000_000,))
+    # typed into the address bar (TYPED | FROM_ADDRESS_BAR | CHAIN_START | CHAIN_END), then a link from the search
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (1,1,?,0,?)",
+                (WEBKIT, 1 | 0x02000000 | 0x30000000))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (2,2,?,0,?)",
+                (WEBKIT + 30_000_000, 5 | 0x30000000))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (3,1,?,2,?)",
+                (WEBKIT + 60_000_000, 0 | 0x30000000))
+    con.execute("INSERT INTO keyword_search_terms VALUES (2,2,'cdexp forensics','cdexp forensics')")
+    _download(con, 1, r"C:\Users\alice\Downloads\tool.zip", "https://example.com/tool.zip", WEBKIT + 90_000_000,
+              WEBKIT + 95_000_000, 1, 12345)
+    con.commit()
+    con.close()
+
+
+def make_firefox(path):
+    con = sqlite3.connect(path)
+    con.executescript(FIREFOX_SCHEMA)
+    con.execute("INSERT INTO moz_places (id,url,title,visit_count,typed,last_visit_date) VALUES "
+                "(1,'https://mozilla.org/','Mozilla',1,1,?)", (PRTIME,))
+    con.execute("INSERT INTO moz_places (id,url,title,visit_count,typed,last_visit_date) VALUES "
+                "(2,'https://mozilla.org/file.pdf','file.pdf',0,0,NULL)")
+    con.execute("INSERT INTO moz_historyvisits (id,from_visit,place_id,visit_date,visit_type) VALUES (1,0,1,?,2)",
+                (PRTIME,))
+    con.execute("INSERT INTO moz_anno_attributes VALUES (1,'downloads/destinationFileURI')")
+    con.execute("INSERT INTO moz_anno_attributes VALUES (2,'downloads/metaData')")
+    con.execute("INSERT INTO moz_annos (place_id,anno_attribute_id,content,dateAdded) VALUES "
+                "(2,1,'file:///home/bob/Downloads/file.pdf',?)", (PRTIME + 5_000_000,))
+    con.execute("INSERT INTO moz_annos (place_id,anno_attribute_id,content,dateAdded) VALUES "
+                "(2,2,'{\"state\":1,\"endTime\":1709294410000,\"fileSize\":4242}',?)", (PRTIME + 10_000_000,))
+    con.commit()
+    con.close()
+
+
+def make_safari(path):
+    con = sqlite3.connect(path)
+    con.executescript(SAFARI_SCHEMA)
+    con.execute("INSERT INTO history_items (id,url,visit_count,daily_visit_counts,should_recompute_derived_visit_counts,"
+                "visit_count_score) VALUES (1,'https://apple.com/',1,x'',0,0)")
+    con.execute("INSERT INTO history_visits (id,history_item,visit_time,title) VALUES (1,1,?,'Apple')",
+                (MAC + 0.25,))
+    con.commit()
+    con.close()
+
+
+def _read(path, wal=None, kinds=browsers.KINDS):
+    notes = []
+    kind, events = browsers.read(path.read_bytes(), wal, notes, kinds)
+    return kind, events, notes
+
+
+def test_chrome_visits_searches_and_downloads(tmp_path):
+    make_chrome(tmp_path / "History")
+    kind, events, notes = _read(tmp_path / "History")
+    assert kind == "chromium" and notes == []
+    assert [(e.kind, e.time_ns // 10**9) for e in events] == [("visit", UNIX), ("visit", UNIX + 30),
+                                                               ("search", UNIX + 30), ("visit", UNIX + 60),
+                                                               ("download", UNIX + 90)]
+    typed = events[0]
+    assert (typed.url, typed.title, typed.visit_count, typed.typed, typed.visit_id) == (
+        "https://example.com/", "Example", 2, 1, 1)
+    assert typed.transition == "TYPED|FROM_ADDRESS_BAR|CHAIN_START|CHAIN_END"
+    assert events[1].transition == "GENERATED|CHAIN_START|CHAIN_END" and events[3].from_visit == 2
+    search = events[2]
+    assert (search.search_terms, search.url, search.visit_id) == (
+        "cdexp forensics", "https://www.google.com/search?q=cdexp+forensics", 2)
+    down = events[4]
+    assert (down.url, down.download_path, down.received_bytes, down.total_bytes, down.state, down.mime_type,
+            down.referrer) == ("https://example.com/tool.zip", r"C:\Users\alice\Downloads\tool.zip", 12345, 12345,
+                               "complete", "application/zip", "https://example.org/")
+    assert down.end_ns == (UNIX + 95) * 10**9
+    assert [e.kind for e in _read(tmp_path / "History", kinds=["search"])[1]] == ["search"]
+
+
+def test_firefox_and_safari(tmp_path):
+    make_firefox(tmp_path / "places.sqlite")
+    kind, events, notes = _read(tmp_path / "places.sqlite")
+    assert kind == "firefox" and notes == []
+    visit, download = events
+    assert (visit.kind, visit.time_ns, visit.url, visit.title, visit.typed, visit.transition) == (
+        "visit", UNIX * 10**9, "https://mozilla.org/", "Mozilla", 1, "TYPED")
+    assert (download.kind, download.time_ns, download.url, download.download_path, download.total_bytes,
+            download.state, download.end_ns) == ("download", (UNIX + 5) * 10**9, "https://mozilla.org/file.pdf",
+                                                 "file:///home/bob/Downloads/file.pdf", 4242, "complete",
+                                                 (UNIX + 10) * 10**9)
+    make_safari(tmp_path / "History.db")
+    kind, events, notes = _read(tmp_path / "History.db")
+    assert kind == "safari" and notes == []
+    assert [(e.kind, e.time_ns, e.url, e.title, e.visit_count) for e in events] == [
+        ("visit", UNIX * 10**9 + 250_000_000, "https://apple.com/", "Apple", 1)]
+
+
+def test_times():
+    assert browsers.webkit_ns(WEBKIT) == UNIX * 10**9 and browsers.webkit_ns(0) is None
+    assert browsers.prtime_ns(PRTIME) == UNIX * 10**9
+    assert browsers.mac_ns(float(MAC)) == UNIX * 10**9 and browsers.mac_ns("x") is None
+    assert browsers.unix_or_webkit_ns(UNIX) == UNIX * 10**9 == browsers.unix_or_webkit_ns(WEBKIT)
+
+
+def test_the_write_ahead_log_is_applied(tmp_path):
+    """Rows written in WAL mode and never checkpointed are only in History-wal: they are read from it."""
+    db = tmp_path / "History"
+    make_chrome(db)
+    con = sqlite3.connect(db)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA wal_autocheckpoint=0")
+    con.execute("INSERT INTO urls VALUES (3,'https://only-in-the-wal.example/','WAL',1,0,?,0)",
+                (WEBKIT + 120_000_000,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (4,3,?,0,1)",
+                (WEBKIT + 120_000_000,))
+    con.commit()
+    # copy the database and its log while the connection is still open (closing it would checkpoint)
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    shutil.copy(db, copy / "History")
+    shutil.copy(tmp_path / "History-wal", copy / "History-wal")
+    con.close()
+    wal = (copy / "History-wal").read_bytes()
+    assert len(wal) > 32
+    _, without, _ = _read(copy / "History")
+    assert "https://only-in-the-wal.example/" not in {e.url for e in without}
+    _, events, notes = _read(copy / "History", wal)
+    assert events[-1].url == "https://only-in-the-wal.example/" and events[-1].time_ns // 10**9 == UNIX + 120
+    assert any(n.startswith("write-ahead log applied: ") for n in notes)
+    # a log that is not one is noted and the database read without it
+    _, events, notes = _read(copy / "History", b"\x00" * 64)
+    assert len(events) == len(without) and any("not applied" in n for n in notes)
+
+
+@pytest.mark.parametrize("size", [0, 50, 100, 4096, 8192, 12288])
+def test_a_truncated_or_damaged_database_does_not_raise(tmp_path, size):
+    make_chrome(tmp_path / "History")
+    data = (tmp_path / "History").read_bytes()
+    notes = []
+    kind, events = browsers.read(data[:size], None, notes)
+    assert isinstance(events, list) and (notes or events)
+    damaged = bytearray(data)
+    for i in range(4096, len(damaged), 7):     # every page after the first, scribbled on
+        damaged[i] ^= 0x5A
+    notes = []
+    kind, events = browsers.read(bytes(damaged), None, notes)     # what is left is read; the rest is noted
+    assert kind == "chromium" and any(n.startswith("table urls: damaged after 0 row(s)") for n in notes)
+
+
+def test_where_profiles_are():
+    assert browsers.browser_of("/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History") == "Chrome"
+    assert browsers.browser_of("/Users/alice/AppData/Local/Microsoft/Edge/User Data/Profile 1/History") == "Edge"
+    assert browsers.browser_of("/home/bob/.config/google-chrome/Default/History") == "Chrome"
+    assert browsers.browser_of("/Users/carol/Library/Application Support/Google/Chrome/Default/History") == "Chrome"
+    assert browsers.browser_of("/home/bob/.mozilla/firefox/x.default/places.sqlite") == "Firefox"
+    assert browsers.browser_of("/Users/carol/Library/Safari/History.db") == "Safari"
+    assert browsers.browser_of("/Users/alice/Documents/History") is None
+    assert browsers.user_of("/Documents and Settings/dave/Local Settings/x") == "dave"
+    assert browsers.user_of("/home/bob/.mozilla") == "bob" and browsers.user_of("/Windows/x") is None
+
+
+def _session(tmp_path, monkeypatch, contents):
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    dirs = set()
+    for path in contents:
+        parts = path.strip("/").split("/")
+        for n in range(1, len(parts)):
+            d = "/" + "/".join(parts[:n])
+            if d not in dirs:
+                dirs.add(d)
+                rows.append((d, d.rsplit("/", 1)[0] or "/", parts[n - 1], "dir", 0, 10 + len(rows), 0))
+    for path, data in contents.items():
+        parent, name = path.rsplit("/", 1)
+        rows.append((path, parent or "/", name, "file", len(data), 10 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    return types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                 volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+
+
+def _opts(path=None, kinds=None, after=None, before=None):
+    return types.SimpleNamespace(path=path, kinds=kinds, after=after, before=before)
+
+
+CHROME = "/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History"
+FIREFOX = "/Users/alice/AppData/Roaming/Mozilla/Firefox/Profiles/abc.default-release/places.sqlite"
+SAFARI = "/Users/carol/Library/Safari/History.db"
+
+
+def test_the_command_finds_every_profile(tmp_path, monkeypatch):
+    for make, name in ((make_chrome, "History"), (make_firefox, "places.sqlite"), (make_safari, "History.db")):
+        make(tmp_path / name)
+    contents = {CHROME: (tmp_path / "History").read_bytes(), FIREFOX: (tmp_path / "places.sqlite").read_bytes(),
+                SAFARI: (tmp_path / "History.db").read_bytes(),
+                "/Users/alice/Documents/History": b"not a browser's",
+                "/Users/bob/AppData/Local/Microsoft/Edge/User Data/Default/History": b"\x1b[31m damaged"}
+    session = _session(tmp_path, monkeypatch, contents)
+
+    def run(**kw):
+        result = ops.run_browser_history(session, _opts(**kw), lambda m: None)
+        return list(result.rows), result
+
+    rows, result = run()
+    assert {(r["browser"], r["user"], r["profile"]) for r in rows} == {
+        ("Chrome", "alice", "Default"), ("Firefox", "alice", "abc.default-release"), ("Safari", "carol", "Safari")}
+    assert len(rows) == 5 + 2 + 1 and result.summary["databases"] == 4
+    chrome = [r for r in rows if r["browser"] == "Chrome"]
+    assert chrome[0]["time"] == "2024-03-01T12:00:00.000000Z" and chrome[0]["kind"] == "visit"
+    assert any(n.startswith("/Users/bob/AppData/Local/Microsoft/Edge/User Data/Default/History: not a SQLite")
+               for n in result.notes)
+    assert all("\x1b" not in n for n in result.notes)
+    rows, _ = run(kinds=["download"])
+    assert {r["browser"] for r in rows} == {"Chrome", "Firefox"} and {r["kind"] for r in rows} == {"download"}
+    rows, _ = run(after="2024-03-01T12:00:30Z", before="2024-03-01T12:01:00Z")
+    assert [(r["browser"], r["kind"]) for r in rows] == [("Chrome", "visit"), ("Chrome", "search")]
+    rows, result = run(path=["/users/alice/appdata/local/google"])     # a folder, any case
+    assert {r["browser"] for r in rows} == {"Chrome"}
+    rows, result = run(path=["/nowhere/History"])
+    assert rows == [] and "not found: /nowhere/History" in result.notes
+    csv = "".join(result.renderers["csv"](run(path=[CHROME])[0], {}))
+    assert csv.splitlines()[0] == ",".join(ops.BROWSER_COLUMNS) and "cdexp forensics" in csv
+
+
+def test_the_command_applies_the_wal_beside_the_database(tmp_path, monkeypatch):
+    db = tmp_path / "History"
+    make_chrome(db)
+    con = sqlite3.connect(db)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA wal_autocheckpoint=0")
+    con.execute("INSERT INTO urls VALUES (3,'https://only-in-the-wal.example/','WAL',1,0,?,0)", (WEBKIT,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (4,3,?,0,1)", (WEBKIT,))
+    con.commit()
+    contents = {CHROME: db.read_bytes(), CHROME + "-wal": (tmp_path / "History-wal").read_bytes()}
+    con.close()
+    session = _session(tmp_path, monkeypatch, contents)
+    result = ops.run_browser_history(session, _opts(kinds=["visit"]), lambda m: None)
+    rows = list(result.rows)
+    assert "https://only-in-the-wal.example/" in {r["url"] for r in rows} and result.summary["wal_applied"] == 1
+    assert any("write-ahead log applied" in n for n in result.notes)
+
+
+def test_gui_kind_and_feature():
+    from cdexp.gui import analysis
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import ApiError
+
+    assert "browser-history" in gui_server.FEATURES and analysis.KINDS["browser-history"][0] is None
+    opts = analysis.Analyses._options("browser-history", {"path": CHROME, "kinds": ["visit", "search"],
+                                                          "after": "2024-01-01T00:00:00Z"})
+    assert (opts.path, opts.kinds, opts.after, opts.before) == ([CHROME], ["visit", "search"],
+                                                                "2024-01-01T00:00:00Z", None)
+    assert analysis.Analyses._options("browser-history", {}).path is None
+    for bad in ({"kinds": ["cookie"]}, {"kinds": "visit"}, {"after": "yesterday"}, {"path": 3}):
+        with pytest.raises(ApiError):
+            analysis.Analyses._options("browser-history", bad)
+
+
+def test_the_cli_parses_the_command():
+    args = cli.build_parser().parse_args(["browser-history", "disk", "--kind", "visit", "--kind", "download",
+                                          "--after", "2024-01-01", "/Users/alice"])
+    assert (args.func, args.kinds, args.path, args.after) == (cli.cmd_browser_history, ["visit", "download"],
+                                                              ["/Users/alice"], "2024-01-01")

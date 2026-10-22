@@ -600,6 +600,113 @@ def run_evtx(session, opts, log) -> Result:
     return result
 
 
+# -- browser-history -------------------------------------------------------------------------------------
+
+BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "title", "search_terms",
+                   "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
+                   "total_bytes", "state", "end_time", "referrer", "mime_type"]
+
+
+def run_browser_history(session, opts, log) -> Result:
+    """Browser history (browsers.py): the visits, searches and downloads of every Chromium, Firefox and Safari
+    history database the index has (or those named, or under the folders named), each with its write-ahead log
+    applied in memory; filtered by kind and time as read."""
+    from . import browsers, files
+
+    index = session.index
+    kinds = set(opts.kinds or browsers.KINDS)
+    after, before = cli._when(opts.after), cli._when(opts.before)
+    found, missing, deleted = {}, [], 0
+
+    def candidate(row) -> bool:
+        return row["kind"] == "file" and row["name"].lower() in {n.lower() for n in browsers.NAMES}
+
+    if opts.path:
+        for path in opts.path:
+            entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+            if not entries:
+                missing.append(path)
+                continue
+            entry = entries[0]      # a live entry before a deleted one at the same path
+            if entry["kind"] == "dir":
+                for row in index.walk(entry["path"]):
+                    if candidate(row) and not row["deleted"]:
+                        found.setdefault(row["path"], row)
+            elif entry["kind"] == "file":
+                found.setdefault(entry["path"], entry)
+    else:
+        for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND name COLLATE NOCASE IN "
+                                    "('History', 'places.sqlite', 'History.db')"):
+            if browsers.browser_of(row["path"]) is None:
+                continue
+            if row["deleted"]:
+                deleted += 1
+                continue
+            found.setdefault(row["path"], row)
+    log(f"reading {len(found)} browser history database(s)")
+    problems, counts = [], {"databases": len(found), "events": 0, "shown": 0, "wal_applied": 0}
+
+    def read(path, limit):
+        rows = [r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
+                if r["kind"] == "file" and not r["deleted"]]
+        if not rows:
+            return None
+        if (rows[0]["size"] or 0) > limit:
+            raise ValueError(f"{rows[0]['size']} bytes, larger than {limit}")
+        return b"".join(files.stream(session.volume, session.disk, rows[0]))
+
+    def rows():
+        for path, row in sorted(found.items()):
+            told = []
+            try:
+                if (row["size"] or 0) > browsers.MAX_DATABASE:
+                    raise ValueError(f"{row['size']} bytes, larger than {browsers.MAX_DATABASE}")
+                data = b"".join(files.stream(session.volume, session.disk, row))
+                wal = read(path + "-wal", browsers.MAX_DATABASE)
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                continue
+            kind, events = browsers.read(data, wal, told, kinds)
+            counts["wal_applied"] += any(t.startswith("write-ahead log applied") for t in told)
+            browser = browsers.browser_of(path) or {"chromium": "Chromium-based", "firefox": "Firefox",
+                                                    "safari": "Safari"}.get(kind)
+            folder = path.rsplit("/", 1)[0]
+            for e in events:
+                counts["events"] += 1
+                if after is not None and (e.time_ns is None or e.time_ns < after) or \
+                        before is not None and (e.time_ns is None or e.time_ns >= before):
+                    continue
+                counts["shown"] += 1
+                yield {"browser": browser, "user": browsers.user_of(path), "profile": folder.rsplit("/", 1)[-1],
+                       "database": path, "kind": e.kind,
+                       "time": cli._time_full(e.time_ns, nine=True)[:-4] + "Z" if e.time_ns is not None else None,
+                       "url": e.url, "title": e.title, "search_terms": e.search_terms, "visit_count": e.visit_count,
+                       "typed": e.typed, "transition": e.transition, "visit_id": e.visit_id,
+                       "from_visit": e.from_visit, "download_path": e.download_path,
+                       "received_bytes": e.received_bytes, "total_bytes": e.total_bytes, "state": e.state,
+                       "end_time": cli._time_full(e.end_ns, nine=True)[:-4] + "Z" if e.end_ns is not None else None,
+                       "referrer": e.referrer, "mime_type": e.mime_type}
+            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+        result.summary.update(counts, problems=len(problems))
+        result.notes.append(f"{counts['databases']} history database(s), {counts['events']} event(s) read, "
+                            f"{counts['shown']} shown; times are UTC, to the microsecond; deleted (freed) records "
+                            f"are not recovered")
+        if deleted:
+            result.notes.append(f"{deleted} deleted history database(s) in the index not read")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    def as_csv(rows, _summary):
+        yield _csv_line(BROWSER_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in BROWSER_COLUMNS])
+
+    result = Result("browser-history", [(c, c.replace("_", " ")) for c in BROWSER_COLUMNS], [], {})
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- owner -----------------------------------------------------------------------------------------------
 
 OWNER_COLUMNS = ["offset", "disk_offset", "cluster", "path", "stream", "deleted", "claimed", "offset_in_file", "extent",
