@@ -355,3 +355,165 @@ def test_gui_routes(tmp_path, monkeypatch):
     found = app.windows_view("d", "0", "network")["found"]
     assert found[0]["adapters"][0]["addresses"] == ["192.168.1.19"]
     assert {"accounts", "network"} <= set(gui_server.FEATURES)
+
+
+SHUTDOWN = 127380951931092164                          # 2004-08-27 15:46:33.109 UTC, the Hacking Case's ShutdownTime
+
+
+def _xp_software(damaged: bool = False):
+    """A SOFTWARE hive with CurrentVersion as Windows XP writes it (the Hacking Case's values), Uninstall subkeys with
+    and without a DisplayName, and a 32-bit program under WOW6432Node."""
+    software = hw.Key("SOFTWARE")
+    microsoft = software.key("Microsoft")
+    nt = microsoft.key("Windows NT").key("CurrentVersion")
+    nt.value("CurrentBuild", hw.REG_SZ, "1.511.1 () (Obsolete data - do not use)")
+    nt.value("InstallDate", hw.REG_SZ if damaged else hw.REG_DWORD, "soon" if damaged else 1092955707)
+    nt.value("ProductName", hw.REG_DWORD if damaged else hw.REG_SZ, 7 if damaged else "Microsoft Windows XP")
+    nt.value("RegisteredOrganization", hw.REG_SZ, "N/A").value("RegisteredOwner", hw.REG_SZ, "Greg Schardt")
+    nt.value("CurrentVersion", hw.REG_SZ, "5.1").value("CurrentBuildNumber", hw.REG_SZ, "2600")
+    nt.value("CSDVersion", hw.REG_SZ, "Service Pack 2").value("SystemRoot", hw.REG_SZ, "C:\\WINDOWS")
+    if damaged:
+        nt.value("InstallTime", hw.REG_BINARY, b"\x01\x02")
+    uninstall = microsoft.key("Windows").key("CurrentVersion").key("Uninstall")
+    uninstall.key("WinPcapInst", FT).value("DisplayName", hw.REG_SZ, "WinPcap 3.01 alpha") \
+        .value("Publisher", hw.REG_SZ, "Politecnico di Torino").value("InstallDate", hw.REG_SZ, "08/27/2004") \
+        .value("InstallLocation", hw.REG_SZ, "C:\\Program Files\\WinPcap")
+    uninstall.key("{350C97B0}").value("DisplayName", hw.REG_SZ, "WebFldrs XP") \
+        .value("DisplayVersion", hw.REG_SZ, "9.50.5318").value("InstallDate", hw.REG_SZ, "20040819")
+    uninstall.key("KB823980").value("ParentKeyName", hw.REG_SZ, "OperatingSystem")      # an update: no DisplayName
+    uninstall.key("Empty")
+    wow = software.key("WOW6432Node").key("Microsoft").key("Windows").key("CurrentVersion").key("Uninstall")
+    wow.key("7-Zip").value("DisplayName", hw.REG_SZ, "7-Zip 9.20").value("InstallDate", hw.REG_DWORD, 20101118)
+    return hw.hive(software)
+
+
+def _xp_system(shutdown=struct.pack("<Q", SHUTDOWN)):
+    system = hw.Key("SYSTEM")
+    system.key("Select").value("Current", hw.REG_DWORD, 2)
+    system.key("ControlSet001").key("Control").key("Windows").value("ShutdownTime", hw.REG_BINARY, bytes(8))
+    windows = system.key("ControlSet002").key("Control").key("Windows")
+    if shutdown is not None:
+        windows.value("ShutdownTime", hw.REG_BINARY, shutdown)
+    return hw.hive(system)
+
+
+def test_system_summary_shutdown_and_programs():
+    from cdexp import registry
+
+    software, system = (registry.open_hive(h)[0] for h in (_xp_software(), _xp_system()))
+    found = winsys.summary(software, system)
+    assert (found["product_name"], found["current_version"], found["build"], found["service_pack"]) == \
+        ("Microsoft Windows XP", "5.1", "2600", "Service Pack 2")
+    assert (found["registered_owner"], found["registered_organization"], found["system_root"]) == \
+        ("Greg Schardt", "N/A", "C:\\WINDOWS")
+    assert found["install_date"] == 1092955707 * 10 ** 9 and found["install_time"] is None
+    assert found["key"] == "Microsoft\\Windows NT\\CurrentVersion"
+    assert found["control_set"] == 2 and found["shutdown_key"] == "ControlSet002\\Control\\Windows"
+    assert found["shutdown_time"] == _ns(SHUTDOWN) == 1093621593109216400       # the current set's, not ControlSet001's
+    programs = {p["name"]: p for p in found["programs"]}
+    assert set(programs) == {"WinPcap 3.01 alpha", "WebFldrs XP", "7-Zip 9.20"}
+    pcap = programs["WinPcap 3.01 alpha"]
+    assert (pcap["publisher"], pcap["install_date"], pcap["install_location"], pcap["written"], pcap["wow64"]) == \
+        ("Politecnico di Torino", "08/27/2004", "C:\\Program Files\\WinPcap", 1093619303474474000, False)
+    assert pcap["key"] == "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst"
+    assert programs["WebFldrs XP"]["version"] == "9.50.5318" and programs["WebFldrs XP"]["install_date"] == "20040819"
+    zip_ = programs["7-Zip 9.20"]
+    assert zip_["wow64"] and zip_["key"] == "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\7-Zip"
+    assert zip_["install_date"] is None                  # a REG_DWORD, not the string Windows' list reads
+    assert found["notes"] == ["2 subkeys of Microsoft\\Windows\\CurrentVersion\\Uninstall have no DisplayName "
+                              "(updates, components): not listed"]
+
+
+def test_damaged_and_missing_values_do_not_raise():
+    from cdexp import registry
+
+    software = registry.open_hive(_xp_software(damaged=True))[0]
+    found = winsys.summary(software, registry.open_hive(_xp_system(shutdown=b"\xff" * 5))[0])
+    assert found["product_name"] is None and found["install_date"] is None and found["install_time"] is None
+    assert found["shutdown_time"] is None and found["registered_owner"] == "Greg Schardt"
+    assert any("InstallDate is not" in n for n in found["notes"])
+    assert any("InstallTime is not" in n for n in found["notes"])
+    assert any("ShutdownTime is not an 8-byte FILETIME" in n for n in found["notes"])
+    missing = winsys.summary(software, registry.open_hive(_xp_system(shutdown=None))[0])
+    assert missing["shutdown_key"] == "ControlSet002\\Control\\Windows" and missing["shutdown_time"] is None
+    alone = winsys.summary(software)
+    assert alone["shutdown_time"] is None and "no SYSTEM hive read: last shutdown not shown" in alone["notes"]
+    no_select = winsys.summary(software, registry.open_hive(hw.hive(hw.Key("SYSTEM")))[0])
+    assert no_select["control_set"] is None and any("Select" in n for n in no_select["notes"])
+    try:
+        winsys.summary(registry.open_hive(hw.hive(hw.Key("SOFTWARE")))[0])
+    except winsys.WinsysError as exc:
+        assert "CurrentVersion" in str(exc)
+    else:
+        raise AssertionError("a hive with no CurrentVersion key is not a SOFTWARE hive")
+
+
+def test_windows_10_install_time_and_the_program_cap(monkeypatch):
+    from cdexp import registry
+
+    software = hw.Key("SOFTWARE")
+    microsoft = software.key("Microsoft")
+    nt = microsoft.key("Windows NT").key("CurrentVersion")
+    nt.value("ProductName", hw.REG_SZ, "Windows 10 Pro").value("CurrentBuild", hw.REG_SZ, "19045")
+    nt.value("UBR", hw.REG_DWORD, 2965).value("DisplayVersion", hw.REG_SZ, "22H2")
+    nt.value("EditionID", hw.REG_SZ, "Professional")
+    nt.value("InstallDate", hw.REG_DWORD, 1673023106).value("InstallTime", 11, struct.pack("<Q", FT))
+    uninstall = microsoft.key("Windows").key("CurrentVersion").key("Uninstall")
+    for n in range(3):
+        uninstall.key(f"P{n}").value("DisplayName", hw.REG_SZ, f"Program {n}")
+    monkeypatch.setattr(winsys, "MAX_PROGRAMS", 2)
+    found = winsys.summary(registry.open_hive(hw.hive(software))[0])
+    assert (found["build"], found["update_build"], found["display_version"], found["edition"]) == \
+        ("19045", 2965, "22H2", "Professional")
+    assert found["install_time"] == _ns(FT) and found["install_date"] == 1673023106 * 10 ** 9
+    assert any("rewrite InstallDate and InstallTime at each feature update" in n for n in found["notes"])
+    assert "InstallDate and InstallTime differ by a second or more" in found["notes"]
+    assert [p["name"] for p in found["programs"]] == ["Program 0", "Program 1"]
+    assert "more than 2 installed programs: only the first 2 are listed" in found["notes"]
+
+
+def test_system_every_installation_text_and_escaping(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from cdexp import cli
+
+    files = {"/Windows/System32/config/SOFTWARE": _xp_software(), "/Windows/System32/config/SYSTEM": _xp_system(),
+             "/Windows.old/Windows/System32/config/SOFTWARE": _xp_software(),
+             "/Windows.old/Windows/System32/config/SYSTEM": b"regf" + bytes(5000)}
+    monkeypatch.setattr(winsys.timezone.files, "stream", lambda vol, disk, row: iter([files[row["path"]]]))
+    found = winsys.find_system(SimpleNamespace(fs_type="ntfs"), None, _index(tmp_path, files))
+    assert [(f["location"], f["system"]) for f in found] == [("system", "/Windows/System32/config/SYSTEM"),
+                                                             ("older installation", None)]
+    assert found[0]["shutdown_time"] == _ns(SHUTDOWN) and len(found[1]["programs"]) == 3
+    assert found[1]["system_error"] and found[1]["shutdown_time"] is None
+    text = "\n".join(cli.system_lines(found[0]) + cli.system_lines(found[1]))
+    assert "product:         Microsoft Windows XP (version 5.1, build 2600, Service Pack 2)" in text
+    assert "owner:           Greg Schardt, organization N/A" in text
+    assert "installed:       2004-08-19T22:48:27Z (InstallDate)" in text
+    assert "last shutdown:   2004-08-27T15:46:33Z (/Windows/System32/config/SYSTEM, ControlSet002\\Control\\Windows " \
+           "ShutdownTime)" in text
+    assert "7-Zip 9.20  [32-bit]" in text and "note:            SYSTEM hive:" in text
+    found[0]["programs"][0].update(name="evil\x1b[2J", publisher="\x1b]0;t\x07", install_date="\x1b[H")
+    found[0]["registered_owner"] = "\x1b[31m"
+    text = "\n".join(cli.system_lines(found[0]))
+    assert "\x1b" not in text and "\x07" not in text
+
+
+def test_system_gui_route(tmp_path, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import SharedIndex
+
+    files = {"/Windows/System32/config/SOFTWARE": _xp_software(), "/Windows/System32/config/SYSTEM": _xp_system()}
+    _index(tmp_path, files).db.close()
+    shared = SharedIndex(next(tmp_path.glob("w-*.sqlite")))
+    monkeypatch.setattr(winsys.timezone.files, "stream", lambda vol, disk, row: iter([files[row["path"]]]))
+    state = SimpleNamespace(fs_lock=threading.RLock(), index_lock=threading.Lock(), require_index=lambda: shared,
+                            open_volume=lambda: SimpleNamespace(fs_type="ntfs"), disk_state=SimpleNamespace(disk=None))
+    app = gui_server.App.__new__(gui_server.App)
+    app.volume = lambda name, label: state
+    found = app.windows_view("d", "0", "system")["found"]
+    assert found[0]["registered_owner"] == "Greg Schardt" and found[0]["shutdown_time"] == _ns(SHUTDOWN)
+    assert "system" in gui_server.FEATURES

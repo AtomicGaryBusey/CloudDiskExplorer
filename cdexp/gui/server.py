@@ -54,7 +54,7 @@ from .state import (MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, Vol
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
+FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin",
             "owner-cluster"]   # GET /api/info: what this server offers beyond the original API
@@ -862,18 +862,19 @@ class App:
         return {"volume": label, **meta}
 
     def windows_view(self, name, label, view: str) -> dict:
-        """`cdexp accounts` and `cdexp network`: what each Windows installation's hives say about its accounts or
-        its network. An unreadable hive is an error finding, not a failed request."""
+        """`cdexp accounts`, `cdexp network` and `cdexp system`: what each Windows installation's hives say about its
+        accounts, its network, or the system and its installed programs. An unreadable hive is an error finding, not
+        a failed request."""
         from .. import winsys
 
-        find = {"accounts": winsys.find_accounts, "network": winsys.find_network}[view]
+        find = {"accounts": winsys.find_accounts, "network": winsys.find_network, "system": winsys.find_system}[view]
         state = self.volume(name, label)
         with state.fs_lock, state.index_lock:
             volume = state.open_volume()
             index = state.require_index()
             found = find(volume, state.disk_state.disk, index)
         for finding in found:
-            for field in ("error", "software_error"):
+            for field in ("error", "software_error", "system_error"):
                 if finding.get(field):
                     finding[field] = scrub(finding[field])
         return {"volume": label, "fs_type": volume.fs_type, "found": found}
@@ -1453,7 +1454,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.volume_metadata(name, label))
             case ("GET", "disks", name, "volumes", label, "timezone"):
                 return self._json(200, app.timezone(name, label))
-            case ("GET", "disks", name, "volumes", label, ("accounts" | "network") as view):
+            case ("GET", "disks", name, "volumes", label, ("accounts" | "network" | "system") as view):
                 return self._json(200, app.windows_view(name, label, view))
             case ("GET", "disks", name, "volumes", label, "registry"):
                 return self._json(200, app.registry_key(name, label, query))

@@ -241,6 +241,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/disks/{disk}/volumes/{label}/timezone`](#get-apidisksdiskvolumeslabeltimezone) | 200 | The time zone the system was set to |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/accounts`](#get-apidisksdiskvolumeslabelaccounts) | 200 | Windows accounts and groups (SAM) |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/network`](#get-apidisksdiskvolumeslabelnetwork) | 200 | Windows computer name, adapters and remembered networks |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/system`](#get-apidisksdiskvolumeslabelsystem) | 200 | Windows product, owner, install date, last shutdown and installed programs |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/registry`](#get-apidisksdiskvolumeslabelregistry) | 200 | A registry key in a hive file |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/find`](#get-apidisksdiskvolumeslabelfind) | 200 | Search by name |
 | `POST` | [`/api/disks/{disk}/volumes/{label}/download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket) | 201 | Get a single-use download ticket |
@@ -318,8 +319,8 @@ Response `200`:
            "independence": "Cloud Disk Explorer is an independent open-source project. ...",
            "also_independent": "It is likewise independent of Fox-IT, ...",
            "trademarks": "Microsoft, Azure, Windows, BitLocker and Fluent are trademarks of ..."},
- "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets",
-              "transient-disks", "unlock-unsaved", "raw-read", "volume-at", "volume-metadata",
+ "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "system",
+              "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at", "volume-metadata",
               "fat-deleted", "fat-orphans", "diff-filters",
               "udf-history", "times-local", "file-types", "owner", "recycle-bin", "owner-cluster"]}
 ```
@@ -328,7 +329,7 @@ Response `200`:
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets) |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `system`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets) |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -755,6 +756,39 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding has 
   `bssid`, `mode` and `active` fields are `null` on NetworkList rows.
 
 A SOFTWARE hive that cannot be read gives `software_error`; the SYSTEM hive's findings are still shown.
+
+Errors: common volume errors, `409 not_indexed`.
+
+### GET /api/disks/{disk}/volumes/{label}/system
+
+The product, version, registered owner, install date, last shutdown and installed programs of each Windows
+installation on this volume, as [`cdexp system`](../user-guide/cli.md#system) reads them, from each SOFTWARE hive and
+the SYSTEM hive beside it.
+
+Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding has `artifact`, `location`, `logs`,
+`replay`, `system` (the SYSTEM hive's path, or `null`), `notes`, and:
+
+```json
+{"key": "Microsoft\\Windows NT\\CurrentVersion", "product_name": "Microsoft Windows XP", "current_version": "5.1",
+ "build": "2600", "update_build": null, "service_pack": null, "display_version": null, "edition": null,
+ "registered_owner": "Greg Schardt", "registered_organization": "N/A", "system_root": "C:\\WINDOWS",
+ "install_date": 1092955707000000000, "install_time": null,
+ "control_set": 1, "shutdown_key": "ControlSet001\\Control\\Windows", "shutdown_time": 1093621593109216400,
+ "programs": [{"name": "WinPcap 3.01 alpha", "version": null, "publisher": "Politecnico di Torino",
+               "install_date": "08/27/2004", "install_location": "C:\\Program Files\\WinPcap",
+               "written": 1093619719121321000, "wow64": false,
+               "key": "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst"}]}
+```
+
+The values in the first block come from `key` in the SOFTWARE hive, `shutdown_time` from `shutdown_key` in the
+SYSTEM hive; a value that is missing, or not of the type Windows writes, is `null` (a note says so for the times).
+`install_date` is `InstallDate` and `install_time` is `InstallTime` (Windows 10 and later), both ns since 1970, UTC.
+A program's `install_date` is the string its installer wrote, as written (usually `YYYYMMDD`); `written` is the key's
+last-write time; `wow64` is true for programs under `WOW6432Node`. Subkeys with no `DisplayName` are counted in
+`notes`, not listed; at most 10,000 programs are listed, with a note when there were more.
+
+A SYSTEM hive that cannot be read gives `system_error`; the SOFTWARE hive's findings are still shown. Without one,
+`control_set`, `shutdown_key` and `shutdown_time` are `null`.
 
 Errors: common volume errors, `409 not_indexed`.
 

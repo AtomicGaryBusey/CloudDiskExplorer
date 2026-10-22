@@ -1,4 +1,4 @@
-"""What a Windows installation's registry says about its user accounts and its network, decoded from the hives.
+"""What a Windows installation's registry says about the system, its accounts and its network, decoded from the hives.
 
 Each finding names the hive it came from and the keys behind it, so it can be checked with `cdexp reg`.
 
@@ -12,6 +12,10 @@ Each finding names the hive it came from and the keys behind it, so it can be ch
   networks Windows 10 and later kept per adapter, the network profiles Windows Vista and later remembered (names,
   first and last connected, the gateway's MAC address), and Windows XP's preferred wireless networks (SSID, the
   access point's MAC and the mode; never the key).
+- System (SOFTWARE, and SYSTEM when present): the product name, version, build, service pack, edition, registered
+  owner and organization, install date and system root (`Microsoft\\Windows NT\\CurrentVersion`), the last shutdown
+  time (`ControlSetNNN\\Control\\Windows` ShutdownTime), and the installed programs (the Uninstall keys, 64- and
+  32-bit).
 
 The SAM layouts (F, V and C values) are the ones regipy's samparse plugin (MIT) reads, which the tests compare against;
 the decoder was checked on real XP, 7 and 10 hives (docs/research-log.md).
@@ -45,6 +49,11 @@ WZC = "Microsoft\\WZCSVC\\Parameters\\Interfaces"
 # WZC_WLAN_CONFIG (Windows XP's wireless settings): MAC at 8, SSID length at 16 and SSID at 20 (32 bytes),
 # InfrastructureMode at 96. Key material (from 108) and the protected blob after it are never read.
 WZC_MODES = {0: "ad hoc", 1: "infrastructure", 2: "automatic"}
+CURRENT_VERSION = "Microsoft\\Windows NT\\CurrentVersion"
+# The installed programs' keys: 64-bit (or the only ones, on 32-bit Windows), then 32-bit programs on 64-bit Windows.
+UNINSTALL = ("Microsoft\\Windows\\CurrentVersion\\Uninstall",
+             "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
+MAX_PROGRAMS = 10_000
 
 
 class WinsysError(Exception):
@@ -422,6 +431,107 @@ def _wzc_profiles(software) -> list[dict]:
     return profiles
 
 
+def _text(values: dict, name: str) -> str | None:
+    """A string value, or None when it is missing, empty or not a string (a damaged or retyped value)."""
+    value = values.get(name)
+    return value.strip("\0") or None if isinstance(value, str) else None
+
+
+def _shutdown(system) -> dict:
+    """The last shutdown time SYSTEM recorded: ShutdownTime, a FILETIME in REG_BINARY, in the current control set."""
+    try:
+        current = int(_values(system.open("Select"))["Current"])
+    except Exception:
+        return {"control_set": None, "shutdown_key": None, "shutdown_time": None,
+                "notes": ["the SYSTEM hive has no Select\\Current value: last shutdown not shown"]}
+    path = f"ControlSet{current:03}\\Control\\Windows"
+    found = {"control_set": current, "shutdown_key": path, "shutdown_time": None, "notes": []}
+    key = _open(system, path)
+    data = _values(key).get("ShutdownTime") if key is not None else None
+    if isinstance(data, (bytes, bytearray)) and len(data) == 8:
+        found["shutdown_time"] = filetime(struct.unpack("<Q", data)[0])
+    elif data is not None:
+        found["notes"].append(f"{path} ShutdownTime is not an 8-byte FILETIME: not decoded")
+    return found
+
+
+def _programs(software) -> tuple[list[dict], list[str]]:
+    """The installed programs in the Uninstall keys: (programs, notes). A subkey with no DisplayName (an update, a
+    component, a leftover) is counted, not listed, as Windows' own list leaves it out."""
+    programs, notes = [], []
+    for base in UNINSTALL:
+        key = _open(software, base)
+        unnamed = 0
+        try:
+            subkeys = list(key.subkeys()) if key is not None else []
+        except Exception as exc:
+            notes.append(f"{base}: the subkey list cannot be read: {type(exc).__name__}")
+            continue
+        for sub in subkeys:
+            values = _values(sub)
+            name = _text(values, "DisplayName")
+            if name is None:
+                unnamed += 1
+                continue
+            if len(programs) >= MAX_PROGRAMS:
+                notes.append(f"more than {MAX_PROGRAMS} installed programs: only the first {MAX_PROGRAMS} are listed")
+                return programs, notes
+            date = values.get("InstallDate")
+            programs.append({"name": name, "version": _text(values, "DisplayVersion"),
+                             "publisher": _text(values, "Publisher"),
+                             "install_date": date.strip("\0") or None if isinstance(date, str) else None,
+                             "install_location": _text(values, "InstallLocation"),
+                             "written": registry.filetime_ns(sub.timestamp), "key": f"{base}\\{sub.name}",
+                             "wow64": base.startswith("WOW6432Node")})
+        if unnamed:
+            notes.append(f"{unnamed} subkeys of {base} have no DisplayName (updates, components): not listed")
+    return programs, notes
+
+
+def summary(software, system=None) -> dict:
+    """The product, version, owner and install date from SOFTWARE, the last shutdown from SYSTEM, and the installed
+    programs."""
+    key = _open(software, CURRENT_VERSION)
+    if key is None:
+        raise WinsysError(f"no {CURRENT_VERSION} key: not a SOFTWARE hive, or damaged")
+    values = _values(key)
+    found = {"key": CURRENT_VERSION, "product_name": _text(values, "ProductName"),
+             "current_version": _text(values, "CurrentVersion"),
+             # XP's CurrentBuild reads "1.511.1 () (Obsolete data - do not use)": CurrentBuildNumber first.
+             "build": _text(values, "CurrentBuildNumber") or _text(values, "CurrentBuild"),
+             "update_build": values.get("UBR") if isinstance(values.get("UBR"), int) else None,
+             "service_pack": _text(values, "CSDVersion"),
+             "display_version": _text(values, "DisplayVersion") or _text(values, "ReleaseId"),
+             "edition": _text(values, "EditionID"), "registered_owner": _text(values, "RegisteredOwner"),
+             "registered_organization": _text(values, "RegisteredOrganization"),
+             "system_root": _text(values, "SystemRoot"), "install_date": None, "install_time": None, "notes": []}
+    date = values.get("InstallDate")                     # REG_DWORD, seconds since 1970 (UTC)
+    if isinstance(date, int) and date > 0:
+        found["install_date"] = date * 1_000_000_000
+    elif date is not None:
+        found["notes"].append(f"InstallDate is not a positive REG_DWORD ({type(date).__name__}): not decoded")
+    when = values.get("InstallTime")                     # REG_QWORD FILETIME, Windows 10 and later
+    if isinstance(when, int):
+        found["install_time"] = filetime(when)
+    elif when is not None:
+        found["notes"].append(f"InstallTime is not a REG_QWORD ({type(when).__name__}): not decoded")
+    if found["install_time"] is not None:
+        found["notes"].append("Windows 10 and later rewrite InstallDate and InstallTime at each feature update: "
+                              "they can be the last upgrade, not the first installation")
+        if found["install_date"] is not None and abs(found["install_date"] - found["install_time"]) >= 1_000_000_000:
+            found["notes"].append("InstallDate and InstallTime differ by a second or more")
+    if system is not None:
+        shutdown = _shutdown(system)
+        found["notes"] += shutdown.pop("notes")
+        found.update(shutdown)
+    else:
+        found.update(control_set=None, shutdown_key=None, shutdown_time=None)
+        found["notes"].append("no SYSTEM hive read: last shutdown not shown")
+    found["programs"], notes = _programs(software)
+    found["notes"] += notes
+    return found
+
+
 def _hive_error(path: str, exc: Exception) -> str:
     known = (WinsysError, timezone.TimezoneError, registry.HiveError, timezone.files.ContentsUnavailable)
     return str(exc) if isinstance(exc, known) else f"the hive cannot be read: {type(exc).__name__}: {exc}"
@@ -475,5 +585,33 @@ def find_network(volume, disk, index) -> list[dict]:
     if more:
         found.append({"artifact": None, "location": "elsewhere",
                       "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SYSTEM; only "
+                               f"the first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
+    return found
+
+
+def find_system(volume, disk, index) -> list[dict]:
+    """The system summary and installed programs from every SOFTWARE hive on the volume, with the SYSTEM hive beside
+    it for the last shutdown."""
+    found = []
+    rows, more = _each_installation(index, "software")
+    for row, where in rows:
+        finding = {"artifact": row["path"], "location": where, "system": None}
+        try:
+            software, replayed, logs = timezone.load_hive(volume, disk, index, row)
+            system = None
+            system_row = timezone._lookup(index, row["path"].rpartition("/")[0] + "/SYSTEM")
+            if system_row is not None and system_row["kind"] == "file":
+                try:
+                    system, _, _ = timezone.load_hive(volume, disk, index, system_row)
+                    finding["system"] = system_row["path"]
+                except Exception as exc:
+                    finding["system_error"] = _hive_error(system_row["path"], exc)
+            finding.update(logs=logs, replay=timezone.replay_json(replayed), **summary(software, system))
+        except Exception as exc:
+            finding["error"] = _hive_error(row["path"], exc)
+        found.append(finding)
+    if more:
+        found.append({"artifact": None, "location": "elsewhere",
+                      "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SOFTWARE; only "
                                f"the first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
     return found

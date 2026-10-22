@@ -2121,6 +2121,44 @@ def network_lines(finding: dict) -> list[str]:
     return lines + _replay_line(finding)
 
 
+def system_lines(finding: dict) -> list[str]:
+    """A `system` finding as text lines."""
+    lines = _hive_header(finding)
+    if finding.get("error"):
+        return lines
+    version = ", ".join(part for part in (
+        finding["current_version"] and f"version {finding['current_version']}",
+        finding["build"] and f"build {finding['build']}" + (f".{finding['update_build']}"
+                                                              if finding.get("update_build") is not None else ""),
+        finding["service_pack"], finding["display_version"], finding["edition"]) if part)
+    lines.append(f"product:         {_printable(finding['product_name'] or '-')}"
+                 + (f" ({_printable(version)})" if version else ""))
+    lines.append(f"owner:           {_printable(finding['registered_owner'] or '-')}"
+                 + (f", organization {_printable(finding['registered_organization'])}"
+                    if finding.get("registered_organization") else ""))
+    lines.append(f"installed:       {_time(finding['install_date'])} (InstallDate)"
+                 + (f", {_time(finding['install_time'])} (InstallTime)" if finding.get("install_time") else ""))
+    if finding.get("system_root"):
+        lines.append(f"system root:     {_printable(finding['system_root'])}")
+    lines.append(f"values from:     {finding['key']}")
+    if finding.get("shutdown_key"):
+        lines.append(f"last shutdown:   {_time(finding['shutdown_time'])} ({_printable(finding['system'])}, "
+                     f"{finding['shutdown_key']} ShutdownTime)")
+    if finding.get("system_error"):
+        lines.append(f"note:            SYSTEM hive: {_printable(finding['system_error'])}")
+    lines.append(f"programs:        {len(finding['programs'])} (Uninstall keys with a DisplayName)")
+    for program in finding["programs"]:
+        about = ", ".join(_printable(part) for part in (program["version"], program["publisher"]) if part)
+        lines.append(f"  {_printable(program['name'])}" + (f"  ({about})" if about else "")
+                     + ("  [32-bit]" if program["wow64"] else ""))
+        lines.append(f"    installed {_printable(program['install_date'] or '-')}, key written "
+                     f"{_time(program['written'])}"
+                     + (f", in {_printable(program['install_location'])}" if program.get("install_location") else ""))
+        lines.append(f"    key {_printable(program['key'])}")
+    lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
+    return lines + _replay_line(finding)
+
+
 def _registry_view(args, find, lines, what: str):
     session = Session(args)
     found = find(session.volume, session.disk, session.index)
@@ -2148,6 +2186,14 @@ def cmd_network(args):
     from . import winsys
 
     _registry_view(args, winsys.find_network, network_lines, "SYSTEM hive (.../System32/config/SYSTEM)")
+
+
+def cmd_system(args):
+    """The product, version, owner, install date, last shutdown and installed programs of each Windows installation
+    on a volume."""
+    from . import winsys
+
+    _registry_view(args, winsys.find_system, system_lines, "SOFTWARE hive (.../System32/config/SOFTWARE)")
 
 
 def cmd_reg(args):
@@ -4027,6 +4073,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = disk_command("network", cmd_network, "Windows computer name, network adapters (addresses, DHCP leases, "
                                              "DNS) and remembered networks, from the SYSTEM and SOFTWARE hives")
+    p.add_argument("--json", action="store_true", help="print the findings as JSON")
+
+    p = disk_command("system", cmd_system, "Windows product, version, build, service pack, registered owner, install "
+                                           "date, last shutdown and installed programs, from the SOFTWARE and SYSTEM "
+                                           "hives")
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("reg", cmd_reg, "read a key of a registry hive file on the volume (transaction logs replayed)")

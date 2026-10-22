@@ -1259,6 +1259,41 @@ An adapter with no `DhcpIPAddress` and the DHCP server `255.255.255.255` never r
 Case both adapters are like that, and the laptop's address (192.168.1.111) is known only from Look@LAN's
 `irunin.ini`, not from the registry.
 
+### system
+
+The product, version, registered owner, install date, last shutdown and installed programs of each Windows
+installation on a volume.
+
+```
+cdexp system [-v LABEL] [--json] DISK
+```
+
+From the SOFTWARE hive, `Microsoft\Windows NT\CurrentVersion`: `ProductName`, `CurrentVersion`, the build
+(`CurrentBuildNumber`, else `CurrentBuild`; Windows XP's `CurrentBuild` reads "Obsolete data - do not use"), `UBR`,
+the service pack (`CSDVersion`), `DisplayVersion` or `ReleaseId`, `EditionID`, `RegisteredOwner`,
+`RegisteredOrganization`, `SystemRoot`, and the install date: `InstallDate` (seconds since 1970, UTC) and, on
+Windows 10 and later, `InstallTime` (a FILETIME). **Windows 10 and later rewrite both at each feature update**, so
+there they can be the last upgrade rather than the first installation. From the SYSTEM hive in the same folder, when
+there is one: the last shutdown, `ShutdownTime` in `ControlSetNNN\Control\Windows` of the control set
+`Select\Current` names. Then the installed programs, from `Microsoft\Windows\CurrentVersion\Uninstall` and, on 64-bit
+Windows, `WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall` (marked `[32-bit]`): each subkey's `DisplayName`,
+`DisplayVersion`, `Publisher`, `InstallDate` (as the installer wrote it: usually `YYYYMMDD`, sometimes not),
+`InstallLocation`, the key's last-write time and its path, for [`reg`](#reg). Subkeys with no `DisplayName` (updates,
+components) are counted in a note, not listed, as Windows' own list leaves them out. At most 10,000 programs are
+listed. Times are UTC.
+
+On NIST's Hacking Case:
+
+```
+  product:         Microsoft Windows XP (version 5.1, build 2600)
+  owner:           Greg Schardt, organization N/A
+  installed:       2004-08-19T22:48:27Z (InstallDate)
+  system root:     C:\WINDOWS
+  values from:     Microsoft\Windows NT\CurrentVersion
+  last shutdown:   2004-08-27T15:46:33Z (/WINDOWS/system32/config/system, ControlSet001\Control\Windows ShutdownTime)
+  programs:        13 (Uninstall keys with a DisplayName)
+```
+
 ### reg
 
 A key of a registry hive file on the volume: its last-write time, subkeys and values, with the hive's transaction
