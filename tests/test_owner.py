@@ -235,3 +235,18 @@ def test_stat_names_exfat_clusters_and_who_holds_them_now(env, tmp_path, capsys)
     assert fields("/extended.bin")["cluster chain"].startswith("contiguous (NoFatChain")
     stale = fields("/staging/stale.bin")
     assert stale["contents"] == "clusters in use again" and stale["held now by"] == "/extended.bin"
+
+
+def test_stat_flags_an_ntfs_time_before_ntfs(env, tmp_path, capsys):
+    """A time before Windows NT 3.1 (1993) on NTFS was cleared or forged, never written by Windows (MCP round 12: an
+    fn_ctime of 1601-01-01T12:31:37Z on usb-0716's guest). Set in the index here, as stat reads it."""
+    image = _image(tmp_path, "ntfs-meta.img.gz")
+    session = _session(image)
+    old = str(-11_644_428_503 * 10 ** 9)          # 1601-01-01T12:31:37Z, kept as text past 64 bits as the index does
+    session.index.db.execute("UPDATE entries SET fn_ctime = ? WHERE path = '/slack.bin'", (old,))
+    session.index.db.commit()
+    session.close()
+    cli.main(["stat", str(image), "/slack.bin"])
+    lines = {line[:21].strip(): line for line in capsys.readouterr().out.splitlines()}
+    assert "! before NTFS existed (Windows NT 3.1, 1993)" in lines["$FILE_NAME changed"]
+    assert "before NTFS existed" not in lines["created"]

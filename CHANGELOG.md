@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### stat flags NTFS times before NTFS existed
+- **Added:** on NTFS a time before Windows NT 3.1 (1993-07-27) is flagged (`! before NTFS existed ...`): cleared or
+  forged, never written by Windows (an fn_ctime of 1601-01-01 on usb-0716's guest; the MCP server's round 12).
+
 ### Windows event logs (EVTX)
 - **Added:** `cdexp evtx` and the `evtx` analysis (feature `evtx`): Windows event log records (one .evtx, or every one
   under a folder, `/Windows/System32/winevt/Logs` by default), one row per record: time created (UTC), event ID,

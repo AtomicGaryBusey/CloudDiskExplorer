@@ -1457,6 +1457,9 @@ def cmd_tree(args):
     session.close()
 
 
+NTFS_FIRST = 743_731_200 * 1_000_000_000      # 1993-07-27 00:00 UTC, Windows NT 3.1's release: no NTFS time before
+
+
 def empty_listing_note(entry, rows, fs_type) -> str | None:
     """Why a deleted directory lists nothing, where the volume tells (ls, and the API's X-Cdexp-Note)."""
     if entry["kind"] != "dir" or not entry["deleted"] or rows:
@@ -1528,6 +1531,9 @@ def cmd_stat(args):
             mark = None if coarse else timestamps.precision(_ns(row[key]))
             nine = session.volume.fs_type in ("apfs", "ext", "xfs")   # nanosecond times
             both = pairs.get(key) or zoneofrecord.pair(_ns(row[key]), False, zone)
+            if session.volume.fs_type == "ntfs" and _ns(row[key]) < NTFS_FIRST and not both.get("flag"):
+                both = {**both, "flag": "before NTFS existed (Windows NT 3.1, 1993): a time cleared or forged, "
+                                        "not one Windows wrote"}
             if key in zones:   # the offset as recorded, or, for an entry macOS wrote, what that recording means
                 mac = both.get("basis", "").startswith("recorded by macOS") or "macOS's inverted sign" in \
                     both.get("basis", "")

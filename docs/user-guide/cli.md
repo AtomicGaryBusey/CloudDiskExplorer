@@ -1179,6 +1179,10 @@ it is inferred from the volume and its note gives the other reading (a writer ea
 entries, the other writer's, carry no macOS note. Otherwise a name is the only evidence used: macOS writes ordinary
 files as well, which nothing in the entry tells apart.
 
+**A time before NTFS existed.** On NTFS, any time before 1993-07-27 (Windows NT 3.1, the first NTFS) is flagged
+in `stat` (`! before NTFS existed ...`): such a time was cleared or forged, as a `$FILE_NAME` changed time of
+1601-01-01 is, never one Windows wrote.
+
 **A time before the created time.** An accessed or metadata-changed time earlier than the entry's own created time is
 flagged (`! accessed before it was created ...` in `stat`, `flag` in the API, in orange in the GUI): a copy sets those
 two times to the moment of copying, so such a time was carried over by a tool, set by hand, or written while a clock
