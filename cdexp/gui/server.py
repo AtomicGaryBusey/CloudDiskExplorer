@@ -57,7 +57,7 @@ FIND_LIMIT = 5000
 FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin",
-            "owner-cluster"]   # GET /api/info: what this server offers beyond the original API
+            "owner-cluster", "find-times"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -758,11 +758,16 @@ class App:
                 zone = cli.offset_filter(cli.parse_utc_offset(query["utc_offset"]))
             except ValueError as exc:
                 raise ApiError(400, str(exc), "bad_request") from None
+        try:
+            times = cli.find_times({k: query.get(k) or None for k in ("created_after", "created_before",
+                                                                     "modified_after", "modified_before")})
+        except SystemExit as exc:
+            raise ApiError(400, str(exc), "bad_request") from None
         clock = _zone_of(state)   # the zone of record, for `times` (before index_lock: resolving takes it too)
         with state.index_lock:
             index = state.require_index()
             keep = cli.find_filter(query.get("under"), kinds, [exclude] if exclude else (),
-                                   index.meta().get("fs_type") in ("ntfs", "fat", "exfat", "refs"))
+                                   index.meta().get("fs_type") in ("ntfs", "fat", "exfat", "refs"), times)
             # Both queries come in path order, so merging them keeps the results in order, and reading
             # stops after FIND_LIMIT + 1 entries that pass every filter ('*' matches them all).
             names = ((row["path"], "", row) for row in index.find(pattern, **deleted)

@@ -1315,7 +1315,9 @@ stream name matches it.
 
 ```
 cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIND ...]
-           [--exclude PATTERN ...] [--with WHAT ...] [--utc-offset OFFSET] [--type-mismatch] DISK PATTERN
+           [--exclude PATTERN ...] [--with WHAT ...] [--utc-offset OFFSET] [--type-mismatch]
+           [--created-after TIME] [--created-before TIME] [--modified-after TIME] [--modified-before TIME]
+           DISK PATTERN
 ```
 
 | Option | Keeps |
@@ -1325,9 +1327,9 @@ cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIN
 | `--under PATH` | Entries inside the folder `PATH` (ignoring case on NTFS, FAT, exFAT and ReFS) |
 | `--kind KIND` | Entries of this kind: `file`, `dir`, `symlink`, `junction` or `other` (repeatable) |
 | `--exclude PATTERN` | Entries whose whole path does **not** match `PATTERN` (`*` and `?`, repeatable): `--exclude '/.Spotlight-V100*'` |
-| `--type-mismatch` | Only files whose contents are not what their extension says: an Office document named `.jpg` or `.txt`, a picture named `.doc`. Reads the first bytes of each file the other filters leave (and, for an OLE2 file, its directory); each line ends with `[contents: TYPE]` |
 | `--type-mismatch` | Only files whose contents are not what their extension says: an Office document named `.jpg` or `.txt`, a picture named `.doc` (see [File types](#file-types)). Reads the first bytes of each file the other filters leave; each line ends with `[contents: TYPE]` |
 | `--utc-offset OFFSET` | exFAT: entries with a time (created, modified or accessed) recorded at this UTC offset: `+04:00`, `-0430`, `UTC-5`, `UTC`; or `none` for a time recorded without one |
+| `--created-after TIME`, `--created-before TIME`, `--modified-after TIME`, `--modified-before TIME` | Entries created (modified) at or after, or before, an ISO 8601 time (UTC unless it gives an offset: `2012-07-10T16:00Z`); an entry without that time is left out. Applied as the index is read, before any limit. FAT times, and exFAT times recorded without an offset, are the writer's local time and are compared as if UTC (a note says so) |
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
 Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so your shell does not

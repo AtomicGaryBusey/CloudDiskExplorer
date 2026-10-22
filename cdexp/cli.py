@@ -1821,12 +1821,18 @@ def _markers(row) -> str:
 FIND_KINDS = ("file", "dir", "symlink", "junction", "other")
 
 
-def find_filter(under: str | None = None, kinds=None, exclude=(), case_insensitive: bool = False):
+def find_filter(under: str | None = None, kinds=None, exclude=(), case_insensitive: bool = False, times=None):
     """`find`'s --under, --kind and --exclude as one test on index rows, applied as rows are read (so before any
     limit on the number of results). `under` keeps entries inside that folder, compared ignoring case where the file
     system does; `exclude` patterns (* and ?, ignoring ASCII case, as the name pattern) are matched against the whole
-    path, so '/.Spotlight-V100*' leaves out a folder and everything in it."""
+    path, so '/.Spotlight-V100*' leaves out a folder and everything in it. `times`: {"btime" or "mtime": (after,
+    before)} in ns, either None; an entry without that time is left out."""
     tests = []
+    for key, (after, before) in (times or {}).items():
+        if after is not None:
+            tests.append(lambda row, key=key, after=after: row[key] is not None and row[key] >= after)
+        if before is not None:
+            tests.append(lambda row, key=key, before=before: row[key] is not None and row[key] < before)
     prefix = "/" + under.strip("/") if under and under.strip("/") else None
     if prefix:
         fold = str.casefold if case_insensitive else str
@@ -1842,9 +1848,27 @@ def find_filter(under: str | None = None, kinds=None, exclude=(), case_insensiti
     return lambda row: all(test(row) for test in tests)
 
 
+FIND_TIMES = {"created": "btime", "modified": "mtime"}
+
+
+def find_times(after_before: dict) -> dict:
+    """{"created_after": text, ...} as find_filter's `times`; raises SystemExit on a bad time."""
+    found = {}
+    for word, key in FIND_TIMES.items():
+        after, before = _when(after_before.get(f"{word}_after")), _when(after_before.get(f"{word}_before"))
+        if after is not None or before is not None:
+            found[key] = (after, before)
+    return found
+
+
 def cmd_find(args):
     session = Session(args)
-    keep = find_filter(args.under, args.kind, args.exclude, session.case_insensitive)
+    times = find_times({k: getattr(args, k, None) for k in ("created_after", "created_before", "modified_after",
+                                                            "modified_before")})
+    if times and session.volume.fs_type in ("fat", "exfat"):
+        log("note: FAT times (and exFAT times recorded without an offset) are the writer's local time, compared here "
+            "as if UTC")
+    keep = find_filter(args.under, args.kind, args.exclude, session.case_insensitive, times)
     deleted = {"include_deleted": not args.no_deleted, "only_deleted": args.deleted_only}
     found = [(row["path"], row, None) for row in session.index.find(args.pattern, **deleted) if keep(row)]
     # Alternate data stream names match too: *.dll finds C:\Windows\Tracing:x.dll.
@@ -4049,6 +4073,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--utc-offset", metavar="OFFSET",
                    help="exFAT: only entries with a time recorded at this UTC offset (+04:00, -0430, UTC-5), or "
                         "'none' for times recorded without one")
+    for word in FIND_TIMES:
+        for side, what in (("after", "at or after"), ("before", "before")):
+            p.add_argument(f"--{word}-{side}", metavar="TIME",
+                           help=f"only entries {word} {what} this ISO 8601 time (UTC unless it gives an offset)")
 
     p = disk_command("cat", cmd_cat, "write a file (or NTFS PATH:STREAM) to stdout")
     p.add_argument("path")

@@ -322,14 +322,15 @@ Response `200`:
  "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "system",
               "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at", "volume-metadata",
               "fat-deleted", "fat-orphans", "diff-filters",
-              "udf-history", "times-local", "file-types", "owner", "recycle-bin", "owner-cluster"]}
+              "udf-history", "times-local", "file-types", "owner", "recycle-bin", "owner-cluster",
+              "find-times"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `system`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets) |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `system`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets), `find-times` (`find`'s `created_after`, `created_before`, `modified_after`, `modified_before`; a server without it ignores them) |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -824,6 +825,7 @@ Search the whole volume by name.
 | `kind` | none | Only entries of these kinds, comma-separated: `file`, `dir`, `symlink`, `junction`, `other` |
 | `exclude` | none | Leave out entries whose whole path matches this pattern (`*` and `?`, ignoring ASCII case): `/.Spotlight-V100*` leaves out that folder and everything in it |
 | `with` | none | Only entries that have all of these, comma-separated: the `--with` values of [`cdexp find`](../user-guide/cli.md#find). Lists entries, not streams |
+| `created_after`, `created_before`, `modified_after`, `modified_before` | none | Only entries created (modified) at or after, or before, this ISO 8601 time (UTC unless it gives an offset), applied before the limit; an entry without that time is left out; `400 bad_request` for a time that does not parse. FAT wall-clock times are compared as if UTC. Feature `find-times` |
 | `utc_offset` | none | exFAT: only entries with a time recorded at this UTC offset (`+04:00`, `-0430`, `UTC-5`, `UTC`), or `none` for a time recorded without one; `400 bad_request` for anything else. Lists entries, not streams. A pattern is not needed with it |
 
 The pattern is matched against each name, and separately against each stream's name: `*:*` matches

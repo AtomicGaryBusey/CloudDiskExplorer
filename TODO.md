@@ -55,7 +55,7 @@ maintainer's (the project owner's) decision first.
   UDF's older directory versions: done (`udf-history`, 2026-10-21; old VATs are not read: a file whose only File
   Entry an older VAT points at is found by the scan, but the scan does not use those VATs). volinfo: flag a
   UDF partition longer than the image (done 2026-10-22). The usb-0716 exFAT `@ref` bug is fixed (2026-10-21). Also asked: journal
-  `under`; find time ranges (btime/mtime after/before, server-side before the limit); open-inner on an inner disk (a
+  `under`; find time ranges (done 2026-10-22); open-inner on an inner disk (a
   zip inside an opened VMDK); check-volume for FAT chains and UDF integrity. (Diff's moves, deleted entries and
   filters were already queued.)
 - **The MCP server's eval round 5 (2026-10-21), most useful first** (1, FAT times read as UTC, is fixed):

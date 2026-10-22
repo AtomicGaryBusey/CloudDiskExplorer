@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### find: created and modified time ranges
+- **Added:** `--created-after`, `--created-before`, `--modified-after`, `--modified-before` (the API's
+  `created_after`, ...; feature `find-times`), applied as the index is read, before any limit (asked in the MCP
+  server's round on rm#2, rm#3 and usb-0716).
+
 ### info: where an E01's unread sectors are
 - **Added:** `not read at`, each range the acquisition could not read, with its disk bytes (the first 20), in
   `info` and the API's evidence fields (the MCP server's round 5: rm#3's 16 sectors).
