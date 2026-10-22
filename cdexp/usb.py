@@ -1,0 +1,272 @@
+"""USB storage devices a Windows installation saw, from its registry and setupapi.dev.log.
+
+- Devices: SYSTEM's `Enum\\USBSTOR\\<class>\\<instance>` (vendor, product and revision from the class key, the
+  serial from the instance: one whose second character is `&` is Windows' own, not the device's), FriendlyName,
+  and the device property times under `Properties\\{83da6326-97a6-4088-9453-a1923f573b29}`: 0064 installed, 0065
+  first installed, 0066 last arrival, 0067 last removal (Windows 8 and later keep 0066 and 0067). The vendor and
+  product IDs from `Enum\\USB\\VID_xxxx&PID_yyyy\\<serial>`.
+- Drive letters and volumes: SYSTEM's MountedDevices, each value decoded: a device path (`\\??\\USBSTOR#...`), an
+  MBR disk signature and the partition's byte offset (12 bytes), or a GPT partition GUID (`DMIO:ID:`).
+- Volume names: SOFTWARE's `EMDMgmt` subkeys (ReadyBoost's list), named `PREFIX_LABEL_SERIAL` with the volume
+  serial in decimal: the label and the serial as `dir` shows it. The prefix is a device path, or on the Windows 7
+  seen a 6-character code ending in `__`.
+- Per user: NTUSER.DAT's `MountPoints2` subkeys, each a volume GUID (or a share) the user's Explorer mounted, with
+  the key's last-written time.
+- setupapi.dev.log: the first `Device Install` section of each USBSTOR instance, its start time in the machine's
+  local time (no zone).
+
+The layout is the one documented in practitioners' references and dissect.target's `regf/usb.py`; it was checked
+on NIST CFReDS's Data Leakage PC (Windows 7). Every value names its key, for `cdexp reg`.
+"""
+
+from __future__ import annotations
+
+import re
+import struct
+
+from . import registry, winsys
+
+PROPERTIES = "{83da6326-97a6-4088-9453-a1923f573b29}"
+DEVICE_TIMES = {0x64: "installed", 0x65: "first_installed", 0x66: "last_arrival", 0x67: "last_removal"}
+MAX_DEVICES = 10_000
+MAX_VALUES = 10_000
+MAX_SETUPAPI = 64 << 20          # bytes of setupapi.dev.log read
+FILETIME_EPOCH = 116_444_736_000_000_000
+SETUPAPI_SECTION = re.compile(
+    r">>>\s+\[Device Install[^\]]*-\s*(USBSTOR\\[^\]\r\n]+)\]\s*\r?\n>>>\s+Section start (\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(?:\.\d+)?)",
+    re.IGNORECASE)
+
+
+def _filetime(data) -> int | None:
+    """An 8-byte FILETIME as ns since 1970 (UTC), or None."""
+    if isinstance(data, int):
+        value = data
+    elif isinstance(data, (bytes, bytearray)) and len(data) >= 8:
+        value = struct.unpack_from("<Q", data, 0)[0]
+    else:
+        return None
+    if value < FILETIME_EPOCH // 2 or value >= 0x7FFFFFFFFFFFFFFF:
+        return None
+    return (value - FILETIME_EPOCH) * 100
+
+
+def _class_fields(name: str) -> dict:
+    """Disk&Ven_SanDisk&Prod_Cruzer_Fit&Rev_2.01: its type, vendor, product and revision."""
+    fields = {"type": None, "vendor": None, "product": None, "revision": None}
+    for part in name.split("&"):
+        lower = part.lower()
+        if lower.startswith("ven_"):
+            fields["vendor"] = part[4:].replace("_", " ").strip() or None
+        elif lower.startswith("prod_"):
+            fields["product"] = part[5:].replace("_", " ").strip() or None
+        elif lower.startswith("rev_"):
+            fields["revision"] = part[4:] or None
+        elif fields["type"] is None:
+            fields["type"] = part
+    return fields
+
+
+def _serial(instance: str) -> tuple[str, bool]:
+    """(serial, whether it is the device's own): `4C53...&0` is; `7&2a4b4b2&0` (& second) is one Windows made."""
+    unique = len(instance) < 2 or instance[1] != "&"
+    return (instance.rsplit("&", 1)[0] if unique and "&" in instance else instance), unique
+
+
+def _device_times(instance_key) -> dict:
+    """The device property times under Properties\\{83da6326-...}: as `0064\\(default)` (Windows 8 and later) or
+    `00000064\\00000000` with a `Data` value (Windows 7)."""
+    found = {name: None for name in DEVICE_TIMES.values()}
+    try:
+        props = instance_key.subkey("Properties").subkey(PROPERTIES)
+    except Exception:
+        return found
+    for sub in props.subkeys():
+        try:
+            number = int(sub.name, 16)
+        except ValueError:
+            continue
+        if number not in DEVICE_TIMES:
+            continue
+        data = None
+        values = winsys._values(sub)
+        data = values.get("") if "" in values else values.get("(default)")
+        if data is None:
+            for inner in sub.subkeys():
+                data = winsys._values(inner).get("Data")
+                if data is not None:
+                    break
+        found[DEVICE_TIMES[number]] = _filetime(data)
+    return found
+
+
+def devices(system, control_set: str) -> tuple[list[dict], list[str]]:
+    """The USB storage devices in SYSTEM's Enum\\USBSTOR, with their USB IDs from Enum\\USB."""
+    notes = []
+    ids = {}
+    usb = winsys._open(system, f"{control_set}\\Enum\\USB")
+    for vidpid in usb.subkeys() if usb is not None else ():
+        match = re.match(r"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})", vidpid.name)
+        if not match:
+            continue
+        for instance in vidpid.subkeys():
+            ids.setdefault(instance.name.upper(), (match.group(1).upper(), match.group(2).upper()))
+    found = []
+    base = f"{control_set}\\Enum\\USBSTOR"
+    stor = winsys._open(system, base)
+    for device_class in stor.subkeys() if stor is not None else ():
+        fields = _class_fields(device_class.name)
+        for instance in device_class.subkeys():
+            if len(found) >= MAX_DEVICES:
+                notes.append(f"more than {MAX_DEVICES} devices: the rest are not listed")
+                return found, notes
+            serial, unique = _serial(instance.name)
+            values = winsys._values(instance)
+            vid, pid = ids.get(serial.upper(), (None, None))
+            found.append({"key": f"{base}\\{device_class.name}\\{instance.name}", "class": device_class.name, **fields,
+                          "serial": serial, "serial_from_device": unique,
+                          "friendly_name": values.get("FriendlyName") if isinstance(values.get("FriendlyName"), str)
+                          else None,
+                          "parent_id_prefix": values.get("ParentIdPrefix") if isinstance(values.get("ParentIdPrefix"),
+                                                                                           str) else None,
+                          "vid": vid, "pid": pid, "key_written": registry.filetime_ns(instance.timestamp),
+                          **_device_times(instance), "setupapi_first_install_local": None})
+    return found, notes
+
+
+def mounted_value(data) -> dict:
+    """What one MountedDevices value says: a device path, an MBR disk signature and partition offset, or a GPT
+    partition GUID."""
+    if not isinstance(data, (bytes, bytearray)):
+        return {"kind": "unknown"}
+    if len(data) == 12:
+        signature, offset = struct.unpack_from("<IQ", data, 0)
+        return {"kind": "mbr", "disk_signature": f"{signature:08x}", "partition_offset": offset}
+    if data.startswith(b"DMIO:ID:") and len(data) >= 24:
+        import uuid
+
+        return {"kind": "gpt", "partition_guid": str(uuid.UUID(bytes_le=bytes(data[8:24])))}
+    try:
+        text = bytes(data).decode("utf-16-le").rstrip("\0")
+    except UnicodeDecodeError:
+        return {"kind": "unknown"}
+    if text.startswith(("\\??\\", "_??_")):
+        found = {"kind": "device", "device": text}
+        match = re.search(r"USBSTOR#[^#]+#([^#]+)#", text, re.IGNORECASE)
+        if match:
+            found["serial"] = _serial(match.group(1))[0]
+        return found
+    return {"kind": "unknown"}
+
+
+def mounted_devices(system) -> list[dict]:
+    key = winsys._open(system, "MountedDevices")
+    found = []
+    for value in key.values() if key is not None else ():
+        if len(found) >= MAX_VALUES:
+            break
+        try:
+            data = value.value
+        except Exception:
+            continue
+        name = value.name
+        letter = name[len("\\DosDevices\\"):] if name.startswith("\\DosDevices\\") else None
+        guid = re.search(r"\{[0-9a-fA-F-]{36}\}", name) if letter is None else None
+        found.append({"name": name, "drive_letter": letter, "volume_guid": guid.group(0).lower() if guid else None,
+                      **mounted_value(data)})
+    return found
+
+
+def volume_names(software) -> list[dict]:
+    """EMDMgmt's subkeys: each volume's label and serial (named ..._LABEL_SERIAL, the serial in decimal)."""
+    key = winsys._open(software, "Microsoft\\Windows NT\\CurrentVersion\\EMDMgmt") if software is not None else None
+    found = []
+    for sub in key.subkeys() if key is not None else ():
+        if len(found) >= MAX_VALUES:
+            break
+        match = re.match(r"^(.*)_(\d+)$", sub.name)
+        label, serial = None, None
+        if match:
+            head, number = match.group(1), int(match.group(2))
+            if number <= 0xFFFFFFFF:
+                serial = f"{number >> 16:04X}-{number & 0xFFFF:04X}"
+            if "#" in head:      # a device path: the label follows its interface GUID
+                label = head.rsplit("}", 1)[1] if "}" in head else None
+            elif len(head) >= 6 and head[4:6] == "__":
+                # A 6-character code, then the label (seen on Windows 7: "JOJ___Authorized USB_1551191358",
+                # "TO_B__IAMAN $_@_2657770370"); a label may hold "_" itself, so it is not split on it
+                label = head[6:]
+            else:
+                label = head
+        serial_match = re.search(r"USBSTOR#[^#]+#([^#]+)#", sub.name, re.IGNORECASE)
+        found.append({"key": f"Microsoft\\Windows NT\\CurrentVersion\\EMDMgmt\\{sub.name}", "label": label or None,
+                      "volume_serial": serial, "device_serial": _serial(serial_match.group(1))[0]
+                      if serial_match else None, "written": registry.filetime_ns(sub.timestamp)})
+    return found
+
+
+def mount_points(hive) -> list[dict]:
+    """One user's MountPoints2 subkeys: the volumes (by GUID) and shares their Explorer mounted."""
+    base = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2"
+    key = winsys._open(hive, base)
+    found = []
+    for sub in key.subkeys() if key is not None else ():
+        if len(found) >= MAX_VALUES:
+            break
+        name = sub.name
+        share = name.replace("#", "\\") if name.startswith("##") else None
+        found.append({"key": f"{base}\\{name}", "volume_guid": name.lower() if name.startswith("{") else None,
+                      "share": share, "written": registry.filetime_ns(sub.timestamp)})
+    return found
+
+
+def setupapi_first(text: str) -> dict[str, str]:
+    """{instance path (upper case): the start of its first Device Install section} from setupapi.dev.log."""
+    found = {}
+    for match in SETUPAPI_SECTION.finditer(text):
+        found.setdefault(match.group(1).upper(), match.group(2).replace("/", "-"))
+    return found
+
+
+def summary(system, software, users, setupapi: str | None) -> dict:
+    """Everything above for one installation; `users`: [(user, NTUSER hive)]."""
+    try:
+        current = int(winsys._values(system.open("Select"))["Current"])
+    except Exception:
+        raise winsys.WinsysError("no Select\\Current value: not a SYSTEM hive, or damaged") from None
+    control_set = f"ControlSet{current:03}"
+    found_devices, notes = devices(system, control_set)
+    if setupapi is not None:
+        first = setupapi_first(setupapi)
+        for device in found_devices:
+            path = "USBSTOR\\" + device["key"].split("\\USBSTOR\\", 1)[1]
+            device["setupapi_first_install_local"] = first.get(path.upper())
+    mounted = mounted_devices(system)
+    for entry in mounted:
+        if entry.get("serial"):
+            entry["device_key"] = next((d["key"] for d in found_devices if d["serial"].upper()
+                                        == entry["serial"].upper()), None)
+    letters = {m["volume_guid"]: None for m in mounted if m["volume_guid"]}
+    by_data = {}
+    for m in mounted:     # a drive letter and a volume GUID with the same data are the same volume
+        sig = (m.get("disk_signature"), m.get("partition_offset"), m.get("partition_guid"), m.get("device"))
+        by_data.setdefault(sig, []).append(m)
+    for group in by_data.values():
+        letter = next((m["drive_letter"] for m in group if m["drive_letter"]), None)
+        for m in group:
+            if m["volume_guid"]:
+                letters[m["volume_guid"]] = letter
+    mounts = []
+    for user, hive in users:
+        for point in mount_points(hive):
+            point["user"] = user
+            point["drive_letter"] = letters.get(point["volume_guid"]) if point["volume_guid"] else None
+            mounts.append(point)
+    if any(d["last_arrival"] is None for d in found_devices):
+        notes.append("Windows 7 and earlier keep no last arrival or removal times with the device (0066, 0067); "
+                     "the USBSTOR key's last write, the MountPoints2 keys and setupapi.dev.log bound them")
+    if any(m["kind"] == "mbr" for m in mounted):
+        notes.append("a volume Windows records by MBR disk signature and partition offset is matched to its device "
+                     "by the signature in the device's own first sector (bytes 440 to 443)")
+    return {"control_set": current, "devices": found_devices, "mounted": mounted,
+            "volume_names": volume_names(software), "mount_points": mounts, "notes": notes,
+            "setupapi_read": setupapi is not None}

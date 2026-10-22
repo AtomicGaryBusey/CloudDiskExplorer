@@ -623,3 +623,55 @@ def find_system(volume, disk, index) -> list[dict]:
                       "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SOFTWARE; only "
                                f"the first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
     return found
+
+
+def find_usb(volume, disk, index) -> list[dict]:
+    """The USB storage devices from every SYSTEM hive on the volume, with the SOFTWARE hive beside it, every user's
+    NTUSER.DAT and the installation's setupapi.dev.log (usb.py)."""
+    from . import execution, usb
+
+    users = []
+    hives, more_users = execution.user_hives(index)
+    for row in hives:
+        parts = row["path"].rsplit("/", 2)
+        try:
+            users.append((parts[-2] if len(parts) == 3 else row["path"], timezone.load_hive(volume, disk, index,
+                                                                                              row)[0]))
+        except Exception:
+            continue
+    found = []
+    rows, more = _each_installation(index, "system")
+    for row, where in rows:
+        finding = {"artifact": row["path"], "location": where, "software": None, "setupapi": None}
+        try:
+            system, replayed, logs = timezone.load_hive(volume, disk, index, row)
+            software = None
+            folder = row["path"].rpartition("/")[0]
+            software_row = timezone._lookup(index, folder + "/SOFTWARE")
+            if software_row is not None and software_row["kind"] == "file":
+                try:
+                    software, _, _ = timezone.load_hive(volume, disk, index, software_row)
+                    finding["software"] = software_row["path"]
+                except Exception as exc:
+                    finding["software_error"] = _hive_error(software_row["path"], exc)
+            windows = folder.rsplit("/", 2)[0]          # .../System32/config -> the Windows folder
+            log_row = timezone._lookup(index, windows + "/inf/setupapi.dev.log")
+            text = None
+            if log_row is not None and log_row["kind"] == "file":
+                try:
+                    text = timezone._read(volume, disk, log_row, usb.MAX_SETUPAPI).decode("utf-8", "replace")
+                    finding["setupapi"] = log_row["path"]
+                except Exception:
+                    pass
+            finding.update(logs=logs, replay=timezone.replay_json(replayed),
+                           **usb.summary(system, software, users, text))
+            if more_users:
+                finding["notes"].append("more NTUSER.DAT files than are read: some users' mount points are missing")
+        except Exception as exc:
+            finding["error"] = _hive_error(row["path"], exc)
+        found.append(finding)
+    if more:
+        found.append({"artifact": None, "location": "elsewhere",
+                      "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SYSTEM; only "
+                               f"the first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
+    return found

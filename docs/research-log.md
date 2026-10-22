@@ -1221,7 +1221,22 @@ dissect.eventlog's own `TestLogX.evtx` (5 events Windows wrote) and on damaged, 
 Windows 11 fixture (`tests/fixtures/make-evtx-windows.ps1`, a log of its own, written and removed) is still to be
 made in the test VM.
 
-## 55. Open questions
+## 55. USB devices on the Data Leakage PC (2026-10-22)
+
+`cdexp usb` on CFReDS's Data Leakage PC (Windows 7): two SanDisk Cruzer Fit sticks, 4C530012450531101593 and
+4C530012550531106501 (USB 0781:5571), first installed 2015-03-23 18:31:11 and 2015-03-24 13:58:33 UTC by their
+property 0064 and 0065 FILETIMEs, which Windows 7 keeps as `00000064\00000000` subkeys with a `Data` value (no 0066 or
+0067). setupapi.dev.log puts their first installs at 14:31:10.593 and 09:58:32.859 local, four hours earlier: the
+machine's Eastern daylight time. EMDMgmt names "Authorized USB" (5C75-4D3E) and "IAMAN $_@" twice (9E6A-5B82, then
+B4D8-5399, which is the serial of rm#2's current FAT32). Its keys start with a 6-character code ending in `__`
+(`JOJ___`, `TO_B__`), not a device path, so the label is read after it, whole (it may hold `_`). MountedDevices
+records E: by MBR disk signature e221034c with the partition at 65536; rm#2's own first sector holds 4c 03 21 e2 at
+byte 440 and its E01 records media serial 4C530012550531106501, so E:, mounted by informant (MountPoints2, last
+2015-03-24 21:02:33 UTC), was rm#2. Another volume, signature e22103d8 with a partition at 16384, informant mounted at
+13:38:00; it may be rm#2 before its repartitioning (its earlier FAT32 sat at 16384), but nothing here ties it to a
+device, so that stays open.
+
+## 56. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

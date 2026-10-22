@@ -1286,6 +1286,30 @@ An adapter with no `DhcpIPAddress` and the DHCP server `255.255.255.255` never r
 Case both adapters are like that, and the laptop's address (192.168.1.111) is known only from Look@LAN's
 `irunin.ini`, not from the registry.
 
+### usb
+
+The USB storage devices each Windows installation on a volume saw.
+
+```
+cdexp usb [-v LABEL] [--json] DISK
+```
+
+From the SYSTEM hive (the control set `Select\Current` names): each device under `Enum\USBSTOR` with its vendor,
+product, revision and serial (an instance whose second character is `&` has a serial Windows made: the device has
+none), its friendly name, its USB vendor and product IDs (`Enum\USB\VID_xxxx&PID_yyyy`), and the device property
+times under `Properties\{83da6326-97a6-4088-9453-a1923f573b29}`: installed (0064), first installed (0065), and on
+Windows 8 and later last arrival (0066) and last removal (0067). `MountedDevices`, each value decoded: a device path,
+an MBR disk signature with the partition's byte offset, or a GPT partition GUID. From SOFTWARE, the volume labels and
+serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT, the volumes (and shares) their Explorer mounted
+(`MountPoints2`), with the key's last-written time and the drive letter where MountedDevices gives one. From
+`Windows/inf/setupapi.dev.log`, the start of each device's first install section, in the machine's local time.
+
+A volume recorded by MBR disk signature is tied to its device by the signature in the device's own first sector
+(bytes 440 to 443). On CFReDS's Data Leakage PC: two SanDisk Cruzer Fit sticks (4C530012450531101593 and
+4C530012550531106501), the volumes "Authorized USB" (5C75-4D3E) and "IAMAN $_@" (9E6A-5B82, then B4D8-5399), and drive
+E: (signature e221034c, partition at 64 KiB) mounted by the user informant; rm#2's own first sector holds that
+signature, and its media serial is the second stick's.
+
 ### system
 
 The product, version, registered owner, install date, last shutdown and installed programs of each Windows

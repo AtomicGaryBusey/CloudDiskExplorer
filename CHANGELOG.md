@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### USB device summary
+- **Added:** `cdexp usb` and `GET .../usb` (feature `usb`): each USB storage device from USBSTOR (vendor, product,
+  revision, serial, USB IDs, installed and first installed, and on Windows 8 and later last arrival and removal),
+  MountedDevices decoded (device paths, MBR signatures with partition offsets, GPT GUIDs), EMDMgmt's volume labels and
+  serials, every user's MountPoints2 with drive letters, and setupapi.dev.log's first install. On the CFReDS Data
+  Leakage PC: the two Cruzer Fit sticks, "Authorized USB" and "IAMAN $_@", and drive E: tied to rm#2 by its MBR
+  signature (the MCP server's round 13).
+
 ### Descriptions never show a URL's credentials
 - **Security:** a disk's description drops any `user:password@` from its URL (so do logs and manifests, through
   `redact`), and a transient disk's URL is described by its host alone, since a path can carry a token too (a

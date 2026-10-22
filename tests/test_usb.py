@@ -1,0 +1,102 @@
+"""USB storage devices from the registry and setupapi.dev.log (cdexp/usb.py; `cdexp usb`), on hives built here in
+the layouts NIST CFReDS's Data Leakage PC (Windows 7) and Windows 8 and later write."""
+
+import struct
+import uuid
+
+import hivewriter as hw
+from cdexp import cli, registry, usb
+
+FT = 130716114713560000            # 2015-03-23T18:31:11.356Z as a FILETIME
+GUID = "{a2f2048e-d228-11e4-b630-000c29ff2429}"
+OTHER = "{662626a6-d181-11e4-9591-000c29ff2429}"
+INTERFACE = "{53f56307-b6bf-11d0-94f2-00a0c91efb8b}"
+
+
+def _hives():
+    system = hw.Key("SYSTEM")
+    system.key("Select").value("Current", hw.REG_DWORD, 1)
+    enum = system.key("ControlSet001").key("Enum")
+    cruzer = enum.key("USBSTOR").key("Disk&Ven_SanDisk&Prod_Cruzer_Fit&Rev_2.01")
+    win7 = cruzer.key("4C530012550531106501&0").value("FriendlyName", hw.REG_SZ, "SanDisk Cruzer Fit USB Device")
+    props = win7.key("Properties").key(usb.PROPERTIES)
+    props.key("00000064").key("00000000").value("Type", hw.REG_BINARY, b"\x10\0\0\0") \
+        .value("Data", hw.REG_BINARY, struct.pack("<Q", FT))
+    props.key("00000065").key("00000000").value("Data", hw.REG_BINARY, struct.pack("<Q", FT))
+    win8 = cruzer.key("7&2a4b4b2&0")             # no serial of its own: Windows made this one
+    times = win8.key("Properties").key(usb.PROPERTIES)
+    for number, delta in ((0x64, 0), (0x66, 3600), (0x67, 7200)):
+        times.key(f"{number:04X}").value("", 0x10, struct.pack("<Q", FT + delta * 10_000_000))
+    enum.key("USB").key("VID_0781&PID_5571").key("4C530012550531106501")
+    mounted = system.key("MountedDevices")
+    mbr = struct.pack("<IQ", 0xE221034C, 65536)
+    mounted.value("\\DosDevices\\E:", hw.REG_BINARY, mbr).value(f"\\??\\Volume{GUID}", hw.REG_BINARY, mbr)
+    device = f"\\??\\USBSTOR#Disk&Ven_SanDisk&Prod_Cruzer_Fit&Rev_2.01#4C530012550531106501&0#{INTERFACE}"
+    mounted.value("\\DosDevices\\F:", hw.REG_BINARY, device.encode("utf-16-le"))
+    gpt = b"DMIO:ID:" + uuid.UUID("12345678-1234-5678-1234-567812345678").bytes_le
+    mounted.value("\\DosDevices\\G:", hw.REG_BINARY, gpt)
+    mounted.value("\\DosDevices\\H:", hw.REG_BINARY, b"\xff\xfe junk")
+    software = hw.Key("SOFTWARE")
+    emd = software.key("Microsoft").key("Windows NT").key("CurrentVersion").key("EMDMgmt")
+    emd.key("TO_B__IAMAN $_@_2657770370")
+    emd.key(f"_??_USBSTOR#Disk&Ven_SanDisk&Prod_Cruzer_Fit&Rev_2.01#4C530012550531106501&0#{INTERFACE}"
+            f"Authorized USB_1551191358")
+    ntuser = hw.Key("NTUSER")
+    points = ntuser.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer") \
+        .key("MountPoints2")
+    points.key(GUID)
+    points.key(OTHER)
+    points.key("##10.11.11.128#secured_drive")
+    return [registry.open_hive(hw.hive(h))[0] for h in (system, software, ntuser)]
+
+
+SETUPAPI = (">>>  [Device Install (Hardware initiated) - "
+            "USBSTOR\\Disk&Ven_SanDisk&Prod_Cruzer_Fit&Rev_2.01\\4C530012550531106501&0]\r\n"
+            ">>>  Section start 2015/03/24 09:58:32.859\r\n     dvi: ...\r\n"
+            ">>>  [Device Install (Hardware initiated) - "
+            "USBSTOR\\Disk&Ven_SanDisk&Prod_Cruzer_Fit&Rev_2.01\\4C530012550531106501&0]\r\n"
+            ">>>  Section start 2015/03/25 08:00:00.000\r\n")
+
+
+def test_devices_volumes_and_who_mounted_them():
+    system, software, ntuser = _hives()
+    found = usb.summary(system, software, [("informant", ntuser)], SETUPAPI)
+    win7, win8 = found["devices"]
+    ns = (FT - usb.FILETIME_EPOCH) * 100
+    assert (win7["vendor"], win7["product"], win7["revision"], win7["serial"]) == (
+        "SanDisk", "Cruzer Fit", "2.01", "4C530012550531106501")
+    assert win7["serial_from_device"] and (win7["vid"], win7["pid"]) == ("0781", "5571")
+    assert win7["installed"] == win7["first_installed"] == ns and win7["last_arrival"] is None
+    assert win7["setupapi_first_install_local"] == "2015-03-24 09:58:32.859"      # the first section, not the later
+    assert not win8["serial_from_device"] and win8["last_arrival"] == ns + 3600 * 10**9
+    assert win8["last_removal"] == ns + 7200 * 10**9 and win8["first_installed"] is None
+    mounted = {m["name"]: m for m in found["mounted"]}
+    assert (mounted["\\DosDevices\\E:"]["disk_signature"], mounted["\\DosDevices\\E:"]["partition_offset"]) == (
+        "e221034c", 65536)
+    assert mounted["\\DosDevices\\F:"]["serial"] == "4C530012550531106501"
+    assert mounted["\\DosDevices\\F:"]["device_key"] == win7["key"]
+    assert mounted["\\DosDevices\\G:"]["partition_guid"] == "12345678-1234-5678-1234-567812345678"
+    assert mounted["\\DosDevices\\H:"]["kind"] == "unknown"
+    names = {v["label"]: v for v in found["volume_names"]}
+    assert names["IAMAN $_@"]["volume_serial"] == "9E6A-5B82"           # a label holding "_" is kept whole
+    assert names["Authorized USB"]["volume_serial"] == "5C75-4D3E"
+    assert names["Authorized USB"]["device_serial"] == "4C530012550531106501"
+    points = {p["volume_guid"] or p["share"]: p for p in found["mount_points"]}
+    assert points[GUID.lower()]["drive_letter"] == "E:" and points[GUID.lower()]["user"] == "informant"
+    assert points[OTHER.lower()]["drive_letter"] is None and points["\\\\10.11.11.128\\secured_drive"]
+    assert any("Windows 7 and earlier" in n for n in found["notes"])
+    text = "\n".join(cli.usb_lines({"artifact": "/Windows/System32/config/SYSTEM", "logs": [],
+                                    "replay": {"dirty": False, "format": "new", "applied": 0, "notes": []},
+                                    **found}))
+    assert "SanDisk Cruzer Fit 2.01  serial 4C530012550531106501, USB 0781:5571" in text
+    assert "(made by Windows: the device has none)" in text and "mounted by:      informant:" in text
+
+
+def test_damaged_and_missing_parts_do_not_raise():
+    system, _, _ = _hives()
+    found = usb.summary(system, None, [], None)
+    assert found["volume_names"] == [] and found["mount_points"] == [] and not found["setupapi_read"]
+    assert usb.mounted_value(b"DMIO:ID:short") == {"kind": "unknown"}          # too short for a GUID
+    assert usb.mounted_value(b"\x00" * 7) == {"kind": "unknown"} and usb.mounted_value(42) == {"kind": "unknown"}
+    assert usb._filetime(b"\x01") is None and usb._filetime(struct.pack("<Q", 2**64 - 1)) is None
+    assert usb.setupapi_first(">>>  [Device Install - USBSTOR\\x]\n no section line") == {}

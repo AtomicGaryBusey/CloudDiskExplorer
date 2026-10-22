@@ -2346,6 +2346,55 @@ def cmd_system(args):
     _registry_view(args, winsys.find_system, system_lines, "SOFTWARE hive (.../System32/config/SOFTWARE)")
 
 
+def usb_lines(finding: dict) -> list[str]:
+    """A `usb` finding as text lines."""
+    lines = _hive_header(finding)
+    if finding.get("error"):
+        return lines
+    lines.append(f"devices:         {len(finding['devices'])} (Enum\\USBSTOR, control set {finding['control_set']})")
+    for d in finding["devices"]:
+        name = " ".join(_printable(p) for p in (d["vendor"], d["product"], d["revision"]) if p) or _printable(d["class"])
+        ids = f", USB {d['vid']}:{d['pid']}" if d["vid"] else ""
+        serial = _printable(d["serial"]) + ("" if d["serial_from_device"] else " (made by Windows: the device has none)")
+        lines.append(f"  {name}  serial {serial}{ids}")
+        if d["friendly_name"]:
+            lines.append(f"    name:            {_printable(d['friendly_name'])}")
+        for field, label in (("first_installed", "first installed"), ("installed", "installed"),
+                             ("last_arrival", "last arrival"), ("last_removal", "last removal")):
+            if d[field] is not None:
+                lines.append(f"    {label + ':':<17}{_time(d[field])}")
+        if d["setupapi_first_install_local"]:
+            lines.append(f"    setupapi:        {d['setupapi_first_install_local']} (local time, first install)")
+        lines.append(f"    key:             {_printable(d['key'])} (written {_time(d['key_written'])})")
+    for m in finding["mounted"]:
+        what = {"mbr": lambda: f"MBR disk signature {m['disk_signature']}, partition at byte {m['partition_offset']}",
+                "gpt": lambda: f"GPT partition {m['partition_guid']}",
+                "device": lambda: _printable(m["device"]),
+                "unknown": lambda: "not decoded"}[m["kind"]]()
+        lines.append(f"mounted:         {_printable(m['name'])} = {what}")
+    for v in finding["volume_names"]:
+        lines.append(f"volume name:     {_printable(v['label'] or '-')}  serial {v['volume_serial'] or '-'}  "
+                     f"(EMDMgmt, written {_time(v['written'])})")
+    for p in finding["mount_points"]:
+        target = p["volume_guid"] or p["share"] or p["key"].rsplit("\\", 1)[-1]
+        letter = f" ({p['drive_letter']})" if p["drive_letter"] else ""
+        lines.append(f"mounted by:      {_printable(p['user'])}: {_printable(target)}{letter}, key written "
+                     f"{_time(p['written'])}")
+    if finding.get("setupapi"):
+        lines.append(f"setupapi:        {_printable(finding['setupapi'])}")
+    if finding.get("software_error"):
+        lines.append(f"note:            SOFTWARE hive: {_printable(finding['software_error'])}")
+    lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
+    return lines + _replay_line(finding)
+
+
+def cmd_usb(args):
+    """The USB storage devices each Windows installation on a volume saw (see usb.py)."""
+    from . import winsys
+
+    _registry_view(args, winsys.find_usb, usb_lines, "SYSTEM hive (.../System32/config/SYSTEM)")
+
+
 def cmd_reg(args):
     """A registry key in a hive file on the volume: its last-write time, subkeys and values."""
     from . import registry
@@ -4298,6 +4347,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = disk_command("network", cmd_network, "Windows computer name, network adapters (addresses, DHCP leases, "
                                              "DNS) and remembered networks, from the SYSTEM and SOFTWARE hives")
+    p.add_argument("--json", action="store_true", help="print the findings as JSON")
+
+    p = disk_command("usb", cmd_usb, "USB storage devices: vendor, product, serial, USB IDs and install times "
+                                     "(USBSTOR), drive letters and volumes (MountedDevices), volume labels and "
+                                     "serials (EMDMgmt), which users mounted them (MountPoints2), setupapi.dev.log")
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("system", cmd_system, "Windows product, version, build, service pack, registered owner, install "

@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "n
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin",
             "owner-cluster", "find-times", "evtx",
-            "journal-under", "browser-history", "lnk", "jumplists", "shellbags", "exif", "logins", "linux-accounts", "ext-owner", "prefetch", "execution"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "browser-history", "lnk", "jumplists", "shellbags", "exif", "logins", "linux-accounts", "ext-owner", "prefetch", "execution"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -885,7 +885,8 @@ class App:
         a failed request."""
         from .. import winsys
 
-        find = {"accounts": winsys.find_accounts, "network": winsys.find_network, "system": winsys.find_system}[view]
+        find = {"accounts": winsys.find_accounts, "network": winsys.find_network, "system": winsys.find_system,
+                "usb": winsys.find_usb}[view]
         state = self.volume(name, label)
         with state.fs_lock, state.index_lock:
             volume = state.open_volume()
@@ -1472,7 +1473,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.volume_metadata(name, label))
             case ("GET", "disks", name, "volumes", label, "timezone"):
                 return self._json(200, app.timezone(name, label))
-            case ("GET", "disks", name, "volumes", label, ("accounts" | "network" | "system") as view):
+            case ("GET", "disks", name, "volumes", label, ("accounts" | "network" | "system" | "usb") as view):
                 return self._json(200, app.windows_view(name, label, view))
             case ("GET", "disks", name, "volumes", label, "registry"):
                 return self._json(200, app.registry_key(name, label, query))

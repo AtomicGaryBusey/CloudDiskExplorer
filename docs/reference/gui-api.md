@@ -325,14 +325,14 @@ Response `200`:
               "fat-deleted", "fat-orphans", "diff-filters",
               "udf-history", "times-local", "file-types", "owner", "recycle-bin", "owner-cluster",
               "find-times", "evtx",
-              "journal-under", "browser-history", "lnk", "jumplists", "shellbags", "exif", "logins", "linux-accounts", "ext-owner", "prefetch", "execution"]}
+              "journal-under", "usb", "browser-history", "lnk", "jumplists", "shellbags", "exif", "logins", "linux-accounts", "ext-owner", "prefetch", "execution"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `system`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets), `find-times` (`find`'s `created_after`, `created_before`, `modified_after`, `modified_before`; a server without it ignores them), `evtx` (the analysis), `journal-under` (the journal analysis's `under`; a server without it ignores the field and lists the whole journal), `browser-history` (the analysis), `lnk`, `jumplists`, `shellbags` (the analyses), `exif` (the analysis), `logins` (the analysis), `linux-accounts` (Linux findings from `accounts`), `ext-owner` (`owner` on ext entries), `prefetch` (the analysis), `execution` (the analysis) |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `system`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets), `find-times` (`find`'s `created_after`, `created_before`, `modified_after`, `modified_before`; a server without it ignores them), `evtx` (the analysis), `journal-under` (the journal analysis's `under`; a server without it ignores the field and lists the whole journal), `usb` (`GET .../usb`), `browser-history` (the analysis), `lnk`, `jumplists`, `shellbags` (the analyses), `exif` (the analysis), `logins` (the analysis), `linux-accounts` (Linux findings from `accounts`), `ext-owner` (`owner` on ext entries), `prefetch` (the analysis), `execution` (the analysis) |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -821,6 +821,21 @@ A SYSTEM hive that cannot be read gives `system_error`; the SOFTWARE hive's find
 `control_set`, `shutdown_key` and `shutdown_time` are `null`.
 
 Errors: common volume errors, `409 not_indexed`.
+
+### GET /api/disks/{disk}/volumes/{label}/usb
+
+The USB storage devices of each Windows installation on this volume, as [`cdexp usb`](../user-guide/cli.md#usb) reads
+them (feature `usb`). Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`; a finding has `artifact`,
+`location`, `logs`, `replay`, `software`, `setupapi` (the log's path or `null`), `control_set`, `notes`, and:
+
+- `devices`: `{"key", "class", "type", "vendor", "product", "revision", "serial", "serial_from_device",
+  "friendly_name", "parent_id_prefix", "vid", "pid", "key_written", "installed", "first_installed", "last_arrival",
+  "last_removal", "setupapi_first_install_local"}` (times ns since 1970 UTC, or `null`; the setupapi time is local,
+  `"2015-03-24 09:58:32.859"`).
+- `mounted`: `{"name", "drive_letter", "volume_guid", "kind": "mbr" | "gpt" | "device" | "unknown", "disk_signature",
+  "partition_offset", "partition_guid", "device", "serial", "device_key"}` (fields as the kind gives them).
+- `volume_names`: `{"key", "label", "volume_serial", "device_serial", "written"}`.
+- `mount_points`: `{"user", "key", "volume_guid", "share", "drive_letter", "written"}`.
 
 ### GET /api/disks/{disk}/volumes/{label}/registry
 
