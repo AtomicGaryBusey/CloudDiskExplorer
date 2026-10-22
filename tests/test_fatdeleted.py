@@ -281,4 +281,54 @@ def test_nested_orphans_are_named_and_the_search_is_counted(env, windows, tmp_pa
     notes = next(r for r in rows if r["directory"] == f"orphan@{inner}" and r["name"] == "NOTES.TXT")
     assert notes["path"] == named["path"] + "/NOTES.TXT"
     assert next(r for r in rows if r["name"] == "secret notes.txt")["path"] == top["path"] + "/secret notes.txt"
-    assert b"searched " in out.err and b"free clusters (the first 64 bytes of each): 2 begin a directory" in out.err
+    assert b"searched " in out.err and b"marks free; 2 begin a directory" in out.err
+
+
+def test_an_overwritten_fat_is_named_and_searched(env, windows, tmp_path, capsysbinary):
+    """Entries holding values no FAT writes are counted, searched and set against FSInfo's free count (MCP round 11:
+    on rm#2, partition 0's boot sector overwrote the earlier FAT32's first FAT from cluster 9472, so fat-orphans
+    counted 313 fewer free clusters than FSInfo with nothing to say why). Here eight free clusters' entries get such
+    values, and one of those clusters holds a deleted directory's "." and ".." entries."""
+    import argparse
+    import shutil
+
+    image = tmp_path / "overwritten.vhd"
+    shutil.copy(windows / "windel-FAT32.vhd", image)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base = session.volume.fs, session.volume.offset
+    before = fatdeleted.census(fs)
+    fsinfo = fatdeleted.fsinfo_free(fs)
+    free = [c for c in fatdeleted.free_clusters(fs) if c > 100][:8]
+    fat_at = fs.bpb.BPB_RsvdSecCnt * fs.sector_size
+    hidden_at = fatdeleted.cluster_offset(fs, free[3])
+    session.close()
+    assert fsinfo == before["free"] and before["impossible"] == 0 and before["copies_differ"] == 0
+
+    def entry(name: bytes, cluster: int) -> bytes:
+        raw = bytearray(32)
+        raw[0:11], raw[11] = name, 0x10
+        struct.pack_into("<H", raw, 20, cluster >> 16)
+        struct.pack_into("<H", raw, 26, cluster & 0xFFFF)
+        return bytes(raw)
+    with open(image, "r+b") as f:
+        for c in free:
+            f.seek(base + fat_at + 4 * c)
+            f.write(struct.pack("<I", 0x0ABCDEF0))        # past the last cluster, below the bad mark
+        f.seek(base + hidden_at)
+        f.write(entry(b".          ", free[3]) + entry(b"..         ", 0) + entry(b"KEPT    TXT", 0)[:11] + b"\x20"
+                + bytes(20))
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    after = fatdeleted.census(session.volume.fs)
+    session.close()
+    assert (after["free"], after["impossible"]) == (before["free"] - 8, 8)
+    assert (after["impossible_first"], after["impossible_last"], after["copies_differ"]) == (free[0], free[-1], 8)
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    out = capsysbinary.readouterr()
+    rows = [json.loads(line) for line in out.out.decode().splitlines()]
+    assert any(r["directory"] == f"orphan@{free[3]}" and r["name"] == "KEPT.TXT" for r in rows)
+    err = out.err.decode()
+    assert f"the {before['free'] - 8} the first FAT marks free and the 8 whose entries hold impossible values" in err
+    assert f"8 FAT entries (clusters {free[0]} to {free[-1]}) hold values no FAT writes" in err
+    assert f"FSInfo says {fsinfo} clusters are free, the first FAT {fsinfo - 8}: the FAT has 8 fewer; the 8 " \
+           f"overwritten entries account for 8 of them\n" in err
+    assert "the second FAT differs from the first in 8 entries" in err

@@ -302,27 +302,81 @@ SCAN_BATCH = 4096       # free clusters checked per batch (one prefetch, one pro
 FAT_PIECE = 4 << 20     # bytes of the FAT read at a time
 
 
-def free_clusters(fs):
-    """Each free cluster number of the data area, from the first FAT, in order."""
+def _entries(fs, copy: int = 0):
+    """(cluster, value) of each data cluster's entry in a FAT copy (0: the first), the value masked to its width."""
     bits = getattr(fs.fat, "bits_per_entry", 0)
     end = data_clusters(fs)
     if bits not in (16, 32):
+        if copy:
+            return
         for c in range(2, end):
-            if fs.fat.get(c) == 0:
-                yield c
+            yield c, fs.fat.get(c)
         return
     width = bits // 8
-    start = fs.bpb.BPB_RsvdSecCnt * fs.sector_size
+    start = (fs.bpb.BPB_RsvdSecCnt + copy * fs.fat_size) * fs.sector_size
     per_piece = FAT_PIECE // width
+    mask = 0xFFFF if width == 2 else 0x0FFFFFFF
     for first in range(0, end, per_piece):
         count = min(per_piece, end - first)
         fs.fh.seek(start + first * width)
         raw = fs.fh.read(count * width)
         values = struct.unpack(f"<{len(raw) // width}{'H' if width == 2 else 'I'}", raw[:len(raw) // width * width])
-        mask = 0xFFFF if width == 2 else 0x0FFFFFFF
         for i, value in enumerate(values):
-            if first + i >= 2 and not value & mask:
-                yield first + i
+            if first + i >= 2:
+                yield first + i, value & mask
+
+
+def _impossible(fs, value: int) -> bool:
+    """A FAT entry value no FAT writes: not free, not a cluster of the data area, not the bad mark or an end mark
+    (1, the reserved values, numbers past the last cluster). Such entries were overwritten by other data."""
+    bits = getattr(fs.fat, "bits_per_entry", 0)
+    bad = {12: 0xFF7, 16: 0xFFF7}.get(bits, 0x0FFFFFF7)
+    return value != 0 and not 2 <= value < data_clusters(fs) and value < bad
+
+
+def free_clusters(fs, impossible: bool = False):
+    """Each free cluster number of the data area, from the first FAT, in order; with `impossible`, also those whose
+    entry holds a value no FAT writes (overwritten: nothing says they are in use)."""
+    for c, value in _entries(fs):
+        if value == 0 or (impossible and _impossible(fs, value)):
+            yield c
+
+
+def census(fs) -> dict:
+    """What the first FAT says of the data area: free entries, entries holding impossible values (how many, the first
+    and last such cluster), and in how many entries the second FAT differs from it (FAT16/32)."""
+    found = {"free": 0, "impossible": 0, "impossible_first": None, "impossible_last": None, "copies_differ": None}
+    two = (fs.bpb.BPB_NumFATs or 1) >= 2 and getattr(fs.fat, "bits_per_entry", 0) in (16, 32)
+    second = _entries(fs, 1) if two else None
+    if two:
+        found["copies_differ"] = 0
+    for c, value in _entries(fs):
+        if value == 0:
+            found["free"] += 1
+        elif _impossible(fs, value):
+            found["impossible"] += 1
+            found["impossible_first"] = found["impossible_first"] or c
+            found["impossible_last"] = c
+        if second is not None:    # the two copies are read a piece at a time each, side by side
+            other = next(second, None)
+            if other is None or other[1] != value:
+                found["copies_differ"] += 1
+    return found
+
+
+def fsinfo_free(fs) -> int | None:
+    """FAT32: the free cluster count FSInfo keeps; None when it has none (unknown, or no FSInfo sector)."""
+    if getattr(fs.fat, "bits_per_entry", 0) < 28:
+        return None
+    sector = getattr(fs.bpb_ext, "BPB_FSInfo", 0)
+    if not sector or sector == 0xFFFF:
+        return None
+    fs.fh.seek(sector * fs.sector_size)
+    info = fs.fh.read(512)
+    if len(info) < 512 or info[:4] != b"RRaA" or info[484:488] != b"rrAa":
+        return None
+    free, = struct.unpack_from("<I", info, 488)
+    return None if free == 0xFFFFFFFF else free
 
 
 def orphan_scan(fs, volume_offset: int | None, prefetch, log, stats: dict | None = None):
@@ -332,9 +386,10 @@ def orphan_scan(fs, volume_offset: int | None, prefetch, log, stats: dict | None
     clusters) and "checked" (those read) as the scan goes."""
     pending: list[int] = []
     checked = found = 0
-    total = sum(1 for _ in free_clusters(fs))      # one pass over the FAT first, for a progress fraction
+    counts = census(fs)        # one pass over the FAT first, for a progress fraction and the summary
+    total = counts["free"] + counts["impossible"]
     stats = stats if stats is not None else {}
-    stats.update(free=total, checked=0)
+    stats.update(counts, checked=0)
 
     def batch():
         nonlocal checked, found
@@ -358,7 +413,7 @@ def orphan_scan(fs, volume_offset: int | None, prefetch, log, stats: dict | None
         log(f"checked {checked} of {total} free clusters, {found} directories found")
         pending.clear()
 
-    for c in free_clusters(fs):
+    for c in free_clusters(fs, impossible=True):
         pending.append(c)
         if len(pending) >= SCAN_BATCH:
             yield from batch()

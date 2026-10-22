@@ -394,12 +394,39 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "created": cli._time_local(_time(entry, "ctime")),
                        "modified": cli._time_local(_time(entry, "mtime")),
                        "accessed": cli._time_local(_time(entry, "atime")), "entry_offset": offset}
+        fsinfo = fatdeleted.fsinfo_free(fs)
         result.summary.update(orphaned_directories=len(found), free_clusters=stats.get("free"),
                               free_clusters_read=stats.get("checked"), directories_found=len(scanned),
-                              directories_reachable=len(scanned) - len(found))
-        result.notes.append(f"searched {stats.get('checked', 0)} of {stats.get('free', 0)} free clusters (the first 64 "
-                            f"bytes of each): {len(scanned)} begin a directory, {len(scanned) - len(found)} of them "
-                            f"still reachable from the tree")
+                              directories_reachable=len(scanned) - len(found), fsinfo_free_clusters=fsinfo,
+                              impossible_fat_entries=stats.get("impossible"),
+                              fat_copies_differ=stats.get("copies_differ"))
+        impossible = stats.get("impossible") or 0
+        result.notes.append(f"searched {stats.get('checked', 0)} clusters (the first 64 bytes of each): the "
+                            f"{stats.get('free', 0)} the first FAT marks free"
+                            + (f" and the {impossible} whose entries hold impossible values" if impossible else "")
+                            + f"; {len(scanned)} begin a directory, {len(scanned) - len(found)} of them still "
+                            f"reachable from the tree")
+        if impossible:
+            result.notes.append(
+                f"{impossible} FAT entries (clusters {stats['impossible_first']} to {stats['impossible_last']}) hold "
+                f"values no FAT writes (not free, a cluster number, the bad mark or an end mark): that part of the "
+                f"FAT was overwritten by other data (a file system made later over this one, say), so it no longer "
+                f"says whether those clusters were in use; they were searched too, and entries there that happen "
+                f"to hold a possible value cannot be told apart")
+        if fsinfo is not None and fsinfo != stats.get("free"):
+            result.notes.append(
+                f"FSInfo says {fsinfo} clusters are free, the first FAT {stats.get('free')}: "
+                + (f"the FAT has {fsinfo - stats['free']} fewer; the {impossible} overwritten entries account for "
+                   f"{min(impossible, fsinfo - stats['free'])} of them"
+                   + (f", and the other {fsinfo - stats['free'] - impossible} may be overwritten entries that happen "
+                      f"to hold a possible value (or FSInfo may be stale)" if fsinfo - stats["free"] > impossible
+                      else "")
+                   if impossible and fsinfo > stats["free"] else
+                   "FSInfo's count is a hint the writer updates when it can (on a clean unmount), so it can be "
+                   "stale; the FAT is what the search goes by"))
+        if stats.get("copies_differ"):
+            result.notes.append(f"the second FAT differs from the first in {stats['copies_differ']} entries (the "
+                                f"search goes by the first)")
         result.notes.append(f"{len(found)} orphaned directories (deleted, and named by no directory still on the "
                             f"volume); each is read from its first cluster only, as its FAT chain was freed. An "
                             f"orphan's own name and times were in its parent's entry for it: another orphan that "

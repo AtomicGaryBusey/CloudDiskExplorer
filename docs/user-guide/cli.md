@@ -2043,9 +2043,18 @@ reaches, and lists each one (`orphan@CLUSTER`) and then its entries. An orphan's
 parent's entry for it: when another orphan still lists it (as rm#2's orphan@3 lists `design`, orphan@4), its `name`
 comes from there (`name_from` "its entry in orphan@3"); otherwise `name` is empty and `name_from` "unrecoverable".
 `parent`, from its `..` entry, is where it was. Every row has a `path` built that way, so it stands alone:
-`/(orphan@3: name lost)/design/winter_storm.amr`. The notes say how much was searched ("searched 261119 of 261119
-free clusters ...: 7 begin a directory, 0 of them still reachable from the tree"), so no rows means none were found,
-not that nothing was read. Then its entries, read as
+`/(orphan@3: name lost)/design/winter_storm.amr`. The notes say how much was searched ("searched 261119 clusters ...:
+the 261119 the first FAT marks free; 7 begin a directory, 0 of them still reachable from the tree"), so no rows means
+none were found, not that nothing was read.
+
+FAT entries holding values no FAT writes (not free, a cluster number, the bad mark or an end mark) were overwritten
+by other data: the clusters they cover are searched too, and a note gives their count and range. On FAT32 the notes
+also set the free count against FSInfo's, and say when the second FAT differs from the first. On rm#2's earlier FAT32
+(`-v at:16384:4004495360`) partition 0's boot sector overwrote the first FAT from cluster 9472: 296 entries hold
+impossible values, which accounts for 296 of the 313 clusters FSInfo counts free and the FAT does not; the other 17
+are boot sector bytes that happen to read as possible values. Its second FAT reads as zeros.
+
+Then its entries, read as
 [deleted entries](#deleted-fat-entries) are: name, kind, size, first cluster, `contents`
 (`contiguous and free` or why not), how the name was found, times (the writer's local time, without a `Z`), and the
 byte offset of the entry. A file whose contents are readable also gets `data_runs` (`OFFSET+LENGTH`, as `udf-history`

@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### fat-orphans: an overwritten FAT named, and FSInfo's count explained
+- **Added:** FAT entries holding values no FAT writes (overwritten by other data) are counted, their clusters
+  searched too, and a note sets the free count against FSInfo's and says when the two FATs differ (summary:
+  `impossible_fat_entries`, `fsinfo_free_clusters`, `fat_copies_differ`). On rm#2's earlier FAT32, partition 0's boot
+  sector overwrote the first FAT from cluster 9472: 296 of the 313 clusters FSInfo counts free and the FAT does not
+  (the MCP server's round 11).
+
 ### Cluster numbers to offsets on FAT and exFAT
 - **Added:** `volinfo` (and the metadata route) gives where the FAT, the root directory and the data area start on
   FAT (`fat_offset`, `root_directory_offset`, `data_area_offset`), and the FAT and the cluster heap on exFAT
