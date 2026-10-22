@@ -29,6 +29,7 @@ import logging
 import re
 import threading
 from dataclasses import dataclass, field
+
 from . import seeking
 
 MAX_EXIF_READ = 16 << 20       # bytes of one file ExifRead may read: EXIF sits near the start (a JPEG's APP1 is < 64 KiB)
