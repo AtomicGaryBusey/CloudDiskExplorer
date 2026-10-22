@@ -121,6 +121,9 @@ def _fat(volume, fields: dict, notes: list) -> None:
     _hidden_note(volume, hidden, bps, notes)
 
     data_start = (reserved + nfats * fatsz + root_sectors) * bps
+    # Byte offsets in the volume: cluster N starts at data_area_offset + (N - 2) * bytes_per_cluster.
+    fields.update(fat_offset=reserved * bps, root_directory_offset=None if subtype == "FAT32" else
+                  (reserved + nfats * fatsz) * bps, data_area_offset=data_start, bytes_per_cluster=spc * bps)
     if subtype == "FAT32":
         root_cluster, fsinfo, backup = struct.unpack_from("<IHH", boot, 44)
         fields["root_cluster"] = root_cluster
@@ -200,6 +203,9 @@ def _exfat(volume, fields: dict, notes: list) -> None:
                   volume_length_sectors=length, clusters=clusters, fats=nfats, root_cluster=root_cluster,
                   percent_in_use=None if percent == 0xFF else percent, partition_offset_sectors=partition_offset,
                   active_fat=flags & 1, dirty=bool(flags & 2), media_failure=bool(flags & 4))
+    # Byte offsets in the volume: cluster N starts at cluster_heap_offset + (N - 2) * bytes_per_cluster.
+    fields.update(fat_offset=fat_offset * sector, fat_length_bytes=fat_length * sector,
+                  cluster_heap_offset=heap_offset * sector)
     if flags & 2:
         notes.append("the volume is marked dirty: it was not unmounted cleanly (or was in use when imaged)")
     if flags & 4:

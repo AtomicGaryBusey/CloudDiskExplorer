@@ -44,6 +44,40 @@ def test_exfat_files_fragments_and_the_rest(env, tmp_path, capsys):
     assert not both["/extended.bin"]["deleted"] and "given to the live file since" in both["/extended.bin"]["note"]
 
 
+def test_cluster_numbers(env, tmp_path, capsys, fat_image):
+    """--cluster takes FAT and exFAT cluster numbers, as fat-orphans and exfat-deleted give them (MCP round 11: the
+    agent read exFAT's cluster heap offset from the boot sector by hand to turn them into offsets)."""
+    image = _image(tmp_path, "exfat.img.gz")
+    session = _session(image)
+    entry = session.volume.fs.entry_at(session.index.lookup("/frag-a.bin")["ref"])
+    first, heap, unit = entry.first_cluster, session.volume.fs.heap, session.volume.fs.cluster_size
+    session.close()
+    rows = _rows(capsys, image, "--cluster", first, 2)
+    assert (rows[0]["path"], rows[0]["cluster"], rows[0]["offset_in_file"]) == ("/frag-a.bin", first, 0)
+    assert rows[0]["offset"] == heap + (first - 2) * unit
+    assert rows[-1]["cluster"] == 2 and rows[-1]["offset"] == heap
+    assert _rows(capsys, image, 4096)[0]["cluster"] is None             # an offset: no cluster number
+    with pytest.raises(SystemExit, match="outside the data area"):
+        cli.main(["owner", str(image), "--cluster", "1"])
+    with pytest.raises(SystemExit, match="not both"):
+        cli.main(["owner", str(image), "--cluster", "--disk-offset", "5"])
+    at = fat_image.read_bytes().index(b"hello from fat\n")
+    session = _session(fat_image)
+    fs, start = session.volume.fs, session.volume.offset
+    session.close()
+    from cdexp import fatdeleted
+
+    cluster = 2 + (at - start - fatdeleted.cluster_offset(fs, 2)) // fs.cluster_size
+    rows = _rows(capsys, fat_image, "--cluster", cluster)
+    assert rows[0]["path"] == "/Windows/System32/hello.txt" and rows[0]["cluster"] == cluster
+
+
+def test_cluster_numbers_need_fat_or_exfat(env, tmp_path):
+    image = _image(tmp_path, "ntfs-meta.img.gz")
+    with pytest.raises(SystemExit, match="for FAT and exFAT"):
+        cli.main(["owner", str(image), "--cluster", "5"])
+
+
 def test_every_byte_named_is_that_files_byte(env, tmp_path, capsys):
     image = _image(tmp_path, "ntfs-meta.img.gz")
     session = _session(image)
@@ -93,6 +127,10 @@ def test_gui_analysis(server, tmp_path):
     page = server.json("GET", f"/api/jobs/{job['id']}/result?limit=10")
     assert [r["offset"] for r in page["rows"]] == [256, 20000000] and "free" in page["rows"][1]["note"]
     assert "owner" in server.json("GET", "/api/info")["features"]
+    job = server.json("POST", vol_url("x", "0", "analysis/owner"), {"offsets": [2], "cluster": True}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    row, = server.json("GET", f"/api/jobs/{job['id']}/result?limit=10")["rows"]
+    assert row["cluster"] == 2 and row["offset"] > 256
 
 
 def test_ntfs_directory_index_and_streams(env, tmp_path, capsys):

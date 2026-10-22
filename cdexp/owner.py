@@ -199,6 +199,21 @@ def _record_size(volume) -> int | None:
     return getattr(volume.fs, "_record_size", None) if volume.fs_type == "ntfs" else None
 
 
+def cluster_start(volume, cluster: int) -> int | None:
+    """FAT and exFAT: the volume byte offset where a cluster starts; None outside the data area (cluster heap)."""
+    fs = volume.fs
+    if volume.fs_type == "exfat":
+        try:
+            return fs.cluster_offset(cluster)
+        except Exception:
+            return None
+    if volume.fs_type == "fat":
+        from . import fatdeleted
+
+        return fatdeleted.cluster_offset(fs, cluster)
+    return None
+
+
 def _free_space(volume, offset: int) -> str | None:
     """FAT, exFAT and UDF: what the space outside every file is (free, in use, or a file system structure)."""
     fs = volume.fs

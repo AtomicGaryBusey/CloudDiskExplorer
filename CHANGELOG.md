@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Cluster numbers to offsets on FAT and exFAT
+- **Added:** `volinfo` (and the metadata route) gives where the FAT, the root directory and the data area start on
+  FAT (`fat_offset`, `root_directory_offset`, `data_area_offset`), and the FAT and the cluster heap on exFAT
+  (`fat_offset`, `fat_length_bytes`, `cluster_heap_offset`), in bytes; usb-0716's heap is at 3,145,728.
+- **Added:** `owner --cluster` (the API's `"cluster": true`) takes FAT and exFAT cluster numbers, as `fat-orphans` and
+  `exfat-deleted` give them; rows have a `cluster` column. On usb-0716, cluster 264318 names
+  `/NGDC things/securityrotation.pdf` and the deleted `/securityrotation.pdf` (the MCP server's round 11).
+
 ### diff: files made and moved between the two, and disk images inside
 - **Added:** with `--deleted`, a deleted entry in B that A does not have can be the old place of a move: a file made
   after A and moved before B is `moved` (`... not in A: made and moved between them`), not `added` plus `deleted`.

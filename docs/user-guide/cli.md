@@ -985,8 +985,8 @@ cdexp volinfo [-v LABEL] [--json] DISK
 
 | File system | What is shown |
 |---|---|
-| FAT12/16/32 | The subtype, decided by the cluster count as Microsoft's specification says (not by the boot sector's type string, which is shown too); the OEM name; the serial number (`XXXX-XXXX`, as `dir` shows it); the boot sector's label and the root directory's label, which is the one Windows shows; the geometry; the hidden sectors; on FAT32 the FSInfo free count and the backup boot sector |
-| exFAT | Serial number, label, revision, the volume flags (dirty, media failure), percent in use, the partition offset it records, and whether the boot region's checksum checks |
+| FAT12/16/32 | The subtype, decided by the cluster count as Microsoft's specification says (not by the boot sector's type string, which is shown too); the OEM name; the serial number (`XXXX-XXXX`, as `dir` shows it); the boot sector's label and the root directory's label, which is the one Windows shows; the geometry; the hidden sectors; on FAT32 the FSInfo free count and the backup boot sector; where the FAT, the root directory (FAT12/16) and the data area start, in bytes (`fat_offset`, `root_directory_offset`, `data_area_offset`: cluster N starts at `data_area_offset + (N - 2) × bytes_per_cluster`) |
+| exFAT | Serial number, label, revision, the volume flags (dirty, media failure), percent in use, the partition offset it records, and whether the boot region's checksum checks; where the FAT and the cluster heap start, in bytes (`fat_offset`, `fat_length_bytes`, `cluster_heap_offset`: cluster N starts at `cluster_heap_offset + (N - 2) × bytes_per_cluster`) |
 | NTFS | Serial number (as `vol` shows it, and the full 64 bits as `fsutil fsinfo ntfsinfo` does); `$Volume`'s label, NTFS version and flags (dirty, modified by chkdsk, ...); the geometry; `$MFT` and `$MFTMirr` clusters; hidden sectors; whether the backup boot sector in the last sector matches |
 | ext2/3/4 | UUID, label, the directory it was last mounted on, when it was created, last mounted, last written and checked, mount count, state, the creating OS, the feature flags, lifetime writes, and the errors the kernel recorded |
 | XFS | UUID, label, version, block size |
@@ -1511,10 +1511,13 @@ Say which file's data is at a byte offset: the reverse of [`read`](#read), for a
 tool, `check-disk` or a hex view.
 
 ```
-cdexp owner [-v LABEL] [--disk-offset] [--format csv|json] [-o FILE] DISK OFFSET [OFFSET ...]
+cdexp owner [-v LABEL] [--disk-offset | --cluster] [--format csv|json] [-o FILE] DISK OFFSET [OFFSET ...]
 ```
 
-Offsets are the volume's (as `read -v` takes them), or with `--disk-offset` the disk's; decimal, or hex with `0x`. For
+Offsets are the volume's (as `read -v` takes them), or with `--disk-offset` the disk's; decimal, or hex with `0x`.
+On FAT and exFAT, `--cluster` takes cluster numbers instead (as `fat-orphans` and `exfat-deleted` give them, and the
+`cluster` column then repeats them): each is placed at the start of that cluster, which [`volinfo`](#volinfo)'s
+`data_area_offset` or `cluster_heap_offset` also gives. For
 each offset, one row per file whose data covers it: `path`, `stream` (an NTFS alternate data stream, or `$I30` for a
 directory's index), `deleted`, `offset_in_file` and the `extent` (`OFFSET+LENGTH` in the volume) it falls in. A byte
 of the `$MFT` also gives `mft_record` and `mft_record_is`, the entry that record holds (a resident file's data is

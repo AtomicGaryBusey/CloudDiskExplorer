@@ -43,7 +43,7 @@ KINDS = {
     "mlog": (("refs",), {"format": "csv", "output": None}),
     "fat-orphans": (("fat",), {"no_hash": False, "format": "csv", "output": None}),
     "udf-history": (("udf",), {"extract": None, "no_hash": False, "format": "csv", "output": None}),
-    "owner": (None, {"offsets": None, "disk_offset": False, "format": "csv", "output": None}),
+    "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
@@ -218,7 +218,8 @@ class Analyses:
                     isinstance(o, (int, str)) and not isinstance(o, bool) for o in offsets):
                 raise ApiError(400, f"offsets must be a list of 1 to {ops.MAX_OWNER_OFFSETS} byte offsets (numbers, "
                                     f"or strings with 0x for hex)", "bad_request")
-            opts.update(offsets=[str(o) for o in offsets], disk_offset=bool(body.get("disk_offset")))
+            opts.update(offsets=[str(o) for o in offsets], disk_offset=bool(body.get("disk_offset")),
+                        cluster=bool(body.get("cluster")))
         elif kind == "dedup":
             opts.update(extract=folder("extract"), max_size=_max_size(body.get("max_size", MAX_FILE_SIZE)))
         elif kind == "index-slack":

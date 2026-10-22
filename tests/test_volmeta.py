@@ -65,6 +65,34 @@ def test_what_else_is_read(images):
     assert "has_journal" in ext["features_compat"] and "extents" in ext["features_incompat"]
 
 
+def test_fat_and_exfat_layout_offsets(images):
+    """Where the FAT, the root directory and the data area (exFAT: the cluster heap) start, in bytes, as the readers
+    that open the files place them, so a cluster number from fat-orphans or exfat-deleted can be turned into an
+    offset (MCP round 11)."""
+    from cdexp import fatdeleted
+
+    for name in ("fat12.img", "fat16.img", "fat32.img"):
+        disk = open_source(str(images / name))
+        try:
+            volume = get_volume(disk, "auto")
+            fields = volmeta.read(volume)["fields"]
+            fs = volume.fs
+            assert fields["data_area_offset"] == fatdeleted.cluster_offset(fs, 2), name
+            assert fields["bytes_per_cluster"] == fs.cluster_size
+            assert fields["fat_offset"] == fields["reserved_sectors"] * fields["bytes_per_sector"]
+            assert (fields["root_directory_offset"] is None) == (fields["subtype"] == "FAT32"), name
+        finally:
+            disk.close()
+    disk = open_source(str(images / "exfat.img"))
+    try:
+        volume = get_volume(disk, "auto")
+        fields = volmeta.read(volume)["fields"]
+        assert fields["cluster_heap_offset"] == volume.fs.heap == volume.fs.cluster_offset(2)
+        assert fields["fat_offset"] == volume.fs.fat and fields["fat_length_bytes"] > 0
+    finally:
+        disk.close()
+
+
 def test_ntfs_label_version_and_a_dirty_volume(tmp_path):
     data = bytearray(gzip.decompress((FIXTURES / "ntfs-meta.img.gz").read_bytes()))
     path = tmp_path / "ntfs.img"

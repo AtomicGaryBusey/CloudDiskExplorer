@@ -488,7 +488,7 @@ def run_recycle_bin(session, opts, log) -> Result:
 
 # -- owner -----------------------------------------------------------------------------------------------
 
-OWNER_COLUMNS = ["offset", "disk_offset", "path", "stream", "deleted", "claimed", "offset_in_file", "extent",
+OWNER_COLUMNS = ["offset", "disk_offset", "cluster", "path", "stream", "deleted", "claimed", "offset_in_file", "extent",
                  "mft_record",
                  "mft_record_is", "note"]
 MAX_OWNER_OFFSETS = 1000
@@ -496,20 +496,33 @@ MAX_OWNER_OFFSETS = 1000
 
 def run_owner(session, opts, log) -> Result:
     """Which file's data is at each byte offset (owner.py): one row per file whose extent covers it, or one row
-    saying what the space is when none does. Offsets are the volume's, or the disk's with disk_offset."""
+    saying what the space is when none does. Offsets are the volume's, or the disk's with disk_offset; with cluster,
+    FAT and exFAT cluster numbers (the start of each cluster)."""
     from . import owner, rawread
 
     volume = session.volume
     offsets = list(opts.offsets or [])
+    by_cluster = bool(getattr(opts, "cluster", False))
     if not offsets or len(offsets) > MAX_OWNER_OFFSETS:
         raise SystemExit(f"give from 1 to {MAX_OWNER_OFFSETS} offsets")
-    wanted = []
+    if by_cluster and getattr(opts, "disk_offset", False):
+        raise SystemExit("give cluster numbers or disk offsets, not both")
+    if by_cluster and volume.fs_type not in ("fat", "exfat"):
+        raise SystemExit(f"cluster numbers are for FAT and exFAT volumes; volume {volume.label} is "
+                         f"{volume.fs_type or 'not a recognized file system'}: give byte offsets")
+    wanted, clusters = [], {}
     for text in offsets:
         try:
-            value = rawread.parse_number(text, "an offset")
+            value = rawread.parse_number(text, "a cluster number" if by_cluster else "an offset")
         except ValueError as exc:
             raise SystemExit(str(exc))
-        if getattr(opts, "disk_offset", False):
+        if by_cluster:
+            start = owner.cluster_start(volume, value)
+            if start is None:
+                raise SystemExit(f"cluster {value} is outside the data area of volume {volume.label}")
+            clusters[start] = value
+            value = start
+        elif getattr(opts, "disk_offset", False):
             if not volume.is_contiguous:
                 raise SystemExit("this volume is not one range of the disk (LVM, Storage Spaces): give volume offsets")
             if not volume.offset <= value < volume.offset + volume.size:
@@ -526,9 +539,10 @@ def run_owner(session, opts, log) -> Result:
     def rows():
         for value in wanted:
             found = owner.lookup(volume, session.index, table, value)
-            base = {"offset": value, "disk_offset": volume.offset + value if volume.is_contiguous else None}
+            base = {"offset": value, "disk_offset": volume.offset + value if volume.is_contiguous else None,
+                    "cluster": clusters.get(value)}
             if not found["owners"]:
-                yield {**base, **{c: None for c in OWNER_COLUMNS[2:-1]}, "note": found["note"]}
+                yield {**{c: None for c in OWNER_COLUMNS[3:-1]}, **base, "note": found["note"]}
             for item in found["owners"]:
                 yield {**base, "path": item["path"], "stream": item["stream"], "deleted": item["deleted"],
                        "claimed": item["claimed"],

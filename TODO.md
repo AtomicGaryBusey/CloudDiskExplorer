@@ -73,8 +73,7 @@ maintainer's (the project owner's) decision first.
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
 - **The MCP server's real-world round 11 (2026-10-22).** 1. (done: diff pairs a file made and moved between them,
-  usb-0716's PDFs); 2. exFAT's cluster heap offset (and FAT's data area start) in volinfo, or owner taking a cluster
-  number; 3. check-disk to say which file system is likely newer (rm#2: the partition, aligned at 64 KiB, came after
+  usb-0716's PDFs); 2. (done: volinfo's layout offsets and `owner --cluster`); 3. check-disk to say which file system is likely newer (rm#2: the partition, aligned at 64 KiB, came after
   the FAT32 at 16384); 4. fat-orphans' free-cluster count against FSInfo's (rm#2: 243,384 against 243,697), with the
   reason; 5. check-image's "no indexed file's data" to cover udf-history's recovered files, or say they were not
   checked; 6. exFAT local times when the volume's writers are known (usb-0716: both at UTC-04:00); 7. (done: diff

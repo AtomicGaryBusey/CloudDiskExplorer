@@ -4096,6 +4096,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                          "entries too; reads every file's location once and keeps it beside the index")
     p.add_argument("offsets", nargs="+", metavar="OFFSET", help="byte offset: decimal, or hex with 0x")
     p.add_argument("--disk-offset", action="store_true", help="the offsets are the disk's, not the volume's")
+    p.add_argument("--cluster", action="store_true", help="FAT and exFAT: the numbers are cluster numbers (as "
+                                                          "fat-orphans and exfat-deleted give them), not offsets")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
