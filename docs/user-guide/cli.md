@@ -2484,6 +2484,9 @@ M /$MFT   (size 262144 -> 2621440)
 + /mid.txt
 ```
 
+When both are EnCase (E01) images, a note says if A was acquired after B, as their headers say (then `added` means
+in the earlier image only: swap them to read forward in time); the JSON summary's `acquired` gives both.
+
 Output lines start with `+` (only in B), `-` (only in A), `M` (in both, changed), `R` (moved) or `D` (deleted). The
 counts, the labels and the filters go to stderr.
 

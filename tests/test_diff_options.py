@@ -229,3 +229,22 @@ def test_a_modified_disk_image_says_to_diff_inside_it(tmp_path):
     assert detail["/VM.vmdk"].endswith("; a disk image: diff what is inside it with inner:DISK_A#/VM.vmdk "
                                        "inner:DISK_B#/VM.vmdk")
     assert "disk image" not in detail["/notes.txt"]
+
+
+def test_a_acquired_after_b_is_said(tmp_path):
+    """diff reads B against A; when A's EnCase header says it was acquired after B's, a note says so (MCP round 5)."""
+    a = _index(tmp_path / "a", [("/x.txt", "file", 1, 1, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/x.txt", "file", 1, 1, SEC, SEC, 0)])
+
+    def session(ix, when):
+        found = _session(ix)
+        found.disk = types.SimpleNamespace(evidence=types.SimpleNamespace(details={"acquired": when}))
+        return found
+    later, earlier = "2012-07-16 15:17:45 UTC", "2012-07-03 16:10:22 UTC"
+    _, _, result = _diff(session(a, later), session(b, earlier))
+    assert any(n.startswith(f"A was acquired after B (A {later}, B {earlier}") for n in result.notes)
+    assert result.summary["acquired"] == {"a": later, "b": earlier}
+    _, _, result = _diff(session(a, earlier), session(b, later))
+    assert not any("acquired after" in n for n in result.notes)
+    _, _, result = _diff(_session(a), _session(b))                       # no E01: nothing said
+    assert "acquired" not in result.summary

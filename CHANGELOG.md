@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### diff: A acquired after B
+- **Added:** when both images are E01s and A's header says it was acquired after B's, a note says so (the changes
+  read backwards); the summary gives both times (the MCP server's round 5).
+
 ### volinfo: UDF partitions, and one past the end of the image
 - **Added:** UDF's `partitions` (number, first block, blocks), and a note when one runs past the end of the image:
   blank media on a write-once disc (a VAT), as on rm#3's CD-R; otherwise the image is short or the disc still open

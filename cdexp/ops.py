@@ -1569,6 +1569,16 @@ STABLE_REFS = {"ntfs", "refs", "ext", "xfs", "apfs", "hfs"}
 INNER_IMAGES = (".vmdk", ".vhd", ".vhdx", ".e01", ".dd", ".img", ".raw", ".iso", ".dmg")
 
 
+def _acquired(session) -> str | None:
+    """When the image under a session was acquired, as its EnCase (E01) header says ("... UTC", or the acquiring
+    computer's local time), or None."""
+    disk = getattr(session, "disk", None)
+    evidence = getattr(getattr(disk, "disk", disk), "evidence", None)
+    details = getattr(evidence, "details", None) or {}
+    value = details.get("acquired")
+    return value if isinstance(value, str) else None
+
+
 def run_diff(a, b, opts, log=lambda message: None) -> Result:
     case_insensitive = a.case_insensitive and b.case_insensitive
     same_fs =a.volume.fs_type == b.volume.fs_type
@@ -1820,6 +1830,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             f"under {cli._printable(opts.under)}" if getattr(opts, "under", None) else None,
             ("not matching " + ", ".join(cli._printable(x) for x in opts.exclude)) if getattr(opts, "exclude", None)
             else None])) + " (relative to the folders compared)")
+    acquired = [_acquired(session) for session in (a, b)]
+    if all(acquired):
+        result.summary["acquired"] = {"a": acquired[0], "b": acquired[1]}
+        if acquired[0] > acquired[1] and all(t.endswith(" UTC") for t in acquired):
+            result.notes.append(f"A was acquired after B (A {acquired[0]}, B {acquired[1]}, as their EnCase headers "
+                                f"say): \"added\" means it was in the earlier image and gone from the later one; "
+                                f"swap them to read the changes forward in time")
     if hashing:
         tally = collections.Counter(r["hash"] for r in rows if r.get("hash"))
         result.summary["hash"] = dict(tally)
