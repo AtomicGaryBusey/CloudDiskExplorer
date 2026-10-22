@@ -1235,6 +1235,28 @@ hive) both are shown, with a note. **Password hashes are never read.** On the Wi
 Virtual Summit 2023, the Microsoft account had no logon time or count in its F value; check the Security event log
 for such accounts.
 
+#### Linux accounts
+
+On a volume holding a Linux root (`/etc/passwd` or `/etc/shadow`), `accounts` also shows its accounts, after any
+Windows ones:
+
+| Shown | Source |
+|---|---|
+| Name, uid, gid and primary group, comment (GECOS), home, shell, whether the shell allows a login | `/etc/passwd` |
+| Groups | `/etc/group`: the primary group, then every group that lists the account |
+| Password: the hash algorithm, `locked`, `empty`; last change, must change, min, max, warn and inactive days, expiry | `/etc/shadow` (or a password field in `/etc/passwd` itself) |
+| Sudo rules that apply: by name, `#uid`, `%group`, `%#gid`, `ALL` or a `User_Alias`, with file, line and NOPASSWD | `/etc/sudoers` and what it includes |
+
+**The hash and its salt are never output**, only what the password field's form says: the algorithm from its
+`$id$` prefix (`1` md5crypt, `2a`/`2b`/`2y` bcrypt, `5` sha256crypt, `6` sha512crypt, `7` scrypt, `y` yescrypt,
+`gy` gost-yescrypt; 13 characters with no prefix DES crypt), `locked` when it starts with `!` or `*` (`*` or `!`
+alone: no password was ever set), and `empty` when the field is empty: an account that logs in with no password
+where PAM allows it. Day fields are shown as dates (UTC); a last change of 0 means the password must be changed at the
+next login. Sudoers' `#include`, `@include`, `#includedir` and `@includedir` are followed (as sudo does, an included
+folder's names that end in `~` or hold a dot are skipped), at most 8 deep and 64 files; `Defaults` lines and
+Host, Runas and Cmnd aliases are not interpreted. Lines that cannot be read, and shadow entries passwd does not
+name, are listed as notes.
+
 ### network
 
 The computer's name, network adapters and remembered networks of each Windows installation on a volume.
@@ -1386,6 +1408,11 @@ links only), then whichever timestamps are present (`created`, `modified`, `chan
 `type mismatch` whether its extension says otherwise (see [File types](#file-types)). For a photo whose EXIF has
 them, `GPS position` gives where it was taken (decimal degrees, with the map datum, altitude and GPS time) and
 `taken (EXIF DateTimeOriginal)` when (see [exif](#exif)).
+
+On ext2, ext3 and ext4, the inode is read for `owner` and `group` (the 32-bit uid and gid, `i_uid` with
+`i_uid_high`, with the names `/etc/passwd` and `/etc/group` on the same volume give them), `mode` (as `ls -l` shows
+it, the octal permissions with setuid, setgid and sticky, and the file type), `links`, and `deleted at` (the inode's
+`i_dtime`, when set). For a deleted entry the inode is read as it is now, which may hold another file since.
 
 #### File types
 
@@ -1552,6 +1579,36 @@ INFO2, `$R...` beside a `$I`) and `contents_kind` (`file`, `dir`, `file (deleted
 Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`), the 2012 NGDC usb-0716 drive's
 Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times
 within 0.11 s after the moment of each delete.
+
+### logins
+
+List Linux login records: who logged in, on which terminal, from where and when, the system's boots and shutdowns,
+failed logins, and each account's last login.
+
+```
+cdexp logins [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+Each PATH is a login record file, or a folder for the ones in it (by name: `wtmp*`, `btmp*`, `utmp*`, `lastlog*`;
+a `.gz` rotation is decompressed). The default is `/var/log/wtmp*` and `/var/log/btmp*` (with their rotations),
+`/var/run/utmp`, `/run/utmp`, `/var/log/lastlog` and `/var/lib/lastlog/lastlog2.db`. Live files only.
+
+| File | What it holds | Format |
+|---|---|---|
+| `wtmp` | Every login, logout, boot (`BOOT_TIME`, user `reboot`, the kernel version as host), shutdown and run-level change | 384-byte glibc `struct utmp` records (x86_64, and 32-bit x86) |
+| `btmp` | Failed logins (`lastb`) | the same |
+| `utmp` | Who was logged in when the system stopped (on `/run`, a tmpfs, so seldom on a disk image) | the same |
+| `lastlog` | Each account's last login: the record's number is the uid; a sparse file, so accounts that never logged in are skipped | 292-byte records |
+| `lastlog2.db` | The same, from util-linux 2.40 on | SQLite, read through dissect.database |
+
+One row per record: `file`, `record` (its number in the file; lastlog: the uid), `type` (`EMPTY`, `RUN_LVL`,
+`BOOT_TIME`, `NEW_TIME`, `OLD_TIME`, `INIT_PROCESS`, `LOGIN_PROCESS`, `USER_PROCESS`, `DEAD_PROCESS`, `ACCOUNTING`,
+`LASTLOG`, `LASTLOG2`), `time` (UTC, to the microsecond), `user`, `uid`, `line` (the terminal: `pts/0`, `tty1`,
+`ssh:notty`), `host`, `address` (IPv4 or IPv6, from `ut_addr_v6`), `id`, `pid`, `session`, `exit`
+(`termination/exit` status of a `DEAD_PROCESS`), `service` (lastlog2's PAM service) and `note`. All-zero slots are
+skipped and counted in the notes; a record cut short at the end of a file (a copy taken while it was written) is
+reported in the notes, never an error. A user logs in with a `USER_PROCESS` record and out with a `DEAD_PROCESS`
+record on the same `line`.
 
 ### evtx
 

@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "n
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin",
             "owner-cluster", "find-times", "evtx",
-            "journal-under", "browser-history", "lnk", "jumplists", "shellbags", "exif"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "browser-history", "lnk", "jumplists", "shellbags", "exif", "logins", "linux-accounts", "ext-owner"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -736,6 +736,20 @@ class App:
                     result["archive"] = details_for(volume.fs, row)
         except Exception:
             pass
+        result["owner"] = None
+        try:
+            with state.fs_lock, state.index_lock:
+                volume = state.open_volume()
+                if volume.fs_type == "ext":
+                    # uid, gid and their names from /etc/passwd and /etc/group, mode, links (cdexp stat shows the same)
+                    from .. import linuxusers
+
+                    owner = linuxusers.ext_owner(volume, state.disk_state.disk, state.require_index(), row)
+                    if owner and owner["dtime"]:
+                        owner["dtime"] = iso_time(owner["dtime"] * 1_000_000_000)
+                    result["owner"] = owner
+        except Exception:
+            pass  # details only
         return result
 
     def find(self, name, label, query):

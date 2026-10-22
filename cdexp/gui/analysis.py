@@ -46,6 +46,7 @@ KINDS = {
     "udf-history": (("udf",), {"extract": None, "no_hash": False, "format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"format": "csv", "output": None}),
+    "logins": (None, {"path": None, "format": "csv", "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "format": "csv",
                     "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "format": "csv",
@@ -230,6 +231,10 @@ class Analyses:
                                     f"or strings with 0x for hex)", "bad_request")
             opts.update(offsets=[str(o) for o in offsets], disk_offset=bool(body.get("disk_offset")),
                         cluster=bool(body.get("cluster")))
+        elif kind == "logins":
+            path = body.get("path")
+            body = dict(body, path=[path] if isinstance(path, str) and path else path or None)
+            opts["path"] = strings("path")
         elif kind == "evtx":
             path = body.get("path")
             if isinstance(path, str):
@@ -352,7 +357,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "logins": "Login records"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -410,6 +415,8 @@ class Analyses:
                 return ops.run_shellbags(session, opts, log)
             if kind == "exif":
                 return ops.run_exif(session, opts, log)
+            if kind == "logins":
+                return ops.run_logins(session, opts, log)
             if kind == "timeline":
                 return ops.run_timeline(session, opts)
             return ops.run_collect_dry(session, opts)

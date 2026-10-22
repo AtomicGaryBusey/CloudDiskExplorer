@@ -169,6 +169,7 @@ One index entry: a file, directory, symbolic link or other object.
 | `valid_data_length` | integer or null | Only from `GET .../entry`: the NTFS valid data length of a file when it is below `size` (bytes past it read as zeros), else `null` |
 | `dedup` | object or null | Only from `GET .../entry`, for a deduplicated NTFS file: `store` (the chunk store's GUID), `chunks`, `recalled`, the first 8 `[start, end]` byte ranges written to since it was optimized (`cat --before-recall` reads them as they were), and `recalled_bytes` and `recalled_ranges`, the total and the count of all of them; `{"error": ...}` when the file can't be rebuilt; else `null` |
 | `ntfs` | object | Only from `GET .../entry`, NTFS: the record's details (owner, short name, `$FILE_NAME` times, object ID, extended attributes, ...), as `cdexp stat` shows them |
+| `owner` | object or null | Only from `GET .../entry`, on ext2, ext3 and ext4: `{"uid", "gid", "user", "group", "mode", "permissions", "file_type", "links", "dtime"}`, read from the inode: the 32-bit uid and gid, their names from the volume's `/etc/passwd` and `/etc/group` (or `null`), `mode` as four octal digits (`"4750"`), `permissions` as `ls -l` shows it (`"-rwsr-x---"`), `file_type`, the link count, and `dtime` (RFC 3339, UTC) or `null`. For a deleted entry the inode is read as it is now. `null` on other file systems. Feature `ext-owner` |
 | `refs` | object | Only from `GET .../entry`, a ReFS file: `{"shared_clusters", "clusters"}` (clusters it shares with other files, of its own); a deleted ReFS 1.x file whose data was rebuilt from slack also has `"data"`, the text `cdexp stat` shows on its `data` line |
 | `archive` | array | Only from `GET .../entry`, in an archive or a disk read as one: `[label, value]` pairs, as `cdexp stat` shows them (compression, CRC-32, encryption, a caution, ...) |
 | `stream` | string | Only from `find`: set when the match is a stream's name (`NAME:STREAM`) |
@@ -239,7 +240,7 @@ Export progress is the fraction of bytes copied, by indexed size.
 | `GET` | [`/api/disks/{disk}/volumes/{label}/entry`](#get-apidisksdiskvolumeslabelentry) | 200 | One entry |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/metadata`](#get-apidisksdiskvolumeslabelmetadata) | 200 | What the volume records about itself (label, serial, identifiers, writers) |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/timezone`](#get-apidisksdiskvolumeslabeltimezone) | 200 | The time zone the system was set to |
-| `GET` | [`/api/disks/{disk}/volumes/{label}/accounts`](#get-apidisksdiskvolumeslabelaccounts) | 200 | Windows accounts and groups (SAM) |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/accounts`](#get-apidisksdiskvolumeslabelaccounts) | 200 | Windows accounts and groups (SAM); Linux accounts (`/etc/passwd`, shadow, group, sudoers) |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/network`](#get-apidisksdiskvolumeslabelnetwork) | 200 | Windows computer name, adapters and remembered networks |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/system`](#get-apidisksdiskvolumeslabelsystem) | 200 | Windows product, owner, install date, last shutdown and installed programs |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/registry`](#get-apidisksdiskvolumeslabelregistry) | 200 | A registry key in a hive file |
@@ -324,14 +325,14 @@ Response `200`:
               "fat-deleted", "fat-orphans", "diff-filters",
               "udf-history", "times-local", "file-types", "owner", "recycle-bin", "owner-cluster",
               "find-times", "evtx",
-              "journal-under", "browser-history", "lnk", "jumplists", "shellbags", "exif"]}
+              "journal-under", "browser-history", "lnk", "jumplists", "shellbags", "exif", "logins", "linux-accounts", "ext-owner"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `system`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets), `find-times` (`find`'s `created_after`, `created_before`, `modified_after`, `modified_before`; a server without it ignores them), `evtx` (the analysis), `journal-under` (the journal analysis's `under`; a server without it ignores the field and lists the whole journal), `browser-history` (the analysis), `lnk`, `jumplists`, `shellbags` (the analyses), `exif` (the analysis) |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `system`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets), `find-times` (`find`'s `created_after`, `created_before`, `modified_after`, `modified_before`; a server without it ignores them), `evtx` (the analysis), `journal-under` (the journal analysis's `under`; a server without it ignores the field and lists the whole journal), `browser-history` (the analysis), `lnk`, `jumplists`, `shellbags` (the analyses), `exif` (the analysis), `logins` (the analysis), `linux-accounts` (Linux findings from `accounts`), `ext-owner` (`owner` on ext entries) |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -735,6 +736,28 @@ Times are ns since 1970, UTC, `null` for none or never. A user can also have `fu
 `microsoft_account`, `given_name`, `surname` and `password_hint`. `location` and the error handling are as for
 `timezone`: a hive that cannot be read is a finding with `error`.
 
+A volume with a Linux root (`/etc/passwd` or `/etc/shadow`) adds one finding with `"system": "linux"` (feature
+`linux-accounts`). **The password hash and its salt are never sent**, only the algorithm and markers:
+
+```json
+{"system": "linux", "artifact": "/etc/passwd", "location": null, "shadow": "/etc/shadow",
+ "sudoers": ["/etc/sudoers", "/etc/sudoers.d/90-cloud-init-users"], "sudo_rules": 3,
+ "users": [{"name": "alice", "uid": 1000, "gid": 1000, "gecos": "Alice,,,", "home": "/home/alice",
+            "shell": "/bin/bash", "line": 30, "primary_group": "alice", "groups": ["alice", "adm", "sudo"],
+            "login_shell": true,
+            "password": {"source": "shadow", "algorithm": "sha512crypt", "locked": false, "empty": false,
+                         "set": true, "last_change": "2019-09-20", "must_change": false, "min_days": 0,
+                         "max_days": 99999, "warn_days": 7, "inactive_days": null, "expires": null},
+            "sudo": [{"file": "/etc/sudoers", "line": 26, "rule": "ALL=(ALL:ALL) ALL", "nopasswd": false}],
+            "notes": []}],
+ "groups": [{"name": "sudo", "gid": 27, "members": ["alice"]}], "notes": []}
+```
+
+`password` is `null` when passwd points to shadow and there is none; `source` is `passwd` when passwd holds the
+field itself. `algorithm` is `null` when no password is set (`set: false`), `"unrecognized"` for a form it does not
+know. Dates are `YYYY-MM-DD` (UTC). A Linux root whose files cannot be parsed is a finding with `error`. See
+[`accounts`](../user-guide/cli.md#linux-accounts) for what each field means.
+
 Errors: common volume errors, `409 not_indexed`.
 
 ### GET /api/disks/{disk}/volumes/{label}/network
@@ -1080,6 +1103,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the di
 | `jumplists` | `path`: a path or a list of them (jump list files, or folders for every one under them; default every user's AutomaticDestinations and CustomDestinations); any file system | one row per jump list entry: `jumplist`, `user`, `app_id`, `application`, `kind`, `stream`, `entry`, `mru_position`, `last_access`, `pinned`, `access_count`, `netbios_name`, `destlist_path`, then the `lnk` analysis's target columns, `note`; the summary counts `files` and `problems` (CLI `jumplists`) | `csv`, `json` |
 | `shellbags` | `path`: a path or a list of them (`NTUSER.DAT` or `UsrClass.dat` files, or folders for every one under them; default every user's); any file system | one row per shellbag: `hive`, `user`, `key`, `slot`, `mru_position`, `path`, `item_type`, `key_written`, `folder_written`, `item_modified`, `item_created`, `item_accessed`, `mft_entry`, `mft_sequence`, `note`; the summary counts `hives` and `problems` (CLI `shellbags`) | `csv`, `json` |
 | `exif` | `path` (required): a path or a list of them (image files, or folders for every image under them, by extension or by first bytes, deleted ones too); any file system | one row per file: `file`, `deleted`, `make`, `model`, `software`, `datetime_original`, `datetime_digitized`, `datetime` (with their offset when OffsetTime* gives one, else the camera's local clock without `Z`), `latitude`, `longitude` (signed decimal degrees), `altitude` (metres), `gps_time` (UTC), `map_datum`, `orientation`, `width`, `height`, `note` (damaged EXIF and what was not given); the summary counts `files`, `with_exif`, `with_gps` and `unreadable` (CLI `exif`) | `csv`, `json` |
+| `logins` | `path`: a path or a list of them (login record files, or folders for those in them; default `/var/log/wtmp*`, `/var/log/btmp*`, `/var/run/utmp`, `/run/utmp`, `/var/log/lastlog`, `/var/lib/lastlog/lastlog2.db`); any file system | one row per Linux login record (utmp, wtmp, btmp, lastlog, lastlog2): `file`, `record`, `type`, `time` (UTC), `user`, `uid`, `line`, `host`, `address`, `id`, `pid`, `session`, `exit`, `service`, `note`; the notes name records cut short and files not read, and the summary counts `files`, `records` and `problems` (CLI `logins`) | `csv`, `json` |
 | `owner` | `offsets`: 1 to 1000 byte offsets (numbers, or strings: decimal, or hex with `0x`), `disk_offset`: true for the disk's offsets, `cluster`: true for FAT or exFAT cluster numbers instead; any file system | one row per file whose data covers each offset, or one row with `note` when none does: `offset`, `disk_offset`, `cluster` (the number given, with `cluster`; else `null`), `path`, `stream`, `deleted`, `claimed`, `offset_in_file`, `extent`, `mft_record`, `mft_record_is`, `note` (CLI `owner`) | `csv`, `json` |
 | `fat-orphans` | `hash`: false to skip reading the files for `sha256`; FAT only | one row per orphaned directory (`name` empty), then one per entry it lists: `directory`, `parent`, `name`, `path` (the folder's path as far as orphans that list each other tell it), `kind`, `size`, `file_type`, `type_mismatch`, `sha256`, `first_cluster`, `data_offset`, `data_runs`, `contents`, `name_from`, times (local, no `Z`), `entry_offset`; the job's progress follows the free clusters checked; the summary's `free_clusters`, `free_clusters_read`, `directories_found` and `directories_reachable` say how much was searched, and `impossible_fat_entries` (overwritten entries, searched too), `fsinfo_free_clusters` (FAT32; `null` when unknown) and `fat_copies_differ` (FAT16/32) say how far the FAT can be trusted | `csv`, `json` |
 | `index-slack` | `path`, `all`: bool; ReFS: `old_pages`: bool, `extract`: absolute folder | entries | `csv`, `json`, `bodyfile` |

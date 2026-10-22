@@ -794,6 +794,98 @@ def run_exif(session, opts, log) -> Result:
     return result
 
 
+# -- logins ----------------------------------------------------------------------------------------------
+
+LOGIN_COLUMNS = ["file", "record", "type", "time", "user", "uid", "line", "host", "address", "id", "pid", "session",
+                 "exit", "service", "note"]
+LOGIN_FOLDERS = ("/var/log",)
+LOGIN_DEFAULT = ("/var/run/utmp", "/run/utmp", "/var/log/lastlog", "/var/lib/lastlog/lastlog2.db")
+
+
+def run_logins(session, opts, log) -> Result:
+    """Linux login records (linuxlogs.py): utmp, wtmp and btmp records (logins, logouts, boots, failed logins), and
+    lastlog and lastlog2 (each account's last login), from the files named or the usual places."""
+    import gzip
+
+    from . import files, linuxlogs
+
+    index = session.index
+    found, missing = {}, []
+
+    def add(row):
+        if row["kind"] == "file" and not row["deleted"]:
+            name = row["name"][:-3] if row["name"].lower().endswith(".gz") else row["name"]
+            kind = linuxlogs.kind_of(name)
+            if kind:
+                found.setdefault(row["path"], (row, kind))
+
+    if opts.path:
+        for path in opts.path:
+            entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+            if not entries:
+                missing.append(path)
+                continue
+            entry = entries[0]
+            if entry["kind"] == "dir":
+                for row in index.children(entry["path"], include_deleted=False):
+                    add(row)
+            elif entry["kind"] == "file":
+                name = entry["name"][:-3] if entry["name"].lower().endswith(".gz") else entry["name"]
+                found.setdefault(entry["path"], (entry, linuxlogs.kind_of(name) or "utmp"))
+    else:
+        for folder in LOGIN_FOLDERS:
+            for row in index.children(folder, include_deleted=False):
+                if row["name"].lower().startswith(("wtmp", "btmp")):
+                    add(row)
+        for path in LOGIN_DEFAULT:
+            row = index.lookup(path)
+            if row is not None:
+                add(row)
+    log(f"reading {len(found)} login record file(s)")
+    problems, counts = [], {"files": len(found), "records": 0}
+
+    def rows():
+        for path, (row, kind) in sorted(found.items()):
+            if (row["size"] or 0) > linuxlogs.MAX_LOGIN_FILE:
+                problems.append(f"{cli._printable(path)}: {row['size']} bytes, larger than "
+                                f"{linuxlogs.MAX_LOGIN_FILE}; not read")
+                continue
+            try:
+                data = b"".join(files.stream(session.volume, session.disk, row))
+                if path.lower().endswith(".gz"):
+                    with gzip.GzipFile(fileobj=io.BytesIO(data)) as fh:
+                        data = fh.read(linuxlogs.MAX_LOGIN_FILE + 1)
+                    if len(data) > linuxlogs.MAX_LOGIN_FILE:
+                        raise ValueError(f"more than {linuxlogs.MAX_LOGIN_FILE} bytes uncompressed")
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                continue
+            told = []
+            for rec in linuxlogs.read(kind, data, told):
+                counts["records"] += 1
+                yield {"file": path, "record": rec.record, "type": rec.type,
+                       "time": cli._time_full(rec.time_ns) if rec.time_ns is not None else None, "user": rec.user,
+                       "uid": rec.uid, "line": rec.line, "host": rec.host, "address": rec.address, "id": rec.id,
+                       "pid": rec.pid, "session": rec.session, "exit": rec.exit, "service": rec.service,
+                       "note": rec.note}
+            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+        result.summary.update(counts, problems=len(problems))
+        result.notes.append(f"{counts['files']} login record file(s), {counts['records']} record(s); times are UTC; "
+                            f"btmp holds failed logins; lastlog's record number is the uid")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    def as_csv(rows, _summary):
+        yield _csv_line(LOGIN_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in LOGIN_COLUMNS])
+
+    result = Result("logins", [(c, c.replace("_", " ")) for c in LOGIN_COLUMNS], [], {})
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- lnk, jumplists, shellbags -----------------------------------------------------------------------------------
 
 LINK_COLUMNS = ["target_path", "arguments", "working_dir", "target_created", "target_modified", "target_accessed",

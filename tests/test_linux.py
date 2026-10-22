@@ -1,0 +1,328 @@
+"""Linux artifacts: login records (cdexp/linuxlogs.py; cdexp logins), accounts from /etc/passwd, shadow, group and
+sudoers (cdexp/linuxusers.py; cdexp accounts), and an ext inode's owner and mode (cdexp stat, the entry route).
+
+tests/fixtures/linux-ext4.img.gz is a 2 MiB ext4 made on macOS with mke2fs 1.47.2 -d from a folder holding
+/etc/passwd (root, alice uid 501), /etc/group (staff 20 with alice, sudo 27 with alice), /home/alice/notes.txt
+(mode 4750) and /var/log/plain.txt (0640); every file is owned by uid 501, gid 0 (the macOS user who made it)."""
+
+import gzip
+import io
+import ipaddress
+import json
+import random
+import sqlite3
+import struct
+import types
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, files, linuxlogs, linuxusers, ops, winsys
+from cdexp.index import Index
+
+FIXTURES = Path(__file__).parent / "fixtures"
+NS = 1_000_000_000
+
+
+def _utmp(ut_type, user="", line="", host="", sec=0, usec=0, addr=b"", pid=0, ut_id="", session=0, exit=(0, 0)):
+    return struct.pack("<hxxi32s4s32s256shhiii16s20x", ut_type, pid, line.encode(), ut_id.encode(), user.encode(),
+                       host.encode(), exit[0], exit[1], session, sec, usec, addr.ljust(16, b"\0"))
+
+
+def _lastlog(sec, line="", host=""):
+    return struct.pack("<i32s256s", sec, line.encode(), host.encode())
+
+
+# -- utmp, wtmp, btmp ---------------------------------------------------------------------------------------------
+
+def test_record_sizes():
+    assert linuxlogs.UTMP_SIZE == 384 and linuxlogs.LASTLOG_SIZE == 292
+
+
+def test_wtmp_records_every_type_and_both_address_families():
+    v6 = ipaddress.IPv6Address("2001:db8::17").packed
+    data = b"".join([
+        _utmp(2, "reboot", "~", "4.4.0-generic", sec=1_570_000_000, ut_id="~~"),
+        _utmp(1, "runlevel", "~", "4.4.0-generic", sec=1_570_000_001, pid=20018),
+        _utmp(5, line="tty1", sec=1_570_000_002, pid=900, ut_id="tty1"),
+        _utmp(6, "LOGIN", "tty1", sec=1_570_000_003, pid=900, ut_id="tty1"),
+        _utmp(7, "alice", "pts/0", "203.0.113.9", sec=1_570_000_100, usec=250_000, addr=bytes([203, 0, 113, 9]),
+              pid=1234, ut_id="ts/0", session=1234),
+        _utmp(7, "bob", "pts/1", "2001:db8::17", sec=1_570_000_200, addr=v6, pid=1300),
+        _utmp(8, line="pts/0", sec=1_570_000_300, pid=1234, exit=(0, 1)),
+        bytes(384),                                     # an empty slot
+        _utmp(3, sec=1_570_000_400), _utmp(4, sec=1_570_000_401), _utmp(9, sec=1_570_000_402), _utmp(0, sec=5),
+    ])
+    told = []
+    found = list(linuxlogs.read_utmp(data, told))
+    assert [r.type for r in found] == ["BOOT_TIME", "RUN_LVL", "INIT_PROCESS", "LOGIN_PROCESS", "USER_PROCESS",
+                                       "USER_PROCESS", "DEAD_PROCESS", "NEW_TIME", "OLD_TIME", "ACCOUNTING", "EMPTY"]
+    alice = found[4]
+    assert (alice.user, alice.line, alice.host, alice.address, alice.pid, alice.id, alice.session) == \
+        ("alice", "pts/0", "203.0.113.9", "203.0.113.9", 1234, "ts/0", 1234)
+    assert cli._time_full(alice.time_ns) == "2019-10-02T07:08:20.2500000Z"
+    assert found[5].address == "2001:db8::17" and found[0].host == "4.4.0-generic" and found[0].address is None
+    assert found[6].exit == "0/1" and found[8].record == 9          # the empty slot keeps its number
+    assert told == ["1 empty record(s) (all zeros) skipped"]
+
+
+def test_a_record_cut_short_is_reported_not_raised():
+    data = _utmp(7, "alice", "pts/0", sec=1_600_000_000) + _utmp(7, "eve", sec=1)[:100]
+    told = []
+    assert [r.user for r in linuxlogs.read_utmp(data, told)] == ["alice"]
+    assert "the last 100 bytes are a record cut short" in told[0]
+
+
+def test_hostile_utmp_does_not_raise():
+    rng = random.Random(13)
+    for size in (0, 1, 383, 384, 385, 384 * 7 + 5):
+        list(linuxlogs.read_utmp(bytes(rng.getrandbits(8) for _ in range(size)), []))
+    odd = list(linuxlogs.read_utmp(_utmp(77, "x", sec=-1, usec=-5), []))[0]
+    assert odd.type == "77" and "unknown record type" in odd.note and "microseconds" in odd.note
+    assert odd.time_ns == 0xFFFFFFFF * NS               # a 32-bit time read unsigned (after 2038, not before 1970)
+    bad_utf8 = list(linuxlogs.read_utmp(_utmp(7, sec=1) [:44] + b"\xff\xfe" + bytes(338), []))[0]
+    assert bad_utf8.user == "\ufffd\ufffd"
+
+
+# -- lastlog, lastlog2 --------------------------------------------------------------------------------------------
+
+def test_lastlog_is_indexed_by_uid_and_sparse():
+    data = bytearray(292 * 1001)
+    data[0:292] = _lastlog(1_550_000_000, "tty1")
+    data[1000 * 292:1001 * 292] = _lastlog(1_560_000_000, "pts/3", "198.51.100.4")
+    found = list(linuxlogs.read_lastlog(bytes(data) + b"xx", told := []))
+    assert [(r.uid, r.line, r.host) for r in found] == [(0, "tty1", None), (1000, "pts/3", "198.51.100.4")]
+    assert cli._time_full(found[1].time_ns).startswith("2019-06-08T13:20:00") and "2 bytes" in told[0]
+
+
+def test_lastlog2_through_dissect_database(tmp_path):
+    path = tmp_path / "lastlog2.db"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE Lastlog2(Name TEXT PRIMARY KEY, Time INTEGER NOT NULL, TTY TEXT, RemoteHost TEXT, "
+                   "Service TEXT)")
+        db.executemany("INSERT INTO Lastlog2 VALUES (?, ?, ?, ?, ?)",
+                       [("alice", 1_700_000_000, "pts/0", "192.0.2.5", "sshd"), ("root", 1_700_000_100, "tty1",
+                                                                                  None, "login")])
+    found = list(linuxlogs.read_lastlog2(path.read_bytes(), told := []))
+    assert {(r.user, r.line, r.host, r.service, r.time_ns) for r in found} == {
+        ("alice", "pts/0", "192.0.2.5", "sshd", 1_700_000_000 * NS), ("root", "tty1", None, "login",
+                                                                      1_700_000_100 * NS)}
+    assert told == []
+    list(linuxlogs.read_lastlog2(b"SQLite format 3\0" + bytes(200), told := []))
+    list(linuxlogs.read_lastlog2(b"junk", told))
+    assert len(told) == 2
+
+
+def _index(tmp_path, contents: dict[str, bytes], dirs=()):
+    rows = [("/", None, "", "dir", 0, 1, 0)]
+    for folder in dirs:
+        rows.append((folder, folder.rsplit("/", 1)[0] or "/", folder.rsplit("/", 1)[1], "dir", 0, 2 + len(rows), 0))
+    for path, data in contents.items():
+        parent, name = path.rsplit("/", 1)
+        rows.append((path, parent or "/", name, "file", len(data), 10 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    return ix
+
+
+def _session(ix, fs_type="ext"):
+    return types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                 volume=types.SimpleNamespace(fs_type=fs_type, label="0"))
+
+
+def test_the_logins_command_over_an_index(tmp_path, monkeypatch):
+    wtmp = _utmp(7, "alice", "pts/0", "203.0.113.9", sec=1_600_000_000, addr=bytes([203, 0, 113, 9]))
+    contents = {"/var/log/wtmp": wtmp + b"\x01\x02",
+                "/var/log/wtmp.1.gz": gzip.compress(_utmp(2, "reboot", "~", "5.15", sec=1_590_000_000)),
+                "/var/log/btmp": _utmp(6, "admin", "ssh:notty", "198.51.100.66", sec=1_600_000_500),
+                "/var/log/lastlog": bytes(292 * 3) + _lastlog(1_600_000_000, "pts/0", "203.0.113.9"),
+                "/var/log/syslog": b"not a login file",
+                "/var/log/btmp.1.gz": b"not gzip"}
+    ix = _index(tmp_path, contents, dirs=("/var", "/var/log"))
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    result = ops.run_logins(_session(ix), types.SimpleNamespace(path=None), lambda m: None)
+    found = list(result.rows)
+    assert [(r["file"], r["type"], r["user"] or r["uid"]) for r in found] == [
+        ("/var/log/btmp", "LOGIN_PROCESS", "admin"), ("/var/log/lastlog", "LASTLOG", 3),
+        ("/var/log/wtmp", "USER_PROCESS", "alice"), ("/var/log/wtmp.1.gz", "BOOT_TIME", "reboot")]
+    assert found[2]["address"] == "203.0.113.9" and found[2]["time"] == "2020-09-13T12:26:40.0000000Z"
+    assert result.summary == {"files": 5, "records": 4, "problems": 2}
+    assert any("/var/log/wtmp: the last 2 bytes" in n for n in result.notes)
+    assert any("/var/log/btmp.1.gz: not read" in n for n in result.notes)
+    csv_text = "".join(result.renderers["csv"](found, {}))
+    assert csv_text.splitlines()[0] == ",".join(ops.LOGIN_COLUMNS)
+    one = ops.run_logins(_session(ix), types.SimpleNamespace(path=["/var/log/btmp", "/nope"]), lambda m: None)
+    assert [r["user"] for r in one.rows] == ["admin"] and "not found: /nope" in one.notes
+
+
+# -- passwd, shadow, group, sudoers -------------------------------------------------------------------------------
+
+SALT, HASH = "Qx7salTsalt9", "Zk3hash" + "H" * 79
+PASSWD = ("root:x:0:0:root:/root:/bin/bash\n"
+          "daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n"
+          "alice:x:1000:1000:Alice,,,:/home/alice:/bin/bash\n"
+          "bob:x:1001:1001::/home/bob:/bin/sh\n"
+          "carol:x:1002:1002::/home/carol:/bin/zsh\n"
+          "dave:x:1003:1003::/home/dave:/bin/bash\n"
+          "old:" + "abcdefghijklm" + ":1004:100::/home/old:/bin/sh\n"
+          "broken line\n")
+SHADOW = (f"root:!$6${SALT}${HASH}:18000:0:99999:7:::\n"
+          "daemon:*:18000:0:99999:7:::\n"
+          f"alice:$y$j9T${SALT}${HASH}:19000:0:99999:7::20000:\n"
+          f"bob:$2b$12${SALT}{HASH}:0::::::\n"
+          "carol::19500:0:99999:7:::\n"
+          f"dave:$5$rounds=5000${SALT}${HASH}:19100:1:90:14:30::\n"
+          f"ghost:$1${SALT}${HASH}:1:::::\n")
+GROUP = "root:x:0:\nsudo:x:27:alice\nalice:x:1000:\nbob:x:1001:\nadm:x:4:bob,alice\nwheel:x:10:dave\n"
+SUDOERS = ("Defaults env_reset\n"
+           "# a comment\n"
+           "User_Alias OPS = bob, \\\n   carol\n"
+           "root ALL=(ALL:ALL) ALL\n"
+           "%sudo ALL=(ALL:ALL) ALL   # admins\n"
+           "OPS ALL = (root) NOPASSWD: /usr/bin/systemctl\n"
+           "#includedir /etc/sudoers.d\n"
+           "@include extra\n")
+
+
+def _etc(tmp_path, monkeypatch, extra=None):
+    contents = {"/etc/passwd": PASSWD.encode(), "/etc/shadow": SHADOW.encode(), "/etc/group": GROUP.encode(),
+                "/etc/sudoers": SUDOERS.encode(),
+                "/etc/sudoers.d/90-dave": b"dave ALL=(ALL) NOPASSWD: ALL\n#include /etc/sudoers\n",
+                "/etc/sudoers.d/README": b"# no rules\n",
+                "/etc/sudoers.d/skip.bak": b"carol ALL=(ALL) ALL\n",
+                "/etc/sudoers.d/skip~": b"carol ALL=(ALL) ALL\n",
+                "/etc/extra": b"%#1001 ALL=(ALL) /bin/ls\n"}
+    contents.update(extra or {})
+    ix = _index(tmp_path, contents, dirs=("/etc", "/etc/sudoers.d"))
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    return ix
+
+
+def test_linux_accounts_never_show_a_hash_or_salt(tmp_path, monkeypatch):
+    ix = _etc(tmp_path, monkeypatch)
+    found = winsys.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)
+    assert len(found) == 1 and found[0]["system"] == "linux"
+    finding = found[0]
+    text = json.dumps(found) + "\n".join(cli.accounts_lines(finding))
+    for secret in (SALT, HASH, HASH[:20], "abcdefghijklm", "rounds=5000", "j9T"):
+        assert secret not in text
+    users = {u["name"]: u for u in finding["users"]}
+    assert users["root"]["password"] | {} == {**users["root"]["password"], "algorithm": "sha512crypt",
+                                               "locked": True, "empty": False}
+    assert users["daemon"]["password"]["set"] is False and users["daemon"]["password"]["locked"] is True
+    assert users["daemon"]["login_shell"] is False and users["root"]["login_shell"] is True
+    alice = users["alice"]["password"]
+    assert (alice["algorithm"], alice["last_change"], alice["expires"]) == ("yescrypt", "2022-01-08", "2024-10-04")
+    assert users["bob"]["password"]["algorithm"] == "bcrypt" and users["bob"]["password"]["must_change"] is True
+    assert users["carol"]["password"]["empty"] is True
+    dave = users["dave"]["password"]
+    assert (dave["algorithm"], dave["min_days"], dave["max_days"], dave["warn_days"], dave["inactive_days"]) == \
+        ("sha256crypt", 1, 90, 14, 30)
+    assert users["old"]["password"] == {"source": "passwd", "algorithm": "DES crypt", "locked": False,
+                                        "empty": False, "set": True}
+    assert users["alice"]["groups"] == ["alice", "sudo", "adm"] and users["alice"]["gecos"] == "Alice,,,"
+    assert any("shadow names ghost" in n for n in finding["notes"])
+    assert any("passwd line 8" in n for n in finding["notes"])
+    lines = cli.accounts_lines(finding)
+    assert "  password:         sha512crypt, locked  (from shadow)" in lines
+    assert "  password:         empty (no password)  (from shadow)" in lines
+
+
+def test_sudo_rules_with_aliases_groups_and_includes(tmp_path, monkeypatch):
+    ix = _etc(tmp_path, monkeypatch)
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    assert finding["sudoers"] == ["/etc/sudoers", "/etc/sudoers.d/90-dave", "/etc/sudoers.d/README", "/etc/extra"]
+    users = {u["name"]: u for u in finding["users"]}
+    rules = lambda name: [(r["rule"], r["nopasswd"]) for r in users[name]["sudo"]]   # noqa: E731
+    assert rules("root") == [("ALL=(ALL:ALL) ALL", False)]
+    assert rules("alice") == [("ALL=(ALL:ALL) ALL", False)]                 # %sudo, with the comment cut
+    assert rules("bob") == [("ALL = (root) NOPASSWD: /usr/bin/systemctl", True), ("ALL=(ALL) /bin/ls", False)]
+    assert rules("carol") == [("ALL = (root) NOPASSWD: /usr/bin/systemctl", True)]   # the alias's second line
+    assert rules("dave") == [("ALL=(ALL) NOPASSWD: ALL", True)]
+    assert users["dave"]["sudo"][0]["file"] == "/etc/sudoers.d/90-dave"
+
+
+def test_hostile_etc_files_do_not_raise(tmp_path, monkeypatch):
+    rng = random.Random(5)
+    junk = bytes(rng.getrandbits(8) for _ in range(5000))
+    deep = {f"/etc/s{i}": f"@include /etc/s{i + 1}\nu{i} ALL=ALL\n".encode() for i in range(40)}
+    ix = _etc(tmp_path, monkeypatch, {"/etc/passwd": junk + b"\nx:y:99999999999999999999:-1:::\n::::::\n",
+                                      "/etc/shadow": b"a:$$:\nb:$verylongidentifier$x$y:abc:::::99999999999999:\n"
+                                                     b"c\n:\n" + junk,
+                                      "/etc/group": junk + b"\n::\n",
+                                      "/etc/sudoers": b"@include /etc/s0\n=\n\\\n" + junk, **deep})
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    assert len(finding["sudoers"]) == 1 + linuxusers.MAX_INCLUDE_DEPTH
+    assert any("nested more than" in n for n in finding["notes"])
+    cli.accounts_lines(finding)
+    shadow = linuxusers.parse_shadow("b:$verylongidentifier$x$y:abc:::::99999999:\n", [])
+    assert shadow["b"]["algorithm"] == "unrecognized" and shadow["b"]["expires"].startswith("(out of range")
+    assert "verylongidentifier" not in json.dumps(shadow)
+
+
+def test_no_linux_root_means_no_linux_finding(tmp_path, monkeypatch):
+    ix = _index(tmp_path, {"/readme.txt": b"x"})
+    assert linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix) == []
+
+
+# -- ext owner and mode -------------------------------------------------------------------------------------------
+
+def _ext_image(tmp_path, patch=None):
+    from dissect.extfs import ExtFS
+
+    data = bytearray(gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes()))
+    if patch:
+        fs = ExtFS(io.BytesIO(bytes(data)))
+        number = fs.get("/home/alice/notes.txt").inum
+        group, slot = divmod(number - 1, fs.sb.s_inodes_per_group)
+        at = fs._read_group_desc(group).bg_inode_table_lo * fs.block_size + slot * fs.sb.s_inode_size
+        patch(data, at)
+    path = tmp_path / "linux.img"
+    path.write_bytes(bytes(data))
+    return path
+
+
+def _ext_volume(tmp_path, patch=None):
+    from cdexp import index
+    from cdexp.blob import LocalDisk
+    from cdexp.disk import get_volume
+
+    disk = LocalDisk(str(_ext_image(tmp_path, patch)))
+    volume = get_volume(disk, "0")
+    index.build_index(volume, disk, tmp_path / "index.sqlite", log=lambda *_: None)
+    return volume, disk, index.open_index(tmp_path / "index.sqlite")
+
+
+def test_ext_owner_mode_and_names(tmp_path):
+    volume, disk, ix = _ext_volume(tmp_path)
+    assert volume.fs_type == "ext"
+    owner = linuxusers.ext_owner(volume, disk, ix, ix.lookup("/home/alice/notes.txt"))
+    assert owner == {"uid": 501, "gid": 0, "mode": "4750", "permissions": "-rwsr-x---", "file_type": "file",
+                     "links": 1, "dtime": None, "user": "alice", "group": "root"}
+    folder = linuxusers.ext_owner(volume, disk, ix, ix.lookup("/etc"))
+    assert (folder["permissions"], folder["file_type"], folder["links"]) == ("drwxr-xr-x", "directory", 2)
+    plain = linuxusers.ext_owner(volume, disk, ix, ix.lookup("/var/log/plain.txt"))
+    assert plain["mode"] == "0640"
+    accounts = linuxusers.find_accounts(volume, disk, ix)[0]
+    assert [(u["name"], u["groups"]) for u in accounts["users"]] == [("root", ["root"]), ("alice", ["staff", "sudo"])]
+    assert linuxusers.ext_owner(types.SimpleNamespace(fs_type="ntfs"), disk, ix, ix.lookup("/etc")) is None
+
+
+def test_ext_owner_32_bit_ids_and_dtime(tmp_path):
+    def patch(data, at):
+        struct.pack_into("<I", data, at + 0x14, 1_600_000_000)      # i_dtime
+        struct.pack_into("<HH", data, at + 0x78, 0x0001, 0x0002)    # i_uid_high, i_gid_high
+
+    volume, disk, ix = _ext_volume(tmp_path, patch)
+    owner = linuxusers.ext_owner(volume, disk, ix, ix.lookup("/home/alice/notes.txt"))
+    assert (owner["uid"], owner["gid"], owner["dtime"], owner["user"]) == (0x10000 + 501, 0x20000, 1_600_000_000,
+                                                                           None)
+
+
+def test_gui_kind_and_features():
+    from cdexp.gui import analysis, server
+
+    assert analysis.KINDS["logins"][0] is None
+    assert {"logins", "linux-accounts", "ext-owner"} <= set(server.FEATURES)

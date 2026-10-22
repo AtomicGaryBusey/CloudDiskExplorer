@@ -1,0 +1,364 @@
+"""Linux accounts from /etc/passwd, /etc/shadow, /etc/group and /etc/sudoers, and the owner and mode of an ext inode.
+
+From shadow only what the password field says about the password is kept: the hash algorithm (from its `$id$`
+prefix), whether the account is locked (`!` or `*`) and whether the password is empty, with the day fields (last
+change, minimum, maximum, warning, inactive, expiry). **The hash and its salt are never read into the output**, as
+the SAM reader never reads Windows' hashes.
+
+Sudoers: user specifications (who, on which hosts, as whom, which commands, NOPASSWD), User_Alias expansion, and the
+`#include`, `@include`, `#includedir` and `@includedir` directives, followed to a fixed depth and file count.
+
+Read from the evidence as files; nothing here writes.
+"""
+
+from __future__ import annotations
+
+import re
+import stat as statmod
+from datetime import date, timedelta
+
+from . import files
+
+MAX_ETC_FILE = 4 << 20       # /etc/passwd, shadow, group, a sudoers file: larger is not read
+MAX_ACCOUNTS = 100_000
+MAX_SUDOERS_FILES = 64
+MAX_INCLUDE_DEPTH = 8
+MAX_SUDO_RULES = 10_000
+ALGORITHMS = {"1": "md5crypt", "2": "bcrypt", "2a": "bcrypt", "2b": "bcrypt", "2x": "bcrypt", "2y": "bcrypt",
+              "3": "NT hash", "5": "sha256crypt", "6": "sha512crypt", "7": "scrypt", "y": "yescrypt",
+              "gy": "gost-yescrypt", "md5": "Sun md5crypt", "sha1": "sha1crypt (NetBSD)"}
+_ID = re.compile(r"\$([A-Za-z0-9]{1,8})\$")
+_DES = re.compile(r"[./0-9A-Za-z]{13}")
+_BSDI = re.compile(r"_[./0-9A-Za-z]{19}")
+NO_LOGIN_SHELLS = ("/nologin", "/false", "/sync", "/halt", "/shutdown")
+EPOCH_DATE = date(1970, 1, 1)
+
+
+# -- the files ------------------------------------------------------------------------------------------------------
+
+def _lines(text: str):
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.strip() and not line.lstrip().startswith("#"):
+            yield number, line
+
+
+def _int(text: str) -> int | None:
+    text = text.strip()
+    return int(text) if text.isdigit() and len(text) <= 12 else None
+
+
+def parse_passwd(text: str, notes: list[str]) -> list[dict]:
+    users = []
+    for number, line in _lines(text):
+        fields = line.split(":")
+        if len(fields) < 7:
+            notes.append(f"passwd line {number}: {len(fields)} fields, not 7; skipped")
+            continue
+        if len(users) >= MAX_ACCOUNTS:
+            notes.append(f"more than {MAX_ACCOUNTS} accounts; the rest not read")
+            break
+        name, password, uid, gid, gecos, home, shell = fields[:7]
+        user = {"name": name, "uid": _int(uid), "gid": _int(gid), "gecos": gecos or None, "home": home or None,
+                "shell": shell or None, "line": number}
+        user["password"] = password_info(password, "passwd") if password not in ("x", "*x") else None
+        users.append(user)
+    return users
+
+
+def password_info(field: str, source: str) -> dict:
+    """What a password field says, without the hash: the algorithm, locked, empty. The field itself is not kept."""
+    info = {"source": source, "algorithm": None, "locked": False, "empty": False, "set": True}
+    rest = field
+    if rest.startswith(("!", "*")):
+        info["locked"] = True
+        rest = rest.lstrip("!*")
+    if field == "":
+        info["empty"] = True        # no password: a login without one, where PAM allows it (nullok)
+        info["set"] = False
+        return info
+    if rest == "":
+        info["set"] = False         # "!" or "*" alone: never had a password, or one cannot be used
+        return info
+    found = _ID.match(rest)
+    if found:
+        ident = found.group(1)
+        info["algorithm"] = ALGORITHMS.get(ident, f"unknown (${ident}$)")
+    elif _DES.fullmatch(rest):
+        info["algorithm"] = "DES crypt"
+    elif _BSDI.fullmatch(rest):
+        info["algorithm"] = "BSDi extended DES"
+    else:
+        info["algorithm"] = "unrecognized"
+    return info
+
+
+def _day(text: str) -> str | None:
+    days = _int(text)
+    if days is None:
+        return None
+    try:
+        return (EPOCH_DATE + timedelta(days=days)).isoformat()
+    except OverflowError:
+        return f"(out of range: day {days})"
+
+
+def parse_shadow(text: str, notes: list[str]) -> dict[str, dict]:
+    """name -> what shadow says of the account's password, never the hash."""
+    found = {}
+    for number, line in _lines(text):
+        fields = line.split(":")
+        if len(fields) < 2:
+            notes.append(f"shadow line {number}: no password field; skipped")
+            continue
+        if len(found) >= MAX_ACCOUNTS:
+            break
+        fields += [""] * (9 - len(fields))
+        info = password_info(fields[1], "shadow")
+        changed = _int(fields[2])
+        info.update(last_change=_day(fields[2]), must_change=changed == 0, min_days=_int(fields[3]),
+                    max_days=_int(fields[4]), warn_days=_int(fields[5]), inactive_days=_int(fields[6]),
+                    expires=_day(fields[7]))
+        found[fields[0]] = info
+    return found
+
+
+def parse_group(text: str, notes: list[str]) -> list[dict]:
+    groups = []
+    for number, line in _lines(text):
+        fields = line.split(":")
+        if len(fields) < 3:
+            notes.append(f"group line {number}: {len(fields)} fields, not 4; skipped")
+            continue
+        if len(groups) >= MAX_ACCOUNTS:
+            break
+        members = [m.strip() for m in (fields[3] if len(fields) > 3 else "").split(",") if m.strip()]
+        groups.append({"name": fields[0], "gid": _int(fields[2]), "members": members[:MAX_ACCOUNTS]})
+    return groups
+
+
+_INCLUDE = re.compile(r"[#@](include|includedir)\s+(\S.*)$")
+_ALIAS = re.compile(r"(User|Runas|Host|Cmnd|Cmd)_Alias\s+(.*)$")
+
+
+def _sudo_lines(text: str):
+    """Logical lines (backslash continuations joined) with comments removed, keeping #include and #uid."""
+    joined, start = "", None
+    for number, raw in enumerate(text.splitlines(), 1):
+        if start is None:
+            start = number
+        if raw.endswith("\\"):
+            joined += raw[:-1] + " "
+            continue
+        line, joined = (joined + raw).strip(), ""
+        first = start
+        start = None
+        if not line:
+            continue
+        if _INCLUDE.match(line):
+            yield first, line
+            continue
+        if line.startswith("#") and not re.match(r"#\d", line):
+            continue
+        cut = re.search(r"(?<!\\)\s#(?!\d)", line)
+        yield first, (line[:cut.start()] if cut else line).strip()
+
+
+def parse_sudoers(text: str, path: str, rules: list[dict], aliases: dict, includes: list[tuple[str, str]],
+                  notes: list[str]) -> None:
+    """Add a sudoers file's user specifications to `rules`, its User_Alias definitions to `aliases`, and its
+    include directives to `includes` as (directive, target)."""
+    for number, line in _sudo_lines(text):
+        found = _INCLUDE.match(line)
+        if found:
+            includes.append((found.group(1), found.group(2).strip().strip('"')))
+            continue
+        if line.startswith("Defaults"):
+            continue
+        alias = _ALIAS.match(line)
+        if alias:
+            if alias.group(1) == "User":
+                for part in alias.group(2).split(":"):
+                    name, _, members = part.partition("=")
+                    aliases[name.strip()] = [m.strip() for m in members.split(",") if m.strip()]
+            continue
+        who, _, rest = line.partition(" ")
+        if "=" not in rest:
+            notes.append(f"{path} line {number}: not a user specification; skipped")
+            continue
+        # "alice, %wheel ALL=..." : the user list can hold spaces after commas
+        while who.endswith(",") and rest:
+            more, _, rest = rest.lstrip().partition(" ")
+            who += more
+        if len(rules) >= MAX_SUDO_RULES:
+            notes.append(f"more than {MAX_SUDO_RULES} sudo rules; the rest not read")
+            return
+        rules.append({"file": path, "line": number, "who": [w.strip() for w in who.split(",") if w.strip()],
+                      "rule": rest.strip(), "nopasswd": "NOPASSWD:" in rest})
+
+
+def sudo_for(user: dict, groups: list[str], rules: list[dict], aliases: dict) -> list[dict]:
+    """The rules that name this account: by name, #uid, %group (or %#gid), ALL, or a User_Alias of these."""
+    names = {user["name"], "ALL"}
+    if user.get("uid") is not None:
+        names.add(f"#{user['uid']}")
+    names |= {f"%{g}" for g in groups}
+    if user.get("gid") is not None:
+        names.add(f"%#{user['gid']}")
+    expanded = set(names)
+    for _ in range(4):   # aliases of aliases, a few levels deep
+        expanded |= {alias for alias, members in aliases.items() if expanded & set(members)}
+    return [r for r in rules if any(w in expanded and not w.startswith("!") for w in r["who"])]
+
+
+# -- from a volume --------------------------------------------------------------------------------------------------
+
+def _row(index, path: str):
+    rows = [row for row in index.lookup_all(path) if not row["deleted"]]
+    return rows[0] if rows else None
+
+
+def _read_text(volume, disk, row, notes: list[str]) -> str | None:
+    if row is None or row["kind"] != "file":
+        return None
+    if (row["size"] or 0) > MAX_ETC_FILE:
+        notes.append(f"{row['path']}: {row['size']} bytes, larger than {MAX_ETC_FILE}; not read")
+        return None
+    try:
+        return b"".join(files.stream(volume, disk, row)).decode("utf-8", "replace")
+    except Exception as exc:
+        notes.append(f"{row['path']}: not read: {str(exc)[:200]}")
+        return None
+
+
+def read_sudoers(volume, disk, index, notes: list[str]) -> tuple[list[dict], dict, list[str]]:
+    rules, aliases, read = [], {}, []
+    queue = [("/etc/sudoers", 0)]
+    seen = set()
+    while queue:
+        path, depth = queue.pop(0)
+        if path in seen:
+            continue
+        seen.add(path)
+        if len(read) >= MAX_SUDOERS_FILES:
+            notes.append(f"more than {MAX_SUDOERS_FILES} sudoers files; {path} and the rest not read")
+            break
+        text = _read_text(volume, disk, _row(index, path), notes)
+        if text is None:
+            if path != "/etc/sudoers":
+                notes.append(f"sudoers include {path} not on this volume")
+            continue
+        read.append(path)
+        includes = []
+        parse_sudoers(text, path, rules, aliases, includes, notes)
+        for directive, target in includes:
+            if depth + 1 > MAX_INCLUDE_DEPTH:
+                notes.append(f"{path}: includes nested more than {MAX_INCLUDE_DEPTH} deep; {target} not read")
+                continue
+            target = target.replace("%h", "")   # sudo's host-name escape: not known offline
+            if not target.startswith("/"):
+                target = path.rsplit("/", 1)[0] + "/" + target
+            if directive == "include":
+                queue.append((target, depth + 1))
+            else:
+                folder = _row(index, target)
+                if folder is None or folder["kind"] != "dir":
+                    continue
+                # sudo skips names that end in ~ or hold a dot (editor backups, package leftovers)
+                names = sorted(r["name"] for r in index.children(folder["path"], include_deleted=False)
+                               if r["kind"] == "file" and not r["name"].endswith("~") and "." not in r["name"])
+                queue.extend((f"{folder['path']}/{n}", depth + 1) for n in names[:MAX_SUDOERS_FILES])
+    return rules, aliases, read
+
+
+def find_accounts(volume, disk, index) -> list[dict]:
+    """The accounts of a Linux root on the volume (/etc/passwd), with shadow, group and sudoers; [] if none."""
+    passwd_row = _row(index, "/etc/passwd")
+    shadow_row = _row(index, "/etc/shadow")
+    if passwd_row is None and shadow_row is None:
+        return []
+    notes: list[str] = []
+    passwd = _read_text(volume, disk, passwd_row, notes)
+    shadow_text = _read_text(volume, disk, shadow_row, notes)
+    group_text = _read_text(volume, disk, _row(index, "/etc/group"), notes)
+    users = parse_passwd(passwd, notes) if passwd is not None else []
+    shadow = parse_shadow(shadow_text, notes) if shadow_text is not None else {}
+    groups = parse_group(group_text, notes) if group_text is not None else []
+    rules, aliases, sudoers = read_sudoers(volume, disk, index, notes)
+    by_gid = {g["gid"]: g["name"] for g in groups if g["gid"] is not None}
+    for user in users:
+        if user["name"] in shadow:
+            user["password"] = shadow[user["name"]]
+        elif user["password"] is None and shadow_text is not None:
+            user["notes"] = ["passwd says the password is in shadow, which has no line for this account"]
+        member_of = [by_gid.get(user["gid"])] if by_gid.get(user["gid"]) else []
+        member_of += [g["name"] for g in groups if user["name"] in g["members"] and g["name"] not in member_of]
+        user["primary_group"] = by_gid.get(user["gid"])
+        user["groups"] = member_of
+        user["login_shell"] = bool(user["shell"]) and not user["shell"].endswith(NO_LOGIN_SHELLS)
+        user["sudo"] = [{"file": r["file"], "line": r["line"], "rule": r["rule"], "nopasswd": r["nopasswd"]}
+                        for r in sudo_for(user, member_of, rules, aliases)]
+        user.setdefault("notes", [])
+    known = {u["name"] for u in users}
+    for name in shadow:
+        if name not in known:
+            notes.append(f"shadow names {name}, which passwd does not")
+    if passwd_row is not None and passwd is None:
+        notes.append("/etc/passwd not read")
+    return [{"system": "linux", "artifact": passwd_row["path"] if passwd_row else None, "location": None,
+             "shadow": shadow_row["path"] if shadow_row else None, "sudoers": sudoers, "users": users,
+             "groups": groups, "sudo_rules": len(rules), "notes": notes}]
+
+
+# -- ext inode owner and mode ---------------------------------------------------------------------------------------
+
+def mode_text(mode: int) -> str:
+    """ls -l's ten characters for an st_mode (file type, then rwx with setuid, setgid and sticky)."""
+    return statmod.filemode(mode)
+
+
+FILE_TYPES = {statmod.S_IFREG: "file", statmod.S_IFDIR: "directory", statmod.S_IFLNK: "symlink",
+              statmod.S_IFCHR: "character device", statmod.S_IFBLK: "block device", statmod.S_IFIFO: "fifo",
+              statmod.S_IFSOCK: "socket"}
+
+
+def ext_inode_owner(raw) -> dict:
+    """Owner, group, mode, links and dtime from dissect.extfs's raw inode struct (`INode.inode`)."""
+    mode = raw.i_mode
+    uid = raw.i_uid | (getattr(raw, "i_uid_high", 0) or 0) << 16
+    gid = raw.i_gid | (getattr(raw, "i_gid_high", 0) or 0) << 16
+    return {"uid": uid, "gid": gid, "mode": f"{mode & 0o7777:04o}", "permissions": mode_text(mode),
+            "file_type": FILE_TYPES.get(statmod.S_IFMT(mode), f"unknown ({statmod.S_IFMT(mode):#o})"),
+            "links": raw.i_links_count, "dtime": raw.i_dtime or None}
+
+
+def names(volume, disk, index) -> tuple[dict, dict]:
+    """uid -> user name and gid -> group name from the volume's /etc/passwd and /etc/group ({} where absent)."""
+    notes: list[str] = []
+    users, groups = {}, {}
+    text = _read_text(volume, disk, _row(index, "/etc/passwd"), notes)
+    for user in parse_passwd(text, notes) if text else []:
+        if user["uid"] is not None:
+            users.setdefault(user["uid"], user["name"])
+    text = _read_text(volume, disk, _row(index, "/etc/group"), notes)
+    for group in parse_group(text, notes) if text else []:
+        if group["gid"] is not None:
+            groups.setdefault(group["gid"], group["name"])
+    return users, groups
+
+
+def ext_owner(volume, disk, index, row) -> dict | None:
+    """The `owner` of an ext entry, read from its inode on demand: uid and gid with their names from the volume's
+    /etc/passwd and /etc/group, mode, permissions, links, dtime. None when the inode cannot be read."""
+    if volume.fs_type != "ext" or row["ref"] is None:
+        return None
+    try:
+        info = ext_inode_owner(volume.fs.get_inode(row["ref"]).inode)
+    except Exception:
+        return None
+    try:
+        users, groups = names(volume, disk, index)
+    except Exception:
+        users, groups = {}, {}
+    info["user"] = users.get(info["uid"])
+    info["group"] = groups.get(info["gid"])
+    return info

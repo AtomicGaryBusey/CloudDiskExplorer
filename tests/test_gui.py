@@ -249,6 +249,7 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
     assert detail.pop("on") is None  # likewise: the volume holding it, on a merged Mac volume only
     assert detail.pop("zone") is None  # likewise: the zone of record (a FAT stick: none until the examiner sets one)
     assert detail.pop("file_type") == "text" and detail.pop("type_mismatch") is None   # likewise: what it is
+    assert detail.pop("owner") is None  # likewise: an ext inode's uid, gid and mode (FAT: none)
     assert detail == hello
     server.json("GET", vol_url("t", label, "entry", path="/missing"), expect=404)
 

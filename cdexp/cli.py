@@ -1684,6 +1684,19 @@ def cmd_stat(args):
         fields.extend(_dedup_fields(session, row))
     for name, size in json.loads(row["streams"] or "{}").items():
         fields.append((f"stream :{_printable(name)}", size))
+    if session.volume.fs_type == "ext":
+        from . import linuxusers
+
+        owner = linuxusers.ext_owner(session.volume, session.disk, session.index, row)
+        if owner:
+            reused = "  (the inode is read as it is now: a deleted entry's may hold another file)" \
+                if row["deleted"] else ""
+            fields.append(("owner", f"{owner['uid']}" + (f" ({owner['user']})" if owner["user"] else "")))
+            fields.append(("group", f"{owner['gid']}" + (f" ({owner['group']})" if owner["group"] else "")))
+            fields.append(("mode", f"{owner['permissions']} ({owner['mode']}, {owner['file_type']}){reused}"))
+            fields.append(("links", owner["links"]))
+            if owner["dtime"]:
+                fields.append(("deleted at", f"{_time(owner['dtime'] * 1_000_000_000)} (i_dtime)"))
     if session.volume.fs_type == "ntfs":
         from . import ntfsmeta
 
@@ -2109,8 +2122,51 @@ def _replay_line(finding: dict) -> list[str]:
             + [f"note:            {_printable(n)}" for n in replay["notes"]])
 
 
+def linux_accounts_lines(finding: dict) -> list[str]:
+    """A Linux `accounts` finding (linuxusers.py) as text lines: never a password hash, only its algorithm."""
+    lines = [f"passwd:          {_printable(finding['artifact'] or '-')}"
+             + (f", shadow {_printable(finding['shadow'])}" if finding.get("shadow") else ", no shadow")]
+    if finding.get("error"):
+        return lines + [f"error:           {_printable(finding['error'])}"]
+    lines.append(f"sudoers:         {_printable(', '.join(finding['sudoers'])) or '-'} ({finding['sudo_rules']} "
+                 f"rule(s))")
+    for user in finding["users"]:
+        lines.append(f"account {user['uid'] if user['uid'] is not None else '?'}: {_printable(user['name'])}"
+                     + (f"  ({_printable(user['gecos'])})" if user.get("gecos") else ""))
+        lines.append(f"  group:            {user['gid'] if user['gid'] is not None else '?'}"
+                     + (f" ({_printable(user['primary_group'])})" if user.get("primary_group") else ""))
+        lines.append(f"  groups:           {_printable(', '.join(user['groups'])) or '-'}")
+        lines.append(f"  home, shell:      {_printable(user['home'] or '-')}, {_printable(user['shell'] or '-')}"
+                     + ("" if user["login_shell"] else "  (no login shell)"))
+        password = user.get("password")
+        if password:
+            state = ("empty (no password)" if password["empty"] else
+                     ", ".join(filter(None, [password["algorithm"] or "none set",
+                                             "locked" if password["locked"] else None])))
+            lines.append(f"  password:         {state}  (from {password['source']})")
+            if password.get("last_change") or password.get("must_change"):
+                lines.append(f"  changed:          {password['last_change'] or '-'}"
+                             + ("  (must change at next login)" if password.get("must_change") else ""))
+            ages = ", ".join(f"{label} {password[key]}" for key, label in (
+                ("min_days", "min"), ("max_days", "max"), ("warn_days", "warn"), ("inactive_days", "inactive"))
+                if password.get(key) is not None)
+            if ages:
+                lines.append(f"  ageing (days):    {ages}")
+            if password.get("expires"):
+                lines.append(f"  expires:          {password['expires']}")
+        for rule in user["sudo"]:
+            lines.append(f"  sudo:             {_printable(rule['rule'])}  ({_printable(rule['file'])}:{rule['line']}"
+                         + (", NOPASSWD" if rule["nopasswd"] else "") + ")")
+        lines += [f"  note:             {_printable(n)}" for n in user.get("notes", [])]
+    lines.append(f"groups:          {len(finding['groups'])}")
+    lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
+    return lines
+
+
 def accounts_lines(finding: dict) -> list[str]:
     """An `accounts` finding as text lines."""
+    if finding.get("system") == "linux":
+        return linux_accounts_lines(finding)
     lines = _hive_header(finding)
     if finding.get("error"):
         return lines
@@ -2254,10 +2310,11 @@ def _registry_view(args, find, lines, what: str):
 
 
 def cmd_accounts(args):
-    """The local accounts and groups in each Windows installation's SAM hive on a volume."""
+    """The local accounts and groups in each Windows installation's SAM hive on a volume, and a Linux root's
+    /etc/passwd, shadow, group and sudoers."""
     from . import winsys
 
-    _registry_view(args, winsys.find_accounts, accounts_lines, "SAM hive (.../System32/config/SAM)")
+    _registry_view(args, winsys.find_accounts, accounts_lines, "SAM hive (.../System32/config/SAM) or /etc/passwd")
 
 
 def cmd_network(args):
@@ -2964,6 +3021,12 @@ def cmd_exif(args):
 
     session = Session(args)
     _emit(ops.run_exif(session, args, log), args.format, args.output)
+def cmd_logins(args):
+    """Linux login records: utmp, wtmp, btmp, lastlog, lastlog2 (see ops.run_logins)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_logins(session, args, log), args.format, args.output)
     session.close()
 
 
@@ -4199,7 +4262,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("accounts", cmd_accounts, "Windows local accounts and groups from the SAM hive: names, SIDs, "
-                                               "logon times and counts, flags (never password hashes)")
+                                               "logon times and counts, flags; and Linux accounts from /etc/passwd, "
+                                               "shadow, group and sudoers: uid, groups, shell, sudo rules, the "
+                                               "password's algorithm and ageing (never password hashes)")
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("network", cmd_network, "Windows computer name, network adapters (addresses, DHCP leases, "
@@ -4311,6 +4376,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("recycle-bin", cmd_recycle_bin, "the Recycle Bin's records (INFO2 to Windows XP, $I from Vista): "
                                                      "each deleted item's original path, when it was deleted, its "
                                                      "size, and whether the item is still beside it")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("logins", cmd_logins, "Linux login records: utmp, wtmp and btmp (logins, logouts, boots, "
+                                           "failed logins: user, terminal, host, IPv4 or IPv6 address, UTC time) "
+                                           "and lastlog and lastlog2 (each account's last login)")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a login record file, or a folder for those in it "
+                                                           "(default /var/log/wtmp*, btmp*, /var/run/utmp, "
+                                                           "/run/utmp, /var/log/lastlog, "
+                                                           "/var/lib/lastlog/lastlog2.db)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

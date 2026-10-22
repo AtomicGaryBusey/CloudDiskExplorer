@@ -544,7 +544,8 @@ def _each_installation(index, name: str):
 
 
 def find_accounts(volume, disk, index) -> list[dict]:
-    """The accounts in every SAM hive on the volume; an unreadable hive is one error finding, not a failure."""
+    """The accounts in every SAM hive on the volume, and of a Linux root's /etc/passwd (linuxusers.py); an unreadable
+    hive is one error finding, not a failure."""
     found = []
     rows, more = _each_installation(index, "sam")
     for row, where in rows:
@@ -559,6 +560,13 @@ def find_accounts(volume, disk, index) -> list[dict]:
         found.append({"artifact": None, "location": "elsewhere",
                       "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SAM; only the "
                                f"first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
+    from . import linuxusers
+
+    try:   # a Linux root on the same volume: /etc/passwd, shadow, group, sudoers (never the hashes)
+        found += linuxusers.find_accounts(volume, disk, index)
+    except Exception as exc:   # crafted text can fail anywhere in the parser
+        found.append({"system": "linux", "artifact": "/etc/passwd", "location": None,
+                      "error": f"/etc/passwd: {type(exc).__name__}: {str(exc)[:200]}"})
     return found
 
 
