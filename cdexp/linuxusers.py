@@ -139,6 +139,7 @@ def parse_group(text: str, notes: list[str]) -> list[dict]:
 
 
 _INCLUDE = re.compile(r"[#@](include|includedir)\s+(\S.*)$")
+_USER_SPEC = re.compile(r"((?:[^\s,]+\s*,\s*)*[^\s,]+)\s+(.+)$")
 _ALIAS = re.compile(r"(User|Runas|Host|Cmnd|Cmd)_Alias\s+(.*)$")
 
 
@@ -183,14 +184,12 @@ def parse_sudoers(text: str, path: str, rules: list[dict], aliases: dict, includ
                     name, _, members = part.partition("=")
                     aliases[name.strip()] = [m.strip() for m in members.split(",") if m.strip()]
             continue
-        who, _, rest = line.partition(" ")
-        if "=" not in rest:
+        # "root<TAB>ALL=...", "alice, %wheel ALL=...": spaces or tabs, and spaces around the user list's commas
+        found = _USER_SPEC.match(line)
+        if not found or "=" not in found.group(2):
             notes.append(f"{path} line {number}: not a user specification; skipped")
             continue
-        # "alice, %wheel ALL=..." : the user list can hold spaces after commas
-        while who.endswith(",") and rest:
-            more, _, rest = rest.lstrip().partition(" ")
-            who += more
+        who, rest = re.sub(r"\s+", "", found.group(1)), found.group(2)
         if len(rules) >= MAX_SUDO_RULES:
             notes.append(f"more than {MAX_SUDO_RULES} sudo rules; the rest not read")
             return
@@ -236,33 +235,40 @@ def sudo_index(rules: list[dict], aliases: dict, notes: list[str]) -> dict[str, 
         return expanded_alias[name]
 
     index: dict[str, list[int]] = {}
+    capped = False
     for number, rule in enumerate(rules):
-        tokens = set()
-        for who in dict.fromkeys(rule["who"]):
-            tokens.add(who)
-            if who in aliases:
-                members, cut = expand(who)
-                if cut:
-                    rule["membership_incomplete"] = True
-                work += len(members)
-                if work > MAX_WORK:
-                    break
-                tokens |= members
-            if len(tokens) > MAX_ALIAS_MEMBERS:
-                rule["membership_incomplete"] = True
-                break
-        for token in tokens:
-            if token.startswith("!"):
-                continue
-            work += 1
-            if work > MAX_WORK:
-                break
+        where = f"{rule['file']} line {rule['line']}"
+        literal = [who for who in dict.fromkeys(rule["who"]) if not who.startswith("!")]
+        # The rule's own names (users, %groups, #uids, ALL, alias names) are always indexed, never capped: an alias
+        # placed first cannot hide a grant to a name that follows it (their number is bounded by the file's size).
+        for token in literal:
             index.setdefault(token, []).append(number)
-        if work > MAX_WORK:
-            rule["membership_incomplete"] = True
-            notes.append(f"sudoers: more than {MAX_WORK} steps matching rules to names; rule {number + 1} "
-                         f"({rule['file']} line {rule['line']}) and later ones not matched to accounts")
-            return index
+        added = set(literal)
+        for who in literal:
+            if who not in aliases:
+                continue
+            if work > MAX_WORK:
+                rule["membership_incomplete"] = True
+                if not capped:
+                    capped = True
+                    notes.append(f"sudoers: more than {MAX_WORK} steps matching rules to names; from {where} on, "
+                                 f"User_Alias members are not matched to accounts (the rules' own names still are)")
+                break
+            members, cut = expand(who)
+            if cut:
+                rule["membership_incomplete"] = True
+            work += len(members)
+            room = MAX_ALIAS_MEMBERS - (len(added) - len(literal))
+            fresh = [m for m in sorted(members) if m not in added and not m.startswith("!")]
+            if len(fresh) > room:
+                rule["membership_incomplete"] = True
+                notes.append(f"sudoers: {where}: its aliases expand to more than {MAX_ALIAS_MEMBERS} names "
+                             f"(at User_Alias {who}); the rest are not matched to accounts")
+                fresh = fresh[:max(room, 0)]
+            for token in fresh:
+                added.add(token)
+                index.setdefault(token, []).append(number)
+            work += len(fresh)
     return index
 
 

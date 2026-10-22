@@ -179,8 +179,8 @@ GROUP = "root:x:0:\nsudo:x:27:alice\nalice:x:1000:\nbob:x:1001:\nadm:x:4:bob,ali
 SUDOERS = ("Defaults env_reset\n"
            "# a comment\n"
            "User_Alias OPS = bob, \\\n   carol\n"
-           "root ALL=(ALL:ALL) ALL\n"
-           "%sudo ALL=(ALL:ALL) ALL   # admins\n"
+           "root\tALL=(ALL:ALL) ALL\n"                 # Ubuntu writes a tab here
+           "%sudo\tALL=(ALL:ALL) ALL   # admins\n"
            "OPS ALL = (root) NOPASSWD: /usr/bin/systemctl\n"
            "#includedir /etc/sudoers.d\n"
            "@include extra\n")
@@ -384,7 +384,28 @@ def test_a_truncated_alias_is_visible(tmp_path, monkeypatch):
 
 def test_work_caps_leave_a_note(tmp_path, monkeypatch):
     monkeypatch.setattr(linuxusers, "MAX_WORK", 2)
-    ix = _etc(tmp_path, monkeypatch)
+    ix = _etc(tmp_path, monkeypatch, {"/etc/sudoers": b"User_Alias OPS = bob, carol\nOPS ALL=(ALL) /a\n"
+                                                      b"OPS, dave ALL=(ALL) /b\n", "/etc/extra": b""})
     finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
     assert any("/etc/group: more than 2 memberships" in n for n in finding["notes"])
-    assert any("sudoers: more than 2 steps matching rules to names" in n for n in finding["notes"])
+    assert any("sudoers: more than 2 steps matching rules to names; from /etc/sudoers line 3 on" in n
+               for n in finding["notes"])
+    users = {u["name"]: u for u in finding["users"]}
+    assert users["dave"]["sudo"] == [] and any("more than 2 account and rule pairs" in n
+                                               for n in users["dave"]["notes"])
+
+
+def test_a_huge_alias_first_cannot_hide_a_later_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(linuxusers, "MAX_ALIAS_MEMBERS", 50)
+    huge = ", ".join(f"x{i}" for i in range(500))
+    passwd = PASSWD + "mallory:x:1666:1666::/home/mallory:/bin/bash\n"
+    ix = _etc(tmp_path, monkeypatch, {"/etc/passwd": passwd.encode(),
+                                      "/etc/sudoers": f"User_Alias HUGE_ALIAS = {huge}\n"
+                                                      f"HUGE_ALIAS, mallory ALL=(ALL) NOPASSWD: ALL\n".encode(),
+                                      "/etc/extra": b""})
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    mallory = next(u for u in finding["users"] if u["name"] == "mallory")
+    assert [(r["rule"], r["nopasswd"], r["membership_incomplete"]) for r in mallory["sudo"]] == [
+        ("ALL=(ALL) NOPASSWD: ALL", True, True)]
+    assert any("User_Alias HUGE_ALIAS expands to more than 50 names" in n for n in finding["notes"])
+    assert any("membership incomplete" in line for line in cli.accounts_lines(finding))
