@@ -1383,7 +1383,9 @@ Output is one `key  value` pair per line: `path`, `kind`, `size`, `ref`, `delete
 links only), then whichever timestamps are present (`created`, `modified`, `changed (metadata)`,
 `accessed`, and on NTFS `$FILE_NAME created`, `modified`, `changed` and `accessed`), then one
 `stream :NAME  SIZE` line per NTFS alternate data stream. For a file, `file type` says what its contents are and
-`type mismatch` whether its extension says otherwise (see [File types](#file-types)).
+`type mismatch` whether its extension says otherwise (see [File types](#file-types)). For a photo whose EXIF has
+them, `GPS position` gives where it was taken (decimal degrees, with the map datum, altitude and GPS time) and
+`taken (EXIF DateTimeOriginal)` when (see [exif](#exif)).
 
 #### File types
 
@@ -1716,6 +1718,36 @@ replaced by these rows; a damaged item is kept with a note, and nesting deeper t
 
 Verified on the Hacking Case (XP: 38 shellbags, among them `\\4.12.220.254\Temp` and mIRC's folders) and the Data
 Leakage Case PC (Windows 7: 125, among them `E:\RM#1\Secret Project Data` and `V:\Secret Project Data\final`).
+### exif
+
+List what photos' EXIF says: the camera, when each picture was taken, and where.
+
+```
+cdexp exif [-v LABEL] [--format csv|json] [-o FILE] DISK PATH [PATH ...]
+```
+
+Each PATH is an image file, or a folder for every image under it: by extension (JPEG, TIFF, HEIC/HEIF, PNG, WebP
+and the usual raw formats: DNG, CR2, NEF, ARW, ORF, RW2, RAF and others), or for a file with another extension, by
+its first bytes (see [File types](#file-types)), deleted files included. A folder gives at most 20,000 images, and
+at most 50,000 other files are read for their type; a note says when either cap is reached. One row per file:
+
+- `file`, `deleted`; `make`, `model`, `software`;
+- `datetime_original` (when the picture was taken), `datetime_digitized`, `datetime` (IFD0 DateTime: when the file
+  was last changed by the camera or software), with the fraction of a second when SubSecTime* gives one. With an
+  OffsetTime* (EXIF 2.31 on) the time carries that offset (`2024-05-01T09:59:58+02:00`). **Without one it is the
+  camera's own clock, in no stated zone: it is given as written, without `Z`, and is not UTC**; the row's `note` and
+  the closing notes say which times those are;
+- `latitude`, `longitude`: signed decimal degrees (south and west negative); `altitude`: metres (below sea level
+  negative); `gps_time`: the GPS date and time stamp, UTC by the standard (`Z`); `map_datum` as recorded (usually
+  `WGS-84`). A position outside ±90/±180 or with a zero denominator is not given; `0, 0` is given with a note (a
+  receiver without a fix often writes it);
+- `orientation` (the number and its meaning), `width`, `height` (the EXIF image size);
+- `note`: what could not be read, and why.
+
+The tags are read by [ExifRead](https://github.com/ianare/exif-py) (BSD-3-Clause), which finds the EXIF block in
+JPEG, TIFF, HEIC, PNG, WebP and raw files. At most the first 16 MiB of a file are read for it, so damaged counts and
+offsets cannot make it read a whole large file; damaged EXIF (truncated, offsets out of range, huge counts, IFD
+loops) becomes a note on the row, never an error. MakerNotes and thumbnails are not read.
 
 ### owner
 

@@ -707,6 +707,93 @@ def run_browser_history(session, opts, log) -> Result:
     return result
 
 
+# -- exif ------------------------------------------------------------------------------------------------
+
+EXIF_COLUMNS = ["file", "deleted", "make", "model", "software", "datetime_original", "datetime_digitized", "datetime",
+                "latitude", "longitude", "altitude", "gps_time", "map_datum", "orientation", "width", "height", "note"]
+
+
+def run_exif(session, opts, log) -> Result:
+    """EXIF and GPS from photos (exif.py): each file named, or every image under each folder named (by extension, or
+    by its first bytes for the rest, both capped), deleted files too; one row per file."""
+    from . import exif, files
+
+    index = session.index
+    found, missing, capped = {}, [], []
+    checks = 0
+    for path in opts.path or []:
+        entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+        if not entries:
+            missing.append(path)
+            continue
+        entry = entries[0]          # a live entry before a deleted one at the same path
+        if entry["kind"] == "file":
+            found.setdefault((entry["path"], entry["deleted"], entry["ref"]), entry)
+            continue
+        if entry["kind"] != "dir":
+            continue
+        for row in index.walk(entry["path"]):
+            if row["kind"] != "file" or not row["size"] or (row["path"], row["deleted"], row["ref"]) in found:
+                continue
+            if len(found) >= exif.MAX_EXIF_FILES:
+                capped.append(f"more than {exif.MAX_EXIF_FILES} image files: the rest under "
+                              f"{cli._printable(entry['path'])} are not read")
+                break
+            if not exif.is_image_name(row["name"]):
+                if checks >= exif.MAX_EXIF_TYPE_CHECKS:
+                    continue
+                checks += 1
+                if files.file_type(session.volume, row)["file_type"] not in exif.IMAGE_TYPES:
+                    continue
+            found[(row["path"], row["deleted"], row["ref"])] = row
+    log(f"reading EXIF from {len(found)} file(s)")
+    counts = {"files": len(found), "with_exif": 0, "with_gps": 0, "unreadable": 0}
+    local = set()
+
+    def rows():
+        for _key, row in sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+            try:
+                fh, _, _ = files.open_entry(session.volume, row)
+            except Exception as exc:
+                counts["unreadable"] += 1
+                photo = exif.Photo(notes=[f"not read: {str(exc)[:200]}"])
+            else:
+                photo = exif.read(fh, row["size"])
+            counts["with_exif"] += photo.exif
+            counts["with_gps"] += photo.latitude is not None
+            local.update(photo.local_times)
+            yield {"file": row["path"], "deleted": bool(row["deleted"]), "make": photo.make, "model": photo.model,
+                   "software": photo.software, "datetime_original": photo.datetime_original,
+                   "datetime_digitized": photo.datetime_digitized, "datetime": photo.datetime,
+                   "latitude": photo.latitude, "longitude": photo.longitude, "altitude": photo.altitude,
+                   "gps_time": photo.gps_time, "map_datum": photo.map_datum, "orientation": photo.orientation,
+                   "width": photo.width, "height": photo.height, "note": "; ".join(photo.notes) or None}
+        result.summary.update(counts)
+        result.notes.append(f"{counts['files']} file(s), {counts['with_exif']} with EXIF, {counts['with_gps']} with "
+                            f"a GPS position; latitude and longitude are decimal degrees (south and west negative), "
+                            f"altitude metres (below sea level negative), gps_time UTC")
+        if local:
+            result.notes.append(f"{', '.join(sorted(local))} without an offset (OffsetTime*) are the camera's local "
+                                f"clock, in no stated zone: given without Z, not UTC")
+        if checks:
+            result.notes.append(f"{checks} file(s) without an image extension were read for their type")
+        if checks >= exif.MAX_EXIF_TYPE_CHECKS:
+            result.notes.append(f"only {exif.MAX_EXIF_TYPE_CHECKS} files without an image extension were read for "
+                                f"their type; the rest were taken by extension only")
+        result.notes.extend(capped)
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+
+    def as_csv(rows, _summary):
+        yield _csv_line(EXIF_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in EXIF_COLUMNS])
+
+    result = Result("exif", [(c, c.replace("_", " ")) for c in EXIF_COLUMNS], [], {})
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- lnk, jumplists, shellbags -----------------------------------------------------------------------------------
 
 LINK_COLUMNS = ["target_path", "arguments", "working_dir", "target_created", "target_modified", "target_accessed",

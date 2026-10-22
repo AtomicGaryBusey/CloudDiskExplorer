@@ -53,6 +53,7 @@ KINDS = {
     "lnk": (None, {"path": None, "format": "csv", "output": None}),
     "jumplists": (None, {"path": None, "format": "csv", "output": None}),
     "shellbags": (None, {"path": None, "format": "csv", "output": None}),
+    "exif": (None, {"path": None, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
@@ -262,6 +263,15 @@ class Analyses:
                 path = [path] if path else None
             body = dict(body, path=path)
             opts["path"] = strings("path")
+        elif kind == "exif":
+            path = body.get("path")
+            if isinstance(path, str):
+                path = [path] if path else None
+            if not path:
+                raise ApiError(400, "path is required: an image file or a folder (a string, or a list of them)",
+                               "bad_request")
+            body = dict(body, path=path)
+            opts["path"] = strings("path")
         elif kind == "dedup":
             opts.update(extract=folder("extract"), max_size=_max_size(body.get("max_size", MAX_FILE_SIZE)))
         elif kind == "index-slack":
@@ -342,7 +352,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -398,6 +408,8 @@ class Analyses:
                 return ops.run_jumplists(session, opts, log)
             if kind == "shellbags":
                 return ops.run_shellbags(session, opts, log)
+            if kind == "exif":
+                return ops.run_exif(session, opts, log)
             if kind == "timeline":
                 return ops.run_timeline(session, opts)
             return ops.run_collect_dry(session, opts)

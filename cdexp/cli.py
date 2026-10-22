@@ -1495,6 +1495,32 @@ def _held_now(session, row, cluster) -> str | None:
     return ", ".join(live) + (f" and {more} more" if more else "") if live else None
 
 
+def _exif_fields(session, row, file_type: str | None = None, opened=None) -> list[tuple[str, str]]:
+    """stat's lines for a photo: where its GPS says it was taken, and when (exif.py); none when it says neither."""
+    from . import exif
+
+    if opened is None and not (exif.is_image_name(row["name"]) or file_type in exif.IMAGE_TYPES):
+        return []
+    try:
+        fh = opened if opened is not None else files.open_entry(session.volume, row)[0]
+    except Exception:
+        return []
+    photo = exif.read(fh, row["size"])
+    fields = []
+    if photo.latitude is not None:
+        extra = [photo.map_datum or "datum not recorded"]
+        if photo.altitude is not None:
+            extra.append(f"altitude {photo.altitude:g} m")
+        if photo.gps_time:
+            extra.append(f"GPS time {photo.gps_time}")
+        fields.append(("GPS position", f"{photo.latitude}, {photo.longitude} ({_printable('; '.join(extra))})"))
+    if photo.datetime_original:
+        local = "DateTimeOriginal" in photo.local_times
+        fields.append(("taken (EXIF DateTimeOriginal)", photo.datetime_original +
+                       ("  (the camera's local clock, no offset recorded)" if local else "")))
+    return fields
+
+
 def cmd_stat(args):
     session = Session(args)
     row = session.entry(args.path)
@@ -1572,6 +1598,7 @@ def cmd_stat(args):
         fields.append(("file type", kind["file_type"] or "not recognized"))
         if kind["type_mismatch"]:
             fields.append(("type mismatch", kind["type_mismatch"]))
+        fields.extend(_exif_fields(session, row, kind["file_type"]))
     exfat_state = _ntfs_extra(row).get("exfat_deleted") if session.volume.fs_type == "exfat" else None
     if exfat_state:   # a deleted exFAT entry: what can be said of its contents (index._exfat_deleted_state)
         fields.append(("first cluster", exfat_state.get("cluster")))
@@ -2931,6 +2958,12 @@ def cmd_shellbags(args):
 
     session = Session(args)
     _emit(ops.run_shellbags(session, args, log), args.format, args.output)
+def cmd_exif(args):
+    """EXIF and GPS from photos (see ops.run_exif)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_exif(session, args, log), args.format, args.output)
     session.close()
 
 
@@ -4330,6 +4363,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                  "in the shell item")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT or UsrClass.dat, or a folder for every one "
                                                            "under it (default every user's)")
+    p = disk_command("exif", cmd_exif, "EXIF and GPS from photos: one row per file (camera make and model, software, "
+                                       "when it was taken, digitized and changed, GPS latitude and longitude in "
+                                       "decimal degrees, altitude, GPS time in UTC, map datum, orientation, size); "
+                                       "times without an offset are the camera's local clock")
+    p.add_argument("path", nargs="+", metavar="PATH", help="an image file, or a folder for every image under it (by "
+                                                           "extension, or by its first bytes), deleted ones too")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

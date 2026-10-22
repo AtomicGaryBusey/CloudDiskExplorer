@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Photos: EXIF and GPS
+- **Added:** `cdexp exif DISK PATH...` and the `exif` analysis (feature `exif`): one row per photo, with the camera's
+  make, model and software; DateTimeOriginal, DateTimeDigitized and DateTime (with their OffsetTime*, or marked as
+  the camera's local clock, without Z); GPS latitude and longitude as signed decimal degrees, altitude, GPS time
+  (UTC) and map datum; orientation and size. A folder is searched by extension and, for other files, by their first
+  bytes. `stat` on a photo shows where and when it was taken. Read with ExifRead; damaged EXIF becomes a note. On the
+  Africa DFIR 2021 Windows 10 image, two photos re-saved with GIMP carry -16.0, 23.0 (western Zambia) and 10.0, 11.0
+  (the MCP server's round 13).
+
 ### Shortcuts, jump lists and shellbags
 - **Added:** `cdexp lnk`, `cdexp jumplists` and `cdexp shellbags` (analyses and features of the same names):
   shortcut targets with their times, size, volume (type, serial, label) or share and machine (NetBIOS name, droid

@@ -1,0 +1,241 @@
+"""EXIF and GPS from photos (cdexp/exif.py; cdexp exif, the exif analysis and stat).
+
+The fixtures are built here byte by byte (CIPA DC-008: a JPEG APP1 "Exif" segment holding a little-endian TIFF with
+IFD0, the EXIF IFD and the GPS IFD), so no third-party photo is needed; the damaged ones are the same bytes cut short
+or with an offset or a count changed."""
+
+import io
+import json
+import struct
+import time
+import types
+
+import pytest
+
+from cdexp import cli, exif, files, ops
+from cdexp.index import Index
+
+ASCII, SHORT, LONG, RATIONAL, UNDEFINED = 2, 3, 4, 5, 7
+SIZES = {ASCII: 1, SHORT: 2, LONG: 4, RATIONAL: 8, UNDEFINED: 1}
+
+
+def _value(kind, value):
+    if kind == ASCII:
+        return value.encode() + b"\0", len(value) + 1
+    if kind in (UNDEFINED, 1):
+        return value, len(value)
+    if kind == RATIONAL:
+        return b"".join(struct.pack("<II", n, d) for n, d in value), len(value)
+    fmt = {SHORT: "<H", LONG: "<I"}[kind]
+    values = value if isinstance(value, list) else [value]
+    return b"".join(struct.pack(fmt, v) for v in values), len(values)
+
+
+def _ifd(entries, at):
+    """An IFD at TIFF offset `at` with its out-of-line values after it. entries: [(tag, type, value)]; a value of
+    None is a pointer filled in later (returned with its position)."""
+    data_at = at + 2 + 12 * len(entries) + 4
+    head, tail, pointers = struct.pack("<H", len(entries)), b"", {}
+    for tag, kind, value in sorted(entries, key=lambda e: e[0]):
+        raw, count = _value(kind, value)
+        if len(raw) <= 4:
+            head += struct.pack("<HHI", tag, kind, count) + raw.ljust(4, b"\0")
+        else:
+            head += struct.pack("<HHII", tag, kind, count, data_at + len(tail))
+            tail += raw + b"\0" * (len(raw) & 1)
+    return head + b"\0\0\0\0" + tail
+
+
+def tiff(ifd0, exif_ifd=None, gps=None):
+    """A little-endian TIFF: IFD0 with pointers to the EXIF and GPS IFDs when given."""
+    entries = list(ifd0)
+    if exif_ifd is not None:
+        entries.append((0x8769, LONG, 0))
+    if gps is not None:
+        entries.append((0x8825, LONG, 0))
+    first = _ifd(entries, 8)
+    out = b"II*\0" + struct.pack("<I", 8) + first
+    for tag, sub in ((0x8769, exif_ifd), (0x8825, gps)):
+        if sub is None:
+            continue
+        where = len(out)
+        # point IFD0's entry at it: entries are sorted, so find the tag's slot
+        tags = sorted(e[0] for e in entries)
+        slot = 8 + 2 + 12 * tags.index(tag) + 8
+        out = out[:slot] + struct.pack("<I", where) + out[slot + 4:]
+        out += _ifd(sub, where)
+    return out
+
+
+def jpeg(body):
+    app1 = b"Exif\0\0" + body
+    return b"\xff\xd8" + b"\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1 + b"\xff\xd9"
+
+
+IFD0 = [(0x010F, ASCII, "Canon"), (0x0110, ASCII, "Canon EOS 80D"), (0x0131, ASCII, "Firmware 1.0.2"),
+        (0x0132, ASCII, "2024:05:01 10:00:00"), (0x0112, SHORT, 6)]
+EXIF_IFD = [(0x9003, ASCII, "2024:05:01 09:59:58"), (0x9004, ASCII, "2024:05:01 09:59:58"),
+            (0x9011, ASCII, "+02:00"), (0x9291, ASCII, "25"), (0xA002, LONG, 6000), (0xA003, LONG, 4000)]
+GPS = [(0x0000, 1, b"\x02\x03\x00\x00"), (0x0001, ASCII, "S"), (0x0002, RATIONAL, [(15, 1), (25, 1), (3027, 100)]),
+       (0x0003, ASCII, "E"), (0x0004, RATIONAL, [(28, 1), (17, 1), (6, 1)]), (0x0005, 1, b"\x00"),
+       (0x0006, RATIONAL, [(12505, 10)]), (0x0007, RATIONAL, [(7, 1), (59, 1), (575, 10)]),
+       (0x0012, ASCII, "WGS-84"), (0x001D, ASCII, "2024:05:01")]
+PHOTO = jpeg(tiff(IFD0, EXIF_IFD, GPS))
+
+
+def _read(data):
+    return exif.read(io.BytesIO(data), len(data))
+
+
+def test_a_photo_with_gps():
+    p = _read(PHOTO)
+    assert (p.make, p.model, p.software) == ("Canon", "Canon EOS 80D", "Firmware 1.0.2")
+    assert p.datetime_original == "2024-05-01T09:59:58.25+02:00"        # with SubSecTimeOriginal and its offset
+    assert p.datetime_digitized == "2024-05-01T09:59:58" and p.datetime == "2024-05-01T10:00:00"   # no offsets
+    assert p.latitude == pytest.approx(-(15 + 25 / 60 + 30.27 / 3600)) and p.latitude < 0     # south
+    assert p.longitude == pytest.approx(28 + 17 / 60 + 6 / 3600)
+    assert (p.altitude, p.gps_time, p.map_datum) == (1250.5, "2024-05-01T07:59:57.500Z", "WGS-84")
+    assert (p.orientation, p.width, p.height) == ("6 (Rotated 90 CW)", 6000, 4000)
+    assert any("DateTimeDigitized, DateTime: the camera's local clock, no offset recorded" in n for n in p.notes)
+    assert not p.datetime_digitized.endswith("Z")
+
+
+def test_below_sea_level_west_and_north():
+    gps = [(0x0001, ASCII, "N"), (0x0002, RATIONAL, [(31, 1), (30, 1), (0, 1)]), (0x0003, ASCII, "W"),
+           (0x0004, RATIONAL, [(35, 1), (30, 1), (0, 1)]), (0x0005, 1, b"\x01"), (0x0006, RATIONAL, [(430, 1)])]
+    p = _read(jpeg(tiff(IFD0[:1], [], gps)))
+    assert (p.latitude, p.longitude, p.altitude) == (31.5, -35.5, -430.0)
+    assert p.gps_time is None and p.datetime_original is None
+
+
+def test_a_tiff_and_a_file_without_exif():
+    p = _read(tiff(IFD0, EXIF_IFD))
+    assert p.exif and p.model == "Canon EOS 80D" and p.latitude is None
+    none = _read(b"\xff\xd8\xff\xe0" + b"\0" * 100)
+    assert not none.exif and "no EXIF found" in none.notes
+
+
+def test_values_that_are_not_valid():
+    gps = [(0x0001, ASCII, "N"), (0x0002, RATIONAL, [(91, 1), (0, 1), (0, 1)]), (0x0003, ASCII, "E"),
+           (0x0004, RATIONAL, [(10, 0), (0, 1), (0, 1)]), (0x0007, RATIONAL, [(25, 1), (0, 1), (0, 1)])]
+    ifd0 = [(0x0132, ASCII, "0000:00:00 00:00:00")]
+    p = _read(jpeg(tiff(ifd0, [(0x9003, ASCII, "2024:13:01 00:00:00"), (0x9011, ASCII, "02:00")], gps)))
+    assert (p.latitude, p.longitude, p.gps_time, p.datetime, p.datetime_original) == (None,) * 5
+    text = " ".join(p.notes)
+    assert "outside ±90" in text and "nonzero denominators" in text and "not a valid time of day" in text
+    assert "DateTime is blank or zero" in text and "not a valid date and time" in text
+    zero = _read(jpeg(tiff([], [], [(0x0001, ASCII, "N"), (0x0002, RATIONAL, [(0, 1)] * 3), (0x0003, ASCII, "E"),
+                                    (0x0004, RATIONAL, [(0, 1)] * 3)])))
+    assert (zero.latitude, zero.longitude) == (0, 0) and any("without a fix" in n for n in zero.notes)
+
+
+def _damaged():
+    body = tiff(IFD0, EXIF_IFD, GPS)
+    out = {f"truncated at {n}": jpeg(body)[:n] for n in (4, 12, 30, 60, 120, len(PHOTO) - 40)}
+    # IFD0's first entry's value offset (Make, "Canon\0" is 6 bytes so it is out of line) far past the end
+    out["offset out of range"] = jpeg(body[:18] + struct.pack("<I", 0x7FFFFFF0) + body[22:])
+    out["IFD0 offset out of range"] = jpeg(body[:4] + struct.pack("<I", 0xFFFFFFF0) + body[8:])
+    out["huge count"] = jpeg(body[:14] + struct.pack("<I", 0xFFFFFFFF) + body[18:])
+    out["huge entry count"] = jpeg(body[:8] + struct.pack("<H", 0xFFFF) + body[10:])
+    looped = bytearray(body)                      # IFD0's next-IFD pointer back to itself
+    count, = struct.unpack_from("<H", looped, 8)
+    struct.pack_into("<I", looped, 10 + 12 * count, 8)
+    out["IFD loop"] = jpeg(bytes(looped))
+    out["APP1 length past the end"] = PHOTO[:4] + b"\xff\xff" + PHOTO[6:]
+    out["not a TIFF"] = jpeg(b"XX*\0" + body[4:])
+    return out
+
+
+@pytest.mark.parametrize("name", sorted(_damaged()))
+def test_damaged_exif_becomes_a_note(name):
+    started = time.monotonic()
+    p = _read(_damaged()[name])               # never raises
+    assert isinstance(p, exif.Photo) and time.monotonic() - started < 5
+    assert p.exif or p.notes
+    if name == "offset out of range":         # the one value lost, the rest kept
+        assert p.make is None and p.model == "Canon EOS 80D" and p.latitude is not None
+    if name in ("truncated at 4", "truncated at 12"):
+        assert not p.exif and any(n.startswith("EXIF not read") for n in p.notes)
+    if name in ("truncated at 60", "truncated at 120"):
+        assert any("runs past the end of the file" in n for n in p.notes)
+
+
+def test_reads_stay_in_the_window():
+    class Counting(io.BytesIO):
+        most = 0
+
+        def read(self, size=-1):
+            data = super().read(size)
+            Counting.most = max(Counting.most, self.tell())
+            return data
+
+    big = PHOTO + b"\0" * (exif.MAX_EXIF_READ + 1000)
+    p = exif.read(Counting(big), len(big))
+    assert p.model == "Canon EOS 80D" and Counting.most <= exif.MAX_EXIF_READ
+    assert not any("not read" in n for n in p.notes)
+    Counting.most = 0                             # a count of 4 GiB on Make: ExifRead reads it, up to the window
+    huge = _damaged()["huge count"] + b"\1" * (exif.MAX_EXIF_READ + 1000)
+    p = exif.read(Counting(huge), len(huge))
+    assert Counting.most <= exif.MAX_EXIF_READ
+    assert len(p.make or "") <= exif.MAX_EXIF_TEXT
+    none = exif.read(io.BytesIO(b"\0" * (exif.MAX_EXIF_READ + 1)), exif.MAX_EXIF_READ + 1)
+    assert none.notes == [f"no EXIF found in its first {exif.MAX_EXIF_READ} bytes (the rest is not read)"]
+
+
+def _session(tmp_path, monkeypatch, contents):
+    rows = [("/", None, "", "dir", 0, 5, 0), ("/DCIM", "/", "DCIM", "dir", 0, 6, 0)]
+    for path, (data, deleted) in contents.items():
+        parent, name = path.rsplit("/", 1)
+        rows.append((path, parent or "/", name, "file", len(data), 10 + len(rows), deleted))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "open_entry", lambda volume, row, *a, **k: (io.BytesIO(contents[row["path"]][0]), [], 1))
+    return types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                 volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+
+
+def test_the_command_over_an_index(tmp_path, monkeypatch):
+    contents = {"/DCIM/IMG_0001.JPG": (PHOTO, 0), "/DCIM/renamed.dat": (PHOTO, 0), "/DCIM/notes.txt": (b"hello", 0),
+                "/DCIM/gone.jpg": (jpeg(tiff(IFD0)), 1), "/DCIM/broken.jpg": (PHOTO[:30], 0)}
+    session = _session(tmp_path, monkeypatch, contents)
+    result = ops.run_exif(session, types.SimpleNamespace(path=["/DCIM", "/nowhere"]), lambda m: None)
+    found = {r["file"]: r for r in result.rows}
+    assert sorted(found) == ["/DCIM/IMG_0001.JPG", "/DCIM/broken.jpg", "/DCIM/gone.jpg", "/DCIM/renamed.dat"]
+    first = found["/DCIM/IMG_0001.JPG"]
+    assert (first["latitude"], first["map_datum"], first["datetime_original"]) == (
+        pytest.approx(-15.4250750), "WGS-84", "2024-05-01T09:59:58.25+02:00")
+    assert found["/DCIM/renamed.dat"]["model"] == "Canon EOS 80D"            # found by its type, not its name
+    assert found["/DCIM/gone.jpg"]["deleted"] is True and found["/DCIM/broken.jpg"]["latitude"] is None
+    assert result.summary["files"] == 4 and result.summary["with_gps"] == 2
+    assert any("not found: /nowhere" in n for n in result.notes)
+    assert any("local clock" in n for n in result.notes)
+    csv_text = "".join(result.renderers["csv"]([first], {}))
+    assert csv_text.startswith("file,deleted,make,model") and "-15.425075" in csv_text
+    assert json.loads("".join(result.renderers["json"]([first], {})))["gps_time"] == "2024-05-01T07:59:57.500Z"
+
+
+def test_the_parser_and_stat(tmp_path, monkeypatch, capsys):
+    args = cli.build_parser().parse_args(["exif", "disk.vhd", "-v", "1", "--format", "json", "/DCIM", "/x.jpg"])
+    assert (args.func, args.path, args.format) == (cli.cmd_exif, ["/DCIM", "/x.jpg"], "json")
+    fields = cli._exif_fields(types.SimpleNamespace(volume=None), {"name": "IMG.JPG", "size": len(PHOTO)},
+                              opened=io.BytesIO(PHOTO))
+    shown = dict(fields)
+    assert shown["GPS position"].startswith("-15.425075, 28.285") and "WGS-84" in shown["GPS position"]
+    assert shown["taken (EXIF DateTimeOriginal)"] == "2024-05-01T09:59:58.25+02:00"
+    plain = dict(cli._exif_fields(None, {"name": "a.jpg", "size": 10}, opened=io.BytesIO(jpeg(tiff(IFD0)))))
+    assert "GPS position" not in plain and "taken (EXIF DateTimeOriginal)" not in plain
+
+
+def test_gui_kind_and_feature():
+    from cdexp.gui import analysis
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import ApiError
+
+    assert "exif" in gui_server.FEATURES and analysis.KINDS["exif"][0] is None
+    assert analysis.Analyses._options("exif", {"path": "/DCIM"}).path == ["/DCIM"]
+    assert analysis.Analyses._options("exif", {"path": ["/a", "/b.jpg"]}).path == ["/a", "/b.jpg"]
+    for bad in ({}, {"path": ""}, {"path": 5}):
+        with pytest.raises(ApiError):
+            analysis.Analyses._options("exif", bad)
