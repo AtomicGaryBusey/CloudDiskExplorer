@@ -146,3 +146,22 @@ def test_moves_windows_made(tmp_path, monkeypatch, capsys):
         "R /copyme.bin -> /elsewhere/copyme.bin   (same contents (SHA-256) and size; the old one is a deleted entry "
         "in B)",
         "R /old name.txt -> /new name.txt   (same record)"]
+
+
+def test_a_moved_directory_keeps_its_case(tmp_path):
+    """A directory move's `from` is the path as A stores it, not the lowercase key paths are compared by on NTFS
+    (usb-0716's inner VM: "/users/coral/appdata/..." for /Users/Coral/AppData/...)."""
+    a = _index(tmp_path / "a", [("/Users", "dir", 0, 20, None, None, 0),
+                                ("/Users/Coral", "dir", 0, 21, None, None, 0),
+                                ("/Users/Coral/IE History", "dir", 0, 30, None, None, 0),
+                                ("/Users/Coral/IE History/index.DAT", "file", 100, 40, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/Users", "dir", 0, 20, None, None, 0),
+                                ("/Users/Coral", "dir", 0, 21, None, None, 0),
+                                ("/Users/Coral/AppData", "dir", 0, 22, None, None, 0),
+                                ("/Users/Coral/AppData/IE History", "dir", 0, 30, None, None, 0),
+                                ("/Users/Coral/AppData/IE History/index.DAT", "file", 100, 40, SEC, SEC, 0)])
+    changes, _, _ = _diff(_session(a), _session(b))
+    assert ("moved", "/Users/Coral/AppData/IE History", "/Users/Coral/IE History") in changes
+    assert ("added", "/Users/Coral/AppData", None) in changes and len(changes) == 2
+    changes, _, _ = _diff(_session(a), _session(b), root_a="/Users", root_b="/Users")   # under a root too
+    assert ("moved", "/Users/Coral/AppData/IE History", "/Users/Coral/IE History") in changes

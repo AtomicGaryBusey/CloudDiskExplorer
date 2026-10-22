@@ -1512,7 +1512,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     # A directory moved on a volume whose record numbers survive a move (NTFS, ext, APFS, ...): matched by its
     # record, then its whole subtree compared at the new place, so a move is one line, not one per file.
     moved_dirs: dict[str, str] = {}
-    if stable:
+    moved_from: dict[str, str] = {}   # each moved directory's path in A as stored (keys are lowercase where case is not
+    if stable:                        # told apart, and must not be shown)
         new_dirs = {row["ref"]: key for key, rows in new.items() for row in rows
                     if row["kind"] == "dir" and not row["deleted"] and row["ref"] is not None}
         for key, rows in sorted(old.items()):
@@ -1521,6 +1522,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 if target is not None and target != key and key not in new and \
                         not any(key.startswith(moved + "/") for moved in moved_dirs):
                     moved_dirs[key] = target
+                    moved_from[key] = row["path"]
     if moved_dirs:
         def moved_key(key):
             for source, target in moved_dirs.items():
@@ -1607,8 +1609,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         changes.append(("moved", arrived[1], how, gone[1]["path"]))
     for source, target in sorted(moved_dirs.items()):
         row = next(r for r in new[target] if r["kind"] == "dir")
-        changes.append(("moved", row, "directory, same record", (roots[0].rstrip("/") + source) if roots[0] != "/"
-                        else source))
+        changes.append(("moved", row, "directory, same record", moved_from[source]))
     changes.sort(key=lambda c: (c[1]["path"].lower() if case_insensitive else c[1]["path"], c[0]))
 
     if opts.only:
