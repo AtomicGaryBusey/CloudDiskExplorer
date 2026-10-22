@@ -71,6 +71,17 @@ maintainer's (the project owner's) decision first.
   Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
+- **The MCP server's real-world round 13 (2026-10-22; Africa DFIR CTF 2021 Win10, OSDFCon 2019 Linux, CFReDS Data
+  Leakage PC).** No hallucinations; misses were for want of parsers. Most useful first: 1. EXIF/GPS (the Win10 photo's
+  location; to be cdexp's, beside file types); 2. browser history SQLite with visits and keyword_search_terms (WebKit
+  times), and IE's ESE WebCacheV01; 3. prefetch run counts and last 8 run times (also UserAssist, Shimcache); 4. LNK,
+  jump lists, shellbags; 5. Linux: uid/gid/mode on ext entries, utmp/wtmp/btmp/lastlog, accounts from
+  passwd/shadow/group, deleted ext4 inodes and jbd2, journal for ext; 6. USN filters: `ref` with a sequence number
+  (Filter.match compares the segment only), `under` keeping unresolved "?" paths on request, RENAME old/new pairing,
+  an exclude list; 7. a byte range on the file download route (and a tail); 8. OST/PST; 9. a USB device summary
+  (USBSTOR, EMDMgmt, MountedDevices, MountPoints2, setupapi.dev.log, DEVPKEY 0064-0067 times); 10. small: volinfo
+  ext last_mounted_on cut at the NUL with the rest as residue, find exclude as a list, recycle-bin to say why an item
+  is "not on the volume", timezone's earlier zones.
 - **The MCP server's real-world round 12 (2026-10-22).** Done: pcap types, NTFS times before NTFS, the FAT label's
   time, fills named in check-disk (still unexplained: a pattern can carry data). Open: 4. hash_files on a deleted
   exFAT entry whose clusters are in use again to name the live owner; 8. accounts: a "last user" summary (Winlogon
