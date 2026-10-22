@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Internet Explorer history (WebCacheV01)
+- **Added:** `browser-history` reads Internet Explorer 10/11 and Edge-legacy `WebCacheV01.dat` with dissect.database's
+  ESE reader, in memory: visits from the History and daily/weekly MSHist containers (URL, user, page title, access
+  count; modified, expiry and sync times, MSHist's modified time marked local) and downloads from `iedownload` (URL,
+  saved path, referrer, MIME type). ESE transaction logs are not replayed; a note says when the database was not shut
+  down cleanly. Bounded on crafted databases: each container is read once and entries are capped in total. On the
+  CFReDS Data Leakage PC: informant's 400 IE visits, the "anti-forensic tools", "eraser" and "ccleaner" searches and
+  the Eraser and CCleaner downloads of 2015-03-25.
+
 ### USB device summary
 - **Added:** `cdexp usb` and `GET .../usb` (feature `usb`): each USB storage device from USBSTOR (vendor, product,
   revision, serial, USB IDs, installed and first installed, and on Windows 8 and later last arrival and removal),

@@ -451,3 +451,40 @@ def test_the_cli_parses_the_command():
                                           "--after", "2024-01-01", "/Users/alice"])
     assert (args.func, args.kinds, args.path, args.after) == (cli.cmd_browser_history, ["visit", "download"],
                                                               ["/Users/alice"], "2024-01-01")
+
+
+def test_a_crafted_containers_table_reads_each_container_once(monkeypatch):
+    """A Containers table naming one container many times reads it once, entries are capped in total, and undecoded
+    downloads give one note, not one each (security review)."""
+    from types import SimpleNamespace
+
+    class Table:
+        def __init__(self, name, columns, rows):
+            self.name, self.column_names, self._rows = name, columns, rows
+
+        def records(self):
+            return [SimpleNamespace(get=row.get) for row in self._rows]
+
+    reads = []
+    entries = [{"EntryId": i, "Url": f"Visited: bob@https://x.example/{i}", "AccessedTime": 0} for i in range(15)]
+    downloads = [{"EntryId": i, "Url": "https://x.example/f", "ResponseHeaders": b"\xff"} for i in range(5)]
+    tables = {"Containers": Table("Containers", ["ContainerId", "Name", "PartitionId"],
+                                  [{"ContainerId": 1, "Name": "History"}] * 10
+                                  + [{"ContainerId": 2, "Name": "iedownload"}, {"ContainerId": 3, "Name": "MSHist01"}]),
+              "Container_1": Table("Container_1", list(browsers.WEBCACHE_COLUMNS), entries),
+              "Container_3": Table("Container_3", list(browsers.WEBCACHE_COLUMNS), entries),
+              "Container_2": Table("Container_2", list(browsers.WEBCACHE_COLUMNS), downloads)}
+
+    def table(name):
+        reads.append(name)
+        return tables[name]
+    monkeypatch.setattr(browsers, "MAX_TABLE_ROWS", 20)
+    notes: list[str] = []
+    events = list(browsers._webcache(SimpleNamespace(table=table), notes, ("visit",)))
+    assert reads.count("Container_1") == 1 and len(events) == 20          # 15 + 15 over two containers, capped
+    assert any("more than 20 entries" in n for n in notes)
+    notes.clear()
+    monkeypatch.setattr(browsers, "MAX_TABLE_ROWS", 1000)
+    events = list(browsers._webcache(SimpleNamespace(table=table), notes, ("download",)))
+    assert len(events) == 5 and [n for n in notes if "could not be decoded" in n] == [
+        "5 download entries: the download data could not be decoded (only the URL is given)"]

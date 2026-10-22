@@ -499,12 +499,18 @@ def download_strings(blob) -> dict | None:
 
 def _webcache(db, notes, kinds):
     containers = _ese_rows(db.table("Containers"), ("ContainerId", "Name", "PartitionId"), notes)
+    read, total, undecoded = set(), 0, 0
     for c in sorted(containers, key=lambda c: _int(c["ContainerId"]) or 0):
         cid, name = _int(c["ContainerId"]), _text(c["Name"]) or ""
         lower = name.lower()
         history = lower == "history" or lower.startswith("mshist")
         if cid is None or not (history and "visit" in kinds or lower == "iedownload" and "download" in kinds):
             continue
+        if cid in read:         # a crafted Containers table can name one container many times: read it once
+            continue
+        read.add(cid)
+        if total > MAX_TABLE_ROWS:
+            break
         try:
             table = db.table(f"Container_{cid}")
         except Exception:
@@ -512,6 +518,10 @@ def _webcache(db, notes, kinds):
             continue
         where = f"{name} (container {cid}, partition {_text(c['PartitionId']) or '?'})"
         for r in _ese_rows(table, WEBCACHE_COLUMNS, notes):
+            total += 1
+            if total > MAX_TABLE_ROWS:
+                notes.append(f"more than {MAX_TABLE_ROWS} entries in the WebCache's containers: the rest are not read")
+                break
             accessed = filetime_ns(r["AccessedTime"])
             if history:
                 url, user = webcache_url(r["Url"])
@@ -530,8 +540,11 @@ def _webcache(db, notes, kinds):
             else:
                 found = download_strings(r["ResponseHeaders"])
                 if found is None:
-                    notes.append(f"{where}: entry {r['EntryId']}: its download data could not be decoded")
+                    undecoded += 1          # counted, one note at the end: not a note per entry
                     found = {"url": _text(r["Url"])}
                 yield Event("download", accessed, url=found.get("url"), download_path=found.get("path"),
                             referrer=found.get("referrer"), mime_type=found.get("mime_type"), transition=where,
                             visit_id=r["EntryId"])
+    if undecoded:
+        notes.append(f"{undecoded} download entr{'y' if undecoded == 1 else 'ies'}: the download data could not be "
+                     f"decoded (only the URL is given)")

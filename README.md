@@ -717,6 +717,9 @@ publishers' servers. Findings about the images themselves are in [docs/research-
   from Windows Server 2012 R2, 2019, 2022 and 2025 (`refs-*.vhd.xz`) and a Dev Drive
   (`refs-devdrive.vhdx.xz`), VHDX files and a Storage Spaces mirror from Windows Server 2022, and, in
   `tests/fixtures/wof`, two small WOF streams of synthetic text that Windows compressed.
+- `tests/fixtures/webcache-dissect.dat.xz` is `WebCacheV01.dat` from the tests of
+  [dissect.target](https://github.com/fox-it/dissect.target) (Fox-IT, AGPL-3.0): Internet Explorer 11's WebCache from
+  a Windows 10 test machine, recompressed with xz.
 - `tests/fixtures/evtx-dissect-testlogx.evtx` is `TestLogX.evtx` from the tests of
   [dissect.eventlog](https://github.com/fox-it/dissect.eventlog) (Fox-IT, AGPL-3.0): five events Windows wrote
   to a log of their own with `Write-EventLog`, as its test file records.
