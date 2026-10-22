@@ -1155,7 +1155,27 @@ under the SOFTWARE hive's Time Zones key) are not read yet. On the Windows-made 
 America/Los_Angeles (where the VM's clock was), keep.txt's wall-clock 11:24:32 becomes 18:24:32Z, the time the
 script ran.
 
-## 51. Open questions
+## 51. The Recycle Bin's records (2026-10-21)
+
+The MCP server's agents read the Hacking Case's `INFO2` with `strings` and laid out its 800-byte records by hand.
+`cdexp recycle-bin` reads them, and `$I` files, from the files themselves:
+
+- **INFO2 (the Hacking Case, Windows XP).** A 20-byte header whose first field is 5 and fourth the record size (800),
+  then four records: ANSI path (260 bytes), record number 1 to 4, drive 2 (C:), deletion FILETIME, size, UTF-16 path
+  (520). The items are `Dc1.exe` to `Dc4.exe` beside it, sizes as the records say. The header's second and fifth
+  fields (4 and 12,387,902) are neither the record count in any form checked nor the sum of the sizes (12,388,864),
+  so they are not interpreted.
+- **$I version 1 (NGDC usb-0716, Windows 7, exFAT).** 544 bytes: version, size, FILETIME, 520-byte UTF-16 path. On a
+  removable drive the files sit in `$RECYCLE.BIN` itself, no SID folder: `F:\NGDCblank.doc` (48,128 bytes, as its
+  `$R` file) and the folder `F:\NGDC letterhead`, deleted 2012-07-10 16:23:48 UTC.
+- **$I version 2 (Windows 11, written for this: `tests/fixtures/make-recycle-bin-windows.ps1`).** Version, size,
+  FILETIME, a length in characters, the path. Each deletion time is 0.01 to 0.11 s after the moment the script printed
+  just before deleting; a folder's size is its contents' (8 bytes: `plan.txt`). Run as SYSTEM (`prlctl exec`), the
+  shell's delete-to-bin deleted the files for good instead of recycling them (seen once; why is not established); run
+  as the logged-in user it recycled them. The bin folder is then named for that user's SID, so the VHD is not a
+  fixture: only its three `$I` files are, which hold no SID.
+
+## 52. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

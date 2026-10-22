@@ -419,6 +419,73 @@ def run_fat_orphans(session, opts, log) -> Result:
     return result
 
 
+# -- recycle-bin -----------------------------------------------------------------------------------------
+
+RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "contents",
+                   "contents_kind", "record_file", "record_file_deleted", "note"]
+
+
+def run_recycle_bin(session, opts, log) -> Result:
+    """The Recycle Bin's records (recyclebin.py): every INFO2 and $I file the index has, live or deleted, with what
+    each says was deleted, where from and when, and whether the item itself is still beside it."""
+    from . import files, recyclebin
+
+    index = session.index
+    candidates = [row for row in index.db.execute(
+        "SELECT * FROM entries WHERE kind = 'file' AND (name = 'INFO2' COLLATE NOCASE OR name LIKE '$I%')")
+        if recyclebin.INFO2_NAME.match(row["path"]) or recyclebin.I_NAME.match(row["path"])]
+    log(f"reading {len(candidates)} Recycle Bin record file(s)")
+    problems = []
+
+    def read(row, limit):
+        if (row["size"] or 0) > limit:
+            raise ValueError(f"{row['size']} bytes: larger than any such file ({limit})")
+        return b"".join(files.stream(session.volume, session.disk, row))[:limit]
+
+    def present(path):
+        found = index.lookup_all(path, case_insensitive=session.case_insensitive)
+        live = [r for r in found if not r["deleted"]]
+        chosen = (live or found or [None])[0]
+        if chosen is None:
+            return None
+        return chosen["kind"] + (" (deleted)" if chosen["deleted"] else "")
+
+    def rows():
+        for row in sorted(candidates, key=lambda r: (r["path"], r["deleted"])):
+            is_info2 = recyclebin.INFO2_NAME.match(row["path"]) is not None
+            try:
+                data = read(row, recyclebin.MAX_INFO2 if is_info2 else recyclebin.MAX_I_FILE)
+                items = recyclebin.parse_info2(data) if is_info2 else [recyclebin.parse_i(data)]
+            except Exception as exc:
+                problems.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc))[:200]}")
+                continue
+            folder = row["path"].rsplit("/", 1)[0]
+            user = folder.rsplit("/", 1)[1]
+            user = None if user.lower() in ("$recycle.bin", "recycled", "recycler") else user
+            for item in items:
+                contents = recyclebin.contents_name(item, row["path"])
+                yield {"original_path": item.original_path,
+                       "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
+                       "size": item.size, "format": item.format, "user": user, "record": item.record,
+                       "drive": item.drive, "purged": item.purged if is_info2 else None, "contents": contents,
+                       "contents_kind": (present(contents) if contents else None) or "not on the volume",
+                       "record_file": row["path"], "record_file_deleted": bool(row["deleted"]), "note": item.note}
+        result.summary.update(record_files=len(candidates), unreadable=len(problems))
+        result.notes.append(f"{len(candidates)} Recycle Bin record file(s) (INFO2, $I); deleted times are UTC; "
+                            f"user is the folder's SID (none on removable drives)")
+        result.notes.extend(f"not read: {p}" for p in problems)
+
+    def as_csv(rows, _summary):
+        yield _csv_line(RECYCLE_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in RECYCLE_COLUMNS])
+
+    result = Result("recycle-bin", [(c, c.replace("_", " ")) for c in RECYCLE_COLUMNS], [], {})
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- owner -----------------------------------------------------------------------------------------------
 
 OWNER_COLUMNS = ["offset", "disk_offset", "path", "stream", "deleted", "claimed", "offset_in_file", "extent",

@@ -2736,6 +2736,15 @@ def cmd_fat_orphans(args):
     session.close()
 
 
+def cmd_recycle_bin(args):
+    """The Recycle Bin's records of deleted items (see ops.run_recycle_bin)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_recycle_bin(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_owner(args):
     """Which file's data is at a byte offset (see ops.run_owner)."""
     from . import ops
@@ -4065,6 +4074,12 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                      "found by their \".\" entry at the start of a free cluster, and "
                                                      "what each still lists (reads every free cluster's first bytes)")
     p.add_argument("--no-hash", action="store_true", help="do not read the recovered files' data for SHA-256")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("recycle-bin", cmd_recycle_bin, "the Recycle Bin's records (INFO2 to Windows XP, $I from Vista): "
+                                                     "each deleted item's original path, when it was deleted, its "
+                                                     "size, and whether the item is still beside it")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

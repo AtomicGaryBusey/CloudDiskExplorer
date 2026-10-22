@@ -44,6 +44,7 @@ KINDS = {
     "fat-orphans": (("fat",), {"no_hash": False, "format": "csv", "output": None}),
     "udf-history": (("udf",), {"extract": None, "no_hash": False, "format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "format": "csv", "output": None}),
+    "recycle-bin": (None, {"format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
@@ -297,7 +298,7 @@ class Analyses:
         title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
-                 "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "owner": "Owner of offsets"}[kind] + f" {name} / {label}"
+                 "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -341,6 +342,8 @@ class Analyses:
                 return ops.run_udf_history(session, opts, log)
             if kind == "owner":
                 return ops.run_owner(session, opts, log)
+            if kind == "recycle-bin":
+                return ops.run_recycle_bin(session, opts, log)
             if kind == "timeline":
                 return ops.run_timeline(session, opts)
             return ops.run_collect_dry(session, opts)

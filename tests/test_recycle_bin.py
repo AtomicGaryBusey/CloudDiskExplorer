@@ -1,0 +1,122 @@
+"""The Recycle Bin's records (cdexp/recyclebin.py; cdexp recycle-bin and the recycle-bin analysis).
+
+tests/fixtures/recycle-bin/ holds real records: the INFO2 of NIST CFReDS's Hacking Case (Windows XP), the two $I
+version 1 files of Digital Corpora's 2012 NGDC usb-0716 drive (Windows 7), and three $I version 2 files Windows 11
+wrote (make-recycle-bin-windows.ps1; its printed times are below)."""
+
+import json
+import struct
+import types
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, files, ops, recyclebin
+from cdexp.index import Index
+
+BIN = Path(__file__).parent / "fixtures" / "recycle-bin"
+NS = 1_000_000_000
+
+
+def _iso(ns):
+    return cli._time_full(ns)
+
+
+def test_xp_info2_of_the_hacking_case():
+    items = recyclebin.parse_info2((BIN / "hacking-case-INFO2").read_bytes())
+    assert [(i.record, i.drive, i.size, i.purged) for i in items] == [
+        (1, "C", 2160128, False), (2, "C", 1325056, False), (3, "C", 442880, False), (4, "C", 8460800, False)]
+    assert items[0].original_path == r"C:\Documents and Settings\Mr. Evil\Desktop\lalsetup250.exe"
+    assert _iso(items[3].deleted_ns) == "2004-08-27T15:29:58.1610000Z" and items[0].format == "INFO2 v5"
+    assert recyclebin.contents_name(items[0], "/RECYCLER/S-1-5-21-1/INFO2") == "/RECYCLER/S-1-5-21-1/Dc1.exe"
+
+
+def test_windows_7_i_files():
+    doc = recyclebin.parse_i((BIN / "usb-0716-$I8FAFWF.doc").read_bytes())
+    folder = recyclebin.parse_i((BIN / "usb-0716-$IIJCV9H").read_bytes())
+    assert (doc.format, doc.original_path, doc.size) == ("$I v1", r"F:\NGDCblank.doc", 48128)
+    assert _iso(folder.deleted_ns) == "2012-07-10T16:23:48.7520000Z" and folder.original_path == r"F:\NGDC letterhead"
+    assert recyclebin.contents_name(doc, "/$RECYCLE.BIN/$I8FAFWF.doc") == "/$RECYCLE.BIN/$R8FAFWF.doc"
+
+
+# What make-recycle-bin-windows.ps1 printed just before each delete (UTC)
+WIN11 = {"$IV6VA23.txt": (r"E:\report.txt", 16, "2026-10-22T01:00:00.8033825Z"),
+         "$IX9NQ4I": (r"E:\Old project", 8, "2026-10-22T01:00:01.1718338Z"),
+         "$I92XQ2L.txt": ("E:\\Données privées\\un dossier au nom assez long pour dépasser la largeur fixe\\encore "
+                          "plus profond\\résumé final.txt", 11, "2026-10-22T01:00:01.2250221Z")}
+
+
+@pytest.mark.parametrize("name", sorted(WIN11))
+def test_windows_11_i_files(name):
+    item = recyclebin.parse_i((BIN / f"win11-{name}").read_bytes())
+    path, size, before = WIN11[name]
+    assert (item.format, item.original_path, item.size) == ("$I v2", path, size)
+    assert before < _iso(item.deleted_ns) < before[:17] + "03Z"         # deleted just after the script said so
+
+
+def _info2(records, size=800, purge=()):
+    out = struct.pack("<5I", 5, 0, 0, size, 0)
+    for n, path in enumerate(records, 1):
+        raw = bytearray(size)
+        ansi = path.encode("cp1252")
+        raw[:len(ansi)] = ansi
+        if n in purge:
+            raw[0] = 0
+        struct.pack_into("<IIQI", raw, 260, n, 3, 132_000_000_000_000_000, 4096)
+        if size == 800:
+            wide = path.encode("utf-16-le")
+            raw[280:280 + len(wide)] = wide
+        out += bytes(raw)
+    return out
+
+
+def test_purged_and_windows_95_records():
+    items = recyclebin.parse_info2(_info2([r"D:\kept.txt", r"D:\gone.txt"], purge=(2,)))
+    assert [(i.original_path, i.purged, i.drive) for i in items] == [(r"D:\kept.txt", False, "D"),
+                                                                     (r"D:\gone.txt", True, "D")]
+    old = recyclebin.parse_info2(_info2([r"D:\a.txt", r"D:\b.doc"], size=280, purge=(2,)))
+    assert old[0].original_path == r"D:\a.txt" and old[1].original_path == r"?:\b.doc"     # its first byte is gone
+    assert "zeroed" in old[1].note
+
+
+@pytest.mark.parametrize("data", [b"", b"\x01" * 10, struct.pack("<5I", 5, 0, 0, 77, 0), struct.pack("<QQQ", 9, 0, 0),
+                                  struct.pack("<QQQI", 2, 1, 1, 10_000), struct.pack("<QQQ", 1, 1, 1) + b"x"])
+def test_damaged_records_are_refused(data):
+    with pytest.raises(ValueError):
+        recyclebin.parse_info2(data) if len(data) == 20 or len(data) < 20 else recyclebin.parse_i(data)
+
+
+def test_the_command_over_an_index(tmp_path, monkeypatch):
+    sid = "S-1-5-21-1-2-3-1001"
+    contents = {f"/RECYCLER/{sid}/INFO2": (BIN / "hacking-case-INFO2").read_bytes(),
+                "/$RECYCLE.BIN/$I8FAFWF.doc": (BIN / "usb-0716-$I8FAFWF.doc").read_bytes(),
+                "/$Recycle.Bin/x/$Inot-a-record": b"junk"}
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    for path, data in contents.items():
+        parent, name = path.rsplit("/", 1)
+        rows.append((path, parent, name, "file", len(data), 10 + len(rows), 0))
+    rows += [(f"/RECYCLER/{sid}/Dc1.exe", f"/RECYCLER/{sid}", "Dc1.exe", "file", 1, 90, 0),
+             ("/$RECYCLE.BIN/$R8FAFWF.doc", "/$RECYCLE.BIN", "$R8FAFWF.doc", "file", 1, 91, 1)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    result = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
+    found = list(result.rows)
+    assert len(found) == 5 and result.summary == {"record_files": 3, "unreadable": 1}
+    first = next(r for r in found if r["record"] == 1)
+    assert first["user"] == sid and first["contents_kind"] == "file" and first["purged"] is False
+    assert next(r for r in found if r["record"] == 2)["contents_kind"] == "not on the volume"
+    doc = next(r for r in found if r["format"] == "$I v1")
+    assert doc["user"] is None and doc["contents_kind"] == "file (deleted)" and doc["purged"] is None
+    assert any("not read: /$Recycle.Bin/x/$Inot-a-record" in n for n in result.notes)
+    assert json.loads("".join(result.renderers["json"]([doc], {})))["original_path"] == r"F:\NGDCblank.doc"
+
+
+def test_gui_kind():
+    from cdexp.gui import analysis
+
+    assert analysis.KINDS["recycle-bin"][0] is None

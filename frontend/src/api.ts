@@ -211,6 +211,7 @@ export type AnalysisKind =
   | "fat-orphans"
   | "udf-history"
   | "owner"
+  | "recycle-bin"
   | "timeline"
   | "collect"
   | "diff"

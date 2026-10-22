@@ -1475,6 +1475,28 @@ cdexp read web01 -v 1 0x0 0x200 > boot.bin    # the volume's boot sector
 cdexp read web01 -v at:32256 1024 1024 --hex  # an ext superblock where the partition table lists nothing
 ```
 
+### recycle-bin
+
+List what the Recycle Bin's own records say was deleted: the original path, when (UTC), the size, and whether the
+item is still kept beside the record.
+
+```
+cdexp recycle-bin [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+It reads every record file the index has, live or deleted: Windows XP and earlier's `INFO2` (one per user folder,
+`RECYCLER\<SID>\INFO2`, or `RECYCLED\INFO2` on FAT), and Windows Vista and later's `$I` files (one per item,
+`$Recycle.Bin\<SID>\$I...`, or `$RECYCLE.BIN\$I...` on a removable drive). Each row: `original_path`, `deleted`,
+`size`, `format` (`INFO2 v5`, `$I v1` to Windows 8.1, `$I v2` from Windows 10), `user` (the SID folder; none on a
+removable drive), `record` and `drive` (INFO2), `purged` (INFO2: restored or emptied since, its path's first byte
+zeroed; the UTF-16 copy of the path still names it), `contents` (where the item itself is: `Dc1.exe` beside an
+INFO2, `$R...` beside a `$I`) and `contents_kind` (`file`, `dir`, `file (deleted)`, or `not on the volume`),
+`record_file` and whether it is deleted. A record file that cannot be read is named in the notes.
+
+Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`), the 2012 NGDC usb-0716 drive's
+Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times
+within 0.11 s after the moment of each delete.
+
 ### owner
 
 Say which file's data is at a byte offset: the reverse of [`read`](#read), for an offset found by a search, a carving

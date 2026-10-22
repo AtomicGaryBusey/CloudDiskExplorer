@@ -510,6 +510,19 @@ class Sweep:
                     page.get_by_text(re.compile("before the data area")).count() > 0
                     and page.get_by_text(re.compile(r"\b2 row\(s\)")).count() > 0)
 
+    def step_recycle_bin(self, page):
+        self.open_volume(page, "fat-win")
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Recycle Bin…").first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "recycle-bin-dialog")
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(3000)
+        self.shot(page, "recycle-bin-results")
+        self.record("recycle-bin", "Recycle Bin runs from the Analyze menu and says what it read (none here)",
+                    page.get_by_text(re.compile(r"\b0 row\(s\)")).count() > 0)
+
     def step_udf_history(self, page):
         self.open_volume(page, "udf-rm3")
         self.shot(page, "udf-rm3-deleted-folders")
@@ -736,7 +749,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "fat_deleted", "owner", "udf_history", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "fat_deleted", "owner", "recycle_bin", "udf_history", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

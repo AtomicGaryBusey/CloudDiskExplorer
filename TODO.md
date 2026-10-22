@@ -44,7 +44,7 @@ maintainer's (the project owner's) decision first.
   2026-10-21; not done: lost directories in allocated clusters (chkdsk's FOUND.000), and directories past their
   first cluster. Diff's moves, deleted entries, hashes, under/exclude and labels done 2026-10-21. Queued, in order: the small items (`$LogFile` plain reason, full
   EA values, `cat --slack` wording, bodyfile fractions and deleted marker, index-slack legend, check-times on a
-  record-only timestomp, check-image ETA). Then artifact parsers: Recycle Bin `$I` and INFO2, EVTX (filters by ID,
+  record-only timestomp, check-image ETA). Then artifact parsers: (Recycle Bin `$I` and INFO2 done: `recycle-bin`), EVTX (filters by ID,
   provider, time; dirty-chunk recovery), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,
   RecentDocs, RunMRU, browser history (Chrome/Edge, Firefox, Safari; freelist and WAL), `.evt`, pcap. Then an
   unallocated-space view, keyword search (UTF-8, UTF-16LE) as a job, and signature carving as a job (offsets only,
@@ -76,8 +76,7 @@ maintainer's (the project owner's) decision first.
   partition layout and space bitmap (as FAT clusters are told); 2-3. (done: fat-orphans' path and name from a listing
   orphan, and its coverage); 4. check-disk: name boot-sector-like regions and link them (16384, 19456, 27648: an
   earlier FAT32's boot, backup boot and FAT: "try volume at:16384") (repeat); 5. network on XP: where the address is
-  when the registry has none (a note: application INI files, logs, captures) (repeat); 6. INFO2 / $I parsing (agents
-  read INFO2's 800-byte records by hand).
+  when the registry has none (a note: application INI files, logs, captures) (repeat); 6. (done: `recycle-bin` reads INFO2 and $I).
 - **The MCP server's eval round 9 (2026-10-21).** 1. (done: diff's lowercase `from` of a moved directory); 2. (done: fat-orphans says an orphan's name is
   unrecoverable); 3. (done: check-image names the files in its damaged
   ranges); 4. (done: the notes name the API route,

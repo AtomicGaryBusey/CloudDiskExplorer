@@ -540,6 +540,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   LGPL-2.1) are kept, unchanged, in [tests/fixtures/archives/libmspack/](tests/fixtures/archives/libmspack/README.md)
   with that licence.
 
+- Recycle Bin records (`cdexp/recyclebin.py`): written from the files themselves, Windows XP's `INFO2` (the Hacking
+  Case) and the `$I` files of Windows 7 (NGDC usb-0716) and Windows 11 (written for this), decoded by hand and
+  checked against the items beside them and the moments of deletion.
 - File types (`cdexp/filetype.py`, written from these): Microsoft's [MS-CFB] Compound File Binary format (OLE2 headers,
   FAT, DIFAT and directory entries), PKWARE's ZIP application note, ECMA-376 (Office Open XML package names) and the
   OASIS OpenDocument specification (its `mimetype` member), ISO/IEC 14496-12 (MP4 `ftyp` boxes), and each other
@@ -672,14 +675,14 @@ published, thanks to the people who build, curate and share it. Thank you.
 
 | Dataset (CFReDS title) | Author | What it taught Cloud Disk Explorer |
 |---|---|---|
-| Hacking Case | NIST | The cdexp MCP server's agents answered the case's questions from it, and showed that time zones, the registry, accounts and network settings were missing |
+| Hacking Case | NIST | The cdexp MCP server's agents answered the case's questions from it, and showed that time zones, the registry, accounts and network settings were missing; its XP Recycle Bin `INFO2` is a test fixture of the `recycle-bin` parser |
 | Data Leakage Case | NIST | A file named `#` inside a 7z (`inner:`), and a USB drive repartitioned and reformatted over three FAT32 generations; its rm#2 stick's orphaned FAT tree (`fat-orphans`) and its rm#3 disc's earlier UDF directory versions (`udf-history`), the same files on both. `tests/fixtures/udf-history-rm3.img.gz` is the rm#3 disc reduced to its UDF descriptors and one file's data |
 | String Search, V1.1 | NIST | Raw images, read as published |
 | Mobile Device Images | NIST | Android chip-offs: phone time zones, and an HTC partition chain, a ZTE GPT and an F2FS userdata that Cloud Disk Explorer misread or could not name |
 | DCFL; Basic Mac Image; Russian Tea Room; ASB Image, DD, E01 | NIST | In the test pass (raw, E01 and split images) |
 | NPS 2008 iPod0; NPS 2009 iPod160 | Digital Corpora | Apple partition maps with 4,096-byte blocks, an MBR on 4,096-byte sectors that was read as an empty FAT volume, and a TrueCrypt container (backlogged); the AFF copy is not read yet |
 | NPS 2011 Drug Traffic Scenario | Digital Corpora | Eighteen shadow copies that exposed three bugs in dissect's VSS reader (reported upstream) |
-| 2012 National Gallery DC Scenario | Digital Corpora | 57 images of phones, tablets, an exFAT drive and a home PC over two weeks, with the iPhone's and the tablet's time zones; two corrupt tablet images (as the scenario's own FTK Imager reports say), logical `.L01` files (not read yet) and Android tablet volumes still to be understood |
+| 2012 National Gallery DC Scenario | Digital Corpora | 57 images of phones, tablets, an exFAT drive and a home PC over two weeks, with the iPhone's and the tablet's time zones; two corrupt tablet images (as the scenario's own FTK Imager reports say), logical `.L01` files (not read yet) and Android tablet volumes still to be understood; the exFAT drive's Windows 7 `$I` Recycle Bin files are test fixtures of the `recycle-bin` parser |
 | NPS 2008 Seed 1 | Digital Corpora | A partition wiped with Gutmann patterns, interrupted part way; the AFF copy is not read yet |
 | 2019 Tuck Scenario | Digital Corpora | A macOS APFS system, read as the Mac boots it |
 | NPS 2009 Casper RW; NPS 2010 Emails; NPS 2013 Canon1; NPS 2011 Weapon Deletion, Weapons 2 and Control Scenarios | Digital Corpora | Read as published |

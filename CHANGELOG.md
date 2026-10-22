@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### The Recycle Bin's records
+- **Added:** `cdexp recycle-bin` and the `recycle-bin` analysis (feature `recycle-bin`): every INFO2 (Windows 95 to XP)
+  and $I file (version 1, Vista to 8.1; version 2, Windows 10 on) the index has, live or deleted, as one row per item:
+  original path, deletion time (UTC), size, the user's SID folder, INFO2's record number, drive and purged mark, and
+  where the item itself is (`Dc1.exe`, `$R...`) and whether it is still there. Verified on the Hacking Case's INFO2,
+  NGDC usb-0716's $I files and $I files Windows 11 wrote (the MCP server's round 10).
+
 ### fat-orphans: nested orphans named, every row a path, the search counted
 - **Added:** an orphaned directory another orphan still lists takes its name from that listing (`name_from` "its entry
   in orphan@N"), and every row has a `path` built through them: rm#2's `winter_storm.amr` is

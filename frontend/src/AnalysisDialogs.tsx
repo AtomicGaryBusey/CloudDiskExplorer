@@ -56,6 +56,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "fat-orphans": "Orphaned FAT directories",
   "udf-history": "Earlier UDF directories",
   owner: "Owner of offsets",
+  "recycle-bin": "Recycle Bin",
   timeline: "Timeline",
   collect: "Collect",
   diff: "Compare volumes",
@@ -88,6 +89,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "mlog", label: "Metadata log…", icon: <DocumentSearch16Regular />, hint: "cdexp mlog: ReFS's metadata log as a timeline of creates, renames, moves, hard links and deletes" },
   { kind: "udf-history", label: "Earlier directory versions…", icon: <History16Regular />, hint: "cdexp udf-history: files and folders earlier versions of the UDF directories still name (write-once and VAT discs keep them): deleted and renamed ones, with their data (reads the whole volume)" },
   { kind: "fat-orphans", label: "Orphaned directories…", icon: <DocumentSearch16Regular />, hint: "cdexp fat-orphans: FAT directories deleted with their parent, found by their \".\" entry at the start of a free cluster (reads the start of every free cluster)" },
+  { kind: "recycle-bin", label: "Recycle Bin…", icon: <History16Regular />, hint: "cdexp recycle-bin: the Recycle Bin's records (INFO2 to Windows XP, $I from Vista): each deleted item's original path, when it was deleted, its size, and whether the item is still there" },
   { kind: "owner", label: "Owner of offsets…", icon: <DocumentSearch16Regular />, hint: "cdexp owner: which file's data is at each byte offset (the entry, the stream and the offset within it; deleted entries too); reads every file's location once" },
   { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted, renamed and moved entries (NTFS $I30 slack; ReFS node slack and old directory pages)" },
   { kind: "timeline", label: "Timeline…", icon: <CalendarLtr16Regular />, hint: "cdexp timeline: a bodyfile for mactime" },
@@ -336,6 +338,7 @@ export function AnalysisDialog({
         return extractDeleted ? { extract: folder.trim() } : {};
       case "mlog":
       case "fat-orphans":
+      case "recycle-bin":
         return {};
       case "udf-history":
         return extractDeleted ? { extract: folder.trim() } : {};
