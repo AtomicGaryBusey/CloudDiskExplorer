@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-image says what it checked when a damaged range holds no file
+- **Changed:** "no indexed file's data" now says, on UDF, that the files earlier directory versions name
+  (udf-history) were checked too, and how many; on FAT, that files in orphaned directories were not. On rm#3 an
+  examiner rechecked the 17 recovered files by hand because the line did not say (the MCP server's round 11).
+
 ### check-disk: which came first, an unlisted file system or the partition over it
 - **Added:** for each partition an unlisted file system overlaps, `earlier than partition N` when the partition
   starts inside one of its structures and its first sector does not read as that structure (the partition was

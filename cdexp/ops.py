@@ -1968,13 +1968,22 @@ def files_in_range(volume, index, lo: int, hi: int, log=lambda message: None) ->
     found, more = owner.overlapping(index, table, lo, hi, MAX_PLACED_FILES)
     names = [cli._printable(item["path"]) + (f":{cli._printable(item['stream'])}" if item["stream"] else "")
              + (" (deleted)" if item["deleted"] else "") for item in found]
+    checked = 0
     if volume.fs_type == "udf":
         from . import udfhistory
 
         for item in udfhistory.history(volume.fs, log):
+            checked += 1
             if any(o is not None and o < hi and lo < o + n for o, n in item.version.runs):
                 names.append(f"{cli._printable(item.path)} (an earlier directory version names it: udf-history)")
     if not names:
+        # Say what was looked at, so "nothing here" is not read as "not checked".
+        if volume.fs_type == "udf":
+            return (f"no indexed file's data, and none of the {checked} files earlier directory versions name "
+                    f"(udf-history)")
+        if volume.fs_type == "fat":
+            return ("no indexed file's data (files in orphaned directories, which fat-orphans finds, were not "
+                    "checked)")
         return "no indexed file's data"
     shown = names[:MAX_PLACED_FILES]
     more += len(names) - len(shown)

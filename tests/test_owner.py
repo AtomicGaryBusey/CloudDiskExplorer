@@ -202,3 +202,16 @@ def test_udf_write_once_and_the_system_stream_directory(env, tmp_path, capsys):
     plain = _image(tmp_path, "optical-udf.img.gz")
     rows = _rows(capsys, plain, 258 * 2048, 259 * 2048)
     assert [r["note"] for r in rows] == ["the file set descriptor", "the file set's system stream directory"]
+
+
+def test_check_image_placement_says_what_it_did_not_check(env, fat_image):
+    """On FAT a range no indexed file covers may still hold a file of an orphaned directory: the placement says those
+    were not checked, so "nothing here" is not read as "nothing anywhere" (MCP round 11)."""
+    from cdexp import ops
+
+    session = _session(fat_image)
+    try:
+        assert ops.files_in_range(session.volume, session.index, 0, 512) == (
+            "no indexed file's data (files in orphaned directories, which fat-orphans finds, were not checked)")
+    finally:
+        session.close()

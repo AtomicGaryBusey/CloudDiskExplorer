@@ -105,11 +105,15 @@ def test_damaged_ranges_name_earlier_versions_files(env, disc, capsys):
 
     session = cli.Session(argparse.Namespace(disk=str(disc), volume="auto"))
     session.index                                                         # indexed, as place_findings needs
-    rows = [{"offset": 669696 + 4096, "length": 2048, "finding": True}]  # inside winter_storm.amr's data
+    rows = [{"offset": 669696 + 4096, "length": 2048, "finding": True},  # inside winter_storm.amr's data
+            {"offset": 2048, "length": 2048, "finding": True}]           # the system area: no file's
     ops.place_findings(rows, session.indexed_volumes())
     session.close()
     assert rows[0]["files"] == ("volume 0: /de/winter_storm.amr (an earlier directory version names it: "
                                 "udf-history)")
+    # Nothing there: the row says the earlier versions' files were checked too (MCP round 11, rm#3).
+    assert rows[1]["files"].startswith("volume 0: no indexed file's data, and none of the ")
+    assert rows[1]["files"].endswith(" files earlier directory versions name (udf-history)")
 
 
 def test_the_note_names_every_route_to_the_data(env, disc, capsys):

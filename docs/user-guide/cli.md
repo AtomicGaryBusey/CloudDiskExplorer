@@ -2271,7 +2271,9 @@ stored in the image`. Then the findings, each with its offset and length on the 
 
 Under each damaged chunk or unreadable sector range, `files:` names what was there, per volume it falls in: the files
 whose data overlaps it ([`owner`](#owner) answers the same for one offset), deleted ones marked, and on UDF the files
-only earlier versions of the directories still name ([`udf-history`](#udf-history)). A volume not yet indexed says so
+only earlier versions of the directories still name ([`udf-history`](#udf-history)). When none is there it says what
+was checked: on UDF, `no indexed file's data, and none of the N files earlier directory versions name`; on FAT, that
+files in orphaned directories ([`fat-orphans`](#fat-orphans)) were not checked. A volume not yet indexed says so
 (`check-image` does not index volumes itself); a range outside every volume is in partition gaps or tables.
 
 ```
