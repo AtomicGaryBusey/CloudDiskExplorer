@@ -29,6 +29,7 @@ import logging
 import re
 import threading
 from dataclasses import dataclass, field
+from . import seeking
 
 MAX_EXIF_READ = 16 << 20       # bytes of one file ExifRead may read: EXIF sits near the start (a JPEG's APP1 is < 64 KiB)
 MAX_EXIF_TEXT = 256            # characters kept of a make, model, software or datum string
@@ -109,8 +110,7 @@ class _Window(io.RawIOBase):
         return True
 
     def seek(self, offset, whence=0):
-        base = {0: 0, 1: self.pos, 2: self.limit}[whence]
-        self.pos = max(0, base + offset)
+        self.pos = seeking.position(self.pos, self.limit, offset, whence)
         return self.pos
 
     def tell(self):
