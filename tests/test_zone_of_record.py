@@ -249,3 +249,34 @@ def test_times_before_created_are_flagged():
     # exFAT keeps an access time to 2 s and a created time to 10 ms: 1.45 s "earlier" is the same instant (as macOS
     # wrote the exfat-deleted-dirs fixture)
     assert "flag" not in z.times({**exfat, "btime": 90_000 * sec + 1_450_000_000}, "exfat", None)["atime"]
+
+
+def test_mirrored_offsets_read_as_macos(tmp_path):
+    """When macOS wrote on an exFAT volume and other entries recorded -P, an entry recording +P is read as macOS's -P
+    (MCP round 11: on usb-0716 Windows wrote -04:00 and the Mac +04:00, and every +04:00 entry showed local +04:00);
+    the -P entries are the other writer's, with no macOS note. Without the mirror, or without macOS, as before."""
+    import json
+    import sqlite3
+    from types import SimpleNamespace
+
+    def index(*entries):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE entries (name TEXT, ntfs TEXT)")
+        db.executemany("INSERT INTO entries VALUES (?, ?)",
+                       [(name, json.dumps({"utc_offsets": offsets})) for name, offsets in entries])
+        return SimpleNamespace(db=db)
+
+    ns = 1_342_108_420_000_000_000                          # 2012-07-12T15:53:40Z
+    both = z.mac_traces(index(("._x", [240, 240, 240]), ("a.pdf", [-240, -240, 240])))
+    assert both and both.mirrored == {240}
+    row = {"path": "/a.pdf", "ntfs": json.dumps({"utc_offsets": [-240, -240, 240]}), "btime": ns, "mtime": ns,
+           "atime": ns}
+    out = z.times(row, "exfat", None, both)
+    assert out["atime"]["local"] == "2012-07-12T11:53:40.0000000-04:00"
+    assert "macOS's inverted sign" in out["atime"]["basis"] and "east of Greenwich" in out["atime"]["note"]
+    assert out["btime"] == {"utc": out["btime"]["utc"], "local": "2012-07-12T11:53:40.0000000-04:00",
+                            "basis": "recorded"}                                          # no macOS note
+    alone = z.mac_traces(index(("._x", [240, 240, 240]), ("a.pdf", [240, 240, 240])))
+    assert alone and alone.mirrored == frozenset()
+    assert z.times(row, "exfat", None, alone)["atime"]["local"].endswith("+04:00")       # only a note, as before
+    assert z.mac_traces(index(("a.pdf", [-240, 240, 240]))) is False                      # no sign of macOS

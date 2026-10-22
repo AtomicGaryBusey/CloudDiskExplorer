@@ -1486,7 +1486,8 @@ def cmd_stat(args):
             nine = session.volume.fs_type in ("apfs", "ext", "xfs")   # nanosecond times
             both = pairs.get(key) or zoneofrecord.pair(_ns(row[key]), False, zone)
             if key in zones:   # the offset as recorded, or, for an entry macOS wrote, what that recording means
-                mac = both.get("basis", "").startswith("recorded by macOS")
+                mac = both.get("basis", "").startswith("recorded by macOS") or "macOS's inverted sign" in \
+                    both.get("basis", "")
                 mark = ", ".join(filter(None, [mark, both["basis"] if mac else _zone_note(zones[key])]))
             shown = (both["utc"] if both["utc"] and not nine else _time_full(row[key], nine) if both["utc"]
                      else "UTC unknown")

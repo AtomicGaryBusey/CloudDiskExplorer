@@ -214,6 +214,13 @@ def _pair(ns, wall: bool, zone: Zone | None, recorded_offset: int | None = None,
             return {"utc": _utc(ns), "local": _iso(ns, -recorded_offset),
                     "basis": f"recorded by macOS, which inverts the offset's sign (it recorded "
                              f"{_offset_text(recorded_offset)}): the writer's clock corrected"}
+        if mac == "mirrored":   # not this entry's own evidence: the volume's (MacTraces)
+            return {"utc": _utc(ns), "local": _iso(ns, -recorded_offset),
+                    "basis": f"recorded {_offset_text(recorded_offset)}, read as macOS's inverted sign: macOS wrote "
+                             f"on this volume and other entries recorded {_offset_text(-recorded_offset)} (inferred "
+                             f"from the volume, not from this entry)",
+                    "note": f"if a writer east of Greenwich wrote this one, its clock read "
+                            f"{_iso(ns, recorded_offset)}"}
         found = {"utc": _utc(ns), "local": _iso(ns, recorded_offset), "basis": "recorded"}
         if mac == "volume" and recorded_offset:
             found["note"] = (f"macOS wrote other entries on this volume and inverts the offset's sign: if it wrote this "
@@ -289,8 +296,39 @@ def mac_written(path: str) -> bool:
     return bool(parts and parts[-1].startswith("._")) or any(part in MAC_NAMES for part in parts)
 
 
-def mac_traces(index) -> bool:
-    """Whether macOS wrote anything on the volume (its AppleDouble files or its own folders); asked once per index."""
+class MacTraces:
+    """macOS wrote on this volume (true as a bool). `mirrored`: the positive offsets P whose -P other entries also
+    recorded: there a +P entry is most likely macOS's -P, sign inverted (usb-0716: Windows -04:00, the Mac +04:00)."""
+
+    __slots__ = ("mirrored",)
+
+    def __init__(self, mirrored=frozenset()):
+        self.mirrored = frozenset(mirrored)
+
+    def __bool__(self) -> bool:
+        return True
+
+
+MAX_OFFSET_ROWS = 2_000_000    # entries read for the volume's recorded offsets, at most
+
+
+def _recorded_offsets(index) -> set:
+    found = set()
+    try:
+        rows = index.db.execute("SELECT ntfs FROM entries WHERE ntfs LIKE '%utc_offsets%' LIMIT ?", (MAX_OFFSET_ROWS,))
+        for row in rows:
+            try:
+                found.update(o for o in json.loads(row[0]).get("utc_offsets") or () if isinstance(o, int) and o)
+            except (ValueError, TypeError, AttributeError):
+                continue
+    except Exception:
+        pass
+    return found
+
+
+def mac_traces(index):
+    """Whether macOS wrote anything on the volume (its AppleDouble files or its own folders): False, or a MacTraces
+    with the offsets other writers mirror; asked once per index."""
     known = getattr(index, "_mac_traces", None)
     if known is not None:
         return known
@@ -301,6 +339,9 @@ def mac_traces(index) -> bool:
         known = found is not None
     except Exception:
         known = False
+    if known:
+        offsets = _recorded_offsets(index)
+        known = MacTraces(p for p in offsets if p > 0 and -p in offsets)
     try:
         index._mac_traces = known
     except AttributeError:
@@ -330,7 +371,10 @@ def times(row, fs_type: str | None, zone: Zone | None, mac_volume: bool = False)
         wall = fs_type in WALL_CLOCK or (fs_type == "exfat" and key in offsets and recorded is None)
         mac = None
         if fs_type == "exfat" and recorded is not None:
-            mac = "entry" if mac_written(row["path"]) else "volume" if mac_volume else None
+            mirrored = getattr(mac_volume, "mirrored", frozenset())
+            # -P where macOS's +P is mirrored: the other writer's offset, recorded as it was
+            mac = "entry" if mac_written(row["path"]) else "mirrored" if recorded in mirrored else \
+                None if -recorded in mirrored else "volume" if mac_volume else None
         out[key] = pair(int(value), wall, zone, recorded, mac)
     _flag_before_created(row, fs_type, offsets, out)
     return out

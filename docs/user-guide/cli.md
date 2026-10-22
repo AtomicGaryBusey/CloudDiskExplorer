@@ -1171,8 +1171,12 @@ volume may therefore be a Mac west of Greenwich (seen on macOS 27.0.1, which at 
 Mac-written evidence from 2012). The local clocks of `stat`, `ls --times` and the GUI take this into account: an
 entry macOS evidently wrote (an AppleDouble `._` file, `.DS_Store`, `.Spotlight-V100`, `.fseventsd`, `.Trashes` and
 the like) is shown at the corrected offset, saying so; any other entry on a volume where macOS wrote such files keeps
-the offset as recorded, with a note giving the writer's clock had macOS written it too. A name is the only evidence
-used: macOS writes ordinary files as well, which nothing in the entry tells apart.
+the offset as recorded, with a note giving the writer's clock had macOS written it too, except where the volume
+itself answers: when other entries recorded the mirror offset (`-04:00` beside macOS's `+04:00`, as on NGDC's
+usb-0716, where Windows and a Mac both ran at UTC-04:00), a `+04:00` entry is read as macOS's `-04:00`, its basis says
+it is inferred from the volume and its note gives the other reading (a writer east of Greenwich), and the `-04:00`
+entries, the other writer's, carry no macOS note. Otherwise a name is the only evidence used: macOS writes ordinary
+files as well, which nothing in the entry tells apart.
 
 **A time before the created time.** An accessed or metadata-changed time earlier than the entry's own created time is
 flagged (`! accessed before it was created ...` in `stat`, `flag` in the API, in orange in the GUI): a copy sets those

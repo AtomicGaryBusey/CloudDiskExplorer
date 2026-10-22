@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### exFAT: macOS's inverted offsets read from the volume's own evidence
+- **Changed:** on an exFAT volume macOS wrote to, where other entries recorded the mirror offset (`-04:00` beside
+  macOS's `+04:00`), a `+04:00` entry's local time is read as macOS's `-04:00`, the basis saying it is inferred from
+  the volume; the `-04:00` entries lose the "if macOS wrote this one" note. On usb-0716 every entry now shows its
+  writer's clock at UTC-04:00 (the MCP server's round 11).
+
 ### check-image says what it checked when a damaged range holds no file
 - **Changed:** "no indexed file's data" now says, on UDF, that the files earlier directory versions name
   (udf-history) were checked too, and how many; on FAT, that files in orphaned directories were not. On rm#3 an

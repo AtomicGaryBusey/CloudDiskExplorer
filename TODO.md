@@ -73,7 +73,7 @@ maintainer's (the project owner's) decision first.
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
 - **The MCP server's real-world round 11 (2026-10-22).** 1. (done: diff pairs a file made and moved between them,
-  usb-0716's PDFs); 2. (done: volinfo's layout offsets and `owner --cluster`); 3. (done: check-disk says which came first, with the proof or "likely"); 4. (done: fat-orphans names overwritten FAT entries and sets its count against FSInfo's); 5. (done: check-image says what it checked); 6. exFAT local times when the volume's writers are known (usb-0716: both at UTC-04:00); 7. (done: diff
+  usb-0716's PDFs); 2. (done: volinfo's layout offsets and `owner --cluster`); 3. (done: check-disk says which came first, with the proof or "likely"); 4. (done: fat-orphans names overwritten FAT entries and sets its count against FSInfo's); 5. (done: check-image says what it checked); 6. (done: exFAT's mirrored offsets read as macOS's from the volume's evidence); 7. (done: diff
   says a modified disk image can be diffed inside).
 - **The MCP server's eval round 10 (2026-10-21).** 1. (done: owner on UDF names the volume's structures and tells free
   space by the space bitmap); 2-3. (done: fat-orphans' path and name from a listing
