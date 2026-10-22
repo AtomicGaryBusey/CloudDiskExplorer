@@ -1195,7 +1195,19 @@ under SOFTWARE's `Microsoft\WZCSVC\Parameters\Interfaces`, with the preferred li
   but no second source on this image confirms it.
 - XP keeps no first or last connected times here and no gateway MAC addresses, and `network` says so.
 
-## 53. Open questions
+## 53. Windows system summary (2026-10-22)
+
+`cdexp system` on NIST's Hacking Case (SCHARDT.001, read over HTTPS) gives Microsoft Windows XP, version 5.1, build
+2600, with no `CSDVersion` value: no service pack, consistent with `BuildLab` 2600.xpclient.010817-1148 (RTM). The
+registered owner is Greg Schardt, organization "N/A". `InstallDate` 1092955707 is 2004-08-19 22:48:27 UTC, and
+`ControlSet001\Control\Windows` `ShutdownTime` (Select\Current is 1) is 2004-08-27 15:46:33.109 UTC: both match
+CFReDS's published answers (5:48:27 PM and 10:46:33 CDT). XP's `CurrentBuild` reads "1.511.1 () (Obsolete data - do
+not use)", so the build comes from `CurrentBuildNumber`. Uninstall lists 13 programs with a DisplayName (Cain & Abel
+v2.5 beta45, Ethereal 0.10.6, Network Stumbler 0.4.0, Look@LAN 2.50, WinPcap 3.01 alpha, Anonymizer Bar 2.0, 123 Write
+All Stored Passwords, ...) and 19 subkeys without one. Install dates there are not one format (WinPcap "08/27/2004",
+Microsoft's installers "20040819"), so they are kept as written.
+
+## 54. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

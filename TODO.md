@@ -66,8 +66,7 @@ maintainer's (the project owner's) decision first.
   many; 6. disk_info to list (capped) the ranges an E01 could not read (rm#3's sat in the UDF directory area); 7. an
   "owner of this offset" lookup (live, deleted, orphan or udf-history entry), like TSK's ifind/blkstat; 8. network:
   MAC addresses and fixed IPs from the adapters' class keys and NetworkCards, or a plain "not stored" (Hacking Case);
-  9. a Windows system summary (product, build, service pack, owner, install date, last shutdown) and installed
-  programs (Uninstall); 10. (done: diff warns when A was acquired after B).
+  9. (done: `cdexp system`); 10. (done: diff warns when A was acquired after B).
   The owner chose instead (2026-10-21): every time on two clocks, UTC and local, with the zone of record (done).
   Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI

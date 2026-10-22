@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Windows system summary and installed programs
+- **Added:** `cdexp system` and `GET /api/disks/{disk}/volumes/{label}/system` (feature `system`): for each Windows
+  installation, the product, version, build, service pack, edition, registered owner and organization, install date
+  (`InstallDate`, and `InstallTime` on Windows 10 and later) and system root from SOFTWARE's `Microsoft\Windows
+  NT\CurrentVersion`, the last shutdown (`ShutdownTime` in the current control set) from SYSTEM, and the installed
+  programs from the Uninstall keys (`WOW6432Node` included): name, version, publisher, install date as written,
+  location, key written and key path. Verified on the Hacking Case against CFReDS's answers (the MCP server's round 5).
+
 ### diff: A acquired after B
 - **Added:** when both images are E01s and A's header says it was acquired after B's, a note says so (the changes
   read backwards); the summary gives both times (the MCP server's round 5).
