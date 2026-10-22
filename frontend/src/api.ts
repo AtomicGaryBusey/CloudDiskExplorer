@@ -210,6 +210,7 @@ export type AnalysisKind =
   | "mlog"
   | "fat-orphans"
   | "udf-history"
+  | "owner"
   | "timeline"
   | "collect"
   | "diff"

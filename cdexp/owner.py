@@ -1,0 +1,241 @@
+"""Which file's data is at a byte offset of a volume (or of the disk holding it).
+
+`build` reads where every indexed file keeps its data (each NTFS $DATA stream and directory $I30 index allocation,
+read from the MFT record's own data runs; on other file systems the extents `files.open_entry` gives) into a table
+beside the index, once. `lookup` answers from it: every extent that covers the offset, with the entry, the stream
+and the offset within that file. A byte of the $MFT also names the record it falls in and the entry that record is.
+Deleted entries are listed too, marked: their clusters may since belong to a live file, and both are then given.
+Where no extent covers the offset, FAT and exFAT also say whether the cluster is free or before the data area.
+Nothing here writes to the evidence; the table is a cache file next to the index.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+TABLE_VERSION = "1"
+MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
+BATCH = 5000
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS extents (start INTEGER, end INTEGER, entry INTEGER, stream TEXT, file_offset INTEGER,
+                                    reach INTEGER);
+"""
+
+
+def _source_key(index) -> str:
+    """What the table was built from: an index built again (other rows) builds the table again."""
+    count, top = index.db.execute("SELECT count(*), max(rowid) FROM entries").fetchone()
+    meta = index.meta()
+    return f"{TABLE_VERSION}:{meta.get('schema')}:{meta.get('volume')}:{count}:{top}"
+
+
+def table_path(index) -> Path:
+    return Path(index.path).with_suffix(".extents.sqlite")
+
+
+def _ntfs_runs(volume, row):
+    """(stream label, runs, unit) of each data attribute an NTFS record holds, as its own data runs give them."""
+    fs = volume.fs
+    record = fs.mft.get(row["ref"])
+    if row["kind"] == "dir":
+        from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+        try:
+            yield "$I30", record.dataruns("$I30", ATTRIBUTE_TYPE_CODE(0xA0)), fs.cluster_size
+        except Exception:
+            pass
+        return
+    for name in [""] + sorted(json.loads(row["streams"] or "{}")):
+        try:
+            yield name, record.dataruns(name), fs.cluster_size
+        except Exception:
+            continue    # resident (inside the MFT record) or unreadable
+
+
+CLAIMED = "#claimed"       # the stream label of a deleted FAT/exFAT entry's extent from its first cluster and size
+
+
+def _claimed(volume, row):
+    """A deleted FAT or exFAT entry's extent as its directory entry gives it (first cluster, size, contiguous: the
+    chain is gone), when its contents cannot be read because a live file has the clusters now."""
+    from .cli import _ntfs_extra
+
+    extra = _ntfs_extra(row)
+    state = extra.get("exfat_deleted") if volume.fs_type == "exfat" else extra.get("fat_deleted")
+    cluster = (state or {}).get("cluster")
+    if not isinstance(cluster, int) or cluster < 2:
+        return None
+    fs = volume.fs
+    if volume.fs_type == "exfat":
+        start = fs.cluster_offset(cluster)
+    else:
+        from . import fatdeleted
+
+        start = fatdeleted.cluster_offset(fs, cluster)
+    if start is None:
+        return None
+    return [(start, -(-row["size"] // fs.cluster_size) * fs.cluster_size)], 1     # in bytes
+
+
+def _other_runs(volume, row):
+    from . import files
+
+    if row["kind"] != "file" or not row["size"]:
+        return
+    try:
+        fh, runs, unit = files.open_entry(volume, row)
+        if volume.fs_type == "fat":
+            # A FAT file is read through runs of the data area ((cluster - 2, count), files._fat_runs), which need
+            # not start on a cluster boundary of the volume: given in bytes
+            from . import fatdeleted
+
+            base, size = fatdeleted.cluster_offset(volume.fs, 2), volume.fs.cluster_size
+            runs = [(base + start * size, count * size) for start, count in getattr(fh, "runlist", None) or []]
+            unit = 1
+    except Exception:
+        claimed = _claimed(volume, row) if row["deleted"] and volume.fs_type in ("fat", "exfat") else None
+        if claimed:
+            yield CLAIMED, *claimed
+        return
+    yield "", runs, unit
+
+
+def build(volume, index, log=lambda message: None) -> Path:
+    """The extent table for this index (built now if missing or from another index); its path."""
+    path = table_path(index)
+    key = _source_key(index)
+    if path.exists():
+        try:
+            with sqlite3.connect(path) as db:
+                found = dict(db.execute("SELECT key, value FROM meta"))
+            if found.get("source") == key and found.get("complete") == "1":
+                return path
+        except sqlite3.Error:
+            pass
+        path.unlink()
+    partial = path.with_suffix(".partial")
+    partial.unlink(missing_ok=True)
+    db = sqlite3.connect(partial)
+    db.executescript(SCHEMA)
+    runs_of = _ntfs_runs if volume.fs_type == "ntfs" else _other_runs
+    query = "SELECT rowid AS entry_rowid, * FROM entries WHERE ref IS NOT NULL AND (kind = 'file' OR kind = 'dir')"
+    total = index.db.execute(f"SELECT count(*) FROM ({query})").fetchone()[0]
+    rows, unknown = [], 0
+    for done, row in enumerate(index.db.execute(query).fetchall(), 1):
+        located = False
+        try:
+            found = list(runs_of(volume, row))
+        except Exception:
+            found = []          # a damaged record: its location unknown, and counted so
+        for stream, runs, unit in found:
+            position = 0
+            for lcn, count in runs or []:
+                length = count * unit
+                if lcn is not None and length > 0:
+                    rows.append((lcn * unit, lcn * unit + length, row["entry_rowid"], stream, position))
+                    located = True
+                position += length
+        if not located and row["kind"] == "file" and row["size"]:
+            unknown += 1
+        if len(rows) >= BATCH:
+            db.executemany("INSERT INTO extents (start, end, entry, stream, file_offset) VALUES (?, ?, ?, ?, ?)", rows)
+            rows = []
+        if done % BATCH == 0:
+            log(f"read {done} of {total} entries' locations")
+    db.executemany("INSERT INTO extents (start, end, entry, stream, file_offset) VALUES (?, ?, ?, ?, ?)", rows)
+    log("sorting the extents")
+    # reach: the furthest end of this extent and every one starting before it, so a lookup walks back from the last
+    # extent starting at or before the offset and stops once nothing earlier can reach it.
+    db.execute("CREATE TABLE sorted AS SELECT start, end, entry, stream, file_offset, "
+               "max(end) OVER (ORDER BY start, rowid ROWS UNBOUNDED PRECEDING) AS reach FROM extents ORDER BY start")
+    db.execute("DROP TABLE extents")
+    db.execute("ALTER TABLE sorted RENAME TO extents")
+    db.execute("CREATE INDEX extents_start ON extents (start)")
+    db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                   [("source", key), ("unknown", str(unknown)), ("fs_type", volume.fs_type or ""), ("complete", "1")])
+    db.commit()
+    db.close()
+    partial.rename(path)
+    return path
+
+
+def _record_size(volume) -> int | None:
+    return getattr(volume.fs, "_record_size", None) if volume.fs_type == "ntfs" else None
+
+
+def _free_space(volume, offset: int) -> str | None:
+    """FAT and exFAT: what the space outside every file is (free, in use, or before the data area)."""
+    fs = volume.fs
+    try:
+        if volume.fs_type == "fat":
+            from . import fatdeleted
+
+            first = fatdeleted.cluster_offset(fs, 2)
+            if first is not None and offset < first:
+                return "before the data area: the boot sector, the FATs or the root directory"
+            cluster = 2 + (offset - first) // fs.cluster_size
+            return f"cluster {cluster}, " + ("free" if fatdeleted.cluster_is_free(fs, cluster) else
+                                            "in use by no indexed file (a directory, or lost)")
+        if volume.fs_type == "exfat":
+            if offset < fs.heap:
+                return "before the cluster heap: the boot region or the FAT"
+            cluster = 2 + (offset - fs.heap) // fs.cluster_size
+            return f"cluster {cluster}, " + ("free" if fs.is_free(cluster) else
+                                            "in use by no indexed file (a directory, the bitmap or the up-case table)")
+    except Exception:
+        return None
+    return None
+
+
+def lookup(volume, index, path: Path, offset: int) -> dict:
+    """What holds volume byte `offset`: {"owners": [...], "note": ...}."""
+    db = sqlite3.connect(path)
+    try:
+        owners = []
+        for start, end, entry, stream, file_offset, reach in db.execute(
+                "SELECT start, end, entry, stream, file_offset, reach FROM extents WHERE start <= ? "
+                "ORDER BY start DESC", (offset,)):
+            if reach <= offset:
+                break
+            if end > offset:
+                owners.append((start, end, entry, stream, file_offset))
+                if len(owners) > MAX_OWNERS:
+                    break
+        unknown = int(dict(db.execute("SELECT key, value FROM meta")).get("unknown") or 0)
+    finally:
+        db.close()
+    found = []
+    for start, end, entry, stream, file_offset in owners[:MAX_OWNERS]:
+        row = index.db.execute("SELECT * FROM entries WHERE rowid = ?", (entry,)).fetchone()
+        if row is None:
+            continue
+        item = {"path": row["path"], "ref": row["ref"], "kind": row["kind"], "deleted": bool(row["deleted"]),
+                "stream": stream if stream and stream != CLAIMED else None, "claimed": stream == CLAIMED, "offset_in_file": file_offset + offset - start,
+                "extent": f"{start}+{end - start}"}
+        size = _record_size(volume)
+        if volume.fs_type == "ntfs" and row["ref"] == 0 and not stream and size:   # inside the $MFT: which record
+            number = item["offset_in_file"] // size
+            item["mft_record"] = number
+            holder = index.db.execute("SELECT path FROM entries WHERE ref = ? ORDER BY deleted LIMIT 1",
+                                      (number,)).fetchone()
+            item["mft_record_is"] = holder["path"] if holder else None
+        found.append(item)
+    found.sort(key=lambda item: (item["deleted"], item["path"]))
+    note = None
+    if not found:
+        note = _free_space(volume, offset) or "no indexed file's data is here: free space or file system metadata"
+        if unknown:
+            note += (f" ({unknown} file's location could not be read and is not covered)" if unknown == 1 else
+                     f" ({unknown} files' locations could not be read and are not covered)")
+    elif len(owners) > MAX_OWNERS:
+        note = f"more than {MAX_OWNERS} extents cover this offset; the first {MAX_OWNERS} are listed"
+    elif len({item['deleted'] for item in found}) == 2:
+        note = "a deleted entry's extent and a live one's: the clusters were given to the live file since"
+    if any(item["claimed"] for item in found):
+        note = ", ".join(filter(None, [note, "a deleted entry's extent is its first cluster and size, contiguous: "
+                                             "deleting it freed its FAT chain"]))
+    return {"owners": found, "note": note}

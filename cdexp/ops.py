@@ -380,6 +380,66 @@ def run_fat_orphans(session, opts, log) -> Result:
     return result
 
 
+# -- owner -----------------------------------------------------------------------------------------------
+
+OWNER_COLUMNS = ["offset", "disk_offset", "path", "stream", "deleted", "claimed", "offset_in_file", "extent",
+                 "mft_record",
+                 "mft_record_is", "note"]
+MAX_OWNER_OFFSETS = 1000
+
+
+def run_owner(session, opts, log) -> Result:
+    """Which file's data is at each byte offset (owner.py): one row per file whose extent covers it, or one row
+    saying what the space is when none does. Offsets are the volume's, or the disk's with disk_offset."""
+    from . import owner, rawread
+
+    volume = session.volume
+    offsets = list(opts.offsets or [])
+    if not offsets or len(offsets) > MAX_OWNER_OFFSETS:
+        raise SystemExit(f"give from 1 to {MAX_OWNER_OFFSETS} offsets")
+    wanted = []
+    for text in offsets:
+        try:
+            value = rawread.parse_number(text, "an offset")
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+        if getattr(opts, "disk_offset", False):
+            if not volume.is_contiguous:
+                raise SystemExit("this volume is not one range of the disk (LVM, Storage Spaces): give volume offsets")
+            if not volume.offset <= value < volume.offset + volume.size:
+                raise SystemExit(f"disk offset {value} is outside volume {volume.label} "
+                                 f"(bytes {volume.offset} to {volume.offset + volume.size - 1} of the disk)")
+            value -= volume.offset
+        elif value >= volume.size:
+            raise SystemExit(f"offset {value} is past the end of volume {volume.label} ({volume.size} bytes)")
+        wanted.append(value)
+    log("reading where each file's data is (once per index)")
+    table = owner.build(volume, session.index, log)
+    result = Result("owner", [(c, c.replace("_", " ")) for c in OWNER_COLUMNS], [], {})
+
+    def rows():
+        for value in wanted:
+            found = owner.lookup(volume, session.index, table, value)
+            base = {"offset": value, "disk_offset": volume.offset + value if volume.is_contiguous else None}
+            if not found["owners"]:
+                yield {**base, **{c: None for c in OWNER_COLUMNS[2:-1]}, "note": found["note"]}
+            for item in found["owners"]:
+                yield {**base, "path": item["path"], "stream": item["stream"], "deleted": item["deleted"],
+                       "claimed": item["claimed"],
+                       "offset_in_file": item["offset_in_file"], "extent": item["extent"],
+                       "mft_record": item.get("mft_record"), "mft_record_is": item.get("mft_record_is"),
+                       "note": found["note"]}
+
+    def as_csv(rows, _summary):
+        yield _csv_line(OWNER_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in OWNER_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- udf-history ------------------------------------------------------------------------------------
 
 UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "unique_id", "versions",

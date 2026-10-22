@@ -43,6 +43,7 @@ KINDS = {
     "mlog": (("refs",), {"format": "csv", "output": None}),
     "fat-orphans": (("fat",), {"no_hash": False, "format": "csv", "output": None}),
     "udf-history": (("udf",), {"extract": None, "no_hash": False, "format": "csv", "output": None}),
+    "owner": (None, {"offsets": None, "disk_offset": False, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
@@ -210,6 +211,13 @@ class Analyses:
             opts.update(extract=folder("extract"), no_hash=body.get("hash", True) is False)
         elif kind == "fat-orphans":
             opts["no_hash"] = body.get("hash", True) is False
+        elif kind == "owner":
+            offsets = body.get("offsets")
+            if not isinstance(offsets, list) or not 1 <= len(offsets) <= ops.MAX_OWNER_OFFSETS or not all(
+                    isinstance(o, (int, str)) and not isinstance(o, bool) for o in offsets):
+                raise ApiError(400, f"offsets must be a list of 1 to {ops.MAX_OWNER_OFFSETS} byte offsets (numbers, "
+                                    f"or strings with 0x for hex)", "bad_request")
+            opts.update(offsets=[str(o) for o in offsets], disk_offset=bool(body.get("disk_offset")))
         elif kind == "dedup":
             opts.update(extract=folder("extract"), max_size=_max_size(body.get("max_size", MAX_FILE_SIZE)))
         elif kind == "index-slack":
@@ -268,7 +276,7 @@ class Analyses:
         title = {"check-volume": "Check volume", "check-times": "Check timestamps", "journal": "Change journal",
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
-                 "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories"}[kind] + f" {name} / {label}"
+                 "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "owner": "Owner of offsets"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -310,6 +318,8 @@ class Analyses:
                 return ops.run_fat_orphans(session, opts, log)
             if kind == "udf-history":
                 return ops.run_udf_history(session, opts, log)
+            if kind == "owner":
+                return ops.run_owner(session, opts, log)
             if kind == "timeline":
                 return ops.run_timeline(session, opts)
             return ops.run_collect_dry(session, opts)

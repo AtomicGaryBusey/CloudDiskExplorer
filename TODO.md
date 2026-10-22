@@ -28,11 +28,9 @@ maintainer's (the project owner's) decision first.
 - **tests/test_gui.py::test_browse_download_export[False] failed once with a KeyError ('/bi...')** (2026-10-21, in a
   run of test_gui.py with test_secreview_gui.py and others), then passed in five runs of the same files: not
   understood yet; the traceback was not kept. Next time, keep it (`-x --tb=long`).
-- **cp/export tests fail now and then in the six-part full run, never alone** (2026-10-21, three times: "312 file(s)
-  failed" in part 1 with six cp/export tests; "2 file(s) failed" in test_secreview_terminal::test_cp_note_escaped).
-  The same part passes when rerun. The copy errors' messages were not kept (the run greps the summary): next time,
-  keep the part's whole output. A fourth time (7 failed, 75 errors), again passing alone; the Mac had 14 GiB free
-  (99% full) each time, so the likely cause, not yet shown, is the disk filling during the part.
+- **Full runs on the Mac: part 1 fails when the disk fills** (2026-10-21, five times). Shown on the fifth: `OSError:
+  [Errno 28] No space left on device`, with 13 GiB free before the run; each failing part passed when rerun, and
+  split in two. Free more space before full runs, or split part 1 (the runner now keeps each part's whole log).
 - **GUI sweep: the Shift+F10 menu check fails in full sweeps at 1100x750** (2026-10-20 and -21), and passes when the
   `menus` step runs alone: a timing dependence in the step or the focus handling, not yet understood.
 
@@ -74,6 +72,12 @@ maintainer's (the project owner's) decision first.
   Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
+- **The MCP server's eval round 9 (2026-10-21).** 1. diff's `from` of a moved directory came out lowercase on
+  usb-0716's inner VM ("/users/coral/appdata/..."): a case-folded key in the output? 2. fat-orphans: a parent whose
+  own name is lost shows as "/" (say the name is unrecoverable); 3. check-image: which files' data runs (live or
+  udf-history) the unreadable sectors overlap (owner.py can answer the live ones); 4. udf-history's note to name the
+  data_runs → hash/export route, not only CLI syntax; 5. exFAT: flag a time earlier than another of the same entry
+  (atime < btime), so mixed-writer volumes' implausible times stand out.
 - **The MCP server's eval round 8 (2026-10-21).** 1. network: XP's wireless profiles from SOFTWARE ...\WZCSVC\Parameters\
   Interfaces\{GUID}\Static#NNNN (SSID, BSSID; the Hacking Case's "SpeedStream"), and a note where XP keeps no MAC;
   2. diff --hash: a per-row hash status (hashed, skipped: sizes differ or too large, unreadable); 3. stat on live
@@ -86,7 +90,7 @@ maintainer's (the project owner's) decision first.
   entries the file routes take (@N-style refs for fat-orphans/udf-history rows); 3. diff to pair a "made and deleted between them"
   row with an added one of the same btime and size as a move (usb-0716's Stamp PDFs); 4. a coverage note when a
   directory lists empty or its first cluster is free (exFAT $RIJCV9H); 5. place check-image/check-disk ranges in the
-  file system (with the owner-of-offset lookup); 6. decode FAT directory entries at an offset (carving); 7. labels'
+  file system (the owner-of-offset lookup is done: `cdexp owner`; check-disk and check-image could call it); 6. decode FAT directory entries at an offset (carving); 7. labels'
   raw bytes in hex in volinfo (rm#2's "IAMAN $_@").
 - **The MCP server's eval round 6 (2026-10-21)** (2, the udf-history message, is fixed): 1. udf-history and fat-orphans
   to compute sha256 over each file's data without --extract (read-only); 3. ls on deleted UDF folders with no times to

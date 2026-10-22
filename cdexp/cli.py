@@ -2710,6 +2710,15 @@ def cmd_fat_orphans(args):
     session.close()
 
 
+def cmd_owner(args):
+    """Which file's data is at a byte offset (see ops.run_owner)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_owner(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_logfile(args):
     """NTFS: the $LogFile's records as operations on MFT records and indexes, see cdexp/logfile.py."""
     from . import ops
@@ -4030,6 +4039,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                      "found by their \".\" entry at the start of a free cluster, and "
                                                      "what each still lists (reads every free cluster's first bytes)")
     p.add_argument("--no-hash", action="store_true", help="do not read the recovered files' data for SHA-256")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("owner", cmd_owner, "which file's data is at a byte offset of the volume (or with --disk-offset, "
+                                         "of the disk): the entry, the stream and the offset within it; deleted "
+                                         "entries too; reads every file's location once and keeps it beside the index")
+    p.add_argument("offsets", nargs="+", metavar="OFFSET", help="byte offset: decimal, or hex with 0x")
+    p.add_argument("--disk-offset", action="store_true", help="the offsets are the disk's, not the volume's")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

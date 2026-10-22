@@ -1468,6 +1468,33 @@ cdexp read web01 -v 1 0x0 0x200 > boot.bin    # the volume's boot sector
 cdexp read web01 -v at:32256 1024 1024 --hex  # an ext superblock where the partition table lists nothing
 ```
 
+### owner
+
+Say which file's data is at a byte offset: the reverse of [`read`](#read), for an offset found by a search, a carving
+tool, `check-disk` or a hex view.
+
+```
+cdexp owner [-v LABEL] [--disk-offset] [--format csv|json] [-o FILE] DISK OFFSET [OFFSET ...]
+```
+
+Offsets are the volume's (as `read -v` takes them), or with `--disk-offset` the disk's; decimal, or hex with `0x`. For
+each offset, one row per file whose data covers it: `path`, `stream` (an NTFS alternate data stream, or `$I30` for a
+directory's index), `deleted`, `offset_in_file` and the `extent` (`OFFSET+LENGTH` in the volume) it falls in. A byte
+of the `$MFT` also gives `mft_record` and `mft_record_is`, the entry that record holds (a resident file's data is
+there). When no file covers the offset, `note` says what the space is where cdexp can tell: on FAT and exFAT the
+cluster and whether it is free, or that the offset is before the data area (boot sector, FATs, root directory).
+
+Deleted entries are listed too, beside the live file that now has their clusters when there is one. A deleted FAT or
+exFAT file whose clusters are in use again is placed as its directory entry gives it (`claimed`: its first cluster
+and size, contiguous, since deleting it freed its FAT chain), so such an offset names both the deleted file and the
+live one. NTFS locations are read from each MFT record's own data runs; other file systems' from the extents cdexp
+reads the files through. Files whose location cannot be read (kept inside their metadata, or damaged) are counted in
+the note, not guessed.
+
+The first lookup reads where every file's data is (one pass over the index; on NTFS, every MFT record) and keeps the
+table beside the index, so later lookups are immediate; indexing the volume again builds it again.
+
+
 ### cp
 
 Extract files to a local directory, hash them, and append a row per file to a CSV manifest.

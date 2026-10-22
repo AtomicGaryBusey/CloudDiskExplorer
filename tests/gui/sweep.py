@@ -495,6 +495,21 @@ class Sweep:
         self.record("fat-deleted", "Orphaned directories finds the child folder Windows left without a parent",
                     page.get_by_text("secret notes.txt").count() > 0 and page.get_by_text(re.compile(r"\b2 row\(s\)")).count() > 0)
 
+    def step_owner(self, page):
+        self.open_volume(page, "fat-win")
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Owner of offsets…").first.click()
+        page.wait_for_timeout(700)
+        page.get_by_role("dialog").locator("textarea").first.fill("0 0x10")
+        self.shot(page, "owner-dialog")
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(4000)
+        self.shot(page, "owner-results")
+        self.record("owner", "Owner of offsets says what each offset is (the boot sector region of a FAT volume)",
+                    page.get_by_text(re.compile("before the data area")).count() > 0
+                    and page.get_by_text(re.compile(r"\b2 row\(s\)")).count() > 0)
+
     def step_udf_history(self, page):
         self.open_volume(page, "udf-rm3")
         self.shot(page, "udf-rm3-deleted-folders")
@@ -721,7 +736,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "fat_deleted", "udf_history", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "fat_deleted", "owner", "udf_history", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

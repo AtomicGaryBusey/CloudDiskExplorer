@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Which file owns a byte offset
+- **Added:** `cdexp owner DISK OFFSET...` and the `owner` analysis (feature `owner`): for each byte offset of the
+  volume (or of the disk, `--disk-offset`), the file whose data is there, its stream and the offset within it; a byte
+  of the `$MFT` names its record and the entry that record holds; deleted entries too, beside the live file that now
+  has their clusters (a deleted FAT/exFAT file placed by its first cluster and size); where no file is, FAT and exFAT
+  say whether the cluster is free or before the data area. The table of every file's location is built once and kept
+  beside the index.
+
 ### macOS's inverted exFAT offsets in the local clock
 - **Fixed:** an exFAT entry macOS evidently wrote (`._` AppleDouble files, `.DS_Store`, `.Spotlight-V100`,
   `.fseventsd`, …) showed its local time at the offset as recorded, which macOS writes with its sign inverted: a Mac

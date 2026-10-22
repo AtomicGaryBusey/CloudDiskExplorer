@@ -55,6 +55,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   mlog: "Metadata log",
   "fat-orphans": "Orphaned FAT directories",
   "udf-history": "Earlier UDF directories",
+  owner: "Owner of offsets",
   timeline: "Timeline",
   collect: "Collect",
   diff: "Compare volumes",
@@ -87,6 +88,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "mlog", label: "Metadata log…", icon: <DocumentSearch16Regular />, hint: "cdexp mlog: ReFS's metadata log as a timeline of creates, renames, moves, hard links and deletes" },
   { kind: "udf-history", label: "Earlier directory versions…", icon: <History16Regular />, hint: "cdexp udf-history: files and folders earlier versions of the UDF directories still name (write-once and VAT discs keep them): deleted and renamed ones, with their data (reads the whole volume)" },
   { kind: "fat-orphans", label: "Orphaned directories…", icon: <DocumentSearch16Regular />, hint: "cdexp fat-orphans: FAT directories deleted with their parent, found by their \".\" entry at the start of a free cluster (reads the start of every free cluster)" },
+  { kind: "owner", label: "Owner of offsets…", icon: <DocumentSearch16Regular />, hint: "cdexp owner: which file's data is at each byte offset (the entry, the stream and the offset within it; deleted entries too); reads every file's location once" },
   { kind: "index-slack", label: "Index slack…", icon: <DocumentSearch16Regular />, hint: "cdexp index-slack: deleted, renamed and moved entries (NTFS $I30 slack; ReFS node slack and old directory pages)" },
   { kind: "timeline", label: "Timeline…", icon: <CalendarLtr16Regular />, hint: "cdexp timeline: a bodyfile for mactime" },
   { kind: "collect", label: "Collect…", icon: <Toolbox16Regular />, hint: "cdexp collect: a built-in triage artifact set" },
@@ -195,6 +197,8 @@ export function AnalysisDialog({
   const [summary, setSummary] = useState(false);
   // logfile
   const [record, setRecord] = useState("");
+  const [offsets, setOffsets] = useState("");
+  const [diskOffset, setDiskOffset] = useState(false);
   // index-slack
   const [all, setAll] = useState(false);
   const [oldPages, setOldPages] = useState(false);
@@ -335,6 +339,12 @@ export function AnalysisDialog({
         return {};
       case "udf-history":
         return extractDeleted ? { extract: folder.trim() } : {};
+      case "owner": {
+        const list = offsets.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+        if (!list.length) return "Enter at least one byte offset.";
+        if (list.some((x) => !/^(\d+|0x[0-9a-fA-F]+)$/.test(x))) return "Offsets are whole numbers of bytes, or hex with 0x.";
+        return { offsets: list, ...(diskOffset ? { disk_offset: true } : {}) };
+      }
       case "check-archive":
         return {};
       case "timeline":
@@ -537,6 +547,19 @@ export function AnalysisDialog({
                     checked={summary}
                     onChange={(_, d) => setSummary(!!d.checked)}
                     label="Totals instead of records (--summary)"
+                  />
+                </>
+              )}
+
+              {kind === "owner" && (
+                <>
+                  <Field label="Byte offsets" hint="One or more, separated by spaces, commas or lines: decimal, or hex with 0x.">
+                    <Textarea className="mono" value={offsets} onChange={(_, d) => setOffsets(d.value)} rows={3} resize="vertical" />
+                  </Field>
+                  <Checkbox
+                    checked={diskOffset}
+                    onChange={(_, d) => setDiskOffset(!!d.checked)}
+                    label="Offsets are the disk's, not the volume's (--disk-offset)"
                   />
                 </>
               )}
