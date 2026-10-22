@@ -2064,7 +2064,7 @@ def run_check_disk(disk, opts, log) -> Result:
                "written outside partitions": sum(r["length"] for r in rows if r["what"] != "written, all zeros"),
                "unexplained": f"{len(report['unexplained'])} region(s), "
                               f"{sum(r.end - r.start for r in report['unexplained'])} bytes",
-               "extracted": extracted}
+               "file systems not listed": report["file_systems"], "extracted": extracted}
     if mirror is not None:
         summary["mirror copies"] = (f"{len(mirror)} range(s) differ, {sum(n for _, n in mirror)} bytes" if mirror
                                     else f"all {disk.copies} copies agree")
@@ -2094,6 +2094,11 @@ def run_check_disk(disk, opts, log) -> Result:
     if report["unexplained"]:
         result.notes.append(f"{len(report['unexplained'])} unexplained region(s) with data outside the partitions "
                             f"(marked !); export them with --extract")
+    for found in report["file_systems"]:
+        result.notes.append(f"a {found['fs']} file system the partition table does not list is at {found['offset']}"
+                            + (" (only its backup boot sector is left)" if found["boot_sector_found"] != "yes" else "")
+                            + (f", over partition {', '.join(found['overlaps'])}" if found["overlaps"] else "")
+                            + f": open it with -v {found['volume']}")
     if mirror:
         result.notes.append(f"the copies of this mirror differ in {len(mirror)} range(s) (marked !): one copy has "
                             "writes the other lacks; read each copy with spaces:...#NAME,copy=N")

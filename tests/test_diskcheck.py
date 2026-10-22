@@ -132,3 +132,58 @@ def test_vhdepref_data_is_bounded_by_its_header(env, tmp_path):
     regions = {r["offset"]: r["what"] for r in _report(["check-disk", str(disk)])["regions"]}
     assert regions[11 * MiB].endswith("a boot prefetch list of 3 disk extents")
     assert regions[11 * MiB + 512].startswith("stale VHD footer")
+
+
+def _fat32_boot(hidden: int, total: int = 7821280) -> bytes:
+    """A FAT32 boot sector as rm#2's earlier one (CFReDS Data Leakage case): 22 reserved sectors, two FATs of 1909
+    sectors, FSInfo at 1, backup at 6."""
+    raw = bytearray(512)
+    raw[:3] = b"\xeb\x00\x90"
+    struct.pack_into("<HBHBHHBHHHII", raw, 11, 512, 32, 22, 2, 0, 0, 0xF8, 0, 63, 128, hidden, total)
+    struct.pack_into("<IHHIHH", raw, 36, 1909, 0, 0, 2, 1, 6)
+    raw[71:90] = b"OLD STICK  FAT32   "
+    raw[510:] = b"\x55\xaa"
+    return bytes(raw)
+
+
+def test_boot_sectors_of_unlisted_file_systems_are_named_and_linked(env, tmp_path, capsys):
+    disk = _copy("luks-detached.img.gz", tmp_path)       # its first partition starts at 1 MiB
+    boot = _fat32_boot(32)
+    info = (b"RRaA" + bytes(480) + b"rrAa" + bytes(12) + b"\x00\x00\x55\xaa")
+    gone = _fat32_boot(1024)                             # a second one whose boot sector was wiped: backup at 1024+6
+    not_boot = bytearray(512)
+    not_boot[:4], not_boot[510:] = b"\xfa\x33\xc0\x8e", b"\x55\xaa"   # boot code with 55 AA but no parameter block
+    with open(disk, "r+b") as fh:
+        for offset, data in ((16384, boot), (16896, info), (16384 + 6 * 512, boot),
+                             (16384 + 22 * 512, b"\xf8\xff\xff\x0f\xff\xff\xff\x0f"), ((1024 + 6) * 512, gone),
+                             (16 * 512, bytes(not_boot))):
+            fh.seek(offset)
+            fh.write(data)
+    report = _report(["check-disk", str(disk)])
+    what = {r["offset"]: r["what"] for r in report["regions"]}
+    assert what[16384].startswith("boot sector of a FAT32 file system of 4004495360 bytes labelled 'OLD STICK' the "
+                                  "partition table does not list; open it with -v at:16384:4004495360; it overlaps")
+    assert what[16896] == "the FSInfo sector of the FAT32 file system at 16384 (see its boot sector)"
+    assert what[16384 + 6 * 512].startswith("the backup boot sectors of the FAT32 file system at 16384")
+    assert what[16384 + 22 * 512].startswith("the FATs of the FAT32 file system at 16384")
+    assert what[(1024 + 6) * 512].startswith("backup boot sector of a FAT32 file system of 4004495360 bytes labelled "
+                                             "'OLD STICK' whose boot sector at 524288 is gone")
+    assert what[16 * 512] == "unexplained"
+    assert [(f["offset"], f["boot_sector_found"]) for f in report["file systems not listed"]] == [
+        (16384, "yes"), (524288, "backup only")]
+    capsys.readouterr()
+    cli.main(["check-disk", str(disk)])
+    notes = capsys.readouterr().err
+    assert "a FAT32 file system the partition table does not list is at 16384, over partition" in notes
+    assert "at 524288 (only its backup boot sector is left)" in notes
+
+
+def test_boot_sector_fields_are_checked():
+    from cdexp.diskcheck import boot_sector
+
+    assert boot_sector(_fat32_boot(32))["fs"] == "FAT32"
+    for at, value in ((11, b"\x00\x03"), (13, b"\x03"), (16, b"\x03"), (21, b"\x12")):   # sector size, cluster
+        raw = bytearray(_fat32_boot(32))                                              # size, FATs, media byte
+        raw[at:at + len(value)] = value
+        assert boot_sector(bytes(raw)) is None
+    assert boot_sector(_fat32_boot(32)[:510] + b"\0\0") is None

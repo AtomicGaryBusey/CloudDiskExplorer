@@ -53,6 +53,14 @@ measured and validated.
   (found by the MCP server's agents on usb-0716's inner VM: "/users/coral/appdata/..."). Moved files were not
   affected.
 
+### Earlier file systems outside the partitions
+- **Added:** `check-disk` names boot sectors of file systems the partition table does not list (FAT12/16/32, exFAT,
+  NTFS), with the `-v at:OFFSET:SIZE` label that opens each and the partitions it overlaps (in a note too, and as
+  `file systems not listed` in the summary), and names what their fields place there: FSInfo, boot code and backup
+  boot sectors, the FATs and root directory, exFAT's regions, NTFS's backup. A backup whose boot sector is gone is
+  linked to where its hidden-sectors field puts it. On CFReDS's rm#2 the three regions the MCP server's agent found
+  (16384, 19456, 27648) are now one earlier FAT32's boot sectors, backup and FATs.
+
 ### Which file owns a byte offset
 - **Added:** `cdexp owner DISK OFFSET...` and the `owner` analysis (feature `owner`): for each byte offset of the
   volume (or of the disk, `--disk-offset`), the file whose data is there, its stream and the offset within it; a byte

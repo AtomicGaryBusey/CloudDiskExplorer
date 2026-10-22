@@ -74,8 +74,8 @@ maintainer's (the project owner's) decision first.
   have it).
 - **The MCP server's eval round 10 (2026-10-21).** 1. (done: owner on UDF names the volume's structures and tells free
   space by the space bitmap); 2-3. (done: fat-orphans' path and name from a listing
-  orphan, and its coverage); 4. check-disk: name boot-sector-like regions and link them (16384, 19456, 27648: an
-  earlier FAT32's boot, backup boot and FAT: "try volume at:16384") (repeat); 5. network on XP: the "where else to look" note is
+  orphan, and its coverage); 4. (done: check-disk names unlisted file systems' boot sectors, their
+  backups and FATs, with the at: label); 5. network on XP: the "where else to look" note is
   the MCP server's now (cdexp_network's where_else); still ours: XP's WZC preferred networks (SSID, BSSID from
   WZCSVC\Parameters\Interfaces\{GUID}\Static#NNNN) as `profiles` (round 8's item 1); 6. (done: `recycle-bin` reads INFO2 and $I).
 - **The MCP server's eval round 9 (2026-10-21).** 1. (done: diff's lowercase `from` of a moved directory); 2. (done: fat-orphans says an orphan's name is

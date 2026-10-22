@@ -18,7 +18,12 @@ Known structures are accounted for, and everything else is reported:
   group of images; and "VhdePref" data: a boot prefetch list of disk extents ('ferP') that the Azure host uses at
   VM launch, a 'Pref' header with the image's build time, and a 'VhdePref' trailer. Azure copies the prefetch data
   to the new end when a disk is resized and leaves the old copy;
-- the backup boot sector of a BitLocker volume, which is encrypted with the volume.
+- the backup boot sector of a BitLocker volume, which is encrypted with the volume;
+- boot sectors of file systems the partition table does not list (FAT12/16/32, exFAT, NTFS: an earlier format of the
+  disk, or a hidden volume), with what their own fields place: a FAT32's FSInfo and backup boot sectors, the FATs,
+  exFAT's backup boot region, NTFS's backup boot sector at the end. Each names the `at:OFFSET:SIZE` volume label that
+  opens it, and the partitions it overlaps. A backup whose main boot sector is gone is told by its hidden-sectors field
+  (the volume's place on the disk) placing the main one elsewhere.
 
 Anything else non-zero is reported, with its first bytes, and can be exported. A label is a reading of
 the contents, so data disguised as one of these structures would be listed under that name: every region
@@ -122,6 +127,7 @@ def survey(disk) -> dict:
             if backup >= end and _read(disk, backup, backup + SECTOR) == boot:
                 known.append((backup, backup + SECTOR, f"NTFS backup boot sector of volume {label}"))
 
+    boots = Boots(partitions)
     after_partition = {end: label for _, end, label in partitions}
     bitlocker = {end: label for start, end, label in partitions if _read(disk, start, start + 11)[3:11] == b"-FVE-FS-"}
     regions: list[Region] = []
@@ -135,11 +141,12 @@ def survey(disk) -> dict:
                 position = stop
                 continue
             stop = min([s for s, _, _ in known if s > position] + [hi])
-            regions += _classify(disk, position, stop, gap, after_partition, bitlocker)
+            regions += _classify(disk, position, stop, gap, after_partition, bitlocker, boots)
             position = stop
     regions = _merge(regions)
     unexplained = [r for r in regions if r.kind == "unexplained" and r.nonzero]
     return {"size": size, "partitions": [(s, e, label) for s, e, label in partitions], "gpt": gpt,
+            "file_systems": boots.found,
             "page_ranges": disk.allocated is not None, "regions": regions, "unexplained": unexplained,
             "unpartitioned": sum(e - s for s, e in _outside(size, partitions))}
 
@@ -200,7 +207,124 @@ def _core_img(sector: bytes, offset: int, gap: tuple[int, int]) -> int:
     return min(gap[1], offset + (1 + count) * SECTOR)
 
 
-def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition: dict, bitlocker: dict) -> list[Region]:
+def boot_sector(sector: bytes) -> dict | None:
+    """A FAT12/16/32, exFAT or NTFS boot sector's fields, or None. FAT needs a plausible BIOS parameter block (sector
+    and cluster sizes powers of two, reserved sectors, one or two FATs, a media byte, a size), so an MBR or boot code
+    ending in 55 AA is not one."""
+    if len(sector) < SECTOR or sector[510:512] != b"\x55\xaa":
+        return None
+    if sector[3:11] == b"EXFAT   ":
+        volume, fat_offset, fat_length = struct.unpack_from("<QII", sector, 72)
+        shift = sector[108]
+        if not 9 <= shift <= 12 or not volume:
+            return None
+        bps = 1 << shift
+        return {"fs": "exFAT", "bps": bps, "size": volume * bps, "hidden": struct.unpack_from("<Q", sector, 64)[0],
+                "parts": [(1, 11, "boot region"), (12, 12, "backup boot region"),
+                          (fat_offset, fat_length, "FAT")], "backup": 12}
+    bps, spc, reserved, fats, root, total16, media, fat16 = struct.unpack_from("<HBHBHHBH", sector, 11)
+    if bps not in (512, 1024, 2048, 4096):
+        return None
+    hidden, = struct.unpack_from("<I", sector, 28)
+    if sector[3:11] == b"NTFS    ":
+        total, = struct.unpack_from("<Q", sector, 0x28)
+        if not total:
+            return None
+        return {"fs": "NTFS", "bps": bps, "size": total * bps, "hidden": hidden,
+                "parts": [(total, 1, "backup boot sector")], "backup": total}
+    if not spc or spc & (spc - 1) or not reserved or fats not in (1, 2) or media not in (0xF0, *range(0xF8, 0x100)):
+        return None
+    total = total16 or struct.unpack_from("<I", sector, 32)[0]
+    fat_size = fat16 or struct.unpack_from("<I", sector, 36)[0]
+    root_sectors = (root * 32 + bps - 1) // bps
+    if not total or not fat_size or total <= reserved + fats * fat_size + root_sectors:
+        return None
+    clusters = (total - reserved - fats * fat_size - root_sectors) // spc
+    kind = "FAT12" if clusters < 4085 else "FAT16" if clusters < 65525 else "FAT32"
+    parts = [(reserved, fats * fat_size, "FATs")]
+    backup = None
+    if kind == "FAT32":
+        info, backup = struct.unpack_from("<HH", sector, 48)
+        if 0 < info < reserved:
+            parts.append((info, 1, "FSInfo sector"))
+            if info + 1 < reserved and info + 1 != backup:
+                parts.append((info + 1, 1, "boot code (its third boot sector)"))
+        if 0 < backup < reserved:
+            parts.append((backup, min(3, reserved - backup), "backup boot sectors"))
+        else:
+            backup = None
+    else:
+        parts.append((reserved + fats * fat_size, root_sectors, "root directory"))
+    label_at = 71 if kind == "FAT32" else 43
+    return {"fs": kind, "bps": bps, "size": total * bps, "hidden": hidden, "parts": parts, "backup": backup,
+            "label": sector[label_at:label_at + 11].decode("latin-1").strip()}
+
+
+class Boots:
+    """Boot sectors found outside the partitions, and the structures their fields place there (read in order)."""
+
+    def __init__(self, partitions):
+        self.partitions = partitions
+        self.placed: list[tuple[int, int, str]] = []
+        self.found: list[dict] = []
+        self.named: dict[int, str | None] = {}
+
+    def at(self, offset: int) -> str | None:
+        return next((kind for lo, hi, kind in self.placed if lo <= offset < hi), None)
+
+    def name(self, offset: int, sector: bytes) -> str | None:
+        """What this sector is: a part a boot sector found earlier placed here, or a boot sector of its own (another
+        file system's, even inside the first one's FATs: an earlier format's structures overlap)."""
+        if offset in self.named:
+            return self.named[offset]
+        info = boot_sector(sector)
+        placed = self.at(offset)
+        if info is not None and not (placed and self._main(offset, info) in {f["offset"] for f in self.found}):
+            self.named[offset] = self.add(offset, info)
+        else:
+            self.named[offset] = placed
+        return self.named[offset]
+
+    @staticmethod
+    def _main(offset: int, info: dict) -> int:
+        """Where this boot sector's file system starts: its own place, or for a backup whose fields (the volume's
+        place on the disk, hidden sectors) put the main boot sector elsewhere, there."""
+        hidden, backup = info["hidden"] * SECTOR, info["backup"]
+        if backup is not None and hidden != offset and hidden + backup * info["bps"] == offset:
+            return hidden
+        return offset
+
+    def add(self, offset: int, info: dict) -> str:
+        """Name the boot sector at `offset`, and place what its fields say is around it."""
+        bps, main = info["bps"], self._main(offset, info)
+        listed = next((label for lo, _, label in self.partitions if lo == main), None)
+        if listed is not None:
+            # a listed volume's backup outside it: the volume was larger when the file system was made (shrunk)
+            return (f"backup boot sector of volume {listed}'s {info['fs']} file system, which gives {info['size']} "
+                    f"bytes: larger than the partition now")
+        what = f"{info['fs']} file system of {info['size']} bytes"
+        if info.get("label") and info["label"] != "NO NAME":
+            what += f" labelled {info['label']!r}"
+        where = f"-v at:{main}:{info['size']}"
+        over = [label for lo, hi, label in self.partitions if lo < main + info["size"] and main < hi]
+        tail = f"; it overlaps partition {', '.join(over)}" if over else ""
+        if main != offset:
+            kind = (f"backup boot sector of a {what} whose boot sector at {main} is gone (the partition table does "
+                    f"not list it); open it with {where}{tail}")
+        else:
+            kind = f"boot sector of a {what} the partition table does not list; open it with {where}{tail}"
+        for first, count, part in info["parts"]:
+            if count:      # the sector being named is named above; the rest of its part is placed
+                self.placed.append((main + first * bps, main + (first + count) * bps,
+                                    f"the {part} of the {info['fs']} file system at {main} (see its boot sector)"))
+        self.found.append({"offset": main, "size": info["size"], "fs": info["fs"],
+                           "volume": f"at:{main}:{info['size']}", "overlaps": over,
+                           "boot_sector_found": "backup only" if main != offset else "yes"})
+        return kind
+
+
+def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition: dict, bitlocker: dict,
+              boots: Boots | None = None) -> list[Region]:
     """Name what a written run outside the partitions holds, sector by sector; the rest is unexplained. The run
     is read in SCAN-sized windows (a run can be as large as the disk), and a marker names only the sectors of
     the structure it starts, never the rest of the run."""
@@ -253,6 +377,8 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
                 span_kind, span_end = kind, _core_img(sector, offset, gap)
             elif gap[0] <= offset < gap[1] and b"GRUB" in sector:
                 kind = GRUB
+            elif boots is not None and boots.name(offset, sector):
+                kind = boots.name(offset, sector)
             _append(out, Region(offset, offset + len(sector), kind or "unexplained",
                                 len(sector) - sector.count(0), sector[:32]))
         position += len(data)
