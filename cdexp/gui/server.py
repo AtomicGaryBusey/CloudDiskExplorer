@@ -642,11 +642,7 @@ class App:
             else:
                 rows = index.children(entry["path"], include_deleted, limit=limit + 1, offset=offset)
                 more, rows = len(rows) > limit, rows[:limit]
-                recovery = entry_json(entry, fs_type).get("exfat_recovery") if entry["deleted"] else None
-                if recovery and not rows and recovery["contents"] == "first cluster in use again":
-                    # Why a deleted directory lists nothing (its JSON says so too: exfat_recovery)
-                    note = "a deleted directory whose first cluster is in use again" + (
-                        f"; a live directory starts there now: {recovery['now_at']}" if recovery.get("now_at") else "")
+                note = cli.empty_listing_note(entry, rows, fs_type)    # why a deleted directory lists nothing
         listed = [entry_json(row, fs_type, zone, mac) for row in rows]
         if query.get("types", "0") not in ("", "0"):   # what each file is (reads its first bytes): asked for
             self._add_types(state, rows, listed)

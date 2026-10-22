@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### ls: a deleted UDF folder with nothing listed points to udf-history
+- **Added:** `ls` (a note) and the API (`X-Cdexp-Note`) say why a deleted UDF directory whose file entry is gone
+  lists nothing, and point to `udf-history` (rm#3's `de`, `pd`, ...; the MCP server's round 6).
+
 ### Windows system summary and installed programs
 - **Added:** `cdexp system` and `GET /api/disks/{disk}/volumes/{label}/system` (feature `system`): for each Windows
   installation, the product, version, build, service pack, edition, registered owner and organization, install date

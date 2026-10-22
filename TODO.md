@@ -97,8 +97,8 @@ maintainer's (the project owner's) decision first.
   file system (the owner-of-offset lookup is done: `cdexp owner`; check-disk and check-image could call it); 6. decode FAT directory entries at an offset (carving); 7. (done: labels'
   raw bytes in hex in volinfo).
 - **The MCP server's eval round 6 (2026-10-21)** (2, the udf-history message, is fixed): 1. udf-history and fat-orphans
-  to compute sha256 over each file's data without --extract (read-only); 3. ls on deleted UDF folders with no times to
-  point to udf-history (X-Cdexp-Note); 4. exFAT: name the live entry that shares a deleted entry's first cluster, and its
+  to compute sha256 over each file's data without --extract (read-only); 3. (done: ls on deleted UDF folders points to
+  udf-history); 4. exFAT: name the live entry that shares a deleted entry's first cluster, and its
   data length (round 5's 4, from the diff side); 5. find --exclude as a list (as diff's); 6. a note when an atime is
   earlier than the btime (macOS .DS_Store on usb-0716); 7. times later than the containing image's acquisition (guest
   clock drift in a VM). It repeats round 5's order: file type, owner of an offset, unreadable ranges, system summary.

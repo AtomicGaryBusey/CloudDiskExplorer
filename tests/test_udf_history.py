@@ -122,3 +122,21 @@ def test_the_note_names_every_route_to_the_data(env, disc, capsys):
     err = capsys.readouterr().err
     assert "GET /api/disks/DISK/bytes?volume=LABEL" in err and "`cdexp read -v LABEL OFFSET LENGTH`" in err
     assert "sha256 is in its row" in err and "--extract" in err
+
+
+def test_ls_of_a_deleted_folder_points_to_udf_history(env, disc, capsys, server):
+    """A deleted UDF folder whose file entry is gone lists nothing, with no times: ls and the API say why and where to
+    look (MCP round 6)."""
+    from urllib.parse import unquote
+
+    from test_gui import vol_url
+
+    cli.main(["ls", str(disc), "/de"])
+    assert "note: /de: a deleted UDF directory whose own file entry is gone" in capsys.readouterr().err
+    server.json("POST", "/api/disks", {"name": "d", "url": str(disc)}, expect=201)
+    job = server.json("POST", vol_url("d", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"   # None: the CLI's index is there
+    response, _ = server.request("GET", vol_url("d", "0", "ls", path="/de"))
+    assert unquote(response.getheader("X-Cdexp-Note")).endswith("udf-history")
+    cli.main(["ls", str(disc), "/"])
+    assert "udf-history" not in capsys.readouterr().err                   # a listing with entries: no note

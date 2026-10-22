@@ -1415,11 +1415,9 @@ def cmd_ls(args):
                   + _markers(row))
         else:
             print(_shown(row["name"]) + ("/" if row["kind"] == "dir" else ""))
-    state = _ntfs_extra(entry).get("exfat_deleted") if entry["kind"] == "dir" and entry["deleted"] else None
-    if state and not rows and state["contents"] == "first cluster in use again":
-        log(f"note: {_shown(entry['path'], path=True)} is a deleted directory whose first cluster is in use again, so "
-            f"what it held cannot be listed" + (f"; a live directory starts there now: {_printable(state['now_at'])}"
-                                                 if state.get("now_at") else ""))
+    why = empty_listing_note(entry, rows, fs_type)
+    if why:
+        log(f"note: {_shown(entry['path'], path=True)}: {_printable(why)}")
     own = json.loads(entry["streams"] or "{}") if entry["kind"] == "dir" else {}
     if own:  # a directory's own streams never show up as a child (the root's especially)
         noun = {"hfs": "extended attribute", "apfs": "extended attribute", "udf": "named stream"}.get(
@@ -1447,6 +1445,20 @@ def cmd_tree(args):
     print(_printable(root))
     show(root, "", 1)
     session.close()
+
+
+def empty_listing_note(entry, rows, fs_type) -> str | None:
+    """Why a deleted directory lists nothing, where the volume tells (ls, and the API's X-Cdexp-Note)."""
+    if entry["kind"] != "dir" or not entry["deleted"] or rows:
+        return None
+    state = _ntfs_extra(entry).get("exfat_deleted") if fs_type == "exfat" else None
+    if state and state["contents"] == "first cluster in use again":
+        return ("a deleted directory whose first cluster is in use again"
+                + (f"; a live directory starts there now: {state['now_at']}" if state.get("now_at") else ""))
+    if fs_type == "udf" and entry["mtime"] is None and entry["btime"] is None:
+        return ("a deleted UDF directory whose own file entry is gone (no times, nothing listed here); earlier "
+                "versions of the directories may still list it and what it held: udf-history")
+    return None
 
 
 def _held_now(session, row, cluster) -> str | None:
