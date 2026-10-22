@@ -215,3 +215,23 @@ def test_check_image_placement_says_what_it_did_not_check(env, fat_image):
             "no indexed file's data (files in orphaned directories, which fat-orphans finds, were not checked)")
     finally:
         session.close()
+
+
+def test_stat_names_exfat_clusters_and_who_holds_them_now(env, tmp_path, capsys):
+    """stat on a live exFAT entry gives its first cluster and how its clusters are found (MCP round 8); on a deleted
+    entry whose clusters are in use again, the live file that holds them now (rounds 5, 6 and 8)."""
+    image = _image(tmp_path, "exfat.img.gz")
+    session = _session(image)
+    fs = session.volume.fs
+    frag = fs.entry_at(session.index.lookup("/frag-a.bin")["ref"])
+    session.close()
+
+    def fields(path):
+        cli.main(["stat", str(image), path])
+        return {line[:15].strip(): line[15:].strip() for line in capsys.readouterr().out.splitlines()}
+    live = fields("/frag-a.bin")
+    assert live["first cluster"] == f"{frag.first_cluster} (volume byte {fs.cluster_offset(frag.first_cluster)})"
+    assert live["cluster chain"] == "the FAT's chain" and not frag.contiguous      # fragmented: it needs the FAT
+    assert fields("/extended.bin")["cluster chain"].startswith("contiguous (NoFatChain")
+    stale = fields("/staging/stale.bin")
+    assert stale["contents"] == "clusters in use again" and stale["held now by"] == "/extended.bin"

@@ -1449,6 +1449,27 @@ def cmd_tree(args):
     session.close()
 
 
+def _held_now(session, row, cluster) -> str | None:
+    """FAT and exFAT: the live files whose data is in a deleted entry's clusters now (its first cluster and size, as
+    owner.py places it), or None."""
+    from . import owner
+
+    if not isinstance(cluster, int) or cluster < 2:
+        return None
+    start = owner.cluster_start(session.volume, cluster)
+    if start is None:
+        return None
+    unit = session.volume.fs.cluster_size
+    try:
+        table = owner.build(session.volume, session.index, log)
+        end = start + max(1, -(-(row["size"] or 0) // unit)) * unit
+        found, more = owner.overlapping(session.index, table, start, end)
+    except Exception:
+        return None
+    live = [_printable(item["path"]) for item in found if not item["deleted"]]
+    return ", ".join(live) + (f" and {more} more" if more else "") if live else None
+
+
 def cmd_stat(args):
     session = Session(args)
     row = session.entry(args.path)
@@ -1529,6 +1550,22 @@ def cmd_stat(args):
         fields.append(("contents", exfat_state["contents"] + (f"; a live directory starts there now: "
                                                              f"{_printable(exfat_state['now_at'])}"
                                                              if exfat_state.get("now_at") else "")))
+        if "in use again" in exfat_state["contents"]:
+            held = _held_now(session, row, exfat_state.get("cluster"))
+            if held:
+                fields.append(("held now by", held))
+    elif session.volume.fs_type == "exfat" and row["ref"] is not None and not row["deleted"] and row["path"] != "/":
+        try:   # a live entry: where its data starts and how its clusters are found
+            live = session.volume.fs.entry_at(row["ref"])
+        except Exception:
+            live = None
+        if live is not None and live.allocated and live.first_cluster >= 2:
+            start = session.volume.fs.cluster_offset(live.first_cluster)
+            fields.append(("first cluster", f"{live.first_cluster} (volume byte {start})"))
+            fields.append(("cluster chain", "contiguous (NoFatChain: the FAT is not used)" if live.contiguous else
+                                            "the FAT's chain"))
+        if live is not None and live.valid < live.size:
+            fields.append(("valid data length", f"{live.valid} of {live.size} bytes (the rest reads as zeros)"))
     recovered = _ntfs_extra(row).get("fat_deleted") if session.volume.fs_type == "fat" else None
     if recovered:   # a deleted FAT entry (fatdeleted.py): what was recovered, and how far to trust it
         fields.append(("8.3 name", f"{_ntfs_extra(row).get('fat_short')} (first character "
@@ -1548,6 +1585,9 @@ def cmd_stat(args):
                  fatdeleted.OUTSIDE: "not readable: the first cluster is outside the data area"}
         if recovered["contents"] in notes:
             fields.append(("contents", notes[recovered["contents"]]))
+        held = _held_now(session, row, recovered["cluster"]) if recovered["contents"] == fatdeleted.IN_USE else None
+        if held:
+            fields.append(("held now by", held))
     attributes = row["attributes"] if "attributes" in row.keys() else None
     if attributes and session.volume.fs_type in ("hfs", "apfs"):
         fields.append(("mode", attribute_names(attributes, session.volume.fs_type)[0][len("mode "):]))

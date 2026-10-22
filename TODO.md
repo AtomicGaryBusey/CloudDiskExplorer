@@ -86,9 +86,8 @@ maintainer's (the project owner's) decision first.
   the hash and extract); 5. (done: access/change times before the created time are
   flagged).
 - **The MCP server's eval round 8 (2026-10-21).** 1. (done: XP's wireless profiles from WZCSVC, with a note that XP keeps no gateway MAC);
-  2. (done: diff --hash's per-row status); 3. stat on live
-  exFAT entries: first cluster and NoFatChain; 4. (done: macOS's inverted exFAT offsets, verified and corrected in `times`); 5. "cluster in use again" to name the
-  file that owns it (repeat); 6. open-inner from a byte range (a carved ZIP or VM disk); 7. check-disk to name
+  2. (done: diff --hash's per-row status); 3. (done: stat on live
+  exFAT entries: first cluster and NoFatChain); 4. (done: macOS's inverted exFAT offsets, verified and corrected in `times`); 5. (done: stat's `held now by`); 6. open-inner from a byte range (a carved ZIP or VM disk); 7. check-disk to name
   boot-sector-like regions (FAT32 boot sector, serial), as volinfo at:OFFSET does; 8. flag a VM guest's latest times
   against its container file's mtime on the host (clock skew).
 - **The MCP server's eval round 7 (2026-10-21).** Done: the file-type column with an extension-mismatch flag, sha256

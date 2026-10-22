@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### stat: exFAT clusters, and who holds a deleted file's clusters now
+- **Added:** `stat` on a live exFAT entry gives its first cluster (and volume byte), whether its clusters are
+  contiguous (NoFatChain) or follow the FAT, and a valid data length shorter than its size; on a deleted FAT or exFAT
+  file whose clusters are in use again, `held now by` names the live files there (on usb-0716, the deleted
+  `/securityrotation.pdf`: `/NGDC things/securityrotation.pdf`; the MCP server's rounds 5, 6 and 8).
+
 ### exFAT: macOS's inverted offsets read from the volume's own evidence
 - **Changed:** on an exFAT volume macOS wrote to, where other entries recorded the mirror offset (`-04:00` beside
   macOS's `+04:00`), a `+04:00` entry's local time is read as macOS's `-04:00`, the basis saying it is inferred from
