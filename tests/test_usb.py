@@ -100,3 +100,25 @@ def test_damaged_and_missing_parts_do_not_raise():
     assert usb.mounted_value(b"\x00" * 7) == {"kind": "unknown"} and usb.mounted_value(42) == {"kind": "unknown"}
     assert usb._filetime(b"\x01") is None and usb._filetime(struct.pack("<Q", 2**64 - 1)) is None
     assert usb.setupapi_first(">>>  [Device Install - USBSTOR\\x]\n no section line") == {}
+
+
+def test_hostile_setupapi_and_letters():
+    """A crafted setupapi.dev.log is scanned a line at a time, so no pattern can search across lines; a value name
+    that is not a drive letter gives none, and printed text is escaped (security review)."""
+    import time
+
+    hostile = (">>>  [Device Install " + "x" * 2_000_000 + "\n" + ">>> " * 200_000 + "\n"
+               + ">>>  [Device Install " + "- USBSTOR\\" * 200_000 + "\n")
+    began = time.monotonic()
+    assert usb.setupapi_first(hostile) == {}
+    assert time.monotonic() - began < 5
+    two = ">>>  [Device Install (x) - USBSTOR\\A\\1&0]\n>>>  Section start 2015/03/24 09:58:32.859\n"
+    assert usb.setupapi_first(two) == {"USBSTOR\\A\\1&0": "2015-03-24 09:58:32.859"}
+    system, _, _ = _hives()
+    assert all(m["drive_letter"] in (None, "E:", "F:", "G:", "H:") for m in usb.mounted_devices(system))
+    lines = cli.usb_lines({"artifact": "SYSTEM", "logs": [], "replay": {"dirty": False, "format": "new",
+                                                                         "applied": 0, "notes": []},
+                           "control_set": 1, "devices": [], "mounted": [], "volume_names": [], "notes": [],
+                           "mount_points": [{"user": "u", "key": "k", "volume_guid": "{g}", "share": None,
+                                             "drive_letter": "\x1b[31mE:", "written": None}]})
+    assert "\x1b" not in "\n".join(lines)

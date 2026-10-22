@@ -31,10 +31,12 @@ DEVICE_TIMES = {0x64: "installed", 0x65: "first_installed", 0x66: "last_arrival"
 MAX_DEVICES = 10_000
 MAX_VALUES = 10_000
 MAX_SETUPAPI = 64 << 20          # bytes of setupapi.dev.log read
+MAX_SETUPAPI_LINE = 4096         # a section header longer than this is not one
 FILETIME_EPOCH = 116_444_736_000_000_000
-SETUPAPI_SECTION = re.compile(
-    r">>>\s+\[Device Install[^\]]*-\s*(USBSTOR\\[^\]\r\n]+)\]\s*\r?\n>>>\s+Section start (\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(?:\.\d+)?)",
-    re.IGNORECASE)
+# One line each (a crafted log cannot make them search across lines): a Device Install header, then its start
+SETUPAPI_HEADER = re.compile(r">>>[ \t]+\[Device Install[^\]\r\n]*-[ \t]*(USBSTOR\\[^\]\r\n]+)\]", re.IGNORECASE)
+SETUPAPI_START = re.compile(r">>>[ \t]+Section start (\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(?:\.\d+)?)")
+DRIVE_LETTER = re.compile(r"^[A-Za-z]:$")
 
 
 def _filetime(data) -> int | None:
@@ -170,6 +172,8 @@ def mounted_devices(system) -> list[dict]:
             continue
         name = value.name
         letter = name[len("\\DosDevices\\"):] if name.startswith("\\DosDevices\\") else None
+        if letter is not None and not DRIVE_LETTER.match(letter):
+            letter = None       # not a drive letter (the value name is kept as it is in `name`)
         guid = re.search(r"\{[0-9a-fA-F-]{36}\}", name) if letter is None else None
         found.append({"name": name, "drive_letter": letter, "volume_guid": guid.group(0).lower() if guid else None,
                       **mounted_value(data)})
@@ -222,8 +226,17 @@ def mount_points(hive) -> list[dict]:
 def setupapi_first(text: str) -> dict[str, str]:
     """{instance path (upper case): the start of its first Device Install section} from setupapi.dev.log."""
     found = {}
-    for match in SETUPAPI_SECTION.finditer(text):
-        found.setdefault(match.group(1).upper(), match.group(2).replace("/", "-"))
+    pending = None
+    for line in text.splitlines():
+        if pending is not None:
+            start = SETUPAPI_START.match(line)
+            if start:
+                found.setdefault(pending, start.group(1).replace("/", "-"))
+            pending = None
+        # A header is a short line: a long one is skipped, so no line can make the pattern work hard
+        header = SETUPAPI_HEADER.match(line) if line.startswith(">>>") and len(line) <= MAX_SETUPAPI_LINE else None
+        if header:
+            pending = header.group(1).upper()
     return found
 
 

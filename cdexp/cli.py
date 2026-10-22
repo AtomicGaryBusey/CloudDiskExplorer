@@ -2377,7 +2377,7 @@ def usb_lines(finding: dict) -> list[str]:
                      f"(EMDMgmt, written {_time(v['written'])})")
     for p in finding["mount_points"]:
         target = p["volume_guid"] or p["share"] or p["key"].rsplit("\\", 1)[-1]
-        letter = f" ({p['drive_letter']})" if p["drive_letter"] else ""
+        letter = f" ({_printable(p['drive_letter'])})" if p["drive_letter"] else ""
         lines.append(f"mounted by:      {_printable(p['user'])}: {_printable(target)}{letter}, key written "
                      f"{_time(p['written'])}")
     if finding.get("setupapi"):
