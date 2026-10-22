@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "n
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin",
             "owner-cluster", "find-times", "evtx",
-            "journal-under", "usb", "journal-filters", "browser-history", "lnk", "jumplists", "shellbags", "exif", "logins", "linux-accounts", "ext-owner", "prefetch", "execution"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "journal-filters", "download-range", "browser-history", "lnk", "jumplists", "shellbags", "exif", "logins", "linux-accounts", "ext-owner", "prefetch", "execution"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
@@ -1670,13 +1670,16 @@ class Handler(BaseHTTPRequestHandler):
             path, ref, stream = query.get("path", ""), query.get("ref"), query.get("stream", "")
             variant = query.get("variant", "")
         state, entry, stream = self.app.downloadable(name, label, path, ref, stream, variant)
+        start, length = self._range(query, entry, stream, variant)
         filename = (entry["name"] or "download") + (f"_{stream}" if stream else "") + (f".{variant}" if variant else "")
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
         disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
         size = entry_json(entry)["streams"][stream] if stream else None
         with state.fs_lock:
             volume = state.open_volume()
-            chunks = self._variant_chunks(volume, state, entry, size, stream, variant)
+            chunks = self._variant_chunks(volume, state, entry, size, stream, variant) if (start, length) == (0, None) \
+                else files.stream(volume, state.disk_state.disk, entry, size=size, ads=stream, start=start,
+                                  length=length)
             try:
                 first = next(chunks, b"")
             except Exception as exc:
@@ -1684,6 +1687,27 @@ class Handler(BaseHTTPRequestHandler):
             # No Content-Length, so a file whose recorded size is wrong is never padded or cut short.
             self._stream("application/octet-stream", {"Content-Disposition": disposition,
                                                       "Cache-Control": "no-store"}, first, chunks)
+
+    @staticmethod
+    def _range(query, entry, stream, variant) -> tuple[int, int | None]:
+        """`offset` and `length`, or `tail`: a range of the file, read from there (the whole file without them)."""
+        from .. import rawread
+
+        given = {k: query[k] for k in ("offset", "length", "tail") if query.get(k, "") != ""}
+        if not given:
+            return 0, None
+        if variant:
+            raise ApiError(400, "offset, length and tail read a file's contents, not a variant", "bad_request")
+        if "tail" in given and len(given) > 1:
+            raise ApiError(400, "tail cannot be used with offset or length", "bad_request")
+        try:
+            numbers = {k: rawread.parse_number(v, k) for k, v in given.items()}
+        except ValueError as exc:
+            raise ApiError(400, str(exc), "bad_request") from None
+        size = (entry_json(entry)["streams"].get(stream) if stream else entry["size"]) or 0
+        if "tail" in numbers:
+            return max(0, size - numbers["tail"]), numbers["tail"]
+        return numbers.get("offset", 0), numbers.get("length")
 
     def _raw_download(self, name, query):
         """Raw bytes of the disk or a volume at an offset, by a single-use ticket or with the session token."""

@@ -1520,7 +1520,12 @@ Write a file's contents, or an NTFS alternate data stream, to stdout.
 ```
 cdexp cat [-v LABEL] [--raw | --slack | --record-slack | --before-recall] DISK PATH
 cdexp cat [-v LABEL] [--raw | --slack] DISK PATH:STREAM
+cdexp cat [-v LABEL] [--offset N] [--length N | --tail N] DISK PATH[:STREAM]
 ```
+
+`--offset` and `--length` (decimal, or hex with `0x`), or `--tail`, write only that range of the contents. It is read
+from where it starts, a seek, not by reading the file from its beginning: over the network only the range (and its
+read-ahead) is fetched. Not with `--slack` or `--record-slack`.
 
 `--record-slack` writes the slack of the file's MFT record instead (see `stat`).
 

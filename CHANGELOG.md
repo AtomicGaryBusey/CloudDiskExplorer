@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### A range of a file, read from where it starts
+- **Added:** `cat --offset N --length N` and `--tail N`, and the same as `offset`, `length` and `tail` on the download
+  route (feature `download-range`): the range is read from where it starts, so over the network only it is fetched,
+  not the file before it (the MCP server's round 13).
+
 ### journal: one file by its sequence, renames paired, excludes
 - **Added:** `--ref SEGMENT-SEQUENCE` (`223154-6`) picks one file rather than every file that reused the segment;
   `renamed_from` gives a RENAME_NEW_NAME record the path its RENAME_OLD_NAME record had; `--exclude PATTERN`

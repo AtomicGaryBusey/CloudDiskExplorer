@@ -598,11 +598,17 @@ def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
 
 
 def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
-           attr_type: int | None = None, raw: bool = False, before_recall: bool = False) -> Iterator[bytes]:
+           attr_type: int | None = None, raw: bool = False, before_recall: bool = False,
+           start: int = 0, length: int | None = None) -> Iterator[bytes]:
+    """A file's contents (or a stream's), read in pieces with the disk ranges they need prefetched ahead; with
+    `start` and `length`, only that range of it, read from there (a seek, not a read from the beginning)."""
     fh, runs, unit = open_entry(volume, entry, ads, attr_type, raw=raw, before_recall=before_recall)
     if size is None:
         size = getattr(fh, "size", None) if attr_type is not None else entry["size"]
     size = size or 0
+    if start or length is not None:
+        yield from _stream_range(volume, disk, fh, runs, unit, size, start, length)
+        return
     if hasattr(fh, "prefetch_size"):  # WOF: the runs describe the compressed stream
         disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, fh.prefetch_size)))
         runs = []
@@ -622,6 +628,31 @@ def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
     if offset < size:
         raise ShortRead(f"short read: only {offset} of {size} bytes could be read (the image ends inside this "
                         f"file's data, or its runs point past the end); the copy is incomplete")
+
+
+def _stream_range(volume, disk, fh, runs, unit, size: int, start: int, length: int | None) -> Iterator[bytes]:
+    """Bytes [start, start + length) of an open file (to its end without a length), prefetched as stream() does."""
+    if start < 0 or (length is not None and length < 0):
+        raise ValueError("the offset and length cannot be negative")
+    end = size if length is None else min(size, start + length)
+    if start >= end:
+        return
+    if hasattr(fh, "prefetch_size"):    # WOF: the runs describe the compressed stream, read all of it once
+        disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, fh.prefetch_size)))
+        runs = []
+    fh.seek(start)
+    offset = prefetched_to = start
+    while offset < end:
+        if runs and offset >= prefetched_to:
+            window_end = min(end, offset + WINDOW)
+            disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, offset, window_end)))
+            prefetched_to = window_end
+        data = fh.read(min(READ, end - offset))
+        if not data:
+            raise ShortRead(f"short read: only {offset - start} of {end - start} bytes could be read (the image "
+                            f"ends inside this file's data, or its runs point past the end)")
+        offset += len(data)
+        yield data
 
 
 def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, progress=None) -> None:

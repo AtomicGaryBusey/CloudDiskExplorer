@@ -325,14 +325,14 @@ Response `200`:
               "fat-deleted", "fat-orphans", "diff-filters",
               "udf-history", "times-local", "file-types", "owner", "recycle-bin", "owner-cluster",
               "find-times", "evtx",
-              "journal-under", "usb", "journal-filters", "browser-history", "lnk", "jumplists", "shellbags", "exif", "logins", "linux-accounts", "ext-owner", "prefetch", "execution"]}
+              "journal-under", "usb", "journal-filters", "download-range", "browser-history", "lnk", "jumplists", "shellbags", "exif", "logins", "linux-accounts", "ext-owner", "prefetch", "execution"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `system`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets), `find-times` (`find`'s `created_after`, `created_before`, `modified_after`, `modified_before`; a server without it ignores them), `evtx` (the analysis), `journal-under` (the journal analysis's `under`; a server without it ignores the field and lists the whole journal), `usb` (`GET .../usb`), `journal-filters` (the journal analysis's `ref` as `"SEGMENT-SEQUENCE"`, `exclude`, `keep_unresolved` and its `renamed_from` column; a server without it ignores the fields), `browser-history` (the analysis), `lnk`, `jumplists`, `shellbags` (the analyses), `exif` (the analysis), `logins` (the analysis), `linux-accounts` (Linux findings from `accounts`), `ext-owner` (`owner` on ext entries), `prefetch` (the analysis), `execution` (the analysis) |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `system`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets), `find-times` (`find`'s `created_after`, `created_before`, `modified_after`, `modified_before`; a server without it ignores them), `evtx` (the analysis), `journal-under` (the journal analysis's `under`; a server without it ignores the field and lists the whole journal), `usb` (`GET .../usb`), `download-range` (`download`'s `offset`, `length` and `tail`), `journal-filters` (the journal analysis's `ref` as `"SEGMENT-SEQUENCE"`, `exclude`, `keep_unresolved` and its `renamed_from` column; a server without it ignores the fields), `browser-history` (the analysis), `lnk`, `jumplists`, `shellbags` (the analyses), `exif` (the analysis), `logins` (the analysis), `linux-accounts` (Linux findings from `accounts`), `ext-owner` (`owner` on ext entries), `prefetch` (the analysis), `execution` (the analysis) |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
@@ -926,6 +926,10 @@ Two ways to call it:
 |---|---|---|
 | Ticket | none (the ticket) | `ticket`. Any `path`, `ref` or `stream` parameters are ignored. |
 | Header | `X-Cdexp-Token` | `path`, optional `ref`, optional `stream`, optional `variant`, as for `download-ticket` |
+
+Either form also takes `offset` and `length`, or `tail` (bytes; decimal, or hex with `0x`): only that range of the
+contents, read from where it starts rather than from the beginning (feature `download-range`; not with a `variant`;
+`400 bad_request` for a negative or malformed number, or `tail` with `offset` or `length`).
 
 Response `200`:
 

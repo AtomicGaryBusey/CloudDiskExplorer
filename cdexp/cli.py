@@ -2473,12 +2473,32 @@ def cmd_cat(args):
     out = sys.stdout.buffer
     if args.before_recall and (ads or attr_type is not None or args.raw):
         raise SystemExit("--before-recall reads a file's main contents, without --raw")
+    start, length = _cat_range(args, size if size is not None else entry["size"] or 0)
     for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
-                             raw=args.raw, before_recall=args.before_recall):
+                             raw=args.raw, before_recall=args.before_recall, start=start, length=length):
         out.write(data)
     out.flush()
     log(str(session.disk.stats))
     session.close()
+
+
+def _cat_range(args, size: int) -> tuple[int, int | None]:
+    """cat's --offset/--length or --tail as (start, length); (0, None) for the whole file."""
+    from . import rawread
+
+    offset, length, tail = getattr(args, "offset", None), getattr(args, "length", None), getattr(args, "tail", None)
+    if tail is not None and (offset is not None or length is not None):
+        raise SystemExit("--tail cannot be used with --offset or --length")
+    if (offset is not None or length is not None or tail is not None) and (args.slack or args.record_slack):
+        raise SystemExit("--offset, --length and --tail read a file's contents, not its slack")
+    try:
+        if tail is not None:
+            count = rawread.parse_number(tail, "--tail")
+            return max(0, size - count), count
+        start = rawread.parse_number(offset, "--offset") if offset is not None else 0
+        return start, rawread.parse_number(length, "--length") if length is not None else None
+    except ValueError as exc:
+        raise SystemExit(str(exc))
 
 
 def cmd_read(args):
@@ -4308,6 +4328,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="NTFS: only the file slack, from the end of the file to the end of its last cluster")
     p.add_argument("--raw", action="store_true",
                    help="NTFS: read past the valid data length as stored on disk (Windows reads zeros there)")
+    p.add_argument("--offset", metavar="N", help="start at this byte of the file (decimal, or hex with 0x)")
+    p.add_argument("--length", metavar="N", help="at most this many bytes (default: to the end)")
+    p.add_argument("--tail", metavar="N", help="the last N bytes of the file")
     p.add_argument("--before-recall", action="store_true",
                    help="NTFS Data Deduplication: a file written to since it was optimized, as the chunk store "
                         "holds it (the ranges written since as they were before)")
