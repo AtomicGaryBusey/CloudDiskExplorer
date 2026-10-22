@@ -288,7 +288,7 @@ def run_mlog(session, opts, log) -> Result:
 
 # -- fat-orphans ------------------------------------------------------------------------------------
 
-ORPHAN_COLUMNS = ["directory", "parent", "name", "kind", "size", "file_type", "type_mismatch", "sha256",
+ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_type", "type_mismatch", "sha256",
                   "first_cluster", "data_offset", "data_runs", "contents", "name_from", "created", "modified", "accessed",
                   "entry_offset"]
 
@@ -323,9 +323,29 @@ def run_fat_orphans(session, opts, log) -> Result:
             known.setdefault(cluster, f"{path} (deleted)" if deleted else path)
     log("reading the FAT for free clusters")
     place = session.volume.offset if session.volume.is_contiguous else None
-    found = [(c, parent, entries) for c, parent, entries in
-             fatdeleted.orphan_scan(fs, place, getattr(session.disk, "prefetch_ranges", None), log) if c not in known]
+    stats: dict = {}
+    scanned = list(fatdeleted.orphan_scan(fs, place, getattr(session.disk, "prefetch_ranges", None), log, stats))
+    found = [(c, parent, entries) for c, parent, entries in scanned if c not in known]
     orphans = {c for c, _, _ in found}
+    # An orphan another orphan still lists: its name is in that listing (the parent's own entry for it)
+    named_in = {}
+    for c, _, entries in found:
+        for entry, _ in entries:
+            if entry.is_directory() and entry.cluster in orphans and entry.cluster != c:
+                named_in.setdefault(entry.cluster, (c, entry.name))
+    parents = {c: parent for c, parent, _ in found}
+
+    def folder_path(cluster, depth=0) -> str:
+        """The orphan's path as far as it can be told: its name from the orphan that lists it, else a label."""
+        if cluster in named_in and depth < 64:
+            holder, name = named_in[cluster]
+            return f"{folder_path(holder, depth + 1)}/{name}"
+        parent = parents.get(cluster, 0)
+        if parent in orphans and parent != cluster and depth < 64:
+            base = folder_path(parent, depth + 1)
+        else:
+            base = known.get(parent, f"(cluster {parent}: no directory found there)")
+        return f"{base.rstrip('/')}/(orphan@{cluster}: name lost)"
     result = Result("fat-orphans", [(c, c.replace("_", " ")) for c in ORPHAN_COLUMNS], [], {})
 
     def parent_name(cluster):
@@ -335,12 +355,17 @@ def run_fat_orphans(session, opts, log) -> Result:
 
     def rows():
         for cluster, parent, entries in found:
-            yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": "", "kind": "dir",
+            here = folder_path(cluster)
+            named = named_in.get(cluster)
+            yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent),
+                   "name": named[1] if named else "", "path": here, "kind": "dir",
                    "size": None, "file_type": None, "type_mismatch": None, "sha256": None, "data_runs": None,
                    "first_cluster": cluster, "data_offset": fatdeleted.cluster_offset(fs, cluster),
                    # Its name and times were in its parent's entry for it, which no longer exists (a directory that
                    # still named it, even deleted, would have put it in the index): "parent" is where it was
-                   "contents": "directory", "name_from": "unrecoverable: no entry in its parent names it any more",
+                   "contents": "directory",
+                   "name_from": f"its entry in orphan@{named[0]}" if named else
+                   "unrecoverable: no entry in its parent names it any more",
                    "created": None, "modified": None, "accessed": None,
                    "entry_offset": fatdeleted.cluster_offset(fs, cluster)}
             for entry, offset in entries:
@@ -357,6 +382,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                             sha.update(data)
                         digest = sha.hexdigest()
                 yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": entry.name,
+                       "path": f"{here}/{entry.name}",
                        "kind": "dir" if entry.is_directory() else "file", "size": entry.size, **kind, "sha256": digest,
                        "data_runs": ";".join(f"{o}+{n}" for o, n in runs) or None,
                        "first_cluster": entry.cluster if entry.cluster is not None else
@@ -368,11 +394,17 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "created": cli._time_local(_time(entry, "ctime")),
                        "modified": cli._time_local(_time(entry, "mtime")),
                        "accessed": cli._time_local(_time(entry, "atime")), "entry_offset": offset}
-        result.summary["orphaned_directories"] = len(found)
+        result.summary.update(orphaned_directories=len(found), free_clusters=stats.get("free"),
+                              free_clusters_read=stats.get("checked"), directories_found=len(scanned),
+                              directories_reachable=len(scanned) - len(found))
+        result.notes.append(f"searched {stats.get('checked', 0)} of {stats.get('free', 0)} free clusters (the first 64 "
+                            f"bytes of each): {len(scanned)} begin a directory, {len(scanned) - len(found)} of them "
+                            f"still reachable from the tree")
         result.notes.append(f"{len(found)} orphaned directories (deleted, and named by no directory still on the "
-                            f"volume); each is read from its first cluster only, as its FAT chain was freed. Their "
-                            f"own names and times are lost with their parent's entry for them: `parent` (from their "
-                            f"\"..\" entry) is where they were, `directory` (orphan@CLUSTER) only a label")
+                            f"volume); each is read from its first cluster only, as its FAT chain was freed. An "
+                            f"orphan's own name and times were in its parent's entry for it: another orphan that "
+                            f"lists it gives them (name_from), else they are lost and `path` says so; `parent` (from "
+                            f"its \"..\" entry) is where it was, `directory` (orphan@CLUSTER) only a label")
         result.notes.append("times are the writer's local time, as FAT records them (no zone)")
         result.notes.append("a readable file's sha256 is in its row (unless hashing is off); its data_runs are volume "
                             f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}")

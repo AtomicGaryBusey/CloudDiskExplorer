@@ -235,3 +235,50 @@ def test_fat_times_do_not_depend_on_the_machines_zone(env, windows, monkeypatch,
     assert entry_json(row, "fat")["local_times"] is True
     cli.main(["stat", str(image), "/keep.txt"])
     assert "FAT records the writer's local time with no zone" in capsysbinary.readouterr().out.decode()
+
+
+def test_nested_orphans_are_named_and_the_search_is_counted(env, windows, tmp_path, capsysbinary):
+    """An orphan another orphan lists gets its name and path from that listing (rm#2's orphan@4 is "design" in
+    orphan@3); and every run says how much it searched (MCP round 10). The nesting is added to Windows' own orphan:
+    a directory cluster in a free cluster, named from a free slot of orphan@5's listing."""
+    import argparse
+    import shutil
+    import struct
+
+    image = tmp_path / "nested.vhd"
+    shutil.copy(windows / "winorph.vhd", image)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base = session.volume.fs, session.volume.offset
+    inner = next(c for c in fatdeleted.free_clusters(fs) if c > 20)
+    listing_at = fatdeleted.cluster_offset(fs, 5)
+    fs.fh.seek(listing_at)
+    listing = fs.fh.read(fs.cluster_size)
+    slot = next(i for i in range(0, len(listing), 32) if listing[i] == 0)
+    inner_at = fatdeleted.cluster_offset(fs, inner)
+    session.close()
+
+    def entry(name: bytes, cluster: int) -> bytes:
+        raw = bytearray(32)
+        raw[0:11], raw[11] = name, 0x10
+        struct.pack_into("<H", raw, 20, cluster >> 16)
+        struct.pack_into("<H", raw, 26, cluster & 0xFFFF)
+        return bytes(raw)
+    with open(image, "r+b") as f:
+        f.seek(base + inner_at)
+        f.write(entry(b".          ", inner) + entry(b"..         ", 5) + entry(b"NOTES   TXT", 0)[:11] + b"\x20"
+                + bytes(20))
+        f.seek(base + listing_at + slot)
+        f.write(entry(b"INNER      ", inner))
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    out = capsysbinary.readouterr()
+    rows = [json.loads(line) for line in out.out.decode().splitlines()]
+    top = next(r for r in rows if r["directory"] == "orphan@5" and r["name"] == "")
+    assert top["path"] == "/Parent folder (deleted)/(orphan@5: name lost)" and top["name_from"].startswith("unrecoverable")
+    named = next(r for r in rows if r["directory"] == f"orphan@{inner}" and r["kind"] == "dir" and not r["size"]
+                 and r["name"] == "INNER")
+    assert named["path"] == "/Parent folder (deleted)/(orphan@5: name lost)/INNER"
+    assert named["name_from"] == "its entry in orphan@5"
+    notes = next(r for r in rows if r["directory"] == f"orphan@{inner}" and r["name"] == "NOTES.TXT")
+    assert notes["path"] == named["path"] + "/NOTES.TXT"
+    assert next(r for r in rows if r["name"] == "secret notes.txt")["path"] == top["path"] + "/secret notes.txt"
+    assert b"searched " in out.err and b"free clusters (the first 64 bytes of each): 2 begin a directory" in out.err

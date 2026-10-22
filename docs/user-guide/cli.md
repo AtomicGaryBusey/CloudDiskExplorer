@@ -1996,8 +1996,13 @@ A directory's first cluster begins with its `.` entry (naming that cluster) and 
 When a directory and its parent are deleted and the parent's own entry or cluster is reused, nothing leads to the
 directory any more, but its cluster still holds its entries. `fat-orphans` reads the start of every free cluster,
 keeps those that begin with a `.` entry naming themselves, leaves out the deleted directories the index already
-reaches, and lists each one (`orphan@CLUSTER`, `name` empty, `name_from` "unrecoverable": its name and times were
-in its parent's entry for it, which is gone; `parent`, from its `..` entry, is where it was) and then its entries, read as
+reaches, and lists each one (`orphan@CLUSTER`) and then its entries. An orphan's own name and times were in its
+parent's entry for it: when another orphan still lists it (as rm#2's orphan@3 lists `design`, orphan@4), its `name`
+comes from there (`name_from` "its entry in orphan@3"); otherwise `name` is empty and `name_from` "unrecoverable".
+`parent`, from its `..` entry, is where it was. Every row has a `path` built that way, so it stands alone:
+`/(orphan@3: name lost)/design/winter_storm.amr`. The notes say how much was searched ("searched 261119 of 261119
+free clusters ...: 7 begin a directory, 0 of them still reachable from the tree"), so no rows means none were found,
+not that nothing was read. Then its entries, read as
 [deleted entries](#deleted-fat-entries) are: name, kind, size, first cluster, `contents`
 (`contiguous and free` or why not), how the name was found, times (the writer's local time, without a `Z`), and the
 byte offset of the entry. A file whose contents are readable also gets `data_runs` (`OFFSET+LENGTH`, as `udf-history`

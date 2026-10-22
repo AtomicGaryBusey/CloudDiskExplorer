@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### fat-orphans: nested orphans named, every row a path, the search counted
+- **Added:** an orphaned directory another orphan still lists takes its name from that listing (`name_from` "its entry
+  in orphan@N"), and every row has a `path` built through them: rm#2's `winter_storm.amr` is
+  `/(orphan@3: name lost)/design/winter_storm.amr`, not only orphan@4. The summary and notes say how many free clusters
+  were read and how many began a directory, so an empty result says it searched (the MCP server's round 10).
+
 ### diff --hash says what it did with each file
 - **Added:** with `--hash`, each changed file pair's row gives `hash`: `same`, `differs`, `not hashed: sizes differ`,
   or `unreadable on side A/B/both sides` (text: `[hash: ...]`), and the summary counts them. A row such as /VM.vmdk's,

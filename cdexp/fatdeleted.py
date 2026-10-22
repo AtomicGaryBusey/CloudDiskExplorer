@@ -325,13 +325,16 @@ def free_clusters(fs):
                 yield first + i
 
 
-def orphan_scan(fs, volume_offset: int | None, prefetch, log):
+def orphan_scan(fs, volume_offset: int | None, prefetch, log, stats: dict | None = None):
     """(cluster, ".." cluster, entries) of every free cluster that begins with a directory's "." entry naming it:
     the first cluster of a deleted directory. `entries` are (Deleted, offset) as `scan` gives them. `prefetch`
-    (absolute byte ranges) runs before each batch when the volume has a disk offset."""
+    (absolute byte ranges) runs before each batch when the volume has a disk offset. `stats` gets "free" (free
+    clusters) and "checked" (those read) as the scan goes."""
     pending: list[int] = []
     checked = found = 0
     total = sum(1 for _ in free_clusters(fs))      # one pass over the FAT first, for a progress fraction
+    stats = stats if stats is not None else {}
+    stats.update(free=total, checked=0)
 
     def batch():
         nonlocal checked, found
@@ -351,6 +354,7 @@ def orphan_scan(fs, volume_offset: int | None, prefetch, log):
             found += 1
             yield c, parent, list(scan(fs, data, lambda position, start=start: start + position, everything=True))
         checked += len(pending)
+        stats["checked"] = checked
         log(f"checked {checked} of {total} free clusters, {found} directories found")
         pending.clear()
 
