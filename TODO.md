@@ -76,6 +76,11 @@ maintainer's (the project owner's) decision first.
   exFAT entry whose clusters are in use again to name the live owner; 8. accounts: a "last user" summary (Winlogon
   DefaultUserName and profiles' last logon); 9. decoders for zip headers, LNK and loose $I files. Also from its
   scouting: a configurable User-Agent for HTTP sources (dfirmadness.com answers 406 to python-requests').
+  From its adversarial review (low priority): udf-history's data_runs leave out unrecorded (sparse, allocated
+  but not recorded) extents, so summing run lengths to place a byte in the file comes out low: mark the gaps or give
+  each run its file offset; and `reg` reads a key through dissect.regf's case-insensitive `subkey()`, so a crafted
+  hive with both `Run` and `RUN` shows the first one's values under both names: flag case-duplicate siblings in the
+  key's JSON.
 - **The MCP server's real-world round 11 (2026-10-22).** 1. (done: diff pairs a file made and moved between them,
   usb-0716's PDFs); 2. (done: volinfo's layout offsets and `owner --cluster`); 3. (done: check-disk says which came first, with the proof or "likely"); 4. (done: fat-orphans names overwritten FAT entries and sets its count against FSInfo's); 5. (done: check-image says what it checked); 6. (done: exFAT's mirrored offsets read as macOS's from the volume's evidence); 7. (done: diff
   says a modified disk image can be diffed inside).
