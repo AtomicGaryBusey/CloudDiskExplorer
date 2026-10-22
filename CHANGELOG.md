@@ -5,6 +5,9 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### volinfo: FAT labels in hex
+- **Added:** `boot_sector_label_hex` and `label_hex`, the labels' 11 bytes as stored (the MCP server's round 7).
+
 ### stat: exFAT clusters, and who holds a deleted file's clusters now
 - **Added:** `stat` on a live exFAT entry gives its first cluster (and volume byte), whether its clusters are
   contiguous (NoFatChain) or follow the FAT, and a valid data length shorter than its size; on a deleted FAT or exFAT

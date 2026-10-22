@@ -227,3 +227,11 @@ def test_gui_metadata_route(server, images, luks_disk):
     server.json("POST", vol_url("enc", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE, "save": False})
     assert server.json("GET", vol_url("enc", "0", "metadata"))["fs_type"] == "ext"
     assert "volume-metadata" in server.json("GET", "/api/info")["features"]
+
+
+def test_fat_labels_in_hex(images):
+    """volinfo gives the FAT labels' bytes as stored (MCP round 7: rm#2's "IAMAN $_@"), which a label's text can hide
+    (code page, trailing spaces)."""
+    fields = _meta(images / "fat32.img")["fields"]
+    assert fields["boot_sector_label_hex"] == fields["boot_sector_label"].ljust(11).encode("cp437").hex(" ")
+    assert fields["label_hex"] == fields["label"].ljust(11).encode("cp437").hex(" ")

@@ -95,8 +95,8 @@ maintainer's (the project owner's) decision first.
   entries the file routes take (@N-style refs for fat-orphans/udf-history rows); 3. (done in round 11: diff pairs a "made and deleted
   between them" row with an added one as a move); 4. a coverage note when a
   directory lists empty or its first cluster is free (exFAT $RIJCV9H); 5. place check-image/check-disk ranges in the
-  file system (the owner-of-offset lookup is done: `cdexp owner`; check-disk and check-image could call it); 6. decode FAT directory entries at an offset (carving); 7. labels'
-  raw bytes in hex in volinfo (rm#2's "IAMAN $_@").
+  file system (the owner-of-offset lookup is done: `cdexp owner`; check-disk and check-image could call it); 6. decode FAT directory entries at an offset (carving); 7. (done: labels'
+  raw bytes in hex in volinfo).
 - **The MCP server's eval round 6 (2026-10-21)** (2, the udf-history message, is fixed): 1. udf-history and fat-orphans
   to compute sha256 over each file's data without --extract (read-only); 3. ls on deleted UDF folders with no times to
   point to udf-history (X-Cdexp-Note); 4. exFAT: name the live entry that shares a deleted entry's first cluster, and its

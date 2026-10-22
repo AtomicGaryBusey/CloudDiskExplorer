@@ -110,6 +110,7 @@ def _fat(volume, fields: dict, notes: list) -> None:
         fields["serial"] = f"{serial >> 16:04X}-{serial & 0xFFFF:04X}"
     if signature == 0x29:
         fields["boot_sector_label"] = _text(boot[ext + 7:ext + 18], "cp437")
+        fields["boot_sector_label_hex"] = boot[ext + 7:ext + 18].hex(" ")
         fields["type_string"] = _text(boot[ext + 18:ext + 26])
         if fields["type_string"] and fields["type_string"] not in (subtype, "FAT"):
             notes.append(f"the boot sector says {fields['type_string']!r}; by its cluster count ({clusters}) it is "
@@ -158,7 +159,7 @@ def _fat(volume, fields: dict, notes: list) -> None:
     if root and not any(root):
         notes.append("the root directory reads as zeros: no file system is left here (it was overwritten or wiped), "
                      "whatever the boot sector says")
-    label, deleted = None, []
+    label, raw_label, deleted = None, None, []
     for at in range(0, len(root) - 31, 32):
         entry = root[at:at + 32]
         if entry[0] == 0:
@@ -169,8 +170,9 @@ def _fat(volume, fields: dict, notes: list) -> None:
         if entry[0] == 0xE5:
             deleted.append("?" + name[1:])
         elif label is None:
-            label = name
+            label, raw_label = name, entry[:11]
     fields["label"] = label
+    fields["label_hex"] = raw_label.hex(" ") if raw_label is not None else None   # as stored: text can mislead
     if label is not None and signature == 0x29 and fields["boot_sector_label"] not in (label, "NO NAME"):
         notes.append(f"the root directory's label {label!r} (the one Windows shows) is not the boot sector's "
                      f"{fields['boot_sector_label']!r}")
