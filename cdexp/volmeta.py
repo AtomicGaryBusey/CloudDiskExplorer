@@ -465,6 +465,20 @@ def _udf(volume, fields: dict, notes: list) -> None:
         fields.update(files=files, directories=dirs, min_udf_read=f"{min_read >> 8:x}.{min_read & 0xFF:02x}",
                       min_udf_write=f"{min_write >> 8:x}.{min_write & 0xFF:02x}",
                       max_udf_write=f"{max_write >> 8:x}.{max_write & 0xFF:02x}")
+    fs = volume.fs
+    starts, lengths = getattr(fs, "partition_starts", {}) or {}, getattr(fs, "partition_lengths", {}) or {}
+    block = getattr(fs, "block", 2048)
+    if starts:
+        fields["partitions"] = [{"number": n, "start_block": s, "blocks": lengths.get(n)} for n, s in sorted(starts.items())]
+    for number, first in sorted(starts.items()):
+        end = (first + lengths.get(number, 0)) * block
+        if end > volume.size:
+            why = ("a write-once disc (it has a Virtual Allocation Table): its partition spans the blank media "
+                   "too, never recorded, so nothing is missing unless the disc was imaged short"
+                   if getattr(fs, "vat_sector", None) is not None else
+                   "imaged short, or a disc still open for writing: what they held cannot be read")
+            notes.append(f"partition {number} runs to byte {end}, past the end of the image ({volume.size} bytes): "
+                         f"{(end - volume.size) // block} of its blocks are not in the image; {why}")
     if _at(fh, 16 * 2048 + 1, 5) == b"CD001":
         _iso9660(volume, fields, notes, prefix="iso_")
 

@@ -235,3 +235,23 @@ def test_fat_labels_in_hex(images):
     fields = _meta(images / "fat32.img")["fields"]
     assert fields["boot_sector_label_hex"] == fields["boot_sector_label"].ljust(11).encode("cp437").hex(" ")
     assert fields["label_hex"] == fields["label"].ljust(11).encode("cp437").hex(" ")
+
+
+def test_udf_partition_past_the_image(images, tmp_path):
+    """A UDF partition longer than the image is flagged; on a write-once disc (a VAT) that is the blank media, not
+    lost data (rm#3: a CD-R's partition spans 736 MB, the image 107 MB)."""
+    data = (images / "udf.img").read_bytes()
+    short = tmp_path / "short.img"
+    short.write_bytes(data[:len(data) // 2])                # half its partition is past the end now
+    meta = _meta(short)
+    assert any("past the end of the image" in n and "imaged short" in n and "write-once" not in n
+               for n in meta["notes"])
+    assert not any("past the end" in n for n in _meta(images / "udf.img")["notes"])
+    data = bytearray(gzip.decompress((FIXTURES / "optical-vat.img.gz").read_bytes()))
+    at = next(i for i in range(0, len(data), 2048) if data[i:i + 2] == b"\x05\x00" and
+              (sum(data[i:i + 4]) + sum(data[i + 5:i + 16])) & 0xFF == data[i + 4])   # the partition descriptor
+    struct.pack_into("<I", data, at + 192, 400_000)                         # a CD-R's whole blank media
+    vat = tmp_path / "vat.img"
+    vat.write_bytes(bytes(data))
+    notes = _meta(vat)["notes"]
+    assert any("past the end of the image" in n and "a write-once disc" in n for n in notes), notes

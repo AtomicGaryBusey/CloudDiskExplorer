@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### volinfo: UDF partitions, and one past the end of the image
+- **Added:** UDF's `partitions` (number, first block, blocks), and a note when one runs past the end of the image:
+  blank media on a write-once disc (a VAT), as on rm#3's CD-R; otherwise the image is short or the disc still open
+  (asked after the MCP server's round on rm#3).
+
 ### volinfo: FAT labels in hex
 - **Added:** `boot_sector_label_hex` and `label_hex`, the labels' 11 bytes as stored (the MCP server's round 7).
 
