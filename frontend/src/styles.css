@@ -630,6 +630,15 @@ body {
   color: var(--colorNeutralForeground3);
 }
 
+/* A time earlier than the entry's created time (zoneofrecord BEFORE_CREATED): a finding, so in the warning colour */
+.time-flag {
+  display: block;
+  white-space: normal;
+  overflow-wrap: break-word;
+  font-family: var(--fontFamilyBase);
+  color: var(--colorPaletteDarkOrangeForeground1);
+}
+
 /* -- analysis results and Azure ------------------------------------------------------------------ */
 .results-view {
   padding: 12px 20px;

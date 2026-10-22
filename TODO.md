@@ -75,8 +75,8 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's eval round 9 (2026-10-21).** 1. (done: diff's lowercase `from` of a moved directory); 2. (done: fat-orphans says an orphan's name is
   unrecoverable); 3. (done: check-image names the files in its damaged
   ranges); 4. udf-history's note to name the
-  data_runs → hash/export route, not only CLI syntax; 5. exFAT: flag a time earlier than another of the same entry
-  (atime < btime), so mixed-writer volumes' implausible times stand out.
+  data_runs → hash/export route, not only CLI syntax; 5. (done: access/change times before the created time are
+  flagged).
 - **The MCP server's eval round 8 (2026-10-21).** 1. network: XP's wireless profiles from SOFTWARE ...\WZCSVC\Parameters\
   Interfaces\{GUID}\Static#NNNN (SSID, BSSID; the Hacking Case's "SpeedStream"), and a note where XP keeps no MAC;
   2. diff --hash: a per-row hash status (hashed, skipped: sizes differ or too large, unreadable); 3. stat on live

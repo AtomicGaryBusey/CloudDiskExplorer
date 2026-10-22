@@ -226,3 +226,26 @@ def test_macos_written_exfat_through_stat_and_the_api(env, server, tmp_path, cap
     lines = {line.split(None, 1)[0]: line.split(None, 1)[1] for line in capsys.readouterr().out.splitlines()}
     assert "local 2026-10-22T02:38:57.4800000+07:00" in lines["modified"]
     assert "if it wrote this one, the writer's clock read 2026-10-21T12:38:57.4800000-07:00" in lines["modified"]
+
+
+def test_times_before_created_are_flagged():
+    sec = 1_000_000_000
+    row = {"path": "/a", "btime": 100_000 * sec, "mtime": 50_000 * sec, "atime": 90_000 * sec, "ctime": 100_000 * sec,
+           "ntfs": None}
+    found = z.times(row, "ntfs", None)
+    assert "flag" not in found["mtime"]                # a copy keeps its modified time: normal
+    assert found["atime"]["flag"].startswith("accessed before it was created")
+    assert "flag" not in found["ctime"] and "flag" not in found["btime"]
+    day = 86_400 * sec                                  # FAT keeps a date of last access, no time: compared by day
+    fat = {"path": "/a", "btime": 3 * day + 10 * 3600 * sec, "mtime": 3 * day, "atime": 3 * day, "ctime": None}
+    assert "flag" not in z.times(fat, "fat", None)["atime"]
+    assert "flag" in z.times({**fat, "atime": 2 * day}, "fat", None)["atime"]
+    # exFAT: a time with a UTC offset and one without are not on the same clock, so not compared
+    exfat = {"path": "/a", "btime": 100_000 * sec, "mtime": None, "atime": 90_000 * sec, "ctime": None,
+             "ntfs": json.dumps({"utc_offsets": [-240, None, None]})}
+    assert "flag" not in z.times(exfat, "exfat", None)["atime"]
+    exfat["ntfs"] = json.dumps({"utc_offsets": [-240, None, -240]})
+    assert "flag" in z.times(exfat, "exfat", None)["atime"]
+    # exFAT keeps an access time to 2 s and a created time to 10 ms: 1.45 s "earlier" is the same instant (as macOS
+    # wrote the exfat-deleted-dirs fixture)
+    assert "flag" not in z.times({**exfat, "btime": 90_000 * sec + 1_450_000_000}, "exfat", None)["atime"]

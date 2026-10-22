@@ -1174,6 +1174,13 @@ the like) is shown at the corrected offset, saying so; any other entry on a volu
 the offset as recorded, with a note giving the writer's clock had macOS written it too. A name is the only evidence
 used: macOS writes ordinary files as well, which nothing in the entry tells apart.
 
+**A time before the created time.** An accessed or metadata-changed time earlier than the entry's own created time is
+flagged (`! accessed before it was created ...` in `stat`, `flag` in the API, in orange in the GUI): a copy sets those
+two times to the moment of copying, so such a time was carried over by a tool, set by hand, or written while a clock
+was wrong. A modified time earlier than the created time is not flagged: copying a file keeps it, so it is the usual
+mark of a copy. Times are compared at the access time's own resolution (a date on FAT, 2 seconds on exFAT), and on
+exFAT only when both carry a UTC offset or neither does.
+
 #### Transaction logs
 
 Windows writes registry changes to a hive's transaction logs (`SYSTEM.LOG`, `.LOG1`, `.LOG2`) before the hive file,

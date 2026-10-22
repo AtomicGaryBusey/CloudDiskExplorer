@@ -332,8 +332,32 @@ def times(row, fs_type: str | None, zone: Zone | None, mac_volume: bool = False)
         if fs_type == "exfat" and recorded is not None:
             mac = "entry" if mac_written(row["path"]) else "volume" if mac_volume else None
         out[key] = pair(int(value), wall, zone, recorded, mac)
+    _flag_before_created(row, fs_type, offsets, out)
     return out
 
+
+# Times a copy sets to the moment of copying, so on a copy they never come before the created time (unlike the
+# modified time, which a copy keeps): one earlier than it was carried over by a tool, set by hand, or a clock changed.
+BEFORE_CREATED = {"atime": "accessed", "ctime": "changed (metadata)"}
+DAY_NS = 86_400 * 1_000_000_000
+
+
+def _flag_before_created(row, fs_type, offsets: dict, out: dict) -> None:
+    """A "flag" on each time of BEFORE_CREATED earlier than the entry's created time."""
+    if "btime" not in out:
+        return
+    created = int(row["btime"])
+    for key, what in BEFORE_CREATED.items():
+        if key not in out or out[key] is None:
+            continue
+        if fs_type == "exfat" and (offsets.get(key) is None) != (offsets.get("btime") is None):
+            continue        # one with a UTC offset and one without: not on the same clock, so not compared
+        # Compared at the access time's own resolution: FAT keeps a date, exFAT 2 seconds (its created time has
+        # hundredths too, so an access in the same instant can read up to 2 s earlier: every macOS-written entry did)
+        step = (DAY_NS if fs_type == "fat" else 2_000_000_000 if fs_type == "exfat" else 1) if key == "atime" else 1
+        if int(row[key]) < created - created % step:
+            out[key]["flag"] = (f"{what} before it was created: a copy sets this time, so it was carried over by a "
+                                f"tool, set by hand, or a clock changed")
 
 # -- where a volume's zone comes from ---------------------------------------------------------------
 

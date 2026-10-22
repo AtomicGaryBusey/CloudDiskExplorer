@@ -160,6 +160,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
         </span>
       )}
       {both?.note && <span className="zone-note">{both.note}</span>}
+      {both?.flag && <span className="time-flag">{both.flag.charAt(0).toUpperCase() + both.flag.slice(1)}</span>}
       {(ntfs || volumeInfo?.fs_type === "apfs") && precisionNote(iso) && <span className="time-note">{precisionNote(iso)}</span>}
       {which && !both && zoneNote(which, iso) && <span className="zone-note">{zoneNote(which, iso)}</span>}
     </span>

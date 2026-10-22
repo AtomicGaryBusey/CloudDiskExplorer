@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### A time before the created time, flagged
+- **Added:** an accessed or metadata-changed time earlier than the entry's created time gets a `flag` (API `times`,
+  `stat`, the Properties pane): a copy sets those times, so one earlier was carried over, set, or written under a wrong
+  clock. Modified-before-created (the mark of an ordinary copy) is not flagged. Compared at the access time's
+  resolution: without that, every entry macOS wrote to exFAT was flagged (its access time is kept to 2 s, its created
+  time to 10 ms). On the fixtures: none flagged. The MCP server's rounds 6 and 9.
+
 ### check-image names the files in damaged ranges
 - **Added:** each damaged chunk and each sector range the acquisition could not read gives `files`: per volume it
   falls in, the files whose data overlaps it (owner.py's table), deleted ones marked, and on UDF the files only earlier

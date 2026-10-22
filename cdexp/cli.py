@@ -1494,6 +1494,8 @@ def cmd_stat(args):
                 shown += f"  local {both['local']}"
             if both.get("note"):
                 mark = ", ".join(filter(None, [mark, both["note"]]))
+            if both.get("flag"):
+                mark = ", ".join(filter(None, [mark, "! " + both["flag"]]))
             fields.append((label, shown + (f"  ({mark})" if mark else "")))
     fields.append(("zone", f"{zone.name} ({zone.source})" if zone else
                            "none: " + ("FAT records the writer's local time with no zone, so UTC is unknown"
