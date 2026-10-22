@@ -56,7 +56,8 @@ STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
-            "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin"]   # GET /api/info: what this server offers beyond the original API
+            "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin",
+            "owner-cluster"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)

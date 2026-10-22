@@ -321,14 +321,14 @@ Response `200`:
  "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "utc-offsets",
               "transient-disks", "unlock-unsaved", "raw-read", "volume-at", "volume-metadata",
               "fat-deleted", "fat-orphans", "diff-filters",
-              "udf-history", "times-local", "file-types", "owner", "recycle-bin"]}
+              "udf-history", "times-local", "file-types", "owner", "recycle-bin", "owner-cluster"]}
 ```
 
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |
 | `find_limit` | Maximum number of results `find` returns |
-| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis) |
+| `features` | What this server offers beyond the first API, so a client can tell versions apart: `find-filters` (`find`'s `deleted=only`, `under`, `kind`, `exclude`), `timezone`, `registry`, `open-inner`, `accounts`, `network`, `utc-offsets` (exFAT entries' `utc_offsets` and `find`'s `utc_offset`), `transient-disks`, `unlock-unsaved`, `raw-read` (`bytes`, `raw-ticket` and `raw`), `volume-at` (`at:OFFSET[:SIZE]` volume labels), `volume-metadata` (`GET .../metadata`), `fat-deleted` (deleted FAT entries indexed, with `fat_recovery`), `fat-orphans` (the analysis), `diff-filters` (`diff`'s `under`, `exclude`, `deleted`, `hash`, `label_a`, `label_b` and the `only` values `moved` and `deleted`; a server without it ignores those fields), `udf-history` (the analysis), `times-local` (`times` and `zone` on entries; the zone routes), `file-types` (`file_type`, `type_mismatch`; `types` and `type_mismatch` on `ls` and `find`), `owner` (the owner analysis), `recycle-bin` (the analysis), `owner-cluster` (the owner analysis's `cluster`; a server without it ignores the field and reads the numbers as byte offsets) |
 | `ls_limit` | Maximum number of entries one `ls` page returns |
 | `home` | The user's home directory (the frontend uses it for the default export folder) |
 | `about` | The About box's text (`cdexp/about.py`): `name`, `version`, `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |

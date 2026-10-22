@@ -131,6 +131,7 @@ def test_gui_analysis(server, tmp_path):
     assert server.wait_job(job["id"])["status"] == "done"
     row, = server.json("GET", f"/api/jobs/{job['id']}/result?limit=10")["rows"]
     assert row["cluster"] == 2 and row["offset"] > 256
+    assert "owner-cluster" in server.json("GET", "/api/info")["features"]
 
 
 def test_ntfs_directory_index_and_streams(env, tmp_path, capsys):

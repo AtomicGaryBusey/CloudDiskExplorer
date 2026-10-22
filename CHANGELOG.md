@@ -10,7 +10,8 @@ measured and validated.
   FAT (`fat_offset`, `root_directory_offset`, `data_area_offset`), and the FAT and the cluster heap on exFAT
   (`fat_offset`, `fat_length_bytes`, `cluster_heap_offset`), in bytes; usb-0716's heap is at 3,145,728.
 - **Added:** `owner --cluster` (the API's `"cluster": true`) takes FAT and exFAT cluster numbers, as `fat-orphans` and
-  `exfat-deleted` give them; rows have a `cluster` column. On usb-0716, cluster 264318 names
+  `exfat-deleted` give them; rows have a `cluster` column. The API declares it as the feature `owner-cluster`,
+  since an older server ignores `cluster` and reads the numbers as byte offsets. On usb-0716, cluster 264318 names
   `/NGDC things/securityrotation.pdf` and the deleted `/securityrotation.pdf` (the MCP server's round 11).
 
 ### diff: files made and moved between the two, and disk images inside
