@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### volinfo: when the FAT label entry was written
+- **Added:** `label_written_local`, the root directory's label entry's time (local, no zone): on rm#2 the only trace
+  of when the stick was formatted, 2015-03-24 17:02:36 (the MCP server's round 12).
+
 ### File types: packet captures
 - **Added:** pcap (either byte order, micro- or nanosecond) and pcapng. The Hacking Case's `interception` is now
   `pcap capture`, with "no extension" as its mismatch (the MCP server's rounds 8 and 12).

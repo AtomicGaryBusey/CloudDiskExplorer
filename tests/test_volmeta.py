@@ -255,3 +255,15 @@ def test_udf_partition_past_the_image(images, tmp_path):
     vat.write_bytes(bytes(data))
     notes = _meta(vat)["notes"]
     assert any("past the end of the image" in n and "a write-once disc" in n for n in notes), notes
+
+
+def test_fat_label_entry_time(images, tmp_path):
+    """The root directory's label entry keeps when it was written, often the only trace of a format (MCP round 12:
+    rm#2's label entry, 2015-03-24 17:02:36, decoded by hand)."""
+    data = bytearray((images / "fat32.img").read_bytes())
+    label = _meta(images / "fat32.img")["fields"]["label"].ljust(11).encode("cp437")
+    at = next(i for i in range(0, len(data), 32) if data[i:i + 11] == label and data[i + 11] & 0x08)
+    struct.pack_into("<HH", data, at + 22, 0x8852, 0x4678)      # rm#2's DOS time and date
+    edited = tmp_path / "fat32.img"
+    edited.write_bytes(bytes(data))
+    assert _meta(edited)["fields"]["label_written_local"] == "2015-03-24 17:02:36"

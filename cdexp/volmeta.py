@@ -88,6 +88,18 @@ def _hidden_note(volume, hidden: int, sector: int, notes: list) -> None:
 
 # -- FAT -----------------------------------------------------------------------------------------
 
+def _dos_time(time: int, date: int) -> str | None:
+    """A FAT date and time as "YYYY-MM-DD HH:MM:SS" (local, no zone), or None when unset or impossible."""
+    if not date:
+        return None
+    try:
+        when = datetime(1980 + (date >> 9), (date >> 5) & 15, date & 31, time >> 11, (time >> 5) & 63,
+                        min(59, (time & 31) * 2))
+    except ValueError:
+        return None
+    return when.strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _fat(volume, fields: dict, notes: list) -> None:
     fh = volume.fh
     boot = _at(fh, 0, 512)
@@ -170,9 +182,12 @@ def _fat(volume, fields: dict, notes: list) -> None:
         if entry[0] == 0xE5:
             deleted.append("?" + name[1:])
         elif label is None:
-            label, raw_label = name, entry[:11]
+            label, raw_label, label_at = name, entry[:11], at
     fields["label"] = label
     fields["label_hex"] = raw_label.hex(" ") if raw_label is not None else None   # as stored: text can mislead
+    # When the label entry was written (formatting writes it): the writer's wall clock, no zone (FAT)
+    fields["label_written_local"] = _dos_time(*struct.unpack_from("<HH", root, label_at + 22)) \
+        if label is not None else None
     if label is not None and signature == 0x29 and fields["boot_sector_label"] not in (label, "NO NAME"):
         notes.append(f"the root directory's label {label!r} (the one Windows shows) is not the boot sector's "
                      f"{fields['boot_sector_label']!r}")
