@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Windows event logs (EVTX)
+- **Added:** `cdexp evtx` and the `evtx` analysis (feature `evtx`): Windows event log records (one .evtx, or every one
+  under a folder, `/Windows/System32/winevt/Logs` by default), one row per record: time created (UTC), event ID,
+  level, provider, channel, computer, user SID and the event data as compact JSON, filtered by `--id`, `--provider`,
+  `--after` and `--before` as they are read. Each chunk's checksums are checked; records the file header does not
+  account for (a log not closed cleanly) are listed and marked `recovered`; damaged chunks and records and a cut-short
+  file are named in the notes, never raised. Records are decoded by dissect.eventlog (Fox-IT, AGPL-3.0), a new
+  dependency (the MCP server's queue).
+
 ### check-disk names fills
 - **Added:** sectors of one short byte pattern repeated are named a fill, not left unexplained; rm#2's 1 MiB of
   alternating `cc 33` and `c3` sectors is one region, and the disk has no unexplained region left (the MCP server's

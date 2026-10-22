@@ -1207,7 +1207,21 @@ v2.5 beta45, Ethereal 0.10.6, Network Stumbler 0.4.0, Look@LAN 2.50, WinPcap 3.0
 All Stored Passwords, ...) and 19 subkeys without one. Install dates there are not one format (WinPcap "08/27/2004",
 Microsoft's installers "20040819"), so they are kept as written.
 
-## 54. Open questions
+## 54. Windows event logs (2026-10-22)
+
+Fox-IT's EVTX parser is `dissect.eventlog` (`dissect.evtx` does not exist on PyPI); 3.11 is AGPL-3.0-or-later. Its
+`Evtx` reads every whole 64 KiB chunk whatever the file header's chunk count says (good for dirty logs), but it
+checks neither CRC32, skips a record whose size and trailing size copy differ without saying so, stops a chunk at the
+first record it cannot decode, ignores a partial last chunk, and gives times as datetimes (microseconds: the
+FILETIME's last digit is lost). cdexp drives its `ElfChnk` chunk by chunk itself: header CRC = crc32(chunk[0:120] +
+chunk[128:512]), records CRC = crc32(chunk[512:free_space_offset]), file header CRC = crc32(header[0:120]), and a
+walk of the record headers (0x2A2A, size) counts records that were not decoded. Zero-padding a cut-off chunk to 64
+KiB lets its whole records decode, as templates are only referenced backwards within a chunk. Checked on
+dissect.eventlog's own `TestLogX.evtx` (5 events Windows wrote) and on damaged, extended and truncated copies. A
+Windows 11 fixture (`tests/fixtures/make-evtx-windows.ps1`, a log of its own, written and removed) is still to be
+made in the test VM.
+
+## 55. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
