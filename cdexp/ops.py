@@ -337,7 +337,9 @@ def run_fat_orphans(session, opts, log) -> Result:
             yield {"directory": f"orphan@{cluster}", "parent": parent_name(parent), "name": "", "kind": "dir",
                    "size": None, "file_type": None, "type_mismatch": None, "sha256": None, "data_runs": None,
                    "first_cluster": cluster, "data_offset": fatdeleted.cluster_offset(fs, cluster),
-                   "contents": "directory", "name_from": None,
+                   # Its name and times were in its parent's entry for it, which no longer exists (a directory that
+                   # still named it, even deleted, would have put it in the index): "parent" is where it was
+                   "contents": "directory", "name_from": "unrecoverable: no entry in its parent names it any more",
                    "created": None, "modified": None, "accessed": None,
                    "entry_offset": fatdeleted.cluster_offset(fs, cluster)}
             for entry, offset in entries:
@@ -367,7 +369,9 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "accessed": cli._time_local(_time(entry, "atime")), "entry_offset": offset}
         result.summary["orphaned_directories"] = len(found)
         result.notes.append(f"{len(found)} orphaned directories (deleted, and named by no directory still on the "
-                            f"volume); each is read from its first cluster only, as its FAT chain was freed")
+                            f"volume); each is read from its first cluster only, as its FAT chain was freed. Their "
+                            f"own names and times are lost with their parent's entry for them: `parent` (from their "
+                            f"\"..\" entry) is where they were, `directory` (orphan@CLUSTER) only a label")
         result.notes.append("times are the writer's local time, as FAT records them (no zone)")
 
     def as_csv(rows, _summary):

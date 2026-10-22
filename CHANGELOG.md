@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### fat-orphans: an orphan's lost name said so
+- **Changed:** an orphaned directory's own row gives `name_from` "unrecoverable: no entry in its parent names it any
+  more" (it was empty), and the notes say `parent` is where it was and `orphan@CLUSTER` only a label: agents read a
+  root parent as the folder's known location and name (the MCP server's round 9).
+
 ### diff: a moved directory's old path as stored
 - **Fixed:** on a volume whose names are compared without case (NTFS, FAT, exFAT, APFS by default), `diff` gave a
   moved directory's old path (`from`) in lowercase, the key paths are compared by, not as the volume stores it

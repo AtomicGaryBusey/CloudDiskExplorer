@@ -72,8 +72,8 @@ maintainer's (the project owner's) decision first.
   Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
-- **The MCP server's eval round 9 (2026-10-21).** 1. (done: diff's lowercase `from` of a moved directory); 2. fat-orphans: a parent whose
-  own name is lost shows as "/" (say the name is unrecoverable); 3. check-image: which files' data runs (live or
+- **The MCP server's eval round 9 (2026-10-21).** 1. (done: diff's lowercase `from` of a moved directory); 2. (done: fat-orphans says an orphan's name is
+  unrecoverable); 3. check-image: which files' data runs (live or
   udf-history) the unreadable sectors overlap (owner.py can answer the live ones); 4. udf-history's note to name the
   data_runs → hash/export route, not only CLI syntax; 5. exFAT: flag a time earlier than another of the same entry
   (atime < btime), so mixed-writer volumes' implausible times stand out.

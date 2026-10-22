@@ -97,6 +97,7 @@ def test_orphaned_directory(env, windows, capsysbinary):
     rows = [json.loads(line) for line in _out(capsysbinary).splitlines()]
     assert [r["name"] for r in rows] == ["", "secret notes.txt"]
     assert all(r["directory"] == "orphan@5" and r["parent"] == "/Parent folder (deleted)" for r in rows)
+    assert rows[0]["name_from"].startswith("unrecoverable")     # the parent's listing that named it is gone
     secret = rows[1]
     assert secret["contents"] == fatdeleted.READABLE and secret["size"] == 12 and secret["name_from"] == "long name"
     import hashlib
