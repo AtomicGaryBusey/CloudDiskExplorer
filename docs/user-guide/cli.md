@@ -1829,7 +1829,9 @@ format, which corrects it in places: version 17's run count and last run time ar
 them, version 26 is added, and the later Windows 10 layout's run count is read from its own place.
 
 Verified on the 81 version 17 files of NIST's Hacking Case (Windows XP): Cain, Ethereal, NetStumbler, Look@LAN,
-mIRC and their installers, with run counts that match UserAssist's.
+mIRC and their installers, with run counts that match UserAssist's; and on the 232 compressed version 30 files
+of the Africa DFIR CTF 2021 Windows 10 image (212-byte layout), where every file's run times number its run count (up
+to eight), the Tor Browser installer among them, and files of more than 64 KiB decompress whole.
 
 ### execution
 
@@ -1859,7 +1861,8 @@ and `focus_time_ms`, `position`, `sha1`, `size`, `link_date`, `user`, `artifact`
 The Shimcache parser is ported from dissect.target's, with Windows XP, 7 32-bit and 8.0 added. Verified on NIST's
 Hacking Case: Mr. Evil's UserAssist (122 entries, among them Cain, Ethereal, NetStumbler, Look@LAN, WinPcap and mIRC,
 with run counts that match the prefetch files) and its XP Shimcache (74 entries, Ethereal and Cain at positions 4 and
-5).
+5); and on the Africa DFIR CTF 2021 Windows 10 image: UserAssist version 5, a Windows 10 Shimcache of 532 entries
+(the Tor Browser installer, bettercap) and 287 Amcache files with their SHA-1.
 
 ### owner
 
