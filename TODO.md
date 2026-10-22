@@ -63,7 +63,7 @@ maintainer's (the project owner's) decision first.
   extension-versus-signature mismatch flag; 3. diff on exFAT: match moves by first cluster (four PDFs on usb-0716 came
   out as added plus deleted), and `stat` to show live exFAT entries' first cluster; 4. "cluster in use again" to name
   the file that has the cluster now; 5. diff --hash to say which files it hashed and why not ("sizes differ") and how
-  many; 6. disk_info to list (capped) the ranges an E01 could not read (rm#3's sat in the UDF directory area); 7. an
+  many; 6. (done: info's `not read at`); 7. an
   "owner of this offset" lookup (live, deleted, orphan or udf-history entry), like TSK's ifind/blkstat; 8. network:
   MAC addresses and fixed IPs from the adapters' class keys and NetworkCards, or a plain "not stored" (Hacking Case);
   9. (done: `cdexp system`); 10. (done: diff warns when A was acquired after B).

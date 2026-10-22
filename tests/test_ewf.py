@@ -327,3 +327,16 @@ def test_check_image_names_the_files_in_a_damaged_range(env, tmp_path, capsys):
     report = json.loads(capsys.readouterr().out)
     damaged = next(f for f in report["findings"] if f["what"].startswith("damaged chunk"))
     assert damaged["offset"] == 3 * size and damaged["files"] == "volume 0: /DOCS/NOTES.TXT"
+
+
+def test_info_lists_the_ranges_the_acquisition_could_not_read():
+    """info gives where each unread range is, capped (MCP round 5: rm#3's 16 sectors were placed by hand)."""
+    from types import SimpleNamespace
+
+    media = SimpleNamespace(media_type=1, sector_count=60000, bytes_per_sector=2048, guid=None)
+    errors = [(321, 1), (51213, 3)] + [(52000 + 10 * i, 1) for i in range(30)]
+    disk = SimpleNamespace(evidence=SimpleNamespace(details={}, media=media, segments=1, md5=None, sha1=None,
+                                                    errors=errors, table_repairs=0))
+    at = [value for key, value in cli.evidence_lines(disk) if key == "not read at"]
+    assert at[:2] == ["sector 321 (disk bytes 657408+2048)", "sectors 51213-51215 (disk bytes 104884224+6144)"]
+    assert len(at) == cli.MAX_ERROR_RANGES + 1 and at[-1].startswith(f"... {len(errors) - cli.MAX_ERROR_RANGES} more")

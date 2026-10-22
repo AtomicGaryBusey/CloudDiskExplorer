@@ -955,6 +955,7 @@ image:    EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case4
 | `set GUID` | The GUID every segment of the set carries (FTK Imager writes none) |
 | `stored MD5`, `stored SHA-1` | The hashes computed at acquisition, or `none`. `info` does not check them; [`check-image`](#check-image) does |
 | `not read` | Sectors the acquisition could not read, and in how many ranges (zeros in the image) |
+| `not read at` | Each such range: its sectors and disk bytes (`OFFSET+LENGTH`, for [`owner --disk-offset`](#owner)); the first 20, then how many more ([`check-image`](#check-image) lists them all and names the files there) |
 | `tables` | Chunk tables that failed their checksum; their `table2` copy is used |
 
 ### pageranges

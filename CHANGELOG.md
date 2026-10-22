@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### info: where an E01's unread sectors are
+- **Added:** `not read at`, each range the acquisition could not read, with its disk bytes (the first 20), in
+  `info` and the API's evidence fields (the MCP server's round 5: rm#3's 16 sectors).
+
 ### ls: a deleted UDF folder with nothing listed points to udf-history
 - **Added:** `ls` (a note) and the API (`X-Cdexp-Note`) say why a deleted UDF directory whose file entry is gone
   lists nothing, and point to `udf-history` (rm#3's `de`, `pd`, ...; the MCP server's round 6).

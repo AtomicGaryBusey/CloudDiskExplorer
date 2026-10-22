@@ -564,9 +564,19 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
         count = sum(n for _, n in evidence.errors)
         lines.append(("not read", f"{count} sectors in {len(evidence.errors)} range(s) could not be read when "
                                   "the image was made (zeros here)"))
+        size = media.bytes_per_sector
+        for first, n in evidence.errors[:MAX_ERROR_RANGES]:   # where, so `owner` or check-image can place them
+            where = f"sector {first}" if n == 1 else f"sectors {first}-{first + n - 1}"
+            lines.append(("not read at", f"{where} (disk bytes {first * size}+{n * size})"))
+        if len(evidence.errors) > MAX_ERROR_RANGES:
+            lines.append(("not read at", f"... {len(evidence.errors) - MAX_ERROR_RANGES} more ranges (check-image "
+                                         f"lists them all)"))
     if evidence.table_repairs:
         lines.append(("tables", f"{evidence.table_repairs} damaged chunk table(s); their table2 copy is used"))
     return [(k, _printable(v)) for k, v in lines]
+
+
+MAX_ERROR_RANGES = 20     # an E01's unread ranges listed by `info`
 
 
 def image_format(disk) -> str | None:
