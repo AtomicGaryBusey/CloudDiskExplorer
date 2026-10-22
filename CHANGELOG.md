@@ -5,6 +5,9 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### journal --under
+- **Added:** `journal --under PATH` (the analysis's `under`): only records whose reconstructed path is inside a folder.
+
 ### find: created and modified time ranges
 - **Added:** `--created-after`, `--created-before`, `--modified-after`, `--modified-before` (the API's
   `created_after`, ...; feature `find-times`), applied as the index is read, before any limit (asked in the MCP

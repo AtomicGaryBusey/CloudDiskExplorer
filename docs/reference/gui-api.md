@@ -1067,7 +1067,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the di
 |---|---|---|---|
 | `check-volume` | `extract_bad`, `extract_slack`, `extract_unowned`: absolute folders; `ram_slack`: bool (NTFS); `integrity`: bool (ReFS) | findings | `txt`, `json` |
 | `check-times` | `path` (`PATH`), `only`: list (`--only`), `history`: bool, `also`: list of `NAME[:VOLUME]`, saved disks only (`400 bad_request` otherwise) | findings | `txt`, `json` |
-| `journal` | `reason`: list, `since`, `until`: ISO 8601, `name`: glob, `ref`: int, `rules`: `"default"` or a file path, `summary`: bool | records (none with `summary`) | `csv`, `json`, `bodyfile`; with `summary`: `txt`, `json` |
+| `journal` | `reason`: list, `since`, `until`: ISO 8601, `name`: glob, `ref`: int, `under`: a folder path, `rules`: `"default"` or a file path, `summary`: bool | records (none with `summary`) | `csv`, `json`, `bodyfile`; with `summary`: `txt`, `json` |
 | `logfile` | `record`: int (`--record`); NTFS only | log records | `csv`, `json`, `bodyfile` |
 | `dedup` | `extract`: absolute folder (`--extract`), `max_size`: bytes (`--max-size`, default 16 GiB, 0 for none); NTFS only | chunk store streams | `csv`, `json` |
 | `mlog` | (none; ReFS only) | events | `csv`, `json`, `bodyfile` |

@@ -1887,7 +1887,7 @@ in a deleted directory.
 
 ```
 cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,NAME] ...]
-              [--since TIME] [--until TIME] [--name GLOB] [--ref SEGMENT]
+              [--since TIME] [--until TIME] [--name GLOB] [--ref SEGMENT] [--under PATH]
               [--rules FILE|default] [--summary] DISK
 ```
 
@@ -1899,6 +1899,7 @@ cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,
 | `--since`, `--until` | Only records in this time range (ISO 8601; UTC unless the time says otherwise) |
 | `--name GLOB` | Only records whose name matches (`*` and `?`; any case) |
 | `--ref SEGMENT` | Only records of this MFT segment, or of files in it |
+| `--under PATH` | Only records whose reconstructed path is inside this folder (any case); a record the journal and the volume can no longer place (its path starts with `?`) is left out, and a note says so |
 | `--rules FILE` | Only records that match a rule (format below); `default` uses the built-in set |
 | `--summary` | Totals instead of records: changes by reason, deletions and renames by directory, the busiest minutes for deletion, and rule matches |
 

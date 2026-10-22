@@ -122,3 +122,11 @@ def test_default_rules_load():
     sample = journal.Record(1, 0, 0x80000100, (40, 1), (5, 5), "MIMIKATZ.EXE-1A2B3C4D.pf", 0x20, 0, 0, 2,
                             "/Windows/Prefetch/MIMIKATZ.EXE-1A2B3C4D.pf")
     assert [r.id for r in rules if r.match(sample)] == ["credential-tool-run"]
+
+
+def test_under_keeps_records_in_a_folder(env, image, capsys):
+    """--under keeps records whose reconstructed path is inside a folder, ignoring case (asked in the MCP server's
+    round on rm#2, rm#3 and usb-0716)."""
+    rows = _csv(capsys, str(image), "--name", "g1000.txt", "--under", "/CHURN2")
+    assert rows and {r["path"] for r in rows} == {"/churn2/g1000.txt"}
+    assert not _csv(capsys, str(image), "--under", "/no such folder")

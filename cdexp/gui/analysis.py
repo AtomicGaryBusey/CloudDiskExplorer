@@ -37,6 +37,7 @@ KINDS = {
     "check-archive": (("archive",), {"all": True, "json": False, "csv": False}),
     "check-times": (("ntfs", "apfs"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
+                                   "under": None,
                        "summary": False, "format": "csv", "output": None}),
     "logfile": (NTFS, {"record": None, "format": "csv", "output": None}),
     "dedup": (NTFS, {"extract": None, "max_size": MAX_FILE_SIZE, "format": "csv", "output": None}),
@@ -202,7 +203,8 @@ class Analyses:
             if ref not in (None, "") and (not isinstance(ref, int) or isinstance(ref, bool) or ref < 0):
                 raise ApiError(400, "ref must be a segment number", "bad_request")
             opts.update(reason=strings("reason"), since=text("since"), until=text("until"), name=text("name"),
-                        ref=None if ref in (None, "") else ref, rules=text("rules"), summary=bool(body.get("summary")))
+                        ref=None if ref in (None, "") else ref, rules=text("rules"), summary=bool(body.get("summary")),
+                        under=text("under"))
         elif kind == "logfile":
             record = body.get("record")
             if record not in (None, "") and (not isinstance(record, int) or isinstance(record, bool) or record < 0):

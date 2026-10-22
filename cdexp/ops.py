@@ -128,6 +128,11 @@ def run_journal(session, opts, log) -> Result:
     versions: Counter = Counter()
     tally = journal.Summary()
     result = Result("journal", [], [], {})
+    under = (getattr(opts, "under", None) or "").strip("/")
+    inside = ("/" + under + "/").casefold() if under else None   # NTFS and ReFS names ignore case
+    if inside:
+        result.notes.append(f"only records whose path is under /{cli._printable(under)}: a record whose folder the "
+                            f"journal and the volume no longer place (a path starting with ?) is left out")
 
     def rows():
         listed = 0
@@ -139,6 +144,8 @@ def run_journal(session, opts, log) -> Result:
                 if not wanted.match(record):
                     continue
                 record.path = paths.path(record)
+                if inside and not (record.path or "").casefold().startswith(inside):
+                    continue
                 record.rules = [rule.id for rule in rules if rule.match(record)]
                 if rules and not record.rules:
                     continue
