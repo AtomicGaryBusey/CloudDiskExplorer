@@ -144,7 +144,7 @@ def test_moves_windows_made(tmp_path, monkeypatch, capsys):
         "D /doomed.txt   (live in A, deleted in B)",
         "+ /elsewhere",
         "R /copyme.bin -> /elsewhere/copyme.bin   (same contents (SHA-256) and size; the old one is a deleted entry "
-        "in B)",
+        "in B)   [hash: same]",
         "R /old name.txt -> /new name.txt   (same record)"]
 
 
@@ -165,3 +165,31 @@ def test_a_moved_directory_keeps_its_case(tmp_path):
     assert ("added", "/Users/Coral/AppData", None) in changes and len(changes) == 2
     changes, _, _ = _diff(_session(a), _session(b), root_a="/Users", root_b="/Users")   # under a root too
     assert ("moved", "/Users/Coral/AppData/IE History", "/Users/Coral/IE History") in changes
+
+
+def test_hash_says_what_it_did_with_each_row(tmp_path, monkeypatch):
+    """--hash gives every row a hash status: same, differs, not hashed (sizes differ), or unreadable (MCP rounds 8-9:
+    /VM.vmdk was reported by size and time with nothing to say whether it was hashed)."""
+    a = _index(tmp_path / "a", [("/VM.vmdk", "file", 100, 60, SEC, SEC, 0), ("/touched.txt", "file", 4, 61, SEC, SEC, 0),
+                                ("/forged.txt", "file", 4, 62, SEC, SEC, 0), ("/lost.bin", "file", 3, 63, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/VM.vmdk", "file", 200, 60, SEC, 9 * SEC, 0),
+                                ("/touched.txt", "file", 4, 61, SEC, 9 * SEC, 0),
+                                ("/forged.txt", "file", 4, 62, SEC, SEC, 0), ("/lost.bin", "file", 3, 63, SEC, 9 * SEC, 0),
+                                ("/new.txt", "file", 1, 64, SEC, SEC, 0)])
+    contents = {("a", "/touched.txt"): b"same", ("b", "/touched.txt"): b"same", ("a", "/forged.txt"): b"abcd",
+                ("b", "/forged.txt"): b"wxyz", ("a", "/lost.bin"): b"abc"}
+
+    def stream(volume, disk, row):
+        if (volume.label, row["path"]) not in contents:
+            raise OSError("unreadable")
+        return iter([contents[(volume.label, row["path"])]])
+    monkeypatch.setattr(files, "stream", stream)
+    _, rows, result = _diff(_session(a, "ext", "a"), _session(b, "ext", "b"), hash=True)
+    status = {r["path"]: r["hash"] for r in rows}
+    assert status == {"/VM.vmdk": "not hashed: sizes differ", "/touched.txt": "same", "/forged.txt": "differs",
+                      "/lost.bin": "unreadable on side B", "/new.txt": None}
+    assert result.summary["hash"] == {"not hashed: sizes differ": 1, "same": 1, "differs": 1,
+                                      "unreadable on side B": 1}
+    assert "[hash: not hashed: sizes differ]" in "".join(result.renderers["txt"](rows, result.summary))
+    _, rows, _ = _diff(_session(a, "ext", "a"), _session(b, "ext", "b"))
+    assert all("hash" not in r for r in rows)                                 # without --hash: no such field

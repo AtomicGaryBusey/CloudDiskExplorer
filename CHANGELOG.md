@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### diff --hash says what it did with each file
+- **Added:** with `--hash`, each changed file pair's row gives `hash`: `same`, `differs`, `not hashed: sizes differ`,
+  or `unreadable on side A/B/both sides` (text: `[hash: ...]`), and the summary counts them. A row such as /VM.vmdk's,
+  reported by size and time, now says it was not hashed because the sizes already differ (the MCP server's rounds 8
+  and 9).
+
 ### Notes that point at the data name every route
 - **Changed:** udf-history's and fat-orphans' notes, and the "read those places" of an ambiguous deleted FAT32 file,
   name the GUI API's raw read (`GET /api/disks/DISK/bytes`) beside `cdexp read`, and the recovery notes the sha256 in

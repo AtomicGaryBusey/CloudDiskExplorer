@@ -79,7 +79,7 @@ maintainer's (the project owner's) decision first.
   flagged).
 - **The MCP server's eval round 8 (2026-10-21).** 1. network: XP's wireless profiles from SOFTWARE ...\WZCSVC\Parameters\
   Interfaces\{GUID}\Static#NNNN (SSID, BSSID; the Hacking Case's "SpeedStream"), and a note where XP keeps no MAC;
-  2. diff --hash: a per-row hash status (hashed, skipped: sizes differ or too large, unreadable); 3. stat on live
+  2. (done: diff --hash's per-row status); 3. stat on live
   exFAT entries: first cluster and NoFatChain; 4. (done: macOS's inverted exFAT offsets, verified and corrected in `times`); 5. "cluster in use again" to name the
   file that owns it (repeat); 6. open-inner from a byte range (a carved ZIP or VM disk); 7. check-disk to name
   boot-sector-like regions (FAT32 boot sector, serial), as volinfo at:OFFSET does; 8. flag a VM guest's latest times

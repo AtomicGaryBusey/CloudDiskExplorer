@@ -2377,6 +2377,10 @@ path and record number (when both volumes have the same file system), then by pa
 removed, with the detail `N entries share this path`. A file counts as **modified** when its kind, size, modification
 time, MFT segment or inode number, or set of streams differs, and with `--hash` when its contents differ (`contents
 differ (SHA-256)`): a file rewritten with the same size and a forged timestamp shows up only with `--hash`.
+With `--hash`, each changed file also says what was done with its contents (`[hash: ...]`, the JSON's `hash`):
+`same` (read on both sides, equal: something else changed), `differs`, `not hashed: sizes differ` (no need: the
+sizes already say they differ), or `unreadable on side A` (`B`, `both sides`); a file moved by its contents is
+`same`. Rows that are not a pair of files (added, removed, directories) have none. The summary counts them.
 Directories count only when they appear, disappear or move.
 
 **Moves.** A file removed from one path and added at another is listed once, as `moved` (`R FROM -> TO`), when exactly

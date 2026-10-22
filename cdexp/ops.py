@@ -9,6 +9,7 @@ the same renderer's output, byte for byte. Errors are raised as SystemExit with 
 
 from __future__ import annotations
 
+import collections
 import csv
 import io
 import json
@@ -1543,6 +1544,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         old, shift = shifted, moved_key
 
     changes = []
+    hashed: dict[int, str] = {}   # --hash: what became of each compared file pair, by id() of its B row
     for key in sorted(set(old) | set(new)):
         shared = max(len(old.get(key, ())), len(new.get(key, ())))
         note = f"{shared} entries share this path" if shared > 1 else None
@@ -1574,14 +1576,20 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     what.append(f"record {before['ref']} -> {after['ref']}")
                 if streams(before) != streams(after):
                     what.append("streams changed")
-                if hashing and before["kind"] == after["kind"] == "file" and before["size"] == after["size"]:
+                if hashing and before["kind"] == after["kind"] == "file" and before["size"] != after["size"]:
+                    hashed[id(after)] = "not hashed: sizes differ"
+                elif hashing and before["kind"] == after["kind"] == "file":
                     # The same size and times can hide new contents (a forged timestamp): compare them.
                     first, second = digest(a, before), digest(b, after)
                     if first is None or second is None:
-                        what.append("contents not readable on " + ("both sides" if first == second else
-                                                                   "side A" if first is None else "side B"))
+                        side = "both sides" if first == second else "side A" if first is None else "side B"
+                        what.append("contents not readable on " + side)
+                        hashed[id(after)] = "unreadable on " + side
                     elif first != second:
                         what.append("contents differ (SHA-256)")
+                        hashed[id(after)] = "differs"
+                    else:
+                        hashed[id(after)] = "same"
                 if what:
                     changes.append(("modified", after, "; ".join(what + ([note] if note else []))))
 
@@ -1609,6 +1617,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         if len(found) == 1:
             used.add(id(found[0]))
             moves.append((gone, found[0], how))
+            if how.startswith("same contents"):
+                hashed[id(found[0][1])] = "same"
     for gone, arrived, how in moves:
         changes.remove(gone)
         changes.remove(arrived)
@@ -1628,6 +1638,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         found = {"change": kind, "path": row["path"], "kind": row["kind"], "size": row["size"], "detail": detail}
         if kind == "moved":
             found["from"] = change[3]
+        if hashing:    # what --hash did with this row: compared files only; null for the rest
+            found["hash"] = hashed.get(id(row))
         rows.append(found)
     counts = {c: sum(1 for x in rows if x["change"] == c) for c in DIFF_CHANGES}
     marks = {"added": "+", "removed": "-", "modified": "M", "moved": "R", "deleted": "D"}
@@ -1636,13 +1648,14 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         for row in rows:
             source = f"{cli._printable(row['from'])} -> " if row.get("from") else ""
             yield f"{marks[row['change']]} {source}{cli._printable(row['path'])}" + (
-                f"   ({row['detail']})" if row["detail"] else "") + "\n"
+                f"   ({row['detail']})" if row["detail"] else "") + (
+                f"   [hash: {row['hash']}]" if row.get("hash") else "") + "\n"
 
     def as_json(rows, _summary):
         yield json.dumps(list(rows), indent=1) + "\n"
 
     result = Result("diff", [("change", "change"), ("path", "path"), ("kind", "kind"), ("size", "size"),
-                             ("detail", "detail"), ("from", "from")], rows, {"txt": as_text, "json": as_json},
+                             ("detail", "detail"), ("from", "from")] + ([("hash", "hash")] if hashing else []), rows, {"txt": as_text, "json": as_json},
                     {"counts": counts, "a": labels[0], "b": labels[1]})
     if getattr(opts, "label_a", None) or getattr(opts, "label_b", None):
         result.notes.append(f"A is {cli._printable(labels[0])}, B is {cli._printable(labels[1])}")
@@ -1660,6 +1673,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             f"under {cli._printable(opts.under)}" if getattr(opts, "under", None) else None,
             ("not matching " + ", ".join(cli._printable(x) for x in opts.exclude)) if getattr(opts, "exclude", None)
             else None])) + " (relative to the folders compared)")
+    if hashing:
+        tally = collections.Counter(r["hash"] for r in rows if r.get("hash"))
+        result.summary["hash"] = dict(tally)
+        result.notes.append("--hash: " + (", ".join(f"{n} {what}" for what, n in sorted(tally.items())) or
+                                          "no file pair of the same size changed in another way")
+                            + "; a file with the same size and times is hashed too, and listed only if it differs")
     shown = [f"{counts[c]} {c}" for c in ("added", "removed", "modified")] + \
         [f"{counts[c]} {c}" for c in ("moved", "deleted") if counts[c] or (c == "deleted" and with_deleted)]
     result.notes.append(", ".join(shown))
