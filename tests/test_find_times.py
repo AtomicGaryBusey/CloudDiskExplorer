@@ -37,4 +37,4 @@ def test_cli_and_api(env, server, tmp_path, capsys):
     assert job is None or server.wait_job(job["id"])["status"] == "done"
     assert server.json("GET", vol_url("t", "0", "find", pattern="*", created_after="2100-01-01T00:00:00Z")) == []
     server.json("GET", vol_url("t", "0", "find", pattern="*", modified_before="soon"), expect=400)
-    assert "find-times" in server.json("GET", "/api/info")["features"]
+    assert {"find-times", "journal-under"} <= set(server.json("GET", "/api/info")["features"])
