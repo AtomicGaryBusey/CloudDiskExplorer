@@ -200,42 +200,69 @@ def parse_sudoers(text: str, path: str, rules: list[dict], aliases: dict, includ
 
 def sudo_index(rules: list[dict], aliases: dict, notes: list[str]) -> dict[str, list[int]]:
     """who token -> the numbers of the rules naming it, User_Aliases expanded (a few levels deep): built once, so
-    looking an account up costs its own tokens, not every rule. The expansion is capped (MAX_WORK) with a note."""
-    expanded_alias: dict[str, set[str]] = {}
+    looking an account up costs its own tokens, not every rule. Every step (alias members walked, names indexed)
+    counts against MAX_WORK; an alias that expands to more than MAX_ALIAS_MEMBERS names is cut there, with a note,
+    and each rule that uses it is marked `membership_incomplete`."""
+    expanded_alias: dict[str, tuple[set[str], bool]] = {}
+    work = 0
 
-    def expand(name: str) -> set[str]:
+    def expand(name: str) -> tuple[set[str], bool]:
+        nonlocal work
         if name not in expanded_alias:
-            found, frontier = set(), [name]
+            found, frontier, cut = set(), [name], False
             for _ in range(4):   # aliases of aliases
                 following = []
                 for alias in frontier:
                     for member in aliases.get(alias, ()):
+                        work += 1
+                        if len(found) >= MAX_ALIAS_MEMBERS or work > MAX_WORK:
+                            cut = True
+                            break
                         if member not in found:
                             found.add(member)
                             if member in aliases:
                                 following.append(member)
-                        if len(found) >= MAX_ALIAS_MEMBERS:
-                            break
+                    if cut:
+                        break
+                if cut:
+                    break
                 frontier = following
-            expanded_alias[name] = found
+            if cut:
+                notes.append(f"sudoers: User_Alias {name} expands to more than "
+                              + (f"{MAX_ALIAS_MEMBERS} names" if len(found) >= MAX_ALIAS_MEMBERS else
+                                 f"the work cap allows ({MAX_WORK} steps)")
+                              + "; the rules using it are marked membership incomplete")
+            expanded_alias[name] = (found, cut)
         return expanded_alias[name]
 
     index: dict[str, list[int]] = {}
-    work = 0
     for number, rule in enumerate(rules):
         tokens = set()
-        for who in rule["who"]:
+        for who in dict.fromkeys(rule["who"]):
             tokens.add(who)
             if who in aliases:
-                tokens |= expand(who)
+                members, cut = expand(who)
+                if cut:
+                    rule["membership_incomplete"] = True
+                work += len(members)
+                if work > MAX_WORK:
+                    break
+                tokens |= members
+            if len(tokens) > MAX_ALIAS_MEMBERS:
+                rule["membership_incomplete"] = True
+                break
         for token in tokens:
             if token.startswith("!"):
                 continue
             work += 1
             if work > MAX_WORK:
-                notes.append(f"sudoers: more than {MAX_WORK} rule and name pairs; later rules not matched to accounts")
-                return index
+                break
             index.setdefault(token, []).append(number)
+        if work > MAX_WORK:
+            rule["membership_incomplete"] = True
+            notes.append(f"sudoers: more than {MAX_WORK} steps matching rules to names; rule {number + 1} "
+                         f"({rule['file']} line {rule['line']}) and later ones not matched to accounts")
+            return index
     return index
 
 
@@ -357,8 +384,8 @@ def find_accounts(volume, disk, index) -> list[dict]:
         if links > MAX_WORK:   # a rule for ALL over very many accounts: the output itself would be that large
             applying = []
             user["notes"].append(f"sudo rules not matched: more than {MAX_WORK} account and rule pairs in all")
-        user["sudo"] = [{"file": r["file"], "line": r["line"], "rule": r["rule"], "nopasswd": r["nopasswd"]}
-                        for r in applying]
+        user["sudo"] = [{"file": r["file"], "line": r["line"], "rule": r["rule"], "nopasswd": r["nopasswd"],
+                         "membership_incomplete": r.get("membership_incomplete", False)} for r in applying]
     known = {u["name"] for u in users}
     for name in shadow:
         if name not in known:

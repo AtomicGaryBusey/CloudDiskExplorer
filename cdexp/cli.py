@@ -2156,7 +2156,9 @@ def linux_accounts_lines(finding: dict) -> list[str]:
                 lines.append(f"  expires:          {password['expires']}")
         for rule in user["sudo"]:
             lines.append(f"  sudo:             {_printable(rule['rule'])}  ({_printable(rule['file'])}:{rule['line']}"
-                         + (", NOPASSWD" if rule["nopasswd"] else "") + ")")
+                         + (", NOPASSWD" if rule["nopasswd"] else "")
+                         + (", membership incomplete: an alias was cut at a cap" if rule.get("membership_incomplete")
+                            else "") + ")")
         lines += [f"  note:             {_printable(n)}" for n in user.get("notes", [])]
     lines.append(f"groups:          {len(finding['groups'])}")
     lines += [f"note:            {_printable(n)}" for n in finding["notes"]]

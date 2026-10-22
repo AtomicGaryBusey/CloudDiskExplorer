@@ -748,14 +748,15 @@ A volume with a Linux root (`/etc/passwd` or `/etc/shadow`) adds one finding wit
             "password": {"source": "shadow", "algorithm": "sha512crypt", "locked": false, "empty": false,
                          "set": true, "last_change": "2019-09-20", "must_change": false, "min_days": 0,
                          "max_days": 99999, "warn_days": 7, "inactive_days": null, "expires": null},
-            "sudo": [{"file": "/etc/sudoers", "line": 26, "rule": "ALL=(ALL:ALL) ALL", "nopasswd": false}],
+            "sudo": [{"file": "/etc/sudoers", "line": 26, "rule": "ALL=(ALL:ALL) ALL", "nopasswd": false,
+                      "membership_incomplete": false}],
             "notes": []}],
  "groups": [{"name": "sudo", "gid": 27, "members": ["alice"]}], "notes": []}
 ```
 
 `password` is `null` when passwd points to shadow and there is none; `source` is `passwd` when passwd holds the
 field itself. `algorithm` is `null` when no password is set (`set: false`), `"unrecognized"` for a form it does not
-know. Dates are `YYYY-MM-DD` (UTC). A Linux root whose files cannot be parsed is a finding with `error`. See
+know. Dates are `YYYY-MM-DD` (UTC). `membership_incomplete` marks a rule whose User_Alias was cut at a cap (10,000 names, or a million matching steps in all; a note names it): accounts in the part cut off are not shown it. A Linux root whose files cannot be parsed is a finding with `error`. See
 [`accounts`](../user-guide/cli.md#linux-accounts) for what each field means.
 
 Errors: common volume errors, `409 not_indexed`.

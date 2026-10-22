@@ -335,7 +335,7 @@ def test_many_users_groups_and_rules_stay_linear(tmp_path, monkeypatch):
     passwd = "".join(f"u{i}:x:{1000 + i}:{1000 + i % groups}::/home/u{i}:/bin/bash\n" for i in range(users))
     group = "".join(f"g{g}:x:{1000 + g}:" + ",".join(f"u{(g + k * 5) % users}" for k in range(250)) + "\n"
                     for g in range(groups))
-    sudoers = "User_Alias BIG = " + ", ".join(f"u{i}" for i in range(0, users, 50)) + "\n"
+    sudoers = "User_Alias BIG = " + ", ".join(f"u{i}" for i in range(0, users, 100)) + "\n"
     sudoers += "".join(f"%g{r % groups},BIG host{r}=(root) /bin/cmd{r}\n" for r in range(rules))
     ix = _etc(tmp_path, monkeypatch, {"/etc/passwd": passwd.encode(), "/etc/shadow": b"",
                                       "/etc/group": group.encode(), "/etc/sudoers": sudoers.encode(),
@@ -349,8 +349,37 @@ def test_many_users_groups_and_rules_stay_linear(tmp_path, monkeypatch):
     assert u["groups"][0] == "g1501" and set(u["groups"]) == member and len(member) == 250
     named = {f"/bin/cmd{r}" for r in range(rules) if f"g{r % groups}" in member}
     assert {r["rule"].split()[-1] for r in u["sudo"]} == named and 0 < len(named) < rules
-    assert len(by_name["u50"]["sudo"]) == rules     # in BIG: every rule names the alias
+    assert len(by_name["u100"]["sudo"]) == rules     # in BIG: every rule names the alias
     assert not any("more than" in n or "larger than" in n for n in finding["notes"])
+
+
+def test_exploding_aliases_finish_fast(tmp_path, monkeypatch):
+    import time
+
+    # 300 aliases of 300 aliases of 300 names, and 3000 rules each naming 40 of the top ones (repeated, too)
+    lines = [f"User_Alias T{a} = " + ", ".join(f"M{(a + b) % 300}" for b in range(300)) for a in range(300)]
+    lines += [f"User_Alias M{m} = " + ", ".join(f"u{(m * 7 + n) % 9000}" for n in range(300)) for m in range(300)]
+    lines += [", ".join(f"T{(r + k) % 300}" for k in range(40)) + ", T0, T0 ALL=(ALL) /bin/r" + str(r)
+              for r in range(3000)]
+    ix = _etc(tmp_path, monkeypatch, {"/etc/sudoers": ("\n".join(lines) + "\n").encode(), "/etc/extra": b""})
+    started = time.monotonic()
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    assert time.monotonic() - started < 30
+    assert any("steps matching rules to names" in n or "expands to more than" in n for n in finding["notes"])
+
+
+def test_a_truncated_alias_is_visible(tmp_path, monkeypatch):
+    monkeypatch.setattr(linuxusers, "MAX_ALIAS_MEMBERS", 2)
+    ix = _etc(tmp_path, monkeypatch, {"/etc/sudoers": b"User_Alias ADM = alice, dave, bob\nADM ALL=(ALL) ALL\n"
+                                                      b"root ALL=(ALL) ALL\n",
+                                      "/etc/extra": b""})
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    assert any("User_Alias ADM expands to more than 2 names" in n for n in finding["notes"])
+    users = {u["name"]: u for u in finding["users"]}
+    assert [(r["rule"], r["membership_incomplete"]) for r in users["alice"]["sudo"]] == [("ALL=(ALL) ALL", True)]
+    assert users["bob"]["sudo"] == []                           # cut off: the note and the mark say so
+    assert users["root"]["sudo"][0]["membership_incomplete"] is False
+    assert any("membership incomplete" in line for line in cli.accounts_lines(finding))
 
 
 def test_work_caps_leave_a_note(tmp_path, monkeypatch):
@@ -358,4 +387,4 @@ def test_work_caps_leave_a_note(tmp_path, monkeypatch):
     ix = _etc(tmp_path, monkeypatch)
     finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
     assert any("/etc/group: more than 2 memberships" in n for n in finding["notes"])
-    assert any("sudoers: more than 2 rule and name pairs" in n for n in finding["notes"])
+    assert any("sudoers: more than 2 steps matching rules to names" in n for n in finding["notes"])
