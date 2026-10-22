@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Browser history
+- **Added:** `cdexp browser-history` and the `browser-history` analysis (feature `browser-history`): one row per
+  visit, search and download in Chrome, Edge and other Chromium `History` files, Firefox `places.sqlite` and Safari
+  `History.db`, each read in memory by dissect.database with its write-ahead log applied; every profile under every
+  user folder unless paths are given; filters by kind and time; damaged databases and tables are noted, not raised.
+  On the CFReDS Data Leakage PC: two Chrome profiles, 179 events, the icloudsetup.exe and googledrivesync.exe
+  downloads (the MCP server's round 13). Not yet: IE's WebCacheV01, deleted records, Firefox form history.
+
 ### stat flags NTFS times before NTFS existed
 - **Added:** on NTFS a time before Windows NT 3.1 (1993-07-27) is flagged (`! before NTFS existed ...`): cleared or
   forged, never written by Windows (an fn_ctime of 1601-01-01 on usb-0716's guest; the MCP server's round 12).
