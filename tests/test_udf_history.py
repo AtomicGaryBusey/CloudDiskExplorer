@@ -94,3 +94,19 @@ def test_gui_analysis(server, disc):
     page = server.json("GET", f"/api/jobs/{job['id']}/result?limit=100")
     assert page["total"] == 22 and page["summary"]["files"] == 17
     assert "udf-history" in server.json("GET", "/api/info")["features"]
+
+
+def test_damaged_ranges_name_earlier_versions_files(env, disc, capsys):
+    """check-image's placement (ops.place_findings) names files only earlier directory versions still name, as an
+    examiner placed rm#3's unreadable sectors by hand."""
+    import argparse
+
+    from cdexp import ops
+
+    session = cli.Session(argparse.Namespace(disk=str(disc), volume="auto"))
+    session.index                                                         # indexed, as place_findings needs
+    rows = [{"offset": 669696 + 4096, "length": 2048, "finding": True}]  # inside winter_storm.amr's data
+    ops.place_findings(rows, session.indexed_volumes())
+    session.close()
+    assert rows[0]["files"] == ("volume 0: /de/winter_storm.amr (an earlier directory version names it: "
+                                "udf-history)")

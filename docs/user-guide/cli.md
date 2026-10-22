@@ -2204,6 +2204,11 @@ stored in the image`. Then the findings, each with its offset and length on the 
 | `the MD5 (SHA-1) of the media differs from the one stored at acquisition` | The image is not the one that was hashed when it was made |
 | `N chunk table(s) failed their checksum; their table2 copy was used` | The data read through the copies; the tables themselves are damaged |
 
+Under each damaged chunk or unreadable sector range, `files:` names what was there, per volume it falls in: the files
+whose data overlaps it ([`owner`](#owner) answers the same for one offset), deleted ones marked, and on UDF the files
+only earlier versions of the directories still name ([`udf-history`](#udf-history)). A volume not yet indexed says so
+(`check-image` does not index volumes itself); a range outside every volume is in partition gaps or tables.
+
 ```
 $ cdexp check-image case.E01
 image: EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case42'; ...)

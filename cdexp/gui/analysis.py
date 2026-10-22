@@ -238,6 +238,26 @@ class Analyses:
                         label_a=text("label_a") or None, label_b=text("label_b") or None)
         return argparse.Namespace(**opts)
 
+    def _indexed_volumes(self, disk_state) -> list:
+        """As cli.Session.indexed_volumes, from the GUI's layout: each volume read through its own GuiSession (its own
+        volume over a view of the disk, and its own index connection), so no shared lock is held."""
+        found = []
+        for info in disk_state.layout()["volumes"]:
+            if not isinstance(info.get("offset"), int) or not info.get("size"):
+                continue
+            state = disk_state.volume(info["label"])
+            run = None
+            if not info.get("locked") and state.is_indexed():
+                def run(fn, state=state):
+                    session = GuiSession(state)
+                    try:
+                        return fn(session.volume, session.index)
+                    finally:   # its own index connection only: Session.close would close the shared disk too
+                        if session._index is not None:
+                            session._index.db.close()
+            found.append((info["label"], info["offset"], info["size"], run))
+        return found
+
     # -- jobs ---------------------------------------------------------------------------------------
 
     def start(self, name: str, label: str | None, kind: str, body: dict) -> dict:
@@ -253,7 +273,8 @@ class Analyses:
             opts = self._options(kind, body)
             if kind == "check-image":
                 return self._run(f"Check image {name}", "check-image", name, None,
-                                 lambda job, log: ops.run_check_image(DiskView(disk_state.disk), opts, log))
+                                 lambda job, log: ops.run_check_image(DiskView(disk_state.disk), opts, log,
+                                                                      self._indexed_volumes(disk_state)))
             return self._run(f"Check disk {name}", "check-disk", name, None,
                              lambda job, log: ops.run_check_disk(DiskView(disk_state.disk), opts, log))
         if kind not in KINDS or kind in ("check-disk", "check-image"):  # disk-level

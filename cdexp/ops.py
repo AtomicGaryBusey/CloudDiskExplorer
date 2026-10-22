@@ -1786,9 +1786,59 @@ def run_collect_dry(session, opts) -> Result:
 
 # -- check-image -------------------------------------------------------------------------------------
 
-def run_check_image(disk, opts, log) -> Result:
+MAX_PLACED_FILES = 20     # files named for one damaged range on one volume
+
+
+def files_in_range(volume, index, lo: int, hi: int, log=lambda message: None) -> str:
+    """The files whose data overlaps volume bytes [lo, hi) (owner.py), and on UDF those earlier directory versions name
+    (udfhistory.py), as one line."""
+    from . import owner
+
+    table = owner.build(volume, index, log)
+    found, more = owner.overlapping(index, table, lo, hi, MAX_PLACED_FILES)
+    names = [cli._printable(item["path"]) + (f":{cli._printable(item['stream'])}" if item["stream"] else "")
+             + (" (deleted)" if item["deleted"] else "") for item in found]
+    if volume.fs_type == "udf":
+        from . import udfhistory
+
+        for item in udfhistory.history(volume.fs, log):
+            if any(o is not None and o < hi and lo < o + n for o, n in item.version.runs):
+                names.append(f"{cli._printable(item.path)} (an earlier directory version names it: udf-history)")
+    if not names:
+        return "no indexed file's data"
+    shown = names[:MAX_PLACED_FILES]
+    more += len(names) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more else "")
+
+
+def place_findings(rows, volumes, log=lambda message: None) -> None:
+    """Add "files" to each finding row of a disk range: per volume it overlaps, the files whose data is there.
+    `volumes`: (label, disk offset, size, run) for each volume one range of the disk holds; run(fn) calls
+    fn(volume, index) under whatever locks it needs, or is None when the volume is not indexed."""
+    for row in rows:
+        start, end = row["offset"], row["offset"] + row["length"]
+        if not row.get("finding") or not row["length"] or row.get("whole"):
+            continue
+        parts = []
+        for label, offset, size, run in volumes:
+            lo, hi = max(start, offset), min(end, offset + size)
+            if lo >= hi:
+                continue
+            if run is None:
+                parts.append(f"volume {label}: not indexed (index it to name the files here)")
+                continue
+            try:
+                parts.append(f"volume {label}: " + run(lambda volume, index: files_in_range(
+                    volume, index, lo - offset, hi - offset, log)))
+            except Exception as exc:
+                parts.append(f"volume {label}: not read ({cli._printable(str(exc))[:200]})")
+        row["files"] = "; ".join(parts) if parts else "in no volume (partition gaps or tables)"
+
+
+def run_check_image(disk, opts, log, volumes=None) -> Result:
     """An EnCase (E01) image checked whole: every chunk against its Adler-32, and the media's MD5 and SHA-1, as
-    computed from the chunks, against the ones the acquisition stored (see cdexp/ewf.py)."""
+    computed from the chunks, against the ones the acquisition stored (see cdexp/ewf.py). With `volumes` (see
+    place_findings), each damaged range also names the files whose data is there."""
     import hashlib
 
     from .ewf import EwfReadError
@@ -1825,13 +1875,16 @@ def run_check_image(disk, opts, log) -> Result:
         verdicts[name] = ("not stored in the image" if not stored else
                           "matches" if stored == computed[name] else f"DIFFERS (stored {stored})")
         if stored and stored != computed[name]:
-            rows.append({"offset": 0, "length": image.size, "finding": True,
+            rows.append({"offset": 0, "length": image.size, "finding": True, "whole": True,
                          "what": f"the {name.upper()} of the media differs from the one stored at acquisition"})
     if evidence.table_repairs:
         rows.append({"offset": 0, "length": 0, "finding": True,
                      "what": f"{evidence.table_repairs} chunk table(s) failed their checksum; their table2 copy "
                              "was used"})
     rows.sort(key=lambda r: r["offset"])
+    if volumes is not None and any(r["length"] and not r.get("whole") for r in rows):
+        log("naming the files in the damaged ranges")
+        place_findings(rows, volumes, log)
     media = evidence.media
     summary = {"image": image.describe(), "segments": evidence.segments,
                "media": f"{image.size} bytes, {media.sector_count} sectors of {sector} bytes, "
@@ -1849,11 +1902,15 @@ def run_check_image(disk, opts, log) -> Result:
                 yield f"{key}: {cli._printable(str(value))}\n"
         for r in rows:
             yield f"! {r['offset']:>16} +{r['length']:<12} {cli._printable(r['what'])}\n"
+            if r.get("files"):
+                yield f"  {'':>16}  {'':<12} files: {cli._printable(r['files'])}\n"
 
     def as_json(rows, summary):
-        yield json.dumps({**summary, "findings": list(rows)}, indent=2) + "\n"
+        yield json.dumps({**summary, "findings": [{k: v for k, v in r.items() if k != "whole"} for r in rows]},
+                         indent=2) + "\n"
 
-    return Result("check-image", [("offset", "offset"), ("length", "length"), ("what", "what")], rows,
+    return Result("check-image", [("offset", "offset"), ("length", "length"), ("what", "what"), ("files", "files")],
+                  rows,
                   {"txt": as_text, "json": as_json}, summary)
 
 

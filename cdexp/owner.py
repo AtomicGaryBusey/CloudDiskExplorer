@@ -239,3 +239,27 @@ def lookup(volume, index, path: Path, offset: int) -> dict:
         note = ", ".join(filter(None, [note, "a deleted entry's extent is its first cluster and size, contiguous: "
                                              "deleting it freed its FAT chain"]))
     return {"owners": found, "note": note}
+
+
+def overlapping(index, path: Path, lo: int, hi: int, limit: int = 20) -> tuple[list[dict], int]:
+    """Entries whose data overlaps volume bytes [lo, hi): up to `limit` of them ({path, stream, deleted, claimed}, one
+    per entry and stream), and how many more there are."""
+    db = sqlite3.connect(path)
+    try:
+        seen: dict = {}
+        for start, end, entry, stream, reach in db.execute(
+                "SELECT start, end, entry, stream, reach FROM extents WHERE start < ? ORDER BY start DESC", (hi,)):
+            if reach <= lo:
+                break
+            if end > lo:
+                seen.setdefault((entry, stream), None)
+    finally:
+        db.close()
+    found = []
+    for entry, stream in list(seen)[:limit]:
+        row = index.db.execute("SELECT path, deleted FROM entries WHERE rowid = ?", (entry,)).fetchone()
+        if row is not None:
+            found.append({"path": row["path"], "stream": stream if stream and stream != CLAIMED else None,
+                          "deleted": bool(row["deleted"]), "claimed": stream == CLAIMED})
+    found.sort(key=lambda item: (item["deleted"], item["path"]))
+    return found, max(0, len(seen) - limit)

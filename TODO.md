@@ -73,8 +73,8 @@ maintainer's (the project owner's) decision first.
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
 - **The MCP server's eval round 9 (2026-10-21).** 1. (done: diff's lowercase `from` of a moved directory); 2. (done: fat-orphans says an orphan's name is
-  unrecoverable); 3. check-image: which files' data runs (live or
-  udf-history) the unreadable sectors overlap (owner.py can answer the live ones); 4. udf-history's note to name the
+  unrecoverable); 3. (done: check-image names the files in its damaged
+  ranges); 4. udf-history's note to name the
   data_runs → hash/export route, not only CLI syntax; 5. exFAT: flag a time earlier than another of the same entry
   (atime < btime), so mixed-writer volumes' implausible times stand out.
 - **The MCP server's eval round 8 (2026-10-21).** 1. network: XP's wireless profiles from SOFTWARE ...\WZCSVC\Parameters\

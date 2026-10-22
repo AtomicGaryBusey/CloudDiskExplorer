@@ -921,6 +921,30 @@ class Session:
                                               self.index, others())
         return self._zone
 
+    def indexed_volumes(self) -> list:
+        """(label, disk offset, size, run) of each volume one range of the disk holds, as ops.place_findings takes
+        them: run(fn) calls fn(volume, index) when the volume has a complete index here, else run is None. Nothing is
+        indexed for this."""
+        found = []
+        for vol in volumes(self.disk, detect=False):
+            if vol.offset is None or not vol.size:
+                continue
+            probe = Session.__new__(Session)
+            probe.disk, probe.source, probe.volume = self.disk, self.source, vol
+            path = probe.index_path
+            run = None
+            if path.exists():
+                def run(fn, vol=vol, path=path):
+                    index = open_index(path)
+                    try:
+                        if not index.complete or index.meta().get("volume") != vol.label:
+                            raise ValueError("its index is incomplete or of another volume: index it again")
+                        return fn(get_volume(self.disk, vol.label, keys=self.keys), index)
+                    finally:
+                        index.db.close()
+            found.append((vol.label, vol.offset, vol.size, run))
+        return found
+
     def close(self):
         if self._index is not None:
             self._index.db.close()
@@ -2770,7 +2794,7 @@ def cmd_check_image(args):
     from . import ops
 
     session = Session(args, need_volume=False)
-    result = ops.run_check_image(session.disk, args, log)
+    result = ops.run_check_image(session.disk, args, log, session.indexed_volumes())
     _emit(result, "json" if args.json else "txt")
     session.close()
     if not result.summary["verified"]:

@@ -1037,7 +1037,7 @@ unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the di
 | `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list of `added`, `removed`, `modified`, `moved`, `deleted`; `root_a`, `root_b`; `under`; `exclude`: list; `deleted`, `hash`: bool; `label_a`, `label_b` (the summary's `a` and `b`) | changes (`from`: a move's old path) | `txt`, `json` |
 | `pageranges` | — | ranges | `txt` |
 | `check-disk` (disk-level, like `pageranges`) | `extract`: absolute folder, `extract_all`: bool | regions | `txt`, `json` |
-| `check-image` (disk-level; EnCase images) | — | findings (damaged chunks, unread sectors, a hash that differs, repaired tables); the summary has the computed `md5` and `sha1`, `md5 check` and `sha1 check` (`matches`, `DIFFERS (stored ...)` or `not stored in the image`) and `verified` | `txt`, `json` |
+| `check-image` (disk-level; EnCase images) | — | findings (damaged chunks, unread sectors, a hash that differs, repaired tables), each damaged range with `files` (per volume it falls in, the files whose data is there; "not indexed" for a volume without an index); the summary has the computed `md5` and `sha1`, `md5 check` and `sha1 check` (`matches`, `DIFFERS (stored ...)` or `not stored in the image`) and `verified` | `txt`, `json` |
 | `check-archive` | (none; archive volumes only) | members | `txt`, `json`, `csv` |
 
 Invalid options, or a kind run on a volume it does not apply to (for example `mlog` on NTFS): `400 bad_request` with the CLI's own message. A failure while running (for example

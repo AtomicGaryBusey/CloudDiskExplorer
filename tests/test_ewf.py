@@ -9,6 +9,7 @@ and hostile variants are made here by changing copies of them.
 import gzip
 import hashlib
 import io
+import json
 import shutil
 import struct
 import zipfile
@@ -301,3 +302,28 @@ def test_a_split_set_at_a_url_is_found_and_read(env, tmp_path, capsys):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_check_image_names_the_files_in_a_damaged_range(env, tmp_path, capsys):
+    """Each damaged range names the files whose data is there, per indexed volume (ops.place_findings, owner.py)."""
+    floppy = FLOPPY                                                    # the image's media, byte for byte
+    folder = _copy(tmp_path, ALL["ftk-split"])
+    disk = _open(ALL["ftk-split"], folder)
+    chunk, size = disk.chunks[3], disk.chunk_size
+    disk.close()
+    _patch(folder / "ftk-split.E01", chunk.offset + 100, b"\xff\xfe")
+    image = str(folder / "ftk-split.E01")
+    with pytest.raises(SystemExit):
+        cli.main(["check-image", image])
+    assert "files: volume 0: not indexed" in capsys.readouterr().out
+    cli.main(["cat", str(EWF / "ftk-split.E01"), "/DOCS/NOTES.TXT"])   # from the undamaged image
+    notes = capsys.readouterr().out.encode()
+    cli.main(["ls", image, "/"])                                       # indexes the damaged one (no directory there)
+    capsys.readouterr()
+    start = floppy.index(notes)                                        # where its data is, from the raw bytes
+    assert start < 4 * size and start + len(notes) > 3 * size          # through the damaged chunk
+    with pytest.raises(SystemExit):
+        cli.main(["check-image", "--json", image])
+    report = json.loads(capsys.readouterr().out)
+    damaged = next(f for f in report["findings"] if f["what"].startswith("damaged chunk"))
+    assert damaged["offset"] == 3 * size and damaged["files"] == "volume 0: /DOCS/NOTES.TXT"

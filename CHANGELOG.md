@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-image names the files in damaged ranges
+- **Added:** each damaged chunk and each sector range the acquisition could not read gives `files`: per volume it
+  falls in, the files whose data overlaps it (owner.py's table), deleted ones marked, and on UDF the files only earlier
+  directory versions name (udf-history); an unindexed volume says so. The MCP server's round 9: an agent placed rm#3's
+  unreadable sectors by hand.
+
 ### fat-orphans: an orphan's lost name said so
 - **Changed:** an orphaned directory's own row gives `name_from` "unrecoverable: no entry in its parent names it any
   more" (it was empty), and the notes say `parent` is where it was and `orphan@CLUSTER` only a label: agents read a
