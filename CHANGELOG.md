@@ -5,6 +5,17 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Linux: logins, accounts, ext owner and mode
+- **Added:** `cdexp logins` (analysis and feature `logins`): utmp, wtmp and btmp records (logins, logouts, boots,
+  failed logins: user, terminal, host, IPv4 or IPv6 address, UTC time) and each account's last login from lastlog
+  and lastlog2; records cut short are reported, not raised. `cdexp accounts` also reads a Linux root's passwd,
+  shadow, group and sudoers (with includes): uid, groups, shell, sudo rules with NOPASSWD, and from shadow only the
+  hash algorithm, the locked and empty markers and the ageing dates, never the hash (feature `linux-accounts`).
+  `stat` and the entry API give an ext inode's owner and group with names, mode, links and dtime (feature
+  `ext-owner`). Bounded on hostile files: group and sudo matching in linear time with work caps, and an oversized
+  alias never hides a rule's own names (it is marked `membership_incomplete`). On the OSDFCon 2019 web server: the
+  brute force against root, the logins as `mail`, and `mail` and `php` in the sudo group (the MCP server's round 13).
+
 ### Photos: EXIF and GPS
 - **Added:** `cdexp exif DISK PATH...` and the `exif` analysis (feature `exif`): one row per photo, with the camera's
   make, model and software; DateTimeOriginal, DateTimeDigitized and DateTime (with their OffsetTime*, or marked as
