@@ -24,6 +24,8 @@ MAX_ACCOUNTS = 100_000
 MAX_SUDOERS_FILES = 64
 MAX_INCLUDE_DEPTH = 8
 MAX_SUDO_RULES = 10_000
+MAX_ALIAS_MEMBERS = 10_000   # names one User_Alias expands to, at most
+MAX_WORK = 1_000_000         # group memberships, rule-name pairs, account-rule pairs: each capped, with a note
 ALGORITHMS = {"1": "md5crypt", "2": "bcrypt", "2a": "bcrypt", "2b": "bcrypt", "2x": "bcrypt", "2y": "bcrypt",
               "3": "NT hash", "5": "sha256crypt", "6": "sha512crypt", "7": "scrypt", "y": "yescrypt",
               "gy": "gost-yescrypt", "md5": "Sun md5crypt", "sha1": "sha1crypt (NetBSD)"}
@@ -196,7 +198,48 @@ def parse_sudoers(text: str, path: str, rules: list[dict], aliases: dict, includ
                       "rule": rest.strip(), "nopasswd": "NOPASSWD:" in rest})
 
 
-def sudo_for(user: dict, groups: list[str], rules: list[dict], aliases: dict) -> list[dict]:
+def sudo_index(rules: list[dict], aliases: dict, notes: list[str]) -> dict[str, list[int]]:
+    """who token -> the numbers of the rules naming it, User_Aliases expanded (a few levels deep): built once, so
+    looking an account up costs its own tokens, not every rule. The expansion is capped (MAX_WORK) with a note."""
+    expanded_alias: dict[str, set[str]] = {}
+
+    def expand(name: str) -> set[str]:
+        if name not in expanded_alias:
+            found, frontier = set(), [name]
+            for _ in range(4):   # aliases of aliases
+                following = []
+                for alias in frontier:
+                    for member in aliases.get(alias, ()):
+                        if member not in found:
+                            found.add(member)
+                            if member in aliases:
+                                following.append(member)
+                        if len(found) >= MAX_ALIAS_MEMBERS:
+                            break
+                frontier = following
+            expanded_alias[name] = found
+        return expanded_alias[name]
+
+    index: dict[str, list[int]] = {}
+    work = 0
+    for number, rule in enumerate(rules):
+        tokens = set()
+        for who in rule["who"]:
+            tokens.add(who)
+            if who in aliases:
+                tokens |= expand(who)
+        for token in tokens:
+            if token.startswith("!"):
+                continue
+            work += 1
+            if work > MAX_WORK:
+                notes.append(f"sudoers: more than {MAX_WORK} rule and name pairs; later rules not matched to accounts")
+                return index
+            index.setdefault(token, []).append(number)
+    return index
+
+
+def sudo_for(user: dict, groups: list[str], rules: list[dict], index: dict[str, list[int]]) -> list[dict]:
     """The rules that name this account: by name, #uid, %group (or %#gid), ALL, or a User_Alias of these."""
     names = {user["name"], "ALL"}
     if user.get("uid") is not None:
@@ -204,10 +247,10 @@ def sudo_for(user: dict, groups: list[str], rules: list[dict], aliases: dict) ->
     names |= {f"%{g}" for g in groups}
     if user.get("gid") is not None:
         names.add(f"%#{user['gid']}")
-    expanded = set(names)
-    for _ in range(4):   # aliases of aliases, a few levels deep
-        expanded |= {alias for alias, members in aliases.items() if expanded & set(members)}
-    return [r for r in rules if any(w in expanded and not w.startswith("!") for w in r["who"])]
+    numbers = set()
+    for name in names:
+        numbers.update(index.get(name, ()))
+    return [rules[n] for n in sorted(numbers)]
 
 
 # -- from a volume --------------------------------------------------------------------------------------------------
@@ -285,19 +328,37 @@ def find_accounts(volume, disk, index) -> list[dict]:
     groups = parse_group(group_text, notes) if group_text is not None else []
     rules, aliases, sudoers = read_sudoers(volume, disk, index, notes)
     by_gid = {g["gid"]: g["name"] for g in groups if g["gid"] is not None}
+    groups_of: dict[str, list[str]] = {}   # member -> its groups, built once (not users x groups x members)
+    members = 0
+    for group in groups:
+        for member in dict.fromkeys(group["members"]):
+            members += 1
+            if members > MAX_WORK:
+                break
+            groups_of.setdefault(member, []).append(group["name"])
+        if members > MAX_WORK:
+            notes.append(f"/etc/group: more than {MAX_WORK} memberships; the rest not matched to accounts")
+            break
+    by_token = sudo_index(rules, aliases, notes)
+    links = 0
     for user in users:
         if user["name"] in shadow:
             user["password"] = shadow[user["name"]]
         elif user["password"] is None and shadow_text is not None:
             user["notes"] = ["passwd says the password is in shadow, which has no line for this account"]
-        member_of = [by_gid.get(user["gid"])] if by_gid.get(user["gid"]) else []
-        member_of += [g["name"] for g in groups if user["name"] in g["members"] and g["name"] not in member_of]
-        user["primary_group"] = by_gid.get(user["gid"])
+        primary = by_gid.get(user["gid"])
+        member_of = list(dict.fromkeys(([primary] if primary else []) + groups_of.get(user["name"], [])))
+        user["primary_group"] = primary
         user["groups"] = member_of
         user["login_shell"] = bool(user["shell"]) and not user["shell"].endswith(NO_LOGIN_SHELLS)
-        user["sudo"] = [{"file": r["file"], "line": r["line"], "rule": r["rule"], "nopasswd": r["nopasswd"]}
-                        for r in sudo_for(user, member_of, rules, aliases)]
         user.setdefault("notes", [])
+        applying = sudo_for(user, member_of, rules, by_token) if links <= MAX_WORK else []
+        links += len(applying)
+        if links > MAX_WORK:   # a rule for ALL over very many accounts: the output itself would be that large
+            applying = []
+            user["notes"].append(f"sudo rules not matched: more than {MAX_WORK} account and rule pairs in all")
+        user["sudo"] = [{"file": r["file"], "line": r["line"], "rule": r["rule"], "nopasswd": r["nopasswd"]}
+                        for r in applying]
     known = {u["name"] for u in users}
     for name in shadow:
         if name not in known:

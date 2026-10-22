@@ -326,3 +326,36 @@ def test_gui_kind_and_features():
 
     assert analysis.KINDS["logins"][0] is None
     assert {"logins", "linux-accounts", "ext-owner"} <= set(server.FEATURES)
+
+
+def test_many_users_groups_and_rules_stay_linear(tmp_path, monkeypatch):
+    import time
+
+    users, groups, rules = 5000, 2000, 5000
+    passwd = "".join(f"u{i}:x:{1000 + i}:{1000 + i % groups}::/home/u{i}:/bin/bash\n" for i in range(users))
+    group = "".join(f"g{g}:x:{1000 + g}:" + ",".join(f"u{(g + k * 5) % users}" for k in range(250)) + "\n"
+                    for g in range(groups))
+    sudoers = "User_Alias BIG = " + ", ".join(f"u{i}" for i in range(0, users, 50)) + "\n"
+    sudoers += "".join(f"%g{r % groups},BIG host{r}=(root) /bin/cmd{r}\n" for r in range(rules))
+    ix = _etc(tmp_path, monkeypatch, {"/etc/passwd": passwd.encode(), "/etc/shadow": b"",
+                                      "/etc/group": group.encode(), "/etc/sudoers": sudoers.encode(),
+                                      "/etc/extra": b""})
+    started = time.monotonic()
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    assert time.monotonic() - started < 30          # users x groups x members, and users x rules, took hours
+    by_name = {u["name"]: u for u in finding["users"]}
+    u = by_name["u1501"]                          # primary group g1501 (not in BIG); a member of every g listing it
+    member = {f"g{g}" for g in range(groups) if any((g + k * 5) % users == 1501 for k in range(250))}
+    assert u["groups"][0] == "g1501" and set(u["groups"]) == member and len(member) == 250
+    named = {f"/bin/cmd{r}" for r in range(rules) if f"g{r % groups}" in member}
+    assert {r["rule"].split()[-1] for r in u["sudo"]} == named and 0 < len(named) < rules
+    assert len(by_name["u50"]["sudo"]) == rules     # in BIG: every rule names the alias
+    assert not any("more than" in n or "larger than" in n for n in finding["notes"])
+
+
+def test_work_caps_leave_a_note(tmp_path, monkeypatch):
+    monkeypatch.setattr(linuxusers, "MAX_WORK", 2)
+    ix = _etc(tmp_path, monkeypatch)
+    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+    assert any("/etc/group: more than 2 memberships" in n for n in finding["notes"])
+    assert any("sudoers: more than 2 rule and name pairs" in n for n in finding["notes"])
