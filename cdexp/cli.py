@@ -2907,6 +2907,30 @@ def cmd_browser_history(args):
 
     session = Session(args)
     _emit(ops.run_browser_history(session, args, log), args.format, args.output)
+def cmd_lnk(args):
+    """Shortcut (.lnk) files (see ops.run_lnk)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_lnk(session, args, log), args.format, args.output)
+    session.close()
+
+
+def cmd_jumplists(args):
+    """Jump lists (see ops.run_jumplists)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_jumplists(session, args, log), args.format, args.output)
+    session.close()
+
+
+def cmd_shellbags(args):
+    """Shellbags (see ops.run_shellbags)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_shellbags(session, args, log), args.format, args.output)
     session.close()
 
 
@@ -4284,6 +4308,28 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says "
                                                    "otherwise)")
     p.add_argument("--before", metavar="TIME", help="only events before this ISO 8601 time")
+    p = disk_command("lnk", cmd_lnk, "shortcut (.lnk) files: the target's path, arguments, working folder, times and "
+                                     "size, the volume (type, serial, label) or network share, and the machine it "
+                                     "was on (NetBIOS name, MAC from its tracking ID), with the .lnk file's own times")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a .lnk file, or a folder for every .lnk under it (default "
+                                                           "every user's Recent and Office\\Recent, XP's too)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("jumplists", cmd_jumplists, "jump lists (automaticDestinations-ms, customDestinations-ms): one "
+                                                 "row per entry, with its DestList record (entry number, MRU position, "
+                                                 "last access, pinned, access count) and its shortcut's target")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a jump list file, or a folder for every one under it "
+                                                           "(default every user's Recent folder)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("shellbags", cmd_shellbags, "shellbags: the folders Explorer kept view settings for (BagMRU in "
+                                                 "NTUSER.DAT and UsrClass.dat, transaction logs replayed): path, shell "
+                                                 "item type, MRU position, the keys' last-written times and the times "
+                                                 "in the shell item")
+    p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT or UsrClass.dat, or a folder for every one "
+                                                           "under it (default every user's)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

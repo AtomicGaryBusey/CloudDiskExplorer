@@ -1,0 +1,595 @@
+"""What Windows remembers a user opened: shortcut (.lnk) files, jump lists, and shellbags.
+
+- **Shortcuts** (MS-SHLLINK): a 76-byte header (flags, the target's created, accessed and modified FILETIMEs and its
+  size), the target as shell items (LinkTargetIDList), LinkInfo (the volume's drive type, serial number and label,
+  the local path, or the network share), string data (description, relative path, working folder, arguments, icon),
+  and extra data blocks, of which the TrackerDataBlock gives the NetBIOS name of the machine the target was on and
+  its distributed link tracking IDs ("droids"; a version 1 GUID's node is a MAC address of that machine). Windows
+  writes one to Recent each time a user opens a file (Office to Office\\Recent). The header and string data are read
+  by dissect.shellitem (Fox-IT, AGPL-3.0); LinkInfo and the extra data blocks are read here, as dissect.shellitem
+  3.13 reads neither LinkInfo's Unicode fields nor a truncated block list.
+- **Jump lists** (Windows 7 on), per application (its AppID is the file name): automaticDestinations-ms is an OLE
+  compound file (read by dissect.ole, Fox-IT, AGPL-3.0) holding one shortcut per stream, named by its entry number in
+  hex, and a DestList stream: per entry, its number, the NetBIOS name, droids, the last access FILETIME, the pin
+  state, the path, and from version 2 on (Windows 10) an access count. The DestList parser is built here from Joachim
+  Metz's "Jump lists format" (libyal dtformats, documentation/Jump lists format.asciidoc): version 1 entries are 114
+  bytes plus the path; version 2 and later 130 plus the path and 4 trailing bytes. customDestinations-ms (pinned and
+  application tasks) is a header and a run of shortcuts, each after the shell link CLSID: lifted from dissect.target's
+  JumpListFile (dissect/target/plugins/os/windows/jumplist.py, commit b983c57245d9e5c09822a59ebe29f0311827205d,
+  AGPL-3.0-or-later, Copyright (c) Fox-IT), without its Target and record wiring.
+- **Shellbags**: Explorer's per-folder view settings, keyed by the folder's shell items under BagMRU in NTUSER.DAT
+  (Software\\Microsoft\\Windows\\Shell and ShellNoRoam) and UsrClass.dat (Local Settings\\Software\\Microsoft\\Windows\\
+  Shell). Each numbered value is one folder's shell item, its subkey of the same number holds that folder's
+  children, and MRUListEx orders the values most recent first. The walk is dissect.target's (regf/shellbags.py, same
+  commit), on this project's registry reader (transaction logs replayed); shell items are read by shellitems.py.
+
+Every reader here takes bytes, caps what counts and offsets can make it read, and reports damage rather than raising.
+Nothing here writes.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import struct
+import uuid
+from dataclasses import dataclass, field
+
+from . import shellitems
+
+MAX_LNK = 1 << 20            # a shortcut larger than this is not read (real ones are a few KB)
+MAX_JUMPLIST = 16 << 20      # a jump list larger than this is not read
+MAX_STREAMS = 10_000         # OLE directory entries walked in one jump list
+MAX_SHORTCUTS = 10_000       # shortcuts read from one customDestinations-ms
+MAX_EXTRA_BLOCKS = 64
+MAX_BAG_DEPTH = 64           # BagMRU nesting (one level per folder)
+MAX_BAG_ROWS = 200_000       # shellbag rows from one hive
+FILETIME_EPOCH = 116_444_736_000_000_000
+HEADER_SIZE = 0x4C
+LINK_CLSID = b"\x01\x14\x02\x00\x00\x00\x00\x00\xc0\x00\x00\x00\x00\x00\x00\x46"
+TRACKER_SIGNATURE = 0xA0000003
+DRIVE_TYPES = {0: "unknown", 1: "no root directory", 2: "removable", 3: "fixed", 4: "remote", 5: "CD-ROM",
+               6: "RAM disk"}
+CODE_PAGE = "cp1252"         # the system code page an ANSI string was written in is not recorded; read as Windows-1252
+
+# Common AppIDs (the CRC-64 of the application's path or explicit AppUserModelID), from Eric Zimmerman's AppIDs.txt
+# (https://github.com/EricZimmerman/JumpList/blob/master/JumpList/Resources/AppIDs.txt) as dissect.target's
+# helpers/shell_application_ids.py carries it. The same program at another path or version has another AppID.
+APP_IDS = {
+    "1b4dd67f29cb1962": "Windows Explorer (pinned and recent)",
+    "f01b4d95cf55d32a": "Windows Explorer (Windows 8.1)",
+    "5f7b5f1e01b83767": "Quick Access",
+    "9b9cdc69c1c24e2b": "Notepad (64-bit)",
+    "918e0ecb43d17e23": "Notepad (32-bit)",
+    "12dc1ea8e34b5a6": "Microsoft Paint 6.1",
+    "7e4dca80246863e3": "Control Panel",
+    "1bc392b8e104a00e": "Remote Desktop Connection",
+    "bc0c37e84e063727": "Command Prompt (cmd.exe, 32-bit)",
+    "adecfb853d77462a": "Microsoft Office Word 2007",
+    "a7bd71699cd38d1c": "Microsoft Office Word 2010 (x86)",
+    "9839aec31243a928": "Microsoft Office Excel 2010 (x86)",
+    "9c7cc110ff56d1bd": "Microsoft Office PowerPoint 2010 (x86)",
+    "fb3b0dbfee58fac8": "Microsoft Word 2016 (64-bit)",
+    "b8ab77100df80ab2": "Microsoft Office Excel (x64)",
+    "d00655d2aa12ff6d": "Microsoft PowerPoint 2016 (64-bit)",
+    "5d696d521de238c3": "Google Chrome",
+    "ccba5a5986c77e43": "Microsoft Edge (Chromium)",
+    "28c8b86deab549a1": "Internet Explorer 8 / 9",
+    "6824f4a902c78fbd": "Firefox 64",
+    "9fda41b86ddcf1db": "VLC media player",
+    "74d7f43c1561fc1e": "Windows Media Player 12",
+    "23646679aaccfae0": "Adobe Reader 9",
+    "ee462c3b81abb6f6": "Adobe Reader X",
+    "290532160612e071": "WinRAR (x64)",
+    "b74736c2bd8cc8a5": "WinZip 15.5",
+}
+
+
+def filetime_ns(value: int) -> int | None:
+    if not value or value >= 0x7FFFFFFFFFFFFFFF:
+        return None
+    return (value - FILETIME_EPOCH) * 100
+
+
+def _ansi(raw: bytes) -> str:
+    return raw.split(b"\0", 1)[0].decode(CODE_PAGE, "replace")
+
+
+def _wide(raw: bytes) -> str:
+    end = 0
+    while end + 1 < len(raw) and raw[end:end + 2] != b"\0\0":
+        end += 2
+    return raw[:end].decode("utf-16-le", "replace")
+
+
+def app_name(app_id: str) -> str:
+    return APP_IDS.get(app_id.lower(), "unknown AppID")
+
+
+def droid_mac(droid: uuid.UUID | None) -> str | None:
+    """The MAC address in a version 1 GUID (a droid's file identifier), as Windows' link tracking writes them."""
+    if droid is None or droid.version != 1:
+        return None
+    return ":".join(f"{droid.node:012x}"[i:i + 2] for i in range(0, 12, 2))
+
+
+# -- shortcuts --------------------------------------------------------------------------------------------------
+
+@dataclass
+class Shortcut:
+    target_path: str | None = None
+    arguments: str | None = None
+    working_dir: str | None = None
+    relative_path: str | None = None
+    description: str | None = None
+    icon: str | None = None
+    target_created: int | None = None    # ns since 1970, UTC
+    target_modified: int | None = None
+    target_accessed: int | None = None
+    target_size: int | None = None
+    attributes: int | None = None
+    drive_type: str | None = None
+    volume_serial: str | None = None
+    volume_label: str | None = None
+    local_path: str | None = None
+    network_share: str | None = None
+    device: str | None = None
+    id_list_path: str | None = None
+    machine_id: str | None = None
+    droid_volume: str | None = None
+    droid_file: str | None = None
+    droid_mac: str | None = None
+    problems: list[str] = field(default_factory=list)
+
+
+def _cstr(data: bytes, at: int, end: int) -> bytes:
+    if not 0 <= at < end:
+        return b""
+    return data[at:end].split(b"\0", 1)[0]
+
+
+def _wstr(data: bytes, at: int, end: int) -> str:
+    if not 0 <= at < end:
+        return ""
+    return _wide(data[at:end])
+
+
+def _link_info(data: bytes, at: int, link: Shortcut) -> int:
+    """LinkInfo at `at` (MS-SHLLINK 2.3) into `link`; returns its size."""
+    if at + 28 > len(data):
+        link.problems.append("LinkInfo runs past the end of the file")
+        return len(data) - at
+    size, header_size, flags, volume_at, base_at, network_at, suffix_at = struct.unpack_from("<7I", data, at)
+    end = min(at + size, len(data))
+    if size < 28 or at + size > len(data):
+        link.problems.append(f"LinkInfo's size ({size}) does not fit the file; read as far as it goes")
+    info = data[at:end]
+    base_w = suffix_w = None
+    if header_size >= 0x24 and len(info) >= 36:
+        base_w, suffix_w = struct.unpack_from("<II", info, 28)
+    if flags & 1:
+        if volume_at + 16 <= len(info):
+            v_size, drive, serial, label_at = struct.unpack_from("<4I", info, volume_at)
+            v_end = min(volume_at + v_size, len(info))
+            link.drive_type = DRIVE_TYPES.get(drive, f"type {drive}")
+            link.volume_serial = f"{serial >> 16:04X}-{serial & 0xFFFF:04X}"
+            if label_at == 0x14 and volume_at + 20 <= len(info):
+                label_w = struct.unpack_from("<I", info, volume_at + 16)[0]
+                link.volume_label = _wstr(info, volume_at + label_w, v_end)
+            else:
+                link.volume_label = _cstr(info, volume_at + label_at, v_end).decode(CODE_PAGE, "replace")
+        link.local_path = (_wstr(info, base_w, len(info)) if base_w else
+                           _cstr(info, base_at, len(info)).decode(CODE_PAGE, "replace")) or None
+    if flags & 2 and network_at + 20 <= len(info):
+        _n_size, n_flags, name_at, device_at, _provider = struct.unpack_from("<5I", info, network_at)
+        name_w = device_w = None
+        if name_at > 0x14 and network_at + 28 <= len(info):
+            name_w, device_w = struct.unpack_from("<II", info, network_at + 20)
+        link.network_share = (_wstr(info, network_at + name_w, len(info)) if name_w else
+                              _cstr(info, network_at + name_at, len(info)).decode(CODE_PAGE, "replace")) or None
+        if n_flags & 1:
+            link.device = (_wstr(info, network_at + device_w, len(info)) if device_w else
+                           _cstr(info, network_at + device_at, len(info)).decode(CODE_PAGE, "replace")) or None
+    suffix = (_wstr(info, suffix_w, len(info)) if suffix_w else
+              _cstr(info, suffix_at, len(info)).decode(CODE_PAGE, "replace"))
+    if link.local_path:
+        link.target_path = link.local_path + suffix
+    elif link.network_share:
+        link.target_path = link.network_share + ("\\" + suffix if suffix else "")
+    return size if size >= 28 else len(data) - at
+
+
+def _extra_data(data: bytes, at: int, link: Shortcut) -> None:
+    """The extra data blocks from `at`: only the TrackerDataBlock is decoded."""
+    for _ in range(MAX_EXTRA_BLOCKS):
+        if at + 4 > len(data):
+            return
+        size = struct.unpack_from("<I", data, at)[0]
+        if size < 4:
+            return     # the terminal block
+        if size < 8 or at + size > len(data):
+            link.problems.append(f"an extra data block at offset {at} runs past the end of the file")
+            return
+        signature = struct.unpack_from("<I", data, at + 4)[0]
+        if signature == TRACKER_SIGNATURE and size >= 0x60:
+            block = data[at + 8:at + size]
+            link.machine_id = _ansi(block[8:24]) or None
+            volume, file = uuid.UUID(bytes_le=block[24:40]), uuid.UUID(bytes_le=block[40:56])
+            link.droid_volume, link.droid_file = str(volume), str(file)
+            link.droid_mac = droid_mac(file)
+        at += size
+
+
+def parse_lnk(data: bytes) -> Shortcut:
+    """A shortcut from its bytes (trailing bytes are ignored). Raises ValueError when it is not one; damage after the
+    header is reported in `problems`."""
+    from dissect.shellitem.lnk.c_lnk import c_lnk
+    from dissect.shellitem.lnk.lnk import LnkStringData
+
+    data = bytes(data[:MAX_LNK])
+    if len(data) < HEADER_SIZE or struct.unpack_from("<I", data, 0)[0] != HEADER_SIZE or data[4:20] != LINK_CLSID:
+        raise ValueError("not a shortcut (no MS-SHLLINK header)")
+    header = c_lnk.SHELL_LINK_HEADER(data[:HEADER_SIZE])
+    flags = int(header.link_flags)
+    link = Shortcut(target_created=filetime_ns(header.creation_time), target_accessed=filetime_ns(header.access_time),
+                    target_modified=filetime_ns(header.write_time), target_size=header.filesize,
+                    attributes=int(header.file_flags))
+    at = HEADER_SIZE
+    if flags & 0x1:     # LinkTargetIDList
+        if at + 2 > len(data):
+            link.problems.append("the file ends in its LinkTargetIDList")
+            return link
+        size = struct.unpack_from("<H", data, at)[0]
+        items = list(shellitems.parse_shell_item_list(data[at + 2:at + 2 + size]))
+        link.id_list_path = shellitems.path_of(items) or None
+        link.problems.extend(i.problem for i in items if i.problem)
+        if at + 2 + size > len(data):
+            link.problems.append("the file ends in its LinkTargetIDList")
+            return link
+        at += 2 + size
+    if flags & 0x2:     # LinkInfo
+        at += _link_info(data, at, link)
+    if flags & 0x7C:    # string data (description, relative path, working folder, arguments, icon)
+        fh = io.BytesIO(data)
+        fh.seek(at)
+        try:
+            strings = LnkStringData(fh, header.link_flags).string_data
+            at = fh.tell()
+        except Exception as exc:
+            link.problems.append(f"its string data could not be read ({type(exc).__name__})")
+            strings, at = {}, len(data)
+        for key, attr in (("name_string", "description"), ("relative_path", "relative_path"),
+                          ("working_dir", "working_dir"), ("command_line_arguments", "arguments"),
+                          ("icon_location", "icon")):
+            if key in strings:
+                text = strings[key].string
+                setattr(link, attr, text.decode(CODE_PAGE, "replace") if isinstance(text, bytes) else text)
+    _extra_data(data, at, link)
+    if link.target_path is None:
+        link.target_path = link.id_list_path
+    return link
+
+
+# -- jump lists ----------------------------------------------------------------------------------------------------
+
+@dataclass
+class DestEntry:
+    entry: int
+    position: int                       # its place in the DestList stream (0 first)
+    netbios: str | None
+    last_access: int | None             # ns since 1970, UTC
+    pin: int | None                     # pin position, None when not pinned
+    access_count: int | None            # version 2 and later
+    path: str
+    droid_file: str | None
+
+
+def parse_destlist(data: bytes, problems: list[str]) -> tuple[int | None, list[DestEntry]]:
+    """(format version, entries) of a DestList stream. Damage goes in `problems`; never raises."""
+    if len(data) < 32:
+        if data:
+            problems.append(f"DestList: {len(data)} bytes, too short for its header")
+        return None, []
+    version, count = struct.unpack_from("<2I", data, 0)
+    if version not in (1, 2, 3, 4):
+        problems.append(f"DestList: unknown format version {version}; entries read as version "
+                        f"{1 if version < 1 else 3}")
+    modern = version >= 2
+    fixed = 130 if modern else 114
+    entries, at = [], 32
+    while at + fixed <= len(data):
+        netbios = _ansi(data[at + 72:at + 88]) or None
+        number = struct.unpack_from("<I", data, at + 88)[0]
+        filetime = struct.unpack_from("<Q", data, at + 100)[0]
+        pin = struct.unpack_from("<i", data, at + 108)[0]
+        access = struct.unpack_from("<I", data, at + 116)[0] if modern else None
+        chars = struct.unpack_from("<H", data, at + fixed - 2)[0]
+        end = at + fixed + 2 * chars
+        if end > len(data):
+            problems.append(f"DestList entry {number} (offset {at}): its path of {chars} characters runs past the "
+                            f"stream; the stream ends there")
+            break
+        path = data[at + fixed:end].decode("utf-16-le", "replace")
+        entries.append(DestEntry(number, len(entries), netbios, filetime_ns(filetime), pin if pin >= 0 else None,
+                                 access, path, str(uuid.UUID(bytes_le=data[at + 24:at + 40]))))
+        at = end + (4 if modern else 0)
+    if at < len(data) and len(data) - at >= 4 and data[at:].strip(b"\0"):
+        problems.append(f"DestList: {len(data) - at} byte(s) after the last whole entry")
+    if count != len(entries):
+        problems.append(f"DestList: its header counts {count} entries; {len(entries)} were read")
+    return version, entries
+
+
+def _bounded_ole(fh, size: int):
+    """dissect.ole's OLE, with FAT sector numbers past the end of the file refused (a crafted FAT cannot make it
+    seek or loop past the file)."""
+    from dissect.ole import OLE
+
+    class BoundedOLE(OLE):
+        def fat(self, sect):
+            if (sect + 1) * self.sector_size >= size:
+                raise IndexError("sector past the end of the file")
+            return super().fat(sect)
+
+    return BoundedOLE(fh)
+
+
+def ole_streams(data: bytes, problems: list[str]) -> dict[str, bytes]:
+    """{name: bytes} of the streams of an OLE compound file, walked without recursion (a crafted directory can
+    loop). Raises ValueError when it is not one."""
+    from dissect.ole.c_ole import c_ole
+
+    if len(data) < 512 or data[:8] != b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        raise ValueError("not an OLE compound file")
+    header = c_ole.StructuredStorageHeader(data[:512])
+    if header._uSectorShift not in (9, 12) or header._csectFat * (1 << header._uSectorShift) > len(data) * 128:
+        raise ValueError("its OLE header is damaged (sector size or FAT size)")
+    try:
+        ole = _bounded_ole(io.BytesIO(data), len(data))
+    except Exception as exc:
+        raise ValueError(f"its OLE structure cannot be read ({type(exc).__name__})") from None
+    streams, seen = {}, set()
+    budget = 4 * len(data)       # bytes read from all streams together: a stream chain cannot amplify the file
+    stack = [ole.root.entry._sidChild]
+    while stack and len(seen) < MAX_STREAMS:
+        sid = stack.pop()
+        if sid == 0xFFFFFFFF or sid in seen:
+            continue
+        seen.add(sid)
+        try:
+            entry = ole.directory(sid)
+        except Exception:
+            problems.append(f"OLE directory entry {sid} cannot be read")
+            continue
+        stack.extend((entry.entry._sidLeftSib, entry.entry._sidRightSib))
+        if entry.is_storage:
+            stack.append(entry.entry._sidChild)
+        if not entry.is_stream:
+            continue
+        if entry.size > len(data):
+            problems.append(f"stream {entry.name!r}: its size ({entry.size}) is larger than the file; not read")
+            continue
+        if entry.size > budget:
+            problems.append(f"stream {entry.name!r} and the rest not read: the streams together would be more "
+                            f"than four times the file (a sector chain read over and over)")
+            break
+        budget -= entry.size
+        try:
+            streams[entry.name] = entry.open().read(entry.size)
+        except Exception as exc:
+            problems.append(f"stream {entry.name!r} cannot be read ({type(exc).__name__})")
+    if stack:
+        problems.append(f"more than {MAX_STREAMS} OLE directory entries; the rest were not read")
+    return streams
+
+
+@dataclass
+class JumpItem:
+    kind: str                       # "automatic" or "custom"
+    stream: str | None              # automatic: the stream's name (the entry number in hex)
+    dest: DestEntry | None
+    link: Shortcut | None
+    problem: str | None = None
+
+
+def read_automatic(data: bytes, problems: list[str]) -> tuple[int | None, list[JumpItem]]:
+    """(DestList version, items) of an automaticDestinations-ms: one item per DestList entry, with the shortcut in
+    its stream; then any stream no entry names."""
+    streams = ole_streams(data, problems)
+    version, entries = parse_destlist(streams.pop("DestList", b""), problems)
+    items, used = [], set()
+    for dest in entries:
+        name = f"{dest.entry:x}"
+        link, problem = None, None
+        if name in streams:
+            used.add(name)
+            try:
+                link = parse_lnk(streams[name])
+            except ValueError as exc:
+                problem = f"stream {name}: {exc}"
+        else:
+            problem = f"no stream {name} for DestList entry {dest.entry}"
+        items.append(JumpItem("automatic", name, dest, link, problem))
+    for name in sorted(set(streams) - used, key=lambda n: (len(n), n)):
+        link, problem = None, "a stream no DestList entry names"
+        try:
+            link = parse_lnk(streams[name])
+        except ValueError as exc:
+            problem += f"; {exc}"
+        items.append(JumpItem("automatic", name, None, link, problem))
+    return version, items
+
+
+# customDestinations-ms: lifted from dissect.target's CustomDestinationFile (see the module docstring). Its header is
+# version, two unknowns and a value type; then (value type 0) a category name, or the entry count.
+CUSTOM_VERSIONS = (2,)
+CUSTOM_FOOTER = 0xBABFFBAB
+
+
+def read_custom(data: bytes, problems: list[str]) -> list[JumpItem]:
+    """The shortcuts in a customDestinations-ms. As upstream, every shell link CLSID in the file starts a candidate
+    (the header's counts are not always right); candidates that are not shortcuts are skipped."""
+    if len(data) < 20:
+        raise ValueError("too short for a customDestinations-ms header")
+    version, _, _, value_type = struct.unpack_from("<4i", data, 0)
+    if version not in CUSTOM_VERSIONS:
+        problems.append(f"customDestinations-ms version {version} (version 2 is the one known); read anyway")
+    if value_type not in (0, 1, 2):
+        problems.append(f"customDestinations-ms value type {value_type} is not known; read anyway")
+    if struct.unpack_from("<I", data, len(data) - 4)[0] != CUSTOM_FOOTER:
+        problems.append("customDestinations-ms has no 0xBABFFBAB footer (cut short?)")
+    items, at, tried = [], 0, 0
+    view = memoryview(data)
+    while tried < MAX_SHORTCUTS:      # every candidate counts, not only the ones that parse
+        at = data.find(LINK_CLSID, at)
+        if at < 0:
+            break
+        tried += 1
+        # a shortcut follows its CLSID: checked in place, so a run of bare CLSIDs costs no copy each
+        if data[at + 16:at + 20] != b"\x4c\0\0\0" or data[at + 20:at + 36] != LINK_CLSID:
+            at += 16
+            continue
+        try:
+            link = parse_lnk(view[at + 16:at + 16 + MAX_LNK])
+        except ValueError:
+            at += 16
+            continue
+        items.append(JumpItem("custom", None, None, link))
+        at += 16
+    if tried >= MAX_SHORTCUTS and data.find(LINK_CLSID, at) >= 0:
+        problems.append(f"more than {MAX_SHORTCUTS} shortcut markers; the rest were not read")
+    return items
+
+
+# -- shellbags -----------------------------------------------------------------------------------------------------
+
+NTUSER_BAGS = ("Software\\Microsoft\\Windows\\Shell\\BagMRU",
+               "Software\\Microsoft\\Windows\\ShellNoRoam\\BagMRU",
+               "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU",
+               "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\ShellNoRoam\\BagMRU",
+               "Software\\Classes\\Wow6432Node\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU")
+USRCLASS_BAGS = ("Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU",
+                 "Local Settings\\Software\\Microsoft\\Windows\\ShellNoRoam\\BagMRU",
+                 "Wow6432Node\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU")
+
+
+@dataclass
+class Bag:
+    key: str                        # the key holding the value
+    slot: str                       # the value's name (its subkey has the same name)
+    mru_position: int | None        # its place in the key's MRUListEx (0 = most recent)
+    path: str
+    item_type: str
+    written: int | None             # the key holding the value: last written
+    folder_written: int | None      # the folder's own subkey: last written
+    modified: int | None            # times inside the shell item (UTC, 2 s)
+    created: int | None
+    accessed: int | None
+    file_reference: int | None
+    problem: str | None = None
+
+
+def _mru_list(key) -> list[int]:
+    try:
+        raw = bytes(key.value("MRUListEx").value)
+    except Exception:
+        return []
+    slots = [v for (v,) in struct.iter_unpack("<I", raw[:len(raw) // 4 * 4])]
+    return slots[:slots.index(0xFFFFFFFF)] if 0xFFFFFFFF in slots else slots
+
+
+def _ts(key) -> int | None:
+    from . import registry
+
+    try:
+        return registry.filetime_ns(key.timestamp)
+    except Exception:
+        return None
+
+
+def walk_bags(hive, root_path: str, problems: list[str], limit: int = MAX_BAG_ROWS):
+    """Bags under one BagMRU key of a dissect.regf hive: each folder, then its subfolders, in MRU order (as dissect.
+    target walks them, without recursion). Never raises."""
+    try:
+        root = hive.open(root_path)
+    except Exception:
+        return
+    count = 0
+    stack = [("key", root, root_path, "", 0)]
+    while stack:
+        task = stack.pop()
+        if task[0] == "key":
+            _, key, key_path, prefix, depth = task
+            try:
+                values = {value.name: value for value in key.values() if value.name.isdigit()}
+            except Exception as exc:
+                problems.append(f"{key_path}: its values cannot be read ({type(exc).__name__})")
+                continue
+            order = _mru_list(key)
+            position = {str(slot): i for i, slot in enumerate(order)}
+            written = _ts(key)
+            names = sorted(values, key=lambda n: (position.get(n, len(order)), int(n)))
+            stack.extend(("value", key, key_path, prefix, depth, name, values[name], position.get(name), written)
+                         for name in reversed(names))
+            continue
+        _, key, key_path, prefix, depth, name, value, mru, written = task
+        try:
+            data = bytes(value.value)
+        except Exception:
+            problems.append(f"{key_path}\\{name}: the value cannot be read")
+            continue
+        try:
+            sub = key.subkey(name)
+        except Exception:
+            sub = None
+        sub_written = _ts(sub) if sub is not None else None
+        items = list(shellitems.parse_shell_item_list(data))
+        path = prefix
+        if not items:
+            yield Bag(key_path, name, mru, prefix, "empty", written, sub_written, None, None, None, None,
+                      "an empty shell item list")
+        for item in items:
+            path = shellitems.path_of([item]) if not path else shellitems.path_of([_Named(path), item])
+            count += 1
+            if count > limit:
+                problems.append(f"{root_path}: more than {limit} shellbags; the rest were not read")
+                return
+            yield Bag(key_path, name, mru, path, item.kind, written, sub_written, item.modification_time,
+                      item.creation_time, item.access_time, item.file_reference, item.problem)
+        if sub is not None:
+            if depth + 1 >= MAX_BAG_DEPTH:
+                problems.append(f"{key_path}\\{name}: nested deeper than {MAX_BAG_DEPTH} levels; not read further")
+            else:
+                stack.append(("key", sub, f"{key_path}\\{name}", path, depth + 1))
+
+
+class _Named:
+    def __init__(self, name):
+        self.name = name
+
+
+# -- where they are ------------------------------------------------------------------------------------------------
+
+RECENT = re.compile(r"(?i)^/(?:users/[^/]+/appdata/roaming/microsoft/(?:windows|office)/recent"
+                    r"|documents and settings/[^/]+/(?:recent|application data/microsoft/office/recent))/[^/]+\.lnk$")
+JUMPLISTS = re.compile(r"(?i)^/users/[^/]+/appdata/roaming/microsoft/windows/recent/"
+                       r"(?:automaticdestinations/[^/]+\.automaticdestinations-ms"
+                       r"|customdestinations/[^/]+\.customdestinations-ms)$")
+USER_HIVES = re.compile(r"(?i)^/(?:(?:users|documents and settings)/[^/]+/ntuser\.dat"
+                        r"|(?:users/[^/]+/appdata/local|documents and settings/[^/]+/local settings/application data)"
+                        r"/microsoft/windows/usrclass\.dat)$")
+
+
+def user_of(path: str) -> str | None:
+    """The profile folder a path is under (Users\\NAME or Documents and Settings\\NAME)."""
+    found = re.match(r"(?i)^/(?:users|documents and settings)/([^/]+)/", path)
+    return found[1] if found else None
+
+
+def jumplist_kind(name: str) -> str | None:
+    lower = name.lower()
+    if lower.endswith(".automaticdestinations-ms"):
+        return "automatic"
+    if lower.endswith(".customdestinations-ms"):
+        return "custom"
+    return None

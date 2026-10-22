@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Shortcuts, jump lists and shellbags
+- **Added:** `cdexp lnk`, `cdexp jumplists` and `cdexp shellbags` (analyses and features of the same names):
+  shortcut targets with their times, size, volume (type, serial, label) or share and machine (NetBIOS name, droid
+  MAC); jump list entries with their DestList record (entry number, MRU position, last access, pin, access count;
+  versions 1 to 4); shellbags from NTUSER.DAT and UsrClass.dat with their logs replayed (path, item type, MRU
+  position, the keys' written times, the times and MFT reference inside each item). On the Hacking Case: 8
+  shortcuts, 38 shellbags; on the Data Leakage PC, jump lists naming "Authorized USB", "IAMAN $_@", "IAMAN CD" and
+  `\\10.11.11.128\secured_drive` (the MCP server's round 13). Bounded on hostile input: customDestinations
+  markers all count against the cap, and the streams of a jump list together read at most four times its size.
+
 ### Browser history
 - **Added:** `cdexp browser-history` and the `browser-history` analysis (feature `browser-history`): one row per
   visit, search and download in Chrome, Edge and other Chromium `History` files, Firefox `places.sqlite` and Safari

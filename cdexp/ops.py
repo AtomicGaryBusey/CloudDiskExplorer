@@ -707,6 +707,205 @@ def run_browser_history(session, opts, log) -> Result:
     return result
 
 
+# -- lnk, jumplists, shellbags -----------------------------------------------------------------------------------
+
+LINK_COLUMNS = ["target_path", "arguments", "working_dir", "target_created", "target_modified", "target_accessed",
+                "target_size", "drive_type", "volume_serial", "volume_label", "network_share", "machine_id",
+                "droid_mac", "description", "relative_path", "id_list_path"]
+LNK_COLUMNS = ["lnk", "user", "deleted", "lnk_created", "lnk_modified", "lnk_accessed"] + LINK_COLUMNS + ["note"]
+JUMPLIST_COLUMNS = ["jumplist", "user", "app_id", "application", "kind", "stream", "entry", "mru_position",
+                    "last_access", "pinned", "access_count", "netbios_name", "destlist_path"] + LINK_COLUMNS + ["note"]
+SHELLBAG_COLUMNS = ["hive", "user", "key", "slot", "mru_position", "path", "item_type", "key_written",
+                    "folder_written", "item_modified", "item_created", "item_accessed", "mft_entry", "mft_sequence",
+                    "note"]
+
+
+def _ns_text(ns):
+    return cli._time_full(ns) if ns is not None else None
+
+
+def _link_row(link) -> dict:
+    if link is None:
+        return {c: None for c in LINK_COLUMNS}
+    return {"target_path": link.target_path, "arguments": link.arguments, "working_dir": link.working_dir,
+            "target_created": _ns_text(link.target_created), "target_modified": _ns_text(link.target_modified),
+            "target_accessed": _ns_text(link.target_accessed), "target_size": link.target_size,
+            "drive_type": link.drive_type, "volume_serial": link.volume_serial, "volume_label": link.volume_label,
+            "network_share": link.network_share, "machine_id": link.machine_id, "droid_mac": link.droid_mac,
+            "description": link.description, "relative_path": link.relative_path, "id_list_path": link.id_list_path}
+
+
+def _artifact_files(session, opts, default, wanted) -> tuple[dict, list]:
+    """{(path, deleted): index row} of the files named in opts.path (for a folder, every file under it whose name
+    `wanted` accepts), or with no path every file whose path matches `default` (a regex), live and deleted; and the
+    paths not found."""
+    index = session.index
+    found, missing = {}, []
+    if not opts.path:
+        for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' ORDER BY path, deleted"):
+            if default.match(row["path"]):
+                found.setdefault((row["path"], row["deleted"]), row)
+        return found, missing
+    for path in opts.path:
+        entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+        if not entries:
+            missing.append(path)
+            continue
+        entry = entries[0]          # a live entry before a deleted one at the same path
+        if entry["kind"] == "dir":
+            for row in index.walk(entry["path"]):
+                if row["kind"] == "file" and wanted(row["name"]):
+                    found.setdefault((row["path"], row["deleted"]), row)
+        elif entry["kind"] == "file":
+            found.setdefault((entry["path"], entry["deleted"]), entry)
+    return found, missing
+
+
+def _read_capped(session, row, limit) -> bytes:
+    from . import files
+
+    if (row["size"] or 0) > limit:
+        raise ValueError(f"{row['size']} bytes, larger than {limit}")
+    return b"".join(files.stream(session.volume, session.disk, row))[:limit]
+
+
+def _simple_result(kind, columns, rows) -> Result:
+    def as_csv(rows, _summary):
+        yield _csv_line(columns)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in columns])
+
+    result = Result(kind, [(c, c.replace("_", " ")) for c in columns], [], {})
+    result.rows = rows(result)
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
+def run_lnk(session, opts, log) -> Result:
+    """Shortcut files (shortcuts.py): each .lnk named, or under each folder named, or with none every .lnk in the
+    users' Recent folders (Windows' and Office's; XP's too), live and deleted: the target, its times and size, the
+    volume or share, and the machine it was on; with the .lnk file's own times from the index."""
+    from . import shortcuts
+
+    found, missing = _artifact_files(session, opts, shortcuts.RECENT, lambda name: name.lower().endswith(".lnk"))
+    log(f"reading {len(found)} shortcut file(s)")
+    problems = []
+
+    def rows(result):
+        for (path, _deleted), row in sorted(found.items()):
+            try:
+                link = shortcuts.parse_lnk(_read_capped(session, row, shortcuts.MAX_LNK))
+                note = "; ".join(link.problems) or None
+            except Exception as exc:
+                link, note = None, f"not read: {str(exc)[:200]}"
+                problems.append(f"{cli._printable(path)}: {cli._printable(note)}")
+            yield {"lnk": path, "user": shortcuts.user_of(path), "deleted": bool(row["deleted"]),
+                   "lnk_created": _ns_text(row["btime"]), "lnk_modified": _ns_text(row["mtime"]),
+                   "lnk_accessed": _ns_text(row["atime"]), **_link_row(link), "note": note}
+        result.summary.update(files=len(found), unreadable=len(problems))
+        result.notes.append(f"{len(found)} shortcut file(s); times are UTC: target_* from the shortcut's header (the "
+                            f"target's times when the shortcut was last written), lnk_* the .lnk file's own (from "
+                            f"the index); ANSI strings read as Windows-1252")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    return _simple_result("lnk", LNK_COLUMNS, rows)
+
+
+def run_jumplists(session, opts, log) -> Result:
+    """Jump lists (shortcuts.py): each automaticDestinations-ms and customDestinations-ms named, or under each folder
+    named, or with none every one in the users' Recent folders, live and deleted: one row per entry, with its
+    DestList record (entry number, MRU position, last access, pin, access count) and its shortcut."""
+    from . import shortcuts
+
+    found, missing = _artifact_files(session, opts, shortcuts.JUMPLISTS,
+                                     lambda name: shortcuts.jumplist_kind(name) is not None)
+    log(f"reading {len(found)} jump list file(s)")
+    problems = []
+
+    def rows(result):
+        for (path, _deleted), row in sorted(found.items()):
+            name = path.rsplit("/", 1)[1]
+            kind = shortcuts.jumplist_kind(name)
+            app_id = name.split(".", 1)[0].lower()
+            told = []
+            try:
+                data = _read_capped(session, row, shortcuts.MAX_JUMPLIST)
+                if kind == "automatic":
+                    version, items = shortcuts.read_automatic(data, told)
+                else:
+                    version, items = None, shortcuts.read_custom(data, told)
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                continue
+            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+            for item in items:
+                dest = item.dest
+                notes = ([item.problem] if item.problem else []) + (item.link.problems if item.link else [])
+                yield {"jumplist": path, "user": shortcuts.user_of(path), "app_id": app_id,
+                       "application": shortcuts.app_name(app_id),
+                       "kind": kind if version is None else f"{kind} (DestList v{version})", "stream": item.stream,
+                       "entry": dest.entry if dest else None, "mru_position": dest.position if dest else None,
+                       "last_access": _ns_text(dest.last_access) if dest else None,
+                       "pinned": (dest.pin is not None) if dest else None,
+                       "access_count": dest.access_count if dest else None,
+                       "netbios_name": dest.netbios if dest else None, "destlist_path": dest.path if dest else None,
+                       **_link_row(item.link), "note": "; ".join(notes) or None}
+        result.summary.update(files=len(found), problems=len(problems))
+        result.notes.append(f"{len(found)} jump list file(s); times are UTC; mru_position is the entry's place in "
+                            f"DestList (0 first); access_count is recorded from DestList version 2 (Windows 10) on; "
+                            f"application is from a short table of common AppIDs")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    return _simple_result("jumplists", JUMPLIST_COLUMNS, rows)
+
+
+def run_shellbags(session, opts, log) -> Result:
+    """Shellbags (shortcuts.py): the BagMRU keys of each NTUSER.DAT and UsrClass.dat named (or under each folder
+    named), or with none of every user's, with their transaction logs replayed: one row per folder, with its shell
+    item's type and times, its MRU position and the keys' last-written times."""
+    from . import shortcuts, timezone, winsys
+
+    def hive_kind(name):
+        lower = name.lower()
+        return "ntuser" if lower == "ntuser.dat" else "usrclass" if lower == "usrclass.dat" else None
+
+    found, missing = _artifact_files(session, opts, shortcuts.USER_HIVES, lambda name: hive_kind(name) is not None)
+    found = {k: v for k, v in found.items() if not v["deleted"]}
+    log(f"reading {len(found)} user hive(s)")
+    problems = []
+
+    def rows(result):
+        for (path, _deleted), row in sorted(found.items()):
+            kind = hive_kind(path.rsplit("/", 1)[1])
+            try:
+                hive, _replayed, _logs = timezone.load_hive(session.volume, session.disk, session.index, row)
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: {cli._printable(winsys._hive_error(path, exc))}")
+                continue
+            told = []
+            for root in shortcuts.USRCLASS_BAGS if kind == "usrclass" else shortcuts.NTUSER_BAGS:
+                for bag in shortcuts.walk_bags(hive, root, told):
+                    ref = bag.file_reference
+                    yield {"hive": path, "user": shortcuts.user_of(path), "key": bag.key, "slot": bag.slot,
+                           "mru_position": bag.mru_position, "path": bag.path, "item_type": bag.item_type,
+                           "key_written": _ns_text(bag.written), "folder_written": _ns_text(bag.folder_written),
+                           "item_modified": _ns_text(bag.modified), "item_created": _ns_text(bag.created),
+                           "item_accessed": _ns_text(bag.accessed),
+                           "mft_entry": ref & 0xFFFFFFFFFFFF if ref else None,
+                           "mft_sequence": ref >> 48 if ref else None, "note": bag.problem}
+            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+        result.summary.update(hives=len(found), problems=len(problems))
+        result.notes.append(f"{len(found)} user hive(s), transaction logs replayed; times are UTC; key_written is the "
+                            f"key holding the value (it dates the change of its MRU position 0), folder_written the "
+                            f"folder's own subkey; item_* are the shell item's own (FAT times, 2-second steps)")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
+
+
 # -- owner -----------------------------------------------------------------------------------------------
 
 OWNER_COLUMNS = ["offset", "disk_offset", "cluster", "path", "stream", "deleted", "claimed", "offset_in_file", "extent",

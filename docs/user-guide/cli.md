@@ -1625,6 +1625,97 @@ one its committed frames are applied, as SQLite would on opening it, and a note 
 A file that is not a SQLite database, a table that is damaged (read up to the damage), and a log that cannot be
 applied are named in the notes, and reading carries on. Records SQLite has freed (deleted history) are not
 recovered, and Internet Explorer's `WebCacheV01.dat` is not read yet.
+### lnk
+
+List what shortcut (`.lnk`) files say about their targets.
+
+```
+cdexp lnk [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+Each PATH is a `.lnk` file, or a folder for every `.lnk` under it. With no PATH it reads every `.lnk` in the users'
+Recent folders, live and deleted: `Users\*\AppData\Roaming\Microsoft\Windows\Recent` and `...\Microsoft\Office\Recent`,
+and Windows XP's `Documents and Settings\*\Recent` and `...\Application Data\Microsoft\Office\Recent`. Windows writes a
+shortcut there each time a user opens a file.
+
+One row per shortcut: `lnk`, `user` (the profile folder), `deleted`, `lnk_created`, `lnk_modified` and `lnk_accessed`
+(the `.lnk` file's own times, from the index), `target_path` (from LinkInfo: the local path, or the network share and
+the rest of the path; else the shell items' path), `arguments`, `working_dir`, `target_created`, `target_modified` and
+`target_accessed` (the target's times, as the shortcut's header recorded them when it was last written), `target_size`,
+`drive_type` (`fixed`, `removable`, `CD-ROM`, `remote`, ...), `volume_serial` (`XXXX-XXXX`), `volume_label`,
+`network_share`, `machine_id` (the NetBIOS name of the machine the target was on, from the TrackerDataBlock),
+`droid_mac` (the MAC address in its file tracking ID, when that is a version 1 GUID), `description`, `relative_path`,
+`id_list_path` (the target as its shell items name it, such as `My Computer\C:\secret.docx`) and `note` (what is
+damaged). Times are UTC; ANSI strings are read as Windows-1252, as the code page they were written in is not recorded.
+
+The header and string data are read by [dissect.shellitem](https://github.com/fox-it/dissect.shellitem); LinkInfo
+(with its Unicode fields), the extra data blocks and the shell items are read by cdexp, which keeps reading a damaged or
+truncated shortcut as far as it goes.
+
+Verified on the Hacking Case's eight XP shortcuts (the CD `Jul 28 2004`, serial `1A3A-D55E`; the share
+`\\4.12.220.254\TEMP`; the machine `n-1a9odn6zxk4lq`) and the Data Leakage Case PC's 24 (Windows 7).
+
+### jumplists
+
+List the entries of jump lists (Windows 7 and later): what each application's taskbar menu remembers.
+
+```
+cdexp jumplists [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+Each PATH is an `.automaticDestinations-ms` or `.customDestinations-ms` file, or a folder for every one under it. With
+no PATH it reads every one in `Users\*\AppData\Roaming\Microsoft\Windows\Recent\AutomaticDestinations` and
+`CustomDestinations`, live and deleted. The file name is the application's AppID; `application` names it from a short
+table of common AppIDs (Explorer, Office, browsers, Notepad, ...), else `unknown AppID`.
+
+An automaticDestinations-ms file is an OLE compound file: one shortcut per stream, and a `DestList` stream with one
+record per entry. One row per DestList entry: `jumplist`, `user`, `app_id`, `application`, `kind` (`automatic (DestList
+vN)`: version 1 on Windows 7 and 8, 3 or 4 on Windows 10 and 11), `stream` (the entry number in hex), `entry`,
+`mru_position` (its place in DestList, 0 first: on the Data Leakage PC every list is newest first by `last_access`),
+`last_access` (UTC), `pinned`, `access_count` (version 2 and later only), `netbios_name`, `destlist_path`, then the
+shortcut's columns as [`lnk`](#lnk) gives them, and `note`. A stream no DestList entry names, and an entry whose stream
+is missing, are listed too, with a note. A customDestinations-ms file (pinned items and application tasks) is a run of
+shortcuts: one row each, with no DestList columns.
+
+The compound file is read by [dissect.ole](https://github.com/fox-it/dissect.ole), with its directory walked without
+recursion and sector numbers past the end of the file refused. The DestList parser follows Joachim Metz's
+[Jump lists format](https://github.com/libyal/dtformats/blob/main/documentation/Jump%20lists%20format.asciidoc); the
+customDestinations reader is lifted from dissect.target's `JumpListFile`.
+
+Verified on the Data Leakage Case PC (Windows 7): 25 jump lists, 104 rows, among them the Explorer entries for the
+CD `IAMAN CD`, the USB drives `Authorized USB` (`5C75-4D3E`) and `IAMAN $_@` (`9E6A-5B82`), and the share
+`\\10.11.11.128\secured_drive`.
+
+### shellbags
+
+List the folders Explorer kept view settings for: shellbags, which remain after the folders, drives and shares are
+gone.
+
+```
+cdexp shellbags [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+Each PATH is an `NTUSER.DAT` or `UsrClass.dat`, or a folder for every one under it. With no PATH it reads every user's:
+`Users\*\NTUSER.DAT`, `Users\*\AppData\Local\Microsoft\Windows\UsrClass.dat`, and XP's `Documents and Settings\*\NTUSER.DAT`
+and `...\Local Settings\Application Data\Microsoft\Windows\UsrClass.dat`, each with its transaction logs replayed (as
+[`reg`](#reg) does). The keys read are `BagMRU` under `Software\Microsoft\Windows\Shell` and `ShellNoRoam` (NTUSER.DAT,
+XP's place) and under `Local Settings\Software\Microsoft\Windows\Shell` (UsrClass.dat, Vista and later).
+
+One row per folder, each followed by its subfolders: `hive`, `user`, `key` and `slot` (the registry key and value
+holding its shell item), `mru_position` (its place in the key's MRUListEx, 0 the most recent), `path`, `item_type` (the
+shell item's kind: `ROOT_FOLDER`, `VOLUME`, `FILE_ENTRY (folder)`, `NETWORK`, ...), `key_written` (the last-written
+time of the key holding the value: it dates the change of that key's MRU position 0), `folder_written` (the folder's
+own subkey's last-written time), `item_modified`, `item_created` and `item_accessed` (the times inside the shell item:
+the folder's modified time when it was recorded, and its created and accessed times from the BEEF0004 extension block;
+FAT times in UTC, in 2-second steps), `mft_entry` and `mft_sequence` (the folder's MFT reference, Windows 7 and later),
+and `note`. Shell items cdexp does not decode (some URI, delegate and property-view items) are named
+`<UNKNOWN size=... type=...>`.
+
+The walk and the shell item parser are lifted from dissect.target's `regf/shellbags.py`, with dissect.target's records
+replaced by these rows; a damaged item is kept with a note, and nesting deeper than 64 levels is cut short with one.
+
+Verified on the Hacking Case (XP: 38 shellbags, among them `\\4.12.220.254\Temp` and mIRC's folders) and the Data
+Leakage Case PC (Windows 7: 125, among them `E:\RM#1\Secret Project Data` and `V:\Secret Project Data\final`).
 
 ### owner
 

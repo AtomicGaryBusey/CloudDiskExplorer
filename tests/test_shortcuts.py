@@ -1,0 +1,444 @@
+"""Shortcuts, jump lists and shellbags (cdexp/shortcuts.py, cdexp/shellitems.py).
+
+Every input is built here as bytes, laid out as MS-SHLLINK, the libyal "Jump lists format" and "Windows Shell Item
+format" documents, and [MS-CFB] give them; the shellbag hives come from tests/hivewriter.py.
+"""
+
+import calendar
+import json
+import random
+import struct
+import types
+import uuid
+
+import pytest
+
+import hivewriter as hw
+from cdexp import files, ops, registry, shellitems, shortcuts
+from cdexp.index import Index
+
+FT_CREATED = 132_000_000_000_000_000        # 2019-04-14 17:20:00 UTC
+FT_ACCESSED = 132_000_000_100_000_000
+FT_WRITTEN = 132_000_000_050_000_000
+MY_COMPUTER = uuid.UUID("20d04fe0-3aea-1069-a2d8-08002b30309d")
+DROID_FILE = uuid.UUID("a1b2c3d4-0e0f-11e9-8000-0800273a4b5c")     # a version 1 GUID: node 08:00:27:3a:4b:5c
+
+
+def _ns(filetime):
+    return (filetime - shortcuts.FILETIME_EPOCH) * 100
+
+
+def _dos(y, mo, d, h, mi, s):
+    return (((y - 1980) << 9) | (mo << 5) | d) | (((h << 11) | (mi << 5) | (s // 2)) << 16)
+
+
+def _epoch(y, mo, d, h, mi, s):
+    return calendar.timegm((y, mo, d, h, mi, s)) * 1_000_000_000
+
+
+# -- shell items ----------------------------------------------------------------------------------------------
+
+def _item(body: bytes) -> bytes:
+    return struct.pack("<H", len(body) + 2) + body
+
+
+def root_item(guid=MY_COMPUTER) -> bytes:
+    return _item(b"\x1f\x50" + guid.bytes_le)
+
+
+def volume_item(letter="C") -> bytes:
+    return _item(b"\x2f" + f"{letter}:\\".encode().ljust(22, b"\0"))
+
+
+def file_item(short: str, long: str, folder=True, modified=_dos(2019, 4, 14, 10, 0, 0),
+              created=_dos(2018, 1, 2, 3, 4, 6), accessed=_dos(2019, 4, 15, 0, 0, 0), reference=None) -> bytes:
+    body = bytes([0x31 if folder else 0x32, 0]) + struct.pack("<IIH", 1234, modified, 0x10)
+    name = short.encode() + b"\0"
+    if len(name) % 2:
+        name += b"\0"
+    body += name
+    ext_start = len(body) + 2        # from the item's start (the size field is 2 bytes)
+    version = 8 if reference is not None else 3
+    ext = struct.pack("<IIH", created, accessed, 0x14)
+    if version >= 7:
+        ext += struct.pack("<HQQ", 0, reference, 0)
+    ext += struct.pack("<H", 0)                       # localized name offset
+    if version >= 8:
+        ext += struct.pack("<I", 0)
+    ext += long.encode("utf-16-le") + b"\0\0"
+    ext += struct.pack("<H", ext_start)               # the first extension block's offset
+    ext = struct.pack("<HHI", len(ext) + 8, version, 0xBEEF0004) + ext
+    return _item(body + ext)
+
+
+def test_shell_items_names_types_and_times():
+    data = root_item() + volume_item() + file_item("SECRET~1", "Secret Plans", reference=(3 << 48) | 4242) \
+        + b"\0\0"
+    items = list(shellitems.parse_shell_item_list(data))
+    assert [i.kind for i in items] == ["ROOT_FOLDER", "VOLUME", "FILE_ENTRY (folder)"]
+    assert shellitems.path_of(items) == "My Computer\\C:\\Secret Plans"
+    folder = items[2]
+    assert folder.modification_time == _epoch(2019, 4, 14, 10, 0, 0)
+    assert folder.creation_time == _epoch(2018, 1, 2, 3, 4, 6)
+    assert folder.access_time == _epoch(2019, 4, 15, 0, 0, 0)
+    assert folder.file_reference == (3 << 48) | 4242
+    assert all(i.problem is None for i in items)
+
+
+@pytest.mark.parametrize("data", [b"\xff\xff\x1f", b"\x03\x00", b"\x05\x00\x31\x00\x00", b"\x02\x00\x02\x00",
+                                  file_item("A", "a")[:-9] + b"\0\0"])
+def test_damaged_shell_items_do_not_raise(data):
+    items = list(shellitems.parse_shell_item_list(data))
+    assert len(items) <= 2
+    for item in items:
+        assert isinstance(item.name, str)
+
+
+def test_a_huge_list_stops_at_the_cap():
+    items = list(shellitems.parse_shell_item_list(_item(b"\x00\x00") * 10_000))
+    assert len(items) == shellitems.MAX_ITEMS
+
+
+# -- shortcuts --------------------------------------------------------------------------------------------------
+
+def _tracker(machine=b"desktop-7", droid=DROID_FILE) -> bytes:
+    volume = uuid.UUID("11111111-2222-3333-4444-555555555555")
+    body = struct.pack("<II", 0x58, 0) + machine.ljust(16, b"\0") + volume.bytes_le + droid.bytes_le \
+        + volume.bytes_le + droid.bytes_le
+    return struct.pack("<II", 8 + len(body), shortcuts.TRACKER_SIGNATURE) + body
+
+
+def _wstring(text: str) -> bytes:
+    return struct.pack("<H", len(text)) + text.encode("utf-16-le")
+
+
+def make_lnk(local=True, unicode_info=False, tracker=True) -> bytes:
+    flags = 0x1 | 0x2 | 0x10 | 0x20 | 0x80
+    header = struct.pack("<I16sIIQQQIiIHHII", 0x4C, shortcuts.LINK_CLSID, flags, 0x20, FT_CREATED, FT_ACCESSED,
+                         FT_WRITTEN, 52_811, 0, 1, 0, 0, 0, 0)
+    ids = root_item() + volume_item() + file_item("SECRET~1.DOC", "secret.docx", folder=False) + b"\0\0"
+    if local:
+        label = b"EVIDENCE\0"
+        volume = struct.pack("<IIII", 16 + len(label), 3, 0x1234ABCD, 0x10) + label
+        if unicode_info:
+            base_w = "C:\\Users\\x\\séc.docx".encode("utf-16-le") + b"\0\0"
+            head_size = 0x24
+            volume_at = head_size
+            base_at = volume_at + len(volume)
+            ansi = b"C:\\Users\\x\\s?c.docx\0"
+            suffix_at = base_at + len(ansi)
+            base_w_at = suffix_at + 1
+            suffix_w_at = base_w_at + len(base_w)
+            body = volume + ansi + b"\0" + base_w + b"\0\0"
+            info = struct.pack("<9I", head_size + len(body), head_size, 1, volume_at, base_at, 0, suffix_at,
+                               base_w_at, suffix_w_at) + body
+        else:
+            base = b"C:\\Users\\x\\secret.docx\0"
+            body = volume + base + b"\0"
+            info = struct.pack("<7I", 0x1C + len(body), 0x1C, 1, 0x1C, 0x1C + len(volume), 0,
+                               0x1C + len(volume) + len(base)) + body
+    else:
+        net = b"\\\\SERVER\\share\0"
+        device = b"Z:\0"
+        cnrl = struct.pack("<5I", 20 + len(net) + len(device), 3, 20, 20 + len(net), 0x20000) + net + device
+        suffix = b"plans\\secret.docx\0"
+        info = struct.pack("<7I", 0x1C + len(cnrl) + len(suffix), 0x1C, 2, 0, 0, 0x1C, 0x1C + len(cnrl)) + cnrl \
+            + suffix
+    strings = _wstring("C:\\Users\\x") + _wstring("/q \"x\"")
+    extra = (_tracker() if tracker else b"") + b"\0\0\0\0"
+    return header + struct.pack("<H", len(ids)) + ids + info + strings + extra
+
+
+def test_a_shortcut_with_linkinfo_and_a_tracker_block():
+    link = shortcuts.parse_lnk(make_lnk())
+    assert link.target_path == "C:\\Users\\x\\secret.docx"
+    assert link.working_dir == "C:\\Users\\x" and link.arguments == "/q \"x\""
+    assert (link.target_created, link.target_accessed, link.target_modified) == \
+        (_ns(FT_CREATED), _ns(FT_ACCESSED), _ns(FT_WRITTEN))
+    assert link.target_size == 52_811
+    assert (link.drive_type, link.volume_serial, link.volume_label) == ("fixed", "1234-ABCD", "EVIDENCE")
+    assert link.machine_id == "desktop-7" and link.droid_mac == "08:00:27:3a:4b:5c"
+    assert link.id_list_path == "My Computer\\C:\\secret.docx"
+    assert link.problems == []
+
+
+def test_linkinfo_unicode_paths_and_a_network_share():
+    assert shortcuts.parse_lnk(make_lnk(unicode_info=True)).target_path == "C:\\Users\\x\\séc.docx"
+    link = shortcuts.parse_lnk(make_lnk(local=False, tracker=False))
+    assert link.network_share == "\\\\SERVER\\share" and link.device == "Z:"
+    assert link.target_path == "\\\\SERVER\\share\\plans\\secret.docx"
+    assert link.machine_id is None and link.droid_mac is None
+
+
+def test_truncated_and_damaged_shortcuts_never_raise_anything_but_value_error():
+    data = make_lnk()
+    for end in range(len(data)):
+        try:
+            link = shortcuts.parse_lnk(data[:end])
+        except ValueError:
+            assert end < shortcuts.HEADER_SIZE
+            continue
+        assert isinstance(link.problems, list)
+    rng = random.Random(7)
+    for _ in range(300):
+        broken = bytearray(data)
+        for _ in range(8):
+            broken[rng.randrange(shortcuts.HEADER_SIZE, len(broken))] = rng.randrange(256)
+        shortcuts.parse_lnk(bytes(broken))
+    with pytest.raises(ValueError):
+        shortcuts.parse_lnk(b"\x4c\0\0\0" + bytes(100))
+
+
+def test_a_block_list_that_never_ends_stops():
+    data = make_lnk(tracker=False)[:-4] + struct.pack("<II", 8, 0xA0000001) * 100_000
+    link = shortcuts.parse_lnk(data)
+    assert link.target_path == "C:\\Users\\x\\secret.docx"
+
+
+# -- jump lists -------------------------------------------------------------------------------------------------
+
+def _dest_entry(version, number, path, filetime, pin=-1, count=3, host=b"desktop-7"):
+    head = bytes(8) + bytes(16) + DROID_FILE.bytes_le + bytes(32) + host.ljust(16, b"\0")
+    head += struct.pack("<IIfQi", number, 0, 1.0, filetime, pin)
+    if version >= 2:
+        head += struct.pack("<iIQ", -1, count, 0)
+    head += struct.pack("<H", len(path)) + path.encode("utf-16-le")
+    return head + (b"\0\0\0\0" if version >= 2 else b"")
+
+
+def destlist(version, entries, count=None):
+    body = b"".join(_dest_entry(version, *e) for e in entries)
+    return struct.pack("<IIIfIIII", version, len(entries) if count is None else count, 0, 0.0, 2, 0, 5, 0) + body
+
+
+@pytest.mark.parametrize("version", [1, 3, 4])
+def test_destlist_versions(version):
+    problems = []
+    got_version, entries = shortcuts.parse_destlist(destlist(version, [
+        (2, "C:\\b.txt", FT_WRITTEN), (1, "C:\\a.txt", FT_CREATED, 0)]), problems)
+    assert got_version == version and problems == []
+    assert [(e.entry, e.position, e.path, e.pin) for e in entries] == [(2, 0, "C:\\b.txt", None),
+                                                                     (1, 1, "C:\\a.txt", 0)]
+    assert entries[0].last_access == _ns(FT_WRITTEN) and entries[0].netbios == "desktop-7"
+    assert entries[0].access_count == (None if version == 1 else 3)
+
+
+def test_damaged_destlists_are_reported():
+    problems = []
+    _, entries = shortcuts.parse_destlist(destlist(3, [(1, "C:\\a", FT_CREATED)], count=1_000_000), problems)
+    assert len(entries) == 1 and any("1000000" in p for p in problems)
+    problems = []
+    data = destlist(3, [(1, "C:\\a", FT_CREATED)])
+    data = data[:32 + 128] + b"\xff\xff" + data[32 + 130:]       # a path of 65,535 characters
+    assert shortcuts.parse_destlist(data, problems)[1] == [] and problems
+    assert shortcuts.parse_destlist(b"\x01\0", []) == (None, [])
+
+
+SECTOR = 512
+END, FREE, FATSECT = 0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFD
+
+
+def _dir_entry(name, kind, start=END, size=0, left=FREE, right=FREE, child=FREE):
+    raw = name.encode("utf-16-le") + b"\0\0"
+    return (raw.ljust(64, b"\0") + struct.pack("<HBBIII", len(raw), kind, 1, left, right, child) + bytes(16)
+            + struct.pack("<IQQIIH", 0, 0, 0, start, size, 0)).ljust(128, b"\0")
+
+
+def make_cfb(streams: dict[str, bytes], loop=False) -> bytes:
+    """A compound file with every stream in the regular FAT (mini stream cutoff 0, so no mini stream), its directory
+    entries a chain of right siblings under the root."""
+    names = list(streams)
+    data_sectors, fat = [], []
+    dir_count = -(-(len(names) + 1) // 4)
+    first_data = 1 + dir_count
+    starts = {}
+    for name in names:
+        chunks = [streams[name][i:i + SECTOR] for i in range(0, len(streams[name]), SECTOR)] or []
+        starts[name] = first_data + len(data_sectors) if chunks else END
+        for i, chunk in enumerate(chunks):
+            data_sectors.append(chunk.ljust(SECTOR, b"\0"))
+            fat.append(None if i < len(chunks) - 1 else END)
+    entries = [_dir_entry("Root Entry", 5, child=1 if names else FREE)]
+    for i, name in enumerate(names):
+        right = i + 2 if i + 1 < len(names) else (1 if loop else FREE)
+        entries.append(_dir_entry(name, 2, starts[name], len(streams[name]), right=right))
+    directory = b"".join(entries).ljust(dir_count * SECTOR, b"\0")
+    table = [FATSECT] + [i + 2 if i + 1 < dir_count else END for i in range(dir_count)]
+    for i, link in enumerate(fat):
+        table.append(first_data + i + 1 if link is None else END)
+    fat_sector = b"".join(struct.pack("<I", v) for v in table).ljust(SECTOR, b"\xff")
+    header = (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(16)
+              + struct.pack("<HHHHHHIIIIIIIIII", 0x3E, 3, 0xFFFE, 9, 6, 0, 0, 0, 1, 1, 0, 0, END, 0, END, 0)
+              + struct.pack("<I", 0) + b"\xff" * 4 * 108)
+    return header + fat_sector + directory + b"".join(data_sectors)
+
+
+def test_an_automatic_destinations_file():
+    lnk = make_lnk()
+    data = make_cfb({"1": lnk, "2": lnk, "DestList": destlist(4, [(2, "C:\\b.txt", FT_WRITTEN),
+                                                                    (1, "C:\\a.txt", FT_CREATED, 0),
+                                                                    (9, "C:\\gone.txt", FT_CREATED)])})
+    problems = []
+    version, items = shortcuts.read_automatic(data, problems)
+    assert version == 4 and problems == []
+    assert [(i.stream, i.dest.entry, i.dest.position) for i in items] == [("2", 2, 0), ("1", 1, 1), ("9", 9, 2)]
+    assert items[0].link.target_path == "C:\\Users\\x\\secret.docx" and items[1].dest.pin == 0
+    assert items[2].link is None and "no stream 9" in items[2].problem
+
+
+def test_a_looping_ole_directory_and_damaged_compound_files():
+    lnk = make_lnk()
+    problems = []
+    _, items = shortcuts.read_automatic(make_cfb({"1": lnk, "DestList": destlist(1, [(1, "C:\\a", FT_CREATED)])},
+                                                 loop=True), problems)
+    assert len(items) == 1 and items[0].link is not None
+    good = make_cfb({"1": lnk, "DestList": destlist(1, [(1, "C:\\a", FT_CREATED)])})
+    rng = random.Random(3)
+    for _ in range(200):
+        broken = bytearray(good)
+        for _ in range(6):
+            broken[rng.randrange(0, len(broken))] = rng.randrange(256)
+        try:
+            shortcuts.read_automatic(bytes(broken), [])
+        except ValueError:
+            pass
+    with pytest.raises(ValueError):
+        shortcuts.read_automatic(b"not ole" * 100, [])
+
+
+def test_a_custom_destinations_file():
+    lnk = make_lnk()
+    data = struct.pack("<4i", 2, 0, 0, 2) + struct.pack("<i", 2) + shortcuts.LINK_CLSID + lnk \
+        + shortcuts.LINK_CLSID + lnk + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
+    problems = []
+    items = shortcuts.read_custom(data, problems)
+    assert problems == [] and len(items) == 2 and items[0].link.machine_id == "desktop-7"
+    problems = []
+    assert shortcuts.read_custom(data[:200], problems) and any("footer" in p for p in problems)
+
+
+def test_app_ids():
+    assert shortcuts.app_name("5D696D521DE238C3") == "Google Chrome"
+    assert shortcuts.app_name("0123456789abcdef") == "unknown AppID"
+
+
+# -- shellbags --------------------------------------------------------------------------------------------------
+
+def _bag_hive(depth=0):
+    root = hw.Key("ROOT")
+    bag = root.key("Software").key("Microsoft").key("Windows").key("Shell").key("BagMRU", 125_000_000_000_000_000)
+    bag.value("0", hw.REG_BINARY, root_item() + b"\0\0")
+    bag.value("MRUListEx", hw.REG_BINARY, struct.pack("<II", 0, 0xFFFFFFFF))
+    computer = bag.key("0", 126_000_000_000_000_000)
+    computer.value("0", hw.REG_BINARY, volume_item("E") + b"\0\0")
+    computer.value("1", hw.REG_BINARY, volume_item("C") + b"\0\0")
+    computer.value("MRUListEx", hw.REG_BINARY, struct.pack("<III", 1, 0, 0xFFFFFFFF))
+    drive = computer.key("1", 127_000_000_000_000_000)
+    drive.value("0", hw.REG_BINARY, file_item("SECRET~1", "Secret Plans", reference=(2 << 48) | 77) + b"\0\0")
+    drive.value("1", hw.REG_BINARY, b"\x05\x00\xff")           # damaged
+    deep = drive.key("0")
+    for level in range(depth):
+        deep.value("0", hw.REG_BINARY, file_item(f"D{level}", f"d{level}") + b"\0\0")
+        deep = deep.key("0")
+    return hw.hive(root)
+
+
+def test_shellbags_walk_paths_mru_and_times():
+    hive, _ = registry.open_hive(_bag_hive())
+    problems = []
+    bags = list(shortcuts.walk_bags(hive, shortcuts.NTUSER_BAGS[0], problems))
+    assert [(b.path, b.mru_position) for b in bags] == [
+        ("My Computer", 0), ("My Computer\\C:\\", 0), ("My Computer\\C:\\Secret Plans", None),
+        ("My Computer\\C:\\<UNKNOWN size=0x0003 type=0xff>", None), ("My Computer\\E:\\", 1)]
+    plans = bags[2]
+    assert "runs past" in bags[3].problem
+    assert plans.item_type == "FILE_ENTRY (folder)" and plans.file_reference == (2 << 48) | 77
+    assert plans.modified == _epoch(2019, 4, 14, 10, 0, 0) and plans.created == _epoch(2018, 1, 2, 3, 4, 6)
+    assert plans.written == _ns(127_000_000_000_000_000)
+    assert bags[1].folder_written == _ns(127_000_000_000_000_000) and bags[0].written == _ns(125_000_000_000_000_000)
+    assert problems == []
+
+
+def test_deep_shellbags_stop_at_the_cap():
+    hive, _ = registry.open_hive(_bag_hive(depth=shortcuts.MAX_BAG_DEPTH + 5))
+    problems = []
+    bags = list(shortcuts.walk_bags(hive, shortcuts.NTUSER_BAGS[0], problems))
+    assert max(b.path.count("\\") for b in bags) <= shortcuts.MAX_BAG_DEPTH + 2
+    assert any("deeper than" in p for p in problems)
+    assert list(shortcuts.walk_bags(hive, "No\\Such\\Key", problems)) == []
+
+
+# -- the commands -----------------------------------------------------------------------------------------------
+
+def _session(tmp_path, monkeypatch, contents):
+    rows, dirs = [], {"/"}
+    for path in contents:
+        parts = path.split("/")
+        for i in range(2, len(parts)):
+            dirs.add("/".join(parts[:i]))
+    for d in sorted(dirs):
+        rows.append((d, (d.rsplit("/", 1)[0] or "/") if d != "/" else None, d.rsplit("/", 1)[-1], "dir", 0,
+                     len(rows) + 5, 0))
+    for path, data in contents.items():
+        rows.append((path, path.rsplit("/", 1)[0], path.rsplit("/", 1)[1], "file", len(data), len(rows) + 5, 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    return types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                 volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+
+
+def test_the_commands_over_an_index(tmp_path, monkeypatch):
+    recent = "/Users/x/AppData/Roaming/Microsoft/Windows/Recent"
+    contents = {f"{recent}/secret.docx.lnk": make_lnk(), f"{recent}/bad.lnk": b"junk",
+                "/Documents and Settings/old/Recent/a.lnk": make_lnk(local=False),
+                "/Users/x/Desktop/elsewhere.lnk": make_lnk(),
+                f"{recent}/AutomaticDestinations/5d696d521de238c3.automaticDestinations-ms":
+                    make_cfb({"1": make_lnk(), "DestList": destlist(3, [(1, "C:\\a.txt", FT_CREATED)])}),
+                "/Users/x/NTUSER.DAT": _bag_hive(),
+                "/Users/x/AppData/Local/Microsoft/Windows/UsrClass.dat": hw.hive(hw.Key("ROOT"))}
+    session = _session(tmp_path, monkeypatch, contents)
+    opts = types.SimpleNamespace(path=None)
+    result = ops.run_lnk(session, opts, lambda m: None)
+    found = list(result.rows)
+    assert [r["lnk"].rsplit("/", 1)[1] for r in found] == ["a.lnk", "bad.lnk", "secret.docx.lnk"]
+    assert found[0]["user"] == "old" and found[0]["network_share"] == "\\\\SERVER\\share"
+    assert found[2]["volume_serial"] == "1234-ABCD" and found[2]["droid_mac"] == "08:00:27:3a:4b:5c"
+    assert found[1]["note"].startswith("not read") and result.summary == {"files": 3, "unreadable": 1}
+    assert json.loads("".join(result.renderers["json"]([found[2]], {})))["target_path"] == "C:\\Users\\x\\secret.docx"
+    named = list(ops.run_lnk(session, types.SimpleNamespace(path=["/Users/x/Desktop"]), lambda m: None).rows)
+    assert [r["lnk"] for r in named] == ["/Users/x/Desktop/elsewhere.lnk"]
+
+    jump = list(ops.run_jumplists(session, opts, lambda m: None).rows)
+    assert len(jump) == 1 and jump[0]["application"] == "Google Chrome" and jump[0]["entry"] == 1
+    assert jump[0]["kind"] == "automatic (DestList v3)" and jump[0]["access_count"] == 3
+    assert jump[0]["target_path"] == "C:\\Users\\x\\secret.docx" and jump[0]["pinned"] is False
+
+    bags = list(ops.run_shellbags(session, opts, lambda m: None).rows)
+    assert [b["path"] for b in bags][:3] == ["My Computer", "My Computer\\C:\\", "My Computer\\C:\\Secret Plans"]
+    assert bags[2]["mft_entry"] == 77 and bags[2]["mft_sequence"] == 2 and bags[2]["user"] == "x"
+    csv_text = "".join(ops.run_shellbags(session, opts, lambda m: None).render("csv"))
+    assert csv_text.splitlines()[0] == ",".join(ops.SHELLBAG_COLUMNS)
+
+
+def test_gui_kinds_and_features():
+    from cdexp.gui import analysis, server
+
+    for kind in ("lnk", "jumplists", "shellbags"):
+        assert analysis.KINDS[kind][0] is None and kind in server.FEATURES
+
+
+def test_custom_destinations_count_every_marker(monkeypatch):
+    """Every shortcut marker counts against the cap, parsed or not, and is checked in place before any copy (security
+    review: a file of bare CLSIDs made one parse attempt, and one copy of up to 1 MiB, per 16 bytes)."""
+    import time
+
+    monkeypatch.setattr(shortcuts, "MAX_SHORTCUTS", 1000)
+    data = struct.pack("<4i", 2, 0, 0, 0) + shortcuts.LINK_CLSID * 200_000 + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
+    problems: list[str] = []
+    began = time.monotonic()
+    assert shortcuts.read_custom(data, problems) == []
+    assert time.monotonic() - began < 5
+    assert any("more than 1000 shortcut markers" in p for p in problems)

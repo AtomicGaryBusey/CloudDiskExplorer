@@ -1,0 +1,697 @@
+"""Shell items (ITEMIDLIST): the binary path elements Windows keeps in shortcuts (LinkTargetIDList), jump lists and
+shellbags (BagMRU values), decoded to names, types and the times they carry.
+
+Lifted from dissect.target (Fox-IT, Copyright (c) Fox-IT, AGPL-3.0-or-later; this project is AGPL-3.0 too):
+dissect/target/plugins/os/windows/regf/shellbags.py at commit b983c57245d9e5c09822a59ebe29f0311827205d
+(https://github.com/fox-it/dissect.target/blob/b983c57245d9e5c09822a59ebe29f0311827205d/dissect/target/plugins/os/
+windows/regf/shellbags.py): the cstruct definitions, the item classes and parse_shell_item_list. Changes here:
+
+- the Target, record and logging wiring is gone; a GUID is named from a short table (SHELL_FOLDERS) instead of
+  dissect.target's helpers.shell_folder_ids;
+- times are nanoseconds since 1970 (UTC), not datetimes; the BEEF0004 extension block's creation and last-access
+  times are given (upstream reads them but its records leave them empty), with its MFT reference (version 7 and on);
+- a damaged item is kept as an UNKNOWN item with the reason (upstream lets the exception end the list), and a list
+  stops after MAX_ITEMS items;
+- a delegate item is found by its delegate identifier (the 16 bytes before the last 16): upstream compares 32 bytes
+  with the 16-byte identifier, which never matches; FILE_ENTRY's pre-XP secondary name and the never-matching
+  "S.W.N.1" test are dropped, and MTP and property-view structs are cut to the fields used.
+
+The FAT date and time in shell items is UTC (libfwsi, "Windows Shell Item format": "Contains a FAT date and time in
+UTC"), to 2 seconds. Read from bytes; nothing here writes.
+"""
+
+from __future__ import annotations
+
+import io
+import uuid
+
+from dissect.cstruct import cstruct
+
+MAX_ITEMS = 512        # shell items in one list (a path deeper than this is not a real one)
+
+bag_def = """
+enum ROOTFOLDER_ID : uint8 {
+    INTERNET_EXPLORER   = 0x00,
+    LIBRARIES           = 0x42,
+    USERS               = 0x44,
+    MY_DOCUMENTS        = 0x48,
+    MY_COMPUTER         = 0x50,
+    NETWORK             = 0x58,
+    RECYCLE_BIN         = 0x60,
+    INTERNET_EXPLORER   = 0x68,
+    UNKNOWN             = 0x70,
+    MY_GAMES            = 0x80
+};
+
+struct SHITEM_UNKNOWN0 {
+    uint16  size;
+    uint8   type;
+};
+
+struct SHITEM_UNKNOWN1 {
+    uint16  size;
+    uint8   type;
+};
+
+struct SHITEM_ROOT_FOLDER {
+    uint16          size;
+    uint8           type;
+    ROOTFOLDER_ID   folder_id;
+    char            guid[16];
+};
+
+struct SHITEM_VOLUME {
+    uint16  size;
+    uint8   type;
+};
+
+struct SHITEM_FILE_ENTRY {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint32  file_size;
+    uint32  modification_time;
+    uint16  file_attribute_flags;
+};
+
+struct SHITEM_NETWORK {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint8   flags;
+    char    location[];
+};
+
+struct SHITEM_COMPRESSED_FOLDER {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint16  unk1;
+};
+
+struct SHITEM_URI {
+    uint16  size;
+    uint8   type;
+    uint8   flags;
+    uint16  data_size;
+};
+
+struct SHITEM_CONTROL_PANEL {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    char    unk1[10];
+    char    guid[16];
+};
+
+struct SHITEM_CONTROL_PANEL_CATEGORY {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint32  signature;
+    uint32  category;
+};
+
+struct SHITEM_CDBURN {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint32  signature;
+    uint32  unk1;
+    uint32  unk2;
+};
+
+struct SHITEM_GAME_FOLDER {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint32  signature;
+    char    identifier[16];
+    uint64  unk1;
+};
+
+struct SHITEM_CONTROL_PANEL_CPL_FILE {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint32  signature;
+    uint32  unk1;
+    uint32  unk2;
+    uint32  unk3;
+    uint16  name_offset;
+    uint16  comments_offset;
+    wchar   cpl_path[];
+    wchar   name[];
+    wchar   comments[];
+};
+
+struct SHITEM_MTP_FILE_ENTRY {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint16  data_size;
+    uint32  data_signature;
+    uint32  unk1;
+    uint16  unk2;
+    uint16  unk3;
+    uint16  unk4;
+    uint16  unk5;
+    uint32  unk6;
+    uint64  modification_time;
+    uint64  creation_time;
+};
+
+struct SHITEM_USERS_PROPERTY_VIEW {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint16  data_size;
+    uint32  data_signature;
+    uint16  property_store_size;
+    uint16  identifier_size;
+    char    identifier[identifier_size];
+};
+
+struct SHITEM_UNKNOWN_0x74 {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint16  data_size;
+    uint32  data_signature;
+    uint16  subitem_size;
+};
+
+struct SHITEM_UNKNOWN_0x74_SUBITEM {
+    uint8   type;
+    uint8   unk1;
+    uint32  file_size;
+    uint32  modification_time;
+    uint16  file_attribute_flags;
+    char    primary_name[];
+};
+
+struct SHITEM_DELEGATE {
+    uint16  size;
+    uint8   type;
+    uint8   unk0;
+    uint16  data_size;
+    char    data[data_size - 2];
+    char    delegate_identifier[16];
+    char    shell_identifier[16];
+};
+
+struct EXTENSION_BLOCK_HEADER {
+    uint16  size;
+    uint16  version;
+    uint32  signature;
+};
+"""
+c_bag = cstruct().load(bag_def)
+
+DELEGATE_ITEM_IDENTIFIER = b"\x74\x1a\x59\x5e\x96\xdf\xd3\x48\x8d\x67\x17\x33\xbc\xee\x28\xba"
+
+# Common shell folder GUIDs (Microsoft's KNOWNFOLDERID and CLSID documentation); others are shown as {GUID}.
+SHELL_FOLDERS = {
+    "20d04fe0-3aea-1069-a2d8-08002b30309d": "My Computer",
+    "450d8fba-ad25-11d0-98a8-0800361b1103": "My Documents",
+    "208d2c60-3aea-1069-a2d7-08002b30309d": "My Network Places",
+    "f02c1a0d-be21-4350-88b0-7367fc96ef3c": "Network",
+    "645ff040-5081-101b-9f08-00aa002f954e": "Recycle Bin",
+    "59031a47-3f72-44a7-89c5-5595fe6b30ee": "Users Files",
+    "031e4825-7b94-4dc3-b131-e946b44c8dd5": "Libraries",
+    "21ec2020-3aea-1069-a2dd-08002b30309d": "Control Panel",
+    "26ee0668-a00a-44d7-9371-beb064c98683": "Control Panel",
+    "871c5380-42a0-1069-a2ea-08002b30309d": "Internet Explorer",
+    "679f85cb-0220-4080-b29b-5540cc05aab6": "Quick access",
+    "088e3905-0323-4b02-9826-5d99428e115f": "Downloads",
+    "374de290-123f-4565-9164-39c4925e467b": "Downloads",
+    "24ad3ad4-a569-4530-98e1-ab02f9417aa8": "Pictures",
+    "3dfdf296-dbec-4fb4-81d1-6a3438bcf4de": "Music",
+    "d3162b92-9365-467a-956b-92703aca08af": "Documents",
+    "f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a": "Videos",
+    "b4bfcc3a-db2c-424c-b029-7fe99a87c641": "Desktop",
+    "0db7e03f-fc29-4dc6-9020-ff41b59e513a": "3D Objects",
+}
+
+
+def dos_ns(value: int) -> int | None:
+    """A shell item's FAT date and time (date in the low 16 bits, time in the high 16) as ns since 1970, UTC; None
+    for 0 or an impossible date."""
+    import calendar
+
+    if not value:
+        return None
+    date, time = value & 0xFFFF, value >> 16
+    year, month, day = 1980 + (date >> 9), (date >> 5) & 0xF, date & 0x1F
+    hour, minute, second = time >> 11, (time >> 5) & 0x3F, (time & 0x1F) * 2
+    if not (1 <= month <= 12 and 1 <= day <= calendar.monthrange(year, month)[1] and hour < 24 and minute < 60
+            and second < 60):
+        return None
+    return calendar.timegm((year, month, day, hour, minute, second)) * 1_000_000_000
+
+
+def _guid_name(guid) -> str:
+    return SHELL_FOLDERS.get(str(guid)) or f"{{{guid}}}"
+
+
+class SHITEM:
+    STRUCT = None
+
+    def __init__(self, buf):
+        self.buf = buf
+        self.fh = io.BytesIO(bytes(buf))
+        self.item = self.STRUCT(self.fh) if self.STRUCT is not None else None
+        self.size = self.item.size if self.item else len(self.buf)
+        self.type = self.item.type if self.item else (buf[2] if len(buf) > 2 else None)
+        self.extensions = []
+        self.problem = None
+
+    @property
+    def name(self) -> str:
+        return f"<SHITEM 0x{self.size:x}>"
+
+    @property
+    def kind(self) -> str:
+        return self.__class__.__name__
+
+    @property
+    def creation_time(self) -> int | None:
+        ext = self.extension(EXTENSION_BLOCK_BEEF0004)
+        return dos_ns(ext.creation_time) if ext else None
+
+    @property
+    def modification_time(self) -> int | None:
+        return None
+
+    @property
+    def access_time(self) -> int | None:
+        ext = self.extension(EXTENSION_BLOCK_BEEF0004)
+        return dos_ns(ext.last_accessed) if ext else None
+
+    @property
+    def file_reference(self) -> int | None:
+        ext = self.extension(EXTENSION_BLOCK_BEEF0004)
+        return ext.file_reference if ext else None
+
+    def extension(self, cls):
+        for ext in self.extensions:
+            if isinstance(ext, cls):
+                return ext
+        return None
+
+
+class UNKNOWN(SHITEM):
+    @property
+    def name(self) -> str:
+        type_number = hex(self.type) if self.type else self.type
+        return f"<UNKNOWN size=0x{self.size:04x} type={type_number}>"
+
+
+class UNKNOWN0(SHITEM):
+    STRUCT = c_bag.SHITEM_UNKNOWN0
+
+    def __init__(self, buf):
+        super().__init__(buf)
+        self.guid = None
+        if self.item.size == 0x20:
+            self.guid = uuid.UUID(bytes_le=self.fh.read(16))
+
+    @property
+    def name(self) -> str:
+        if self.guid:
+            return SHELL_FOLDERS.get(str(self.guid)) or f"<UNKNOWN0: {{{self.guid}}}>"
+        return f"<UNKNOWN0 0x{self.size:x}>"
+
+
+class UNKNOWN1(SHITEM):
+    STRUCT = c_bag.SHITEM_UNKNOWN1
+
+    @property
+    def name(self) -> str:
+        return f"<UNKNOWN1 0x{self.size:x}>"
+
+
+class ROOT_FOLDER(SHITEM):
+    STRUCT = c_bag.SHITEM_ROOT_FOLDER
+
+    def __init__(self, buf):
+        super().__init__(buf)
+        self.guid = uuid.UUID(bytes_le=self.item.guid)
+
+    @property
+    def name(self) -> str:
+        return SHELL_FOLDERS.get(str(self.guid)) or f"{{{self.item.folder_id.name}: {self.guid}}}"
+
+
+class VOLUME(SHITEM):
+    STRUCT = c_bag.SHITEM_VOLUME
+
+    def __init__(self, buf):
+        super().__init__(buf)
+        self.volume_name = None
+        self.identifier = None
+        if self.type == 0x2E:
+            self.identifier = uuid.UUID(bytes_le=bytes(buf[4:20]))
+        else:
+            self.volume_name = self.fh.read(20).split(b"\x00", 1)[0].decode(errors="surrogateescape")
+            if self.size >= 41:
+                self.identifier = uuid.UUID(bytes_le=bytes(buf[25:41]))
+
+    @property
+    def name(self) -> str:
+        if self.volume_name:
+            return self.volume_name
+        if self.identifier:
+            return _guid_name(self.identifier)
+        return f"<VOLUME 0x{self.type:02x}>"
+
+
+class FILE_ENTRY(SHITEM):
+    STRUCT = c_bag.SHITEM_FILE_ENTRY
+
+    def __init__(self, buf):
+        super().__init__(buf)
+        if self.type & 0x4:  # FILE_ENTRY_FLAG_IS_UNICODE
+            self.primary_name = c_bag.wchar[None](self.fh)
+            self.is_unicode = True
+        else:
+            self.primary_name = c_bag.char[None](self.fh).decode(errors="surrogateescape")
+            self.is_unicode = False
+
+    @property
+    def name(self) -> str:
+        ext = self.extension(EXTENSION_BLOCK_BEEF0004)
+        if ext and ext.long_name:
+            return ext.long_name
+        return self.primary_name
+
+    @property
+    def kind(self) -> str:
+        return "FILE_ENTRY (folder)" if self.type & 0x1 else "FILE_ENTRY (file)" if self.type & 0x2 else "FILE_ENTRY"
+
+    @property
+    def modification_time(self) -> int | None:
+        return dos_ns(self.item.modification_time)
+
+    @property
+    def file_size(self) -> int:
+        return self.item.file_size
+
+
+class NETWORK(SHITEM):
+    STRUCT = c_bag.SHITEM_NETWORK
+
+    @property
+    def name(self) -> str:
+        return self.item.location.decode(errors="surrogateescape")
+
+
+class COMPRESSED_FOLDER(SHITEM):
+    STRUCT = c_bag.SHITEM_COMPRESSED_FOLDER
+
+    @property
+    def name(self) -> str:
+        return "<COMPRESSED_FOLDER>"
+
+
+class URI(SHITEM):
+    STRUCT = c_bag.SHITEM_URI
+
+    def __init__(self, buf):
+        super().__init__(buf)
+        self.uri = None
+        if self.item.data_size < self.size - 6:
+            if self.item.data_size > 2:
+                self.fh.read(self.item.data_size - 2)
+            else:
+                self.fh.seek(8)  # No data, URI string starts at offset 0x8
+            if self.item.flags & 0x80:
+                self.uri = c_bag.wchar[None](self.fh)
+            else:
+                self.uri = c_bag.char[None](self.fh).decode(errors="surrogateescape")
+
+    @property
+    def name(self) -> str:
+        return self.uri or "<URI>"
+
+
+class CONTROL_PANEL(SHITEM):
+    STRUCT = c_bag.SHITEM_CONTROL_PANEL
+
+    def __init__(self, buf):
+        super().__init__(buf)
+        self.guid = uuid.UUID(bytes_le=self.item.guid)
+
+    @property
+    def name(self) -> str:
+        return SHELL_FOLDERS.get(str(self.guid)) or f"<CONTROL_PANEL {self.guid}>"
+
+
+class CONTROL_PANEL_CATEGORY(SHITEM):
+    STRUCT = c_bag.SHITEM_CONTROL_PANEL_CATEGORY
+    CATEGORIES = {0: "All Control Panel Items", 1: "Appearance and Personalization", 2: "Hardware and Sound",
+                  3: "Network and Internet", 4: "Sounds, Speech, and Audio Devices", 5: "System and Security",
+                  6: "Clock, Language, and Region", 7: "Ease of Access", 8: "Programs", 9: "User Accounts",
+                  10: "Security Center", 11: "Mobile PC"}
+
+    @property
+    def name(self) -> str:
+        return self.CATEGORIES.get(self.item.category) or f"<CONTROL_PANEL_CATEGORY 0x{self.item.category:08x}>"
+
+
+class CDBURN(SHITEM):
+    STRUCT = c_bag.SHITEM_CDBURN
+
+    @property
+    def name(self) -> str:
+        return "<CDBURN>"
+
+
+class GAME_FOLDER(SHITEM):
+    STRUCT = c_bag.SHITEM_GAME_FOLDER
+
+    @property
+    def name(self) -> str:
+        return f"<GAME_FOLDER {{{uuid.UUID(bytes_le=self.item.identifier)}}}>"
+
+
+class CONTROL_PANEL_CPL_FILE(SHITEM):
+    STRUCT = c_bag.SHITEM_CONTROL_PANEL_CPL_FILE
+
+    @property
+    def name(self) -> str:
+        return f"<CONTROL_PANEL_CPL_FILE path={self.item.cpl_path} name={self.item.name} comments={self.item.comments}>"
+
+
+class MTP_FILE_ENTRY(SHITEM):
+    STRUCT = c_bag.SHITEM_MTP_FILE_ENTRY
+
+    @property
+    def name(self) -> str:
+        return "<MTP_FILE_ENTRY>"
+
+
+class MTP_VOLUME(SHITEM):
+    STRUCT = c_bag.SHITEM_MTP_FILE_ENTRY
+
+    @property
+    def name(self) -> str:
+        return "<MTP_VOLUME>"
+
+
+class USERS_PROPERTY_VIEW(SHITEM):
+    STRUCT = c_bag.SHITEM_USERS_PROPERTY_VIEW
+
+    @property
+    def name(self) -> str:
+        # As upstream: an identifier of 16 bytes is a GUID, else the data signature stands for it
+        view = uuid.UUID(bytes_le=self.item.identifier) if self.item.identifier_size == 16 else self.item.data_signature
+        return SHELL_FOLDERS.get(str(view)) or f"<USERS_PROPERTY_VIEW {{{view}}}>"
+
+
+class UNKNOWN_0x74(SHITEM):
+    STRUCT = c_bag.SHITEM_UNKNOWN_0x74
+
+    def __init__(self, buf):
+        super().__init__(buf)
+        self.subitem = None
+        if self.item.subitem_size >= 16:
+            self.subitem = c_bag.SHITEM_UNKNOWN_0x74_SUBITEM(self.fh)
+
+    @property
+    def name(self) -> str:
+        return self.subitem.primary_name.decode(errors="surrogateescape") if self.subitem else "<UNKNOWN_0x74>"
+
+    @property
+    def modification_time(self) -> int | None:
+        return dos_ns(self.subitem.modification_time) if self.subitem else None
+
+
+class DELEGATE(SHITEM):
+    STRUCT = c_bag.SHITEM_DELEGATE
+
+    def __init__(self, buf):
+        super().__init__(buf)
+        self.shell_identifier = uuid.UUID(bytes_le=self.item.shell_identifier)
+
+    @property
+    def name(self) -> str:
+        return _guid_name(self.shell_identifier)
+
+
+class EXTENSION_BLOCK:
+    def __init__(self, buf):
+        self.buf = buf
+        self.fh = io.BytesIO(bytes(buf))
+        self.header = c_bag.EXTENSION_BLOCK_HEADER(self.fh)
+
+    @property
+    def size(self) -> int:
+        return self.header.size
+
+    @property
+    def version(self) -> int:
+        return self.header.version
+
+    @property
+    def signature(self) -> int:
+        return self.header.signature
+
+
+class EXTENSION_BLOCK_BEEF0004(EXTENSION_BLOCK):
+    def __init__(self, buf):
+        super().__init__(buf)
+        fh = self.fh
+        version = self.version
+        self.creation_time = c_bag.uint32(fh)
+        self.last_accessed = c_bag.uint32(fh)
+        self.identifier = c_bag.uint16(fh)
+        self.file_reference = None
+        self.long_name = None
+        self.localized_name = None
+        localized_name_offset = 0
+        # The c_bag.uintXX() reads advance the file position, so the order of these is the format's.
+        if version >= 7:
+            c_bag.uint16(fh)
+            self.file_reference = c_bag.uint64(fh)
+            c_bag.uint64(fh)
+        if version >= 3:
+            localized_name_offset = c_bag.uint16(fh)
+        if version >= 9:
+            c_bag.uint32(fh)
+        if version >= 8:
+            c_bag.uint32(fh)
+        if version >= 3:
+            self.long_name = c_bag.wchar[None](fh)
+        if 3 <= version < 7 and localized_name_offset > 0:
+            self.localized_name = c_bag.char[None](fh)
+        if version >= 7 and localized_name_offset > 0:
+            self.localized_name = c_bag.wchar[None](fh)
+
+
+def _item_class(item_buf, size: int):
+    """The class for one shell item, by its signatures and class type (as upstream's parse_shell_item_list)."""
+    if size >= 8:
+        signature = c_bag.uint32(bytes(item_buf[4:8]))
+        found = {0x39DE2184: CONTROL_PANEL_CATEGORY, 0x4D677541: CDBURN, 0x49534647: GAME_FOLDER,
+                 0xFFFFFF38: CONTROL_PANEL_CPL_FILE}.get(signature)
+        if found:
+            return found
+    if size >= 10:
+        signature = c_bag.uint32(bytes(item_buf[6:10]))
+        if signature == 0x07192006:
+            return MTP_FILE_ENTRY
+        if signature == 0x10312005:
+            return MTP_VOLUME
+        if signature in (0x10141981, 0x23A3DFD5, 0x23FEBBEE, 0x3B93AFBB, 0xBEEBEE00):
+            return USERS_PROPERTY_VIEW
+        if signature == 0x46534643:
+            return UNKNOWN_0x74
+    if size >= 38 and bytes(item_buf[size - 32:size - 16]) == DELEGATE_ITEM_IDENTIFIER:
+        return DELEGATE
+    if size >= 3:
+        class_type = item_buf[2]
+        mask_type = class_type & 0x70
+        if mask_type == 0x00:
+            return {0x00: UNKNOWN0, 0x01: UNKNOWN1}.get(class_type, UNKNOWN)
+        if mask_type == 0x10 and class_type == 0x1F:
+            return ROOT_FOLDER
+        if mask_type == 0x20 and class_type in (0x23, 0x25, 0x29, 0x2A, 0x2E, 0x2F):
+            return VOLUME
+        if mask_type == 0x30 and class_type in (0x30, 0x31, 0x32, 0x35, 0x36, 0xB1):
+            return FILE_ENTRY
+        if mask_type == 0x40 and class_type in (0x41, 0x42, 0x46, 0x47, 0x4C, 0xC3):
+            return NETWORK
+        if mask_type == 0x50 and class_type == 0x52:
+            return COMPRESSED_FOLDER
+        if mask_type == 0x60 and class_type == 0x61:
+            return URI
+        if mask_type == 0x70 and class_type == 0x71:
+            return CONTROL_PANEL
+    return UNKNOWN
+
+
+def parse_shell_item_list(buf: bytes):
+    """The shell items of an ITEMIDLIST (a list of [uint16 size][data], ended by a size of 0). Never raises: an item
+    that cannot be decoded is an UNKNOWN item whose `problem` says why."""
+    offset, end = 0, len(buf)
+    list_buf = memoryview(bytes(buf))
+    count = 0
+    while offset + 2 <= end and count < MAX_ITEMS:
+        size = int.from_bytes(list_buf[offset:offset + 2], "little")
+        if size == 0:
+            break
+        if size < 3 or offset + size > end:
+            entry = UNKNOWN(list_buf[offset:end])
+            entry.problem = f"item at offset {offset}: its size ({size}) runs past the list ({end} bytes)" \
+                if size >= 3 else f"item at offset {offset}: size {size} is too small"
+            yield entry
+            return
+        item_buf = list_buf[offset:offset + size]
+        cls = _item_class(item_buf, size)
+        try:
+            entry = cls(item_buf)
+        except Exception as exc:   # a damaged item: kept, with the reason
+            entry = UNKNOWN(item_buf)
+            entry.problem = f"{cls.__name__} item at offset {offset} could not be decoded ({type(exc).__name__})"
+        _extensions(entry, item_buf, size)
+        count += 1
+        offset += size
+        yield entry
+
+
+def _extensions(entry: SHITEM, item_buf, size: int) -> None:
+    """The extension blocks at the end of an item (the last uint16 is the offset of the first)."""
+    first = int.from_bytes(item_buf[size - 2:size], "little")
+    if not 4 <= first < size - 2:
+        return
+    offset = first
+    while offset + 8 <= size - 2:
+        ext_size = int.from_bytes(item_buf[offset:offset + 2], "little")
+        if ext_size < 8 or ext_size > size - offset:
+            break
+        ext_buf = item_buf[offset:offset + ext_size]
+        signature = int.from_bytes(ext_buf[4:8], "little")
+        cls = EXTENSION_BLOCK_BEEF0004 if signature in (0xBEEF0003, 0xBEEF0004) else EXTENSION_BLOCK
+        try:
+            entry.extensions.append(cls(ext_buf))
+        except Exception:
+            try:
+                entry.extensions.append(EXTENSION_BLOCK(ext_buf))
+            except Exception:
+                break
+        offset += ext_size
+
+
+def path_of(items) -> str:
+    """The items' names as a Windows path."""
+    names = [item.name for item in items]
+    path = ""
+    for name in names:
+        if not path:
+            path = name
+        elif path.endswith("\\"):
+            path += name
+        else:
+            path += "\\" + name
+    return path
