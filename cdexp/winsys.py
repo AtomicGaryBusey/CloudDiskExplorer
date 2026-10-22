@@ -9,8 +9,9 @@ Each finding names the hive it came from and the keys behind it, so it can be ch
   are never read: they are credential material, not evidence this needs.
 - Network (SYSTEM, and SOFTWARE when present): the computer's name, each adapter's TCP/IP settings (DHCP lease or
   static addresses, gateways, DNS servers, the lease times) with its connection name and description, the earlier
-  networks Windows 10 and later kept per adapter, and the network profiles Windows Vista and later remembered (names,
-  first and last connected, the gateway's MAC address).
+  networks Windows 10 and later kept per adapter, the network profiles Windows Vista and later remembered (names,
+  first and last connected, the gateway's MAC address), and Windows XP's preferred wireless networks (SSID, the
+  access point's MAC and the mode; never the key).
 
 The SAM layouts (F, V and C values) are the ones regipy's samparse plugin (MIT) reads, which the tests compare against;
 the decoder was checked on real XP, 7 and 10 hives (docs/research-log.md).
@@ -40,6 +41,10 @@ MAX_MEMBERS = 10_000
 NETWORK_CLASS = "{4D36E972-E325-11CE-BFC1-08002BE10318}"
 NAME_TYPES = {6: "wired", 23: "VPN", 71: "wireless", 243: "mobile broadband"}
 CATEGORIES = {0: "public", 1: "private", 2: "domain"}
+WZC = "Microsoft\\WZCSVC\\Parameters\\Interfaces"
+# WZC_WLAN_CONFIG (Windows XP's wireless settings): MAC at 8, SSID length at 16 and SSID at 20 (32 bytes),
+# InfrastructureMode at 96. Key material (from 108) and the protected blob after it are never read.
+WZC_MODES = {0: "ad hoc", 1: "infrastructure", 2: "automatic"}
 
 
 class WinsysError(Exception):
@@ -336,6 +341,12 @@ def network(system, software=None) -> dict:
     adapters.sort(key=lambda a: (not a["has_address"], -(a["lease_obtained"] or 0), -(a["written"] or 0)))
     found["adapters"] = adapters
     found["profiles"] = _profiles(software) if software else []
+    wireless = _wzc_profiles(software) if software else []
+    if wireless:
+        found["profiles"] += wireless
+        found["notes"].append("Windows XP's wireless networks are Wireless Zero Configuration's preferred list "
+                              "(WZCSVC): it keeps the access point's MAC (BSSID) but no first or last connected "
+                              "times, and XP keeps no gateway MAC addresses")
     if software is None:
         found["notes"].append("no SOFTWARE hive: adapter descriptions and remembered networks are not shown")
     return found
@@ -365,7 +376,49 @@ def _profiles(software) -> list[dict]:
                          "category": CATEGORIES.get(values.get("Category"), values.get("Category")),
                          "created_local": _systemtime(values.get("DateCreated")),
                          "last_connected_local": _systemtime(values.get("DateLastConnected")),
-                         "signatures": gateways.get(sub.name.upper(), [])})
+                         "signatures": gateways.get(sub.name.upper(), []), "source": "NetworkList",
+                         "value": None, "bssid": None, "mode": None, "active": None})
+    return profiles
+
+
+def _wzc_config(data) -> dict | None:
+    """The SSID, MAC and mode of a WZC_WLAN_CONFIG; None when the data is too short to be one."""
+    if not isinstance(data, (bytes, bytearray)) or len(data) < 100:
+        return None
+    length = struct.unpack_from("<I", data, 16)[0]
+    if length > 32:
+        return None
+    mode = struct.unpack_from("<I", data, 96)[0]
+    return {"name": bytes(data[20:20 + length]).decode("utf-8", "replace") or None,
+            "bssid": _mac(bytes(data[8:14])) if any(data[8:14]) else None, "mode": WZC_MODES.get(mode, mode)}
+
+
+def _wzc_profiles(software) -> list[dict]:
+    """Windows XP's preferred wireless networks (WZCSVC Static#NNNN values) per interface, and the settings in use
+    (ActiveSettings, the settings last in use) when they are not one of them."""
+    profiles = []
+    key = _open(software, WZC)
+    for sub in key.subkeys() if key is not None else ():
+        values = {}
+        for value in sub.values():
+            try:
+                values.setdefault(value.name, value.value)
+            except Exception:
+                continue
+        active = _wzc_config(values.get("ActiveSettings"))
+        rows = []
+        for name in sorted(n for n in values if n.lower().startswith("static#")):
+            config = _wzc_config(values[name])
+            if config is not None:
+                rows.append((name, config))
+        if active is not None and not any(c == active for _, c in rows):
+            rows.append(("ActiveSettings", active))
+        for name, config in rows:
+            profiles.append({"guid": sub.name, "key": f"{WZC}\\{sub.name}", "value": name,
+                             "written": registry.filetime_ns(sub.timestamp), **config, "description": None,
+                             "type": "wireless", "category": None, "created_local": None,
+                             "last_connected_local": None, "signatures": [], "source": "WZC",
+                             "active": active is not None and config == active})
     return profiles
 
 

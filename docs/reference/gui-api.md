@@ -746,8 +746,13 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding has 
   "earlier_networks": [...]}`, adapters with an address first. Lease times are ns since 1970, UTC.
 - `profiles`: `{"guid", "key", "written", "name", "description", "type" ("wired", "wireless", ...), "category"
   ("public", "private", "domain"), "created_local", "last_connected_local", "signatures": [{"gateway_mac",
-  "dns_suffix", "first_network", "managed"}]}`. **`created_local` and `last_connected_local` are local time**
-  (`"2023-01-06 09:37:28"`), as Windows writes them.
+  "dns_suffix", "first_network", "managed"}], "source": "NetworkList", "value", "bssid", "mode", "active"}`.
+  **`created_local` and `last_connected_local` are local time** (`"2023-01-06 09:37:28"`), as Windows writes them.
+  Windows XP's wireless networks have `"source": "WZC"`: `guid` is the adapter's, `value` is `Static#NNNN` (or
+  `ActiveSettings` when the settings last in use are not in the preferred list), `name` the SSID, `bssid` the access
+  point's MAC, `mode` (`"infrastructure"`, `"ad hoc"`, `"automatic"`), `active` whether these were the settings last
+  in use, `written` the interface key's last write; the dates, `category` and `signatures` are empty. The `value`,
+  `bssid`, `mode` and `active` fields are `null` on NetworkList rows.
 
 A SOFTWARE hive that cannot be read gives `software_error`; the SYSTEM hive's findings are still shown.
 

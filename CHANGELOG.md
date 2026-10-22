@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Windows XP's wireless networks
+- **Added:** `network` (and the API's `network` route) reads Windows XP's preferred wireless networks from Wireless
+  Zero Configuration (`WZCSVC\Parameters\Interfaces\{GUID}\Static#NNNN`, `ActiveSettings`) as `profiles` with
+  `"source": "WZC"`: SSID, BSSID, mode, the adapter, and which was last in use; never the key. On the Hacking Case:
+  SpeedStream, 00:c0:02:b9:00:78, on the Compaq WL110 card (the MCP server's rounds 8 and 10).
+
 ### The Recycle Bin's records
 - **Added:** `cdexp recycle-bin` and the `recycle-bin` analysis (feature `recycle-bin`): every INFO2 (Windows 95 to XP)
   and $I file (version 1, Vista to 8.1; version 2, Windows 10 on) the index has, live or deleted, as one row per item:

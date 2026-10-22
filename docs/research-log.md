@@ -1175,7 +1175,27 @@ The MCP server's agents read the Hacking Case's `INFO2` with `strings` and laid 
   as the logged-in user it recycled them. The bin folder is then named for that user's SID, so the VHD is not a
   fixture: only its three `$I` files are, which hold no SID.
 
-## 52. Open questions
+## 52. Windows XP's wireless networks (2026-10-22)
+
+XP keeps no `NetworkList`: its wireless networks are Wireless Zero Configuration's, one key per wireless interface
+under SOFTWARE's `Microsoft\WZCSVC\Parameters\Interfaces`, with the preferred list as `Static#0000`, `Static#0001`,
+... and the settings last in use as `ActiveSettings`. Each is a WZC_WLAN_CONFIG (the round 8 ask of the MCP server):
+
+- **Layout, checked on the Hacking Case.** 338 bytes, a Length field of 160, the MAC at 8 (6 bytes), the SSID length
+  at 16 and the SSID at 20 (32 bytes), InfrastructureMode at 96 (0 ad hoc, 1 infrastructure, 2 automatic). The key
+  fields start at 108, and at 160 there is a DPAPI blob (version 1, then DPAPI's provider GUID
+  `df9d8cd0-1501-11d1-8c7a-00c04fc297eb`): `network` reads neither.
+- **The SSID length matters.** The Hacking Case's `ActiveSettings` holds `SpeedStreamream` in its 32 bytes with a
+  length of 11: the four bytes after the name are left over from some earlier write (which one is not
+  established). Reading to the first zero would show them as part of the name.
+- **Hacking Case result.** Interface {86FC0C96-...} (the Compaq WL110 card): `Static#0000` SpeedStream, MAC
+  00:c0:02:b9:00:78, infrastructure, and `ActiveSettings` the same network; key written 2004-08-27 15:46:19 UTC, one
+  second after the card's lease times. The MAC's OUI 00:C0:02 is Sercomm Corporation's (IEEE registry), a
+  network-equipment maker, not Compaq's: that fits the MAC being the access point's (BSSID) rather than the card's,
+  but no second source on this image confirms it.
+- XP keeps no first or last connected times here and no gateway MAC addresses, and `network` says so.
+
+## 53. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

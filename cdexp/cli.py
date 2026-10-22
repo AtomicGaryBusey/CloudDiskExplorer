@@ -2056,7 +2056,15 @@ def network_lines(finding: dict) -> list[str]:
         for earlier in adapter["earlier_networks"]:
             lines.append(f"  earlier network (key written {_time(earlier['written'])}):")
             lines += _adapter_lines(earlier, "    ")
+    adapter_names = {a["guid"].upper(): a.get("connection_name") for a in finding["adapters"]}
     for profile in finding["profiles"]:
+        if profile.get("source") == "WZC":
+            where = adapter_names.get(profile["guid"].upper())
+            lines.append(f"wireless network {_printable(str(profile['name']))} (WZC {profile['value']}"
+                         + (", last in use" if profile["active"] else "") + f"): BSSID {profile['bssid'] or '-'}, "
+                         f"{profile['mode']}, on {_printable(where) if where else profile['guid']}; key written "
+                         f"{_time(profile['written'])}")
+            continue
         lines.append(f"network profile {_printable(str(profile['name']))} ({profile['type'] or '?'}, "
                      f"{profile['category'] or '?'}): first {profile['created_local'] or '-'}, last "
                      f"{profile['last_connected_local'] or '-'} (local time)")

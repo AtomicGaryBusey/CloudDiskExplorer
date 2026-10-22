@@ -206,6 +206,53 @@ def test_network_adapters_leases_and_remembered_networks():
     assert without["profiles"] == [] and without["adapters"][0]["description"] is None and without["notes"]
 
 
+def _wzc(ssid: bytes, mac: str, mode: int, length: int | None = None) -> bytes:
+    """A WZC_WLAN_CONFIG as XP writes it (Static#NNNN, ActiveSettings): 338 bytes, the key material at 116."""
+    data = bytearray(338)
+    struct.pack_into("<I", data, 0, 160)
+    data[8:14] = bytes.fromhex(mac)
+    struct.pack_into("<I", data, 16, len(ssid) if length is None else length)
+    data[20:20 + len(ssid)] = ssid
+    struct.pack_into("<I", data, 96, mode)
+    data[116:126] = b"SECRETWEPK"
+    data[160:180] = b"DPAPIBLOBDPAPIBLOB!!"
+    return bytes(data)
+
+
+def test_xp_wireless_networks_from_wzc():
+    from cdexp import cli, registry
+
+    system, _ = _system_and_software()
+    software = hw.Key("SOFTWARE")
+    interfaces = software.key("Microsoft").key("WZCSVC").key("Parameters").key("Interfaces")
+    card = interfaces.key("{AAAA}", FT)
+    card.value("Static#0000", hw.REG_BINARY, _wzc(b"SpeedStreamream", "00c002b90078", 1, length=11))
+    card.value("Static#0001", hw.REG_BINARY, _wzc(b"cafe", "000000000000", 0))
+    card.value("Static#0002", hw.REG_BINARY, b"short")
+    card.value("ActiveSettings", hw.REG_BINARY, _wzc(b"hotel", "0a0b0c0d0e0f", 2))
+    other = interfaces.key("{DDDD}")
+    other.value("ActiveSettings", hw.REG_BINARY, _wzc(b"home", "010203040506", 1))
+    other.value("Static#0000", hw.REG_BINARY, _wzc(b"home", "010203040506", 1))
+    system, software = (registry.open_hive(h)[0] for h in (system, hw.hive(software)))
+    found = winsys.network(system, software)
+    rows = [(p["guid"], p["value"], p["name"], p["bssid"], p["mode"], p["active"]) for p in found["profiles"]]
+    assert rows == [("{AAAA}", "Static#0000", "SpeedStream", "00:c0:02:b9:00:78", "infrastructure", False),
+                    ("{AAAA}", "Static#0001", "cafe", None, "ad hoc", False),
+                    ("{AAAA}", "ActiveSettings", "hotel", "0a:0b:0c:0d:0e:0f", "automatic", True),
+                    ("{DDDD}", "Static#0000", "home", "01:02:03:04:05:06", "infrastructure", True)]
+    assert all(p["source"] == "WZC" and p["type"] == "wireless" for p in found["profiles"])
+    assert found["profiles"][0]["key"] == "Microsoft\\WZCSVC\\Parameters\\Interfaces\\{AAAA}"
+    assert "XP keeps no gateway MAC" in found["notes"][0]
+    text = "\n".join(cli.network_lines({"artifact": "/WINDOWS/system32/config/system", "logs": [],
+                                         "replay": {"dirty": False, "format": "old", "applied": 0, "notes": []},
+                                         **found}))
+    assert "wireless network SpeedStream (WZC Static#0000): BSSID 00:c0:02:b9:00:78, infrastructure, on Wi-Fi" in text
+    assert "wireless network home (WZC Static#0000, last in use)" in text and "on {DDDD}" in text
+    assert b"SECRET" not in repr(found).encode() and "DPAPI" not in repr(found) and "SECRET" not in text
+    vista = winsys.network(*(registry.open_hive(h)[0] for h in _system_and_software()))
+    assert vista["profiles"][0]["source"] == "NetworkList" and vista["profiles"][0]["bssid"] is None
+
+
 def _index(tmp_path, files):
     from cdexp.index import Index
 

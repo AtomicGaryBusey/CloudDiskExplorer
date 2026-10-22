@@ -75,16 +75,14 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's eval round 10 (2026-10-21).** 1. (done: owner on UDF names the volume's structures and tells free
   space by the space bitmap); 2-3. (done: fat-orphans' path and name from a listing
   orphan, and its coverage); 4. (done: check-disk names unlisted file systems' boot sectors, their
-  backups and FATs, with the at: label); 5. network on XP: the "where else to look" note is
-  the MCP server's now (cdexp_network's where_else); still ours: XP's WZC preferred networks (SSID, BSSID from
-  WZCSVC\Parameters\Interfaces\{GUID}\Static#NNNN) as `profiles` (round 8's item 1); 6. (done: `recycle-bin` reads INFO2 and $I).
+  backups and FATs, with the at: label); 5. (done: the "where else to look" note is
+  the MCP server's; `network` reads XP's WZC preferred networks as `profiles`); 6. (done: `recycle-bin` reads INFO2 and $I).
 - **The MCP server's eval round 9 (2026-10-21).** 1. (done: diff's lowercase `from` of a moved directory); 2. (done: fat-orphans says an orphan's name is
   unrecoverable); 3. (done: check-image names the files in its damaged
   ranges); 4. (done: the notes name the API route,
   the hash and extract); 5. (done: access/change times before the created time are
   flagged).
-- **The MCP server's eval round 8 (2026-10-21).** 1. network: XP's wireless profiles from SOFTWARE ...\WZCSVC\Parameters\
-  Interfaces\{GUID}\Static#NNNN (SSID, BSSID; the Hacking Case's "SpeedStream"), and a note where XP keeps no MAC;
+- **The MCP server's eval round 8 (2026-10-21).** 1. (done: XP's wireless profiles from WZCSVC, with a note that XP keeps no gateway MAC);
   2. (done: diff --hash's per-row status); 3. stat on live
   exFAT entries: first cluster and NoFatChain; 4. (done: macOS's inverted exFAT offsets, verified and corrected in `times`); 5. "cluster in use again" to name the
   file that owns it (repeat); 6. open-inner from a byte range (a carved ZIP or VM disk); 7. check-disk to name

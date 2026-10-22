@@ -1241,7 +1241,15 @@ static addresses, and on Windows 10 and later the earlier networks kept in the a
 address come first. From the SOFTWARE hive in the same folder, when there is one: each adapter's description
 (`NetworkCards`) and the networks Windows Vista and later remembered (`NetworkList`): their names, wired or wireless,
 public, private or domain, first and last connected, and the gateway MAC addresses seen. **NetworkList's dates are
-local time**, as Windows writes them; [`timezone`](#timezone) gives the offset.
+local time**, as Windows writes them; [`timezone`](#timezone) gives the offset. On Windows XP, which has no
+NetworkList, the wireless networks of Wireless Zero Configuration (`WZCSVC\Parameters\Interfaces\{GUID}`): each
+preferred network (`Static#0000`, `Static#0001`, ...) with its SSID, the access point's MAC (BSSID) and the mode
+(infrastructure, ad hoc or automatic), on the adapter of that GUID, and which one was last in use (`ActiveSettings`).
+XP keeps no connection times or gateway MAC addresses there. The key (WEP key, protected key data) is never read.
+
+```
+  wireless network SpeedStream (WZC Static#0000, last in use): BSSID 00:c0:02:b9:00:78, infrastructure, on Wireless Network Connection; key written 2004-08-27T15:46:19Z
+```
 
 An adapter with no `DhcpIPAddress` and the DHCP server `255.255.255.255` never recorded a lease: on NIST's Hacking
 Case both adapters are like that, and the laptop's address (192.168.1.111) is known only from Look@LAN's
