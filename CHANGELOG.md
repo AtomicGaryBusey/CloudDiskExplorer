@@ -5,6 +5,9 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-image says how long is left
+- **Added:** its progress lines give a rough time left (`checking chunk 4440 of 8880 (50%, about 3 s left)`).
+
 ### journal --under
 - **Added:** `journal --under PATH` (the analysis's `under`): only records whose reconstructed path is inside a folder.
 

@@ -340,3 +340,10 @@ def test_info_lists_the_ranges_the_acquisition_could_not_read():
     at = [value for key, value in cli.evidence_lines(disk) if key == "not read at"]
     assert at[:2] == ["sector 321 (disk bytes 657408+2048)", "sectors 51213-51215 (disk bytes 104884224+6144)"]
     assert len(at) == cli.MAX_ERROR_RANGES + 1 and at[-1].startswith(f"... {len(errors) - cli.MAX_ERROR_RANGES} more")
+
+
+def test_check_image_progress_says_how_long_is_left():
+    from cdexp import ops
+
+    assert [ops._duration(s) for s in (0.2, 40, 89, 720, 5399, 9000)] == ["1 s", "40 s", "89 s", "12 min", "90 min",
+                                                                         "2.5 h"]

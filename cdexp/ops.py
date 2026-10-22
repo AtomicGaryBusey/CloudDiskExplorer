@@ -2038,6 +2038,15 @@ def place_findings(rows, volumes, log=lambda message: None) -> None:
         row["files"] = "; ".join(parts) if parts else "in no volume (partition gaps or tables)"
 
 
+def _duration(seconds: float) -> str:
+    """A rough duration for a progress line: 40 s, 12 min, 2.5 h."""
+    if seconds < 90:
+        return f"{max(1, round(seconds))} s"
+    if seconds < 5400:
+        return f"{round(seconds / 60)} min"
+    return f"{seconds / 3600:.1f} h"
+
+
 def run_check_image(disk, opts, log, volumes=None) -> Result:
     """An EnCase (E01) image checked whole: every chunk against its Adler-32, and the media's MD5 and SHA-1, as
     computed from the chunks, against the ones the acquisition stored (see cdexp/ewf.py). With `volumes` (see
@@ -2050,14 +2059,19 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
     evidence = getattr(image, "evidence", None)
     if evidence is None or not hasattr(image, "chunk_data"):
         raise SystemExit("check-image checks EnCase (E01) images; this source is not one")
+    import time
+
     md5, sha1 = hashlib.md5(), hashlib.sha1()
     rows, damaged = [], 0
     total = len(image.chunks)
     step = max(1, total // 20)
     sector = evidence.media.bytes_per_sector
+    began = time.monotonic()
     for i in range(total):
         if i % step == 0:
-            log(f"checking chunk {i} of {total} ({100 * i // total}%)")
+            elapsed = time.monotonic() - began
+            left = f", about {_duration(elapsed * (total - i) / i)} left" if i and elapsed > 1 else ""
+            log(f"checking chunk {i} of {total} ({100 * i // total}%{left})")
         try:
             data = image.chunk_data(i)
         except EwfReadError as exc:
