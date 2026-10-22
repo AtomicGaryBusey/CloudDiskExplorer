@@ -127,7 +127,7 @@ def survey(disk) -> dict:
             if backup >= end and _read(disk, backup, backup + SECTOR) == boot:
                 known.append((backup, backup + SECTOR, f"NTFS backup boot sector of volume {label}"))
 
-    boots = Boots(partitions)
+    boots = Boots(partitions, lambda lo, hi: _read(disk, lo, hi))
     after_partition = {end: label for _, end, label in partitions}
     bitlocker = {end: label for start, end, label in partitions if _read(disk, start, start + 11)[3:11] == b"-FVE-FS-"}
     regions: list[Region] = []
@@ -320,8 +320,9 @@ def _holds(kind: str, info: dict, index: int, chunk: int, sector: bytes, fat_off
 class Boots:
     """Boot sectors found outside the partitions, and the structures their fields place there (read in order)."""
 
-    def __init__(self, partitions):
+    def __init__(self, partitions, read=None):
         self.partitions = partitions
+        self.read = read                # (start, end) -> bytes of the disk: to look at an overlapping partition
         self.placed: list[tuple[int, int, str, dict, int]] = []    # (start, end, kind, the boot's fields, main)
         self.found: list[dict] = []
 
@@ -362,7 +363,9 @@ class Boots:
             what += f" labelled {info['label']!r}"
         where = f"-v at:{main}:{info['size']}"
         over = [label for lo, hi, label in self.partitions if lo < main + info["size"] and main < hi]
-        tail = f"; it overlaps partition {', '.join(over)}" if over else ""
+        later = [self._later(main, info, lo, label) for lo, hi, label in self.partitions
+                 if lo < main + info["size"] and main < hi]
+        tail = (f"; it overlaps partition {', '.join(over)}; {later_text(later)}" if over else "")
         if main != offset:
             kind = (f"backup boot sector of a {what} whose boot sector at {main} is gone (the partition table does "
                     f"not list it); open it with {where}{tail}")
@@ -374,9 +377,39 @@ class Boots:
             if count:      # the sector being named is named above; the rest of its part is checked when read
                 self.placed.append((main + first * bps, main + (first + count) * bps, part, info, main))
         self.found.append({"offset": main, "size": info["size"], "fs": info["fs"],
-                           "volume": f"at:{main}:{info['size']}", "overlaps": over,
+                           "volume": f"at:{main}:{info['size']}", "overlaps": over, "later": later,
                            "boot_sector_found": "backup only" if main != offset else "yes"})
         return kind
+
+
+    def _later(self, main: int, info: dict, start: int, label: str) -> dict:
+        """Which of this file system and an overlapping listed partition was written later. Proof: the partition
+        starts inside one of this file system's structures (its FATs, say) and its first sector is not what that
+        structure holds there, so the partition's data was written over it. Otherwise only the partition table
+        speaks for the partition, which an edit of the table can undo: "likely"."""
+        bps = info["bps"]
+        for first, count, kind in info["parts"]:
+            lo, hi = main + first * bps, main + (first + count) * bps
+            if count and lo <= start < hi and self.read is not None and kind not in ("backup-ntfs",):
+                sector = self.read(start, start + SECTOR)
+                if len(sector) == SECTOR and any(sector) and \
+                        not _holds(kind, info, (start - lo) // bps, (start - lo) % bps // SECTOR, sector, start - lo):
+                    return {"partition": label, "earlier": True,
+                            "evidence": f"earlier than partition {label}: the partition starts at {start}, inside "
+                                        f"this file system's {PART_NAMES[kind]}, and its first sector does not read "
+                                        f"as them: the partition was written over them"}
+        return {"partition": label, "earlier": None,
+                "evidence": f"likely earlier than partition {label}, which the partition table lists"}
+
+
+def later_text(later: list[dict]) -> str:
+    """The `later` findings of an unlisted file system as one phrase: the proven ones each, the likely ones together."""
+    proven = [item["evidence"] for item in later if item["earlier"]]
+    likely = [item["partition"] for item in later if not item["earlier"]]
+    if likely:
+        proven.append(f"likely earlier than partition {', '.join(likely)}, which the partition table lists (their "
+                      f"places alone do not show which was written last)")
+    return "; ".join(proven)
 
 
 def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition: dict, bitlocker: dict,

@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-disk: which came first, an unlisted file system or the partition over it
+- **Added:** for each partition an unlisted file system overlaps, `earlier than partition N` when the partition
+  starts inside one of its structures and its first sector does not read as that structure (the partition was
+  written over it), else `likely earlier` (only the partition table speaks for the partition); JSON: `later`. On
+  rm#2 the FAT32 at 16384 is earlier than partition 0, which starts inside its FATs (the MCP server's round 11).
+
 ### fat-orphans: an overwritten FAT named, and FSInfo's count explained
 - **Added:** FAT entries holding values no FAT writes (overwritten by other data) are counted, their clusters
   searched too, and a note sets the free count against FSInfo's and says when the two FATs differ (summary:

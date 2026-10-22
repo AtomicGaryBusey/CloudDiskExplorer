@@ -176,6 +176,34 @@ def test_boot_sectors_of_unlisted_file_systems_are_named_and_linked(env, tmp_pat
     notes = capsys.readouterr().err
     assert "a FAT32 file system the partition table does not list is at 16384, over partition" in notes
     assert "at 524288 (only its backup boot sector is left)" in notes
+    # Both FAT32s' FATs reach the partition at 1 MiB, whose first sector (a LUKS header) is not FAT entries.
+    later = [f["later"] for f in report["file systems not listed"]]
+    assert [[(item["partition"], item["earlier"]) for item in found] for found in later] == [[("0", True),
+                                                                                              ("1", None)]] * 2
+    assert "(earlier than partition 0: the partition starts at 1048576, inside this file system's FATs, and its " \
+           "first sector does not read as them: the partition was written over them; likely earlier than partition " \
+           "1, which the partition table lists (their places alone do not show which was written last))" in notes
+
+
+def test_which_file_system_is_later_needs_proof(env, tmp_path):
+    """Overlapping alone gives "likely earlier" (an edit of the partition table could make it say anything); so does a
+    partition start inside the FATs where they still read as FAT entries (the unlisted one could be the later)."""
+    disk = _copy("luks-detached.img.gz", tmp_path)
+    small = bytearray(_fat32_boot(32))
+    struct.pack_into("<I", small, 36, 8)                # FATs of 8 sectors: they end long before the partition
+    with open(disk, "r+b") as fh:
+        fh.seek(16384)
+        fh.write(small)
+    later = _report(["check-disk", str(disk)])["file systems not listed"][0]["later"]
+    assert later[0]["earlier"] is None and later[0]["evidence"].startswith("likely earlier than partition 0")
+    (tmp_path / "b").mkdir()
+    disk = _copy("luks-detached.img.gz", tmp_path / "b")
+    with open(disk, "r+b") as fh:
+        fh.seek(16384)
+        fh.write(_fat32_boot(32))
+        fh.seek(1024 * 1024)                            # the partition's first sector reads as FAT entries
+        fh.write(b"\xf8\xff\xff\x0f\xff\xff\xff\x0f" + bytes(504))
+    assert _report(["check-disk", str(disk)])["file systems not listed"][0]["later"][0]["earlier"] is None
 
 
 def test_boot_sector_fields_are_checked():

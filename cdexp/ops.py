@@ -2146,6 +2146,7 @@ def run_check_disk(disk, opts, log) -> Result:
         result.notes.append(f"a {found['fs']} file system the partition table does not list is at {found['offset']}"
                             + (" (only its backup boot sector is left)" if found["boot_sector_found"] != "yes" else "")
                             + (f", over partition {', '.join(found['overlaps'])}" if found["overlaps"] else "")
+                            + (f" ({diskcheck.later_text(found['later'])})" if found.get("later") else "")
                             + f": open it with -v {found['volume']}")
     if mirror:
         result.notes.append(f"the copies of this mirror differ in {len(mirror)} range(s) (marked !): one copy has "
