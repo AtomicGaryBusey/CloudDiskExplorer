@@ -44,6 +44,11 @@ SIGNATURES = [
     (0, b"(\xb5/\xfd", "Zstandard data", ("zst",)),
     (0, b"MSCF", "Cabinet archive", ("cab",)),
     (0, b"SQLite format 3\x00", "SQLite database", ("db", "sqlite", "sqlite3")),
+    (0, b"\xd4\xc3\xb2\xa1", "pcap capture", ("pcap", "cap", "dmp")),       # libpcap, little-endian
+    (0, b"\xa1\xb2\xc3\xd4", "pcap capture", ("pcap", "cap", "dmp")),       # big-endian
+    (0, b"\x4d\x3c\xb2\xa1", "pcap capture", ("pcap", "cap", "dmp")),       # nanosecond, little-endian
+    (0, b"\xa1\xb2\x3c\x4d", "pcap capture", ("pcap", "cap", "dmp")),       # nanosecond, big-endian
+    (0, b"\x0a\x0d\x0d\x0a", "pcapng capture", ("pcapng", "pcap", "cap")),  # section header block
     (0, b"regf", "Windows registry hive", ()),
     (0, b"ElfFile\x00", "Windows event log (EVTX)", ("evtx",)),
     (0, b"!BDN", "Outlook data file (PST/OST)", ("pst", "ost")),

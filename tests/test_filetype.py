@@ -134,3 +134,15 @@ def test_gui_types(server, fat_image):
     entry = server.json("GET", vol_url("t", label, "entry", path=hello["path"]))
     assert entry["file_type"] == "text"
     assert "file-types" in server.json("GET", "/api/info")["features"]
+
+
+def test_packet_captures():
+    """pcap (either byte order, micro- or nanosecond) and pcapng (MCP rounds 8 and 12: the Hacking Case's
+    `interception`, a pcap with no extension)."""
+    for magic, kind in ((b"\xd4\xc3\xb2\xa1", "pcap capture"), (b"\xa1\xb2\xc3\xd4", "pcap capture"),
+                        (b"\x4d\x3c\xb2\xa1", "pcap capture"), (b"\x0a\x0d\x0d\x0a", "pcapng capture")):
+        data = magic + bytes(60)
+        found = filetype.describe("interception", _read(data), len(data))
+        assert found == {"file_type": kind, "type_mismatch": f"no extension, but the contents are: {kind}"}
+    data = b"\xd4\xc3\xb2\xa1" + bytes(60)
+    assert filetype.describe("x.pcap", _read(data), 64)["type_mismatch"] is None

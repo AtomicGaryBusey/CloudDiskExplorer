@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### File types: packet captures
+- **Added:** pcap (either byte order, micro- or nanosecond) and pcapng. The Hacking Case's `interception` is now
+  `pcap capture`, with "no extension" as its mismatch (the MCP server's rounds 8 and 12).
+
 ### check-image says how long is left
 - **Added:** its progress lines give a rough time left (rm#3: `checking chunk 369 of 821 (44%, about 13 s left)`).
 
