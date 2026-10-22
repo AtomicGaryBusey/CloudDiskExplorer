@@ -107,3 +107,59 @@ def test_ntfs_directory_index_and_streams(env, tmp_path, capsys):
     rows = _rows(capsys, image, starts["$I30"] + 8, starts["$SDS"])
     assert rows[0]["stream"] == "$I30" and rows[0]["offset_in_file"] == 8
     assert rows[1]["path"] == "/$Secure" and rows[1]["stream"] == "$SDS" and rows[1]["offset_in_file"] == 0
+
+
+def _udf_windows(tmp_path):
+    import lzma
+
+    path = tmp_path / "udf201.vhd"
+    with lzma.open(FIXTURES / "udf-streams-win11-201.vhd.xz") as src:
+        path.write_bytes(src.read())
+    return path
+
+
+def test_udf_contents_streams_file_entries_and_the_rest(env, tmp_path, capsys):
+    from cdexp.udf import TAG_EFE, _tag
+
+    image = _udf_windows(tmp_path)             # Windows 11's UDF 2.01, 512-byte blocks: runs not on 2 KiB units
+    session = _session(image)
+    fs, start = session.volume.fs, session.volume.offset
+    fs.entries()
+    random = next(e for e in fs.entries() if e.path == "/random.bin")
+    probe = random.runs[-1][0] + 7
+    fh = files.open_entry(session.volume, session.index.lookup("/random.bin"))[0]
+    fh.seek(sum(n for _, n in random.runs[:-1]) + 7)
+    expected = fh.read(1)
+    big = next(s for s in random.streams if s.name == "big")
+    nested = next(e for e in fs.entries() if e.path == "/sub/nested.txt")
+    session.close()
+    disk = image.read_bytes()
+    assert disk[start + probe:start + probe + 1] == expected
+    assert _tag(disk[start + nested.fe_offset:start + nested.fe_offset + 16]) == TAG_EFE
+    rows = _rows(capsys, image, probe, big.runs[0][0] + 100, nested.fe_offset + 3, nested.structures[0][1],
+                 big.fe_offset, 0, (288 + 32) * 512, 600 * 512, 256 * 512)
+    assert (rows[0]["path"], rows[0]["stream"]) == ("/random.bin", None)
+    assert rows[0]["offset_in_file"] == sum(n for _, n in random.runs[:-1]) + 7
+    assert (rows[1]["path"], rows[1]["stream"], rows[1]["offset_in_file"]) == ("/random.bin", "big", 100)
+    assert (rows[2]["path"], rows[2]["stream"], rows[2]["offset_in_file"]) == ("/sub/nested.txt", "(file entry)", 3)
+    assert (rows[3]["path"], rows[3]["stream"]) == ("/sub/nested.txt", "(stream directory)")
+    assert (rows[4]["path"], rows[4]["stream"]) == ("/random.bin", "big (file entry)")
+    assert [r["path"] for r in rows[5:]] == [None] * 4
+    assert rows[5]["note"].startswith("the system area")
+    assert rows[6]["note"] == "a partition's space bitmap"          # its partition's block 32, as its header says
+    assert rows[7]["note"].endswith("free (the space bitmap)")
+    assert rows[8]["note"] == "the anchor volume descriptor pointer"
+
+
+def test_udf_write_once_and_the_system_stream_directory(env, tmp_path, capsys):
+    image = _image(tmp_path, "udf-history-rm3.img.gz")    # rm#3: a write-once disc with a VAT, no space bitmap
+    session = _session(image)
+    vat_sector = session.volume.fs.vat_sector
+    session.close()
+    rows = _rows(capsys, image, 300 * 2048, vat_sector * 2048, 16 * 2048)
+    assert "write-once partition keeps no space bitmap" in rows[0]["note"] and "udf-history" in rows[0]["note"]
+    assert rows[1]["note"] == "the Virtual Allocation Table's file entry"
+    assert rows[2]["note"] == "the volume recognition sequence"
+    plain = _image(tmp_path, "optical-udf.img.gz")
+    rows = _rows(capsys, plain, 258 * 2048, 259 * 2048)
+    assert [r["note"] for r in rows] == ["the file set descriptor", "the file set's system stream directory"]

@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from .names import escape_component, escape_lone_surrogates
 
 TAG_AVDP, TAG_PD, TAG_LVD, TAG_TD = 2, 5, 6, 8
-TAG_FSD, TAG_FID, TAG_AED, TAG_FE, TAG_EFE = 256, 257, 258, 261, 266
+TAG_FSD, TAG_FID, TAG_AED, TAG_FE, TAG_SBD, TAG_EFE = 256, 257, 258, 261, 264, 266
 FILE_DIR, FILE_FILE, FILE_SYMLINK, FILE_EA, FILE_STREAM_DIR = 4, 5, 12, 8, 13
 EA_IMPLEMENTATION = 2048     # an implementation use extended attribute (ECMA-167 4/14.10.8)
 RESOURCE_FORK = "rsrc"       # the name a Macintosh resource fork is listed under, as macOS's ..namedfork/rsrc
@@ -45,6 +45,8 @@ FID_MAX = 38 + 0xFFFF + 0xFF  # the largest File Identifier Descriptor (implemen
 MAX_STREAMS = 4096            # named streams listed per stream directory (Windows' files have a few)
 MAX_VOLUME_STREAMS = 1 << 20  # named streams listed over the volume: bounds the index when files share a directory
 SPARING_FREE = 0xFFFFFFF0     # sparing table entries from here on are free (0xFFFFFFFF) or defective packets
+SYSTEM_AREA = 32768           # the first 16 sectors of 2 KiB: not used by UDF (ECMA-167 2/8.3.1)
+MAX_BITMAP = 64 << 20         # a space bitmap larger than this is not read (a partition of 512 Gi blocks)
 
 
 class UdfError(Exception):
@@ -59,6 +61,7 @@ class Stream:
     runs: list = field(default_factory=list)
     embedded: bytes | None = None
     deleted: bool = False                      # its identifier is marked deleted: listed, not readable
+    fe_offset: int | None = None               # byte offset of its own file entry
 
 
 @dataclass
@@ -78,6 +81,10 @@ class Entry:
     ref: int = 0
     embedded: bytes | None = None
     streams: list[Stream] = field(default_factory=list)
+    fe_offset: int | None = None              # byte offset of its (Extended) File Entry, one block
+    dir_runs: list = field(default_factory=list)   # a directory's data (its file identifiers), as `runs`
+    structures: list = field(default_factory=list)  # (what, byte offset, length): its stream directory and extended
+                                                    # attribute file, where they were read
 
 
 def _ns(dt):
@@ -165,6 +172,8 @@ class UdfFS:
         self._failed_stream_dirs: dict[int, str] = {}   # ones that could not be read: the reason, so none is read twice
         self._streams_listed = 0
         self._shared_stream_dirs = 0
+        # Where a stream directory or extended attribute file read is, by its file entry's byte offset
+        self._places: dict[int, list[tuple[str, int, int]]] = {}
         self.problems: list[str] = []            # shown when the volume is indexed (at most MAX_PROBLEMS)
 
     # -- low level ------------------------------------------------------------------------------
@@ -194,6 +203,17 @@ class UdfFS:
         avdp = self._sector(256)
         length, location = struct.unpack_from("<II", avdp, 16)
         partitions: dict[int, int] = {}
+        self.partition_lengths: dict[int, int] = {}
+        # The Partition Header Descriptor (4/14.3) of a partition of +NSR02/+NSR03 contents: its unallocated space
+        # bitmap, (length, partition block)
+        self._bitmap_at: dict[int, tuple[int, int]] = {}
+        self._bitmaps: dict[int, bytes | str] = {}
+        reserve_length, reserve_location = struct.unpack_from("<II", avdp, 24)
+        # Byte ranges of the volume structures outside the partitions, named (what space_at says of them)
+        self.layout: list[tuple[int, int, str]] = [
+            (256 * self.block, self.block, "the anchor volume descriptor pointer"),
+            (location * self.block, length, "the volume descriptor sequence"),
+            (reserve_location * self.block, reserve_length, "the reserve volume descriptor sequence")]
         lvd = None
         for i in range(min(length // self.block, 256)):
             raw = self._sector(location + i)
@@ -202,6 +222,10 @@ class UdfFS:
                 number, = struct.unpack_from("<H", raw, 22)
                 start, = struct.unpack_from("<I", raw, 188)
                 partitions[number] = start
+                self.partition_lengths[number], = struct.unpack_from("<I", raw, 192)
+                bitmap = struct.unpack_from("<II", raw, 56 + 8)
+                if raw[25:31] in (b"+NSR02", b"+NSR03") and bitmap[0] & 0x3FFFFFFF:
+                    self._bitmap_at[number] = (bitmap[0] & 0x3FFFFFFF, bitmap[1])
             elif tag == TAG_LVD:
                 lvd = raw
             elif tag == TAG_TD:
@@ -210,6 +234,8 @@ class UdfFS:
             raise UdfError("no logical volume or partition descriptor")
         self.partition_starts = partitions
         self.label = _dstring_name(lvd[84:84 + lvd[84 + 127]] if lvd[84 + 127] else b"").strip()
+        integrity = struct.unpack_from("<II", lvd, 432)
+        self.layout.append((integrity[1] * self.block, integrity[0], "the logical volume integrity sequence"))
         block_size, = struct.unpack_from("<I", lvd, 212)
         if block_size != self.block:
             raise UdfError(f"logical block size {block_size} differs from the sector size {self.block}")
@@ -224,8 +250,12 @@ class UdfFS:
                 ident = lvd[pos + 5:pos + 28].rstrip(b"\x00")
                 number, = struct.unpack_from("<H", lvd, pos + 38)
                 if ident.startswith(b"*UDF Metadata Partition"):
-                    location, = struct.unpack_from("<I", lvd, pos + 40)
+                    location, mirror, bitmap = struct.unpack_from("<III", lvd, pos + 40)
                     maps.append(("metadata", number, location))
+                    for lbn, what in ((mirror, "the metadata mirror file's file entry"),
+                                      (bitmap, "the metadata bitmap file's file entry")):
+                        if lbn != 0xFFFFFFFF and number in partitions:
+                            self.layout.append(((partitions[number] + lbn) * self.block, self.block, what))
                 elif ident.startswith(b"*UDF Virtual Partition"):
                     maps.append(("virtual", number))
                 elif ident.startswith(b"*UDF Sparable Partition"):
@@ -249,11 +279,36 @@ class UdfFS:
                 fe = self._read(self._physical(m[1], m[2]), self.block)
                 if _tag(fe) not in (TAG_FE, TAG_EFE):
                     raise UdfError("the metadata partition's file entry is unreadable")
+                self.layout.append((self._physical(m[1], m[2]), self.block, "the metadata file's file entry"))
                 self._metadata_runs[i] = self._runs(fe, partref=None, physical_partition=m[1])
         fsd = self._read(self._address(fsd_part, fsd_lbn), self.block)
         if _tag(fsd) != TAG_FSD:
             raise UdfError("no file set descriptor")
+        self.layout.append((self._address(fsd_part, fsd_lbn), max(fsd_len & 0x3FFFFFFF, self.block),
+                            "the file set descriptor"))
+        self.layout.append(self._recognition_sequence())
+        system = struct.unpack_from("<IIH", fsd, 464)    # the file set's system stream directory (UDF 2.00+)
+        if system[0] & 0x3FFFFFFF:
+            try:
+                sfe, sref = self._file_entry(system)
+                self.layout += [(self._address(system[2], system[1]), self.block,
+                                 "the file set's system stream directory"),
+                                *((o, n, "the file set's system stream directory") for o, n in self._data(sfe, sref)[0]
+                                  if o is not None)]
+            except UdfError:
+                pass
         self.root = struct.unpack_from("<IIH", fsd, 400)
+
+    def _recognition_sequence(self) -> tuple[int, int, str]:
+        """The volume recognition sequence (ECMA-167 2/8.3): descriptors of 2 KiB (or a block, when larger) from
+        byte 32768, BEA01 ... NSR02/NSR03 ... TEA01, after any ISO 9660 descriptors (CD001)."""
+        size, at = max(2048, self.block), SYSTEM_AREA
+        while at < 256 * self.block:
+            raw = self._read(at, 7)
+            if raw[1:6] not in (b"BEA01", b"NSR02", b"NSR03", b"TEA01", b"CD001", b"BOOT2", b"CDW02"):
+                break
+            at += size
+        return SYSTEM_AREA, at - SYSTEM_AREA, "the volume recognition sequence"
 
     def _read_sparing_table(self, raw: bytes) -> tuple[int, dict[int, int], list[int]]:
         """(packet length, {first block of a moved packet: its first sector in the spare area}, the moved packets
@@ -270,6 +325,7 @@ class UdfFS:
             raise UdfError(f"sparing table of {size} bytes")
         best = None
         for location in struct.unpack_from(f"<{count}I", raw, 48):
+            self.layout.append((location * self.block, size, "a sparing table"))
             try:
                 table = self._read(location * self.block, (size + self.block - 1) // self.block * self.block)
             except (UdfError, OSError):
@@ -413,6 +469,71 @@ class UdfFS:
             position += length
         raise UdfError(f"metadata block {lbn} is outside the metadata file")
 
+    # -- what space is ------------------------------------------------------------------------------
+
+    def _bitmap(self, number: int) -> bytes | str:
+        """Partition `number`'s unallocated space bitmap (4/14.12: a bit per block, set when free), or why not."""
+        if number not in self._bitmaps:
+            length, lbn = self._bitmap_at.get(number, (0, 0))
+            if not length:
+                self._bitmaps[number] = "no space bitmap"
+            elif length > MAX_BITMAP + 24:
+                self._bitmaps[number] = f"its space bitmap of {length} bytes is not read"
+            else:
+                try:
+                    raw = self._read_runs(self._physical_runs(number, lbn, length), None)
+                    count, size = struct.unpack_from("<II", raw, 16)
+                    if _tag(raw) != TAG_SBD or 24 + size > len(raw) or count > 8 * size:
+                        raise UdfError("not a space bitmap descriptor")
+                    self._bitmaps[number] = raw[24:24 + size]
+                    self.layout.append((self._physical(number, lbn), length, "a partition's space bitmap"))
+                except (UdfError, OSError, struct.error) as exc:
+                    self._bitmaps[number] = f"its space bitmap is unreadable ({exc})"
+        return self._bitmaps[number]
+
+    def space_at(self, offset: int) -> str:
+        """What volume byte `offset` is, when no entry's file entry or data covers it: a volume structure, or a
+        partition block free or in use by the partition's space bitmap."""
+        for number in sorted(self.partition_starts):
+            self._bitmap(number)    # its descriptor's place is part of the layout once read
+        if offset < SYSTEM_AREA:
+            return "the system area (the first 32 KiB: not used by UDF)"
+        for start, length, what in self.layout:
+            if start <= offset < start + length:
+                return what
+        if getattr(self, "vat_sector", None) == offset // self.block:
+            return "the Virtual Allocation Table's file entry"
+        for number, first in sorted(self.partition_starts.items()):
+            block = offset // self.block - first
+            if not 0 <= block < self.partition_lengths.get(number, 0):
+                continue
+            where = f"block {block} of partition {number}"
+            sparing = self._sparing.get(number)
+            packet = block - block % sparing[0] if sparing else None
+            if sparing and packet in sparing[1]:
+                return (f"{where}: a packet the sparing table moved to sector {sparing[1][packet]}, where its data is "
+                        f"read from")
+            for i, m in enumerate(self.maps):
+                if m[0] == "metadata" and m[1] == number and any(
+                        o is not None and o <= offset < o + n for o, n in self._metadata_runs.get(i, ())):
+                    return (f"{where}, in the metadata file (UDF 2.50's file entries and directories): no current "
+                            f"entry's file entry or directory, so free there or a stream directory")
+            if self._vat is not None and any(m[0] == "virtual" and m[1] == number for m in self.maps):
+                return (f"{where}: a write-once partition keeps no space bitmap; recorded but no current entry's, so "
+                        f"an earlier version of a file or directory (see udf-history), or not yet written")
+            bitmap = self._bitmap(number)
+            if isinstance(bitmap, str):
+                return f"{where}, in use by no indexed entry ({bitmap}: free or file system metadata)"
+            if block // 8 >= len(bitmap):
+                return f"{where}, past the end of its space bitmap"
+            if bitmap[block // 8] >> (block % 8) & 1:
+                return f"{where}, free (the space bitmap)"
+            return (f"{where}, in use by no indexed entry (the space bitmap): a stream directory, an extended "
+                    f"attribute file, or a file entry or data no directory names")
+        if offset < min(self.partition_starts.values()) * self.block:
+            return "before the partition: space no volume structure uses"
+        return "after the partition: a spare area, or space no volume structure uses"
+
     # -- file entries -----------------------------------------------------------------------------
 
     def _runs(self, fe: bytes, partref: int | None, physical_partition: int | None = None):
@@ -503,7 +624,10 @@ class UdfFS:
             fe, ref = self._file_entry(self.root)
             # The root directory itself, which is not one of the entries: its named streams (Windows writes them
             # in its stream directory, as for any directory).
-            self.root_entry = Entry("/", "", "dir", 0, streams=self._streams(fe, "/", False))
+            self.root_entry = Entry("/", "", "dir", 0, streams=self._streams(fe, "/", False),
+                                    dir_runs=self._data(fe, ref)[0])
+            self.root_entry.fe_offset = self._address(self.root[2], self.root[1])
+            self.root_entry.structures = self._structures(fe)
             self._walk(fe, ref, "/", out, {self._address(self.root[2], self.root[1])}, 0)
             if self._shared_stream_dirs > 5:
                 _note(self.problems, f"{self._shared_stream_dirs} entries name a stream directory another names too")
@@ -579,19 +703,27 @@ class UdfFS:
                           btime=_timestamp(child_fe[104:116]), ctime=_timestamp(child_fe[116:128])) if efe else
                      dict(atime=_timestamp(child_fe[72:84]), mtime=_timestamp(child_fe[84:96]),
                           ctime=_timestamp(child_fe[96:108])))
+            fe_offset = self._address(icb[2], icb[1])
             if file_type == FILE_DIR or characteristics & CHAR_DIR:
-                out.append(Entry(child, name, "dir", 0, attributes=characteristics, deleted=deleted, **times))
+                out.append(Entry(child, name, "dir", 0, attributes=characteristics, deleted=deleted,
+                                 fe_offset=fe_offset, **times))
                 out[-1].streams = self._all_streams(child_fe, child, deleted)
+                out[-1].structures = self._structures(child_fe)
+                try:
+                    out[-1].dir_runs = self._data(child_fe, child_ref)[0]
+                except UdfError:
+                    pass
                 # The resolved byte offset, not (block, partition map): several maps (or VAT entries) can
                 # name the same block, which would otherwise walk one directory again at every depth.
-                key = self._address(icb[2], icb[1])
+                key = fe_offset
                 if not deleted and key not in seen:
                     seen.add(key)
                     self._walk(child_fe, child_ref, child, out, seen, depth + 1)
                 continue
             entry = Entry(child, name, "symlink" if file_type == FILE_SYMLINK else "file", info_len,
-                          attributes=characteristics, deleted=deleted, **times)
+                          attributes=characteristics, deleted=deleted, fe_offset=fe_offset, **times)
             entry.streams = self._all_streams(child_fe, child, deleted)
+            entry.structures = self._structures(child_fe)
             try:
                 entry.runs, entry.embedded = self._data(child_fe, child_ref)
             except UdfError:
@@ -627,6 +759,8 @@ class UdfFS:
                     raise UdfError(f"{path}: the stream directory's file entry has file type {sfe[27]}, not 13")
                 runs, embedded = self._data(sfe, sref)
                 data = self._read_recorded(runs, embedded, MAX_DIRECTORY, f"stream directory of {path}")
+                self._places[key] = [("(stream directory)", key, self.block),
+                                     *(("(stream directory)", o, n) for o, n in runs if o is not None)]
             except UdfError as exc:
                 self._failed_stream_dirs[key] = str(exc)
                 raise
@@ -658,7 +792,8 @@ class UdfFS:
                     continue
                 raise
             size, = struct.unpack_from("<Q", stream_fe, 56)
-            out.append(Stream(name, size, stream_runs, stream_embedded, deleted=gone))
+            out.append(Stream(name, size, stream_runs, stream_embedded, deleted=gone,
+                              fe_offset=self._address(sicb[2], sicb[1])))
         self._stream_dirs[key] = (path, out)   # only once read: a damaged one claims nothing
         return self._listed(out, path)
 
@@ -687,6 +822,9 @@ class UdfFS:
 
             size, = struct.unpack_from("<Q", xfe, 56)
             stream = io.BytesIO(embedded) if embedded is not None else RunStream(self.fh, runs, size)
+            key = self._address(icb[2], icb[1])
+            self._places[key] = [("(extended attribute file)", key, self.block),
+                                 *(("(extended attribute file)", o, n) for o, n in runs if o is not None)]
 
             def read(offset: int, length: int) -> bytes:
                 stream.seek(offset)
@@ -724,6 +862,18 @@ class UdfFS:
                 return []
             raise
         return []
+
+    def _structures(self, fe: bytes) -> list[tuple[str, int, int]]:
+        """Where the stream directory and extended attribute file of the entry `fe` are, as far as they were read."""
+        out = []
+        for at in ((152, 136) if _tag(fe) == TAG_EFE else (112,)):
+            icb = struct.unpack_from("<IIH", fe, at)
+            if icb[0] & 0x3FFFFFFF:
+                try:
+                    out += self._places.get(self._address(icb[2], icb[1]), [])
+                except UdfError:
+                    pass
+        return out
 
     def _listed(self, streams: list[Stream], path: str) -> list[Stream]:
         """`streams` (shared, never copied), unless listing them would pass MAX_VOLUME_STREAMS for the volume."""

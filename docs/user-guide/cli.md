@@ -1513,6 +1513,16 @@ of the `$MFT` also gives `mft_record` and `mft_record_is`, the entry that record
 there). When no file covers the offset, `note` says what the space is where cdexp can tell: on FAT and exFAT the
 cluster and whether it is free, or that the offset is before the data area (boot sector, FATs, root directory).
 
+On UDF an entry's own structures are owners too, named in `stream`: `(file entry)` (the block of its File Entry),
+`(stream directory)`, `(extended attribute file)` (where a resource fork is kept), and each named stream with its
+`NAME (file entry)`; a directory's data is its file identifiers. Space no entry covers is named from the volume's
+layout: the system area (the first 32 KiB), the volume recognition sequence, the anchor, the main and reserve volume
+descriptor sequences, the integrity sequence, the file set descriptor and its system stream directory, the space
+bitmap, the metadata partition's files (UDF 2.50), a sparing table or a packet the drive moved, or the Virtual
+Allocation Table. A partition block is free or in use by the partition's space bitmap; a write-once disc (a VAT) keeps
+none, so a recorded block no current entry has is said to be an earlier version of a file or directory, which
+[`udf-history`](#udf-history) lists.
+
 Deleted entries are listed too, beside the live file that now has their clusters when there is one. A deleted FAT or
 exFAT file whose clusters are in use again is placed as its directory entry gives it (`claimed`: its first cluster
 and size, contiguous, since deleting it freed its FAT chain), so such an offset names both the deleted file and the

@@ -72,8 +72,8 @@ maintainer's (the project owner's) decision first.
   Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
-- **The MCP server's eval round 10 (2026-10-21).** 1. owner on UDF: tell free space from file system metadata by the
-  partition layout and space bitmap (as FAT clusters are told); 2-3. (done: fat-orphans' path and name from a listing
+- **The MCP server's eval round 10 (2026-10-21).** 1. (done: owner on UDF names the volume's structures and tells free
+  space by the space bitmap); 2-3. (done: fat-orphans' path and name from a listing
   orphan, and its coverage); 4. check-disk: name boot-sector-like regions and link them (16384, 19456, 27648: an
   earlier FAT32's boot, backup boot and FAT: "try volume at:16384") (repeat); 5. network on XP: the "where else to look" note is
   the MCP server's now (cdexp_network's where_else); still ours: XP's WZC preferred networks (SSID, BSSID from

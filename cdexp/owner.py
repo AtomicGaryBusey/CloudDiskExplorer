@@ -15,7 +15,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-TABLE_VERSION = "1"
+TABLE_VERSION = "2"
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
 BATCH = 5000
 
@@ -57,6 +57,8 @@ def _ntfs_runs(volume, row):
 
 
 CLAIMED = "#claimed"       # the stream label of a deleted FAT/exFAT entry's extent from its first cluster and size
+FILE_ENTRY = "(file entry)"   # the stream label of a UDF entry's own (Extended) File Entry block
+SHOWN = {CLAIMED: None, "": None}
 
 
 def _claimed(volume, row):
@@ -81,9 +83,34 @@ def _claimed(volume, row):
     return [(start, -(-row["size"] // fs.cluster_size) * fs.cluster_size)], 1     # in bytes
 
 
+def _udf_runs(volume, row):
+    """A UDF entry's File Entry block, its data (a directory's: its file identifiers), its named streams with their
+    file entries, and its stream directory and extended attribute file, in bytes. The reader's own runs: those
+    files.open_entry gives are 2 KiB prefetch units, which leave out runs of a disc with smaller blocks."""
+    fs = volume.fs
+    fs.entries()
+    found = fs.root_entry if row["path"] == "/" else fs.entry(row["ref"])
+    if found.fe_offset is not None:
+        yield FILE_ENTRY, [(found.fe_offset, fs.block)], 1
+    if found.kind == "dir" and found.dir_runs:
+        yield "", found.dir_runs, 1
+    elif found.kind == "file" and found.runs:
+        yield "", found.runs, 1
+    for stream in found.streams:
+        if not stream.deleted:
+            yield stream.name, stream.runs, 1
+            if stream.fe_offset is not None:
+                yield f"{stream.name} {FILE_ENTRY}", [(stream.fe_offset, fs.block)], 1
+    for what, offset, length in found.structures:
+        yield what, [(offset, length)], 1
+
+
 def _other_runs(volume, row):
     from . import files
 
+    if volume.fs_type == "udf" and hasattr(volume.fs, "space_at"):
+        yield from list(_udf_runs(volume, row))
+        return
     if row["kind"] != "file" or not row["size"]:
         return
     try:
@@ -122,7 +149,9 @@ def build(volume, index, log=lambda message: None) -> Path:
     db = sqlite3.connect(partial)
     db.executescript(SCHEMA)
     runs_of = _ntfs_runs if volume.fs_type == "ntfs" else _other_runs
-    query = "SELECT rowid AS entry_rowid, * FROM entries WHERE ref IS NOT NULL AND (kind = 'file' OR kind = 'dir')"
+    # The root's ref is NULL on UDF (its own file entry and directory are still where they are)
+    query = ("SELECT rowid AS entry_rowid, * FROM entries WHERE (ref IS NOT NULL OR path = '/') "
+             "AND (kind = 'file' OR kind = 'dir')")
     total = index.db.execute(f"SELECT count(*) FROM ({query})").fetchone()[0]
     rows, unknown = [], 0
     for done, row in enumerate(index.db.execute(query).fetchall(), 1):
@@ -168,9 +197,11 @@ def _record_size(volume) -> int | None:
 
 
 def _free_space(volume, offset: int) -> str | None:
-    """FAT and exFAT: what the space outside every file is (free, in use, or before the data area)."""
+    """FAT, exFAT and UDF: what the space outside every file is (free, in use, or a file system structure)."""
     fs = volume.fs
     try:
+        if volume.fs_type == "udf" and hasattr(fs, "space_at"):
+            return fs.space_at(offset)
         if volume.fs_type == "fat":
             from . import fatdeleted
 
@@ -214,7 +245,8 @@ def lookup(volume, index, path: Path, offset: int) -> dict:
         if row is None:
             continue
         item = {"path": row["path"], "ref": row["ref"], "kind": row["kind"], "deleted": bool(row["deleted"]),
-                "stream": stream if stream and stream != CLAIMED else None, "claimed": stream == CLAIMED, "offset_in_file": file_offset + offset - start,
+                "stream": SHOWN.get(stream, stream), "claimed": stream == CLAIMED,
+                "offset_in_file": file_offset + offset - start,
                 "extent": f"{start}+{end - start}"}
         size = _record_size(volume)
         if volume.fs_type == "ntfs" and row["ref"] == 0 and not stream and size:   # inside the $MFT: which record
@@ -259,7 +291,7 @@ def overlapping(index, path: Path, lo: int, hi: int, limit: int = 20) -> tuple[l
     for entry, stream in list(seen)[:limit]:
         row = index.db.execute("SELECT path, deleted FROM entries WHERE rowid = ?", (entry,)).fetchone()
         if row is not None:
-            found.append({"path": row["path"], "stream": stream if stream and stream != CLAIMED else None,
+            found.append({"path": row["path"], "stream": SHOWN.get(stream, stream),
                           "deleted": bool(row["deleted"]), "claimed": stream == CLAIMED})
     found.sort(key=lambda item: (item["deleted"], item["path"]))
     return found, max(0, len(seen) - limit)
