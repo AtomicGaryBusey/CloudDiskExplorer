@@ -149,7 +149,7 @@ def _fat32_boot(hidden: int, total: int = 7821280) -> bytes:
 def test_boot_sectors_of_unlisted_file_systems_are_named_and_linked(env, tmp_path, capsys):
     disk = _copy("luks-detached.img.gz", tmp_path)       # its first partition starts at 1 MiB
     boot = _fat32_boot(32)
-    info = (b"RRaA" + bytes(480) + b"rrAa" + bytes(12) + b"\x00\x00\x55\xaa")
+    info = b"RRaA" + bytes(480) + b"rrAa" + bytes(22) + b"\x55\xaa"
     gone = _fat32_boot(1024)                             # a second one whose boot sector was wiped: backup at 1024+6
     not_boot = bytearray(512)
     not_boot[:4], not_boot[510:] = b"\xfa\x33\xc0\x8e", b"\x55\xaa"   # boot code with 55 AA but no parameter block
@@ -187,3 +187,27 @@ def test_boot_sector_fields_are_checked():
         raw[at:at + len(value)] = value
         assert boot_sector(bytes(raw)) is None
     assert boot_sector(_fat32_boot(32)[:510] + b"\0\0") is None
+
+
+def test_a_declared_part_names_only_what_reads_as_it(env, tmp_path, monkeypatch):
+    """A boot sector's fields cannot hide data: inside the FATs it declares, text that is no FAT's entries stays
+    unexplained, as does a sector at its FSInfo's place without FSInfo's signatures. Boot sectors past MAX_BOOTS are
+    named, their structures not followed."""
+    from cdexp import diskcheck
+
+    disk = _copy("luks-detached.img.gz", tmp_path)
+    fats = 16384 + 22 * 512
+    with open(disk, "r+b") as fh:
+        for offset, data in ((16384, _fat32_boot(32)), (16896, SECRET), (fats, b"\xf8\xff\xff\x0f\xff\xff\xff\x0f"),
+                             (fats + 8 * 512, SECRET), (fats + 9 * 512, struct.pack("<128I", *range(3, 131))),
+                             (300 * 1024, _fat32_boot(600))):
+            fh.seek(offset)
+            fh.write(data)
+    what = {r["offset"]: r["what"] for r in _report(["check-disk", str(disk)])["regions"]}
+    assert what[16896] == "unexplained" and what[fats + 8 * 512] == "unexplained"
+    assert what[fats].startswith("the FATs of") and what[fats + 9 * 512].startswith("the FATs of")   # a chain
+    monkeypatch.setattr(diskcheck, "MAX_BOOTS", 1)
+    report = _report(["check-disk", str(disk)])
+    second = next(r["what"] for r in report["regions"] if r["offset"] == 300 * 1024)
+    assert second.endswith("(more than 1 found: its other structures are not looked for)")
+    assert len(report["file systems not listed"]) == 1

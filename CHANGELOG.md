@@ -58,7 +58,9 @@ measured and validated.
   NTFS), with the `-v at:OFFSET:SIZE` label that opens each and the partitions it overlaps (in a note too, and as
   `file systems not listed` in the summary), and names what their fields place there: FSInfo, boot code and backup
   boot sectors, the FATs and root directory, exFAT's regions, NTFS's backup. A backup whose boot sector is gone is
-  linked to where its hidden-sectors field puts it. On CFReDS's rm#2 the three regions the MCP server's agent found
+  linked to where its hidden-sectors field puts it. A part is named only where it reads as one (FAT entries that are
+  clusters or markers, FSInfo's signatures, a backup that parses), so a crafted boot sector cannot hide data under
+  that name; more than 32 such file systems are named, not followed. On CFReDS's rm#2 the three regions the MCP server's agent found
   (16384, 19456, 27648) are now one earlier FAT32's boot sectors, backup and FATs.
 
 ### Which file owns a byte offset

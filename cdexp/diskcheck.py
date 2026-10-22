@@ -207,21 +207,27 @@ def _core_img(sector: bytes, offset: int, gap: tuple[int, int]) -> int:
     return min(gap[1], offset + (1 + count) * SECTOR)
 
 
+MAX_BOOTS = 32      # file systems found outside the partitions whose parts are placed; more are named, not followed
+PART_NAMES = {"boot": "boot region", "backup-exfat": "backup boot region", "fat": "FAT", "fats": "FATs",
+              "fsinfo": "FSInfo sector", "code": "boot code (its third boot sector)",
+              "backup-fat": "backup boot sectors", "root": "root directory", "backup-ntfs": "backup boot sector"}
+
+
 def boot_sector(sector: bytes) -> dict | None:
     """A FAT12/16/32, exFAT or NTFS boot sector's fields, or None. FAT needs a plausible BIOS parameter block (sector
     and cluster sizes powers of two, reserved sectors, one or two FATs, a media byte, a size), so an MBR or boot code
-    ending in 55 AA is not one."""
+    ending in 55 AA is not one. `parts`: (first sector, count, kind) of what its fields place, within the volume."""
     if len(sector) < SECTOR or sector[510:512] != b"\x55\xaa":
         return None
     if sector[3:11] == b"EXFAT   ":
-        volume, fat_offset, fat_length = struct.unpack_from("<QII", sector, 72)
+        volume, fat_offset, fat_length, _heap, clusters = struct.unpack_from("<QIIII", sector, 72)
         shift = sector[108]
-        if not 9 <= shift <= 12 or not volume:
+        if not 9 <= shift <= 12 or not volume or fat_offset < 24 or fat_offset + fat_length > volume:
             return None
         bps = 1 << shift
         return {"fs": "exFAT", "bps": bps, "size": volume * bps, "hidden": struct.unpack_from("<Q", sector, 64)[0],
-                "parts": [(1, 11, "boot region"), (12, 12, "backup boot region"),
-                          (fat_offset, fat_length, "FAT")], "backup": 12}
+                "clusters": clusters, "backup": 12,
+                "parts": [(1, 11, "boot"), (12, 12, "backup-exfat"), (fat_offset, fat_length, "fat")]}
     bps, spc, reserved, fats, root, total16, media, fat16 = struct.unpack_from("<HBHBHHBH", sector, 11)
     if bps not in (512, 1024, 2048, 4096):
         return None
@@ -230,8 +236,8 @@ def boot_sector(sector: bytes) -> dict | None:
         total, = struct.unpack_from("<Q", sector, 0x28)
         if not total:
             return None
-        return {"fs": "NTFS", "bps": bps, "size": total * bps, "hidden": hidden,
-                "parts": [(total, 1, "backup boot sector")], "backup": total}
+        return {"fs": "NTFS", "bps": bps, "size": total * bps, "hidden": hidden, "backup": total,
+                "parts": [(total, 1, "backup-ntfs")]}
     if not spc or spc & (spc - 1) or not reserved or fats not in (1, 2) or media not in (0xF0, *range(0xF8, 0x100)):
         return None
     total = total16 or struct.unpack_from("<I", sector, 32)[0]
@@ -241,23 +247,74 @@ def boot_sector(sector: bytes) -> dict | None:
         return None
     clusters = (total - reserved - fats * fat_size - root_sectors) // spc
     kind = "FAT12" if clusters < 4085 else "FAT16" if clusters < 65525 else "FAT32"
-    parts = [(reserved, fats * fat_size, "FATs")]
+    parts = [(reserved, fats * fat_size, "fats")]
     backup = None
     if kind == "FAT32":
         info, backup = struct.unpack_from("<HH", sector, 48)
         if 0 < info < reserved:
-            parts.append((info, 1, "FSInfo sector"))
+            parts.append((info, 1, "fsinfo"))
             if info + 1 < reserved and info + 1 != backup:
-                parts.append((info + 1, 1, "boot code (its third boot sector)"))
+                parts.append((info + 1, 1, "code"))
         if 0 < backup < reserved:
-            parts.append((backup, min(3, reserved - backup), "backup boot sectors"))
+            parts.append((backup, min(3, reserved - backup), "backup-fat"))
         else:
             backup = None
     else:
-        parts.append((reserved + fats * fat_size, root_sectors, "root directory"))
+        parts.append((reserved + fats * fat_size, root_sectors, "root"))
     label_at = 71 if kind == "FAT32" else 43
     return {"fs": kind, "bps": bps, "size": total * bps, "hidden": hidden, "parts": parts, "backup": backup,
+            "clusters": clusters, "fat_size": fat_size * bps,
             "label": sector[label_at:label_at + 11].decode("latin-1").strip()}
+
+
+def _fat_entries_valid(data: bytes, info: dict, index: int) -> bool:
+    """Whether `data` (whole entries, the first numbered `index`) reads as a FAT: each entry free, a cluster of the
+    volume, or an end, bad or reserved marker. Entries 0 and 1 (media byte, end and dirty flags) are not checked.
+    FAT12's packed entries are not checked (its FATs are a few sectors)."""
+    fs, top = info["fs"], info["clusters"] + 1
+    if fs == "FAT12":
+        return True
+    width, mask, marker = {"FAT16": (2, 0xFFFF, 0xFFF7), "FAT32": (4, 0x0FFFFFFF, 0x0FFFFFF7),
+                           "exFAT": (4, 0xFFFFFFFF, 0xFFFFFFF7)}[fs]
+    for k in range(0, len(data) - width + 1, width):
+        value = int.from_bytes(data[k:k + width], "little") & mask
+        if index + k // width >= 2 and not (value == 0 or 2 <= value <= top or value >= marker):
+            return False
+    return True
+
+
+def _holds(kind: str, info: dict, index: int, chunk: int, sector: bytes, fat_offset: int) -> bool:
+    """Whether the 512 bytes at sector `index` of a part (`chunk`: which 512 of that sector) hold what that part
+    holds, so a declared part names only data that reads as it: anything else in its range stays unexplained."""
+    if kind in ("fat", "fats"):      # entries numbered from each FAT's start (FAT12/16/32 keep two copies)
+        within = fat_offset % info["fat_size"] if info.get("fat_size") else fat_offset
+        return _fat_entries_valid(sector, info, within // (2 if info["fs"] == "FAT16" else 4))
+    if chunk:
+        return False        # the rest of a larger sector, not zeros (zeros are named before this)
+    fsinfo = sector[:4] == b"RRaA" and sector[484:488] == b"rrAa" and sector[510:512] == b"\x55\xaa"
+    if kind == "fsinfo":
+        return fsinfo
+    if kind == "code":
+        return sector[510:512] == b"\x55\xaa"
+    if kind == "backup-fat":
+        parsed = boot_sector(sector)
+        return (index == 0 and parsed is not None and parsed["fs"] == info["fs"]) or (index == 1 and fsinfo) or \
+            (index == 2 and sector[510:512] == b"\x55\xaa")
+    if kind == "backup-ntfs":
+        parsed = boot_sector(sector)
+        return parsed is not None and parsed["fs"] == "NTFS"
+    if kind == "root":
+        return all(sector[k] == 0 or sector[k + 11] & 0xC0 == 0 for k in range(0, len(sector), 32))
+    if kind in ("boot", "backup-exfat"):
+        at = index if kind == "boot" else index - 1    # the boot region's sector numbers: 1-11 here, 0-11 there
+        if kind == "backup-exfat" and index == 0:
+            parsed = boot_sector(sector)
+            return parsed is not None and parsed["fs"] == "exFAT"
+        if 0 <= at < 8:                                 # extended boot sectors: signature AA550000 at their end
+            return sector[508:512] == b"\x00\x00\x55\xaa"
+        if at == 10:                                    # the checksum sector: one 32-bit value repeated
+            return sector == sector[:4] * (len(sector) // 4)
+    return False
 
 
 class Boots:
@@ -265,25 +322,23 @@ class Boots:
 
     def __init__(self, partitions):
         self.partitions = partitions
-        self.placed: list[tuple[int, int, str]] = []
+        self.placed: list[tuple[int, int, str, dict, int]] = []    # (start, end, kind, the boot's fields, main)
         self.found: list[dict] = []
-        self.named: dict[int, str | None] = {}
-
-    def at(self, offset: int) -> str | None:
-        return next((kind for lo, hi, kind in self.placed if lo <= offset < hi), None)
 
     def name(self, offset: int, sector: bytes) -> str | None:
-        """What this sector is: a part a boot sector found earlier placed here, or a boot sector of its own (another
-        file system's, even inside the first one's FATs: an earlier format's structures overlap)."""
-        if offset in self.named:
-            return self.named[offset]
+        """What this sector is: a boot sector (another file system's even inside the first one's FATs: an earlier
+        format's structures overlap), or a part a boot sector found earlier placed here that holds what that part
+        holds. None leaves it unexplained."""
         info = boot_sector(sector)
-        placed = self.at(offset)
-        if info is not None and not (placed and self._main(offset, info) in {f["offset"] for f in self.found}):
-            self.named[offset] = self.add(offset, info)
-        else:
-            self.named[offset] = placed
-        return self.named[offset]
+        if info is not None and self._main(offset, info) not in {f["offset"] for f in self.found}:
+            return self.add(offset, info)
+        for lo, hi, kind, fields, main in self.placed:
+            if lo <= offset < hi:
+                bps = fields["bps"]
+                if _holds(kind, fields, (offset - lo) // bps, (offset - lo) % bps // SECTOR, sector, offset - lo):
+                    return f"the {PART_NAMES[kind]} of the {fields['fs']} file system at {main} (see its boot sector)"
+                return None
+        return None
 
     @staticmethod
     def _main(offset: int, info: dict) -> int:
@@ -313,10 +368,11 @@ class Boots:
                     f"not list it); open it with {where}{tail}")
         else:
             kind = f"boot sector of a {what} the partition table does not list; open it with {where}{tail}"
+        if len(self.found) >= MAX_BOOTS:
+            return kind + f" (more than {MAX_BOOTS} found: its other structures are not looked for)"
         for first, count, part in info["parts"]:
-            if count:      # the sector being named is named above; the rest of its part is placed
-                self.placed.append((main + first * bps, main + (first + count) * bps,
-                                    f"the {part} of the {info['fs']} file system at {main} (see its boot sector)"))
+            if count:      # the sector being named is named above; the rest of its part is checked when read
+                self.placed.append((main + first * bps, main + (first + count) * bps, part, info, main))
         self.found.append({"offset": main, "size": info["size"], "fs": info["fs"],
                            "volume": f"at:{main}:{info['size']}", "overlaps": over,
                            "boot_sector_found": "backup only" if main != offset else "yes"})
@@ -377,8 +433,8 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
                 span_kind, span_end = kind, _core_img(sector, offset, gap)
             elif gap[0] <= offset < gap[1] and b"GRUB" in sector:
                 kind = GRUB
-            elif boots is not None and boots.name(offset, sector):
-                kind = boots.name(offset, sector)
+            elif boots is not None and (named := boots.name(offset, sector)):
+                kind = named
             _append(out, Region(offset, offset + len(sector), kind or "unexplained",
                                 len(sector) - sector.count(0), sector[:32]))
         position += len(data)
