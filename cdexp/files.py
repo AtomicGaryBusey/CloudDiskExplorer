@@ -14,7 +14,7 @@ from typing import BinaryIO, Iterator
 
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
-from . import seeking
+from . import rawread, seeking
 
 WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
@@ -311,8 +311,8 @@ def _open_fat_deleted(fs, entry, raw: bytes):
         raise ContentsUnavailable(f"deleted file {entry['path']}: the high 16 bits of its first cluster are 0, as "
                                   f"Windows leaves them when it deletes a file on FAT32 (it clears them), so it starts "
                                   f"at one of {len(candidates)} clusters ({places}"
-                                  f"{', ...' if len(candidates) > 8 else ''}); read those places with `cdexp read -v "
-                                  f"LABEL OFFSET {size}` to tell")
+                                  f"{', ...' if len(candidates) > 8 else ''}); read those places with "
+                                  f"{rawread.how_to_read(size)} to tell")
     raise ContentsUnavailable(f"deleted file {entry['path']}: {state} (from cluster {candidates[0]}, "
                               f"{-(-size // fs.cluster_size)} clusters), so its old contents cannot be read from there")
 

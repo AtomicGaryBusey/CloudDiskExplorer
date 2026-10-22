@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from . import cli
+from . import cli, rawread
 
 Renderer = Callable[[Iterable[dict], dict], Iterator[str]]
 
@@ -373,6 +373,8 @@ def run_fat_orphans(session, opts, log) -> Result:
                             f"own names and times are lost with their parent's entry for them: `parent` (from their "
                             f"\"..\" entry) is where they were, `directory` (orphan@CLUSTER) only a label")
         result.notes.append("times are the writer's local time, as FAT records them (no zone)")
+        result.notes.append("a readable file's sha256 is in its row (unless hashing is off); its data_runs are volume "
+                            f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}")
 
     def as_csv(rows, _summary):
         yield _csv_line(ORPHAN_COLUMNS)
@@ -524,8 +526,10 @@ def run_udf_history(session, opts, log) -> Result:
         files_found = sum(1 for f in found if not f.version.is_dir)
         result.summary.update(entries=len(found), files=files_found)
         result.notes.append(f"{len(found)} entries ({files_found} files, {len(found) - files_found} folders) found in "
-                            f"earlier versions of the directories and no longer in the current tree; data_runs are "
-                            f"volume byte offset+length ranges, read with `cdexp read -v LABEL OFFSET LENGTH`")
+                            f"earlier versions of the directories and no longer in the current tree. A recorded "
+                            f"file's sha256 is in its row (unless hashing is off), and extract (--extract) writes "
+                            f"the files with a manifest; its data_runs are volume byte OFFSET+LENGTH ranges, read with "
+                            f"{rawread.how_to_read()}")
         if extract is not None:
             with open(manifest, "x", encoding="utf-8", newline="") as f:
                 f.write("path,file,size,sha256\n")

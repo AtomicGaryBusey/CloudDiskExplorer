@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Notes that point at the data name every route
+- **Changed:** udf-history's and fat-orphans' notes, and the "read those places" of an ambiguous deleted FAT32 file,
+  name the GUI API's raw read (`GET /api/disks/DISK/bytes`) beside `cdexp read`, and the recovery notes the sha256 in
+  each row and `--extract`: any client can act on them, not only the command line (the MCP server's round 9).
+
 ### A time before the created time, flagged
 - **Added:** an accessed or metadata-changed time earlier than the entry's created time gets a `flag` (API `times`,
   `stat`, the Properties pane): a copy sets those times, so one earlier was carried over, set, or written under a wrong

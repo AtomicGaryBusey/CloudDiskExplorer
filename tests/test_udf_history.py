@@ -110,3 +110,11 @@ def test_damaged_ranges_name_earlier_versions_files(env, disc, capsys):
     session.close()
     assert rows[0]["files"] == ("volume 0: /de/winter_storm.amr (an earlier directory version names it: "
                                 "udf-history)")
+
+
+def test_the_note_names_every_route_to_the_data(env, disc, capsys):
+    """Any client can act on the note: the GUI API's raw read as well as the command, and the hash and extract."""
+    cli.main(["udf-history", str(disc)])
+    err = capsys.readouterr().err
+    assert "GET /api/disks/DISK/bytes?volume=LABEL" in err and "`cdexp read -v LABEL OFFSET LENGTH`" in err
+    assert "sha256 is in its row" in err and "--extract" in err

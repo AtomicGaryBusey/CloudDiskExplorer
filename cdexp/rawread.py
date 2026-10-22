@@ -60,3 +60,9 @@ def stream_hex(pieces, base: int):
         carry = data[whole:]
     if carry:
         yield from hex_lines(carry, position)
+
+
+def how_to_read(length="LENGTH", offset="OFFSET") -> str:
+    """How any client reads a volume's raw bytes, for notes that point there: the GUI API's route and the command."""
+    return (f"the GUI API's GET /api/disks/DISK/bytes?volume=LABEL&offset={offset}&length={length} (64 KiB at a "
+            f"time), or `cdexp read -v LABEL {offset} {length}`")
