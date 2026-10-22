@@ -1671,7 +1671,7 @@ header's last, and every kind of truncation.
 ### browser-history
 
 List browser history: the visits, searches and downloads of Chromium browsers (Chrome, Edge, Brave, Opera,
-Vivaldi), Firefox and Safari, one row per event.
+Vivaldi), Firefox, Safari and Internet Explorer 10 and 11 (with Edge before it was Chromium), one row per event.
 
 ```
 cdexp browser-history [-v LABEL] [--kind visit|search|download ...] [--after TIME] [--before TIME] [--format csv|json] [-o FILE] DISK [PATH ...]
@@ -1680,8 +1680,10 @@ cdexp browser-history [-v LABEL] [--kind visit|search|download ...] [--after TIM
 With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
 `History` file under a known Chromium folder (`AppData/Local/Google/Chrome/User Data/*/`, `Microsoft/Edge`,
 `BraveSoftware`, `Library/Application Support/Google/Chrome/`, `.config/google-chrome/`, `.config/chromium/` and the
-like), any `places.sqlite` (Firefox's `Profiles/*/`, Thunderbird's too), and `Library/Safari/History.db`, under every
-user folder. Each PATH is a database, or a folder for every `History`, `places.sqlite` and `History.db` under it.
+like), any `places.sqlite` (Firefox's `Profiles/*/`, Thunderbird's too), `Library/Safari/History.db`, and any
+`WebCacheV01.dat` (Internet Explorer's, in `AppData/Local/Microsoft/Windows/WebCache/`), under every user folder.
+Each PATH is a database, or a folder for every `History`, `places.sqlite`, `History.db` and `WebCacheV01.dat` under
+it.
 `--kind` can be given more than once; `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
 unless they say otherwise.
 
@@ -1700,14 +1702,32 @@ One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `
   the URL and Unix times in `downloads` itself); Firefox's download annotations (`downloads/destinationFileURI` and
   `downloads/metaData` in `moz_annos`, Firefox 26 on), at the time the download was added.
 
-Times are converted from each browser's clock: Chromium's microseconds since 1601, Firefox's microseconds since 1970
-and Safari's seconds since 2001. Databases are read by
+Internet Explorer's `WebCacheV01.dat` is an ESE database. Its `Containers` table names each `Container_N` table, and
+the rows come from these:
+
+- **visit**: one row per entry of each container named `History`, and of the daily and weekly `MSHist01...`
+  containers, which keep an entry per URL per day or week after `History` has moved on. `time` is the entry's
+  AccessedTime; `url` is its Url less the `Visited: USER@` (or `:YYYYMMDDYYYYMMDD: USER@`) prefix, and `user` is that
+  USER; `title` is the page title kept in its ResponseHeaders; `visit_count` is its AccessCount and `visit_id` its
+  EntryId. `transition` names the container, its number and its partition (`M`, or `L` for Protected Mode's
+  Low-integrity history, or an app container's SID). `state` holds the entry's other times: `modified`, `expires`
+  and `synced` (UTC) for `History`, and `modified` for `MSHist01...`, which Windows keeps there in local time, so it
+  is shown without a `Z`. Entries such as `:Host: example.com` are kept as they are.
+- **download**: one row per entry of a container named `iedownload`, at its AccessedTime: the URL, the path saved to,
+  the referrer and the MIME type from the UTF-16 strings that end its ResponseHeaders. When they cannot be decoded,
+  the row holds the entry's own `iedownload:{GUID}` URL and a note says so. Sizes and states are not decoded.
+
+Times are converted from each browser's clock: Chromium's microseconds since 1601, Firefox's microseconds since 1970,
+Safari's seconds since 2001 and WebCache's FILETIMEs. Databases are read by
 [dissect.database](https://github.com/fox-it/dissect.database), in memory: a browser that was running keeps its
 newest changes in the write-ahead log beside the database (`History-wal`, `places.sqlite-wal`), and when there is
 one its committed frames are applied, as SQLite would on opening it, and a note says so. Nothing is written to disk.
 A file that is not a SQLite database, a table that is damaged (read up to the damage), and a log that cannot be
 applied are named in the notes, and reading carries on. Records SQLite has freed (deleted history) are not
-recovered, and Internet Explorer's `WebCacheV01.dat` is not read yet.
+recovered. A `WebCacheV01.dat` is read with dissect.database's ESE reader, also in memory. Its transaction logs
+(`V01*.log`) are not replayed: a database copied while Windows had it open can lack its newest changes, and when its
+header says it was not shut down cleanly (`dirty shutdown`), a note says so.
+
 ### lnk
 
 List what shortcut (`.lnk`) files say about their targets.

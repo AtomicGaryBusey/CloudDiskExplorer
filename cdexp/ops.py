@@ -609,8 +609,8 @@ BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "ur
 
 def run_browser_history(session, opts, log) -> Result:
     """Browser history (browsers.py): the visits, searches and downloads of every Chromium, Firefox and Safari
-    history database the index has (or those named, or under the folders named), each with its write-ahead log
-    applied in memory; filtered by kind and time as read."""
+    history database and Internet Explorer WebCacheV01.dat the index has (or those named, or under the folders
+    named), each SQLite database with its write-ahead log applied in memory; filtered by kind and time as read."""
     from . import browsers, files
 
     index = session.index
@@ -636,7 +636,7 @@ def run_browser_history(session, opts, log) -> Result:
                 found.setdefault(entry["path"], entry)
     else:
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND name COLLATE NOCASE IN "
-                                    "('History', 'places.sqlite', 'History.db')"):
+                                    "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat')"):
             if browsers.browser_of(row["path"]) is None:
                 continue
             if row["deleted"]:
@@ -669,7 +669,7 @@ def run_browser_history(session, opts, log) -> Result:
             kind, events = browsers.read(data, wal, told, kinds)
             counts["wal_applied"] += any(t.startswith("write-ahead log applied") for t in told)
             browser = browsers.browser_of(path) or {"chromium": "Chromium-based", "firefox": "Firefox",
-                                                    "safari": "Safari"}.get(kind)
+                                                    "safari": "Safari", "webcache": "Internet Explorer"}.get(kind)
             folder = path.rsplit("/", 1)[0]
             for e in events:
                 counts["events"] += 1
@@ -677,8 +677,8 @@ def run_browser_history(session, opts, log) -> Result:
                         before is not None and (e.time_ns is None or e.time_ns >= before):
                     continue
                 counts["shown"] += 1
-                yield {"browser": browser, "user": browsers.user_of(path), "profile": folder.rsplit("/", 1)[-1],
-                       "database": path, "kind": e.kind,
+                yield {"browser": browser, "user": e.user or browsers.user_of(path),
+                       "profile": folder.rsplit("/", 1)[-1], "database": path, "kind": e.kind,
                        "time": cli._time_full(e.time_ns, nine=True)[:-4] + "Z" if e.time_ns is not None else None,
                        "url": e.url, "title": e.title, "search_terms": e.search_terms, "visit_count": e.visit_count,
                        "typed": e.typed, "transition": e.transition, "visit_id": e.visit_id,

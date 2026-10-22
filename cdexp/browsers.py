@@ -1,5 +1,6 @@
 """Browser history: the visits, searches and downloads in Chromium's History (Chrome, Edge, Brave, ...), Firefox's
-places.sqlite and Safari's History.db, as one row per event.
+places.sqlite, Safari's History.db and Internet Explorer's WebCacheV01.dat (IE 10 and 11, and Edge before it was
+Chromium), as one row per event.
 
 Each database is read by dissect.database (Fox-IT, Apache-2.0), which reads SQLite pages from a file object and,
 given the write-ahead log beside the database (DB-wal), takes each page from the log's last valid commit that holds
@@ -20,25 +21,44 @@ Schemas (the tables and columns read):
 - Safari History.db: history_items (id, url, visit_count), history_visits (id, history_item, visit_time, title,
   redirect_source).
 
-Times: Chromium's are microseconds since 1601 (WebKit/FILETIME epoch), Firefox's microseconds since 1970 (PRTime),
-Safari's seconds since 2001 (Mac absolute time, a double); all are UTC.
+- Internet Explorer WebCacheV01.dat (an ESE database, read by dissect.database's ESE reader): Containers
+  (ContainerId, Name, Directory, PartitionId) names each Container_N table. Those named History (and the daily and
+  weekly MSHist01... ones) hold the visits: Url ("Visited: USER@URL", or ":YYYYMMDDYYYYMMDD: USER@URL" in MSHist),
+  AccessedTime, ModifiedTime, ExpiryTime, SyncTime, AccessCount, EntryId and ResponseHeaders, a serialized property
+  store (1SPS) whose FMTID_InternetSite property 16 is the page's title. Those named iedownload hold the downloads:
+  ResponseHeaders ends in UTF-16 strings (referrer, MIME type, cache path, URL, saved path). The mapping follows
+  dissect.target's WebCache plugin (Fox-IT, AGPL-3.0, dissect/target/plugins/apps/browser/iexplore.py at commit
+  b983c57245d9e5c09822a59ebe29f0311827205d); the code here is written anew, and adds titles, the MSHist containers and
+  the other times.
 
-Records SQLite has freed (deleted history) are not recovered: dissect.database reads the b-trees only.
+Times: Chromium's are microseconds since 1601 (WebKit/FILETIME epoch), Firefox's microseconds since 1970 (PRTime),
+Safari's seconds since 2001 (Mac absolute time, a double), WebCache's FILETIMEs (100 ns since 1601); all are UTC,
+except the ModifiedTime of an MSHist container's entry, which is local time.
+
+Records SQLite has freed (deleted history) are not recovered: dissect.database reads the b-trees only. Nor are ESE
+transaction logs (V01*.log) replayed: a WebCache copied while its database was open (dirty shutdown) can lack its
+newest changes, and a note says when its header says so.
 """
 
 from __future__ import annotations
 
+import datetime
 import io
 import json
 import re
 from dataclasses import dataclass
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
+ESE_MAGIC = b"\xef\xcd\xab\x89"     # ulMagic, at offset 4 of an ESE database's header
 MAX_DATABASE = 1 << 30          # bytes: a larger database (or log) is not read into memory
 MAX_TABLE_ROWS = 2_000_000      # rows read from one table, at most
 WEBKIT_EPOCH = 11_644_473_600   # seconds from 1601-01-01 to 1970-01-01
 MAC_EPOCH = 978_307_200         # seconds from 1970-01-01 to 2001-01-01
 KINDS = ("visit", "search", "download")
+ESE_STATES = {1: "just created", 2: "dirty shutdown", 3: "clean shutdown", 4: "being converted", 5: "force detach"}
+FMTID_INTERNET_SITE = bytes.fromhex("a114020000000000c000000000000046")     # {000214A1-0000-0000-C000-000000000046}
+PID_INTSITE_TITLE = 16
+VT_LPWSTR = 0x1F
 
 # The core of a Chromium page transition (its low byte), and its qualifier bits (ui/base/page_transition_types.h)
 CORE_TRANSITIONS = ["LINK", "TYPED", "AUTO_BOOKMARK", "AUTO_SUBFRAME", "MANUAL_SUBFRAME", "GENERATED",
@@ -58,7 +78,7 @@ CHROMIUM_VENDORS = [("/microsoft/edge", "Edge"), ("/microsoft edge", "Edge"), ("
                     ("/google/chrome", "Chrome"), ("/google-chrome", "Chrome"), ("/bravesoftware/", "Brave"),
                     ("/chromium/", "Chromium"), ("/opera software/", "Opera"), ("/com.operasoftware.", "Opera"),
                     ("/.config/opera", "Opera"), ("/vivaldi/", "Vivaldi")]
-NAMES = ("History", "places.sqlite", "History.db")
+NAMES = ("History", "places.sqlite", "History.db", "WebCacheV01.dat")
 USER = re.compile(r"^/(?:users|documents and settings|home)/([^/]+)/", re.IGNORECASE)
 
 
@@ -81,6 +101,7 @@ class Event:
     end_ns: int | None = None
     referrer: str | None = None
     mime_type: str | None = None
+    user: str | None = None         # the account the record names (WebCache's Visited: USER@), when it names one
 
 
 def browser_of(path: str) -> str | None:
@@ -93,6 +114,8 @@ def browser_of(path: str) -> str | None:
         return "Thunderbird" if "/thunderbird/" in lower else "Firefox"
     if name == "history.db" and "/library/safari/" in lower:
         return "Safari"
+    if name == "webcachev01.dat":
+        return "Internet Explorer"
     return None
 
 
@@ -135,6 +158,25 @@ def unix_or_webkit_ns(value) -> int | None:
     if not value:
         return None
     return value * 1_000_000_000 if value < 1 << 34 else webkit_ns(value)
+
+
+def filetime_ns(value) -> int | None:
+    """A FILETIME (100 ns since 1601), as ns since 1970; 0 (never) and values past the year 9999 are None."""
+    value = _int(value)
+    return None if not value or value < 0 or value > 2_650_467_743_999_999_999 else (
+        value - WEBKIT_EPOCH * 10_000_000) * 100
+
+
+def iso_ns(ns: int | None) -> str | None:
+    """ns since 1970 as 2024-03-01T12:00:00.000000Z (None stays None)."""
+    if ns is None:
+        return None
+    seconds, rest = divmod(ns, 1_000_000_000)
+    try:
+        when = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return when.strftime("%Y-%m-%dT%H:%M:%S") + f".{rest // 1000:06d}Z"
 
 
 def transition_name(value) -> str | None:
@@ -216,14 +258,16 @@ def family(db) -> str | None:
 def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple[str | None, list[Event]]:
     """The events of one history database (and its log), sorted by time, and which kind of history it is. What
     cannot be read goes in `notes`; nothing raises."""
-    db = open_database(data, wal, notes)
-    if db is None:
+    if data[4:8] == ESE_MAGIC:
+        db, kind = open_webcache(data, notes), "webcache"
+    else:
+        db = open_database(data, wal, notes)
+        kind = family(db) if db is not None else None
+        if db is not None and kind is None:
+            notes.append("no browser history tables (urls and visits, moz_places, history_items) could be read")
+    if db is None or kind is None:
         return None, []
-    kind = family(db)
-    if kind is None:
-        notes.append("no browser history tables (urls and visits, moz_places, history_items) could be read")
-        return None, []
-    reader = {"chromium": _chromium, "firefox": _firefox, "safari": _safari}[kind]
+    reader = {"chromium": _chromium, "firefox": _firefox, "safari": _safari, "webcache": _webcache}[kind]
     events = []
     try:
         events = list(reader(db, notes, set(kinds)))
@@ -235,7 +279,8 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple
     return kind, events
 
 
-TEXT_FIELDS = ("url", "title", "search_terms", "transition", "download_path", "state", "referrer", "mime_type")
+TEXT_FIELDS = ("url", "title", "search_terms", "transition", "download_path", "state", "referrer", "mime_type",
+               "user")
 NUMBER_FIELDS = ("visit_count", "typed", "visit_id", "from_visit", "received_bytes", "total_bytes")
 
 
@@ -338,3 +383,155 @@ def _safari(db, notes, kinds):
                     visit_count=item.get("visit_count"), visit_id=v.get("id"),
                     from_visit=v.get("redirect_source") or None,
                     transition="REDIRECT_SOURCE" if v.get("redirect_destination") else None)
+
+
+# -- Internet Explorer WebCacheV01.dat (ESE) ----------------------------------------------------------------
+
+WEBCACHE_URL = re.compile(r"^(?:Visited|:\d{16}):\s*([^@]*)@(.*)$", re.DOTALL)
+WINDOWS_PATH = re.compile(r"^(?:[A-Za-z]:\\|\\\\)")
+WEBCACHE_COLUMNS = ("EntryId", "Url", "AccessCount", "AccessedTime", "ModifiedTime", "ExpiryTime", "SyncTime",
+                    "ResponseHeaders")
+
+
+def open_webcache(data: bytes, notes: list[str]):
+    """The ESE database (dissect.database) over the bytes, or None with a note. A header that does not say the
+    database was shut down cleanly is noted too, as its transaction logs are not replayed."""
+    from dissect.database.ese import ESE
+
+    try:
+        db = ESE(io.BytesIO(data))
+        db.table("Containers")
+    except Exception as exc:
+        notes.append(f"not readable as a WebCache (ESE) database: {type(exc).__name__}: {exc}"[:300])
+        return None
+    state = _int(getattr(db.header, "dbstate", None))
+    if state != 3:
+        notes.append(f"ESE database state: {ESE_STATES.get(state, f'state {state}')}; its transaction logs "
+                     f"(V01*.log) are not replayed, so its newest changes may be missing")
+    return db
+
+
+def _ese_rows(table, columns, notes: list[str]) -> list[dict]:
+    """The named columns of a table's records as dicts (a column the table lacks is None), up to any damage."""
+    out = []
+    name = getattr(table, "name", "?")
+    try:
+        have = [c for c in columns if c in set(table.column_names)]
+        for record in table.records():
+            if len(out) >= MAX_TABLE_ROWS:
+                notes.append(f"table {name}: only the first {MAX_TABLE_ROWS} rows read")
+                break
+            row = dict.fromkeys(columns)
+            for column in have:
+                try:
+                    row[column] = record.get(column)
+                except Exception:
+                    pass        # one damaged value (a long value whose page is gone, ...) leaves its column empty
+            out.append(row)
+    except RecursionError:
+        notes.append(f"table {name}: its b-tree loops; {len(out)} row(s) read")
+    except Exception as exc:
+        notes.append(f"table {name}: damaged after {len(out)} row(s) ({type(exc).__name__}: {exc})"[:300])
+    return out
+
+
+def _text(value) -> str | None:
+    if isinstance(value, (bytes, bytearray)):
+        value = bytes(value).decode("utf-16-le", "replace")
+    return value.rstrip("\x00") if isinstance(value, str) else None
+
+
+def webcache_url(value) -> tuple[str | None, str | None]:
+    """A History entry's Url as (url, user): "Visited: USER@URL" and MSHist's ":YYYYMMDDYYYYMMDD: USER@URL" lose
+    their prefix; anything else is kept whole, with no user."""
+    text = _text(value)
+    if not text:
+        return None, None
+    found = WEBCACHE_URL.match(text)
+    return (found.group(2), found.group(1) or None) if found else (text, None)
+
+
+def property_title(blob) -> str | None:
+    """The page title in a History entry's ResponseHeaders: a serialized property store ("1SPS", MS-PROPSTORE) whose
+    FMTID_InternetSite storage holds PID_INTSITE_TITLE (16) as a VT_LPWSTR. None when it is not there."""
+    if not isinstance(blob, (bytes, bytearray)):
+        return None
+    blob = bytes(blob)
+    at = 4 if blob[8:12] == b"1SPS" else 0      # the store's own size, when it comes first
+    while at + 24 <= len(blob):                 # storages: size, "1SPS", FMTID, then values; size 0 ends them
+        size = int.from_bytes(blob[at:at + 4], "little")
+        if size < 24 or at + size > len(blob) or blob[at + 4:at + 8] != b"1SPS":
+            return None
+        if blob[at + 8:at + 24] == FMTID_INTERNET_SITE:
+            pos, end = at + 24, at + size
+            while pos + 4 <= end:               # values: size, id, a reserved byte, type and padding, data
+                vsize = int.from_bytes(blob[pos:pos + 4], "little")
+                if vsize < 13 or pos + vsize > end:
+                    break
+                pid = int.from_bytes(blob[pos + 4:pos + 8], "little")
+                vtype = int.from_bytes(blob[pos + 9:pos + 11], "little")
+                if pid == PID_INTSITE_TITLE and vtype == VT_LPWSTR and vsize >= 17:
+                    chars = int.from_bytes(blob[pos + 13:pos + 17], "little")
+                    raw = blob[pos + 17:min(pos + 17 + 2 * chars, pos + vsize)]
+                    return raw.decode("utf-16-le", "replace").split("\x00", 1)[0] or None
+                pos += vsize
+        at += size
+    return None
+
+
+def download_strings(blob) -> dict | None:
+    """What an iedownload entry's ResponseHeaders ends with: UTF-16 strings, the referrer, MIME type, cache path, URL
+    and the path saved to (the last five, as dissect.target reads them). None when they do not look like that."""
+    if not isinstance(blob, (bytes, bytearray)) or len(blob) < 10:
+        return None
+    blob = bytes(blob)
+    parts = blob[:len(blob) & ~1].decode("utf-16-le", "replace").split("\x00")
+    while parts and not parts[-1]:
+        parts.pop()
+    if len(parts) < 5:
+        return None
+    referrer, mime, _cache, url, path = parts[-5:]
+    if "://" not in url and not url.lower().startswith("file:") or not WINDOWS_PATH.match(path):
+        return None
+    return {"url": url, "path": path, "mime_type": mime if "/" in mime else None,
+            "referrer": referrer if "://" in referrer else None}
+
+
+def _webcache(db, notes, kinds):
+    containers = _ese_rows(db.table("Containers"), ("ContainerId", "Name", "PartitionId"), notes)
+    for c in sorted(containers, key=lambda c: _int(c["ContainerId"]) or 0):
+        cid, name = _int(c["ContainerId"]), _text(c["Name"]) or ""
+        lower = name.lower()
+        history = lower == "history" or lower.startswith("mshist")
+        if cid is None or not (history and "visit" in kinds or lower == "iedownload" and "download" in kinds):
+            continue
+        try:
+            table = db.table(f"Container_{cid}")
+        except Exception:
+            notes.append(f"container {cid} ({name}): no table Container_{cid}")
+            continue
+        where = f"{name} (container {cid}, partition {_text(c['PartitionId']) or '?'})"
+        for r in _ese_rows(table, WEBCACHE_COLUMNS, notes):
+            accessed = filetime_ns(r["AccessedTime"])
+            if history:
+                url, user = webcache_url(r["Url"])
+                if url is None:
+                    continue
+                if lower == "history":
+                    times = [("modified", filetime_ns(r["ModifiedTime"])), ("expires", filetime_ns(r["ExpiryTime"])),
+                             ("synced", filetime_ns(r["SyncTime"]))]
+                    state = "; ".join(f"{label} {iso_ns(t)}" for label, t in times if t is not None) or None
+                else:       # in the daily and weekly containers, ModifiedTime is local time
+                    modified = iso_ns(filetime_ns(r["ModifiedTime"]))
+                    state = f"modified {modified[:-1]} (local time)" if modified else None
+                yield Event("visit", accessed, url=url, title=property_title(r["ResponseHeaders"]),
+                            visit_count=r["AccessCount"], transition=where, visit_id=r["EntryId"], state=state,
+                            user=user)
+            else:
+                found = download_strings(r["ResponseHeaders"])
+                if found is None:
+                    notes.append(f"{where}: entry {r['EntryId']}: its download data could not be decoded")
+                    found = {"url": _text(r["Url"])}
+                yield Event("download", accessed, url=found.get("url"), download_path=found.get("path"),
+                            referrer=found.get("referrer"), mime_type=found.get("mime_type"), transition=where,
+                            visit_id=r["EntryId"])

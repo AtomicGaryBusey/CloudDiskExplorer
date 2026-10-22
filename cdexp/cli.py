@@ -4490,10 +4490,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("browser-history", cmd_browser_history,
                      "browser history: one row per visit, search and download in Chrome, Edge and other Chromium "
                      "History files, Firefox places.sqlite and Safari History.db (with each write-ahead log applied "
-                     "in memory); every profile under every user folder unless paths are given")
+                     "in memory), and Internet Explorer's WebCacheV01.dat (visits and downloads); every profile "
+                     "under every user folder unless paths are given")
     p.add_argument("path", nargs="*", metavar="PATH", help="a history database, or a folder for every History, "
-                                                           "places.sqlite and History.db under it (default: every "
-                                                           "profile the index has)")
+                                                           "places.sqlite, History.db and WebCacheV01.dat under it "
+                                                           "(default: every profile the index has)")
     p.add_argument("--kind", dest="kinds", action="append", choices=["visit", "search", "download"],
                    help="only this kind of event (repeatable)")
     p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says "

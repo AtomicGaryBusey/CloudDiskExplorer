@@ -2,9 +2,17 @@
 
 The databases are made here with Python's sqlite3, with the tables and columns the browsers create (Chromium's
 history_database.cc and download_database.cc, Firefox's nsPlacesTables.h, Safari's History.db as it is on macOS 14),
-a few rows each, at known times."""
+a few rows each, at known times.
 
+tests/fixtures/webcache-dissect.dat.xz is WebCacheV01.dat from dissect.target's own tests
+(tests/_data/plugins/apps/browser/iexplore/WebCacheV01.dat.gz, Fox-IT, AGPL-3.0), recompressed with xz: Internet
+Explorer 11's WebCache of a Windows 10 test machine, user John, on 2023-02-24 (the only ESE database here; nothing on
+macOS writes one)."""
+
+import lzma
+import random
 import shutil
+from pathlib import Path
 import sqlite3
 import types
 
@@ -18,6 +26,7 @@ UNIX = 1709294400
 WEBKIT = (UNIX + 11644473600) * 1_000_000
 PRTIME = UNIX * 1_000_000
 MAC = UNIX - 978307200
+FIXTURES = Path(__file__).parent / "fixtures"
 
 CHROME_SCHEMA = """
 CREATE TABLE urls(id INTEGER PRIMARY KEY AUTOINCREMENT,url LONGVARCHAR,title LONGVARCHAR,visit_count INTEGER DEFAULT 0
@@ -331,6 +340,110 @@ def test_gui_kind_and_feature():
     for bad in ({"kinds": ["cookie"]}, {"kinds": "visit"}, {"after": "yesterday"}, {"path": 3}):
         with pytest.raises(ApiError):
             analysis.Analyses._options("browser-history", bad)
+
+
+WEBCACHE = "/Users/John/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat"
+
+
+def _webcache() -> bytes:
+    return lzma.decompress((FIXTURES / "webcache-dissect.dat.xz").read_bytes())
+
+
+def test_internet_explorer_webcache():
+    """dissect.target's WebCacheV01.dat: IE 11 on Windows 10, user John, 2023-02-24; its History containers hold the
+    41 entries dissect.target's own test counts, and its iedownload container the one download it checks."""
+    notes = []
+    kind, events = browsers.read(_webcache(), None, notes)
+    assert kind == "webcache" and notes == []
+    visits = [e for e in events if e.kind == "visit"]
+    assert len([e for e in visits if e.transition.startswith("History ")]) == 41
+    assert len([e for e in visits if e.transition.startswith("MSHist01")]) == 18
+    assert {e.user for e in visits} == {"John"} and all(not e.url.startswith("Visited:") for e in visits)
+    search = next(e for e in visits if e.visit_id == 22 and e.transition.startswith("History (container 2,"))
+    assert search.url == ("https://www.bing.com/search?q=download+archlinux+iso&src=IE-SearchBox&FORM=IESR4A"
+                          "&pc=EUPP_")
+    assert (search.title, search.visit_count) == ("download archlinux iso - Zoeken", 7)
+    assert search.transition == "History (container 2, partition M)"
+    assert browsers.iso_ns(search.time_ns) == "2023-02-24T13:35:06.668202Z"
+    assert search.state == ("modified 2023-02-24T13:35:06.652723Z; expires 2023-03-22T13:27:57.156517Z; "
+                            "synced 2023-02-24T13:35:06.668202Z")
+    daily = next(e for e in visits if e.url == "https://github.com/fox-it/dissect" and e.transition.startswith("MSHist"))
+    assert daily.state == "modified 2023-02-24T14:34:43.063000 (local time)"    # an hour ahead of UTC: CET
+    assert browsers.iso_ns(daily.time_ns) == "2023-02-24T13:34:43.063167Z"
+    download, = [e for e in events if e.kind == "download"]
+    assert (download.url, download.download_path, download.referrer, download.mime_type) == (
+        "https://mirror.cj2.nl/archlinux/iso/2023.02.01/archlinux-2023.02.01-x86_64.iso",
+        r"C:\Users\John\Downloads\archlinux-2023.02.01-x86_64.iso", "https://mirror.cj2.nl/archlinux/iso/2023.02.01/",
+        "application/octet-stream")
+    assert browsers.iso_ns(download.time_ns) == "2023-02-24T13:38:04.225983Z"
+    assert [e.kind for e in browsers.read(_webcache(), None, [], ["download"])[1]] == ["download"]
+    assert browsers.read(_webcache(), None, [], ["search"])[1] == []
+
+
+def test_a_dirty_webcache_is_noted():
+    data = bytearray(_webcache())
+    data[52:56] = (2).to_bytes(4, "little")         # DBFILEHDR.dbstate: dirty shutdown
+    notes = []
+    kind, events = browsers.read(bytes(data), None, notes)
+    assert kind == "webcache" and len(events) == 60
+    assert notes == ["ESE database state: dirty shutdown; its transaction logs (V01*.log) are not replayed, so its "
+                     "newest changes may be missing"]
+
+
+@pytest.mark.parametrize("size", [8, 4096, 65536, 32768 * 5, 32768 * 40])
+def test_a_truncated_or_random_webcache_does_not_raise(size):
+    data = _webcache()
+    notes = []
+    kind, events = browsers.read(data[:size], None, notes)
+    assert isinstance(events, list) and notes
+    noise = bytearray(random.Random(size).randbytes(size))
+    noise[4:8] = browsers.ESE_MAGIC
+    notes = []
+    kind, events = browsers.read(bytes(noise), None, notes)
+    assert events == [] and notes and notes[0].startswith("not readable as a WebCache (ESE) database")
+    damaged = bytearray(data)
+    for i in range(32768 * 4, len(damaged), 11):     # every page after the catalog's first, scribbled on
+        damaged[i] ^= 0x5A
+    kind, events = browsers.read(bytes(damaged), None, [])
+    assert isinstance(events, list)
+
+
+def test_webcache_values():
+    assert browsers.webcache_url("Visited: alice@https://example.com/a@b") == ("https://example.com/a@b", "alice")
+    assert browsers.webcache_url(":2023022420230225: bob@file:///C:/x.html") == ("file:///C:/x.html", "bob")
+    assert browsers.webcache_url("Cookie:carol@example.com/\x00") == ("Cookie:carol@example.com/", None)
+    assert browsers.webcache_url(None) == (None, None) and browsers.webcache_url(b"") == (None, None)
+    assert browsers.filetime_ns(WEBKIT * 10) == UNIX * 10**9 and browsers.filetime_ns(0) is None
+    assert browsers.filetime_ns(-1) is None and browsers.filetime_ns(1 << 63) is None
+    assert browsers.iso_ns(UNIX * 10**9 + 1500) == "2024-03-01T12:00:00.000001Z"
+    title = "Example".encode("utf-16-le") + b"\x00\x00"
+    value = (17 + len(title)).to_bytes(4, "little") + (16).to_bytes(4, "little") + b"\x00\x1f\x00\x00\x00" + \
+        (len(title) // 2).to_bytes(4, "little") + title
+    storage = (24 + len(value)).to_bytes(4, "little") + b"1SPS" + browsers.FMTID_INTERNET_SITE + value
+    assert browsers.property_title(storage) == "Example"
+    assert browsers.property_title((len(storage) + 8).to_bytes(4, "little") + storage + b"\x00" * 4) == "Example"
+    for bad in (None, b"", b"\xff" * 40, storage[:30], storage[:4] + b"2SPS" + storage[8:],
+                b"\xff\xff\xff\xff" + storage[4:]):
+        assert browsers.property_title(bad) is None
+    strings = "\x00".join(["https://ref.example/", "text/plain", r"C:\cache\a[1].txt", "https://ref.example/a.txt",
+                           r"C:\Users\alice\Downloads\a.txt", ""]).encode("utf-16-le")
+    assert browsers.download_strings(b"\x00" * 64 + strings) == {
+        "url": "https://ref.example/a.txt", "path": r"C:\Users\alice\Downloads\a.txt", "mime_type": "text/plain",
+        "referrer": "https://ref.example/"}
+    assert browsers.download_strings(b"\x00" * 64) is None and browsers.download_strings("text") is None
+    assert browsers.download_strings("a\x00b\x00c\x00d\x00e".encode("utf-16-le")) is None
+
+
+def test_the_command_reads_a_webcache(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {WEBCACHE: _webcache(), CHROME: b"not read"})
+    result = ops.run_browser_history(session, _opts(kinds=["download"]), lambda m: None)
+    rows = list(result.rows)
+    assert [(r["browser"], r["user"], r["profile"], r["database"], r["kind"], r["time"]) for r in rows] == [
+        ("Internet Explorer", "John", "WebCache", WEBCACHE, "download",
+         "2023-02-24T13:38:04.225983Z")]
+    rows = list(ops.run_browser_history(session, _opts(path=["/users/john"]), lambda m: None).rows)
+    assert len(rows) == 60 and {r["browser"] for r in rows} == {"Internet Explorer"}
+    assert browsers.browser_of(WEBCACHE) == "Internet Explorer"
 
 
 def test_the_cli_parses_the_command():
