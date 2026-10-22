@@ -4433,6 +4433,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says "
                                                    "otherwise)")
     p.add_argument("--before", metavar="TIME", help="only events before this ISO 8601 time")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
     p = disk_command("lnk", cmd_lnk, "shortcut (.lnk) files: the target's path, arguments, working folder, times and "
                                      "size, the volume (type, serial, label) or network share, and the machine it "
                                      "was on (NetBIOS name, MAC from its tracking ID), with the .lnk file's own times")
@@ -4455,12 +4458,18 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                  "in the shell item")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT or UsrClass.dat, or a folder for every one "
                                                            "under it (default every user's)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
     p = disk_command("exif", cmd_exif, "EXIF and GPS from photos: one row per file (camera make and model, software, "
                                        "when it was taken, digitized and changed, GPS latitude and longitude in "
                                        "decimal degrees, altitude, GPS time in UTC, map datum, orientation, size); "
                                        "times without an offset are the camera's local clock")
     p.add_argument("path", nargs="+", metavar="PATH", help="an image file, or a folder for every image under it (by "
                                                            "extension, or by its first bytes), deleted ones too")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
     p = disk_command("prefetch", cmd_prefetch, "Windows Prefetch files (.pf, XP to 11, compressed or not): one row "
                                                "per file: the executable, its run count, up to eight last run "
                                                "times, the volumes and the files it loaded")

@@ -5,6 +5,17 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Windows program execution: prefetch, UserAssist, Shimcache, Amcache
+- **Added:** `cdexp prefetch` (analysis and feature `prefetch`): Windows Prefetch files from XP to 11, MAM-compressed
+  or not, one row per file with the executable, prefetch hash, version, run count, up to eight last run times,
+  volumes (serial, creation time, device path) and the files it loaded. Ported from dissect.target and corrected
+  against libscca's documentation: version 17's run count and run time, version 26 (Windows 8/8.1) added, and
+  Windows 10's 212-byte header layout. `cdexp execution` (analysis and feature `execution`): UserAssist from every
+  NTUSER.DAT, the Shimcache in its order (XP to 11, including formats upstream lacks), and Amcache.hve's files with
+  SHA-1, with transaction logs replayed; `--source` chooses. On the Hacking Case: Cain, Ethereal, NetStumbler,
+  Look@LAN and mIRC with run counts agreeing between prefetch and UserAssist; on the Africa DFIR Windows 10 image,
+  232 compressed prefetch files including the Tor Browser installer (the MCP server's round 13).
+
 ### Linux: logins, accounts, ext owner and mode
 - **Added:** `cdexp logins` (analysis and feature `logins`): utmp, wtmp and btmp records (logins, logouts, boots,
   failed logins: user, terminal, host, IPv4 or IPv6 address, UTC time) and each account's last login from lastlog
