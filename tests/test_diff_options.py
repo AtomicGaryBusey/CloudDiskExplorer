@@ -193,3 +193,39 @@ def test_hash_says_what_it_did_with_each_row(tmp_path, monkeypatch):
     assert "[hash: not hashed: sizes differ]" in "".join(result.renderers["txt"](rows, result.summary))
     _, rows, _ = _diff(_session(a, "ext", "a"), _session(b, "ext", "b"))
     assert all("hash" not in r for r in rows)                                 # without --hash: no such field
+
+
+def test_made_and_moved_between_them(tmp_path, monkeypatch):
+    """A file made after A and moved before B leaves a deleted entry B has and A does not: on FAT and exFAT that and
+    the added file are one move (MCP rounds 7 and 11: usb-0716's four PDFs, made in the root and moved into
+    "NGDC things", showed as added plus "made and deleted between them")."""
+    a = _index(tmp_path / "a", [("/kept.txt", "file", 5, 1, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/kept.txt", "file", 5, 1, SEC, SEC, 0),
+                                ("/NGDC things", "dir", 0, 2, None, None, 0),
+                                ("/NGDC things/s1.pdf", "file", 189553, 3, 7 * SEC, 6 * SEC, 0),
+                                ("/s1.pdf", "file", 189553, 4, 7 * SEC, 6 * SEC, 1),
+                                ("/NGDC things/sr.pdf", "file", 64529, 5, 8 * SEC, 8 * SEC, 0),
+                                ("/sr.pdf", "file", 64529, 6, 9 * SEC, 8 * SEC, 1),       # created time differs
+                                ("/brief.txt", "file", 2, 7, SEC, SEC, 1)])
+    changes, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), deleted=True)
+    assert ("moved", "/NGDC things/s1.pdf", "/s1.pdf") in changes
+    assert next(r for r in rows if r["change"] == "moved")["detail"] == (
+        "same created time and size; the old one is a deleted entry in B, not in A: made and moved between them")
+    assert ("added", "/NGDC things/sr.pdf", None) in changes and ("deleted", "/sr.pdf", None) in changes
+    assert ("deleted", "/brief.txt", None) in changes
+    # With --hash the deleted entry's contents are read from B, where it is: the same contents make it a move.
+    contents = {("b", "/sr.pdf"): b"pdf", ("b", "/NGDC things/sr.pdf"): b"pdf"}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[(volume.label, row["path"])]]))
+    changes, rows, _ = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), deleted=True, hash=True)
+    assert ("moved", "/NGDC things/sr.pdf", "/sr.pdf") in changes
+    assert ("deleted", "/brief.txt", None) in changes
+
+
+def test_a_modified_disk_image_says_to_diff_inside_it(tmp_path):
+    a = _index(tmp_path / "a", [("/VM.vmdk", "file", 100, 1, SEC, SEC, 0), ("/notes.txt", "file", 1, 2, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/VM.vmdk", "file", 200, 1, SEC, 9 * SEC, 0), ("/notes.txt", "file", 2, 2, SEC, SEC, 0)])
+    _, rows, _ = _diff(_session(a), _session(b))
+    detail = {r["path"]: r["detail"] for r in rows}
+    assert detail["/VM.vmdk"].endswith("; a disk image: diff what is inside it with inner:DISK_A#/VM.vmdk "
+                                       "inner:DISK_B#/VM.vmdk")
+    assert "disk image" not in detail["/notes.txt"]

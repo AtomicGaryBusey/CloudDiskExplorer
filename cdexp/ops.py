@@ -1524,6 +1524,8 @@ DIFF_CHANGES = ("added", "removed", "modified", "moved", "deleted")
 # File systems whose record numbers stay with a file when it moves (an MFT segment, an inode, a catalog ID); on FAT and
 # exFAT the ref is a directory entry's place, which another file can take.
 STABLE_REFS = {"ntfs", "refs", "ext", "xfs", "apfs", "hfs"}
+# A modified file with one of these names is a disk image `inner:` can open: diff inside it too.
+INNER_IMAGES = (".vmdk", ".vhd", ".vhdx", ".e01", ".dd", ".img", ".raw", ".iso", ".dmg")
 
 
 def run_diff(a, b, opts, log=lambda message: None) -> Result:
@@ -1689,15 +1691,19 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                         hashed[id(after)] = "differs"
                     else:
                         hashed[id(after)] = "same"
+                if what and after["kind"] == "file" and after["name"].lower().endswith(INNER_IMAGES):
+                    what.append(f"a disk image: diff what is inside it with inner:DISK_A#{before['path']} "
+                                f"inner:DISK_B#{after['path']}")
                 if what:
                     changes.append(("modified", after, "; ".join(what + ([note] if note else []))))
 
     # Files that left one path and appeared at another: the same record (where record numbers survive), or the same
     # creation time and size, or with --hash the same contents. Only a one-to-one match counts.
     # A file that left one path: removed, or (with --deleted) left there as a deleted entry, as copying it elsewhere
-    # and deleting it does.
+    # and deleting it does, or as moving it does on FAT and exFAT. A deleted entry A does not have is a file made
+    # and moved between them (usb-0716's PDFs: made in the root after A, then moved into a folder).
     removed = [c for c in changes if c[1]["kind"] == "file" and (c[0] == "removed" or (
-        c[0] == "deleted" and c[2].startswith("live in A")))]
+        c[0] == "deleted" and c[2].startswith(("live in A", "not in A"))))]
     added = [c for c in changes if c[0] == "added" and c[1]["kind"] == "file" and not c[2]]
     moves = []
     used = set()
@@ -1710,7 +1716,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         if not found and row["btime"] is not None:
             found, how = [c for c in candidates if c[1]["btime"] == row["btime"]], "same created time and size"
         if not found and hashing and candidates and len(candidates) <= 16:
-            mine = digest(a, row)
+            mine = digest(b if gone[0] == "deleted" else a, row)   # a deleted row is B's
             found = [c for c in candidates if mine is not None and digest(b, c[1]) == mine]
             how = "same contents (SHA-256) and size"
         if len(found) == 1:
@@ -1722,7 +1728,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         changes.remove(gone)
         changes.remove(arrived)
         if gone[0] == "deleted":
-            how += "; the old one is a deleted entry in B"
+            how += "; the old one is a deleted entry in B" + (
+                ", not in A: made and moved between them" if gone[2].startswith("not in A") else "")
         changes.append(("moved", arrived[1], how, gone[1]["path"]))
     for source, target in sorted(moved_dirs.items()):
         row = next(r for r in new[target] if r["kind"] == "dir")

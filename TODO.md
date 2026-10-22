@@ -72,6 +72,13 @@ maintainer's (the project owner's) decision first.
   Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
   Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
   have it).
+- **The MCP server's real-world round 11 (2026-10-22).** 1. (done: diff pairs a file made and moved between them,
+  usb-0716's PDFs); 2. exFAT's cluster heap offset (and FAT's data area start) in volinfo, or owner taking a cluster
+  number; 3. check-disk to say which file system is likely newer (rm#2: the partition, aligned at 64 KiB, came after
+  the FAT32 at 16384); 4. fat-orphans' free-cluster count against FSInfo's (rm#2: 243,384 against 243,697), with the
+  reason; 5. check-image's "no indexed file's data" to cover udf-history's recovered files, or say they were not
+  checked; 6. exFAT local times when the volume's writers are known (usb-0716: both at UTC-04:00); 7. (done: diff
+  says a modified disk image can be diffed inside).
 - **The MCP server's eval round 10 (2026-10-21).** 1. (done: owner on UDF names the volume's structures and tells free
   space by the space bitmap); 2-3. (done: fat-orphans' path and name from a listing
   orphan, and its coverage); 4. (done: check-disk names unlisted file systems' boot sectors, their
@@ -90,8 +97,8 @@ maintainer's (the project owner's) decision first.
   against its container file's mtime on the host (clock skew).
 - **The MCP server's eval round 7 (2026-10-21).** Done: the file-type column with an extension-mismatch flag, sha256
   and data_runs on fat-orphans and udf-history rows, and fat-orphans' progress. New and open: 1. recovered files as
-  entries the file routes take (@N-style refs for fat-orphans/udf-history rows); 3. diff to pair a "made and deleted between them"
-  row with an added one of the same btime and size as a move (usb-0716's Stamp PDFs); 4. a coverage note when a
+  entries the file routes take (@N-style refs for fat-orphans/udf-history rows); 3. (done in round 11: diff pairs a "made and deleted
+  between them" row with an added one as a move); 4. a coverage note when a
   directory lists empty or its first cluster is free (exFAT $RIJCV9H); 5. place check-image/check-disk ranges in the
   file system (the owner-of-offset lookup is done: `cdexp owner`; check-disk and check-image could call it); 6. decode FAT directory entries at an offset (carving); 7. labels'
   raw bytes in hex in volinfo (rm#2's "IAMAN $_@").

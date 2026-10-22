@@ -2445,7 +2445,14 @@ MFT record can carry another file's number.
 **Deleted entries.** With `--deleted`, deleted entries are read on both sides. A file live in A that B has only as a
 deleted entry is `deleted` (`live in A, deleted in B`); a deleted entry in B that A does not have was made and deleted
 between the two (`not in A: made and deleted between them`). A path deleted on both sides is not listed. Without the
-option, deleted entries are left out on both sides.
+option, deleted entries are left out on both sides. Either kind of deleted entry can be the old place of a move: on
+FAT and exFAT a move leaves the old entry deleted, so a file made after A and moved before B is `moved` with `the old
+one is a deleted entry in B, not in A: made and moved between them` (Digital Corpora's NGDC drive, 2012-07-03 against
+2012-07-16: four PDFs made in the root and moved into `NGDC things`).
+
+A modified file named as a disk image (`.vmdk`, `.vhd`, `.vhdx`, `.e01`, `.dd`, `.img`, `.raw`, `.iso`, `.dmg`) says
+so, with the [`inner:`](#the-disk-argument) sources that diff what is inside it: `a disk image: diff what is inside it
+with inner:DISK_A#/VM.vmdk inner:DISK_B#/VM.vmdk`.
 
 A shadow copy against the live volume (the test fixture `history.vhd`, on which a script made and deleted files
 between and after its shadow copies), lines shortened:

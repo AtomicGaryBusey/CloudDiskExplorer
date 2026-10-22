@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### diff: files made and moved between the two, and disk images inside
+- **Added:** with `--deleted`, a deleted entry in B that A does not have can be the old place of a move: a file made
+  after A and moved before B is `moved` (`... not in A: made and moved between them`), not `added` plus `deleted`.
+  On NGDC usb-0703 against usb-0716 the four PDFs moved into `NGDC things` are now moves (the MCP server's rounds 7
+  and 11).
+- **Added:** a modified file named as a disk image says how to diff what is inside it (`inner:DISK_A#PATH
+  inner:DISK_B#PATH`; round 11).
+- **Fixed:** with `--hash`, a file left as a deleted entry in B was hashed by reading volume A; it is read from B.
+
 ### Windows XP's wireless networks
 - **Added:** `network` (and the API's `network` route) reads Windows XP's preferred wireless networks from Wireless
   Zero Configuration (`WZCSVC\Parameters\Interfaces\{GUID}\Static#NNNN`, `ActiveSettings`) as `profiles` with
