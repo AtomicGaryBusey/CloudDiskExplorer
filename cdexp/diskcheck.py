@@ -412,6 +412,18 @@ def later_text(later: list[dict]) -> str:
     return "; ".join(proven)
 
 
+def _fill(sector: bytes) -> str | None:
+    """A sector of one short pattern repeated (1 to 16 bytes): a fill or wipe, not data. Erased flash reads as FF;
+    which tool wrote another pattern is not known here (the region's first bytes show it)."""
+    for period in (1, 2, 4, 8, 16):
+        if sector == sector[:period] * (len(sector) // period):
+            if not sector.strip(b"\xff"):
+                return "fill: FF bytes (erased flash or a wipe), no data"
+            # One name for every pattern, so a run of sectors filled in turn (rm#2: cc 33 and c3) is one region
+            return "fill: each sector one short byte pattern repeated, no data (a tool's fill or wipe pattern)"
+    return None
+
+
 def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition: dict, bitlocker: dict,
               boots: Boots | None = None) -> list[Region]:
     """Name what a written run outside the partitions holds, sector by sector; the rest is unexplained. The run
@@ -468,6 +480,8 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
                 kind = GRUB
             elif boots is not None and (named := boots.name(offset, sector)):
                 kind = named
+            elif (fill := _fill(sector)) is not None:
+                kind = fill
             _append(out, Region(offset, offset + len(sector), kind or "unexplained",
                                 len(sector) - sector.count(0), sector[:32]))
         position += len(data)

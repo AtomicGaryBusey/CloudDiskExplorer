@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-disk names fills
+- **Added:** sectors of one short byte pattern repeated are named a fill, not left unexplained; rm#2's 1 MiB of
+  alternating `cc 33` and `c3` sectors is one region, and the disk has no unexplained region left (the MCP server's
+  round 12).
+
 ### volinfo: when the FAT label entry was written
 - **Added:** `label_written_local`, the root directory's label entry's time (local, no zone): on rm#2 the only trace
   of when the stick was formatted, 2015-03-24 17:02:36 (the MCP server's round 12).

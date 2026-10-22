@@ -239,3 +239,20 @@ def test_a_declared_part_names_only_what_reads_as_it(env, tmp_path, monkeypatch)
     second = next(r["what"] for r in report["regions"] if r["offset"] == 300 * 1024)
     assert second.endswith("(more than 1 found: its other structures are not looked for)")
     assert len(report["file systems not listed"]) == 1
+
+
+def test_fill_patterns_are_named(env, tmp_path):
+    """Sectors of one short pattern repeated are a fill, not data: rm#2's 1 MiB of alternating cc 33 and c3 sectors is
+    one region (MCP round 12); FF bytes are named as erased flash or a wipe."""
+    disk = _copy("luks-detached.img.gz", tmp_path)       # its first partition starts at 1 MiB
+    with open(disk, "r+b") as fh:
+        fh.seek(64 * 512)
+        fh.write((b"\xcc\x33" * 256 + b"\xc3" * 512) * 4)
+        fh.seek(200 * 512)
+        fh.write(b"\xff" * 1024)
+        fh.seek(300 * 512)
+        fh.write(b"\xcc\x33" * 255 + b"\x00\x01")       # not quite a pattern: stays unexplained
+    regions = {r["offset"]: r for r in _report(["check-disk", str(disk)])["regions"]}
+    assert regions[64 * 512]["length"] == 8 * 512 and regions[64 * 512]["what"].startswith("fill: each sector")
+    assert regions[200 * 512]["what"].startswith("fill: FF bytes")
+    assert regions[300 * 512]["what"] == "unexplained"
