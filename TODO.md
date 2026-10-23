@@ -85,10 +85,9 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's real-world round 14 (2026-10-22).** 1. (done, b4ad0fd: a timed-out read while recognising an
   image or file system was taken as "not this format", so two archive.org E01s opened as raw disks; `refresh` now
   reopens a raw disk). 2. and 3. done: IE5 `index.dat` history, the skipped index.dat files counted, and search
-  rows from search engines' URLs. Open, most useful first: 4. mail beyond PST/OST: Thunderbird
-  mbox and MIME (usb-0716) and Outlook Express `.dbx` (Hacking Case); 5. jump lists, lnk and shellbags: Office
-  AppIDs (47bb2136fda3f1ed, ...) named, `<USERS_PROPERTY_VIEW ...>` targets resolved, shell items of type 0x34
-  inside ZIPs decoded; 6. usb: pair volume serials with device serials, saying which pairings are proven; 7.
+  rows from search engines' URLs. 4. done: Thunderbird mbox and Outlook Express .dbx in `mail`. 5. done: Office and
+  other AppIDs computed from their paths; `<USERS_PROPERTY_VIEW>` and zip items named in round 15. 7. done: prefetch
+  `--files`. Open: 6. usb: pair volume serials with device serials, saying which pairings are proven; 7.
   prefetch: a count of `files` by default, the list on request (14 Hacking Case rows came to about 40 KB); 8. small:
   diff's move rows to say exFAT records no move time, owner to cross-reference the image's "not read" sectors, text
   from OOXML in recovered ranges. From the ext journal work: report the journal's copies of other files that held a
