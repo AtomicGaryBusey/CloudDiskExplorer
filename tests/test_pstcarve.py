@@ -181,3 +181,29 @@ def test_a_failed_inflation_counts_what_it_inflated(monkeypatch):
     notes = []
     assert list(pstcarve.blocks(data, notes)) == []
     assert any("budget" in n for n in notes)
+
+
+def test_input_is_fed_in_slices_not_copied_whole(monkeypatch):
+    """The commit security review of 2d52263: each step re-fed the whole remaining input (a fresh copy, up to
+    1 MiB). Input now goes in slices of INPUT_STEP from a window of MAX_COMPRESSED."""
+    fed = []
+    real = zlib.decompressobj
+
+    class Watch:
+        def __init__(self):
+            self.engine = real()
+
+        def decompress(self, source, limit):
+            fed.append(len(source))
+            return self.engine.decompress(source, limit)
+
+        def __getattr__(self, name):
+            return getattr(self.engine, name)
+
+    monkeypatch.setattr(pstcarve.zlib, "decompressobj", Watch)
+    block = message("It's me", FT, body="x" * 20_000)
+    import os
+    noise = os.urandom(200_000)                                        # input past the stream, never fed whole
+    found = list(pstcarve.blocks(store((block, True)) + noise, []))
+    assert [how for _, how, _ in found] == ["compressed"]
+    assert fed and max(fed) <= pstcarve.INPUT_STEP

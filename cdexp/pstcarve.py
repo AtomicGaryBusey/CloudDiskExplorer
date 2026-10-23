@@ -21,10 +21,12 @@ import struct
 import zlib
 
 MAX_STORE = 2 << 30
-MAX_INFLATED = 1 << 20          # bytes a compressed block may inflate to (a block holds at most 64 KiB here)
+MAX_INFLATED = 128 << 10        # bytes a compressed block may inflate to (a heap's page map offset is 16 bits)
+MAX_COMPRESSED = 72 << 10       # bytes of input a compressed block is read from
+INPUT_STEP = 4 << 10            # bytes of input fed at a time
 MAX_INFLATE_ATTEMPTS = 500_000  # zlib headers tried
 INFLATE_STEP = 4 << 10          # bytes inflated at a time: at most this much of a failing attempt goes uncounted
-MAX_TOTAL_INFLATED = 512 << 20  # bytes inflated in all
+MAX_TOTAL_INFLATED = 512 << 20  # bytes inflated and fed in all
 MAX_RAW_BLOCKS = 500_000        # uncompressed heap-on-node candidates looked at
 MAX_LEVELS = 8                  # BTH index levels followed
 MAX_PROPERTIES = 4096
@@ -170,15 +172,23 @@ def blocks(data: bytes, notes: list):
             break
         attempts += 1
         engine, out = zlib.decompressobj(), bytearray()
-        try:            # a view, not a copy; inflated a step at a time, each step counted before the next can fail
-            step = engine.decompress(view[at:at + MAX_INFLATED], INFLATE_STEP)
-            while True:
+        pos, end, pending = at, min(at + MAX_COMPRESSED, len(data)), b""
+        try:            # small input slices of a view, small output steps, each counted before the next can fail
+            while not engine.eof:
+                if pending:
+                    source = pending
+                elif pos < end:
+                    source = view[pos:min(pos + INPUT_STEP, end)]
+                    pos += len(source)
+                else:
+                    break
+                step = engine.decompress(source, INFLATE_STEP)
+                pending = engine.unconsumed_tail          # at most INPUT_STEP bytes
                 out += step
-                inflated += len(step)
-                if engine.eof or not step or len(out) >= MAX_INFLATED or inflated >= MAX_TOTAL_INFLATED or \
+                inflated += len(step) + len(source) - len(pending)
+                if len(out) >= MAX_INFLATED or inflated >= MAX_TOTAL_INFLATED or \
                         (len(out) >= 3 and out[2] != HN_SIGNATURE):
                     break
-                step = engine.decompress(engine.unconsumed_tail, INFLATE_STEP)
         except zlib.error:
             continue
         if not engine.eof or len(out) < 12 or out[2] != HN_SIGNATURE:
