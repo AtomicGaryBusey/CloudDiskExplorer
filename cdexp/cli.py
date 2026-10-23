@@ -2395,6 +2395,15 @@ def cmd_usb(args):
     _registry_view(args, winsys.find_usb, usb_lines, "SYSTEM hive (.../System32/config/SYSTEM)")
 
 
+def cmd_mail(args):
+    """Outlook mail stores (see ops.run_mail)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_mail(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_reg(args):
     """A registry key in a hive file on the volume: its last-write time, subkeys and values."""
     from . import registry
@@ -4380,6 +4389,15 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("network", cmd_network, "Windows computer name, network adapters (addresses, DHCP leases, "
                                              "DNS) and remembered networks, from the SYSTEM and SOFTWARE hives")
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
+
+    p = disk_command("mail", cmd_mail, "Outlook mail stores (.pst, .ost): one row per message, with its folder, "
+                                       "subject, sender, recipients, transport header From/To/Date and times, "
+                                       "attachments, and orphan items (deleted messages); parsed by libpff in a "
+                                       "separate process")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a .pst or .ost file, or a folder for every one under it "
+                                                           "(default: every one the index has)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
     p = disk_command("usb", cmd_usb, "USB storage devices: vendor, product, serial, USB IDs and install times "
                                      "(USBSTOR), drive letters and volumes (MountedDevices), volume labels and "

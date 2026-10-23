@@ -1733,6 +1733,30 @@ recovered. A `WebCacheV01.dat` is read with dissect.database's ESE reader, also 
 (`V01*.log`) are not replayed: a database copied while Windows had it open can lack its newest changes, and when its
 header says it was not shut down cleanly (`dirty shutdown`), a note says so.
 
+### mail
+
+List the messages in Outlook mail stores (`.pst`, `.ost`).
+
+```
+cdexp mail [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH, every `.pst` and `.ost` the index has, live and deleted. A PATH may be a store or a folder. One row
+per message: its folder, subject, sender, the From, To, Cc and Date of its transport headers (received mail),
+its recipients from the recipient table (sent mail has no headers), the delivered, submitted, created and
+modified times (UTC), attachment names and sizes, the body's length and its first 120 characters. Messages
+libpff finds outside every folder are listed with `orphan` true: these are deleted.
+
+Needs `pip install "CloudDiskExplorer[mail]"` (libpff, LGPL-3.0). libpff is native code, so it runs in a
+separate process: a crash or hang there (a 600 s limit) stops that store only. A store is read into memory,
+up to 2 GiB. Bodies are not shown in full; read one with the GUI or a message export tool.
+
+```
+$ cdexp mail cfreds_2015_data_leakage_pc.E01
+store,user,deleted,folder,orphan,subject,sender,from,...
+/Users/informant/AppData/Local/Microsoft/Outlook/iaman.informant@nist.gov.ost,informant,False,/Root - Mailbox/IPM_SUBTREE/Deleted Items,False,RE: It's me,spy,spy <spy.conspirator@nist.gov>,...
+```
+
 ### lnk
 
 List what shortcut (`.lnk`) files say about their targets.

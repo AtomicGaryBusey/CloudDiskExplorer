@@ -1,0 +1,116 @@
+"""Outlook mail stores (cdexp/mailstore.py; `cdexp mail`). libpff runs in a separate process. No PST or OST is in
+the fixtures (none could be made here), so the mapping is tested on objects shaped as pypff's, and the real path
+was checked on CFReDS's Data Leakage PC (docs/research-log.md)."""
+
+import json
+import types
+
+import pytest
+
+from cdexp import mailstore, ops
+
+FT = 130716123838556228                  # 2015-03-23T19:26:23.855Z
+
+
+class Entry:
+    def __init__(self, kind, text=None, number=None):
+        self.entry_type, self.data_as_string, self.data_as_integer = kind, text, number
+
+
+class Record:
+    def __init__(self, entries):
+        self.entries = entries
+        self.number_of_entries = len(entries)
+
+    def get_entry(self, i):
+        return self.entries[i]
+
+
+class Message:
+    def __init__(self, subject, sender, headers=None, recipients=(), attachments=()):
+        self.subject, self.sender_name, self.transport_headers = subject, sender, headers
+        table = [Record([Entry(mailstore.PR_DISPLAY_NAME, name), Entry(mailstore.PR_SMTP_ADDRESS, address),
+                         Entry(mailstore.PR_RECIPIENT_TYPE, number=kind)]) for name, address, kind in recipients]
+        self.recipients = types.SimpleNamespace(number_of_record_sets=len(table), get_record_set=table.__getitem__)
+        self.number_of_attachments = len(attachments)
+        self._attachments = [types.SimpleNamespace(name=n, size=s) for n, s in attachments]
+        self.plain_text_body = "Hello,\n  the plan   is on.\n" * 20
+        self.conversation_topic, self.identifier = subject, 42
+
+    def get_attachment(self, i):
+        return self._attachments[i]
+
+    def get_delivery_time_as_integer(self):
+        return FT
+
+    def get_client_submit_time_as_integer(self):
+        return 0                                     # never: None, not 1601
+
+    get_creation_time_as_integer = get_modification_time_as_integer = get_delivery_time_as_integer
+
+
+class Folder:
+    def __init__(self, name, messages=(), folders=()):
+        self.name, self.messages, self.folders = name, list(messages), list(folders)
+        self.number_of_sub_messages, self.number_of_sub_folders = len(self.messages), len(self.folders)
+
+    def get_sub_message(self, i):
+        return self.messages[i]
+
+    def get_sub_folder(self, i):
+        return self.folders[i]
+
+
+def test_messages_folders_and_orphans():
+    headers = "From: spy <spy.conspirator@nist.gov>\nTo: iaman <iaman.informant@nist.gov>\n" \
+              "Date: Mon, 23 Mar 2015 19:26:23 +0000\n\n"
+    inbox = Folder("Inbox", [Message("Important request", "spy", headers,
+                                     [("iaman", "iaman.informant@nist.gov", 1)], [("plan.xlsx", 9000)])])
+    root = Folder(None, folders=[Folder("Root - Mailbox", folders=[Folder("IPM_SUBTREE", folders=[inbox])])])
+    orphan = Message("deleted draft", "iaman")
+    store = types.SimpleNamespace(get_root_folder=lambda: root, number_of_orphan_items=2,
+                                  get_orphan_item=[orphan, types.SimpleNamespace(subject=None,
+                                                                                  sender_name=None)].__getitem__)
+    rows = []
+    mailstore._walk(store, rows.append)
+    message, deleted = rows
+    assert message["folder"] == "/Root - Mailbox/IPM_SUBTREE/Inbox" and not message["orphan"]
+    assert message["header_from"] == "spy <spy.conspirator@nist.gov>" and message["header_date_utc"] == \
+        "2015-03-23T19:26:23Z"
+    assert message["recipients"] == [{"name": "iaman", "address": "iaman.informant@nist.gov", "type": "to"}]
+    assert message["delivered"] == (FT - mailstore.FILETIME_EPOCH) * 100 and message["submitted"] is None
+    assert message["attachments"] == [{"name": "plan.xlsx", "size": 9000}]
+    assert message["body_preview"].startswith("Hello, the plan is on.") and len(message["body_preview"]) <= 120
+    assert deleted["orphan"] and deleted["folder"] == "(orphan item)"          # the non-message orphan is skipped
+    json.dumps(rows)
+
+
+def test_the_worker_refuses_what_is_not_a_store_and_is_bounded_in_time():
+    pytest.importorskip("pypff")
+    with pytest.raises(mailstore.MailstoreError, match="not a PST/OST/PAB"):
+        mailstore.read(b"\x00" * 4096)
+    with pytest.raises(mailstore.MailstoreError, match="took more than"):
+        mailstore.read(b"!BDN" + b"\x00" * 4096, timeout=0.001)
+
+
+def test_the_command_lists_each_message(monkeypatch):
+    row = {"path": "/Users/informant/AppData/Local/Microsoft/Outlook/a.ost", "deleted": 0}
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"store bytes")
+    message = {"folder": "/Inbox", "orphan": False, "subject": "Hi", "sender": "spy", "header_from": "spy <s@x>",
+               "recipients": [{"name": "iaman", "address": "i@x", "type": "to"}], "delivered": 10 ** 18,
+               "attachments": [{"name": "a.zip", "size": 3}], "body_length": 5, "body_preview": "hello"}
+    monkeypatch.setattr(mailstore, "read", lambda data: ({}, [message], ["a note"]))
+    result = ops.run_mail(types.SimpleNamespace(), types.SimpleNamespace(path=None), lambda m: None)
+    rows = list(result.rows)
+    assert rows[0]["user"] == "informant" and rows[0]["recipients"] == "iaman <i@x> (to)"
+    assert rows[0]["attachments"] == "a.zip (3 bytes)" and rows[0]["delivered"].startswith("2001-09-09")
+    assert result.summary["messages"] == 1 and any("a note" in n for n in result.notes)
+
+
+
+def test_the_workers_output_is_bounded(monkeypatch):
+    pytest.importorskip("pypff")
+    monkeypatch.setattr(mailstore, "MAX_OUTPUT", 1)          # less than any line the worker writes
+    store, messages, notes = mailstore.read(b"\x00" * 4096)
+    assert store == {} and messages == [] and any("passed" in n for n in notes)

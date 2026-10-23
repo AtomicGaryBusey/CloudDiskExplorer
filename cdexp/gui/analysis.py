@@ -51,6 +51,7 @@ KINDS = {
                     "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "format": "csv",
                                "output": None}),
+    "mail": (None, {"path": None, "format": "csv", "output": None}),
     "lnk": (None, {"path": None, "format": "csv", "output": None}),
     "jumplists": (None, {"path": None, "format": "csv", "output": None}),
     "shellbags": (None, {"path": None, "format": "csv", "output": None}),
@@ -275,7 +276,7 @@ class Analyses:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download"}),
                         after=text("after"), before=text("before"))
-        elif kind in ("lnk", "jumplists", "shellbags"):
+        elif kind in ("lnk", "jumplists", "shellbags", "mail"):
             path = body.get("path")
             if isinstance(path, str):
                 path = [path] if path else None
@@ -399,7 +400,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -449,6 +450,8 @@ class Analyses:
                 return ops.run_evtx(session, opts, log)
             if kind == "browser-history":
                 return ops.run_browser_history(session, opts, log)
+            if kind == "mail":
+                return ops.run_mail(session, opts, log)
             if kind == "lnk":
                 return ops.run_lnk(session, opts, log)
             if kind == "jumplists":

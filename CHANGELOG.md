@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: Outlook PST and OST messages
+- **Added:** `cdexp mail` and the `mail` analysis (feature `mail`): one row per message in each `.pst` and `.ost`
+  (folder, subject, sender, header From/To/Cc/Date, recipients, four times, attachments, a 120-character preview),
+  and libpff's orphan items (deleted). libpff (LGPL-3.0, optional `[mail]`) runs in a separate process with a time
+  limit. On CFReDS's Data Leakage PC, informant's OST gives 14 messages, 4 in Deleted Items, between informant and
+  spy.conspirator@nist.gov, 23 to 24 March 2015.
+
 ### zipscan: ZIP records from raw bytes
 - **Added:** `cdexp zipscan` and the `zipscan` analysis (feature `zipscan`): ZIP records decoded from raw bytes,
   found by their PK signatures, for carved or damaged archives and ZIPs inside files or on the disk (`--disk-offset`):

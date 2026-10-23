@@ -475,6 +475,7 @@ listed here.
 | [Azure CLI](https://learn.microsoft.com/cli/azure/) | Optional: the `azure` commands and Key Vault unlock run `az` | MIT |
 | [dissect.apfs](https://github.com/fox-it/dissect.apfs) by Fox-IT | Optional (`[apple]`): APFS volumes inside DMGs and Mac disks (`cdexp/apple.py`) | AGPL-3.0 |
 | [libfshfs](https://github.com/libyal/libfshfs) by Joachim Metz | Optional (`[apple]`): HFS+ volumes | LGPL-3.0 |
+| [libpff](https://github.com/libyal/libpff) by Joachim Metz | Optional (`[mail]`): Outlook PST and OST files, read in a separate process | LGPL-3.0 |
 | [lzfse](https://pypi.org/project/lzfse/) (Python bindings of Apple's LZFSE, BSD-3-Clause) | Optional (`[apple]`): LZFSE-compressed DMG chunks | MIT |
 | [pycdlib](https://github.com/clalancette/pycdlib) by Chris Lalancette | ISO 9660, Joliet and Rock Ridge trees of optical images (`cdexp/optical.py`); UDF is read by our own reader | LGPL-2.1 |
 | Python's standard library: [zlib](https://zlib.net) by Jean-loup Gailly and Mark Adler, [bzip2](https://sourceware.org/bzip2/) by Julian Seward, [liblzma](https://tukaani.org/xz/) (XZ Utils) by Lasse Collin and the Tukaani project, and the `tarfile` module | Decompressing archive members (deflate, gzip, bzip2, LZMA, LZMA2, xz, and liblzma's branch and Delta filters) and parsing tar headers (`cdexp/archive/`) | zlib, bzip2-1.0.6, 0BSD (liblzma), PSF-2.0 |

@@ -1211,6 +1211,58 @@ def _simple_result(kind, columns, rows) -> Result:
     return result
 
 
+MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "subject", "sender", "from", "to", "cc", "date",
+                "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
+                "attachment_count", "body_length", "body_preview", "identifier", "note"]
+
+
+def run_mail(session, opts, log) -> Result:
+    """Outlook mail stores (mailstore.py): each .pst/.ost named, or under each folder named, or with none every
+    one the index has, live and deleted: one row per message (folders, then libpff's orphan items)."""
+    import re as _re
+
+    from . import mailstore, shortcuts
+
+    found, missing = _artifact_files(session, opts, _re.compile(r".*\.(pst|ost)$", _re.IGNORECASE),
+                                     lambda name: name.lower().endswith((".pst", ".ost")))
+    log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
+    problems = []
+
+    def rows(result):
+        messages = 0
+        for (path, deleted), row in sorted(found.items()):
+            try:
+                store, items, notes = mailstore.read(_read_capped(session, row, mailstore.MAX_STORE))
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:300]}")
+                continue
+            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in notes)
+            for m in items:
+                messages += 1
+                recipients = "; ".join(
+                    f"{r.get('name') or ''} <{r.get('address') or ''}>" + (f" ({r['type']})" if r.get("type") else "")
+                    for r in m.get("recipients") or [])
+                attachments = m.get("attachments") or []
+                yield {"store": path, "user": shortcuts.user_of(path), "deleted": bool(deleted),
+                       "folder": m.get("folder"), "orphan": m.get("orphan"), "subject": m.get("subject"),
+                       "sender": m.get("sender"), "from": m.get("header_from"), "to": m.get("header_to"),
+                       "cc": m.get("header_cc"), "date": m.get("header_date_utc"), "recipients": recipients or None,
+                       "delivered": _ns_text(m.get("delivered")), "submitted": _ns_text(m.get("submitted")),
+                       "created": _ns_text(m.get("created")), "modified": _ns_text(m.get("modified")),
+                       "conversation_topic": m.get("conversation_topic"),
+                       "attachments": "; ".join(f"{a.get('name')} ({a.get('size')} bytes)" for a in attachments)
+                       or None, "attachment_count": len(attachments), "body_length": m.get("body_length"),
+                       "body_preview": m.get("body_preview"), "identifier": m.get("identifier"), "note": None}
+        result.summary.update(stores=len(found), messages=messages, problems=len(problems))
+        result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
+                            f"submitted, created, modified from the store; date from the transport headers); "
+                            f"orphan items are messages libpff found outside every folder (deleted)")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    return _simple_result("mail", MAIL_COLUMNS, rows)
+
+
 def run_lnk(session, opts, log) -> Result:
     """Shortcut files (shortcuts.py): each .lnk named, or under each folder named, or with none every .lnk in the
     users' Recent folders (Windows' and Office's; XP's too), live and deleted: the target, its times and size, the
