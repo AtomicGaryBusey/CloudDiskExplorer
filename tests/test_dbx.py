@@ -1,0 +1,107 @@
+"""Outlook Express .dbx folders (cdexp/dbx.py; `cdexp mail`). The files are built here to the layout read off the
+CFReDS Hacking Case's (docs/research-log.md); the real check was Mr. Evil's Inbox, Deleted Items and alt.2600.*."""
+
+import random
+import struct
+
+import pytest
+
+from cdexp import dbx
+
+FT = 127_373_000_000_000_000        # a FILETIME in August 2004
+
+
+def _record(at, number, cells_data, freed=False):
+    """An index record at `at`: entries (id, direct, value or bytes) and their data."""
+    cells, data = [struct.pack("<I", 0x80 | number << 8)], b""
+    for ident, value in cells_data:
+        if isinstance(value, int):
+            cells.append(struct.pack("<I", 0x80 | ident | value << 8))
+        else:
+            cells.append(struct.pack("<I", ident | len(data) << 8))
+            data += value
+    body = b"".join(cells) + data
+    if freed:                          # the count overwritten by length + 0x14, the second entry by a link
+        head = struct.pack("<III", at, len(body), len(body) + 0x14)
+        body = body[:4] + struct.pack("<I", 0) + body[4:]
+        return head + body
+    return struct.pack("<IIHBB", at, len(body), 0, len(cells), 1) + body
+
+
+def _blocks(at, text, freed=False):
+    """A message's text in 0x200-byte blocks from `at`: live (offset, 0x200, length, next) or freed."""
+    out, pieces = b"", [text[i:i + dbx.BLOCK] for i in range(0, len(text), dbx.BLOCK)]
+    for n, piece in enumerate(pieces):
+        here = at + len(out)
+        following = here + 16 + dbx.BLOCK if n + 1 < len(pieces) else 0
+        if freed:
+            block = struct.pack("<IIII", here, 0x1FC, 0x210, following) + struct.pack("<I", 0) + piece[4:]
+        else:
+            block = struct.pack("<IIII", here, dbx.BLOCK, len(piece), following) + piece
+        out += block.ljust(16 + dbx.BLOCK, b"\0")
+    return out
+
+
+def _file(parts, kind=dbx.MESSAGES):
+    """A .dbx whose objects `parts` (offset, bytes) sit at their offsets after the header."""
+    size = max(at + len(b) for at, b in parts)
+    data = bytearray(dbx.MAGIC + kind + bytes(size - 20))
+    for at, b in parts:
+        data[at:at + len(b)] = b
+    return bytes(data)
+
+
+TEXT = (b"From: \"spy\" <spy@x.example>\r\nTo: evil@x.example\r\nSubject: plans\r\nMessage-ID: <1@x>\r\n\r\n"
+        + b"the plan is on. " * 60 + b"\r\n")
+GONE = b"From: a@x.example\r\nSubject: old news\r\nMessage-ID: <2@x>\r\n\r\n" + b"gone but here. " * 40
+
+
+def _folder():
+    live_blocks, gone_blocks, lone = 0x3000, 0x4000, 0x5000
+    created = struct.pack("<Q", FT)
+    return _file([
+        (0x2600, _record(0x2600, 7, [(0x02, created), (0x04, live_blocks), (0x07, b"<1@x>\0"), (0x08, b"plans\0"),
+                                     (0x11, len(TEXT)), (0x12, created)])),
+        (0x2700, _record(0x2700, 7, [(0x02, created), (0x04, live_blocks), (0x07, b"<1@x>\0"), (0x08, b"plans\0")],
+                         freed=True)),                       # an older copy of the live one: not listed again
+        (0x2800, _record(0x2800, 8, [(0x02, created), (0x04, gone_blocks), (0x07, b"<2@x>\0"),
+                                     (0x08, b"old news\0"), (0x11, len(GONE))], freed=True)),
+        (0x2900, _record(0x2900, 9, [(0x02, created), (0x07, b"<3@x>\0"), (0x08, b"headers only\0"),
+                                     (0x0B, b"news.example alt.test:9\0")])),
+        (live_blocks, _blocks(live_blocks, TEXT)), (gone_blocks, _blocks(gone_blocks, GONE, freed=True)),
+        (lone, _blocks(lone, b"Subject: no record\r\n\r\nstill here\r\n"))])
+
+
+def test_live_deleted_headers_only_and_unpointed_messages():
+    rows, notes = dbx.read(_folder(), "alt.test", bodies=True)
+    by_subject = {r["subject"]: r for r in rows}
+    assert set(by_subject) == {"plans", "old news", "headers only", "no record"}
+    live = by_subject["plans"]
+    assert not live["orphan"] and live["identifier"] == 7 and live["body"].startswith("the plan is on.")
+    assert live["delivered"] == (FT - dbx.FILETIME_EPOCH) * 100 and live["sender"] == "spy"
+    gone = by_subject["old news"]
+    assert gone["orphan"] and gone["note"].startswith("deleted or moved from this folder")
+    assert "4 bytes are lost" in gone["note"] and "but here" in gone["body"]
+    news = by_subject["headers only"]
+    assert news["body_format"] is None and "not downloaded" in news["note"] and "Xref news.example" in news["note"]
+    assert by_subject["no record"]["orphan"] and by_subject["no record"]["body"] == "still here"
+    assert any("1 message(s) deleted" in n for n in notes) and any("1 message text(s)" in n for n in notes)
+
+
+def test_the_folder_list_and_other_files():
+    assert dbx.read(_file([(0x2600, b"x" * 16)], kind=dbx.FOLDERS), "Folders")[1] == [
+        "the folder list (Folders.dbx): no messages in it"]
+    assert dbx.read(b"PK\x03\x04", "x") == ([], ["not an Outlook Express .dbx file"])
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_damaged_files_do_not_raise(seed):
+    data = bytearray(_folder())
+    rnd = random.Random(seed)
+    for _ in range(200):
+        at = rnd.randrange(dbx.HEADER, len(data) - 4)
+        data[at:at + 4] = rnd.randbytes(4)
+    dbx.read(bytes(data), "x")
+    loop = bytearray(_folder())
+    struct.pack_into("<I", loop, 0x3000 + 12, 0x3000)            # a block whose next is itself
+    dbx.read(bytes(loop), "x")

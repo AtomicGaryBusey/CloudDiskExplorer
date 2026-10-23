@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: Outlook Express .dbx folders
+- **Added:** `mail` reads Outlook Express 5 and 6 `.dbx` folders with cdexp's own reader (`cdexp/dbx.py`), the
+  layout read off the CFReDS Hacking Case's files: messages and newsgroup headers from their index records, with
+  their text when the file holds it; messages deleted or moved from a folder, from freed records whose Message-ID no
+  live record has (text rebuilt from freed blocks, 4 bytes lost per 512); and message text no record points to. On
+  the Hacking Case: 2,035 messages in Mr. Evil's 27 folders (Inbox, Deleted Items and 25 alt.2600, alt.hacking and
+  related newsgroups), 694 deleted or moved, 34 with text (the cdexp MCP server's round 14). Feature `mail-dbx`.
+
 ### mail: mbox files (Thunderbird)
 - **Added:** `mail` reads mbox files: every one beside a Thunderbird index (`.msf`), and any file named that starts
   with a `From ` line, parsed by Python's email package into the same columns as Outlook's messages. A message

@@ -1317,7 +1317,32 @@ Drafts. All four drafts carry X-Mozilla-Status 0x0009 (read, and 0x0008 expunged
 versions of Coral's drafts to Perry ("Re: Whats going on" on 28 June, "Some good news" twice on 2 July, "Some things
 for you" on 9 July), deleted when replaced or sent but still in the file, as the folder was never compacted.
 
-## 61. Open questions
+## 61. Outlook Express on the Hacking Case (2026-10-22)
+
+Mr. Evil's identity folder holds 28 `.dbx` files: Folders.dbx, Inbox, Outbox, Deleted Items, Offline and 23
+newsgroups. Their layout, read off the bytes (no documentation was followed field by field):
+
+- **Header:** the file starts with CF AD 12 FE and the class ID {6F74FDC5-...} (messages) or {6F74FDC6-...}
+  (Folders.dbx), and objects start after 0x24BC, each with its own file offset first. The item count and index
+  pointer that published notes place at 0xC4 and 0xE4 are zero in all four files examined.
+- **Live index record:** offset, body length, a 16-bit zero, the entry count, a change counter, 4-byte entries (an
+  ID with 0x80 when the 24-bit value is the property itself, else an offset into the data after the entries). In
+  Deleted Items' only record: 0x00 = 2, 0x04 = 0xEAD4 (the message's first block), 0x11 = 10,139 (its size), and
+  0x02 and 0x12 the created and received FILETIMEs.
+- **Live message block:** offset, 0x200, the data length, then the next block's offset and up to 0x200 bytes of the
+  message: 19 full blocks and one of 0x19B make the Welcome message's 10,139 bytes.
+- **Freed objects:** freeing writes length + 0x14 over the zero and count, and free-list links over the following
+  bytes. Rejoined, the Inbox's 22 freed blocks lose exactly 4 bytes at each join ("<font c" + "lass=",
+  "<td " + "vali" + "gn"). The Inbox's three freed records are copies of the Welcome message, moved to Deleted Items.
+- **Newsgroups:** alt.2600.hackerz holds 172 live and 491 freed records, the freed ones mostly older copies, as
+  Outlook Express rewrites a record when its flags change. Freed entries are read in rising order from the third,
+  with rising data offsets (the second entry is lost to a link). Required that way, all 491 decode to a 2004 date
+  and a subject; without the offset rule one Inbox copy read eight bytes off (a year-8998 date).
+
+Across the 27 message folders: 2,035 messages, 694 deleted or moved (their Message-IDs on no live record), 34 with
+their text; three texts in alt.2600.hackerz have no record at all ("How to hack hotmail" and two replies).
+
+## 62. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

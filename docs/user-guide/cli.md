@@ -1758,7 +1758,8 @@ header says it was not shut down cleanly (`dirty shutdown`), a note says so.
 
 ### mail
 
-List the messages in Outlook mail stores (`.pst`, `.ost`) and mbox files (Thunderbird's folders).
+List the messages in Outlook mail stores (`.pst`, `.ost`), Outlook Express folders (`.dbx`) and mbox files
+(Thunderbird's folders).
 
 ```
 cdexp mail [-v LABEL] [--bodies] [--format csv|json] [-o FILE] DISK [PATH ...]
@@ -1769,7 +1770,16 @@ With no PATH, every `.pst` and `.ost` the index has, live and deleted, and every
 file that starts with a `From ` line), or a folder for every one of these in it. An mbox is read in this process by
 Python's email package; `folder` is the account and folder (`pop3.live.com/Inbox`), `date` the message's Date header,
 and `submitted` the same time. Thunderbird only marks a message it deletes (X-Mozilla-Status 0x0008) until the folder
-is compacted: such a message is listed with `orphan` true and a note saying so. One row
+is compacted: such a message is listed with `orphan` true and a note saying so.
+
+Outlook Express 5 and 6 keep each folder as a `.dbx` file (`Identities/{...}/Microsoft/Outlook Express/Inbox.dbx`,
+and one per newsgroup). Every `.dbx` but `Folders.dbx` (the folder list) is read, by cdexp's own reader. A message
+is listed from its index record: number, subject, sender, Message-ID, the created and received times (`submitted`,
+`delivered`), and for newsgroups the Xref in `note`; with its text when the file holds it (a newsgroup header's body
+is often never downloaded, and the note says so). Outlook Express frees a record's old copy each time it rewrites
+it; a freed record whose Message-ID no live record has is a message deleted or moved from the folder, listed with
+`orphan` true, its text rebuilt from freed blocks when they are there (4 bytes are lost at the start of each 512).
+Message text that no record points to is listed too, `orphan` true. One row
 per message: its folder, subject, sender, the From, To, Cc and Date of its transport headers (received mail),
 its recipients from the recipient table (sent mail has no headers), the delivered, submitted, created and
 modified times (UTC), attachment names and sizes, and the body: `body_format` says which form the message keeps

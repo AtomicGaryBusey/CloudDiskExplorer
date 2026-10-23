@@ -1314,17 +1314,19 @@ MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "subject", "send
 
 
 def run_mail(session, opts, log) -> Result:
-    """Mail stores: Outlook's .pst and .ost (mailstore.py, libpff in a separate process) and mbox files such as
+    """Mail stores: Outlook's .pst and .ost (mailstore.py, libpff in a separate process), Outlook Express's .dbx
+    folders (dbx.py), and mbox files such as
     Thunderbird's folders (mbox.py), each named, or under each folder named, or with none every one the index has,
     live and deleted: one row per message. An mbox is a file with a Thunderbird index (.msf) beside it, or any file
     named that starts with a "From " line."""
     import re as _re
 
-    from . import mailstore, mbox, shortcuts
+    from . import dbx, mailstore, mbox, shortcuts
 
     index = session.index
-    found, missing = _artifact_files(session, opts, _re.compile(r".*\.(pst|ost)$", _re.IGNORECASE),
-                                     lambda name: name.lower().endswith((".pst", ".ost")))
+    found, missing = _artifact_files(session, opts, _re.compile(r".*\.(pst|ost|dbx)$", _re.IGNORECASE),
+                                     lambda name: name.lower().endswith((".pst", ".ost", ".dbx")))
+    found = {key: row for key, row in found.items() if not key[0].lower().endswith("/folders.dbx")}   # the folder list
     folders = None
     if opts.path:
         folders = [e[0]["path"].rstrip("/") + "/" for e in (index.lookup_all(p, case_insensitive=session.case_insensitive)
@@ -1351,6 +1353,8 @@ def run_mail(session, opts, log) -> Result:
                     continue                # an empty mbox: a folder with nothing in it
                 if mbox.is_mbox(data):
                     items, notes = mbox.read(data, "/".join(path.rsplit("/", 2)[-2:]), bodies)
+                elif data.startswith(dbx.MAGIC):
+                    items, notes = dbx.read(data, path.rsplit("/", 1)[-1][:-4], bodies)
                 else:
                     store, items, notes = mailstore.read(data, bodies=bodies)
             except Exception as exc:

@@ -1,0 +1,225 @@
+"""Outlook Express 5 and 6 message folders (.dbx): the messages and newsgroup headers each folder file holds, and
+those deleted from it whose records are still in the file.
+
+Layout, as read off the CFReDS Hacking Case's files (Mr. Evil's Inbox, Deleted Items and alt.2600.* newsgroups) and
+checked against them: a file starts with CF AD 12 FE and the folder's class ID ({6F74FDC5-...}: messages;
+{6F74FDC6-...}: Folders.dbx, the folder list). After the 0x24BC-byte header, every object starts with its own file
+offset.
+
+- An index record: offset, body length, a 16-bit zero, the number of entries, a change counter, then 4-byte entries
+  (a property ID, 0x80 set when the 24-bit value is the property itself, else an offset into the data that follows the
+  entries). Properties read: 0x00 message number, 0x01 flags, 0x02 created (FILETIME), 0x04 the message's first
+  block, 0x05 original subject, 0x07 Message-ID, 0x08 subject, 0x09 sender, 0x0B Xref (newsgroups), 0x0D sender name,
+  0x0E sender address, 0x11 size, 0x12 received (FILETIME), 0x13 recipient name, 0x14 recipient address, 0x1A
+  account.
+- A message block: offset, 0x200, the length of its data (16 bits) and a zero, the next block's offset, then the
+  data: the message's RFC 822 text, block by block.
+- A freed object (on the file's free list) has its length plus 0x14 in place of the 16-bit zero and entry count, and
+  free-list links over the 4 bytes at 0x0C (a message block: its next block; then a link at 0x10, over the first 4
+  bytes of data) or 0x10 (an index record: its second entry). Outlook Express rewrites a record whenever its flags
+  change and frees the old copy, so most freed records are older versions of live ones. A freed record whose
+  Message-ID no live record has is a message deleted or moved from the folder: it is listed, marked deleted, its body
+  rebuilt from its freed blocks less the 4 bytes lost at the start of each.
+
+Written for this project from the bytes. The forensics wiki's "Outlook Express database (dbx)" page (the file's
+signature and class IDs) was the starting point; it points to libdbx (the ol2mbox project on SourceForge) and the
+FILE-FORMAT notes in its package, which were not read for this. Every field above was confirmed on the files.
+"""
+
+from __future__ import annotations
+
+import datetime
+import struct
+
+from . import mailstore, mbox
+
+MAGIC = bytes.fromhex("cfad12fe")
+MESSAGES = bytes.fromhex("c5fd746f66e3d1119a4e00c04fa309d4")
+FOLDERS = bytes.fromhex("c6fd746f66e3d1119a4e00c04fa309d4")
+HEADER = 0x24BC
+BLOCK = 0x200
+MAX_DBX = 512 << 20
+MAX_RECORD = 64 << 10
+MAX_RECORDS = 200_000
+MAX_ENTRIES = 64
+FILETIME_EPOCH = 116_444_736_000_000_000
+TEXT_FIELDS = {0x05: "original_subject", 0x07: "message_id", 0x08: "subject", 0x09: "sender", 0x0A: "answered_to",
+               0x0B: "xref", 0x0D: "sender_name", 0x0E: "sender_address", 0x13: "recipient_name",
+               0x14: "recipient_address", 0x1A: "account"}
+TIME_FIELDS = {0x02: "created", 0x06: "saved", 0x12: "received"}
+
+
+def _u32(data: bytes, at: int) -> int:
+    return int.from_bytes(data[at:at + 4], "little")
+
+
+def _record(data: bytes, at: int) -> tuple[dict, bool] | None:
+    """The properties of the index record at `at`, and whether it is freed; None if none is there."""
+    body = _u32(data, at + 4)
+    if not 0 < body <= MAX_RECORD or at + 12 + body > len(data) or data[at + 12] != 0x80:
+        return None
+    if data[at + 8:at + 10] == b"\0\0" and 1 <= data[at + 10] <= MAX_ENTRIES:
+        freed, count, start = False, data[at + 10], at + 12
+        cells = [data[start + 4 * i:start + 4 * i + 4] for i in range(count)]
+    elif _u32(data, at + 8) == body + 0x14:
+        # Freed: the entry count was overwritten, and the second entry by a free-list link. The entries are read in
+        # rising order from the third; the data starts where that order breaks.
+        freed, cells = True, [data[at + 12:at + 16]]
+        # A real entry has a known ID above the last, and an offset into the data above the last offset: the data
+        # area's first bytes, read as entries, do not keep both up for long.
+        pos, last, last_offset = at + 20, 0, -1
+        while pos + 4 <= at + 12 + body and len(cells) < MAX_ENTRIES:
+            ident, direct = data[pos] & 0x7F, bool(data[pos] & 0x80)
+            offset = int.from_bytes(data[pos + 1:pos + 4], "little")
+            if ident <= last or ident > 0x30 or not direct and (offset <= last_offset or offset >= body):
+                break
+            cells.append(data[pos:pos + 4])
+            last, pos = ident, pos + 4
+            if not direct:
+                last_offset = offset
+    else:
+        return None
+    end = at + 12 + body
+    base = at + 12 + 4 * len(cells) + (4 if freed else 0)
+    props: dict = {}
+    for cell in cells:
+        ident, direct, value = cell[0] & 0x7F, bool(cell[0] & 0x80), int.from_bytes(cell[1:4], "little")
+        if direct:
+            props[ident] = value
+        elif base + value < end:
+            props[ident] = ("at", base + value, end)
+    return props, freed
+
+
+def _text(data: bytes, ref) -> str | None:
+    if not isinstance(ref, tuple):
+        return None
+    _, at, end = ref
+    stop = data.find(b"\0", at, end)
+    return data[at:stop if stop >= 0 else end].decode("cp1252", "replace") or None
+
+
+def _time(data: bytes, ref) -> int | None:
+    if not isinstance(ref, tuple) or ref[1] + 8 > ref[2]:
+        return None
+    value = int.from_bytes(data[ref[1]:ref[1] + 8], "little")
+    return (value - FILETIME_EPOCH) * 100 if 0 < value < 0x7FFFFFFFFFFFFFFF else None
+
+
+def _chain(data: bytes, start: int, size: int | None) -> tuple[bytes, bool]:
+    """A message's text from its first block: (text, whether it came from freed blocks, which lose 4 bytes each)."""
+    out, seen, at, freed = [], set(), start, None
+    limit = min(size or mbox.MAX_MESSAGE, mbox.MAX_MESSAGE)
+    total = 0
+    while 0 < at < len(data) - 16 and at not in seen and _u32(data, at) == at and total < limit:
+        seen.add(at)
+        if _u32(data, at + 4) == BLOCK and freed is not True:
+            freed = False
+            length = min(int.from_bytes(data[at + 8:at + 10], "little"), BLOCK)
+            piece = data[at + 16:at + 16 + length]
+        elif _u32(data, at + 8) == _u32(data, at + 4) + 0x14 and freed is not False:
+            freed = True
+            piece = data[at + 20:at + 16 + BLOCK]
+        else:
+            break
+        out.append(piece)
+        total += len(piece)
+        at = _u32(data, at + 12)
+    text = b"".join(out)
+    return (text[:size] if size else text), bool(freed)
+
+
+def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], list[str]]:
+    """The messages of a .dbx message folder (live, then deleted ones whose records remain), and notes."""
+    notes = []
+    if not data.startswith(MAGIC):
+        return [], ["not an Outlook Express .dbx file"]
+    if data[4:20] == FOLDERS:
+        return [], ["the folder list (Folders.dbx): no messages in it"]
+    if data[4:20] != MESSAGES:
+        return [], ["an Outlook Express .dbx file of an unknown kind (not a message folder)"]
+    if len(data) > MAX_DBX:
+        notes.append(f"{len(data)} bytes: only the first {MAX_DBX} read")
+        data = data[:MAX_DBX]
+    live, freed, blocks = [], [], {}
+    for at in range(HEADER, len(data) - 16, 4):
+        if _u32(data, at) != at:
+            continue
+        if _u32(data, at + 4) == BLOCK and _u32(data, at + 8) <= BLOCK and len(blocks) < MAX_RECORDS:
+            blocks[at] = _u32(data, at + 12)        # a live message block, and the next one
+            continue
+        found = _record(data, at)
+        if found is None:
+            continue
+        (freed if found[1] else live).append((at, found[0]))
+        if len(live) + len(freed) >= MAX_RECORDS:
+            notes.append(f"more than {MAX_RECORDS} index records: the rest are not read")
+            break
+    known = {_text(data, props.get(0x07)) for _, props in live} - {None}
+    gone: dict = {}
+    for at, props in freed:
+        key = _text(data, props.get(0x07)) or (props.get(0x00), _text(data, props.get(0x08)))
+        if key in known:
+            continue                        # an older copy of a record still live
+        if key not in gone or not isinstance(gone[key][1].get(0x04), int) and isinstance(props.get(0x04), int):
+            gone[key] = (at, props)         # one copy each, one that points at the text if any does
+    deleted = list(gone.values())
+    out = []
+    for number, (at, props) in enumerate(live + deleted, 1):
+        try:
+            out.append(_row(data, folder, at, props, bodies, deleted=number > len(live)))
+        except Exception as exc:
+            notes.append(f"record at {at:#x}: not read ({type(exc).__name__})")
+    # Message text no record points to: the first blocks of chains, not another block's next nor a record's message
+    pointed = {props.get(0x04) for _, props in live + freed}
+    following = set(blocks.values())
+    for at in sorted(set(blocks) - following - pointed):
+        text, _ = _chain(data, at, None)
+        if text:
+            row = mbox.message(b"From - dbx\n" + text, folder, None, at, bodies)
+            row.update(orphan=True, note="; ".join(filter(None, [
+                "message text no index record points to (its record was deleted or overwritten)", row.get("note")])))
+            out.append(row)
+    if deleted:
+        notes.append(f"{len(deleted)} message(s) deleted or moved from this folder, from index records still in the "
+                     f"file (marked orphan)")
+    unpointed = sum(1 for r in out if (r.get("note") or "").startswith("message text no index record"))
+    if unpointed:
+        notes.append(f"{unpointed} message text(s) no index record points to (marked orphan)")
+    return out, notes
+
+
+def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: bool) -> dict:
+    fields = {name: _text(data, props.get(ident)) for ident, name in TEXT_FIELDS.items()}
+    times = {name: _time(data, props.get(ident)) for ident, name in TIME_FIELDS.items()}
+    size = props.get(0x11) if isinstance(props.get(0x11), int) else None
+    start = props.get(0x04) if isinstance(props.get(0x04), int) else None
+    notes = []
+    row = None
+    if start:
+        text, from_freed = _chain(data, start, size)
+        if text:
+            row = mbox.message(b"From - dbx\n" + text, folder, props.get(0x00), at, bodies)
+            if from_freed:
+                notes.append("its text is from freed blocks: 4 bytes are lost at the start of each 512")
+    if row is None:
+        notes.append("no message text in the file (a newsgroup header whose body was not downloaded, or a body "
+                     "since removed)")
+        sender = fields["sender_name"] or fields["sender"]
+        row = {"folder": folder, "identifier": props.get(0x00), "subject": fields["subject"], "sender": sender,
+               "header_from": fields["sender"], "header_to": None, "header_cc": None, "header_date": None,
+               "header_date_utc": None, "header_message_id": fields["message_id"],
+               "recipients": [{"name": fields["recipient_name"], "address": fields["recipient_address"],
+                               "type": "to"}] if fields["recipient_address"] or fields["recipient_name"] else [],
+               "attachments": [], "body_format": None, "body_length": 0, "body_preview": None, "body": None,
+               "offset": at, "conversation_topic": None}
+    if deleted:
+        notes.insert(0, "deleted or moved from this folder: only a freed index record is left")
+    if fields["xref"]:
+        notes.append(f"Xref {fields['xref'][:200]}")
+    old = row.get("note")
+    row.update(orphan=deleted, delivered=times["received"], submitted=times["created"] or row.get("submitted"),
+               created=times["created"], modified=times["saved"],
+               note="; ".join(([old] if old else []) + notes) or None)
+    row["subject"] = row.get("subject") or fields["subject"]
+    return row

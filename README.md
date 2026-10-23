@@ -466,6 +466,10 @@ listed here.
 | Lifted from [dissect.target](https://github.com/fox-it/dissect.target) by Fox-IT (`cdexp/shellitems.py`, the BagMRU walk and the customDestinations reader in `cdexp/shortcuts.py`, and ported into `cdexp/prefetch.py` and `cdexp/execution.py`; the commit is recorded in each) | Shell items, shellbags, jump lists, Prefetch, Shimcache | AGPL-3.0 |
 | [libyal libscca](https://github.com/libyal/libscca) documentation by Joachim Metz | The Prefetch format, which the ported parser was corrected against | Documentation |
 | [libyal dtformats](https://github.com/libyal/dtformats) by Joachim Metz ("Jump lists format"); Eric Zimmerman's [AppIDs.txt](https://github.com/EricZimmerman/JumpList); Hexacorn's ["JumpLists file names and AppID calculator"](https://www.hexacorn.com/blog/2013/04/30/jumplists-file-names-and-appid-calculator/) (Adam) | The DestList layout; the names of common jump list AppIDs; the AppID's CRC-64 polynomial and folder normalization | Documentation; the AppID table |
+| [libyal libmsiecf](https://github.com/libyal/libmsiecf) documentation by Joachim Metz ("MSIE Cache File (index.dat) format") | The `index.dat` record layout `browser-history` reads (written from what that documentation describes, then checked byte by byte against the CFReDS Hacking Case's files) | Documentation |
+| Microsoft's [KNOWNFOLDERID](https://learn.microsoft.com/windows/win32/shell/knownfolderid) documentation | The Windows 7 library GUIDs shell items name, and the folder GUIDs the AppIDs of programs are computed from | Documentation |
+| Mozilla's message flags (`nsMsgMessageFlags`, Thunderbird's source) | The X-Mozilla-Status bit (0x0008, expunged) that marks a message deleted but not yet compacted out of an mbox | Documentation |
+| The forensics wiki's ["Outlook express database (dbx)"](https://forensics.wiki/outlook_express_database_(dbx)) page; [libdbx](https://sourceforge.net/projects/ol2mbox/) (the ol2mbox project) | The `.dbx` signature and class IDs; the starting point for `cdexp/dbx.py`, whose layout was then read off the Hacking Case's files (libdbx's FILE-FORMAT notes were not read) | Documentation |
 | [ExifRead](https://github.com/ianare/exif-py) by Gene Cash, Ianaré Sévi and contributors | EXIF and GPS from photos | BSD-3-Clause |
 | [cryptography](https://cryptography.io) (with [cffi](https://github.com/python-cffi/cffi) and [pycparser](https://github.com/eliben/pycparser)) | Native AES-XTS for BitLocker and LUKS (`cdexp/fastcrypto.py`), and AES for encrypted archives: zip (WinZip AES), 7z, RAR and SecureZIP (`cdexp/archive/crypto.py`) | Apache-2.0 or BSD-3-Clause |
 | [PyCryptodome](https://www.pycryptodome.org) | AES used by `dissect.fve` | BSD-2-Clause and public domain |
@@ -695,6 +699,13 @@ published, thanks to the people who build, curate and share it. Thank you.
 | NPS 2009 HFS Journal Test | Simson Garfinkel | DMG images with HFS+, read as published |
 | Media Samples 10 (Video) | Arizona State University | In the test pass |
 | Magnet Virtual Summit 2023 | Magnet Forensics | A Windows 10 registry: transaction logs older than the hive (regipy#356), a Microsoft account in the SAM, and the network a laptop last joined |
+
+Other public datasets used:
+
+| Dataset | Author | What it taught Cloud Disk Explorer |
+|---|---|---|
+| [Case #1: Webserver](https://archive.org/details/case1-webserver), OSDFCon 2019 Linux Forensics workshop | Ali Hadi | ext4 on LVM with a journal not yet replayed: `ext-deleted` and `ext-journal` bring back the names the attacker deleted (the overlayfs exploit, `.passwd.swp`) |
+| [Africa DFIR CTF 2021, week 1](https://archive.org/details/africa-dfirctf-2021-WK01) (CC BY-NC-ND 4.0) | DFIR.Science | A Windows 10 desktop in a 15-segment E01 on the Internet Archive; the cdexp MCP server's agents test against it, and its timeouts showed a failed read taken for "not this format" |
 
 No CFReDS or Digital Corpora image is copied into this repository; the tests that use them read them from their
 publishers' servers. Findings about the images themselves are in [docs/research-log.md](docs/research-log.md).
