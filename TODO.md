@@ -74,6 +74,18 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 23 (2026-10-23; commits to 4aa141e in; 6 of 6 succeeded, no hallucinations in
+  about 250 claims. doc-meta --recovered: 17 of 17 on rm#2 and rm#3, titles matching the key; mail: 18 messages, 4
+  from the OST's unused space, sent mail with from/to, 15 of the key's 16 (the 16th, "No problem", is only in
+  Windows.edb); prefetch 330 s with progress, was about 8 minutes).** Ranked: 1. mail from unused space: 3 of 4
+  have no body preview, and no recipient rows or attachments (they are in other blocks: needs the store's block
+  index, or matching subnode blocks by their BIDs). 2. a Windows.edb reader (Windows Search's ESE database: the key's
+  "No problem" message and Q42 to Q46; dissect.database reads ESE). 3. Explorer MRU keys: WordWheelQuery (the key's
+  "secret" search), and the CD burning setting. 4. Sticky Notes (StickyNotes.snt, an OLE file: cfb_streams can read
+  it). 5. a generic SQLite row reader. 6. diff: hashes on moved rows, and noise counted apart. 7. ext-deleted
+  likely_name null for the webserver's ofs-lib files. 8. flag EXIF GPS that looks edited. 9. tie an MTP shellbag
+  entry to its usb portable_devices row. Also (done d6b5cf2): remote errors quoted a source URL's path; they name
+  host and file only, and scrub() drops user:password@.
 - **The MCP server's real-world round 22 (2026-10-23; the first fully blind round: no case text anywhere; before
   678a23d, 1282a71 and f0b1ecb; 6 of 6 succeeded, no hallucinations in about 190 claims. DL PC: all four burns found
   blind from cdrom event 133, 17 of 17 renamed documents typed through the shadow copy; Hacking Case: IP and MAC;
