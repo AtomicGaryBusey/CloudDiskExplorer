@@ -1,0 +1,388 @@
+"""Deleted ext inodes and the jbd2 journal (cdexp/extdeleted.py, cdexp/jbd2.py; cdexp ext-deleted and ext-journal).
+
+A file deleted under a running kernel, with the journal still holding the transactions before it, cannot be made on
+macOS (no ext4 driver, and debugfs writes no journal). So tests/fixtures/linux-ext4.img.gz (mke2fs 1.47.2, 1 KiB
+blocks, an empty 1 MiB journal; see tests/test_linux.py) is changed here as ext4 would change it: an earlier
+transaction logs /home/alice's inode-table block and directory block as they were, then the deletion sets the inode's
+dtime, zeroes its links, size and extents, frees its blocks and inode, and drops its directory entry (the previous
+entry's rec_len grows over it, so the name stays in the slack)."""
+
+import gzip
+import hashlib
+import io
+import json
+import struct
+import types
+from pathlib import Path
+
+import pytest
+
+from cdexp import cli, extdeleted, jbd2, ops
+from test_gui import env  # noqa: F401 (fixture)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+MAGIC = 0xC03B3998
+UUID = bytes(range(16))
+COMMIT_SEC = 1_571_234_567
+DTIME = 1_571_300_000
+
+
+def _fs(data):
+    from dissect.extfs import ExtFS
+
+    return ExtFS(io.BytesIO(bytes(data)))
+
+
+def _jmap(fs):
+    """journal block -> file-system block, from the journal inode's runs."""
+    out = []
+    for start, count in fs.get_inode(8).dataruns():
+        out.extend(range(start, start + count))
+    return out
+
+
+def _descriptor(seq, blocks, bs, v3=False, escape=()):
+    out = struct.pack(">III", MAGIC, 1, seq)
+    for i, block in enumerate(blocks):
+        flags = (2 if i else 0) | (8 if i == len(blocks) - 1 else 0) | (1 if i in escape else 0)
+        out += struct.pack(">IIII", block & 0xFFFFFFFF, flags, block >> 32, 0) if v3 else \
+            struct.pack(">IHH", block, 0, flags)
+        if not flags & 2:
+            out += UUID
+    return out.ljust(bs, b"\0")
+
+
+def _commit(seq, bs, sec=COMMIT_SEC, nsec=250_000_000):
+    out = bytearray(struct.pack(">III", MAGIC, 2, seq).ljust(bs, b"\0"))
+    struct.pack_into(">QI", out, 0x30, sec, nsec)
+    return bytes(out)
+
+
+def _revoke(seq, blocks, bs):
+    body = b"".join(struct.pack(">I", b) for b in blocks)
+    return (struct.pack(">IIII", MAGIC, 5, seq, 16 + len(body)) + body).ljust(bs, b"\0")
+
+
+def _put_journal(data, fs, blocks: dict, sequence=None, start=None, incompat=None):
+    """Write journal blocks {journal block: bytes} and change the journal superblock's fields."""
+    where = _jmap(fs)
+    bs = fs.block_size
+    for j, content in blocks.items():
+        data[where[j] * bs:where[j] * bs + bs] = content
+    sb = where[0] * bs
+    if sequence is not None:
+        struct.pack_into(">I", data, sb + 0x18, sequence)
+    if start is not None:
+        struct.pack_into(">I", data, sb + 0x1C, start)
+    if incompat is not None:
+        struct.pack_into(">I", data, sb + 0x28, incompat)
+
+
+def _deleted_image(v3=False, journal=True):
+    """The fixture with /home/alice/notes.txt deleted, and (journal) a transaction holding its inode-table block and
+    its directory block as they were before. Returns (bytes, facts)."""
+    data = bytearray(gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes()))
+    fs = _fs(data)
+    bs, isz = fs.block_size, fs.sb.s_inode_size
+    node = fs.get("/home/alice/notes.txt")
+    number, content = node.inum, node.open().read()
+    runs = node.dataruns()
+    group = fs._read_group_desc(0)
+    table = group.bg_inode_table_lo
+    slot = table * bs + (number - 1) * isz
+    table_block = slot // bs
+    folder = fs.get("/home/alice").dataruns()[0][0]
+    old_table, old_dir = bytes(data[table_block * bs:(table_block + 1) * bs]), bytes(data[folder * bs:(folder + 1) * bs])
+    # the deletion, as ext4 does it
+    struct.pack_into("<I", data, slot + 0x04, 0)                    # i_size_lo
+    struct.pack_into("<I", data, slot + 0x14, DTIME)                # i_dtime
+    struct.pack_into("<H", data, slot + 0x1A, 0)                    # i_links_count
+    data[slot + 0x28 + 2:slot + 0x28 + 4] = b"\0\0"                 # eh_entries = 0
+    data[slot + 0x28 + 12:slot + 0x28 + 60] = bytes(48)             # the extents
+    for start, count in runs:
+        for b in range(start, start + count):
+            bit = b - fs.sb.s_first_data_block
+            data[group.bg_block_bitmap_lo * bs + bit // 8] &= ~(1 << bit % 8) & 0xFF
+    bit = number - 1
+    data[group.bg_inode_bitmap_lo * bs + bit // 8] &= ~(1 << bit % 8) & 0xFF
+    at = prev = 0
+    while at < bs:
+        inode, rec_len, name_len = struct.unpack_from("<IHB", data, folder * bs + at)
+        if inode == number:
+            struct.pack_into("<H", data, folder * bs + prev + 4, at - prev + rec_len)
+            break
+        prev, at = at, at + rec_len
+    if journal:
+        _put_journal(data, fs, {1: _descriptor(5, [table_block, folder], bs, v3), 2: old_table, 3: old_dir,
+                                4: _commit(5, bs)}, sequence=7, incompat=0x10 if v3 else None)
+    return data, {"inode": number, "content": content, "runs": runs, "table_block": table_block, "dir": folder,
+                  "bs": bs}
+
+
+def _session(data):
+    return types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ext", fs=_fs(data)))
+
+
+def _run(data, kind, **opts):
+    run = ops.run_ext_deleted if kind == "ext-deleted" else ops.run_ext_journal
+    result = run(_session(data), types.SimpleNamespace(no_hash=False, **opts), lambda *_: None)
+    rows = list(result.rows)
+    return rows, result
+
+
+# -- deleted inodes -------------------------------------------------------------------------------------------------
+
+def test_scan_finds_the_deleted_inode_with_its_times():
+    data, facts = _deleted_image(journal=False)
+    fs = _fs(data)
+    layout = extdeleted.Layout(fs)
+    found = dict(extdeleted.scan(layout))
+    assert list(found) == [facts["inode"]]
+    inode = found[facts["inode"]]
+    assert (inode["dtime"], inode["links"], inode["size"], inode["kind"]) == (DTIME, 0, 0, "file")
+    assert inode["uid"] == 501 and inode["permissions"] == "-rwsr-x---"
+    assert extdeleted.extents(inode) == []
+    assert layout.inode_in_use(facts["inode"]) is False
+    assert layout.block_in_use(facts["runs"][0][0]) is False
+    assert inode["crtime"] is not None and inode["mtime"] % 1_000_000_000 == fs.get_inode(facts["inode"]).mtime_ns \
+        % 1_000_000_000
+
+
+def test_without_the_journal_the_data_is_lost_but_the_inode_is_listed():
+    data, facts = _deleted_image(journal=False)
+    rows, result = _run(data, "ext-deleted")
+    row = rows[0]
+    assert row["inode"] == facts["inode"] and row["extents_zeroed"] is True
+    assert row["deleted"].startswith("2019-10-17T08:13:20") and row["journal_copies"] == 0
+    assert row["recovery"].startswith("not recoverable") and row["data_runs"] is None
+    assert result.summary["deleted"] == 1
+
+
+def test_the_journal_gives_back_the_name_and_the_blocks():
+    data, facts = _deleted_image()
+    rows, result = _run(data, "ext-deleted")
+    row = rows[0]
+    assert row["journal_copies"] == 1 and row["earlier_size"] == len(facts["content"])
+    assert "notes.txt (dir block" in row["names"] and "live" in row["names"]
+    start, count = facts["runs"][0]
+    assert row["earlier_extents"] == f"0:{start}+{count}"
+    assert row["recovery"].startswith("recoverable")
+    assert row["data_runs"] == f"{start * facts['bs']}+{len(facts['content'])}"
+    assert row["sha256"] == hashlib.sha256(facts["content"]).hexdigest()
+    assert row["earlier_from"].startswith("sequence 5, committed 2019-10-16T14:02:47.25")
+    assert result.summary["with_journal_copy"] == 1
+
+
+def test_reallocated_blocks_are_said_to_be_in_use():
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    bit = facts["runs"][0][0] - fs.sb.s_first_data_block
+    data[fs._read_group_desc(0).bg_block_bitmap_lo * facts["bs"] + bit // 8] |= 1 << bit % 8
+    row = _run(data, "ext-deleted")[0][0]
+    assert row["recovery"].startswith("reallocated") or row["recovery"].startswith("partly reallocated")
+
+
+def test_a_copy_of_another_file_in_the_slot_is_not_used():
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * facts["bs"] + (facts["inode"] - 1) * fs.sb.s_inode_size
+    struct.pack_into("<I", data, slot + 0x64, 0xDEAD)     # a new generation: the slot was reused since
+    row = _run(data, "ext-deleted")[0][0]
+    assert row["journal_copies"] == 1 and row["earlier_size"] is None
+    assert row["recovery"].startswith("not recoverable from the journal")
+
+
+def test_inline_data_survives_in_the_inode():
+    data, facts = _deleted_image(journal=False)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * facts["bs"] + (facts["inode"] - 1) * fs.sb.s_inode_size
+    flags = struct.unpack_from("<I", data, slot + 0x20)[0]
+    struct.pack_into("<I", data, slot + 0x20, (flags & ~extdeleted.EXTENTS_FL) | extdeleted.INLINE_DATA_FL)
+    struct.pack_into("<I", data, slot + 0x04, 11)
+    data[slot + 0x28:slot + 0x28 + 60] = b"hello world".ljust(60, b"\0")
+    row = _run(data, "ext-deleted")[0][0]
+    assert row["inline_data"] == "hello world" and row["recovery"].startswith("inline data")
+    assert row["sha256"] == hashlib.sha256(b"hello world").hexdigest() and row["file_type"] == "text"
+
+
+def test_inline_data_continues_in_the_system_data_attribute():
+    raw = bytearray(256)
+    struct.pack_into("<HHI", raw, 0, 0o100644, 0, 70)
+    struct.pack_into("<I", raw, 0x20, extdeleted.INLINE_DATA_FL)
+    raw[0x28:0x64] = b"a" * 60
+    struct.pack_into("<H", raw, 0x80, 32)
+    xattr = 128 + 32
+    struct.pack_into("<I", raw, xattr, extdeleted.XATTR_MAGIC)
+    struct.pack_into("<BBHII", raw, xattr + 4, 4, 7, 40, 0, 10)
+    raw[xattr + 20:xattr + 24] = b"data"
+    raw[xattr + 4 + 40:xattr + 4 + 50] = b"b" * 10
+    assert extdeleted.inline_data(extdeleted.decode_inode(bytes(raw), 256)) == b"a" * 60 + b"b" * 10
+
+
+def test_times_use_the_extra_fields():
+    raw = bytearray(256)
+    struct.pack_into("<HHIiii", raw, 0, 0o100644, 0, 0, -1, 5, 6)
+    struct.pack_into("<H", raw, 0x80, 32)
+    struct.pack_into("<IIIII", raw, 0x84, 7 << 2, 1, (3 << 2) | 1, 9, 11 << 2)
+    inode = extdeleted.decode_inode(bytes(raw), 256)
+    assert inode["atime"] == (-1 + (1 << 32)) * 10**9 + 3
+    assert inode["ctime"] == 5 * 10**9 + 7 and inode["mtime"] == (6 + (1 << 32)) * 10**9
+    assert inode["crtime"] == 9 * 10**9 + 11
+    small = extdeleted.decode_inode(bytes(raw[:128]), 128)
+    assert small["crtime"] is None and small["ctime"] == 5 * 10**9
+
+
+def test_an_extent_tree_with_an_index_level_is_followed():
+    leaf = bytearray(1024)
+    struct.pack_into("<HHHHI", leaf, 0, 0xF30A, 2, 84, 0, 0)
+    struct.pack_into("<IHHI", leaf, 12, 0, 4, 0, 500)
+    struct.pack_into("<IHHI", leaf, 24, 4, 32768 + 2, 0, 900)     # uninitialized
+    i_block = bytearray(60)
+    struct.pack_into("<HHHHI", i_block, 0, 0xF30A, 1, 4, 1, 0)
+    struct.pack_into("<IIH", i_block, 12, 0, 77, 0)
+    inode = {"mode": 0o100644, "size": 6144, "flags": extdeleted.EXTENTS_FL, "i_block": bytes(i_block), "extra": b""}
+    assert extdeleted.extents(inode, lambda n: bytes(leaf) if n == 77 else b"") == [(0, 500, 4, False),
+                                                                                     (4, 900, 2, True)]
+    notes = []
+    struct.pack_into("<IIH", i_block, 12, 0, 77, 0)
+    loop = bytearray(i_block) + bytes(1024 - 60)                   # a node naming itself
+    inode["i_block"] = bytes(i_block)
+    assert extdeleted.extents(inode, lambda n: bytes(loop), notes) == []
+    assert notes
+
+
+def test_directory_slack_holds_the_deleted_name():
+    data, facts = _deleted_image(journal=False)
+    block = bytes(data[facts["dir"] * facts["bs"]:(facts["dir"] + 1) * facts["bs"]])
+    entries = extdeleted.dir_entries(block, 1 << 20)
+    assert [(e["name"], e["state"]) for e in entries][:2] == [(b".", "live"), (b"..", "live")]
+    assert (b"notes.txt", "slack", facts["inode"]) in [(e["name"], e["state"], e["inode"]) for e in entries]
+    assert extdeleted.dir_entries(bytes(1024), 100) is None
+    assert extdeleted.dir_entries(b"\xff" * 1024, 100) is None
+
+
+def test_other_file_systems_are_refused():
+    with pytest.raises(SystemExit, match="ext2, ext3 and ext4"):
+        ops.run_ext_deleted(types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs")), None, None)
+
+
+# -- the journal ----------------------------------------------------------------------------------------------------
+
+def test_journal_lists_the_transaction_and_its_blocks():
+    data, facts = _deleted_image()
+    rows, result = _run(data, "ext-journal")
+    kinds = {r["block_type"]: r for r in rows}
+    table = kinds["inode table"]
+    assert table["sequence"] == 5 and table["state"] == "intact" and table["block"] == facts["table_block"]
+    assert table["committed"].startswith("2019-10-16T14:02:47.250000000")
+    change = next(c for c in table["changes"].split(" | ") if c.startswith(f"inode {facts['inode']}:"))
+    assert "dtime - -> 2019-10-17T08:13:20" in change and "links 1 -> 0" in change
+    assert f"size {len(facts['content'])} -> 0" in change and "-> none" in change
+    folder = kinds["directory"]
+    assert f"notes.txt -> {facts['inode']} (live then, gone now)" in folder["entries"]
+    assert ". -> " in folder["entries"] and "(live, still)" in folder["entries"]
+    assert result.summary["transactions"] == 1 and result.summary["intact"] == 1
+
+
+def test_journal_csum_v3_tags_and_revoke_records():
+    data, facts = _deleted_image(v3=True)
+    fs = _fs(data)
+    _put_journal(data, fs, {5: _revoke(6, [facts["dir"], 12345], facts["bs"]), 6: _commit(6, facts["bs"])})
+    rows, result = _run(data, "ext-journal")
+    assert {r["block_type"] for r in rows} >= {"inode table", "directory", "revoked"}
+    assert sorted(r["block"] for r in rows if r["block_type"] == "revoked") == [facts["dir"], 12345]
+    assert _run(data, "ext-deleted")[0][0]["recovery"].startswith("recoverable")
+
+
+def test_a_transaction_without_commit_or_overwritten_is_not_intact():
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    _put_journal(data, fs, {3: _descriptor(9, [facts["dir"]], facts["bs"])})   # a later header over the data
+    rows, _ = _run(data, "ext-journal")
+    assert all(not r["state"].startswith("intact") for r in rows if r["sequence"] == 5)
+    assert _run(data, "ext-deleted")[0][0]["recovery"].startswith("not recoverable from the journal")
+
+
+def test_pending_transactions_and_sequence_wrap():
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    bs = facts["bs"]
+    _put_journal(data, fs, {1: _descriptor(0xFFFFFFFF, [facts["dir"]], bs), 4: _commit(0xFFFFFFFF, bs),
+                            10: _descriptor(0, [facts["table_block"]], bs), 12: _commit(0, bs)},
+                 sequence=0xFFFFFFFE, start=1)
+    rows, _ = _run(data, "ext-journal")
+    order = [r["sequence"] for r in rows]
+    assert order.index(0xFFFFFFFF) < order.index(0)
+    assert all("replayed on the next mount" in r["state"] for r in rows)
+
+
+def test_escaped_blocks_get_their_magic_back():
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    bs = facts["bs"]
+    _put_journal(data, fs, {1: _descriptor(5, [facts["table_block"], facts["dir"]], bs, escape=(1,))})
+    journal = jbd2.Journal(_fs(data).journal.fh)
+    tx = journal.transactions()[0]
+    assert tx.tags[1].flags & jbd2.FLAG_ESCAPE and journal.logged(tx.tags[1])[:4] == struct.pack(">I", MAGIC)
+
+
+@pytest.mark.parametrize("damage", ["no-last-tag", "huge-block", "bad-revoke", "bad-superblock", "truncated",
+                                    "commit-before", "wrapped-data", "all-headers", "huge-maxlen"])
+def test_hostile_journals_do_not_raise(damage):
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    bs = facts["bs"]
+    where = _jmap(fs)
+    if damage == "no-last-tag":
+        block = bytearray(struct.pack(">III", MAGIC, 1, 5) + b"\x00\x00\x00\x2a\x00\x00\x00\x02" * 200)
+        _put_journal(data, fs, {1: bytes(block[:bs]).ljust(bs, b"\0")})
+    elif damage == "huge-block":
+        _put_journal(data, fs, {1: _descriptor(5, [0xFFFFFFFF, 1 << 40], bs, v3=True)}, incompat=0x12)
+    elif damage == "bad-revoke":
+        _put_journal(data, fs, {5: struct.pack(">IIII", MAGIC, 5, 5, 0xFFFFFFFF).ljust(bs, b"\xff")})
+    elif damage == "bad-superblock":
+        struct.pack_into(">I", data, where[0] * bs + 0xC, 3)
+    elif damage == "truncated":     # the journal inode's size cut to three and a bit blocks
+        slot = fs._read_group_desc(0).bg_inode_table_lo * bs + 7 * fs.sb.s_inode_size
+        struct.pack_into("<I", data, slot + 0x04, 3 * bs + 100)
+    elif damage == "commit-before":
+        _put_journal(data, fs, {1: _commit(5, bs), 4: _descriptor(5, [facts["dir"]], bs)})
+    elif damage == "wrapped-data":
+        _put_journal(data, fs, {1023: _descriptor(5, [facts["dir"], facts["table_block"]], bs)})
+    elif damage == "huge-maxlen":
+        struct.pack_into(">I", data, where[0] * bs + 0x10, 0xFFFFFFFF)
+    elif damage == "all-headers":
+        _put_journal(data, fs, {j: _descriptor(5, [facts["dir"]] * 8, bs) for j in range(1, 1024)})
+    for kind in ("ext-journal", "ext-deleted"):
+        rows, result = _run(data, kind)
+        assert result.notes
+
+
+def test_orphan_list_link_is_not_a_time_and_names_are_merged_over_copies():
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    bs = facts["bs"]
+    old_dir = bytes(data[_jmap(fs)[3] * bs:_jmap(fs)[3] * bs + bs])
+    _put_journal(data, fs, {5: _descriptor(6, [facts["dir"]], bs), 6: old_dir, 7: _commit(6, bs)})
+    slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (facts["inode"] - 1) * fs.sb.s_inode_size
+    struct.pack_into("<I", data, slot + 0x14, 13)
+    row = _run(data, "ext-deleted")[0][0]
+    assert row["deleted"] == "on the orphan list (deleted while open): next orphan inode 13"
+    assert "notes.txt (dir block" in row["names"] and "sequence 5 to 6 in 2 copies" in row["names"]
+
+
+def test_cli_and_gui_kinds(env, tmp_path, capsys):
+    data, facts = _deleted_image()
+    image = tmp_path / "deleted.img"
+    image.write_bytes(bytes(data))
+    cli.main(["ext-deleted", "--format", "json", str(image)])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert rows[0]["inode"] == facts["inode"] and rows[0]["sha256"]
+    cli.main(["ext-journal", str(image)])
+    out = capsys.readouterr().out
+    assert out.startswith("sequence,committed,state") and "inode table" in out
+    from cdexp.gui import analysis, server
+
+    assert analysis.KINDS["ext-deleted"][0] == ("ext",) and "ext-journal" in analysis.KINDS
+    assert {"ext-deleted", "ext-journal"} <= set(server.FEATURES)
+

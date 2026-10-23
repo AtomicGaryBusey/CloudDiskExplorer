@@ -1563,6 +1563,297 @@ def run_udf_history(session, opts, log) -> Result:
     return result
 
 
+# -- ext-deleted, ext-journal -----------------------------------------------------------------------
+
+EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "links", "deleted", "modified",
+                       "changed", "accessed", "created", "inode_in_use", "extents_zeroed", "inline_data", "names",
+                       "journal_copies", "earlier_size", "earlier_extents", "earlier_from", "recovery", "data_runs",
+                       "file_type", "type_mismatch", "sha256"]
+EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block", "block_type", "group", "inodes",
+                       "changes", "entries"]
+MAX_NAMES_PER_INODE = 16
+MAX_COPIES_PER_INODE = 256
+MAX_BITMAP_CHECKS = 1 << 20
+
+
+def _ext_time(ns) -> str | None:
+    return cli._time_full(ns, nine=True) if ns is not None else None
+
+
+def _ext_dtime(seconds) -> str | None:
+    return _ext_time(seconds * 1_000_000_000) if seconds else None
+
+
+def _ext_layout(session, what):
+    from . import extdeleted
+
+    if session.volume.fs_type != "ext":
+        raise SystemExit(f"{what} works on ext2, ext3 and ext4 volumes only")
+    notes: list[str] = []
+    return session.volume.fs, extdeleted.Layout(session.volume.fs, notes), notes
+
+
+def _ext_journal(fs, notes, log):
+    """(journal, its transactions oldest first), or (None, []) with a note."""
+    from . import jbd2
+
+    journal = jbd2.Journal.open(fs, notes)
+    if journal is None:
+        return None, []
+    log("reading the journal")
+    txs = journal.transactions(log)
+    notes.append(f"journal: {journal.last - journal.first} blocks of {journal.block_size} bytes, {len(txs)} "
+                 f"transactions ({sum(t.intact for t in txs)} intact), sequence {journal.sequence} at the log start; "
+                 + ("the log is not empty (the volume was not unmounted cleanly): the transactions from there on "
+                    "are replayed on the next mount, and their blocks may not all be on the volume yet"
+                    if journal.start
+                    else "the log is empty (unmounted cleanly)"))
+    return journal, txs
+
+
+def _tx_text(tx) -> str:
+    return f"sequence {tx.sequence}, committed {_ext_time(tx.commit_ns) or '(no commit block)'}"
+
+
+def run_ext_deleted(session, opts, log) -> Result:
+    """ext: deleted inodes from every group's inode table (cdexp/extdeleted.py), with the names and earlier extents
+    the journal's copies of inode-table and directory blocks still hold (cdexp/jbd2.py). No file is extracted."""
+    import hashlib
+    import stat as statmod
+
+    from . import extdeleted, filetype, jbd2
+
+    fs, layout, notes = _ext_layout(session, "ext-deleted")
+    hashing = not getattr(opts, "no_hash", False)
+    log("reading the inode tables")
+    found = dict(extdeleted.scan(layout, log, notes))
+    copies: dict = collections.defaultdict(list)
+    names: dict = collections.defaultdict(list)
+    txs = []
+    if found:
+        journal, txs = _ext_journal(fs, notes, log)
+        if journal is not None:
+            for tx, tag, kind, _, decoded in jbd2.logged_blocks(journal, layout, txs, log):
+                if kind == "inode table":
+                    for number, inode in decoded:
+                        if number in found and inode and len(copies[number]) < MAX_COPIES_PER_INODE:
+                            copies[number].append((tx, inode))
+                elif kind == "directory":
+                    for entry in decoded:
+                        if entry["inode"] in found and len(names[entry["inode"]]) < MAX_COPIES_PER_INODE:
+                            names[entry["inode"]].append((tx, tag.fs_block, entry))
+    bs = layout.block_size
+    result = Result("ext-deleted", [(c, c.replace("_", " ")) for c in EXT_DELETED_COLUMNS], [], {})
+
+    def earlier(number, now):
+        """The latest intact journal copy of the same file (same generation and type) that still gives its data."""
+        for tx, inode in reversed(copies.get(number, [])):
+            if (tx.intact and inode["generation"] == now["generation"]
+                    and statmod.S_IFMT(inode["mode"]) == statmod.S_IFMT(now["mode"])
+                    and inode["size"] and (extdeleted.inline_data(inode) or extdeleted.extents(inode))):
+                return tx, inode
+        return None, None
+
+    def recover(inode, tree_notes):
+        """(recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous)."""
+        extents = extdeleted.extents(inode, layout.read_block, tree_notes)
+        size = inode["size"]
+        runs, position, whole = [], 0, True
+        in_use = checked = total = 0
+        for logical, block, count, uninit in extents:
+            if logical * bs != position or uninit:
+                whole = False
+            for b in range(block, block + count):
+                if checked >= MAX_BITMAP_CHECKS:
+                    break
+                checked += 1
+                if layout.block_in_use(b) is not False:
+                    in_use += 1
+            total += count
+            length = min(count * bs, max(0, size - logical * bs))
+            if length:
+                if runs and runs[-1][0] + runs[-1][1] == block * bs:
+                    runs[-1] = (runs[-1][0], runs[-1][1] + length)
+                else:
+                    runs.append((block * bs, length))
+            position = (logical + count) * bs
+        if position < size:
+            whole = False
+        if checked < total:
+            text = f"{total} blocks: only the first {checked} checked against the block bitmap"
+        elif in_use == 0:
+            text = "recoverable: the journal gives its blocks and none is in use now (they may still have been " \
+                   "overwritten while free)"
+        elif in_use < total:
+            text = f"partly reallocated: {in_use} of {total} blocks are in use now"
+        else:
+            text = f"reallocated: all {total} blocks are in use now"
+        if not whole:
+            text += "; sparse, uninitialized or cut short, so data_runs do not give the file byte for byte"
+        if tree_notes:
+            text += "; " + "; ".join(dict.fromkeys(tree_notes))
+        return text, runs if whole else None, extents
+
+    def rows():
+        for number, now in found.items():
+            inline = extdeleted.inline_data(now)
+            current = extdeleted.extents(now)
+            heard: dict = {}
+            for tx, block, entry in names.get(number, []):
+                key = (entry["name"], block, entry["state"])
+                if key in heard or len(heard) < MAX_NAMES_PER_INODE:
+                    heard.setdefault(key, []).append(tx.sequence)
+            heard = [f"{extdeleted.name_text(name)} (dir block {block}, {how}, sequence "
+                     + (f"{seqs[0]}" if len(seqs) == 1 else f"{seqs[0]} to {seqs[-1]} in {len(seqs)} copies") + ")"
+                     for (name, block, how), seqs in heard.items()]
+            tx, then = earlier(number, now)
+            recovery, runs, digest, earlier_extents = None, None, None, None
+            kind = {"file_type": None, "type_mismatch": None}
+            name = names[number][0][2]["name"].decode("utf-8", "surrogateescape") if names.get(number) else ""
+            data = inline if inline else (extdeleted.inline_data(then) if then else None)
+            if data:
+                recovery = "inline data: held in the inode" if inline else \
+                    f"inline data: held in the journal's copy of the inode ({_tx_text(tx)})"
+                kind = filetype.describe(name, lambda o, n: data[o:o + n], len(data))
+                digest = hashlib.sha256(data).hexdigest() if hashing else None
+            elif current:
+                recovery, runs, _ = recover(now, [])
+                recovery = recovery.replace("the journal gives its blocks", "its inode still gives its blocks")
+            elif then is not None:
+                recovery, runs, found_extents = recover(then, [])
+                earlier_extents = extdeleted.extents_text(found_extents)
+            elif not statmod.S_ISREG(now["mode"]) and not statmod.S_ISDIR(now["mode"]):
+                recovery = "no data (not a file or directory)"
+            elif copies.get(number):
+                recovery = "not recoverable from the journal: no intact copy of the same file gives its blocks"
+            else:
+                recovery = "not recoverable: the inode's extents are zeroed and the journal holds no copy of it"
+            size = then["size"] if then is not None and not current else now["size"]
+            if runs and not data:
+                read, pieces = filetype.runs_reader(layout.fh, runs, size)
+                kind = filetype.describe(name, read, size)
+                if hashing:
+                    sha = hashlib.sha256()
+                    for chunk in pieces():
+                        sha.update(chunk)
+                    digest = sha.hexdigest()
+            yield {"inode": number, "kind": now["kind"], "permissions": now["permissions"], "uid": now["uid"],
+                   "gid": now["gid"], "size": now["size"], "links": now["links"],
+                   # a file deleted while still open is put on the orphan list, whose links are kept in i_dtime
+                   "deleted": f"on the orphan list (deleted while open): next orphan inode {now['dtime']}"
+                   if now["dtime"] and now["dtime"] <= layout.inodes_count and not now["links"]
+                   else _ext_dtime(now["dtime"]),
+                   "modified": _ext_time(now["mtime"]), "changed": _ext_time(now["ctime"]),
+                   "accessed": _ext_time(now["atime"]), "created": _ext_time(now["crtime"]),
+                   "inode_in_use": layout.inode_in_use(number),
+                   "extents_zeroed": not current and inline is None,
+                   "inline_data": (extdeleted.name_text(data) if data.isascii() else "hex:" + data.hex())
+                   if data else None,
+                   "names": " | ".join(heard) or None, "journal_copies": len(copies.get(number, [])),
+                   "earlier_size": then["size"] if then is not None else None,
+                   "earlier_extents": earlier_extents,
+                   "earlier_from": _tx_text(tx) if then is not None else None, "recovery": recovery,
+                   "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None, **kind, "sha256": digest}
+        recoverable = sum(1 for n, now in found.items() if earlier(n, now)[1] is not None)
+        result.summary.update(deleted=len(found), with_journal_copy=recoverable, transactions=len(txs))
+        result.notes.extend(dict.fromkeys(layout.notes + notes))
+        result.notes.append(f"{len(found)} deleted inodes; the journal holds an earlier copy giving the data of "
+                            f"{recoverable}. ext4 zeroes a deleted file's extents, the journal is a ring that keeps "
+                            f"only its last transactions, and freed blocks may have been reused: data_runs are "
+                            f"volume byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(EXT_DELETED_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in EXT_DELETED_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
+def run_ext_journal(session, opts, log) -> Result:
+    """ext: every transaction the jbd2 journal still holds, with the blocks it logged, what each is, and what the
+    journal's copy says against the volume now: inode fields and extents that differ, directory entries (with the
+    deleted ones in rec_len slack). See cdexp/jbd2.py."""
+    from . import extdeleted, jbd2
+
+    fs, layout, notes = _ext_layout(session, "ext-journal")
+    journal, txs = _ext_journal(fs, notes, log)
+    result = Result("ext-journal", [(c, c.replace("_", " ")) for c in EXT_JOURNAL_COLUMNS], [], {})
+    counts: Counter = Counter()
+
+    def state(tx):
+        text = "intact" if tx.intact else "incomplete or partly overwritten"
+        return text + (", in the log: replayed on the next mount" if tx.pending else "")
+
+    def rows():
+        if journal is None:
+            result.notes.extend(dict.fromkeys(layout.notes + notes))
+            return
+        listed = set()
+        for tx, tag, kind, group, decoded in jbd2.logged_blocks(journal, layout, txs, log):
+            listed.add(tx.sequence)
+            counts[kind] += 1
+            row = {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
+                   "journal_block": tag.journal_block, "block": tag.fs_block, "block_type": kind, "group": group,
+                   "inodes": None, "changes": None, "entries": None}
+            if kind == "inode table" and decoded is not None:
+                per = layout.per_block
+                first = layout.classify(tag.fs_block)[2]
+                row["inodes"] = f"{first}-{first + per - 1}"
+                changes = []
+                for number, then in decoded:
+                    if then is None:
+                        continue
+                    diff = jbd2.inode_diff(then, layout.read_inode(number), _ext_time)
+                    if diff:
+                        changes.append(f"inode {number}: " + "; ".join(diff))
+                row["changes"] = " | ".join(changes) or None
+            elif kind == "directory":
+                now = extdeleted.dir_entries(layout.read_block(tag.fs_block), layout.inodes_count,
+                                             layout.filetype) or []
+                live_now = {(e["inode"], e["name"]) for e in now if e["state"] == "live"}
+                parts = []
+                for e in decoded:
+                    if e["state"] == "slack":
+                        how = "deleted (in slack)"
+                    elif (e["inode"], e["name"]) in live_now:
+                        how = "live, still"
+                    else:
+                        how = "live then, gone now"
+                    parts.append(f"{extdeleted.name_text(e['name'])} -> {e['inode']} ({how})")
+                row["entries"] = " | ".join(parts) or None
+            if tag.flags & jbd2.FLAG_ESCAPE:
+                row["changes"] = "; ".join(filter(None, [row["changes"], "escaped (starts with the jbd2 magic)"]))
+            yield row
+        for tx in txs:
+            for block in tx.revoked:
+                counts["revoked"] += 1
+                yield {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
+                       "journal_block": None, "block": block, "block_type": "revoked", "group": None, "inodes": None,
+                       "changes": "earlier copies of this block are not replayed", "entries": None}
+            if tx.sequence not in listed and not tx.revoked:
+                yield {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
+                       "journal_block": tx.commit_block, "block": None, "block_type": "(no blocks logged)",
+                       "group": None, "inodes": None, "changes": None, "entries": None}
+        result.summary.update(transactions=len(txs), intact=sum(t.intact for t in txs), **{
+            k.replace(" ", "_"): v for k, v in counts.items() if k in ("inode table", "directory", "revoked")})
+        result.notes.extend(dict.fromkeys(layout.notes + notes))
+        result.notes.append("logged blocks: " + (", ".join(f"{n} {k}" for k, n in counts.most_common()) or "none")
+                            + ". The journal is a ring: it holds only the last transactions, and a copy shows the "
+                              "block as that transaction left it")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(EXT_JOURNAL_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in EXT_JOURNAL_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- logfile ----------------------------------------------------------------------------------------
 
 LOGFILE_COLUMNS = ["lsn", "transaction", "redo", "undo", "record", "attribute", "path", "now", "created",

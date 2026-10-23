@@ -3052,6 +3052,24 @@ def cmd_udf_history(args):
     session.close()
 
 
+def cmd_ext_deleted(args):
+    """ext: deleted inodes, with the names and earlier extents the journal still holds (see ops.run_ext_deleted)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_ext_deleted(session, args, log), args.format, args.output)
+    session.close()
+
+
+def cmd_ext_journal(args):
+    """ext: the jbd2 journal's transactions and the blocks each logged (see ops.run_ext_journal)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_ext_journal(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_fat_orphans(args):
     """FAT: deleted directories no directory names any more, found in free clusters (see ops.run_fat_orphans)."""
     from . import ops
@@ -4505,6 +4523,21 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                      "found by their \".\" entry at the start of a free cluster, and "
                                                      "what each still lists (reads every free cluster's first bytes)")
     p.add_argument("--no-hash", action="store_true", help="do not read the recovered files' data for SHA-256")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("ext-deleted", cmd_ext_deleted, "ext2/3/4: deleted inodes from every inode table (owner, "
+                                                     "times, deletion time, inline data), with the names and earlier "
+                                                     "extents the journal still holds, and whether those blocks are "
+                                                     "free now")
+    p.add_argument("--no-hash", action="store_true", help="do not read the recoverable files' data for SHA-256")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("ext-journal", cmd_ext_journal, "ext3/4: the jbd2 journal's transactions (sequence, commit "
+                                                     "time) and the blocks each logged, classified, with inode "
+                                                     "changes against the volume now and directory entries, deleted "
+                                                     "ones included")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

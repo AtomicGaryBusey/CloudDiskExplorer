@@ -97,6 +97,8 @@ tools.
 | [`mlog`](#mlog) | ReFS 3.x: list the metadata log as a timeline of creates, renames, moves, hard links and deletes | yes |
 | [`udf-history`](#udf-history) | UDF: files and folders earlier directory versions name that the current tree no longer reaches, with their data | yes |
 | [`fat-orphans`](#fat-orphans) | FAT: deleted directories no directory names any more, found in free clusters, and what each still lists | yes |
+| [`ext-deleted`](#ext-deleted) | ext2/3/4: deleted inodes from every inode table, with the names and earlier extents the journal still holds | yes |
+| [`ext-journal`](#ext-journal) | ext3/4: the jbd2 journal's transactions and the blocks each logged, with inode changes and directory entries | yes |
 | [`index-slack`](#index-slack) | NTFS and ReFS: recover deleted, renamed and moved entries from directory index slack (`$I30` on NTFS; node slack and, with `--old-pages`, old directory pages on ReFS) | yes |
 | [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
@@ -639,7 +641,7 @@ How the index is built depends on the filesystem:
 | Filesystem | Metadata prefetch | Parser | Deleted entries |
 |---|---|---|---|
 | NTFS | The whole `$MFT`, in one batch of parallel requests (when the volume is contiguous on disk) | Cloud Disk Explorer's own MFT record parser (`cdexp/mftfast.py`) | Yes: MFT records not in use, flagged deleted |
-| ext2/3/4 | Used inode tables, then directory blocks (when contiguous). ext2 and ext3 group descriptors have no unused-inode count, so their whole inode tables are fetched. If the planner fails, the build logs `ext prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.extfs` | No |
+| ext2/3/4 | Used inode tables, then directory blocks (when contiguous). ext2 and ext3 group descriptors have no unused-inode count, so their whole inode tables are fetched. If the planner fails, the build logs `ext prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.extfs` | No (deleted inodes and what the journal holds: [`ext-deleted`](#ext-deleted), [`ext-journal`](#ext-journal)) |
 | XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs `xfs prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.xfs` | No |
 | FAT | None | Directory walk with dissect, and Cloud Disk Explorer's own reader of deleted entries (`cdexp/fatdeleted.py`) | Yes: entries marked deleted (0xE5), with the long name rebuilt from its deleted long-name entries, and deleted directories whose first cluster is still free. See [Deleted FAT entries](#deleted-fat-entries). Directories no directory names any more: [`fat-orphans`](#fat-orphans) |
 | ISO 9660, Joliet, Rock Ridge | None (directory records are read when the image is opened) | pycdlib (`cdexp/optical.py`) | No |
@@ -2554,6 +2556,83 @@ reading across all of its free space; only the first cluster of each directory i
 ```sh
 cdexp fat-orphans usb01
 cdexp fat-orphans usb01 --format json -o orphans.jsonl
+```
+
+### ext-deleted
+
+ext2, ext3 and ext4: list deleted inodes, and what the journal still holds about each.
+
+```
+cdexp ext-deleted [-v LABEL] [--no-hash] [--format csv|json] [-o FILE] DISK
+```
+
+`ext-deleted` reads every block group's inode table (skipping groups whose inodes were never used, and the never-used
+tail of each table where the volume records it) and lists each inode with a mode and either a deletion time
+(`i_dtime`) or no links. Each row has the inode number, `kind`, `permissions`, `uid`, `gid`, `size`, `links`, the
+times (`deleted`, `modified`, `changed`, `accessed`, `created`; UTC, with nanoseconds where the inode has the extra
+fields), `inode_in_use` (the inode bitmap), and `extents_zeroed`. A small file with inline data keeps it in the inode:
+`inline_data` gives it (as text, or `hex:` when it is not ASCII), with its `file_type` and `sha256`. A file deleted while
+still open goes on the orphan list, which links its inodes through `i_dtime`: its `deleted` says so and names the
+next orphan's inode instead of a time.
+
+ext4 zeroes a deleted file's extent tree and its size, so the inode alone does not say where the data was. The
+journal may: `ext-deleted` then reads the journal (see [`ext-journal`](#ext-journal)) for copies of the inode's
+inode-table block and for directory blocks naming it. `journal_copies` counts the copies, `names` gives every name a
+logged directory block holds for the inode (with the directory block, `live` or `slack`, and the sequences). An inode
+number is reused, so a busy one (in `/tmp`) collects the names of several files that held it in turn. The
+latest copy from an intact transaction that is the same file (the same `i_generation` and type) and still has
+extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for uninitialized) and `earlier_from`
+(sequence and commit time). `recovery` then checks those blocks against the block bitmap: `recoverable` when none is
+in use now, `partly reallocated` or `reallocated` otherwise. A recoverable file gets `data_runs` (volume byte
+`OFFSET+LENGTH`, as `udf-history` and `fat-orphans` give them, for [`read`](#read)), `file_type`, `type_mismatch` and
+`sha256` (`--no-hash` skips reading the data). Nothing is extracted. An inode whose extents were not zeroed (debugfs
+`rm` leaves them) is checked the same way from the inode itself.
+
+The limits are real ones. The journal is a ring of a few thousand blocks (128 MiB on most volumes), and holds only
+the last transactions: on a busy system the deletion is often all that is left, and the copy before it was
+overwritten long ago. A block is free once the file is deleted, and can be reused at once, so `recoverable` means
+"not allocated now", not "unchanged": the `sha256` is of what is there now. A deleted name lingers in a directory
+block's slack only until an entry is written over it. A journal on another device is not read.
+
+```sh
+cdexp ext-deleted webserver -v lvm:VulnOSv2-vg/root
+cdexp ext-deleted webserver -v lvm:VulnOSv2-vg/root --format json -o deleted.jsonl
+```
+
+### ext-journal
+
+ext3 and ext4: list the jbd2 journal's transactions and the file-system blocks each one logged.
+
+```
+cdexp ext-journal [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+Every block of the journal is read for a jbd2 header, and the blocks are grouped into transactions by sequence
+number, oldest first (counted from the log's start, so a sequence that wrapped past 2^32 still sorts after those
+before it). One row per logged block: `sequence`, `committed` (the commit block's time, UTC), `state`,
+`journal_block`, `block` (the file-system block) and `block_type`, told from the group descriptors and the block's
+contents: `superblock`, `group descriptors`, `block bitmap`, `inode bitmap`, `inode table`, `directory`,
+`extent tree block`, `xattr block`, or `other (data, indirect block or unrecognised)`.
+
+- An `inode table` row gives the `inodes` the block holds and, in `changes`, every field of each inode that differs
+  between the journal's copy and the volume now: `size 5120 -> 0; links 1 -> 0; dtime - -> 2019-10-...; extents
+  0:34816+2 -> none`. That is how a deleted file's earlier size, times and blocks come back.
+- A `directory` row lists its `entries` as `name -> inode (state)`: `live, still` (in the block now too),
+  `live then, gone now`, or `deleted (in slack)` (an entry left in the slack of the entry before it, where a deleted
+  name stays until it is overwritten).
+- Revoke records (`revoked`: earlier copies of that block are not replayed) are parsed too, which dissect.extfs skips.
+
+`state` is `intact` when the commit block was found and no other transaction's block lies between the descriptor and
+the commit; otherwise `incomplete or partly overwritten`, and `ext-deleted` does not use its copies. When the volume
+was not unmounted cleanly, the transactions from the log's start on are `in the log: replayed on the next mount`:
+their blocks may not all have been written to the volume yet, and where one was not, its copy is newer than the
+volume and `changes` read the other way round. Checksums are not verified.
+
+The journal is a ring: it keeps only the last transactions (a few minutes to days of metadata changes, depending on
+the load), and with the default `data=ordered` it logs metadata only, never file contents.
+
+```sh
+cdexp ext-journal webserver -v lvm:VulnOSv2-vg/root
 ```
 
 ### mlog
