@@ -61,6 +61,7 @@ KINDS = {
     "shellbags": (None, {"path": None, "format": "csv", "output": None}),
     "exif": (None, {"path": None, "format": "csv", "output": None}),
     "explorer": (None, {"path": None, "format": "csv", "output": None}),
+    "sticky-notes": (None, {"path": None, "format": "csv", "output": None}),
     "search-index": (None, {"path": None, "stores": None, "grep": None, "text": False, "format": "csv",
                             "output": None}),
     "zipscan": (None, {"path": None, "offset": None, "length": None, "disk_offset": None, "format": "csv",
@@ -305,7 +306,7 @@ class Analyses:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download"}),
                         after=text("after"), before=text("before"))
-        elif kind in ("lnk", "jumplists", "shellbags", "mail", "doc-meta", "explorer"):
+        elif kind in ("lnk", "jumplists", "shellbags", "mail", "doc-meta", "explorer", "sticky-notes"):
             path = body.get("path")
             if isinstance(path, str):
                 path = [path] if path else None
@@ -458,7 +459,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -534,6 +535,8 @@ class Analyses:
                 return ops.run_search_index(session, opts, log)
             if kind == "explorer":
                 return ops.run_explorer(session, opts, log)
+            if kind == "sticky-notes":
+                return ops.run_sticky_notes(session, opts, log)
             if kind == "prefetch":
                 return ops.run_prefetch(session, opts, log)
             if kind == "execution":

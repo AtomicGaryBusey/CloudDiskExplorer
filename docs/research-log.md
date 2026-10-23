@@ -1451,7 +1451,20 @@ and `cmd`. RecentDocs lists 15 entries, the resignation letter (.docx, then .xps
 (burn like a USB flash drive) and a CD Recorder Drive volume GUID, the key written 2015-03-24 20:53:16; which value
 was written then, the key's time cannot say.
 
-## 69. Open questions
+## 69. Sticky Notes (2026-10-23)
+
+informant's StickyNotes.snt on the Data Leakage PC is 4 KiB: a Version stream (2), a Metafile, and one note storage,
+`ccbb72fb-d253-11e4-b` (the name cut at 20 characters; the Metafile holds the same 20), with streams 0 (490 bytes of
+RTF, Segoe Print), 1 (10 bytes) and 3 (the text in UTF-16): "Tomorrow... / Everything will be OK...". The storage's
+directory entry: created 2015-03-24 18:31:17.026, modified 18:31:17.058 UTC; the root's modified 18:31:59.463. The ID
+is a version 1 UUID; its time field gives 18:30:08.691 UTC, and the Metafile holds a SYSTEMTIME of 18:30:09.566, 0.9 s
+later: the note was most likely made then and saved 68 s later. The Metafile's other fields are not documented, and
+not read. dissect.ole's listing of the root also showed the note's three streams there; the directory entries do not
+(the root's tree holds Version, Metafile and the storage), so `cfb.Compound` walks each storage's own tree. The file
+holds one RTF body, the live note's; nothing deleted. The Africa DFIR 2021 Windows 10 image has no Sticky Notes file,
+so `plum.sqlite` is not read: no real one to check against.
+
+## 70. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

@@ -1662,6 +1662,30 @@ writing (a running system's) is read as its pages are, without its transaction l
 Leakage PC (Windows 7) and the Africa DFIR 2021 Windows 10 desktop, each item checked had the size and modified time
 of the file itself.
 
+### sticky-notes
+
+List the notes a user wrote with Sticky Notes, and what is left of deleted ones.
+
+```
+cdexp sticky-notes [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH, every user's `AppData/Roaming/Microsoft/Sticky Notes/StickyNotes.snt` (Windows 7, 8, and 10 before
+version 1607), live and deleted files; a PATH is a file, or a folder for every one under it. One row per note:
+`path`, `user`, `file_deleted`, `source`, `note_id`, `id_time`, `created`, `modified`, `text`, `rtf`, `note`.
+
+The file is a compound file with a storage per note, named by the note's ID. `source` is:
+
+- `storage`: a live note. `text` is its UTF-16 stream (or its RTF as text); `created` and `modified` are its
+  storage's directory entry times; `id_time` is the time in its ID, a version 1 UUID, when Sticky Notes made the ID.
+- `Metafile`: an ID the Metafile still names that has no storage: a deleted note.
+- `free space`: RTF in sectors no live stream holds: a deleted note's text, or an older copy of one, until a new
+  note is written over it.
+
+Times are UTC. Windows 10's later `plum.sqlite` is not read. On the Data Leakage PC, informant's one note reads
+"Tomorrow... / Everything will be OK...": its ID's time is 2015-03-24 18:30:08 UTC, its storage was written at
+18:31:17.
+
 ### explorer
 
 List what Explorer remembers a user did: searches, typed paths, programs run, documents opened, files chosen in

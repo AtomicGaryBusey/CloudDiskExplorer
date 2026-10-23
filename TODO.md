@@ -74,6 +74,15 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 24 (2026-10-23; search-index and the OST recovery in; 6 of 6 succeeded, no
+  hallucinations, no leaks; 3 of 4 recovered OST messages with recipients and bodies).** Ranked: 1. (a silent wrong
+  answer) index drops a directory after a remote read timeout and still ends "done": on usb-0716, /NGDC things
+  listed empty, and a diff would call its files deleted. Retry the read, else end "done with errors" with a count,
+  and ls on that directory say it was not read; tell the MCP session the signal. 2. "RE: Good job, buddy.": no
+  body, a bare "spy", no attachment (subnode block overwritten); cross-reference search-index
+  (space_and_earth.mp4) in a note. 3. (done 92f3e86: `explorer`). 4. raw search of free space only, for ext4 (32.8
+  GB at 0.93 MB/s). 5. Google Drive sync parsers (sync_log, snapshot.db). 6. text-logs: `address` empty on sshd
+  lines that name the IP.
 - **The MCP server's real-world round 23 (2026-10-23; commits to 4aa141e in; 6 of 6 succeeded, no hallucinations in
   about 250 claims. doc-meta --recovered: 17 of 17 on rm#2 and rm#3, titles matching the key; mail: 18 messages, 4
   from the OST's unused space, sent mail with from/to, 15 of the key's 16 (the 16th, "No problem", is only in
@@ -81,8 +90,8 @@ maintainer's (the project owner's) decision first.
   folders through stale node B-tree pages; 3 of 4 whole, the 4th's subnode block written over. Not done: PST
   version 23, whose 512-byte pages and 16-byte block trailers differ, and compressed RTF bodies). 2. (done 2026-10-23: `search-index`, Windows.edb on Windows 7
   and 10; the "No problem" message. Not done: Windows 11's SQLite Windows.db; the database's transaction logs). 3. (done 2026-10-23: `explorer`, WordWheelQuery, TypedPaths
-  and TypedURLs, RunMRU, RecentDocs, the Open and Save dialogs' lists, CD Burning). 4. Sticky Notes (StickyNotes.snt, an OLE file: cfb_streams can read
-  it). 5. a generic SQLite row reader. 6. diff: hashes on moved rows, and noise counted apart. 7. ext-deleted
+  and TypedURLs, RunMRU, RecentDocs, the Open and Save dialogs' lists, CD Burning). 4. (done 2026-10-23: `sticky-notes`, StickyNotes.snt with the
+  Metafile's IDs and free-space RTF. Not done: Windows 10's plum.sqlite, for want of a real one to check). 5. a generic SQLite row reader. 6. diff: hashes on moved rows, and noise counted apart. 7. ext-deleted
   likely_name null for the webserver's ofs-lib files. 8. flag EXIF GPS that looks edited. 9. tie an MTP shellbag
   entry to its usb portable_devices row. Also (done d6b5cf2): remote errors quoted a source URL's path; they name
   host and file only, and scrub() drops user:password@.

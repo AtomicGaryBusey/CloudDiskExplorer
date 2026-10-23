@@ -2443,6 +2443,15 @@ def cmd_doc_meta(args):
     session.close()
 
 
+def cmd_sticky_notes(args):
+    """Sticky Notes (see ops.run_sticky_notes)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_sticky_notes(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_explorer(args):
     """Explorer's most-recently-used lists (see ops.run_explorer)."""
     from . import ops
@@ -4649,6 +4658,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "recent documents, files and folders of Open and Save dialogs, and "
                                                "the disc burning setting, each list's most recent dated")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT, or a folder for every one under it "
+                                                           "(default every user's)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("sticky-notes", cmd_sticky_notes, "Sticky Notes' notes, with their times, and deleted notes' "
+                                                         "traces (the Metafile, free space)")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a StickyNotes.snt, or a folder for every one under it "
                                                            "(default every user's)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")

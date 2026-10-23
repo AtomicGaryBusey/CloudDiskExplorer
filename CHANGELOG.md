@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### sticky-notes: Sticky Notes, live and deleted
+- **Added:** `cdexp sticky-notes` (and the GUI's Windows artifacts menu) lists each note of each user's
+  StickyNotes.snt with its text and times (its storage's, and its ID's own), and a deleted note's traces: an ID the
+  Metafile still names, and RTF in the file's free space. `cfb.Compound` reads compound files' nested storages,
+  entry times and free space; `docmeta.cfb_streams` now uses it (the cdexp MCP server's round 23).
+
 ### explorer: Explorer's most-recently-used lists
 - **Added:** `cdexp explorer` (and the GUI's Windows artifacts menu) lists each user's Explorer searches
   (WordWheelQuery), typed paths and Internet Explorer URLs, the Run dialog, recent documents, files and folders of

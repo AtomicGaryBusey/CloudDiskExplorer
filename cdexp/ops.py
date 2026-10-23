@@ -2155,6 +2155,44 @@ def run_shellbags(session, opts, log) -> Result:
     return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
 
 
+STICKY_COLUMNS = ["path", "user", "file_deleted", "source", "note_id", "id_time", "created", "modified", "text",
+                  "rtf", "note"]
+STICKY_FILES = re.compile(r"(?i)^/(?:users|documents and settings)/[^/]+/(?:appdata/roaming|application data)"
+                          r"/microsoft/sticky notes/stickynotes\.snt$")
+
+
+def run_sticky_notes(session, opts, log) -> Result:
+    """Sticky Notes (stickynotes.py): each note of each StickyNotes.snt named (or under each folder named), or with
+    none of every user's, live and deleted files; a note's deleted copies from the Metafile and free space."""
+    from . import shortcuts, stickynotes
+
+    found, missing = _artifact_files(session, opts, STICKY_FILES, lambda name: name.lower() == "stickynotes.snt")
+    log(f"reading {len(found)} Sticky Notes file(s)")
+    problems = []
+
+    def rows(result):
+        listed = 0
+        for (path, deleted), row in sorted(found.items()):
+            notes = []
+            try:
+                data = _read_capped(session, row, stickynotes.MAX_FILE)
+                for note in stickynotes.read_snt(data, notes):
+                    listed += 1
+                    yield {"path": path, "user": shortcuts.user_of(path), "file_deleted": bool(deleted), **note,
+                           **{k: _ns_text(note[k]) for k in ("id_time", "created", "modified")}}
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: {cli._printable(str(exc) or type(exc).__name__)}")
+            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in notes)
+        result.summary.update(files=len(found), notes=listed, problems=len(problems))
+        result.notes.append(f"{len(found)} file(s), {listed} note(s); times UTC: created and modified are the note's "
+                            f"storage's, id_time the note ID's own (a version 1 UUID: when Sticky Notes made the ID); "
+                            f"source storage is a live note, Metafile and free space a deleted one's traces")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    return _simple_result("sticky-notes", STICKY_COLUMNS, rows)
+
+
 EXPLORER_COLUMNS = ["hive", "user", "list", "key", "position", "value", "text", "target", "key_written", "note"]
 
 

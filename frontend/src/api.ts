@@ -234,7 +234,8 @@ export type AnalysisKind =
   | "text-logs"
   | "zipscan"
   | "search-index"
-  | "explorer";
+  | "explorer"
+  | "sticky-notes";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 
