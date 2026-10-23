@@ -124,3 +124,13 @@ def test_records_naming_one_chain_are_bounded():
     with_text = sum(1 for r in rows if r["body_format"])
     assert len(rows) == 40 and with_text * len(text) <= 2 * len(data) + (1 << 20) + len(text)
     assert with_text < 40 and any("listed without their text" in n for n in notes)
+
+
+def test_empty_blocks_are_charged_to_the_budget():
+    """Security review: a chain of blocks holding no data cost a walk but nothing against the budget."""
+    blocks, n = 0x3000, 400
+    chain = b"".join(struct.pack("<IIII", blocks + i * 16, dbx.BLOCK, 0, blocks + (i + 1) * 16 if i + 1 < n else 0)
+                     for i in range(n))
+    text, freed, cost = dbx._chain(_file([(blocks, chain)]), blocks, None)
+    assert text == b"" and cost == 16 * n
+    assert dbx._chain(_file([(blocks, chain)]), blocks, None, limit=160)[2] <= 160 + 16

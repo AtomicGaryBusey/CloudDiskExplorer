@@ -106,13 +106,14 @@ def _time(data: bytes, ref) -> int | None:
     return (value - FILETIME_EPOCH) * 100 if 0 < value < 0x7FFFFFFFFFFFFFFF else None
 
 
-def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) -> tuple[bytes, bool]:
-    """A message's text from its first block: (text, whether it came from freed blocks, which lose 4 bytes each); at
-    most `limit` bytes are gathered."""
+def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) -> tuple[bytes, bool, int]:
+    """A message's text from its first block: (text, whether it came from freed blocks, which lose 4 bytes each, and
+    the work it took). Each block walked costs its header and its data, so empty blocks are not free; the walk stops
+    when that reaches `limit`."""
     out, seen, at, freed = [], set(), start, None
     limit = min(size or mbox.MAX_MESSAGE, mbox.MAX_MESSAGE, mbox.MAX_MESSAGE if limit is None else limit)
     total = 0
-    while 0 < at < len(data) - 16 and at not in seen and _u32(data, at) == at and total < limit:
+    while 0 < at and at + 16 <= len(data) and at not in seen and _u32(data, at) == at and total < limit:
         seen.add(at)
         if _u32(data, at + 4) == BLOCK and freed is not True:
             freed = False
@@ -124,10 +125,10 @@ def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) 
         else:
             break
         out.append(piece)
-        total += len(piece)
+        total += 16 + len(piece)
         at = _u32(data, at + 12)
     text = b"".join(out)
-    return (text[:size] if size else text), bool(freed)
+    return (text[:size] if size else text), bool(freed), total
 
 
 def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], list[str]]:
@@ -180,8 +181,8 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
         if work["budget"] <= 0:
             work["skipped"] += 1
             continue
-        text, _ = _chain(data, at, None, work["budget"])
-        work["budget"] -= len(text)
+        text, _, cost = _chain(data, at, None, work["budget"])
+        work["budget"] -= cost
         if text:
             row = mbox.message(b"From - dbx\n" + text, folder, None, at, bodies)
             row.update(orphan=True, note="; ".join(filter(None, [
@@ -211,8 +212,8 @@ def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: 
     if start and work["budget"] <= 0:
         work["skipped"] += 1
     elif start:
-        text, from_freed = _chain(data, start, size, work["budget"])
-        work["budget"] -= len(text)
+        text, from_freed, cost = _chain(data, start, size, work["budget"])
+        work["budget"] -= cost
         if text:
             row = mbox.message(b"From - dbx\n" + text, folder, props.get(0x00), at, bodies)
             if from_freed:
