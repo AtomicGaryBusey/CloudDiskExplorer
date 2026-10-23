@@ -314,3 +314,34 @@ def test_values_read_through_subnodes_are_bounded_in_all(monkeypatch):
     monkeypatch.setattr(pstcarve, "MAX_TOTAL_VALUES", 10)
     (m,) = [m for m in pstcarve.read(deleted_message(), []) if m["subject"] == "It's me"]
     assert m["html"] is None                      # the budget was spent before the body could be read
+
+
+def test_a_cycle_of_subnode_blocks_ends(monkeypatch):
+    """The commit security review of be3aa0e: an SI block naming itself was read again and again."""
+    cyclic = struct.pack("<BBHI", 0x02, 1, 2, 0) + struct.pack("<QQ", 1, 0x10) + struct.pack("<QQ", 2, 0x10)
+    store = pstcarve.Store(ost4k([(0x10, cyclic, False)], []), [])
+    read = []
+    real = store.block
+    monkeypatch.setattr(store, "block", lambda bid: read.append(bid) or real(bid))
+    assert store.subnodes(0x10) == {} and read == [0x10]
+
+
+def test_table_cells_are_capped_and_charged(monkeypatch):
+    heap = pstcarve.Heap(recipient_table([("a", "a@x", 1)] * 50))
+    monkeypatch.setattr(pstcarve, "MAX_CELLS", 6)
+    assert len(pstcarve.table(heap)) == 2                          # three cells a row
+    monkeypatch.setattr(pstcarve, "MAX_CELLS", 65536)
+    spent = []
+    assert len(pstcarve.table(heap, charge=lambda n: spent.append(n) or len(spent) < 5)) == 2
+    doubled = bytearray(recipient_table([("a", "a@x", 1)]))
+    info_at = struct.unpack_from("<H", doubled, 12)[0]           # TCINFO is the first allocation, at offset 12
+    struct.pack_into("<HBB", doubled, 12 + 22 + 8 + 4, 0, 4, 0)  # the second column described as the first
+    with pytest.raises(ValueError, match="twice"):
+        pstcarve.table(pstcarve.Heap(bytes(doubled)))
+
+
+def test_the_indexes_are_capped(monkeypatch):
+    monkeypatch.setattr(pstcarve, "MAX_BLOCKS", 1)
+    notes = []
+    store = pstcarve.Store(deleted_message(), notes)
+    assert len(store.blocks) == 1 and any("blocks: the rest" in n for n in notes)

@@ -172,6 +172,9 @@ MAX_VALUE = 16 << 20                   # bytes of a value read from a subnode
 MAX_TOTAL_VALUES = 256 << 20           # and in all, for every recovered message
 MAX_SUBNODES = 4096
 MAX_ROWS = 4096
+MAX_CELLS = 65536                      # cells of one table read
+MAX_BLOCKS = 1_000_000                 # blocks indexed by their footers
+MAX_NODE_ENTRIES = 1_000_000           # node B-tree leaf entries indexed
 NID_RECIPIENTS, NID_ATTACHMENTS = 0x692, 0x671
 PR_BODY, PR_HTML, PR_RTF_COMPRESSED, PR_DISPLAY_NAME = 0x1000, 0x1013, 0x1009, 0x3001
 
@@ -198,6 +201,9 @@ class Store:
                 continue
             start = end - (size + 24 + 511) // 512 * 512
             if start >= 0:
+                if len(self.blocks) >= MAX_BLOCKS:
+                    notes.append(f"more than {MAX_BLOCKS} blocks: the rest are not indexed")
+                    break
                 self.blocks.setdefault(bid, (start, size, inflated))
                 self.at.setdefault(start, bid)
         for page in range(0, len(data) - 4096 + 1, 512):
@@ -206,10 +212,18 @@ class Store:
             count, most, size, level = struct.unpack_from("<HHBB", data, page + 4056)
             if level or size != 32 or count > most or count * size > 4056:
                 continue
+            if len(self.nodes) + len(self.by_nid) >= 2 * MAX_NODE_ENTRIES:
+                notes.append(f"more than {MAX_NODE_ENTRIES} node entries: the rest are not indexed")
+                break
             for i in range(count):
                 nid, bid_data, bid_sub, parent = NODE_ENTRY.unpack_from(data, page + 32 * i)
                 self.nodes.setdefault(bid_data, (nid & 0xFFFFFFFF, bid_sub, parent))
                 self.by_nid.setdefault(nid & 0xFFFFFFFF, bid_data)
+
+    def charge(self, size: int) -> bool:
+        """Count `size` bytes read against MAX_TOTAL_VALUES; False once it is spent."""
+        self.values += size
+        return self.values <= MAX_TOTAL_VALUES
 
     def block(self, bid: int) -> bytes | None:
         """A block's data, inflated when it is compressed (bounded)."""
@@ -250,9 +264,13 @@ class Store:
     def subnodes(self, bid_sub: int) -> dict:
         """{nid (32 bits): (bidData, bidSub)} of a subnode B-tree (SL and SI blocks, [MS-PST] 2.2.2.8.3.3)."""
         found: dict = {}
-        stack = [bid_sub]
-        while stack and len(found) < MAX_SUBNODES:
-            block = self.block(stack.pop())
+        stack, seen = [bid_sub], set()
+        while stack and len(found) < MAX_SUBNODES and len(seen) < MAX_SUBNODES:
+            bid = stack.pop()
+            if bid in seen:                 # a cycle of SI blocks
+                continue
+            seen.add(bid)
+            block = self.block(bid)
             if block is None or len(block) < 8 or block[0] != 0x02:
                 continue
             level, count = block[1], _u16(block, 2)
@@ -266,9 +284,9 @@ class Store:
         return found
 
 
-def table(heap: Heap, subnode=None) -> list[dict]:
+def table(heap: Heap, subnode=None, charge=None) -> list[dict]:
     """A table context's rows ([MS-PST] 2.3.4): {property id: value} each, its variable values from the heap or
-    through `subnode(nid)`."""
+    through `subnode(nid)`; MAX_CELLS cells at most, each value's bytes counted by `charge(size)` (False: stop)."""
     info = heap.get(heap.user_root)
     if info is None or len(info) < 22 or info[0] != 0x7C:
         raise ValueError("not a table context")
@@ -276,11 +294,15 @@ def table(heap: Heap, subnode=None) -> list[dict]:
     ends = struct.unpack_from("<4H", info, 2)
     rows_at = _u32(info, 14)
     described = []
+    places = set()
     for i in range(columns):
         at = 22 + 8 * i
         if at + 8 > len(info):
             break
         tag, offset, size, bit = struct.unpack_from("<IHBB", info, at)
+        if (offset, bit) in places:         # one cell described twice: not a table Outlook writes
+            raise ValueError("a column described twice")
+        places.add((offset, bit))
         described.append((tag >> 16, tag & 0xFFFF, offset, size, bit))
     matrix = heap.get(rows_at) if not rows_at & 0x1F else (subnode(rows_at) if subnode else None)
     if not matrix:
@@ -288,8 +310,11 @@ def table(heap: Heap, subnode=None) -> list[dict]:
     width = ends[3]                 # rgib[TCI_bm]: where the cell-existence bitmap ends, so the row's size
     if width <= 0 or ends[2] > width:
         return []
-    rows = []
+    rows, cells = [], 0
     for at in range(0, min(len(matrix), width * MAX_ROWS) - width + 1, width):
+        cells += len(described)
+        if cells > MAX_CELLS:
+            break
         row, present = {}, matrix[at + ends[2]:at + width]          # the bitmap: from rgib[TCI_1b]
         for ident, kind, offset, size, bit in described:
             if bit // 8 >= len(present) or not present[bit // 8] & (0x80 >> (bit % 8)) or offset + size > width:
@@ -302,6 +327,8 @@ def table(heap: Heap, subnode=None) -> list[dict]:
             hnid = int.from_bytes(raw[:4], "little")
             data = heap.get(hnid) if not hnid & 0x1F else (subnode(hnid) if subnode else None)
             if data is not None:
+                if charge is not None and not charge(len(data)):
+                    return rows
                 row[ident] = _decode(kind, data)
         rows.append(row)
     return rows
@@ -342,7 +369,7 @@ def node_parts(store: Store, bid: int) -> dict:
         try:
             heap = Heap(data)
             inner = reader(store, entry[1])[1] if entry[1] else subnode
-            parts[key] = table(heap, inner)
+            parts[key] = table(heap, inner, store.charge)
         except (ValueError, struct.error):
             parts["missing"].append(f"its {which} table (damaged)")
     folder_bid = store.by_nid.get(parent)
