@@ -1632,6 +1632,36 @@ Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`)
 Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times
 within 0.11 s after the moment of each delete.
 
+### search-index
+
+List what Windows Search indexed: every item in its database, with the properties Windows read and the text it
+indexed.
+
+```
+cdexp search-index [-v LABEL] [--store NAME ...] [--grep REGEX] [--text] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+The default PATH is `/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb` (Windows Vista to 10;
+Windows 11's SQLite index, `Windows.db`, is not read); a folder gives every `Windows.edb` under it. The index holds
+files and folders (`store` `file`), Outlook folders, messages and attachments (`mapi15`), Internet Explorer history
+(`iehistory`), Sticky Notes and offline files (`csc`), and keeps an item after it is deleted from the volume or the
+mail store, until the index is updated: on the Data Leakage PC it holds the message "RE: Last request" from spy
+("No problem. U can directly deliver storage devices that stored it."), which is no longer in the mailbox, and both
+of informant's replies to it.
+
+One row per item: `database`, `doc_id`, `store`, `path`, `url`, `item_type`, `size`, `created`, `modified`,
+`accessed`, `indexed` (when Windows Search read it), `owner`, `subject`, `from`, `to`, `cc`, `sent`, `received`,
+`attachments`, `ie_title`, `ie_visit_count`, `deleted`, and the indexed text's `text_length` and `text_preview` (its
+first 120 characters); `--text` adds the whole text in `text`. `--store` keeps the items of one store (repeatable),
+`--grep` those whose path, URL, subject or text matches, in any case. Times are UTC.
+
+The database is ESE, read with dissect.database: Windows 7 keeps its items in `SystemIndex_0A`, its dates and sizes
+big-endian, its indexed text scrambled and compressed (XPRESS Huffman, or UTF-16 in runs), as libyal's libesedb reads
+it; Windows 10 in `SystemIndex_PropertyStore`, little-endian, its text plain. A database Windows Search was still
+writing (a running system's) is read as its pages are, without its transaction logs, and a note says so. On the Data
+Leakage PC (Windows 7) and the Africa DFIR 2021 Windows 10 desktop, each item checked had the size and modified time
+of the file itself.
+
 ### doc-meta
 
 List what Office documents say about themselves: who wrote them and when.

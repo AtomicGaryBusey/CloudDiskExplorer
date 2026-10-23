@@ -60,6 +60,8 @@ KINDS = {
     "jumplists": (None, {"path": None, "format": "csv", "output": None}),
     "shellbags": (None, {"path": None, "format": "csv", "output": None}),
     "exif": (None, {"path": None, "format": "csv", "output": None}),
+    "search-index": (None, {"path": None, "stores": None, "grep": None, "text": False, "format": "csv",
+                            "output": None}),
     "zipscan": (None, {"path": None, "offset": None, "length": None, "disk_offset": None, "format": "csv",
                        "output": None}),
     "prefetch": (None, {"path": None, "files": False, "names": None, "format": "csv", "output": None}),
@@ -322,6 +324,18 @@ class Analyses:
                 if not isinstance(body.get("recovered", False), bool):
                     raise ApiError(400, "recovered must be true or false", "bad_request")
                 opts["recovered"] = body.get("recovered") is True
+        elif kind == "search-index":
+            path = body.get("path")
+            body = dict(body, path=[path] if isinstance(path, str) and path else None if path == "" else path)
+            grep = text("grep")
+            if grep is not None:
+                try:
+                    __import__("re").compile(grep)
+                except __import__("re").error as exc:
+                    raise ApiError(400, f"grep: {exc}", "bad_request")
+            if not isinstance(body.get("text", False), bool):
+                raise ApiError(400, "text must be true or false", "bad_request")
+            opts.update(path=strings("path"), stores=strings("stores"), grep=grep, text=body.get("text") is True)
         elif kind == "exif":
             path = body.get("path")
             if isinstance(path, str):
@@ -443,7 +457,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -515,6 +529,8 @@ class Analyses:
                 return ops.run_text_logs(session, opts, log)
             if kind == "doc-meta":
                 return ops.run_doc_meta(session, opts, log)
+            if kind == "search-index":
+                return ops.run_search_index(session, opts, log)
             if kind == "prefetch":
                 return ops.run_prefetch(session, opts, log)
             if kind == "execution":

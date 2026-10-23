@@ -1337,6 +1337,87 @@ def recovered_documents(session, opts, log) -> dict:
     return {"items": items, "notes": notes, "source": source, "checked": checked}
 
 
+SEARCH_INDEX_COLUMNS = ["database", "doc_id", "store", "path", "url", "item_type", "size", "created", "modified",
+                        "accessed", "indexed", "owner", "subject", "from", "to", "cc", "sent", "received", "attachments",
+                        "ie_title", "ie_visit_count", "deleted", "text_length", "text_preview", "text"]
+
+
+def run_search_index(session, opts, log) -> Result:
+    """Windows Search's index (winsearch.py): every item Windows.edb holds, with its properties and indexed text."""
+    import re as _re
+
+    from . import files, winsearch
+
+    index = session.index
+    found, missing = {}, []
+    for path in opts.path or [winsearch.DEFAULT]:
+        entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+        if not entries:
+            missing.append(path)
+            continue
+        entry = entries[0]          # a live entry before a deleted one at the same path
+        if entry["kind"] == "dir":
+            for row in index.walk(entry["path"]):
+                if row["kind"] == "file" and not row["deleted"] and row["name"].lower() == "windows.edb":
+                    found.setdefault(row["path"], row)
+        elif entry["kind"] == "file":
+            found.setdefault(entry["path"], entry)
+    stores = {s.lower() for s in getattr(opts, "stores", None) or []}
+    try:
+        grep = _re.compile(opts.grep, _re.IGNORECASE) if getattr(opts, "grep", None) else None
+    except _re.error as exc:
+        raise SystemExit(f"--grep: {exc}")
+    whole = bool(getattr(opts, "text", False))
+    log(f"reading {len(found)} Windows Search database(s)")
+    notes: list = []
+
+    def person(names, addresses):
+        names = (names or "").split("; ") if names else []
+        addresses = (addresses or "").split("; ") if addresses else []
+        if len(names) == len(addresses):
+            return "; ".join(f"{n} <{a}>" if n and a and n != a else (a or n) for n, a in zip(names, addresses)) or None
+        return "; ".join(filter(None, [*names, *addresses])) or None
+
+    def rows(result):
+        items = shown = 0
+        for path, row in sorted(found.items()):
+            told: list = []
+            try:
+                fh, _, _ = files.open_entry(session.volume, row)
+                for item in winsearch.read(fh, told):
+                    items += 1
+                    if stores and (item["store"] or "").lower() not in stores:
+                        continue
+                    if grep and not any(grep.search(item.get(k) or "") for k in ("path", "url", "subject", "text")):
+                        continue
+                    shown += 1
+                    body = item["text"] or ""
+                    yield {"database": path, "doc_id": item["doc_id"], "store": item["store"], "path": item["path"],
+                           "url": item["url"], "item_type": item["item_type"], "size": item["size"],
+                           **{k: _ns_text(item[k]) for k in ("created", "modified", "accessed", "indexed", "sent",
+                                                             "received")},
+                           "owner": item["owner"], "subject": item["subject"],
+                           "from": person(item["from_name"], item["from_address"]),
+                           "to": person(item["to_name"], item["to_address"]), "cc": item["cc_address"],
+                           "attachments": item["attachments"], "ie_title": item["ie_title"],
+                           "ie_visit_count": item["ie_visit_count"], "deleted": item["deleted"],
+                           "text_length": len(body) if body else None,
+                           "text_preview": " ".join(body[:480].split())[:120] or None,
+                           "text": body if whole and body else None}
+            except Exception as exc:
+                told.append(f"not read: {str(exc)[:200]}")
+            notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+        result.summary.update(databases=len(found), items=items, shown=shown)
+        result.notes.append(f"{len(found)} Windows Search database(s), {items} item(s), {shown} shown; times are UTC; "
+                            f"the index keeps items deleted from the volume or a mail store until it is updated; "
+                            f"store says where an item is from (file, mapi15 for Outlook, iehistory, StickyNotes, csc "
+                            f"for offline files)")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(notes)
+
+    return _simple_result("search-index", SEARCH_INDEX_COLUMNS, rows)
+
+
 TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "year_from", "kind", "host", "program", "pid", "address",
                     "user", "request", "status", "size", "referrer", "agent", "message"]
 TEXT_LOG_NAMES = __import__("re").compile(r"(?i)^(?:auth\.log|syslog|messages|secure|kern\.log|mail\.log|mail\.err|"

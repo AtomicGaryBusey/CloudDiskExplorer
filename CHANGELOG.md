@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### search-index: Windows Search's index
+- **Added:** `cdexp search-index` and the `search-index` analysis (feature `search-index`, GUI Windows artifacts ▸
+  Search index…): every item Windows.edb holds (files, Outlook messages and attachments, IE history, Sticky Notes,
+  offline files) with its properties and indexed text, deleted items too; `--store`, `--grep`, `--text`. Windows 7's
+  `SystemIndex_0A` (big-endian dates, the text scrambled and compressed, decoded as libesedb does) and Windows 10's
+  `SystemIndex_PropertyStore` (little-endian, plain text). On the Data Leakage PC it gives spy's "No problem"
+  message, which NIST's answers place only in this database (the cdexp MCP server's round 23), and the text of
+  every message the OST no longer holds.
+
 ### Remote errors name a source by host and file only
 - **Fixed:** an error reading a remote disk quoted its URL's whole path, and free error text kept a URL's
   `user:password@` (only the query, where a SAS token lives, was removed). A share link can carry its credential in

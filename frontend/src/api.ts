@@ -232,7 +232,8 @@ export type AnalysisKind =
   | "exif"
   | "logins"
   | "text-logs"
-  | "zipscan";
+  | "zipscan"
+  | "search-index";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 

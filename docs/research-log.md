@@ -1407,7 +1407,26 @@ in Deleted Items, was submitted at 13:35:10: informant replied twice). The live 
 text. Sent messages keep their sender only as an Exchange DN; recipient rows elsewhere in the store pair each DN
 with its SMTP address, which is how the recovered messages' senders are named.
 
-## 66. Open questions
+## 66. The Data Leakage PC's Windows Search index (2026-10-23)
+
+`Windows.edb` (40 MiB, ESE, page size 32 KiB, header state 2: Windows Search was running) has `SystemIndex_0A`, 378
+columns, 464 records: 364 files and folders, 48 Outlook items (`mapi15`), 47 Internet Explorer history entries, 3
+offline-files roots and 2 Sticky Notes. dissect.database names the columns by property. Dates are 8-byte big-endian
+FILETIMEs (the index's `System_DateModified` of `Get Windows Live.url`, 2015-03-23 17:27:34, and its size, 133, are
+the file's own, by `stat`). `System_Search_AutoSummary` is scrambled: XORed with bytes of `0x05000113 ^ length` and
+the byte's index, as libesedb's `esedbtools/windows_search.c` does it; decoded, its first byte was 1 (98 values, 8-bit
+text), 3 (9: XPRESS Huffman after a 16-bit size, then 8-bit text), 0 (5: UTF-16 in [count][high][lows] runs; a
+`01 20 19` run is U+2019) and 2 (1: Huffman, then runs). The 8-bit text is Windows-1252 ("Umm….." would have a
+control character as Latin-1). 113 items have text. Among the Outlook items, `Inbox/RE: Last request` from spy, sent
+2015-03-24 13:33:45 UTC: "No problem. U can directly deliver storage devices that stored it.", which NIST's answers
+place only here; and two `Sent Items/RE: Last request` from informant, at 13:30:10 ("Stop it! It is very hard to
+transfer all data over the internet!") and 13:35:10 ("This is the last time.."), the first of which the OST keeps
+only in its unused space (65). Windows 10's index (the Africa DFIR 2021 desktop, 8 MiB, 677 records) is
+`SystemIndex_PropertyStore`, its columns named with the property ID in front (`4447-System_ItemPathDisplay`), its
+dates and sizes little-endian (`desktop.ini`'s 504 bytes and 2021-04-25 17:57:46 as `stat` gives them) and its text
+plain.
+
+## 67. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

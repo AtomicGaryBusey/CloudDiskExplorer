@@ -79,8 +79,8 @@ maintainer's (the project owner's) decision first.
   from the OST's unused space, sent mail with from/to, 15 of the key's 16 (the 16th, "No problem", is only in
   Windows.edb); prefetch 330 s with progress, was about 8 minutes).** Ranked: 1. mail from unused space: 3 of 4
   have no body preview, and no recipient rows or attachments (they are in other blocks: needs the store's block
-  index, or matching subnode blocks by their BIDs). 2. a Windows.edb reader (Windows Search's ESE database: the key's
-  "No problem" message and Q42 to Q46; dissect.database reads ESE). 3. Explorer MRU keys: WordWheelQuery (the key's
+  index, or matching subnode blocks by their BIDs). 2. (done 2026-10-23: `search-index`, Windows.edb on Windows 7
+  and 10; the "No problem" message. Not done: Windows 11's SQLite Windows.db; the database's transaction logs). 3. Explorer MRU keys: WordWheelQuery (the key's
   "secret" search), and the CD burning setting. 4. Sticky Notes (StickyNotes.snt, an OLE file: cfb_streams can read
   it). 5. a generic SQLite row reader. 6. diff: hashes on moved rows, and noise counted apart. 7. ext-deleted
   likely_name null for the webserver's ofs-lib files. 8. flag EXIF GPS that looks edited. 9. tie an MTP shellbag

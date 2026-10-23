@@ -82,6 +82,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   logins: "Login records",
   "text-logs": "Text logs",
   zipscan: "ZIP records",
+  "search-index": "Search index",
 };
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
@@ -123,6 +124,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "jumplists", label: "Jump lists…", icon: <DocumentSearch16Regular />, hint: "cdexp jumplists: each program's recent and pinned items, with the programs named from their AppIDs" },
   { group: "Windows artifacts", kind: "shellbags", label: "Shellbags…", icon: <DocumentSearch16Regular />, hint: "cdexp shellbags: the folders Explorer kept view settings for, which remain after the folders are gone" },
   { group: "Windows artifacts", kind: "browser-history", label: "Browser history…", icon: <History16Regular />, hint: "cdexp browser-history: visits, searches and downloads of Chromium browsers, Firefox, Safari and Internet Explorer" },
+  { group: "Windows artifacts", kind: "search-index", label: "Search index…", icon: <DocumentSearch16Regular />, hint: "cdexp search-index: what Windows Search indexed (Windows.edb): files, Outlook messages and attachments, IE history and Sticky Notes, with their text, deleted ones too" },
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs, each line's time in UTC" },
@@ -196,6 +198,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   exif: "Empty: every file named as an image.",
   logins: "Empty: /var/log/wtmp*, btmp*, utmp, lastlog and lastlog2.",
   "text-logs": "Empty: the usual logs in /var/log and its apache2, httpd and nginx folders.",
+  "search-index": "Empty: /ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb.",
 };
 
 const CHECKS = ["mftmirr", "i30", "usn", "logfile", "history"] as const;
@@ -305,6 +308,8 @@ export function AnalysisDialog({
   const [grep, setGrep] = useState("");
   const [zipOffset, setZipOffset] = useState("");
   const [zipLength, setZipLength] = useState("");
+  const [indexStores, setIndexStores] = useState<string[]>([]);
+  const [wholeText, setWholeText] = useState(false);
 
   useEffect(() => {
     if (!request) return;
@@ -356,6 +361,8 @@ export function AnalysisDialog({
     setGrep("");
     setZipOffset("");
     setZipLength("");
+    setIndexStores([]);
+    setWholeText(false);
     setUseFolder(false);
     setFolder(stampedFolder(home, request.disk, request.kind === "check-volume" ? "badclus" : request.kind));
     if (request.kind === "collect") {
@@ -500,6 +507,9 @@ export function AnalysisDialog({
         return withPaths();
       case "text-logs":
         return { ...withPaths(), ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
+      case "search-index":
+        return { ...withPaths(), ...(indexStores.length ? { stores: indexStores } : {}),
+                 ...(grep.trim() ? { grep: grep.trim() } : {}), ...(wholeText ? { text: true } : {}) };
       case "zipscan": {
         const number = (x: string) => /^(\d+|0x[0-9a-fA-F]+)$/.test(x.trim());
         if (zipOffset.trim() && !number(zipOffset)) return "The offset is a whole number of bytes, or hex with 0x.";
@@ -846,6 +856,22 @@ export function AnalysisDialog({
                     ))}
                   </div>
                 </Field>
+              )}
+              {kind === "search-index" && (
+                <>
+                  <Field label="Stores (--store)" hint="None ticked: every store">
+                    <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+                      {["file", "mapi15", "iehistory", "StickyNotes", "csc"].map((k) => (
+                        <Checkbox key={k} label={k} checked={indexStores.includes(k)}
+                                  onChange={(_, d) => setIndexStores(toggle(indexStores, k, !!d.checked))} />
+                      ))}
+                    </div>
+                  </Field>
+                  <Field label="Matching (--grep)" hint="A regular expression, any case, on path, URL, subject and indexed text">
+                    <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
+                  </Field>
+                  <Checkbox checked={wholeText} onChange={(_, d) => setWholeText(!!d.checked)} label="Each item's whole indexed text (--text)" />
+                </>
               )}
               {kind === "text-logs" && (
                 <Field label="Lines matching (--grep)" hint="A regular expression">
