@@ -267,11 +267,21 @@ class Sweep:
         page.get_by_role("button", name="Analyze").click()
         page.wait_for_timeout(500)
         self.shot(page, "analyze-menu")
-        names = [m.inner_text().strip() for m in page.get_by_role("menuitem").all() if m.is_enabled()]
+        groups = ("Windows artifacts", "Linux", "Any volume")      # submenus
+        names = [(None, m.inner_text().strip()) for m in page.get_by_role("menuitem").all()
+                 if m.is_enabled() and m.inner_text().strip() not in groups]
         page.keyboard.press("Escape")
-        for name in names:
-            page.get_by_role("button", name="Analyze").click()
-            page.wait_for_timeout(300)
+        for group in groups:
+            self.open_analyze(page)
+            self.submenu(page, group)
+            inner = page.get_by_role("menu").last
+            names += [(group, m.inner_text().strip()) for m in inner.get_by_role("menuitem").all() if m.is_enabled()]
+            page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+        for group, name in names:
+            self.open_analyze(page)
+            if group:
+                self.submenu(page, group)
             page.get_by_role("menuitem", name=name).first.click()
             page.wait_for_timeout(700)
             self.shot(page, "dialog-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-"))
@@ -538,6 +548,75 @@ class Sweep:
                     page.get_by_text(re.compile(r"\b22 row\(s\)")).count() > 0
                     and page.get_by_text("/de/winter_storm.amr").count() > 0)
 
+    @staticmethod
+    def open_analyze(page):
+        """The Analyze menu, opened fresh (an earlier menu closed first: clicking Analyze while one is open closes it)."""
+        for _ in range(4):
+            if not page.get_by_role("menu").count():
+                break
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(150)
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+
+    @staticmethod
+    def submenu(page, group: str):
+        """Open an Analyze submenu from the keyboard and put the mouse on it: moving the mouse diagonally from the
+        group to an item crosses the next group, which opens that one instead."""
+        page.get_by_role("menuitem", name=group).first.focus()
+        page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(400)
+        box = page.get_by_role("menu").last.bounding_box()
+        if box:
+            page.mouse.move(box["x"] + 10, box["y"] + 10)
+
+    def step_artifact_forms(self, page):
+        """The analyses added to the Analyze menu in groups (Windows artifacts, Linux, Any volume), their forms, and
+        Document metadata with --recovered run on the burned-CD fixture."""
+        self.open_volume(page, "fat-win")
+        self.open_analyze(page)
+        self.shot(page, "analyze-menu-groups")
+        menu = page.locator(".fui-MenuPopover").first.bounding_box()      # the popover: the list scrolls in it
+        self.record("artifact-forms", "the Analyze menu has a submenu each for Windows artifacts, Linux and Any volume, "
+                    "and fits in the window",
+                    all(page.get_by_role("menuitem", name=g).count() > 0 for g in ("Windows artifacts", "Linux", "Any volume"))
+                    and menu is not None and menu["y"] + menu["height"] <= page.viewport_size["height"],
+                    f"menu {menu}")
+        self.submenu(page, "Windows artifacts")
+        self.shot(page, "analyze-submenu")
+        page.get_by_role("menuitem", name="Event logs…").first.click()
+        page.wait_for_timeout(700)
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_label("Event IDs (--id)").fill("4624 x")
+        dialog.get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(500)
+        self.shot(page, "evtx-dialog-bad-id")
+        self.record("artifact-forms", "Event logs refuses an event ID that is not a number, and says so",
+                    page.get_by_text("Event IDs are whole numbers").count() > 0)
+        dialog.get_by_role("button", name="Cancel").first.click()
+        page.wait_for_timeout(400)
+        self.open_analyze(page)
+        self.submenu(page, "Windows artifacts")
+        page.get_by_role("menuitem", name="Prefetch…").first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "prefetch-dialog")
+        self.record("artifact-forms", "the Prefetch form has its executable filter",
+                    page.get_by_text("Executables (--name)").count() > 0)
+        page.get_by_role("dialog").get_by_role("button", name="Cancel").first.click()
+        page.wait_for_timeout(400)
+        self.open_volume(page, "udf-rm3")
+        self.open_analyze(page)
+        self.submenu(page, "Any volume")
+        page.get_by_role("menuitem", name="Document metadata…").first.click()
+        page.wait_for_timeout(700)
+        page.get_by_role("dialog").get_by_text(re.compile("this volume's recovery finds")).click()
+        self.shot(page, "doc-meta-recovered-dialog")
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(6000)
+        self.shot(page, "doc-meta-recovered-results")
+        self.record("artifact-forms", "Document metadata with recovered ticked reads the burned CD's deleted documents",
+                    page.get_by_text(re.compile(r"recovered by udf-history")).count() > 0)
+
     def step_mac_real(self, page):
         """CDEXP_SWEEP_MAC=<a macOS system disk>: the Mac as it boots, and inode numbers past 2^53 (a browser rounded
         them, and Properties and exports of system files then failed with "not found")."""
@@ -749,7 +828,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "fat_deleted", "owner", "recycle_bin", "udf_history", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "fat_deleted", "owner", "recycle_bin", "udf_history", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

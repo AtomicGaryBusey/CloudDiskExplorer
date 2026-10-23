@@ -571,6 +571,19 @@ cancelled). The volume must be indexed.
 | Page ranges… (the disk's `...` menu, and the disk overview) | `pageranges` | text |
 | Check disk… (the disk's `...` menu, and the disk overview) | `check-disk` | text, JSON |
 | Check image… (EnCase images; the disk's `...` menu, and the disk overview): every chunk checked, and the MD5 and SHA-1 against the stored ones. Reads the whole image | `check-image` | text, JSON |
+| Windows artifacts ▸ Event logs… | `evtx`: paths, `--id`, `--provider`, `--after`, `--before`, `--sort time` | CSV, JSON |
+| Windows artifacts ▸ Prefetch… | `prefetch`: paths, `--name`, `--files` | CSV, JSON |
+| Windows artifacts ▸ Execution evidence… | `execution`: `--source` | CSV, JSON |
+| Windows artifacts ▸ Shortcuts…, Jump lists…, Shellbags… | `lnk`, `jumplists`, `shellbags`: paths | CSV, JSON |
+| Windows artifacts ▸ Browser history… | `browser-history`: paths, `--kind`, `--after`, `--before` | CSV, JSON |
+| Windows artifacts ▸ Mail stores… | `mail`: paths, `--bodies` | CSV, JSON |
+| Linux ▸ Login records…, Text logs… | `logins`: paths; `text-logs`: paths, `--grep`, `--after`, `--before` | CSV, JSON |
+| Linux ▸ Deleted inodes…, ext journal… (ext) | `ext-deleted` (reading for type and SHA-256, or `--no-hash`), `ext-journal` | CSV, JSON |
+| Any volume ▸ Document metadata… | `doc-meta`: paths, `--by-content`, `--recovered` | CSV, JSON |
+| Any volume ▸ Photo EXIF…, ZIP records… | `exif`: paths; `zipscan`: a file, `--offset`, `--length` | CSV, JSON |
+
+The artifact analyses are in three submenus, so the menu fits a small window; each one's paths
+field, left empty, reads what the command reads with no PATH (the hint under it says what).
 
 When an analysis finishes, its results open in a tab: the coverage and counts the CLI prints, notes,
 and the rows in pages of 500. **Save as** writes the results in each of the command's formats, and

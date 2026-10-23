@@ -217,7 +217,22 @@ export type AnalysisKind =
   | "diff"
   | "pageranges"
   | "check-disk"
-  | "check-image";
+  | "check-image"
+  | "ext-deleted"
+  | "ext-journal"
+  | "evtx"
+  | "prefetch"
+  | "execution"
+  | "lnk"
+  | "jumplists"
+  | "shellbags"
+  | "browser-history"
+  | "mail"
+  | "doc-meta"
+  | "exif"
+  | "logins"
+  | "text-logs"
+  | "zipscan";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 

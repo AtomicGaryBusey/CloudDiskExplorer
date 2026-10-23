@@ -13,8 +13,12 @@ import {
   Dropdown,
   Field,
   Input,
+  Menu,
   MenuDivider,
   MenuItem,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
   MessageBar,
   MessageBarBody,
   Option,
@@ -63,6 +67,21 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   pageranges: "Page ranges",
   "check-disk": "Check disk",
   "check-image": "Check image",
+  "ext-deleted": "Deleted ext inodes",
+  "ext-journal": "ext journal",
+  evtx: "Event logs",
+  prefetch: "Prefetch",
+  execution: "Execution evidence",
+  lnk: "Shortcuts",
+  jumplists: "Jump lists",
+  shellbags: "Shellbags",
+  "browser-history": "Browser history",
+  mail: "Mail stores",
+  "doc-meta": "Document metadata",
+  exif: "Photo EXIF",
+  logins: "Login records",
+  "text-logs": "Text logs",
+  zipscan: "ZIP records",
 };
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
@@ -77,9 +96,11 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   mlog: ["refs"],
   "fat-orphans": ["fat"],
   "udf-history": ["udf"],
+  "ext-deleted": ["ext"],
+  "ext-journal": ["ext"],
 };
 
-const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string }[] = [
+const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string; group?: string }[] = [
   { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums" },
   { kind: "check-archive", label: "Check archive…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-archive: read every member and check it against its stored CRC-32 (zip, 7z, RAR), its blocks' checksums (cab) or the gzip/bzip2/xz stream's own checks; zip local headers against the central directory" },
   { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: NTFS $SI times against $I30, $UsnJrnl and $LogFile; APFS times against when each file was added to its folder" },
@@ -95,6 +116,21 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "timeline", label: "Timeline…", icon: <CalendarLtr16Regular />, hint: "cdexp timeline: a bodyfile for mactime" },
   { kind: "collect", label: "Collect…", icon: <Toolbox16Regular />, hint: "cdexp collect: a built-in triage artifact set" },
   { kind: "diff", label: "Compare with…", icon: <SplitVertical16Regular />, hint: "cdexp diff: files added, removed and modified" },
+  { group: "Windows artifacts", kind: "evtx", label: "Event logs…", icon: <DocumentSearch16Regular />, hint: "cdexp evtx: Windows event logs, filtered by event ID, provider and time; records the header no longer counts are recovered" },
+  { group: "Windows artifacts", kind: "prefetch", label: "Prefetch…", icon: <History16Regular />, hint: "cdexp prefetch: each Prefetch file's executable, run count, last run times, volumes and loaded files" },
+  { group: "Windows artifacts", kind: "execution", label: "Execution evidence…", icon: <History16Regular />, hint: "cdexp execution: UserAssist, the Shimcache and Amcache" },
+  { group: "Windows artifacts", kind: "lnk", label: "Shortcuts…", icon: <DocumentSearch16Regular />, hint: "cdexp lnk: Windows shortcut files: their targets, the targets' times, volumes and machines" },
+  { group: "Windows artifacts", kind: "jumplists", label: "Jump lists…", icon: <DocumentSearch16Regular />, hint: "cdexp jumplists: each program's recent and pinned items, with the programs named from their AppIDs" },
+  { group: "Windows artifacts", kind: "shellbags", label: "Shellbags…", icon: <DocumentSearch16Regular />, hint: "cdexp shellbags: the folders Explorer kept view settings for, which remain after the folders are gone" },
+  { group: "Windows artifacts", kind: "browser-history", label: "Browser history…", icon: <History16Regular />, hint: "cdexp browser-history: visits, searches and downloads of Chromium browsers, Firefox, Safari and Internet Explorer" },
+  { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
+  { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
+  { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs, each line's time in UTC" },
+  { group: "Linux", kind: "ext-deleted", label: "Deleted inodes…", icon: <DocumentSearch16Regular />, hint: "cdexp ext-deleted: ext's deleted inodes, their names and folders from the journal, and their data where an earlier copy still gives it" },
+  { group: "Linux", kind: "ext-journal", label: "ext journal…", icon: <History16Regular />, hint: "cdexp ext-journal: the jbd2 journal's transactions and the blocks they logged" },
+  { group: "Any volume", kind: "doc-meta", label: "Document metadata…", icon: <DocumentSearch16Regular />, hint: "cdexp doc-meta: who wrote an Office document or PDF and when, as the document says" },
+  { group: "Any volume", kind: "exif", label: "Photo EXIF…", icon: <DocumentSearch16Regular />, hint: "cdexp exif: cameras, times and GPS positions from photos" },
+  { group: "Any volume", kind: "zipscan", label: "ZIP records…", icon: <DocumentSearch16Regular />, hint: "cdexp zipscan: every ZIP record in a file or a byte range, intact or not" },
 ];
 
 /** Menu items for the Analyze menu (place inside a MenuList). */
@@ -107,33 +143,60 @@ export function AnalyzeMenuItems({
   disabled?: boolean;
   onPick: (kind: AnalysisKind) => void;
 }) {
+  const FS_NAMES: Record<string, string> = { ntfs: "NTFS", refs: "ReFS", apfs: "APFS", fat: "FAT", udf: "UDF", ext: "ext" };
+  const item = (entry: (typeof MENU)[number]) => {
+    const only = ONLY_ON[entry.kind];
+    const elsewhere = !!only && !only.includes(fsType ?? "");
+    const reason = !elsewhere ? entry.hint : only!.includes("archive") ? "Archives only"
+      : `${only!.map((f) => FS_NAMES[f] ?? f).join(" and ")} volumes only`;
+    return (
+      <Tooltip key={entry.kind} content={reason} relationship="description" positioning="after">
+        <MenuItem icon={entry.icon} disabled={disabled || elsewhere} onClick={() => onPick(entry.kind)}>
+          {entry.label}
+        </MenuItem>
+      </Tooltip>
+    );
+  };
+  const plain = MENU.filter((entry) => !entry.group);
+  const groups = [...new Set(MENU.filter((entry) => entry.group).map((entry) => entry.group!))];
   return (
     <>
-      {MENU.map((item, i) => {
-        const only = ONLY_ON[item.kind];
-        const ntfsOnly = !!only && !only.includes(fsType ?? "");
-        const node = (
-          <MenuItem
-            key={item.kind}
-            icon={item.icon}
-            disabled={disabled || ntfsOnly}
-            onClick={() => onPick(item.kind)}
-          >
-            {item.label}
-          </MenuItem>
-        );
-        return (
-          <span key={item.kind} style={{ display: "contents" }}>
-            {i === 5 && <MenuDivider />}
-            <Tooltip content={ntfsOnly ? (only!.includes("archive") ? "Archives only" : `${only!.map((f) => (f === "ntfs" ? "NTFS" : "ReFS")).join(" and ")} volumes only`) : item.hint} relationship="description" positioning="after">
-              {node}
-            </Tooltip>
-          </span>
-        );
-      })}
+      {plain.map((entry, i) => (
+        <span key={entry.kind} style={{ display: "contents" }}>
+          {i === 5 && <MenuDivider />}
+          {item(entry)}
+        </span>
+      ))}
+      <MenuDivider />
+      {groups.map((group) => (
+        // A submenu each, so the menu stays as short as it was (a long one ran off small windows)
+        <Menu key={group} positioning={{ position: "after", align: "top" }}>
+          <MenuTrigger disableButtonEnhancement>
+            <MenuItem icon={<DocumentSearch16Regular />} disabled={disabled}>{group}</MenuItem>
+          </MenuTrigger>
+          <MenuPopover>
+            <MenuList>{MENU.filter((entry) => entry.group === group).map(item)}</MenuList>
+          </MenuPopover>
+        </Menu>
+      ))}
     </>
   );
 }
+
+// The artifact analyses that take paths, and what they read with none.
+const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
+  evtx: "Empty: /Windows/System32/winevt/Logs.",
+  "browser-history": "Empty: every profile the index has.",
+  mail: "Empty: every .pst, .ost and .dbx, and every mbox beside a Thunderbird .msf.",
+  "doc-meta": "Empty: every Office document and PDF the index has, live and deleted.",
+  prefetch: "Empty: /Windows/Prefetch.",
+  lnk: "Empty: every user's Recent and Office Recent folders (XP's too).",
+  jumplists: "Empty: every user's Recent folder.",
+  shellbags: "Empty: every user's NTUSER.DAT and UsrClass.dat.",
+  exif: "Empty: every file named as an image.",
+  logins: "Empty: /var/log/wtmp*, btmp*, utmp, lastlog and lastlog2.",
+  "text-logs": "Empty: the usual logs in /var/log and its apache2, httpd and nginx folders.",
+};
 
 const CHECKS = ["mftmirr", "i30", "usn", "logfile", "history"] as const;
 const REASONS = [
@@ -224,6 +287,24 @@ export function AnalysisDialog({
   const [diffHash, setDiffHash] = useState(false);
   const [labelA, setLabelA] = useState("");
   const [labelB, setLabelB] = useState("");
+  // the artifact analyses (evtx, prefetch, lnk, mail, doc-meta, ...)
+  const [paths, setPaths] = useState("");
+  const [after, setAfter] = useState("");
+  const [before, setBefore] = useState("");
+  const [eventIds, setEventIds] = useState("");
+  const [providers, setProviders] = useState("");
+  const [byTime, setByTime] = useState(false);
+  const [historyKinds, setHistoryKinds] = useState<string[]>([]);
+  const [bodies, setBodies] = useState(false);
+  const [byContent, setByContent] = useState(false);
+  const [recovered, setRecovered] = useState(false);
+  const [loadedFiles, setLoadedFiles] = useState(false);
+  const [names, setNames] = useState("");
+  const [sources, setSources] = useState<string[]>([]);
+  const [hashing, setHashing] = useState(true);
+  const [grep, setGrep] = useState("");
+  const [zipOffset, setZipOffset] = useState("");
+  const [zipLength, setZipLength] = useState("");
 
   useEffect(() => {
     if (!request) return;
@@ -258,6 +339,23 @@ export function AnalysisDialog({
     setDiffHash(false);
     setLabelA("");
     setLabelB("");
+    setPaths("");
+    setAfter("");
+    setBefore("");
+    setEventIds("");
+    setProviders("");
+    setByTime(false);
+    setHistoryKinds([]);
+    setBodies(false);
+    setByContent(false);
+    setRecovered(false);
+    setLoadedFiles(false);
+    setNames("");
+    setSources([]);
+    setHashing(true);
+    setGrep("");
+    setZipOffset("");
+    setZipLength("");
     setUseFolder(false);
     setFolder(stampedFolder(home, request.disk, request.kind === "check-volume" ? "badclus" : request.kind));
     if (request.kind === "collect") {
@@ -371,8 +469,55 @@ export function AnalysisDialog({
                  ...(labelA.trim() ? { label_a: labelA.trim() } : {}), ...(labelB.trim() ? { label_b: labelB.trim() } : {}) };
       case "pageranges":
         return {};
+      case "ext-journal":
+        return {};
+      case "ext-deleted":
+        return hashing ? {} : { hash: false };
+      case "evtx": {
+        const ids = eventIds.split(/[\s,]+/).filter(Boolean);
+        if (ids.some((x) => !/^\d+$/.test(x) || Number(x) > 65535)) return "Event IDs are whole numbers from 0 to 65535.";
+        return { ...withPaths(), ...(ids.length ? { ids: ids.map(Number) } : {}),
+                 ...(lines(providers).length ? { providers: lines(providers) } : {}), ...times(),
+                 ...(byTime ? { sort: "time" } : {}) };
+      }
+      case "browser-history":
+        return { ...withPaths(), ...(historyKinds.length ? { kinds: historyKinds } : {}), ...times() };
+      case "mail":
+        return { ...withPaths(), ...(bodies ? { bodies: true } : {}) };
+      case "doc-meta":
+        if (byContent && !lines(paths).length) return "Reading by contents needs a folder: enter one.";
+        return { ...withPaths(), ...(byContent ? { by_content: true } : {}), ...(recovered ? { recovered: true } : {}) };
+      case "prefetch":
+        return { ...withPaths(), ...(loadedFiles ? { files: true } : {}),
+                 ...(lines(names).length ? { name: lines(names) } : {}) };
+      case "execution":
+        return sources.length ? { sources } : {};
+      case "lnk":
+      case "jumplists":
+      case "shellbags":
+      case "exif":
+      case "logins":
+        return withPaths();
+      case "text-logs":
+        return { ...withPaths(), ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
+      case "zipscan": {
+        const number = (x: string) => /^(\d+|0x[0-9a-fA-F]+)$/.test(x.trim());
+        if (zipOffset.trim() && !number(zipOffset)) return "The offset is a whole number of bytes, or hex with 0x.";
+        if (zipLength.trim() && !number(zipLength)) return "The length is a whole number of bytes, or hex with 0x.";
+        if (!path.trim() || path.trim() === "/") return "Enter the file to scan.";
+        return { path: path.trim(), ...(zipOffset.trim() ? { offset: zipOffset.trim() } : {}),
+                 ...(zipLength.trim() ? { length: zipLength.trim() } : {}) };
+      }
     }
   };
+
+  function withPaths(): Record<string, unknown> {
+    const list = lines(paths);
+    return list.length ? { path: list } : {};
+  }
+  function times(): Record<string, unknown> {
+    return { ...(after.trim() ? { after: after.trim() } : {}), ...(before.trim() ? { before: before.trim() } : {}) };
+  }
 
   const submit = async () => {
     const b = body();
@@ -632,6 +777,101 @@ export function AnalysisDialog({
                       <Input className="mono" value={folder} onChange={(_, d) => setFolder(d.value)} />
                     </Field>
                   )}
+                </>
+              )}
+
+              {PATH_HINTS[kind] !== undefined && (
+                <Field label="Paths (PATH ...)" hint={`One per line: a file, or a folder for every one under it. ${PATH_HINTS[kind]}`}>
+                  <Textarea className="mono" value={paths} onChange={(_, d) => setPaths(d.value)} rows={2} resize="vertical" />
+                </Field>
+              )}
+              {(kind === "evtx" || kind === "browser-history" || kind === "text-logs") && (
+                <div style={{ display: "flex", gap: 8 }}>
+                  <Field label="After (--after)" hint="ISO 8601; UTC unless it says otherwise" style={{ flex: 1 }}>
+                    <Input className="mono" value={after} placeholder="2015-03-24T00:00:00Z" onChange={(_, d) => setAfter(d.value)} />
+                  </Field>
+                  <Field label="Before (--before)" style={{ flex: 1 }}>
+                    <Input className="mono" value={before} onChange={(_, d) => setBefore(d.value)} />
+                  </Field>
+                </div>
+              )}
+              {kind === "evtx" && (
+                <>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Field label="Event IDs (--id)" hint="Separated by spaces or commas" style={{ flex: 1 }}>
+                      <Input className="mono" value={eventIds} placeholder="4624 4625" onChange={(_, d) => setEventIds(d.value)} />
+                    </Field>
+                    <Field label="Providers (--provider)" hint="One per line, any case" style={{ flex: 1 }}>
+                      <Textarea className="mono" value={providers} onChange={(_, d) => setProviders(d.value)} rows={1} resize="vertical" />
+                    </Field>
+                  </div>
+                  <Checkbox checked={byTime} onChange={(_, d) => setByTime(!!d.checked)} label="All rows by time, not each file in record order (--sort time)" />
+                </>
+              )}
+              {kind === "browser-history" && (
+                <Field label="Kinds (--kind)" hint="None ticked: all three">
+                  <div style={{ display: "flex", gap: 12 }}>
+                    {["visit", "search", "download"].map((k) => (
+                      <Checkbox key={k} label={k} checked={historyKinds.includes(k)}
+                                onChange={(_, d) => setHistoryKinds(toggle(historyKinds, k, !!d.checked))} />
+                    ))}
+                  </div>
+                </Field>
+              )}
+              {kind === "mail" && (
+                <Checkbox checked={bodies} onChange={(_, d) => setBodies(!!d.checked)} label="Each message's whole text in a body column (--bodies)" />
+              )}
+              {kind === "doc-meta" && (
+                <>
+                  <Checkbox checked={byContent} onChange={(_, d) => setByContent(!!d.checked)}
+                            label="Under the folders named, also documents renamed to hide them, found by their first bytes (--by-content)" />
+                  <Checkbox checked={recovered} onChange={(_, d) => setRecovered(!!d.checked)}
+                            label="Also the documents this volume's recovery finds: fat-orphans, udf-history or ext-deleted (--recovered)" />
+                </>
+              )}
+              {kind === "prefetch" && (
+                <>
+                  <Field label="Executables (--name)" hint="One per line, wildcards * and ?, any case; picked by the files' names before any is read">
+                    <Textarea className="mono" value={names} onChange={(_, d) => setNames(d.value)} rows={1} resize="vertical" />
+                  </Field>
+                  <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)} label="List the files each run loaded (--files)" />
+                </>
+              )}
+              {kind === "execution" && (
+                <Field label="Sources (--source)" hint="None ticked: all three">
+                  <div style={{ display: "flex", gap: 12 }}>
+                    {["userassist", "shimcache", "amcache"].map((k) => (
+                      <Checkbox key={k} label={k} checked={sources.includes(k)}
+                                onChange={(_, d) => setSources(toggle(sources, k, !!d.checked))} />
+                    ))}
+                  </div>
+                </Field>
+              )}
+              {kind === "text-logs" && (
+                <Field label="Lines matching (--grep)" hint="A regular expression">
+                  <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
+                </Field>
+              )}
+              {kind === "ext-deleted" && (
+                <Checkbox checked={hashing} onChange={(_, d) => setHashing(!!d.checked)}
+                          label="Read each recoverable file for its type and SHA-256 (off: --no-hash, faster)" />
+              )}
+              {kind === "ext-journal" && (
+                <span>Lists the jbd2 journal's transactions, the blocks each logged and what they held.</span>
+              )}
+              {kind === "zipscan" && (
+                <>
+                  <Field label="File (PATH)" hint="The file to scan for ZIP records, intact or not">
+                    <Input className="mono" value={path === "/" ? "" : path} onChange={(_, d) => setPath(d.value)} />
+                  </Field>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Field label="From byte (--offset)" style={{ flex: 1 }}>
+                      <Input className="mono" value={zipOffset} onChange={(_, d) => setZipOffset(d.value)} />
+                    </Field>
+                    <Field label="Bytes (--length)" hint="Empty: to the end" style={{ flex: 1 }}>
+                      <Input className="mono" value={zipLength} onChange={(_, d) => setZipLength(d.value)} />
+                    </Field>
+                  </div>
                 </>
               )}
 

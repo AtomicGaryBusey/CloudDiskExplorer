@@ -1267,7 +1267,8 @@ def run_doc_meta(session, opts, log) -> Result:
             result.notes.append(f"{passed} other file(s) under the folders named were not read: their names are not a "
                                 f"document's (--by-content, API by_content, reads a renamed document by its first "
                                 f"bytes)")
-        result.notes.append(f"{len(found) - zips} document(s), {read} read; times are UTC, as the application wrote them "
+        result.notes.append(f"{len(found) - zips} document(s) the index has, {read} read; times are UTC, as the "
+                            f"application wrote them "
                             f"(OLE FILETIMEs, OOXML W3CDTF); editing_time is the total time the document was open "
                             f"for editing; a deleted document is read where its data is still there")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)

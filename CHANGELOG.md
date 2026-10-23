@@ -5,6 +5,19 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### GUI: the artifact analyses in the Analyze menu
+- **Added:** forms for the analyses the API had and the GUI did not: event logs, Prefetch, execution evidence,
+  shortcuts, jump lists, shellbags, browser history and mail (Windows artifacts), login records, text logs, deleted
+  ext inodes and the ext journal (Linux), document metadata, photo EXIF and ZIP records (Any volume), each with its
+  command's options. They are in three submenus, and the menu is sized to the space below it and scrolls, so it
+  fits a small window (a long one ran off a 750-pixel one).
+- **Fixed:** the menu's "only on" tooltip called every file system but NTFS "ReFS" (a FAT-only analysis said "ReFS
+  volumes only").
+- **Changed:** doc-meta's summary note counts "document(s) the index has", apart from recovered ones.
+- The GUI sweep (`tests/gui/sweep.py`) opens every form in the submenus, checks that the menu fits the window, that
+  an event ID that is not a number is refused, and runs Document metadata with recovered ticked on the burned-CD
+  fixture: 267 of 267 checks.
+
 ### fat-orphans: each folder once
 - **Fixed:** an orphaned folder another orphan's listing still names appeared twice under one path: as that entry
   (with its name and times) and as its own `orphan@N` row (without them). It is now the entry's row alone, whose

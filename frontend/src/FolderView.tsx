@@ -358,13 +358,13 @@ export function FolderView(props: Props) {
           <ToolbarButton aria-label="Copy path" title="Copy path" icon={<Copy20Regular />} onClick={() => copyPath()}>
             <span className="cmd-label">Copy path</span>
           </ToolbarButton>
-          <Menu>
+          <Menu positioning={{ autoSize: "height" }}>
             <MenuTrigger disableButtonEnhancement>
               <ToolbarButton aria-label="Analyze" title="Analyze this volume" icon={<Beaker20Regular />} disabled={notIndexed}>
                 <span className="cmd-label">Analyze</span>
               </ToolbarButton>
             </MenuTrigger>
-            <MenuPopover>
+            <MenuPopover style={{ overflowY: "auto" }}>
               <MenuList>
                 <AnalyzeMenuItems fsType={volumeInfo?.fs_type} onPick={props.onAnalyze} />
               </MenuList>
