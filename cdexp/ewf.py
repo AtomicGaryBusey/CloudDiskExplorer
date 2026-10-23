@@ -37,6 +37,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from .blob import RemoteError
 from . import seeking
 
 MAGIC = b"EVF\x09\x0d\x0a\xff\x00"
@@ -71,6 +72,8 @@ def kind_of(fh) -> str | None:
     try:
         fh.seek(0)
         head = fh.read(8)
+    except RemoteError:
+        raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return None
     if head == MAGIC:

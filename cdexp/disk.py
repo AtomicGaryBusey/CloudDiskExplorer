@@ -10,6 +10,7 @@ import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .blob import RemoteError
 from .blob import LocalDisk, RemoteDisk
 
 VHD_FOOTER = 512
@@ -175,12 +176,16 @@ def detect_filesystem(fh, tree: str | None = None):
         fs, mirrored = open_ntfs(fh)
         fs.cdexp_mirrored = mirrored
         return "ntfs", fs
+    except RemoteError:
+        raise             # the source did not answer: not "not this file system"
     except Exception:
         pass
     for name, parser in (("ext", ExtFS), ("xfs", XFS), ("fat", fat.FATFS), ("exfat", ExFAT)):
         try:
             fh.seek(0)
             return name, parser(fh)
+        except RemoteError:
+            raise             # the source did not answer: not "not this file system"
         except Exception:
             continue
     from .floppy import bpbless_fat
@@ -191,6 +196,8 @@ def detect_filesystem(fh, tree: str | None = None):
             fs = fat.FATFS(patched)
             fh.cdexp_note = "DOS 1.x floppy: no BIOS parameter block; geometry from the size and the FAT's media byte"
             return "fat", fs
+    except RemoteError:
+        raise             # the source did not answer: not "not this file system"
     except Exception:
         pass
     from .floppy import atari_fat
@@ -201,6 +208,8 @@ def detect_filesystem(fh, tree: str | None = None):
             fs = fat.FATFS(found[0])
             fh.cdexp_note = found[1]
             return "fat", fs
+    except RemoteError:
+        raise             # the source did not answer: not "not this file system"
     except Exception:
         pass
     from .apple import AppleError, HfsFS, is_hfs
@@ -210,6 +219,8 @@ def detect_filesystem(fh, tree: str | None = None):
             return "hfs", HfsFS(fh)
     except AppleError as exc:
         fh.cdexp_unreadable = str(exc)
+    except RemoteError:
+        raise
     except OSError:
         pass
     from .udf import UdfError, UdfFS
@@ -219,6 +230,8 @@ def detect_filesystem(fh, tree: str | None = None):
     except UdfError as exc:
         if not str(exc).startswith("no UDF anchor"):
             fh.cdexp_unreadable = str(exc)
+    except RemoteError:
+        raise
     except OSError:
         pass
     from .refs import open_refs
@@ -986,11 +999,12 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         return vol
 
     if label == "auto":
-        if not all(v.label in known for v in vols):
+        if not all(known.get(v.label) for v in vols):
+            before = dict(known)
             for vol in vols:
-                if vol.label not in known:
+                if not known.get(vol.label):   # never probed, or probed and nothing found: tried again
                     known[vol.label] = probe(vol)
-            if cache:
+            if cache and known != before:
                 cache.write_text(json.dumps(known), encoding="utf-8")
         def usable(v):
             kind = known.get(v.label)

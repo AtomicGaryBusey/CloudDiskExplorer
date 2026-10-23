@@ -30,6 +30,8 @@ from bisect import bisect_right
 from collections import OrderedDict
 from dataclasses import dataclass
 
+from .blob import RemoteError
+
 SECTOR = 512
 KOLY = 512
 MAX_SEGMENTS = 9999
@@ -61,6 +63,8 @@ def is_udif(fh) -> bool:
             return False
         fh.seek(size - KOLY)
         return fh.read(4) == b"koly"
+    except RemoteError:
+        raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return False
 
@@ -72,6 +76,8 @@ def segment_count(fh) -> int:
         end = fh.tell()
         fh.seek(end - KOLY)
         koly = fh.read(KOLY)
+    except RemoteError:
+        raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return 1
     if len(koly) < KOLY or koly[:4] != b"koly":

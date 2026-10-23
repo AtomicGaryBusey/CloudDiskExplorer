@@ -1011,7 +1011,9 @@ class Library:
         """Pick up changes made outside the GUI: a renewed or replaced source URL, or a CLI unlock.
 
         The source is resolved again; if it changed, the disk is reopened (unless `busy`, meaning a job
-        is using it). Otherwise the cached volume list is dropped so it is read again.
+        is using it). A disk opened as a raw image (no container format found) is reopened too: a read that
+        failed while its format was being recognised may be why. Otherwise the cached volume list is dropped
+        so it is read again.
         """
         with self.lock:
             state = self._disks.get(name)
@@ -1021,7 +1023,10 @@ class Library:
             source = cli.resolve_source(name)
         except (SystemExit, Exception):
             source = None
-        if source != state.source and not busy:
+        with state.lock:
+            layout = state._layout
+        raw = layout is None or layout.get("image") is None
+        if (source != state.source or raw) and not busy:
             self.forget(name)
         else:
             state.invalidate()

@@ -33,6 +33,7 @@ from array import array
 from collections import OrderedDict
 
 from .refs.minstore import crc32c
+from .blob import RemoteError
 from .vhd import clip, parent_search
 
 MB = 1 << 20
@@ -64,6 +65,8 @@ def is_vhdx(fh) -> bool:
     try:
         fh.seek(0)
         return fh.read(8) == SIGNATURE
+    except RemoteError:
+        raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return False
 

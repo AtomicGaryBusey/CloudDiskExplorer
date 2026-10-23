@@ -24,6 +24,8 @@ import zlib
 from array import array
 from collections import OrderedDict
 
+from .blob import RemoteError
+
 SECTOR = 512
 MAGIC = b"KDMV"
 GD_AT_END = 0xFFFFFFFFFFFFFFFF
@@ -50,6 +52,8 @@ def is_sparse(fh) -> bool:
     try:
         fh.seek(0)
         return fh.read(4) == MAGIC
+    except RemoteError:
+        raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return False
 

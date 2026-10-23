@@ -33,6 +33,8 @@ from array import array
 from bisect import bisect_left
 from collections import OrderedDict
 
+from .blob import RemoteError
+
 SECTOR = 512
 HEADER = 4096
 FIRST, CONTINUATION = (0x40, 0x14), (0x38, 0x0C)   # (where the entries start, where the next header's place is)
@@ -49,6 +51,8 @@ def is_sparse_image(fh) -> bool:
     try:
         fh.seek(0)
         return fh.read(4) == b"sprs"
+    except RemoteError:
+        raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return False
 

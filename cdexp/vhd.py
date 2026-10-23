@@ -28,6 +28,8 @@ from array import array
 from posixpath import dirname, join, normpath
 from urllib.parse import urlsplit, urlunsplit
 
+from .blob import RemoteError
+
 FOOTER = 512
 SECTOR = 512
 FIXED, DYNAMIC, DIFFERENCING = 2, 3, 4
@@ -108,6 +110,8 @@ def sparse_type(fh) -> int | None:
             return None
         fh.seek(size - FOOTER)
         footer = fh.read(FOOTER)
+    except RemoteError:
+        raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return None
     if footer[:8] != b"conectix":

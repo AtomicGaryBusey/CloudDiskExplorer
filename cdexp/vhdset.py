@@ -26,6 +26,7 @@ import struct
 import uuid
 from dataclasses import dataclass
 
+from .blob import RemoteError
 from .mftfast import filetime_ns
 from .refs.minstore import crc32c
 
@@ -61,6 +62,8 @@ def is_vhd_set(fh) -> bool:
     try:
         fh.seek(0)
         return fh.read(8) == SIGNATURE
+    except RemoteError:
+        raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return False
 

@@ -651,6 +651,8 @@ def _unsupported_format(disk) -> str | None:
     try:
         disk.seek(0)
         head = disk.read(512)
+    except RemoteError:
+        raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return None
     if head.startswith(b"# Disk DescriptorFile"):

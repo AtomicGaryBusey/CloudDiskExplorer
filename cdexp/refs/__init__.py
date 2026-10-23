@@ -80,6 +80,7 @@ def open_refs(fh):
         preview = " (a 2014-2015 Windows preview format)" if found.major in (2, 7, 9, 11, 12, 22) else ""
         found.reason = f"ReFS {found.version}{preview} is not supported yet (1.x and 3.x are)"
         return found
+    from ..blob import RemoteError
     from .fs import RefsFS
     from .minstore import RefsError
     from .v1 import Refs1FS
@@ -88,6 +89,8 @@ def open_refs(fh):
         fs = Refs1FS(fh) if found.major == 1 else RefsFS(fh)
         fs.list()                      # the root directory must read, or nothing will
         return fs
+    except RemoteError:
+        raise                          # the source did not answer: not "metadata unreadable"
     except (RefsError, OSError, ValueError, IndexError, KeyError, struct.error) as exc:
         # struct.error is not a ValueError: an offset in crafted metadata that points outside its page
         found.reason = f"metadata unreadable ({exc})"

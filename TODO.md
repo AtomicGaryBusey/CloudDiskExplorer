@@ -128,6 +128,14 @@ maintainer's (the project owner's) decision first.
   clock drift in a VM). It repeats round 5's order: file type, owner of an offset, unreadable ranges, system summary.
 - **F2FS (requested by the CFReDS pass, 2026-10-21).** Moto-E's userdata (NIST CFReDS chip-off) is F2FS, and many
   Android phones use it; volumes are now named "F2FS ..." but not read. Also EROFS (Android 10+ system partitions).
+- **ReiserFS (requested by the owner, 2026-10-22).** ReiserFS 3.x was a common Linux root file system in the
+  2000s (Gentoo, SUSE), so old Linux disks and their images hold it; it has since been dropped from the Linux
+  kernel. First step: name it like F2FS (superblock magic `ReIsErFs`, `ReIsEr2Fs` or `ReIsEr3Fs` at 64 KiB + 52),
+  so a volume is not shown as blank. Then a reader: the S+tree (internal and leaf nodes, item heads, stat data,
+  directory items, indirect and direct items, tails packed into leaves), and its journal. No permissively or
+  AGPL-compatibly licensed Python reader is known yet; check dissect and libyal before writing one, and use
+  reiserfsprogs (GPL-2) as reference only. Test images need a Linux VM with an older kernel (or a reiserfsprogs
+  mkfs plus files written by a userspace tool).
 - **Android 12+ settings_global.xml** is Android Binary XML (ABX): auto_time_zone is not shown for those phones (no
   sample here yet; the zone itself is found).
 - **iPod classic (non-iOS) settings**: /iPod_Control/Device/Preferences and clock are undocumented binary files; the
