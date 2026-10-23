@@ -347,3 +347,54 @@ def test_the_reg_and_stat_commands_parse():
     assert (args.func, args.key, args.segments) == (cli.cmd_reg, "", ["Software", "/I/P/Scan"])
     assert cli.build_parser().parse_args(["reg", "disk", "/SYSTEM", "Select"]).key == "Select"
     assert cli.build_parser().parse_args(["stat", "disk", "/x"]).func == cli.cmd_stat
+
+
+def _rewritten(hive: bytes, name: str, new: str) -> bytes:
+    """`hive` with the string value `name` rewritten in place as Windows does with a shorter one: the new text and
+    its terminator over the start of the same data cell, the value's length cut; the old tail stays in the cell."""
+    import struct
+
+    data = bytearray(hive)
+    vk = data.find(b"vk" + struct.pack("<H", len(name)))
+    while vk >= 0 and data[vk + 20:vk + 20 + len(name)] != name.encode():
+        vk = data.find(b"vk" + struct.pack("<H", len(name)), vk + 1)
+    where = struct.unpack_from("<I", data, vk + 8)[0]
+    text = (new + "\0").encode("utf-16-le")
+    data[4096 + where + 4:4096 + where + 4 + len(text)] = text
+    struct.pack_into("<I", data, vk + 4, len(text))
+    return bytes(data)
+
+
+def _zones(*names) -> bytes:
+    """A SOFTWARE hive whose Time Zones list holds `names` as (key name, Bias, DaylightBias, daylight?)."""
+    import struct
+
+    root = hw.Key("CMI-CreateHive{199DAFC2-6F16-4946-BF90-5A3FC3A60902}")
+    zones = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Time Zones")
+    for name, bias, daylight in names:
+        tzi = struct.pack("<iii", bias, 0, -60) + bytes(16) + (struct.pack("<8H", 0, 3, 0, 2, 2, 0, 0, 0) if daylight
+                                                              else bytes(16))
+        zones.key(name).value("TZI", hw.REG_BINARY, tzi).value("Std", hw.REG_SZ, name)
+    return hw.hive(root)
+
+
+def test_an_earlier_zone_left_in_the_value_s_cell(monkeypatch, tmp_path):
+    """The cdexp MCP server's round 25: the Africa DFIR 2021 Windows 10 image says UTC, and its agent could only infer
+    from logs that it had been UTC-7. TimeZoneKeyName's data cell still ends "fic Standard Time": "UTC" was written
+    over "Pacific Standard Time"; of the machine's own zones, one of that length ends so."""
+    system = _rewritten(hw.hive(_system({**XP_CENTRAL, "Bias": (hw.REG_DWORD, 0),
+                                          "TimeZoneKeyName": (hw.REG_SZ, "Pacific Standard Time")})),
+                        "TimeZoneKeyName", "UTC")
+    software = _zones(("Pacific Standard Time", 480, True), ("West Pacific Standard Time", -600, False),
+                      ("UTC", 0, False))
+    found, = _windows({"/Windows/System32/config/SYSTEM": system, "/Windows/System32/config/SOFTWARE": software},
+                      monkeypatch, tmp_path)
+    assert found["name"] == "UTC"
+    (earlier,) = found["earlier"]
+    assert (earlier["value"], earlier["remains"], earlier["covered"]) == ("TimeZoneKeyName", "fic Standard Time", 4)
+    assert earlier["candidates"] == [{"name": "Pacific Standard Time", "standard_offset": -480,
+                                      "daylight_offset": -420}]          # West Pacific is longer: it does not fit
+    alone, = _windows({"/Windows/System32/config/SYSTEM": system}, monkeypatch, tmp_path)
+    assert alone["earlier"][0]["candidates"] == [] and not alone["earlier"][0]["zones_read"]
+    plain, = _windows({"/WINDOWS/system32/config/system": hw.hive(_system(XP_CENTRAL))}, monkeypatch, tmp_path)
+    assert plain["earlier"] == []                                       # a value that fills its cell: nothing earlier

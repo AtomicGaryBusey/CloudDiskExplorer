@@ -209,7 +209,100 @@ def windows(volume, disk, index, row) -> dict:
     )
     if isinstance(finding["name"], str) and finding["name"].startswith("@"):
         finding["notes"].append("the zone's names are resource references (@tzres.dll,-N); TimeZoneKeyName is its name")
+    try:
+        finding["earlier"] = earlier_values(volume, disk, index, hive_path, key)
+    except Exception as exc:                    # never at the cost of the zone itself
+        finding["earlier"] = []
+        finding["notes"].append(f"earlier values not looked for: {type(exc).__name__}")
     return finding
+
+
+EARLIER_VALUES = ("TimeZoneKeyName", "StandardName", "DaylightName")
+ZONES_KEY = "Microsoft\\Windows NT\\CurrentVersion\\Time Zones"
+MAX_ZONES = 1024
+MAX_REMAINS = 1024              # characters of an earlier value read from a cell
+
+
+def remains(value) -> tuple[str, int] | None:
+    """(the text left in a string value's data cell past the value, how many characters of that earlier value the
+    current one covers), or None. A value rewritten with a shorter one keeps its cell: the earlier value's tail stays
+    after the new value's terminator, up to its own (on the Africa DFIR 2021 Windows 10 image, "UTC" over
+    "Pacific Standard Time" leaves "fic Standard Time")."""
+    cell = getattr(value, "cell", None)
+    if cell is None or cell.DataLength & 0x80000000 or getattr(value, "is_big_value", False):
+        return None
+    try:
+        data = value.hive.cell_data(cell.Data)
+    except Exception:
+        return None
+    size = value.size
+    if size % 2 or not 0 < size < len(data):
+        return None
+    chars = []
+    for at in range(size, min(len(data) - 1, size + 2 * MAX_REMAINS), 2):   # a zone name is short: never more
+        code = data[at] | data[at + 1] << 8
+        if code == 0:
+            fragment = "".join(chars)
+            return (fragment, size // 2) if len(fragment) >= 3 else None
+        if not 0x20 <= code < 0xD800:
+            return None                         # not text: bytes the cell never held as a name
+        chars.append(chr(code))
+    return None                                 # no terminator: not a whole earlier value
+
+
+def _zone_list(volume, disk, index, system_path: str) -> dict | None:
+    """{every name a zone is known by (key name, display and MUI names): (key name, standard and daylight offsets)}
+    from the same installation's SOFTWARE hive, or None."""
+    folder = system_path.rpartition("/")[0]
+    row = _lookup(index, f"{folder}/SOFTWARE")
+    if row is None or row["kind"] != "file":
+        return None
+    try:
+        hive, _, _ = load_hive(volume, disk, index, row)
+        zones = hive.open(ZONES_KEY)
+    except Exception:
+        return None
+    found = {}
+    for n, key in enumerate(zones.subkeys()):
+        if n >= MAX_ZONES:
+            break
+        try:
+            values = {v.name: v.value for v in key.values()}
+        except Exception:
+            continue
+        tzi = values.get("TZI")
+        offsets = (None, None)
+        if isinstance(tzi, (bytes, bytearray)) and len(tzi) >= 44:
+            bias, standard, daylight = (_signed(x) for x in struct.unpack_from("<III", tzi, 0))
+            month = struct.unpack_from("<H", tzi, 28 + 2)[0]       # DaylightDate's month: 0 means no daylight time
+            offsets = (-(bias + standard), -(bias + daylight) if month else None)
+        for alias in (key.name, values.get("Std"), values.get("Dlt"), values.get("MUI_Std"), values.get("MUI_Dlt")):
+            if isinstance(alias, str) and alias:
+                found.setdefault(alias, (key.name, *offsets))
+    return found
+
+
+def earlier_values(volume, disk, index, system_path: str, key) -> list[dict]:
+    """The TimeZoneInformation names whose data cells still end in an earlier, longer value, each with the zones of
+    this installation that fit it (same length, same ending)."""
+    out, zones = [], None
+    for value in key.values():
+        if value.name not in EARLIER_VALUES:
+            continue
+        found = remains(value)
+        if found is None:
+            continue
+        fragment, covered = found
+        if zones is None:
+            zones = _zone_list(volume, disk, index, system_path) or {}
+        length = covered + len(fragment)
+        fits = {}
+        for alias, (name, standard, daylight) in zones.items():
+            if len(alias) == length and alias.endswith(fragment):
+                fits.setdefault(name, {"name": name, "standard_offset": standard, "daylight_offset": daylight})
+        out.append({"value": value.name, "remains": fragment, "covered": covered, "candidates": list(fits.values()),
+                    "zones_read": bool(zones)})
+    return out
 
 
 def _tzif_rule(data: bytes) -> str | None:

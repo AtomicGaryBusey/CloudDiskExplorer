@@ -1497,7 +1497,20 @@ parallel): the first 512 MiB, holding most of the old data, at 1.3 to 1.7 MiB/s 
 stored nearly whole), the rest at up to 49 MiB/s, all of it in 798 s, the cache growing by 655 MB. `vulnosadmin`
 gives 301 hits in free blocks, among them older copies of /etc/passwd and /etc/gshadow.
 
-## 72. Open questions
+## 72. An earlier time zone left in a registry value's cell (2026-10-23)
+
+The Africa DFIR 2021 Windows 10 image's SYSTEM hive says UTC (ControlSet001\Control\TimeZoneInformation, written
+2021-04-30 00:17:36 UTC); the hive has one control set, its primary file and its logs say the same, and
+System32/config/RegBack is empty. The cdexp MCP server's agent inferred from logs that the machine had been at
+UTC-7. The hive's bytes hold one other zone name, "fic Standard Time", in TimeZoneKeyName's own data cell: a 48-byte
+allocated cell that begins "UTC\0" (8 bytes) and goes on "fic Standard Time\0". Windows rewrote the value in place:
+the old one was 21 characters ("Pacific Standard Time" fills the cell's 44 bytes with its terminator), the new one's
+8 bytes covered its first 4. Of the installation's own zones (SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time
+Zones), the names ending "fic Standard Time" are Pacific, West Pacific and Central Pacific Standard Time; only
+Pacific is 21 characters. Its TZI: UTC-08:00, daylight UTC-07:00, which an April date would be in. The SYSTEM.LOG1
+and .LOG2 files hold the same fragment, in their copies of that cell.
+
+## 73. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

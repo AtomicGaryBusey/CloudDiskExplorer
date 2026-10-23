@@ -1218,6 +1218,14 @@ hive, and replaying them would have rolled the registry back.
 > choice, to record in your case notes, never something to do to a system you must preserve as found. cdexp itself
 > never writes to evidence.
 
+An earlier zone can survive the change. Windows rewrites a string value in place when the new one fits its data
+cell, so a shorter zone name written over a longer one leaves the longer one's tail. `timezone` reads past each
+zone name's end in its cell and reports such a remainder as `earlier`, with the zones of the same installation (its
+SOFTWARE hive's `Time Zones` list) whose name has exactly that length and ending. On the Africa DFIR 2021 Windows 10
+image, set to UTC, `TimeZoneKeyName`'s cell still ends "fic Standard Time": "UTC" was written over "Pacific Standard
+Time" (UTC-08:00, daylight UTC-07:00), the only one of its zones that fits. A shorter remainder, or none, says
+nothing about earlier zones: an equal or longer new name writes over the old one, or takes a new cell.
+
 ### accounts
 
 The local user accounts and groups of each Windows installation on a volume, decoded from its SAM hive.

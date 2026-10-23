@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### timezone: an earlier Windows zone, from what is left in the value's cell
+- **Added:** a Windows finding's `earlier`: a zone name's data cell that still ends in an earlier, longer name
+  (Windows rewrites a value in place when the new one fits), with the installation's own zones (SOFTWARE's `Time
+  Zones`) of that exact length and ending, and their offsets. On the Africa DFIR 2021 Windows 10 image, set to UTC,
+  "fic Standard Time" is left: Pacific Standard Time, UTC-7 in daylight time, which the cdexp MCP server's agent
+  could only infer from logs (its round 25).
+
 ### doc-meta: who holds a deleted document's clusters now
 - **Added:** a deleted FAT or exFAT document whose clusters are in use again says which live files hold them now,
   as `stat` does (the owner table built once a run; the cdexp MCP server's round 25).

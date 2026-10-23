@@ -2004,6 +2004,16 @@ def timezone_lines(finding: dict) -> list[str]:
         lines.append(f"in effect:       {offset(finding['active_offset'])} when the key was last written "
                      f"({_time(finding['written'])})")
         lines.append(f"key:             {finding['key']}")
+        for old in finding.get("earlier") or []:
+            fits = old["candidates"]
+            said = ("; of this installation's zones " + ("only " if len(fits) == 1 else "") + "; ".join(
+                f"{_printable(z['name'])} ({offset(z['standard_offset'])}" + (
+                    f", daylight {offset(z['daylight_offset'])}" if z["daylight_offset"] is not None else "") + ")"
+                for z in fits) + (" fits" if len(fits) == 1 else " fit")) if fits else (
+                "; no zone of this installation fits" if old["zones_read"] else
+                "; this installation's zone list (SOFTWARE) could not be read")
+            lines.append(f"earlier:         {old['value']} once held a longer value: its data cell still ends "
+                         f"\"...{_printable(old['remains'])}\" ({old['covered']} characters written over){said}")
         if finding.get("dynamic_daylight_disabled"):
             lines.append("note:            automatic daylight-saving adjustment was turned off")
         if finding.get("real_time_is_universal") is not None:

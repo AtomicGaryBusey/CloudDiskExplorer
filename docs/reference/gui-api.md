@@ -698,7 +698,12 @@ Offsets are minutes east of UTC; `written` is ns since 1970 (a string above 2^53
 `location`: `system` (Windows' own `/Windows` or `/WINNT`), `older installation` (`/Windows.old/...`) or `elsewhere`
 (a collection, an archive, or a copy in any folder, which anyone could have put there). Windows' own locations always
 come first, and at most 16 hives are read; a hive that cannot be read is a finding with `error` instead of the zone,
-and the others are still read. A Unix finding has `source`
+and the others are still read. A Windows finding's `earlier` lists the zone values whose data cell still ends in
+an earlier, longer value (Windows rewrites a value in place when the new one fits): `value` (`TimeZoneKeyName`,
+`StandardName` or `DaylightName`), `remains` (the text left), `covered` (how many characters of it the current value
+wrote over), `candidates` (the zones of this installation, from its SOFTWARE hive's `Time Zones`, whose name has that
+length and ending: `name`, `standard_offset`, `daylight_offset`) and `zones_read` (whether that list was read). A
+Unix finding has `source`
 `"Unix zoneinfo"`, `artifact`, `name`, `link`, `rule` (the POSIX TZ rule) and `timezone_file`; an exFAT finding has
 `source` `"exFAT timestamps"`, `offsets` (`{"-240": 47, "240": 383}`: minutes east of UTC to the number of
 timestamps) and `without_offset`.
