@@ -129,8 +129,9 @@ def test_result_pages_and_summary(gui):
     assert page["total"] == total > 15 and len(page["rows"]) == 5 and page["offset"] == 10
     assert [c["key"] for c in page["columns"]][:3] == ["usn", "time", "reasons"]
     assert all(not key.startswith("_") for row in page["rows"] for key in row)
-    assert page["summary"]["notes"][-1].endswith(f"{total} of 16197 records listed") or "records listed" in \
-        page["summary"]["notes"][-1]
+    # 16152 version 2 and 3 records, as `cdexp journal` has counted them since this test was written (it said 16197,
+    # hidden by an `or` that accepted any count while the note came last)
+    assert any(note.startswith(f"{total} of 16152 records listed") for note in page["summary"]["notes"])
     summary = _run(gui, "history", "journal", {"summary": True})
     page = gui.json("GET", f"/api/jobs/{summary['id']}/result")
     assert page["total"] == 0 and "deletions by directory:" in page["summary"]["text"]
