@@ -279,8 +279,11 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple
     wanted = set(kinds)
     derive = "search" in wanted                   # searches decoded from visits' URLs need the visits read
     if data.startswith(INDEX_DAT_MAGIC):
-        events = read_index_dat(data, notes, wanted | {"visit"} if derive else wanted)
-        return "index.dat", _finish(events, wanted)
+        try:
+            return "index.dat", _finish(read_index_dat(data, notes, wanted | {"visit"} if derive else wanted), wanted)
+        except Exception as exc:
+            notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
+            return "index.dat", []
     if data[4:8] == ESE_MAGIC:
         db, kind = open_webcache(data, notes), "webcache"
     else:
@@ -298,7 +301,11 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple
         events = list(reader(db, notes, wanted | {"visit"} if derive else wanted))
     except Exception as exc:
         notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
-    return kind, _finish(events, wanted, derive)
+    try:
+        return kind, _finish(events, wanted, derive)
+    except Exception as exc:
+        notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
+        return kind, []
 
 
 def _finish(events: list[Event], wanted: set, derive: bool = True) -> list[Event]:
@@ -348,7 +355,10 @@ def search_terms(url: str | None) -> str | None:
         if not pattern.search(host) or (parts.path or "/") not in paths:
             continue
         for query in (parts.query, parts.fragment):
-            values = parse_qs(query, max_num_fields=200)
+            try:
+                values = parse_qs(query, max_num_fields=200)
+            except ValueError:            # more fields than that: not a search page's query
+                continue
             for name in names:
                 terms = " ".join((values.get(name) or [""])[0].split())
                 if terms:
@@ -469,6 +479,8 @@ INDEX_HEADER = 0x4000           # the header and allocation bitmap; 128-byte blo
 INDEX_BLOCK = 0x80
 INDEX_BITMAP = 0x250
 MAX_INDEX_RECORDS = 1_000_000
+MAX_INDEX_RECORD = 64 << 10      # bytes of one record read (its block count can claim the whole file)
+MAX_INDEX_URL = 8192
 MSHIST_URL = re.compile(r"^:(\d{4})(\d{2})(\d{2})(\d{4})(\d{2})(\d{2}):")
 
 
@@ -512,14 +524,15 @@ def read_index_dat(data: bytes, notes: list[str], kinds) -> list[Event]:
             notes.append(f"more than {MAX_INDEX_RECORDS} URL records: the rest are not read")
             break
         count = int.from_bytes(data[at + 4:at + 8], "little")
-        end = min(at + max(count, 1) * INDEX_BLOCK, size)
+        end = min(at + min(max(count, 1) * INDEX_BLOCK, MAX_INDEX_RECORD), size)
         record = data[at:end]
         if len(record) < 0x58:
             continue
         where = int.from_bytes(record[0x34:0x38], "little")
         if not 0x58 <= where < len(record):
             continue
-        url, user = webcache_url(record[where:].split(b"\x00", 1)[0].decode("cp1252", "replace"))
+        stop = record.find(b"\x00", where, where + MAX_INDEX_URL)
+        url, user = webcache_url(record[where:stop if stop >= 0 else where + MAX_INDEX_URL].decode("cp1252", "replace"))
         if not url:
             continue
         number = (at - INDEX_HEADER) // INDEX_BLOCK

@@ -692,7 +692,11 @@ def run_browser_history(session, opts, log) -> Result:
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
                 continue
-            kind, events = browsers.read(data, wal, told, kinds)
+            try:
+                kind, events = browsers.read(data, wal, told, kinds)
+            except Exception as exc:      # browsers.read notes what it can't read; this is a last resort
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                continue
             counts["wal_applied"] += any(t.startswith("write-ahead log applied") for t in told)
             browser = browsers.browser_of(path) or {"chromium": "Chromium-based", "firefox": "Firefox",
                                                     "safari": "Safari", "webcache": "Internet Explorer",

@@ -613,3 +613,17 @@ def test_the_command_reads_history_index_dat_and_says_what_it_skipped(tmp_path, 
     assert any(n.startswith("1 other index.dat file(s) not read") for n in result.notes)
     rows = list(ops.run_browser_history(session, _opts(path=["/Documents and Settings/Mr. Evil"]), lambda m: None).rows)
     assert {r["database"] for r in rows} == {f"{IE_HISTORY}/index.dat"}      # a folder: the cache's is left out
+
+
+def test_a_crafted_url_or_record_does_not_stop_the_reading():
+    """Security review: a query with more fields than parse_qs allows raised ValueError, which stopped the whole
+    run; a record whose block count claims the whole file was copied whole, and its URL read to the end."""
+    crowded = "Visited: x@https://www.bing.com/search?" + "&".join(f"a{i}=1" for i in range(300)) + "&q=hidden"
+    data = _index_dat([_url_record(crowded, FT, FT), _url_record("Visited: x@https://www.bing.com/search?q=ok", FT, FT)])
+    notes = []
+    kind, events = browsers.read(data, None, notes, kinds=["search"])
+    assert [e.search_terms for e in events] == ["ok"] and notes == []
+    big = bytearray(_index_dat([_url_record("Visited: x@http://a.example/" + "a" * 20000, FT, FT)]))
+    struct.pack_into("<I", big, 0x5000 + 4, 0xFFFFFFFF)
+    (event,) = browsers.read(bytes(big), None, [])[1]
+    assert len(event.url) < browsers.MAX_INDEX_URL
