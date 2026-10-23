@@ -500,3 +500,30 @@ def test_app_ids_are_computed_from_programs_paths():
     assert shortcuts.app_name("6d2bac8f1edf6668") == "Microsoft Outlook 2013 (computed from its AppUserModelID)"
     assert shortcuts.app_name("12dc1ea8e34b5a6") == "Microsoft Paint 6.1"
     assert shortcuts.app_name("0123456789abcdef") == "unknown AppID"
+
+
+def _mtp(signature: int, counts_at: int, strings: list[str], extra_counts: int = 0, times=(0, 0)) -> bytes:
+    """An MTP shell item laid out as on the Africa DFIR CTF 2021 Windows 10 image (built here, not copied)."""
+    head = bytearray(counts_at)
+    struct.pack_into("<HBBHI", head, 0, 0, 0, 0, 0, signature)
+    if counts_at >= 0x2A:                                       # a file entry: its two FILETIMEs
+        struct.pack_into("<QQ", head, 0x1A, *times)
+    counts = b"".join(struct.pack("<I", len(s) + 1) for s in strings) + struct.pack("<I", 7) * extra_counts
+    body = bytes(head) + counts + b"".join(s.encode("utf-16-le") + b"\x00\x00" for s in strings) + bytes(8)
+    return struct.pack("<H", len(body)) + body[2:]
+
+
+def test_mtp_volumes_and_folders_are_named():
+    """The cdexp MCP server's round 16: phone folders came out <MTP_VOLUME>\\<MTP_FILE_ENTRY>, and its agent decoded
+    DCIM\\Camera by hand."""
+    created, modified = 132_349_000_000_000_000, 132_642_000_000_000_000           # 2020, then 2021
+    volume = _mtp(0x10312005, 0x26, ["Internal storage", "SID-{10001,,22687535104}", "Generic hierarchical"],
+                  extra_counts=1)
+    folder = _mtp(0x07192006, 0x3E, ["Camera", "Camera", "{608B15B9-1FD7-B73A-0000-000000000000}"],
+                  times=(created, modified))
+    unset = _mtp(0x07192006, 0x3E, ["DCIM", "DCIM", "{1}"], times=(5 * 10 ** 7, modified))
+    items = list(shellitems.parse_shell_item_list(volume + folder + unset + b"\x00\x00"))
+    assert [i.name for i in items] == ["Internal storage", "Camera", "DCIM"]
+    assert items[1].creation_time == shortcuts.filetime_ns(created)
+    assert items[1].modification_time == shortcuts.filetime_ns(modified)
+    assert items[2].creation_time is None                       # a FILETIME near 1601: the phone sent no time

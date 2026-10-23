@@ -528,20 +528,57 @@ class CONTROL_PANEL_CPL_FILE(SHITEM):
         return f"<CONTROL_PANEL_CPL_FILE path={self.item.cpl_path} name={self.item.name} comments={self.item.comments}>"
 
 
+def _counted_strings(buf: bytes, counts_at: int, number: int, strings: int | None = None) -> list[str] | None:
+    """UTF-16 strings whose character counts (each with its NUL) are `number` 32-bit values from `counts_at`, the
+    strings following them (the first `strings` of them); None when they do not fit the item."""
+    counts = [int.from_bytes(buf[counts_at + 4 * i:counts_at + 4 * i + 4], "little") for i in range(number)]
+    at, out = counts_at + 4 * number, []
+    for count in counts[:strings or number]:
+        if not 1 <= count <= 1024 or at + 2 * count > len(buf):
+            return None
+        out.append(buf[at:at + 2 * count - 2].decode("utf-16-le", "replace"))
+        at += 2 * count
+    return out
+
+
 class MTP_FILE_ENTRY(SHITEM):
+    """A folder or file on a phone or camera (MTP). Laid out as on the Africa DFIR CTF 2021 Windows 10 image: three
+    character counts from 0x3E, then the name, the name shown, and the object's ID in UTF-16 from 0x4A. Two FILETIMEs
+    at 0x1A and 0x22: the struct (as dissect.target has it) calls the first the modification time, but on that image
+    the first is always the earlier (2020, or unset) and the second near the image's own date (April 2021), so they
+    are read as created and modified. Times before 1980 are an unset field (the phone sent none), not a time."""
     STRUCT = c_bag.SHITEM_MTP_FILE_ENTRY
 
     @property
     def name(self) -> str:
-        return "<MTP_FILE_ENTRY>"
+        found = _counted_strings(bytes(self.buf), 0x3E, 3)
+        return (found[1] or found[0]) if found and (found[1] or found[0]) else "<MTP_FILE_ENTRY>"
+
+    @staticmethod
+    def _time(value: int) -> int | None:
+        from .shortcuts import filetime_ns
+
+        ns = filetime_ns(value)
+        return ns if ns is not None and ns >= 315_532_800 * 10 ** 9 else None      # 1980-01-01
+
+    @property
+    def creation_time(self) -> int | None:
+        return self._time(self.item.modification_time)
+
+    @property
+    def modification_time(self) -> int | None:
+        return self._time(self.item.creation_time)
 
 
 class MTP_VOLUME(SHITEM):
+    """A phone's or camera's storage (MTP): four character counts from 0x26, then its name ("Internal storage"),
+    storage ID and file system type in UTF-16 from 0x36."""
     STRUCT = c_bag.SHITEM_MTP_FILE_ENTRY
 
     @property
     def name(self) -> str:
-        return "<MTP_VOLUME>"
+        found = _counted_strings(bytes(self.buf), 0x26, 4, strings=3)
+        return found[0] if found and found[0] else "<MTP_VOLUME>"
 
 
 class USERS_PROPERTY_VIEW(SHITEM):

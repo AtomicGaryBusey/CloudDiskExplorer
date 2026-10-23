@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### lnk, jumplists, shellbags: phones' and cameras' folders (MTP) named
+- **Changed:** MTP shell items were `<MTP_VOLUME>\<MTP_FILE_ENTRY>`; they now give the storage's name and each
+  folder's, with its two times (the cdexp MCP server's round 16: its agent decoded DCIM\Camera by hand). On the Africa
+  DFIR CTF 2021 Windows 10 image: `Internal storage\DCIM\Camera`, `Pictures` and `Download`. The two FILETIMEs are
+  read as created then modified (research log 62); one before 1980 is a time the phone did not send. Feature
+  `shellitems-mtp`.
+
 ### mail: Outlook Express .dbx folders
 - **Added:** `mail` reads Outlook Express 5 and 6 `.dbx` folders with cdexp's own reader (`cdexp/dbx.py`), the
   layout read off the CFReDS Hacking Case's files: messages and newsgroup headers from their index records, with

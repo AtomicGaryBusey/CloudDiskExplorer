@@ -1342,7 +1342,18 @@ newsgroups. Their layout, read off the bytes (no documentation was followed fiel
 Across the 27 message folders: 2,035 messages, 694 deleted or moved (their Message-IDs on no live record), 34 with
 their text; three texts in alt.2600.hackerz have no record at all ("How to hack hotmail" and two replies).
 
-## 62. Open questions
+## 62. A phone's folders in the Windows 10 desktop's shellbags (2026-10-22)
+
+John Doe's UsrClass.dat (Africa DFIR CTF 2021, week 1) names a phone by a delegate item, then MTP items. The volume
+item (signature 0x10312005) has four 32-bit character counts from 0x26 and UTF-16 strings from 0x36: "Internal
+storage", "SID-{10001,,22687535104}", "Generic hierarchical", then 7 GUID strings. A file entry (0x07192006) has three
+counts from 0x3E and strings from 0x4A: the name, the name shown, and an object ID ("Camera", "Camera",
+"{608B15B9-1FD7-B73A-0000-000000000000}"). Its two FILETIMEs, at 0x1A and 0x22: in all four entries the first is the
+earlier (2020-05-24 and -25, or a value near 1970, which is no time), and the second falls on 2021-04-29, the day
+before the image's date. dissect.target's struct calls the first the modification time; read that way, every folder
+was modified before it was created. They are read as created, then modified. That rests on this one image.
+
+## 63. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
