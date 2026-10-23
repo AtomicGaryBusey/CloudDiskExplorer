@@ -1618,6 +1618,41 @@ Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`)
 Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times
 within 0.11 s after the moment of each delete.
 
+### text-logs
+
+List the lines of a Linux system's text logs, each with its time in UTC.
+
+```
+cdexp text-logs [-v LABEL] [--grep REGEX] [--after TIME] [--before TIME] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH: `auth.log`, `syslog`, `messages`, `secure`, `kern.log`, `mail.log`, `daemon.log`, `cron`, `user.log` in
+`/var/log`, and the access and error logs in `/var/log/apache2`, `httpd` and `nginx`, with their rotated and `.gz`
+copies. A PATH is a log file, or a folder for the logs in it. `--grep` keeps the lines a regular expression matches
+(any case); `--after` (inclusive) and `--before` (exclusive) keep lines by their UTC time.
+
+One row per line: `file`, `line` (its number), `time` (UTC), `time_local` (as the line has it, with the year worked
+out for a syslog line), `year_from`, `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, or empty for a line in
+none of these forms), `host`, `program`, `pid`, `message`, and for an access log `address`, `user`, `request`,
+`status`, `size`, `referrer` and `agent`.
+
+A classic syslog line (`Oct  5 11:05:47 host sshd[3156]: ...`) has no year and no zone. The zone is the volume's, as
+[`timezone`](#timezone) finds it (`/etc/localtime`, `/etc/timezone`). The year is worked out, and `year_from` says
+from what:
+
+- `a boot wtmp records at TIME`: rsyslog writes a start line at every boot, and wtmp records each boot with its full
+  UTC time; a start line within 10 minutes of a boot on the same local day takes that boot's year. In a file rsyslog
+  does not announce itself in (`auth.log`), any line within 2 minutes of a boot does (systemd-logind's "New seat").
+  From there the year steps up where the dates go from December to January. A file that was never rotated can span
+  years with nothing between (the OSDFCon 2019 webserver's runs from April 2016 to October 2019): the boots place each
+  part.
+- `the file's last-write time`: with no boot to go by, the last line is in the year the file was last written, and the
+  years are counted back from it. A gap of more than a year in the file cannot be seen then, and a note says so.
+
+An Apache access line has its own offset (`[05/Oct/2019:13:17:48 +0200]`), and Apache 2.4's error log its year but no
+zone (converted with the volume's). A local time the clock passes twice, in the hour summer time ends, is read as
+the first, with a note.
+
 ### logins
 
 List Linux login records: who logged in, on which terminal, from where and when, the system's boots and shutdowns,

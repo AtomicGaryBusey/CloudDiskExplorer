@@ -1,0 +1,222 @@
+"""Linux text logs: syslog-style files (auth.log, syslog, messages, secure, kern.log, mail.log, ...) and Apache's
+access and error logs, one row per line, with each line's time in UTC.
+
+A classic syslog line ("Oct  5 11:05:47 host program[pid]: message") has no year and no zone: it is the machine's
+local time. The zone is the volume's (/etc/localtime, /etc/timezone; see timezone.unix). The year is worked out:
+
+- At each rsyslog start line ("rsyslogd: [origin ...] start", written at every boot), a boot that wtmp records (with
+  its full UTC time) on the same local day within 10 minutes gives the year. A file rsyslog does not announce itself
+  in (auth.log) is anchored by any line within 2 minutes of a boot on the same day (systemd-logind's "New seat"
+  comes a second after it). Anchors whose years would go back through the file are dropped. A file that was
+  never rotated can span years (the OSDFCon 2019 webserver's runs from April 2016 to October 2019 with nothing
+  between): the boots place each part.
+- From an anchor, the year steps up where the dates go back (December to January) and, before the first anchor,
+  down. With no anchor, the last line is in the year of the file's last-write time and the walk goes back from it.
+  A gap of more than a year with no anchor cannot be seen: `year_from` says what each line's year rests on.
+
+Apache's access log carries its own offset ([05/Oct/2019:13:17:48 +0200]) and is converted from it. Apache 2.4's
+error log has the year but no zone ([Sat Oct 05 13:17:48.483527 2019]) and is converted with the volume's zone.
+Lines in none of these forms are kept, with no time. A local time the clock passes twice (the hour summer time
+ends) is read as the first, and a note says so.
+"""
+
+from __future__ import annotations
+
+import datetime
+import gzip
+import io
+import re
+from dataclasses import dataclass, field
+
+MAX_FILE = 512 << 20           # bytes of a log (decompressed) read
+MAX_LINE = 64 << 10            # characters of a line kept
+MAX_LINES = 5_000_000
+ANCHOR_WINDOW = 600            # seconds between an rsyslog start and a wtmp boot for the boot to give its year
+NEAR_BOOT = 120                # seconds between another line and a boot (files rsyslog does not start in: auth.log)
+MONTHS = {m: i for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov",
+                                      "Dec"), 1)}
+SYSLOG = re.compile(r"^(?P<mon>[A-Z][a-z]{2}) {1,2}(?P<day>\d{1,2}) (?P<h>\d\d):(?P<m>\d\d):(?P<s>\d\d)"
+                    r"(?:\.(?P<frac>\d{1,6}))? (?P<host>\S+) (?P<rest>.*)$")
+ISO = re.compile(r"^(?P<when>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d)) (?P<host>\S+) "
+                 r"(?P<rest>.*)$")
+PROGRAM = re.compile(r"^(?P<prog>[^\s:\[]{1,64})(?:\[(?P<pid>\d{1,10})\])?: ?(?P<msg>.*)$")
+ACCESS = re.compile(r'^(?P<addr>\S+) (?P<ident>\S+) (?P<user>\S+) \[(?P<when>\d\d/[A-Z][a-z]{2}/\d{4}:\d\d:\d\d:\d\d '
+                    r'[+-]\d{4})\] "(?P<request>[^"]*)" (?P<status>\d{3}|-) (?P<size>\d+|-)'
+                    r'(?: "(?P<referrer>[^"]*)" "(?P<agent>[^"]*)")?')
+ERROR = re.compile(r"^\[(?:[A-Z][a-z]{2}) (?P<mon>[A-Z][a-z]{2}) (?P<day>\d\d) (?P<h>\d\d):(?P<m>\d\d):(?P<s>\d\d)"
+                   r"(?:\.(?P<frac>\d{1,6}))? (?P<year>\d{4})\] (?P<rest>.*)$")
+RSYSLOG_START = re.compile(r"rsyslogd(?:\[\d+\])?: \[origin software=\"rsyslogd\"[^\]]*\] start")
+
+
+@dataclass
+class Line:
+    number: int
+    text: str
+    kind: str | None = None                 # syslog, iso, apache-access, apache-error, or None
+    local: tuple | None = None              # (month, day, h, m, s, us) for syslog lines, before a year is known
+    year: int | None = None
+    time_ns: int | None = None              # UTC
+    time_local: str | None = None
+    year_from: str | None = None
+    fields: dict = field(default_factory=dict)
+    note: str | None = None
+
+
+def decompress(data: bytes, name: str) -> bytes:
+    if name.lower().endswith(".gz"):
+        with gzip.GzipFile(fileobj=io.BytesIO(data)) as fh:
+            out = fh.read(MAX_FILE + 1)
+        if len(out) > MAX_FILE:
+            raise ValueError(f"more than {MAX_FILE} bytes uncompressed")
+        return out
+    return data[:MAX_FILE]
+
+
+def _local_ns(year, month, day, h, m, s, us, zone, notes) -> tuple[int | None, str]:
+    """A local wall time in `zone` (a ZoneInfo, or None) as (UTC ns or None, the local time as text)."""
+    try:
+        naive = datetime.datetime(year, month, day, h, m, s, us)
+    except ValueError:
+        return None, ""
+    text = naive.isoformat()
+    if zone is None:
+        return None, text
+    first, second = naive.replace(tzinfo=zone, fold=0), naive.replace(tzinfo=zone, fold=1)
+    if first.utcoffset() != second.utcoffset():
+        notes.add("a local time the clock passed twice (when summer time ended) is read as the first")
+    utc = first.astimezone(datetime.timezone.utc)
+    return int(utc.timestamp()) * 1_000_000_000 + utc.microsecond * 1000, text
+
+
+def parse(text: str) -> list[Line]:
+    """Each line, recognised by its form (no years or zones applied yet)."""
+    out = []
+    for number, raw in enumerate(text.splitlines(), 1):
+        if number > MAX_LINES:
+            break
+        line = Line(number, raw[:MAX_LINE])
+        found = SYSLOG.match(line.text)
+        if found and found["mon"] in MONTHS:
+            line.kind = "syslog"
+            frac = found["frac"] or ""
+            line.local = (MONTHS[found["mon"]], int(found["day"]), int(found["h"]), int(found["m"]), int(found["s"]),
+                          int(frac.ljust(6, "0")) if frac else 0)
+            line.fields = {"host": found["host"], **_program(found["rest"])}
+        elif found := ISO.match(line.text):
+            line.kind = "iso"
+            try:
+                when = datetime.datetime.fromisoformat(found["when"].replace("Z", "+00:00")[:32])
+                utc = when.astimezone(datetime.timezone.utc)
+                line.time_ns = int(utc.timestamp()) * 1_000_000_000 + utc.microsecond * 1000
+                line.time_local, line.year_from = found["when"], "the line (it has its own offset)"
+            except ValueError:
+                pass
+            line.fields = {"host": found["host"], **_program(found["rest"])}
+        elif found := ACCESS.match(line.text):
+            line.kind = "apache-access"
+            try:
+                when = datetime.datetime.strptime(found["when"], "%d/%b/%Y:%H:%M:%S %z")
+                line.time_ns = int(when.timestamp()) * 1_000_000_000
+                line.time_local, line.year_from = found["when"], "the line (it has its own offset)"
+            except ValueError:
+                pass
+            line.fields = {"address": found["addr"], "user": None if found["user"] == "-" else found["user"],
+                           "request": found["request"], "status": found["status"], "size": found["size"],
+                           "referrer": found["referrer"], "agent": found["agent"]}
+        elif (found := ERROR.match(line.text)) and found["mon"] in MONTHS:
+            line.kind = "apache-error"
+            frac = found["frac"] or ""
+            line.local = (MONTHS[found["mon"]], int(found["day"]), int(found["h"]), int(found["m"]), int(found["s"]),
+                          int(frac.ljust(6, "0")) if frac else 0)
+            line.year, line.year_from = int(found["year"]), "the line"
+            line.fields = {"message": found["rest"]}
+        out.append(line)
+    return out
+
+
+def _program(rest: str) -> dict:
+    found = PROGRAM.match(rest)
+    if not found:
+        return {"message": rest}
+    return {"program": found["prog"], "pid": int(found["pid"]) if found["pid"] else None, "message": found["msg"]}
+
+
+def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, str]], mtime_local, notes: set):
+    """Give the syslog lines their years, from rsyslog starts matched to wtmp boots (local times), else from the
+    file's last-write time (local)."""
+    syslog = [ln for ln in lines if ln.kind == "syslog"]
+    if not syslog:
+        return
+    by_day: dict = {}
+    for boot, label in boots_local:
+        by_day.setdefault((boot.month, boot.day), []).append((boot, label))
+
+    def near(ln, window):
+        month, day, h, m, s, _ = ln.local
+        best = None
+        for boot, label in by_day.get((month, day), ()):
+            gap = abs((boot.hour * 3600 + boot.minute * 60 + boot.second) - (h * 3600 + m * 60 + s))
+            if gap <= window and (best is None or gap < best[0]):
+                best = (gap, boot.year, label)
+        return best
+
+    starts = [i for i, ln in enumerate(syslog) if RSYSLOG_START.search(ln.text)]
+    candidates = {}
+    for i in starts:
+        if found := near(syslog[i], ANCHOR_WINDOW):
+            candidates[i] = found
+    if not candidates:                          # no rsyslog start: any line next to a boot
+        for i, ln in enumerate(syslog):
+            if (i == 0 or syslog[i - 1].local[:4] != ln.local[:4]) and (found := near(ln, NEAR_BOOT)):
+                candidates[i] = found
+    anchors, last_year = {}, None
+    for i in sorted(candidates):                # years only go forward through a file
+        _, year, label = candidates[i]
+        if last_year is None or year >= last_year:
+            anchors[i], last_year = (year, f"a boot wtmp records at {label}"), year
+    key = [(ln.local[0], ln.local[1], ln.local[2], ln.local[3], ln.local[4]) for ln in syslog]
+    years: list = [None] * len(syslog)
+    basis: list = [None] * len(syslog)
+    order = sorted(anchors)
+    for n, start in enumerate(order):           # forward from each anchor, up to the next one
+        year, why = anchors[start]
+        end = order[n + 1] if n + 1 < len(order) else len(syslog)
+        for i in range(start, end):
+            if i > start and key[i] < key[i - 1] and (key[i - 1][0] - key[i][0]) >= 6:
+                year += 1                       # December to January
+            years[i], basis[i] = year, why
+    first = order[0] if order else len(syslog)
+    if first:                                   # before the first anchor (or with none): back from it, or the mtime
+        if order:
+            year, why = anchors[first]
+            nxt = key[first]
+        elif mtime_local is not None:
+            year, why = mtime_local.year, "the file's last-write time"
+            last = key[-1]
+            if (last[0], last[1]) > (mtime_local.month, mtime_local.day):
+                year -= 1
+            years[-1], basis[-1] = year, why
+            nxt, first = last, len(syslog) - 1
+        else:
+            notes.add("no year could be worked out for lines with none: no boot to anchor them, no last-write time")
+            return
+        for i in range(first - 1, -1, -1):
+            if key[i] > nxt and (key[i][0] - nxt[0]) >= 6:
+                year -= 1                       # back across a January to December turn
+            years[i], basis[i], nxt = year, why, key[i]
+        if not order:
+            notes.add("no rsyslog start line matched a boot in wtmp: years are counted back from the file's "
+                      "last-write time, and a gap of more than a year in the file cannot be seen")
+    for ln, year, why in zip(syslog, years, basis):
+        ln.year, ln.year_from = year, why
+
+
+def resolve(lines: list[Line], zone, notes: set) -> None:
+    """Local times with their years, to UTC with the volume's zone."""
+    for ln in lines:
+        if ln.local is None or ln.year is None:
+            continue
+        month, day, h, m, s, us = ln.local
+        ln.time_ns, ln.time_local = _local_ns(ln.year, month, day, h, m, s, us, zone, notes)
+        if ln.time_ns is None and zone is None:
+            notes.add("the volume's time zone is not known: times are left local (time_local), with no UTC time")

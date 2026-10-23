@@ -2406,6 +2406,15 @@ def cmd_mail(args):
     session.close()
 
 
+def cmd_text_logs(args):
+    """Linux text logs (see ops.run_text_logs)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_text_logs(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_reg(args):
     """A registry key in a hive file on the volume: its last-write time, subkeys and values."""
     from . import registry
@@ -4559,6 +4568,18 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                            "(default /var/log/wtmp*, btmp*, /var/run/utmp, "
                                                            "/run/utmp, /var/log/lastlog, "
                                                            "/var/lib/lastlog/lastlog2.db)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("text-logs", cmd_text_logs, "Linux text logs (auth.log, syslog, messages, Apache's access and "
+                                                 "error logs, rotated and .gz too): one row per line, its time in "
+                                                 "UTC (a syslog line's year from wtmp's boots, its zone the volume's)")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a log file, or a folder for the logs in it (default the "
+                                                           "usual ones in /var/log and its apache2, httpd and nginx "
+                                                           "folders)")
+    p.add_argument("--grep", metavar="REGEX", help="only lines matching this (any case)")
+    p.add_argument("--after", metavar="TIME", help="only lines at or after this ISO 8601 time (UTC unless it says)")
+    p.add_argument("--before", metavar="TIME", help="only lines before this ISO 8601 time")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

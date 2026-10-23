@@ -49,6 +49,7 @@ KINDS = {
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"format": "csv", "output": None}),
     "logins": (None, {"path": None, "format": "csv", "output": None}),
+    "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "format": "csv", "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "sort": "record",
                     "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "format": "csv",
@@ -253,6 +254,23 @@ class Analyses:
             path = body.get("path")
             body = dict(body, path=[path] if isinstance(path, str) and path else path or None)
             opts["path"] = strings("path")
+        elif kind == "text-logs":
+            path = body.get("path")
+            body = dict(body, path=[path] if isinstance(path, str) and path else path or None)
+            grep = text("grep")
+            if grep is not None:
+                try:
+                    if len(grep) > ops.MAX_GREP:
+                        raise ValueError(f"at most {ops.MAX_GREP} characters")
+                    __import__("re").compile(grep)
+                except (ValueError, __import__("re").error) as exc:
+                    raise ApiError(400, f"grep: {exc}", "bad_request")
+            for key in ("after", "before"):
+                try:
+                    cli._when(text(key))
+                except SystemExit as exc:
+                    raise ApiError(400, f"{key}: {exc}", "bad_request")
+            opts.update(path=strings("path"), grep=grep, after=text("after"), before=text("before"))
         elif kind == "evtx":
             path = body.get("path")
             if isinstance(path, str):
@@ -414,7 +432,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -482,6 +500,8 @@ class Analyses:
                 return ops.run_zipscan(session, opts, log)
             if kind == "logins":
                 return ops.run_logins(session, opts, log)
+            if kind == "text-logs":
+                return ops.run_text_logs(session, opts, log)
             if kind == "prefetch":
                 return ops.run_prefetch(session, opts, log)
             if kind == "execution":

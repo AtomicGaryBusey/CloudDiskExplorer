@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### text-logs: Linux text logs, each line's time in UTC
+- **Added:** `cdexp text-logs` and the `text-logs` analysis (feature `text-logs`): auth.log, syslog, messages,
+  secure, kern.log, mail.log and Apache's access and error logs (rotated and `.gz` too), one row per line with its
+  time in UTC, program, pid and message, and an access log's address, request, status and agent. A syslog line has no
+  year and no zone: the zone is the volume's, and the year comes from the boots wtmp records (an rsyslog start line,
+  or in auth.log a line beside a boot, matched to one), else from the file's last-write time; `year_from` says which.
+  On the OSDFCon 2019 webserver, whose auth.log and syslog were never rotated and run from April 2016 to October 2019:
+  syslog's 19,866 lines are placed 18,329 in 2016 and 1,537 in 2019, and auth.log's 711 and 1,642 (the cdexp MCP
+  server's rounds 15 and 16: its agents converted raw lines by hand).
+
 ### reg: keys whose names hold a slash
 - **Added:** `reg --segment NAME` (repeated) and the API's `segments` (a JSON list) name a key from the root one name
   at a time, as it is, so a name holding `/` or `\` can be read: Java preferences write an upper-case letter as `/`

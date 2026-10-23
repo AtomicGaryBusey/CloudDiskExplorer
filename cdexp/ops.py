@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import collections
 import csv
+import datetime
 import dataclasses
 import fnmatch
 import io
@@ -1076,6 +1077,125 @@ def run_zipscan(session, opts, log) -> Result:
 
 LOGIN_COLUMNS = ["file", "record", "type", "time", "user", "uid", "line", "host", "address", "id", "pid", "session",
                  "exit", "service", "note"]
+TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "year_from", "kind", "host", "program", "pid", "address",
+                    "user", "request", "status", "size", "referrer", "agent", "message"]
+TEXT_LOG_NAMES = __import__("re").compile(r"(?i)^(?:auth\.log|syslog|messages|secure|kern\.log|mail\.log|mail\.err|"
+                                          r"daemon\.log|cron|user\.log|.*access\.log|.*error\.log|access_log|"
+                                          r"error_log)(?:[.-]\d+(?:\.gz)?|\.gz|-\d{8}(?:\.gz)?)?$")
+TEXT_LOG_FOLDERS = ("/var/log", "/var/log/apache2", "/var/log/httpd", "/var/log/nginx")
+MAX_GREP = 500
+
+
+def run_text_logs(session, opts, log) -> Result:
+    """Linux text logs (textlogs.py): syslog-style files and Apache's access and error logs, one row per line, with
+    its time in UTC: a syslog line's year from the boots wtmp records (or the file's last-write time) and its zone the
+    volume's."""
+    import re as _re
+    import zoneinfo
+
+    from . import files, linuxlogs, textlogs, timezone
+
+    index = session.index
+    after, before = cli._when(getattr(opts, "after", None)), cli._when(getattr(opts, "before", None))
+    pattern = getattr(opts, "grep", None)
+    if pattern and len(pattern) > MAX_GREP:
+        raise SystemExit(f"--grep: at most {MAX_GREP} characters")
+    try:
+        grep = _re.compile(pattern, _re.IGNORECASE) if pattern else None
+    except _re.error as exc:
+        raise SystemExit(f"--grep: {exc}")
+    found, missing = {}, []
+    if getattr(opts, "path", None):
+        for path in opts.path:
+            entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+            if not entries:
+                missing.append(path)
+                continue
+            entry = entries[0]
+            rows_in = index.walk(entry["path"]) if entry["kind"] == "dir" else [entry]
+            for row in rows_in:
+                if row["kind"] == "file" and not row["deleted"] and (entry["kind"] == "file" or
+                                                                     TEXT_LOG_NAMES.match(row["name"])):
+                    found.setdefault(row["path"], row)
+    else:
+        for folder in TEXT_LOG_FOLDERS:
+            for row in index.children(folder, include_deleted=False):
+                if row["kind"] == "file" and TEXT_LOG_NAMES.match(row["name"]):
+                    found.setdefault(row["path"], row)
+    notes_set: set = set()
+    zone_name = None
+    try:
+        finding = timezone.unix(session.volume, session.disk, index)
+        zone_name = finding.get("name") if finding else None
+        zone = zoneinfo.ZoneInfo(zone_name) if zone_name else None
+    except Exception:
+        zone = None
+    boots = []
+    for row in index.children("/var/log", include_deleted=False):
+        if row["kind"] == "file" and row["name"].lower().startswith("wtmp") and \
+                (row["size"] or 0) <= linuxlogs.MAX_LOGIN_FILE:
+            try:
+                data = textlogs.decompress(b"".join(files.stream(session.volume, session.disk, row)), row["name"])
+            except Exception:
+                continue
+            for rec in linuxlogs.read("utmp", data, []):
+                if rec.type == "BOOT_TIME" and rec.time_ns is not None and zone is not None:
+                    utc = datetime.datetime.fromtimestamp(rec.time_ns / 1e9, datetime.timezone.utc)
+                    boots.append((utc.astimezone(zone).replace(tzinfo=None), cli._time_full(rec.time_ns)))
+    log(f"reading {len(found)} text log(s); time zone {zone_name or 'unknown'}; {len(boots)} boot(s) in wtmp")
+    counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0}
+    problems = []
+
+    def rows(result):
+        for path, row in sorted(found.items()):
+            if (row["size"] or 0) > textlogs.MAX_FILE:
+                problems.append(f"{cli._printable(path)}: {row['size']} bytes, larger than {textlogs.MAX_FILE}")
+                continue
+            try:
+                data = textlogs.decompress(b"".join(files.stream(session.volume, session.disk, row)), row["name"])
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                continue
+            lines = textlogs.parse(data.decode("utf-8", "replace"))
+            mtime = row["mtime"]
+            mtime_local = None
+            if mtime is not None and zone is not None:
+                mtime_local = datetime.datetime.fromtimestamp(int(mtime) / 1e9, datetime.timezone.utc).astimezone(
+                    zone).replace(tzinfo=None)
+            textlogs.assign_years(lines, boots, mtime_local, notes_set)
+            textlogs.resolve(lines, zone, notes_set)
+            for ln in lines:
+                counts["lines"] += 1
+                if ln.time_ns is None:
+                    counts["without_time"] += 1
+                if grep is not None and not grep.search(ln.text):
+                    continue
+                if (after is not None or before is not None) and ln.time_ns is None:
+                    continue
+                if after is not None and ln.time_ns < after or before is not None and ln.time_ns >= before:
+                    continue
+                counts["shown"] += 1
+                f = ln.fields
+                yield {"file": path, "line": ln.number,
+                       "time": cli._time_full(ln.time_ns) if ln.time_ns is not None else None,
+                       "time_local": ln.time_local, "year_from": ln.year_from, "kind": ln.kind,
+                       "host": f.get("host"), "program": f.get("program"), "pid": f.get("pid"),
+                       "address": f.get("address"), "user": f.get("user"), "request": f.get("request"),
+                       "status": f.get("status"), "size": f.get("size"), "referrer": f.get("referrer"),
+                       "agent": f.get("agent"),
+                       "message": f.get("message") if ln.kind not in (None, "apache-access") else
+                       (ln.text if ln.kind is None else None)}
+        result.summary.update(counts, problems=len(problems))
+        result.notes.append(f"{counts['files']} text log(s), {counts['lines']} line(s), {counts['shown']} shown; "
+                            f"time is UTC, time_local as the line has it (syslog lines: with the year worked out, "
+                            f"in the volume's zone, {zone_name or 'unknown'}); year_from says what the year rests on")
+        result.notes.extend(sorted(notes_set))
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    return _simple_result("text-logs", TEXT_LOG_COLUMNS, rows)
+
+
 LOGIN_FOLDERS = ("/var/log",)
 LOGIN_DEFAULT = ("/var/run/utmp", "/run/utmp", "/var/log/lastlog", "/var/lib/lastlog/lastlog2.db")
 

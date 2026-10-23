@@ -1353,7 +1353,19 @@ earlier (2020-05-24 and -25, or a value near 1970, which is no time), and the se
 before the image's date. dissect.target's struct calls the first the modification time; read that way, every folder
 was modified before it was created. They are read as created, then modified. That rests on this one image.
 
-## 63. Open questions
+## 63. Years for the OSDFCon webserver's syslog lines (2026-10-22)
+
+The webserver's `/var/log/syslog` and `auth.log` were never rotated: both run from 2016-04-03 to 2019-10-05, and
+the classic syslog lines carry neither year nor zone. The zone is Europe/Brussels (`/etc/timezone`). Counting years
+back from the files' last-write time (2019-10-05) puts every line in 2019, the April and May 2016 lines too. wtmp
+records 36 boots with full UTC times (2016-04-03 to 2016-05-04, then 2019-10-05T09:41:55Z), and syslog has 37 rsyslog
+start lines. Converted to Brussels time, each boot falls within seconds of a start line on the same day: the start
+at "Oct  5 11:41:52" is the 2019 boot (09:41:55 UTC, 11:41:55 CEST), and the line before it, "May  4 19:37:44", the
+last of 2016. syslog's lines split 18,329 in 2016 and 1,537 in 2019. auth.log has no rsyslog lines; its lines next to
+a boot (systemd-logind's "New seat seat0." a second after rsyslog, sshd's "Server listening" at 11:41:55) give 711 in
+2016 and 1,642 in 2019.
+
+## 64. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
