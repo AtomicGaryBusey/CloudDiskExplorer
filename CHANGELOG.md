@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### shellbags: folders on the Desktop rooted at Desktop
+- **Changed:** a folder at BagMRU's top level is on the Desktop, and its path now starts `Desktop\`. On the Data
+  Leakage PC, `Desktop\S data\Secret Project Data\...` (the cdexp MCP server's round 16: without the root, its
+  agent could not place the folder).
+
 ### lnk, jumplists, shellbags: phones' and cameras' folders (MTP) named
 - **Changed:** MTP shell items were `<MTP_VOLUME>\<MTP_FILE_ENTRY>`; they now give the storage's name and each
   folder's, with its two times (the cdexp MCP server's round 16: its agent decoded DCIM\Camera by hand). On the Africa

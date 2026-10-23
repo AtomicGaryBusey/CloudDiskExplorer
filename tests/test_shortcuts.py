@@ -527,3 +527,16 @@ def test_mtp_volumes_and_folders_are_named():
     assert items[1].creation_time == shortcuts.filetime_ns(created)
     assert items[1].modification_time == shortcuts.filetime_ns(modified)
     assert items[2].creation_time is None                       # a FILETIME near 1601: the phone sent no time
+
+
+def test_a_folder_at_bagmrus_top_level_is_on_the_desktop():
+    """The cdexp MCP server's round 16: "S data\\Secret Project Data\\..." had no root, so the agent called its
+    location undetermined; BagMRU's top level is the Desktop's."""
+    root = hw.Key("ROOT")
+    bag = root.key("Software").key("Microsoft").key("Windows").key("Shell").key("BagMRU")
+    bag.value("0", hw.REG_BINARY, root_item() + b"\0\0")
+    bag.value("1", hw.REG_BINARY, file_item("SDATA~1", "S data") + b"\0\0")
+    bag.key("1").value("0", hw.REG_BINARY, file_item("SECRET~1", "Secret Project Data") + b"\0\0")
+    hive, _ = registry.open_hive(hw.hive(root))
+    paths = [b.path for b in shortcuts.walk_bags(hive, shortcuts.NTUSER_BAGS[0], [])]
+    assert paths == ["My Computer", "Desktop\\S data", "Desktop\\S data\\Secret Project Data"]

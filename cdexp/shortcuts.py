@@ -610,6 +610,8 @@ def walk_bags(hive, root_path: str, problems: list[str], limit: int = MAX_BAG_RO
             yield Bag(key_path, name, mru, prefix, "empty", written, sub_written, None, None, None, None,
                       "an empty shell item list")
         for item in items:
+            if not path and depth == 0 and isinstance(item, shellitems.FILE_ENTRY):
+                path = "Desktop"            # BagMRU's top level is the Desktop's: a folder there is on the Desktop
             path = shellitems.path_of([item]) if not path else shellitems.path_of([_Named(path), item])
             count += 1
             if count > limit:
