@@ -74,6 +74,17 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 22 (2026-10-23; the first fully blind round: no case text anywhere; before
+  678a23d, 1282a71 and f0b1ecb; 6 of 6 succeeded, no hallucinations in about 190 claims. DL PC: all four burns found
+  blind from cdrom event 133, 17 of 17 renamed documents typed through the shadow copy; Hacking Case: IP and MAC;
+  rm#3's 16 unread sectors match the key's read-error list; Win10: the LG Q7 and its serial from 959f94f).** Ranked:
+  1. doc-meta over runs, for recovered files (round 18, 21). 2. prefetch: progress and a prompt cancel (it logs every
+  25 files now; over HTTPS each read is slow, so log each file) and perhaps a filter beyond name globs; exif ran 8+
+  min on /Users/John Doe before f0b1ecb, and usb took 103 s while both ran. 3. journal: a path resolved through an
+  MFT record reused since names the record's current file, not the one the USN entry was about (check the record's
+  sequence against the entry's; say so, or resolve from the journal's own names). 4. ext-deleted times per earlier
+  name. 5. a guest clock-jump warning. 6. duplicate folder rows in fat-orphans. 7. udf-history: a per-row pointer
+  for a UDF deleted folder's contents. 8. doc-meta for PDFs.
 - **The MCP server's real-world round 21 (2026-10-23; 6 of 6 succeeded, no hallucinations; it caught an eval
   leak).** 1. (done: `lnk`'s note named a case's volume label; no string outside docstrings and comments names a
   case now, and a test keeps it so; the MCP server stripped its own). 2. doc-meta on recovered byte ranges
