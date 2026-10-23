@@ -218,3 +218,7 @@ def test_sort_by_time_merges_the_files(tmp_path, monkeypatch):
     monkeypatch.setattr(ops, "MAX_SORTED_EVENTS", 3)
     rows = list((result := ops.run_evtx(session, opts, lambda m: None)).rows)
     assert [r["record"] for r in rows] == [r["record"] for r in plain] and any("record order" in n for n in result.notes)
+    monkeypatch.setattr(ops, "MAX_SORTED_EVENTS", 1000)
+    monkeypatch.setattr(ops, "MAX_SORTED_BYTES", 1000)        # (security review: rows' bytes are bounded too)
+    rows = list((result := ops.run_evtx(session, opts, lambda m: None)).rows)
+    assert [r["record"] for r in rows] == [r["record"] for r in plain] and any("MiB" in n for n in result.notes)

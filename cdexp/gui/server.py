@@ -57,7 +57,7 @@ FIND_LIMIT = 5000
 FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin",
-            "owner-cluster", "find-times", "evtx",
+            "owner-cluster", "find-times", "evtx", "evtx-sort",
             "journal-under", "usb", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "exif", "zipscan", "logins", "linux-accounts", "ext-owner", "ext-deleted", "ext-journal", "ext-likely-name", "prefetch", "execution"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)

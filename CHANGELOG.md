@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### evtx: --sort time
+- **Added:** `evtx --sort time` (the API's `sort: "time"`): every file's rows together by `time_created`, instead of
+  each file in record order (the cdexp MCP server's round 15 saw 25 March before 22 March in a System log). Up to a
+  million rows or 512 MiB of them; past that, record order with a note. Feature `evtx-sort`.
+
 ### ext-deleted: names in journal order, and the likely one at deletion
 - **Changed:** an inode's `names` are in journal order, and the name live in the last directory copy committed before
   the inode's deletion time is marked `[likely its name when deleted]` and given in a new `likely_name` column. One

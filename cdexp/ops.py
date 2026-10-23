@@ -568,6 +568,7 @@ EVTX_DEFAULT = "/Windows/System32/winevt/Logs"
 
 
 MAX_SORTED_EVENTS = 1_000_000   # records held to sort by time; past it they are given in record order
+MAX_SORTED_BYTES = 512 << 20     # and bytes of them (a record's data can be 64 KiB)
 
 
 def run_evtx(session, opts, log) -> Result:
@@ -601,11 +602,13 @@ def run_evtx(session, opts, log) -> Result:
         if getattr(opts, "sort", None) != "time":
             yield from (r for _, r in records)
             return
-        held = []
+        held, size = [], 0
         for pair in records:
             held.append(pair)
-            if len(held) > MAX_SORTED_EVENTS:
-                problems.append(f"more than {MAX_SORTED_EVENTS} records shown: given in record order, not by time")
+            size += 256 + sum(len(v) for v in pair[1].values() if isinstance(v, str))
+            if len(held) > MAX_SORTED_EVENTS or size > MAX_SORTED_BYTES:
+                problems.append(f"more than {MAX_SORTED_EVENTS} records or {MAX_SORTED_BYTES >> 20} MiB of them "
+                                f"shown: given in record order, not by time")
                 yield from (r for _, r in held)
                 yield from (r for _, r in records)
                 return
