@@ -45,7 +45,16 @@ PR_DISPLAY_NAME = 0x3001
 PR_EMAIL_ADDRESS = 0x3003
 PR_SMTP_ADDRESS = 0x39FE
 PR_RECIPIENT_TYPE = 0x0C15
+PR_ADDRTYPE = 0x3002
 RECIPIENT_TYPES = {1: "to", 2: "cc", 3: "bcc"}
+# and of a message ([MS-OXOMSG]): who sent it, and the To and Cc lines as Outlook shows them
+PR_SENDER_NAME = 0x0C1A
+PR_SENDER_ADDRTYPE = 0x0C1E
+PR_SENDER_EMAIL_ADDRESS = 0x0C1F
+PR_SENDER_SMTP_ADDRESS = 0x5D01
+PR_SENT_REPRESENTING_SMTP_ADDRESS = 0x5D02
+PR_DISPLAY_TO = 0x0E04
+PR_DISPLAY_CC = 0x0E03
 
 
 class MailstoreError(Exception):
@@ -84,6 +93,7 @@ def _recipients(message) -> list[dict]:
         except Exception:
             continue
         row = {"name": None, "address": None, "type": None}
+        smtp = email = kind_of_address = None
         for j in range(min(_call(record, "number_of_entries", 0) or 0, 512)):
             try:
                 entry = record.get_entry(j)
@@ -92,13 +102,47 @@ def _recipients(message) -> list[dict]:
                 continue
             if kind == PR_DISPLAY_NAME:
                 row["name"] = _text(_call(entry, "data_as_string"), 512)
-            elif kind in (PR_SMTP_ADDRESS, PR_EMAIL_ADDRESS) and not row["address"]:
-                row["address"] = _text(_call(entry, "data_as_string"), 512)
+            elif kind == PR_SMTP_ADDRESS:
+                smtp = _text(_call(entry, "data_as_string"), 512)
+            elif kind == PR_EMAIL_ADDRESS:
+                email = _text(_call(entry, "data_as_string"), 512)
+            elif kind == PR_ADDRTYPE:
+                kind_of_address = _text(_call(entry, "data_as_string"), 32)
             elif kind == PR_RECIPIENT_TYPE:
                 row["type"] = RECIPIENT_TYPES.get(_call(entry, "data_as_integer"))
+        # an Exchange recipient's PR_EMAIL_ADDRESS is its Exchange DN: the SMTP address, where kept, is the address
+        row["address"] = smtp or email
+        if email and email != row["address"]:
+            row["exchange_dn"] = email if (kind_of_address or "").upper() == "EX" or email.startswith("/") else None
         if any(row.values()):
             found.append(row)
     return found
+
+
+def _properties(message, wanted: dict) -> dict:
+    """{name: string} of the message's own properties in `wanted` ({property id: name})."""
+    found = {}
+    for i in range(min(_call(message, "number_of_record_sets", 0) or 0, 4)):
+        try:
+            record = message.get_record_set(i)
+        except Exception:
+            continue
+        for j in range(min(_call(record, "number_of_entries", 0) or 0, 4096)):
+            try:
+                entry = record.get_entry(j)
+                name = wanted.get(entry.entry_type)
+            except Exception:
+                continue
+            if name and name not in found:
+                value = _text(_call(entry, "data_as_string"), 2048)
+                if value:
+                    found[name] = value
+    return found
+
+
+SENDER_PROPERTIES = {PR_SENDER_ADDRTYPE: "sender_addrtype", PR_SENDER_EMAIL_ADDRESS: "sender_email",
+                     PR_SENDER_SMTP_ADDRESS: "sender_smtp", PR_SENT_REPRESENTING_SMTP_ADDRESS: "sent_representing_smtp",
+                     PR_DISPLAY_TO: "display_to", PR_DISPLAY_CC: "display_cc"}
 
 
 def _headers(text) -> dict:
@@ -259,8 +303,15 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
         attachments.append({"name": _text(_call(item, "name") or _call(item, "get_name"), 512),
                             "size": _call(item, "size")})
     form, body = body_of(message)
+    props = _properties(message, SENDER_PROPERTIES)
+    smtp = props.get("sender_smtp") or props.get("sent_representing_smtp")
+    email = props.get("sender_email")
     return {"folder": folder, "orphan": orphan, "identifier": _call(message, "identifier"),
             "subject": _text(_call(message, "subject"), 2048), "sender": _text(_call(message, "sender_name"), 512),
+            "sender_address": smtp or email,
+            "sender_exchange_dn": email if email and email != smtp and (
+                (props.get("sender_addrtype") or "").upper() == "EX" or email.startswith("/")) else None,
+            "display_to": props.get("display_to"), "display_cc": props.get("display_cc"),
             **{f"header_{k}": v for k, v in _headers(_call(message, "transport_headers")).items()},
             "recipients": _recipients(message),
             "delivered": _ns(_call(message, "get_delivery_time_as_integer")),
@@ -398,10 +449,42 @@ def read(data: bytes, timeout: int = TIMEOUT, bodies: bool = False) -> tuple[dic
             notes.append(str(row["note"]))
         else:
             messages.append(row)
+    resolve_exchange(messages, notes)
     if returncode != 0 and not (overflow or timed_out):
         notes.append(f"libpff's process ended with code {returncode} after {len(messages)} message(s): the "
                      f"rest of the file was not read")
     return store, messages, notes
+
+
+def resolve_exchange(messages: list[dict], notes: list[str]) -> None:
+    """Put SMTP addresses in place of Exchange DNs where the same store pairs that DN with one: Outlook keeps a sent
+    message's sender only as its Exchange DN, and other messages' recipient rows (or senders) give both."""
+    known: dict = {}
+    for m in messages:
+        pairs = [(r.get("exchange_dn"), r.get("address")) for r in m.get("recipients") or []]
+        pairs.append((m.get("sender_exchange_dn"), m.get("sender_address")))
+        for dn, address in pairs:
+            if dn and address and address != dn and "@" in address:
+                known.setdefault(dn.lower(), set()).add(address)
+    resolved = 0
+    for m in messages:
+        dn = m.get("sender_exchange_dn")
+        if dn and m.get("sender_address") == dn:
+            address = known.get(dn.lower())
+            if address and len(address) == 1:
+                m["sender_address"] = next(iter(address))
+                m["sender_resolved"] = True
+                resolved += 1
+        for r in m.get("recipients") or []:
+            dn = r.get("exchange_dn")
+            if dn and r.get("address") == dn:
+                address = known.get(dn.lower())
+                if address and len(address) == 1:
+                    r["address"] = next(iter(address))
+                    resolved += 1
+    if resolved:
+        notes.append(f"{resolved} Exchange address(es) (an Exchange DN, which is all Outlook keeps for a sent "
+                     f"message's sender) put as the SMTP address the same store pairs with that DN elsewhere")
 
 
 if __name__ == "__main__":

@@ -100,15 +100,16 @@ maintainer's (the project owner's) decision first.
   first: 1. doc-meta: (done 2026-10-23: OLE files with no mini FAT, which dissect.ole 3.x cannot open, read by
   `docmeta.cfb_streams`; `--by-content` under a folder; all 17 renamed documents in the shadow copy's Recycle Bin
   read; upstream dissect.ole not yet told). Open: a way to read recoveries (fat-orphans, udf-history) by runs; 2. mail: an OST/PST free-space and orphan scan (NIST's "It's me"
-  message lives in the OST's unused area; 14 messages found, no orphans); recipients shown only as Exchange DNs
-  (resolve to SMTP addresses where the store has them); 3. exif: cancel does not stop a running job ("the cancel was
+  message lives in the OST's unused area; 14 messages found, no orphans; in progress 2026-10-23: the OST is version
+  36, 4 KiB pages and zlib blocks, and the deleted message's property block inflates from free space); (done:
+  recipients' SMTP addresses); 3. exif: cancel does not stop a running job ("the cancel was
   requested and the job is still running"); 4. diff `hash: true` leaves moved rows' hash null; 5. ext-deleted:
   reused names still noisy beyond likely_name. Already listed: burns (round 17 item 4), mail from/to (17.1), exif
   and prefetch speed (17.5, 17.6), last_mounted_on "/\u0000arget", open-inner on an inner disk.
 - **The MCP server's real-world round 17 (2026-10-22; all six cases succeeded, no hallucinations; the Data Leakage
   PC got the full mail text, 12 of 13 Bing terms, the Eraser wipe and 20 of 24 renames from the journal, all 16
-  Recycle Bin records).** Most useful first: 1. mail: from/to null on Sent and Deleted Items (fill from the sender
-  and recipient properties, not only transport headers); `mail --help`'s PATH still says ".pst or .ost"; 2. usb:
+  Recycle Bin records).** Most useful first: 1. mail: (done 2026-10-23: from/to from the message's own sender and
+  recipients; SMTP in place of Exchange DNs; `mail --help`); 2. usb:
   (done 2026-10-23: `portable_devices` from Windows Portable Devices, MTP phones included; EMDMgmt volumes paired
   with devices, proven or by time, and with their mounts; B4D8-5399 is E:, disk signature e221034c, rm#2. Not done:
   Windows 10's Partition/Diagnostic event log, whose volume boot records would prove a volume serial's device); 3. logins: lastlog rows' user from /etc/passwd

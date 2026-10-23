@@ -1737,11 +1737,22 @@ def run_mail(session, opts, log) -> Result:
                 recipients = "; ".join(
                     f"{r.get('name') or ''} <{r.get('address') or ''}>" + (f" ({r['type']})" if r.get("type") else "")
                     for r in m.get("recipients") or [])
+
+                def person(name, address):
+                    return f"{name or ''} <{address}>".strip() if address else name
+
+                def addressed(kind, m=m):     # sent mail has no headers: its own recipient rows, else Outlook's line
+                    rows = [r for r in m.get("recipients") or [] if r.get("type") == kind]
+                    if rows:
+                        return "; ".join(filter(None, (person(r.get("name"), r.get("address")) for r in rows))) or None
+                    return m.get(f"display_{kind}")
+                header_from = m.get("header_from") or person(m.get("sender"), m.get("sender_address"))
                 attachments = m.get("attachments") or []
                 yield {"store": path, "user": shortcuts.user_of(path), "deleted": bool(deleted),
                        "folder": m.get("folder"), "orphan": m.get("orphan"), "subject": m.get("subject"),
-                       "sender": m.get("sender"), "from": m.get("header_from"), "to": m.get("header_to"),
-                       "cc": m.get("header_cc"), "date": m.get("header_date_utc"), "recipients": recipients or None,
+                       "sender": m.get("sender"), "from": header_from,
+                       "to": m.get("header_to") or addressed("to"), "cc": m.get("header_cc") or addressed("cc"),
+                       "date": m.get("header_date_utc"), "recipients": recipients or None,
                        "delivered": _ns_text(m.get("delivered")), "submitted": _ns_text(m.get("submitted")),
                        "created": _ns_text(m.get("created")), "modified": _ns_text(m.get("modified")),
                        "conversation_topic": m.get("conversation_topic"),
@@ -1752,6 +1763,8 @@ def run_mail(session, opts, log) -> Result:
         result.summary.update(stores=len(found), messages=messages, problems=len(problems))
         result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "
+                            f"from, to and cc are the transport headers' where a message has them (received mail), "
+                            f"else the message's own sender and recipients (sent and draft mail have no headers); "
                             f"orphan items are messages libpff found outside every folder (deleted), or messages "
                             f"an mbox file marks deleted (Thunderbird's X-Mozilla-Status) but still holds")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)

@@ -148,3 +148,52 @@ def test_the_body_comes_from_the_first_form_the_message_has():
 def test_hostile_rtf_does_not_raise(raw):
     assert isinstance(mailstore.rtf_text(raw), str)
     assert isinstance(mailstore.html_text(raw), str)
+
+
+DN_SPY = "/o=ExchangeLabs/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Recipients/cn=16deb8-spy"
+DN_ME = "/o=ExchangeLabs/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Recipients/cn=25fb3f-iaman"
+
+
+def _exchange_message(subject, sender, sender_dn, recipient, recipient_dn, recipient_smtp, sender_smtp=None):
+    """A message as Outlook keeps it in an Exchange OST: recipient rows with the Exchange DN before the SMTP address,
+    and the sender's own properties (a sent message has its sender's DN only, and no transport headers)."""
+    m = Message(subject, sender)
+    row = Record([Entry(mailstore.PR_DISPLAY_NAME, recipient), Entry(mailstore.PR_ADDRTYPE, "EX"),
+                  Entry(mailstore.PR_EMAIL_ADDRESS, recipient_dn)]
+                 + ([Entry(mailstore.PR_SMTP_ADDRESS, recipient_smtp)] if recipient_smtp else [])
+                 + [Entry(mailstore.PR_RECIPIENT_TYPE, number=1)])
+    m.recipients = types.SimpleNamespace(number_of_record_sets=1, get_record_set=[row].__getitem__)
+    own = Record([Entry(mailstore.PR_SENDER_ADDRTYPE, "EX"), Entry(mailstore.PR_SENDER_EMAIL_ADDRESS, sender_dn),
+                  Entry(mailstore.PR_DISPLAY_TO, recipient)]
+                 + ([Entry(mailstore.PR_SENDER_SMTP_ADDRESS, sender_smtp)] if sender_smtp else []))
+    m.number_of_record_sets, m.get_record_set = 1, [own].__getitem__
+    return m
+
+
+def test_exchange_addresses_become_smtp_and_sent_mail_gets_from_and_to(monkeypatch):
+    """The cdexp MCP server's round 17: sent and deleted messages had no From or To (no transport headers), and
+    recipients showed as Exchange DNs. The SMTP address is preferred, and a sent message's sender DN is put as the
+    SMTP address another message in the store pairs with it."""
+    received = _exchange_message("Hello", "spy", DN_SPY.upper(), "iaman", DN_ME, "iaman.informant@nist.gov",
+                                 sender_smtp="spy.conspirator@nist.gov")
+    sent = _exchange_message("RE: Hello", "iaman", DN_ME, "spy", DN_SPY, "spy.conspirator@nist.gov")
+    rows = [mailstore._message(received, "/Inbox"), mailstore._message(sent, "/Sent Items")]
+    assert rows[0]["recipients"] == [{"name": "iaman", "address": "iaman.informant@nist.gov", "type": "to",
+                                      "exchange_dn": DN_ME}]
+    assert rows[1]["sender_address"] == DN_ME and rows[1]["display_to"] == "spy"
+    notes = []
+    mailstore.resolve_exchange(rows, notes)
+    assert rows[1]["sender_address"] == "iaman.informant@nist.gov" and rows[1]["sender_resolved"]
+    assert rows[0]["sender_address"] == "spy.conspirator@nist.gov" and "1 Exchange address(es)" in notes[0]
+
+    row = {"path": "/Users/informant/AppData/Local/Microsoft/Outlook/a.ost", "deleted": 0}
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"store bytes")
+    log = dict(rows[1], recipients=[], display_to="spy", sender="Sync", sender_address=None)
+    monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [rows[1], log], []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query: []))
+    result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
+                          lambda m: None)
+    found = list(result.rows)
+    assert (found[0]["from"], found[0]["to"]) == ("iaman <iaman.informant@nist.gov>", "spy <spy.conspirator@nist.gov>")
+    assert (found[1]["from"], found[1]["to"]) == ("Sync", "spy")       # a name only; Outlook's To line with no rows

@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: sent and deleted messages' From and To, SMTP in place of Exchange DNs
+- **Fixed:** sent and deleted Outlook messages had no `from` or `to`: they come from the transport headers, which sent
+  mail has none of. They now fall back to the message's own sender and recipient rows (or Outlook's To and Cc
+  lines). A recipient's address is its SMTP address where the store keeps one: the Exchange DN had been taken when
+  it came first in the row. A sent message's sender, kept only as an Exchange DN, gets the SMTP address the same
+  store pairs with that DN elsewhere. On the Data Leakage PC's OST every message now has both (the cdexp MCP
+  server's round 17).
+- **Changed:** `mail --help` names the .dbx and mbox stores it reads too.
+
 ### usb: portable devices, and which device each volume was on
 - **Added:** `usb`'s `portable_devices` (feature `usb-pairing`): SOFTWARE's Windows Portable Devices names, a
   volume's label by its device's serial and a phone or camera over MTP, which has no USBSTOR key, with its USB IDs

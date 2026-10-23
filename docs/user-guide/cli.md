@@ -1873,8 +1873,13 @@ it; a freed record whose Message-ID no live record has is a message deleted or m
 `orphan` true, its text rebuilt from freed blocks when they are there (4 bytes are lost at the start of each 512).
 Message text that no record points to is listed too, `orphan` true. One row
 per message: its folder, subject, sender, the From, To, Cc and Date of its transport headers (received mail),
-its recipients from the recipient table (sent mail has no headers), the delivered, submitted, created and
-modified times (UTC), attachment names and sizes, and the body: `body_format` says which form the message keeps
+its recipients from the recipient table, the delivered, submitted, created and
+modified times (UTC), attachment names and sizes, and the body. Sent and draft mail has no transport headers:
+there `from` is the message's own sender (its name and address), and `to` and `cc` its recipient rows of each type,
+or Outlook's To and Cc lines when it has no rows. A recipient's address is its SMTP address where the store keeps
+one, not its Exchange DN (`/o=ExchangeLabs/...`); a sent message's sender, which Outlook keeps only as an Exchange DN,
+is given the SMTP address the same store pairs with that DN in another message, and a note counts them.
+`body_format` says which form the message keeps
 it in (`plain`, `html` or `rtf`, the first it has; Outlook often keeps only HTML), and `body_length` and
 `body_preview` give its text's length and first 120 characters. HTML and RTF are turned into text: tags, styles and
 RTF control words are dropped, and paragraphs become line breaks. `--bodies` adds the whole text, up to 1 MiB, in a

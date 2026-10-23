@@ -4456,12 +4456,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                              "DNS) and remembered networks, from the SYSTEM and SOFTWARE hives")
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
-    p = disk_command("mail", cmd_mail, "Outlook mail stores (.pst, .ost): one row per message, with its folder, "
-                                       "subject, sender, recipients, transport header From/To/Date and times, "
-                                       "attachments, and orphan items (deleted messages); parsed by libpff in a "
-                                       "separate process")
-    p.add_argument("path", nargs="*", metavar="PATH", help="a .pst or .ost file, or a folder for every one under it "
-                                                           "(default: every one the index has)")
+    p = disk_command("mail", cmd_mail, "mail stores: Outlook's .pst and .ost (libpff, in a separate process), "
+                                       "Outlook Express's .dbx folders and mbox files (Thunderbird's): one row per "
+                                       "message, with its folder, subject, sender, From/To/Cc, recipients, times "
+                                       "and attachments, and the deleted messages each format still holds")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a .pst, .ost or .dbx file or an mbox file, or a folder "
+                                                           "for every one under it (default: every .pst, .ost and "
+                                                           ".dbx the index has, and every mbox beside a "
+                                                           "Thunderbird .msf)")
     p.add_argument("--bodies", action="store_true", help="give each message's whole text in a `body` column (from "
                                                          "its plain, HTML or RTF body; up to 1 MiB of text each)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
