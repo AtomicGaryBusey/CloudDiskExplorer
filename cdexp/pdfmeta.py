@@ -38,7 +38,7 @@ METADATA_REF = re.compile(rb"/Metadata\s+(\d{1,10})\s+(\d{1,5})\s+R")
 PAGES_REF = re.compile(rb"/Pages\s+(\d{1,10})\s+(\d{1,5})\s+R")
 COUNT = re.compile(rb"/Count\s+(\d{1,9})")
 DATE = re.compile(r"^D?:?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?([Zz+\-])?(\d{2})?'?(\d{2})?'?")
-XMP = re.compile(rb"<x:xmpmeta\b.*?</x:xmpmeta>", re.DOTALL)
+MAX_COPIES = 16                 # copies of one object (revisions) kept
 XMP_KEYS = {"{http://purl.org/dc/elements/1.1/}title": "title", "{http://purl.org/dc/elements/1.1/}creator": "author",
             "{http://purl.org/dc/elements/1.1/}description": "subject",
             "{http://ns.adobe.com/xap/1.0/}CreatorTool": "application",
@@ -199,11 +199,12 @@ def _xmp(packet: bytes) -> dict:
     """The values of an XMP packet (defusedxml)."""
     from defusedxml import ElementTree
 
-    match = XMP.search(packet)
-    if not match:
+    start = packet.find(b"<x:xmpmeta")              # finds, not a lazy regex over untrusted bytes
+    end = packet.find(b"</x:xmpmeta>", start + 1) if start >= 0 else -1
+    if end < 0:
         return {}
     try:
-        root = ElementTree.fromstring(match.group(0)[:MAX_XMP])
+        root = ElementTree.fromstring(packet[start:end + 12][:MAX_XMP])
     except Exception:
         return {}
     found = {}
@@ -240,7 +241,7 @@ def read(data: bytes) -> dict:
     current = (int(refs[-1][0]), int(refs[-1][1])) if refs else None
     import bisect
 
-    bodies: dict = {}
+    spans: dict = {}
     ends = [m.start() for m in re.finditer(rb"endobj", data)]      # one pass; each object takes the next one
     for n, match in enumerate(OBJECT.finditer(data)):
         if n >= MAX_OBJECTS:
@@ -251,31 +252,39 @@ def read(data: bytes) -> dict:
             continue
         end = ends[at]
         key = (int(match.group(1)), int(match.group(2)))
-        bodies.setdefault(key, []).append(data[match.end():end])  # every revision's copy, in file order
+        copies = spans.setdefault(key, [])                         # every revision's copy, in file order, as offsets
+        copies.append((match.end(), end))
+        if len(copies) > MAX_COPIES:
+            del copies[0]
     packed: dict | None = None
+
+    def copies_of(ref) -> list:
+        """An object's plain copies (bytes, sliced only now), oldest first."""
+        return [data[a:b] for a, b in spans.get(ref, [])]
 
     def body_of(ref):
         """The current copy of an object: its last plain copy, else its copy in an object stream."""
         nonlocal packed
-        if ref in bodies:
-            return bodies[ref][-1]
+        if ref in spans:
+            a, b = spans[ref][-1]
+            return data[a:b]
         if packed is None:
             packed = _object_streams(data, budget)
         return packed.get(ref)
 
-    if current is not None and current not in bodies and body_of(current) is not None:
-        bodies[current] = [body_of(current)]
+    current_copies = (copies_of(current) or ([body_of(current)] if body_of(current) is not None else [])) \
+        if current is not None else []
     encrypted = re.search(rb"/Encrypt\s+\d+\s+\d+\s+R", data) is not None
-    if current is not None and current in bodies and not encrypted:
-        found.update(info_values(bodies[current][-1]))
+    if current_copies and not encrypted:
+        found.update(info_values(current_copies[-1]))
         earlier = []
-        for body in bodies[current][:-1]:
+        for body in current_copies[:-1]:
             values = info_values(body)
             changed = {k: v for k, v in values.items() if found.get(k) != v}
             if changed:
                 earlier.append(changed)
-        for ref in {(int(a), int(b)) for a, b in refs} - {current}:         # an earlier trailer's other Info object
-            for body in bodies.get(ref, []):
+        for ref in list({(int(a), int(b)) for a, b in refs} - {current})[:MAX_COPIES]:   # an earlier trailer's Info
+            for body in copies_of(ref):
                 changed = {k: v for k, v in info_values(body).items() if found.get(k) != v}
                 if changed:
                     earlier.append(changed)
