@@ -23,6 +23,7 @@ import zlib
 MAX_STORE = 2 << 30
 MAX_INFLATED = 1 << 20          # bytes a compressed block may inflate to (a block holds at most 64 KiB here)
 MAX_INFLATE_ATTEMPTS = 500_000  # zlib headers tried
+INFLATE_STEP = 4 << 10          # bytes inflated at a time: at most this much of a failing attempt goes uncounted
 MAX_TOTAL_INFLATED = 512 << 20  # bytes inflated in all
 MAX_RAW_BLOCKS = 500_000        # uncompressed heap-on-node candidates looked at
 MAX_LEVELS = 8                  # BTH index levels followed
@@ -105,18 +106,26 @@ def properties(heap: Heap) -> dict:
     if key_size != 2 or entry_size != 6 or levels > MAX_LEVELS:
         raise ValueError("not a property context's BTH")
     hids = [root]
-    for _ in range(levels):         # index levels: (key, HID of the next level) records
-        nxt = []
+    for _ in range(levels):         # index levels: (key, HID of the next level) records, each HID once, capped
+        nxt: dict = {}
         for hid in hids:
             raw = heap.get(hid) or b""
-            nxt += [_u32(raw, at + 2) for at in range(0, len(raw) - 5, 6)]
-        hids = nxt[:MAX_PROPERTIES]
-    found = {}
-    for hid in hids:
-        for record in _records(heap, hid, 8):
-            ident, kind, value = struct.unpack("<HHI", record)
-            if len(found) >= MAX_PROPERTIES:
+            for at in range(0, len(raw) - 5, 6):
+                nxt.setdefault(_u32(raw, at + 2), None)
+                if len(nxt) >= MAX_PROPERTIES:
+                    break
+            if len(nxt) >= MAX_PROPERTIES:
                 break
+        hids = list(nxt)
+    found, visited = {}, 0
+    for hid in hids:
+        if visited >= MAX_PROPERTIES:
+            break
+        for record in _records(heap, hid, 8):
+            visited += 1            # every leaf record visited counts, kept or not
+            if visited > MAX_PROPERTIES:
+                break
+            ident, kind, value = struct.unpack("<HHI", record)
             if kind in FIXED_INLINE:
                 found[ident] = (kind, value & ((1 << (8 * FIXED_INLINE[kind])) - 1), "heap")
                 continue
@@ -160,15 +169,21 @@ def blocks(data: bytes, notes: list):
             notes.append("the unused-space scan stopped at its budget of compressed blocks: the rest was not looked at")
             break
         attempts += 1
-        engine = zlib.decompressobj()
-        try:            # a view, not a copy; every byte inflated counts, a failed attempt's too
-            out = engine.decompress(view[at:at + MAX_INFLATED], MAX_INFLATED)
+        engine, out = zlib.decompressobj(), bytearray()
+        try:            # a view, not a copy; inflated a step at a time, each step counted before the next can fail
+            step = engine.decompress(view[at:at + MAX_INFLATED], INFLATE_STEP)
+            while True:
+                out += step
+                inflated += len(step)
+                if engine.eof or not step or len(out) >= MAX_INFLATED or inflated >= MAX_TOTAL_INFLATED or \
+                        (len(out) >= 3 and out[2] != HN_SIGNATURE):
+                    break
+                step = engine.decompress(engine.unconsumed_tail, INFLATE_STEP)
         except zlib.error:
             continue
-        inflated += len(out)
         if not engine.eof or len(out) < 12 or out[2] != HN_SIGNATURE:
             continue
-        yield at, "compressed", out
+        yield at, "compressed", bytes(out)
     for match in RAW_PC.finditer(data):
         at = match.start()
         if at % 64 or at + 12 > len(data):

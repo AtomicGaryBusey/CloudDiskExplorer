@@ -148,3 +148,36 @@ def test_a_block_whose_first_bytes_look_like_a_signature_is_still_found():
         pad += 1
     assert block[:2] == b"\xec\xbc"
     assert [m["subject"] for m in pstcarve.read(store((block, False)), [])] == ["It's me"]
+
+
+def test_index_levels_and_leaf_records_are_capped(monkeypatch):
+    """The commit security review of 1282a71: an index level listing one HID thousands of times, and leaf records
+    past the cap, were expanded before being cut."""
+    records = struct.pack("<HI", 0, 3 << 5) * 3000                     # index records, all pointing at HID 3
+    leaves = struct.pack("<HHI", 0x0037, pstcarve.PT_INT32, 1) * 4500  # more than MAX_PROPERTIES
+    items = [struct.pack("<BBBBI", pstcarve.BTH_SIGNATURE, 2, 6, 1, 2 << 5), records, leaves]
+    body, offsets = b"", [12]
+    for item in items:
+        body += item
+        offsets.append(12 + len(body))
+    block = struct.pack("<HBBI", 12 + len(body), pstcarve.HN_SIGNATURE, pstcarve.PC_SIGNATURE, 1 << 5) + bytes(4)
+    block += body + struct.pack(f"<HH{len(offsets)}H", len(items), 0, *offsets)
+    seen = []
+    real = pstcarve._records
+    monkeypatch.setattr(pstcarve, "_records", lambda heap, hid, size: seen.append(hid) or real(heap, hid, size))
+    pstcarve.properties(pstcarve.Heap(block))
+    assert seen == [3 << 5]                                            # the repeated HID read once
+
+
+def test_a_failed_inflation_counts_what_it_inflated(monkeypatch):
+    """A stream that inflates a lot and then fails counts toward the budget (the same review): the second attempt
+    is refused once the first, failed, one has used it up."""
+    good = zlib.compress(b"\x10\x00\xec\xbc" + bytes(300_000), 9)
+    bad = bytearray(good)
+    bad[-6] ^= 0xFF                                                    # damaged near its end
+    stream = bytes(bad) + bytes(-len(bad) % 64)
+    data = b"!BDN" + bytes(60) + stream * 3
+    monkeypatch.setattr(pstcarve, "MAX_TOTAL_INFLATED", 100_000)
+    notes = []
+    assert list(pstcarve.blocks(data, notes)) == []
+    assert any("budget" in n for n in notes)
