@@ -296,10 +296,19 @@ def from_ooxml(data: bytes) -> dict:
     return found
 
 
+def is_document_start(head: bytes) -> bool:
+    """Whether a file's first bytes are an OLE compound file's, a zip's (OOXML) or a PDF's."""
+    return head[:8] == OLE_MAGIC or head[:4] == b"PK\x03\x04" or head[:5] == b"%PDF-"
+
+
 def read(data: bytes) -> dict:
     """The metadata of a document, by its first bytes; raises ValueError for anything else."""
     if data[:8] == OLE_MAGIC:
         return from_ole(data)
     if data[:4] == b"PK\x03\x04":
         return from_ooxml(data)
-    raise ValueError("not an OLE compound file or an OOXML package")
+    from . import pdfmeta
+
+    if pdfmeta.is_pdf(data[:1024]):
+        return pdfmeta.read(data)
+    raise ValueError("not an OLE compound file, an OOXML package or a PDF")

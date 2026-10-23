@@ -4612,12 +4612,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = disk_command("doc-meta", cmd_doc_meta, "document metadata: author, last saved by, created, last saved and "
                                                "printed, editing time, revision, application and company, from Office "
-                                               "97-2003 files (OLE property sets) and .docx, .xlsx, .pptx (docProps)")
+                                               "97-2003 files (OLE property sets), .docx, .xlsx, .pptx (docProps) "
+                                               "and PDFs (Info dictionary, XMP, earlier revisions)")
     p.add_argument("path", nargs="*", metavar="PATH", help="a document, or a folder for every one under it (default: "
                                                            "every Office document the index has, live and deleted)")
     p.add_argument("--by-content", action="store_true",
                    help="under the folders named, also read files whose names are not a document's but whose first "
-                        "bytes are an OLE file's or an OOXML package's (a document renamed .txt or .avi); reads the "
+                        "bytes are an OLE file's, an OOXML package's or a PDF's (a document renamed .txt or .avi); reads the "
                         "first bytes of every file there")
     p.add_argument("--recovered", action="store_true",
                    help="also read the documents the volume's recovery finds from their data runs: fat-orphans on "

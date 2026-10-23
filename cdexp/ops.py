@@ -1153,10 +1153,11 @@ def run_zipscan(session, opts, log) -> Result:
 LOGIN_COLUMNS = ["file", "record", "type", "time", "user", "uid", "line", "host", "address", "id", "pid", "session",
                  "exit", "service", "note"]
 DOC_META_COLUMNS = ["file", "deleted", "format", "title", "subject", "author", "last_saved_by", "created", "last_saved",
-                    "last_printed", "editing_time", "revision", "application", "company", "manager", "template",
+                    "last_printed", "editing_time", "revision", "application", "producer", "company", "manager",
+                    "template",
                     "pages", "words", "characters", "slides", "comments", "keywords", "category", "note"]
 DOC_EXTENSIONS = ("doc", "dot", "xls", "xlt", "ppt", "pot", "pps", "msg", "vsd", "pub", "docx", "docm", "dotx", "dotm",
-                  "xlsx", "xlsm", "xltx", "xltm", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm")
+                  "xlsx", "xlsm", "xltx", "xltm", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "pdf")
 
 
 def run_doc_meta(session, opts, log) -> Result:
@@ -1184,7 +1185,7 @@ def run_doc_meta(session, opts, log) -> Result:
         every, _ = _artifact_files(session, opts, None, lambda name: True)
         passed = sum(1 for key in every if key not in found and not recyclebin.I_NAME.match(key[0]))
     sniffed = set()
-    if by_content:          # files named for something else whose first bytes are an OLE file's or a zip's
+    if by_content:          # files named for something else whose first bytes are an OLE file's, a zip's or a PDF's
         others = [key for key, row in found.items() if not named(row["name"])]
         log(f"reading the first bytes of {len(others)} file(s) without a document's extension")
         for n, key in enumerate(others, 1):
@@ -1198,7 +1199,7 @@ def run_doc_meta(session, opts, log) -> Result:
                     head = fh.read(8)
                 except Exception:
                     pass
-            if head == docmeta.OLE_MAGIC or head[:4] == b"PK\x03\x04":
+            if docmeta.is_document_start(head):
                 sniffed.add(key)
             else:
                 del found[key]
@@ -1225,6 +1226,8 @@ def run_doc_meta(session, opts, log) -> Result:
                 meta, note = {}, "not read: a zip file with no [Content_Types].xml, not an OOXML package"
             except Exception as exc:
                 meta, note = {}, f"not read: {str(exc)[:200]}"
+            if meta.get("pdf_note"):
+                note = "; ".join(filter(None, [note, meta.pop("pdf_note")]))
             yield meta_row(path, deleted, meta, note)
         recovered_read = recovered_listed = 0
         for item in (recovered or {}).get("items", []):
@@ -1237,6 +1240,8 @@ def run_doc_meta(session, opts, log) -> Result:
                 continue                            # a zip that is not a document
             except Exception as exc:
                 meta, note = {}, f"{where}; not read: {str(exc)[:200]}"
+            if meta.get("pdf_note"):
+                note = f"{note}; {meta.pop('pdf_note')}"
             recovered_listed += 1
             yield meta_row(item["path"], True, meta, note)
         result.summary.update(documents=len(found) - zips, read=read)
@@ -1270,7 +1275,7 @@ MAX_RECOVERED_CHECKS = 20_000   # recovered files whose first bytes doc-meta rea
 
 def recovered_documents(session, opts, log) -> dict:
     """{"items": [...], "notes": [...]}: the documents the volume's own recovery finds (fat-orphans on FAT and exFAT,
-    udf-history on UDF, ext-deleted on ext), each a file whose first bytes are an OLE file's or a zip's, read from
+    udf-history on UDF, ext-deleted on ext), each a file whose first bytes are an OLE file's, a zip's or a PDF's, read from
     its data runs (volume byte ranges) through the volume."""
     import argparse
 
@@ -1313,7 +1318,7 @@ def recovered_documents(session, opts, log) -> dict:
             head = read(0, 8)
         except Exception:
             continue
-        if head != docmeta.OLE_MAGIC and head[:4] != b"PK\x03\x04":
+        if not docmeta.is_document_start(head):
             continue
         if size > docmeta.MAX_FILE:
             items.append({"path": path, "source": source, "runs_text": runs_text,

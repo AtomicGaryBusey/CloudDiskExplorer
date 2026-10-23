@@ -1658,7 +1658,7 @@ cdexp doc-meta -v 1@vss1 --by-content pc '/$Recycle.Bin'
 
 One row per document: `file`, `deleted`, `format` (`OLE` or `OOXML`), `title`, `subject`, `author`, `last_saved_by`,
 `created`, `last_saved`, `last_printed` (UTC), `editing_time` (the total time it was open for editing), `revision`,
-`application`, `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`,
+`application`, `producer` (a PDF's), `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`,
 `category`, and `note`.
 
 `--recovered` also reads the documents the volume's recovery finds, which exist only as data runs: it runs
@@ -1669,6 +1669,16 @@ those under it. On NTFS, deleted files are in the index already, so it adds noth
 burned CD (rm#3), `udf-history` recovers 17 files from earlier versions of the disc's directories, all Office
 documents, and `doc-meta --recovered` reads all 17; on the reformatted USB stick (rm#2) `fat-orphans` recovers 18
 files and 17 of them are the same documents.
+
+A PDF's document information dictionary (Title, Author, Subject, Keywords, Creator as `application`, Producer as
+`producer`, CreationDate as `created`, ModDate as `last_saved`) is found through the last trailer's `/Info`, inside
+a compressed object stream too; its XMP packet is the one the catalog names (`/Metadata`; packets of embedded
+images are not the document's), and fills what the dictionary lacks, a note saying where they differ (an XMP author
+list often names every author). A PDF changed by incremental update keeps every revision: `revision` counts them,
+and the note gives what an earlier revision's Info dictionary said where it differs (an earlier author, producer or
+save time). `pages` is the page tree's count. A date with an offset is put on UTC; one without is given as written,
+marked `(no zone)`. In an encrypted PDF the dictionary's strings are not decoded, and the note says so. Checked
+against poppler's `pdfinfo` on five PDFs: the same values and page counts.
 
 An Office 97-2003 file is an OLE compound file, read by dissect.ole or, where it cannot open one, by cdexp's own
 reader of Microsoft's [MS-CFB] (dissect.ole fails on a file with no mini FAT, which Office writes when every stream is

@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### doc-meta: PDFs
+- **Added:** `doc-meta` reads PDFs (`cdexp/pdfmeta.py`, feature `doc-meta-pdf`, column `producer`): the document
+  information dictionary (through the last trailer, in compressed object streams too), the catalog's XMP packet,
+  the page count, and what earlier revisions' Info dictionaries said where it differs (a PDF changed by incremental
+  update keeps them). Bounded (one pass for object ends, inflation budget, string lengths). Checked against
+  poppler's `pdfinfo` on five PDFs. The cdexp MCP server's rounds 19 and 22.
+
 ### doc-meta: documents that exist only as recovered data
 - **Added:** `doc-meta --recovered` (API `recovered`, feature `doc-meta-recovered`): runs the volume's recovery
   (fat-orphans on FAT and exFAT, udf-history on UDF, ext-deleted on ext) and reads each recovered document from its

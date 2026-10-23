@@ -83,7 +83,7 @@ maintainer's (the project owner's) decision first.
   min on /Users/John Doe before f0b1ecb, and usb took 103 s while both ran. 3. journal: (done 2026-10-23: not a reused record; the path is
   the journal's own, and two files had it at once: `file_now` tells them apart). 4. ext-deleted times per earlier
   name. 5. a guest clock-jump warning. 6. duplicate folder rows in fat-orphans. 7. udf-history: a per-row pointer
-  for a UDF deleted folder's contents. 8. doc-meta for PDFs.
+  for a UDF deleted folder's contents. 8. (done 2026-10-23: doc-meta for PDFs).
 - **The MCP server's real-world round 21 (2026-10-23; 6 of 6 succeeded, no hallucinations; it caught an eval
   leak).** 1. (done: `lnk`'s note named a case's volume label; no string outside docstrings and comments names a
   case now, and a test keeps it so; the MCP server stripped its own). 2. (done 2026-10-23: doc-meta --recovered; rm#3's 17 read). 3. a
@@ -102,7 +102,7 @@ maintainer's (the project owner's) decision first.
   times from the zone of record; an optical disc's E01 drive fields are labelled the reading drive's. Also seen: RM#2's
   E01 media type is 0x11, which MEDIA_TYPES does not name (shown "media type 0x11"; libewf's list to check). 6. check-archive takes no path, and zips inside an inner disk can't be listed (a member listing by path,
   without inflating, would do; see open-inner on an inner disk); 7. small: a Linux installed-package list (dpkg
-  status, rpm database), doc-meta for PDFs (Info dictionary, XMP), stat's UDF extents.
+  status, rpm database), doc-meta for PDFs (done 2026-10-23), stat's UDF extents.
 - **The MCP server's real-world round 18 (2026-10-23; the first with full transcripts, every claim checked against
   the tool output; all six cases succeeded, no inventions. Hacking Case: mail read 27 .dbx stores and 2,035
   messages; data-leakage: doc-meta reported all 17 documents; burns not answered).** New, most useful
