@@ -335,3 +335,15 @@ def test_a_key_whose_name_holds_a_slash_is_read_by_segments():
         registry.key_json(hive, "Software/JavaSoft/Prefs//I/P/Scan")          # the path form splits the name
     with pytest.raises(KeyError):
         registry.key_json(hive, "", segments=["Software", "Nope"])
+
+
+def test_the_reg_and_stat_commands_parse():
+    """Adding --segment dropped the line that began the stat command, so stat's PATH landed on reg and every reg call
+    failed ("the following arguments are required: path"), as the cdexp MCP server found."""
+    from cdexp import cli
+
+    args = cli.build_parser().parse_args(["reg", "disk", "/Users/x/NTUSER.DAT", "--segment", "Software",
+                                          "--segment", "/I/P/Scan"])
+    assert (args.func, args.key, args.segments) == (cli.cmd_reg, "", ["Software", "/I/P/Scan"])
+    assert cli.build_parser().parse_args(["reg", "disk", "/SYSTEM", "Select"]).key == "Select"
+    assert cli.build_parser().parse_args(["stat", "disk", "/x"]).func == cli.cmd_stat

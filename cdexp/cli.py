@@ -4439,6 +4439,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--segment", dest="segments", action="append", metavar="NAME",
                    help="instead of KEY, each key's name from the root, as it is (repeat it); for a name that holds "
                         "/ or \\, such as Java preferences' /I/P/Scan")
+
+    p = disk_command("stat", cmd_stat, "show all metadata for one entry")
     p.add_argument("path")
 
     p = disk_command("cp", cmd_cp, "extract files with hashes and a CSV manifest")
