@@ -87,8 +87,8 @@ maintainer's (the project owner's) decision first.
   reopens a raw disk). 2. and 3. done: IE5 `index.dat` history, the skipped index.dat files counted, and search
   rows from search engines' URLs. 4. done: Thunderbird mbox and Outlook Express .dbx in `mail`. 5. done: Office and
   other AppIDs computed from their paths; `<USERS_PROPERTY_VIEW>` and zip items named in round 15. 7. done: prefetch
-  `--files`. Open: 6. usb: pair volume serials with device serials, saying which pairings are proven; 7.
-  prefetch: a count of `files` by default, the list on request (14 Hacking Case rows came to about 40 KB); 8. small:
+  `--files`. Open: 6. usb: pair volume serials with device serials, saying which pairings are proven; 8.
+  small:
   diff's move rows to say exFAT records no move time, owner to cross-reference the image's "not read" sectors, text
   from OOXML in recovered ranges. From the ext journal work: report the journal's copies of other files that held a
   deleted inode's number (another generation) as rows of their own; names from the slack of current directory
