@@ -15,6 +15,9 @@ The write-ahead log ([the SQLite file format] 4) holds whole pages, a frame each
 are left over from before a checkpoint and not read. A record is `live` in the newest copy of its page, an `older
 copy` in an earlier one (a version the database has since replaced), `deleted` when carved from a page's free space.
 Overflow pages are not followed: a value that continues on one is cut where the page ends, and the record says so.
+A deleted record is looked for only where its header's length fits in one byte (127 bytes of serial types: about 60
+columns or more need two), and the search is bounded: MAX_TABLES tables, MAX_CARVED bytes of free space,
+MAX_SCHEMA_BYTES for the schema, MAX_TREE_STEPS pointers walked.
 """
 
 from __future__ import annotations
@@ -30,6 +33,9 @@ MAX_RECORDS = 1_000_000
 MAX_COLUMNS = 128
 MAX_TABLES = 64                 # tables a schema gives that are carved for (the most columns first)
 MAX_CARVED = 32 << 20           # bytes of free space searched for deleted records, per database
+MAX_SCHEMA_BYTES = 32 << 20     # bytes searched for the schema (sqlite_master records, CREATE TABLE text)
+MAX_SQL = 8192                  # characters of a CREATE TABLE statement parsed
+MAX_TREE_STEPS = 1_000_000      # child pointers followed walking the b-trees
 
 
 @dataclass
@@ -114,14 +120,27 @@ def _affinity(declared: str) -> str:
 
 def parse_create(sql: str) -> Table | None:
     """A CREATE TABLE statement's columns (not its constraints), or None for anything else."""
-    found = re.match(r"(?is)^\s*CREATE\s+(?:TEMP\w*\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"
-                     r"(?:\"(?P<q1>[^\"]+)\"|\[(?P<q2>[^\]]+)\]|`(?P<q3>[^`]+)`|'(?P<q4>[^']+)'|(?P<bare>[^\s(]+))"
-                     r"\s*\((?P<body>.*)\)\s*(?:WITHOUT\s+ROWID|STRICT|,|\s)*$", sql or "")
-    if not found or re.search(r"(?i)\bWITHOUT\s+ROWID\b", sql):
+    sql = (sql or "")[:MAX_SQL]
+    found = re.match(r"(?is)\s*CREATE\s+(?:TEMP\w*\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"
+                     r"(?:\"(?P<q1>[^\"]+)\"|\[(?P<q2>[^\]]+)\]|`(?P<q3>[^`]+)`|'(?P<q4>[^']+)'|(?P<bare>[^\s(]+))\s*\(",
+                     sql)
+    if not found:
         return None
+    depth, end = 1, None                        # the column list: to its balanced closing parenthesis
+    for at in range(found.end(), len(sql)):
+        depth += (sql[at] == "(") - (sql[at] == ")")
+        if depth == 0:
+            end = at
+            break
+    # After the column list only table options: separators, WITHOUT ROWID (not read here) and STRICT. The pattern's
+    # parts cannot match the same characters, so it does not backtrack.
+    if end is None or not re.fullmatch(r"(?i)[\s,]*(?:(?:WITHOUT\s+ROWID|STRICT)[\s,]*)*", sql[end + 1:]) \
+            or re.search(r"(?i)\bWITHOUT\s+ROWID\b", sql[end + 1:]):
+        return None
+    body = sql[found.end():end]
     name = next(found[g] for g in ("q1", "q2", "q3", "q4", "bare") if found[g])
     parts, depth, current = [], 0, ""
-    for char in found["body"]:
+    for char in body:
         depth += (char == "(") - (char == ")")
         if char == "," and depth == 0:
             parts.append(current)
@@ -229,6 +248,21 @@ def _rowid_before(page: bytes, at: int, record_end: int) -> int | None:
     return None
 
 
+def _serial_count(page: bytes, at: int, widest: int) -> int | None:
+    """How many serial types a record header at `at` holds, or None when it is no header (cheap: read once per
+    offset, before any table is tried)."""
+    length = page[at]
+    if not 2 <= length <= min(127, 1 + 9 * widest) or at + length > len(page):
+        return None                             # a one-byte header length: what a record of up to 126 types has
+    count, cursor, end = 0, at + 1, at + length
+    while cursor < end:
+        while page[cursor] & 0x80 and cursor < end - 1:
+            cursor += 1
+        cursor += 1
+        count += 1
+    return count if cursor == end else None
+
+
 def _plausible(values: dict, table: Table) -> bool:
     """A carved record: one with a value, and some text when its table has text columns (an all-NULL or text-less
     header matches by chance in any run of small bytes). A table with no text column needs its rowid confirmed too."""
@@ -273,11 +307,16 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
         if budget[0] <= 0:
             return
         budget[0] -= len(page) - at
+    by_count: dict = {}
+    for table in tables:
+        by_count.setdefault(len(table.columns), []).append(table)
+    widest = max(by_count, default=0)
     while at < len(page) - 2:
         if any(start <= at < end for start, end in live_spans):
             at = next(end for start, end in live_spans if start <= at < end)
             continue
-        for table in tables:
+        count = _serial_count(page, at, widest)
+        for table in by_count.get(count, ()):      # only tables with as many columns as the header has types
             decoded = _decode(page, at, table, len(page))
             if decoded is None:
                 continue
@@ -327,12 +366,15 @@ def database_pages(data: bytes):
         yield number, data[(number - 1) * size:number * size]
 
 
-def _create_texts(page: bytes):
+def _create_texts(page: bytes, budget: list):
     """CREATE TABLE statements anywhere in a page's bytes, to its balanced closing parenthesis: the schema of a table
-    whose sqlite_master record lost its header (a deleted record's first bytes, written over)."""
-    for match in re.finditer(rb"CREATE TABLE ", page):
-        depth, at = 0, match.end()
-        while at < len(page) and at - match.start() < 8192:
+    whose sqlite_master record lost its header (a deleted record's first bytes, written over). The search goes on
+    after each statement (or where its scan stopped), so no byte is scanned twice; `budget` ([bytes left]) bounds
+    the scanning across pages."""
+    start = page.find(b"CREATE TABLE ")
+    while start >= 0 and budget[0] > 0:
+        depth, at = 0, start + len(b"CREATE TABLE ")
+        while at < len(page) and at - start < MAX_SQL:
             char = page[at]
             if char == 0x28:
                 depth += 1
@@ -340,20 +382,26 @@ def _create_texts(page: bytes):
                 depth -= 1
                 if depth == 0:
                     try:
-                        yield page[match.start():at + 1].decode("utf-8")
+                        yield page[start:at + 1].decode("utf-8")
                     except UnicodeDecodeError:
                         pass
                     break
             elif char < 0x20 and char not in (9, 10, 13):
                 break
             at += 1
+        budget[0] -= at - start + 1
+        start = page.find(b"CREATE TABLE ", at + 1)
 
 
-def _leaves(pages: dict, root: int, limit: int) -> set:
-    """The table-leaf pages a b-tree reaches from `root` through its interior pages (0x05), in `pages` (number ->
-    page); a page missing from them ends that branch."""
-    found, stack, seen = set(), [root], set()
-    while stack and len(seen) < limit:
+def _leaves(pages: dict, roots, seen: set | None = None, steps: list | None = None) -> set:
+    """The table-leaf pages b-trees reach from `roots` through their interior pages (0x05), in `pages` (number ->
+    page); a page missing from them ends that branch. One walk for every root: a page is entered once (`seen`, kept
+    across calls), and MAX_TREE_STEPS pointers are followed in all (`steps`, [left])."""
+    seen = set() if seen is None else seen
+    steps = [MAX_TREE_STEPS] if steps is None else steps
+    found, stack = set(), [r for r in roots if r not in seen]
+    while stack and steps[0] > 0:
+        steps[0] -= 1
         number = stack.pop()
         if number in seen or number not in pages:
             continue
@@ -365,11 +413,13 @@ def _leaves(pages: dict, root: int, limit: int) -> set:
             found.add(number)
         elif page[base] == 0x05:
             cells = struct.unpack_from(">H", page, base + 3)[0]
-            stack.append(struct.unpack_from(">I", page, base + 8)[0])
-            for k in range(min(cells, (len(page) - base - 12) // 2)):
+            children = [struct.unpack_from(">I", page, base + 8)[0]]
+            for k in range(min(cells, (len(page) - base - 12) // 2, max(steps[0], 0))):
                 pointer = struct.unpack_from(">H", page, base + 12 + 2 * k)[0]
                 if pointer + 4 <= len(page):
-                    stack.append(struct.unpack_from(">I", page, pointer)[0])
+                    children.append(struct.unpack_from(">I", page, pointer)[0])
+            steps[0] -= len(children)
+            stack += [child for child in children if child not in seen]
     return found
 
 
@@ -390,28 +440,37 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
     # The schema: every sqlite_master record in every page and frame, live or carved, the newest first. Page 1 is
     # its root; a schema too large for one page continues on other leaf pages.
     tables: dict[str, Table] = {}
+    schema_budget = [MAX_SCHEMA_BYTES]
     for i in range(len(versions) - 1, -1, -1):
         number, page = versions[i][1], versions[i][2]
-        for values, _, _, _, _, _ in page_records(page, number, [MASTER], header_offset=100 if number == 1 else 0):
+        for values, _, _, _, _, _ in page_records(page, number, [MASTER], header_offset=100 if number == 1 else 0,
+                                                  budget=schema_budget):
             if values.get("type") == "table" and values.get("name") and not values["name"].startswith("sqlite_") \
+                    and values["name"] not in tables \
                     and str(values.get("sql") or "").upper().startswith("CREATE TABLE"):
                 parsed = parse_create(values.get("sql") or "")
                 if parsed and parsed.name not in tables:
                     tables[parsed.name] = parsed
     for i in range(len(versions) - 1, -1, -1):          # a table whose schema record lost its header: its text
-        for text in _create_texts(versions[i][2]):
+        for text in _create_texts(versions[i][2], schema_budget):
             parsed = parse_create(text)
             if parsed and parsed.name not in tables and not parsed.name.startswith("sqlite_"):
                 tables[parsed.name] = parsed
     # Which pages are live: the leaves reached from page 1 (sqlite_master) and each table's root page, in the newest
     # copy of every page. A newest page no b-tree reaches (on the freelist, or a dropped table's) holds deleted rows.
     current = {versions[i][1]: versions[i][2] for i in newest.values()}
-    reached = _leaves(current, 1, MAX_PAGES) if 1 in current else set()
-    for number in list(reached):
+    walked, steps = set(), [MAX_TREE_STEPS]
+    reached = _leaves(current, [1], walked, steps) if 1 in current else set()
+    roots = []
+    for number in sorted(reached):                      # sqlite_master's live leaves: their records' only, no carving
         for values, _, _, live, _, _ in page_records(current[number], number, [MASTER],
-                                                     header_offset=100 if number == 1 else 0):
+                                                     header_offset=100 if number == 1 else 0, budget=[0]):
             if live and isinstance(values.get("rootpage"), int) and values.get("type") == "table":
-                reached |= _leaves(current, values["rootpage"], MAX_PAGES)
+                roots.append(values["rootpage"])
+    reached |= _leaves(current, roots, walked, steps)
+    if schema_budget[0] <= 0 or steps[0] <= 0:
+        notes.append(f"{name}: the schema search or the b-tree walk reached its limit; some tables or live pages "
+                     f"may be missed")
     ordered = sorted(tables.values(), key=lambda t: -len(t.columns))    # the most columns first: fewer false matches
     if len(ordered) > MAX_TABLES:
         notes.append(f"{len(ordered)} tables: the {MAX_TABLES} with the most columns are read")

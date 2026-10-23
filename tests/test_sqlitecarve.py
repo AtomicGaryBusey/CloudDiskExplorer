@@ -158,3 +158,63 @@ def test_a_deleted_cell_with_a_small_rowid_loses_its_header(tmp_path):
     db.close()
     _, records = sqlitecarve.read((tmp_path / "s.db").read_bytes(), None, "s.db", [])
     assert "name 3" not in {r.values["filename"] for r in records} and len(records) == 4
+
+
+# -- the commit security review of 8ef887f ---------------------------------------------------------------------------
+
+import struct as _struct
+import time
+
+
+def test_create_table_parsing_does_not_backtrack():
+    hostile = "CREATE TABLE t (" + "a)" * 20000 + " " * 20000 + "x"
+    start = time.perf_counter()
+    assert sqlitecarve.parse_create(hostile) is None
+    assert sqlitecarve.parse_create("CREATE TABLE t (a TEXT, b INTEGER)  , ").columns == ["a", "b"]
+    assert time.perf_counter() - start < 0.5
+
+
+def test_the_schema_search_is_bounded(monkeypatch):
+    page = b"CREATE TABLE " * 315 + bytes(1)                     # never closed: each scan ran to the page's end
+    data = sqlitecarve.HEADER + _struct.pack(">H", 4096) + bytes(82) + bytes(4096 - 100)
+    data += page.ljust(4096, b"\x01") * 60
+    start = time.perf_counter()
+    sqlitecarve.read(data, None, "s.db", [])
+    assert time.perf_counter() - start < 3
+
+
+def test_the_tree_walk_follows_each_page_once(monkeypatch):
+    size, roots = 4096, 120                  # one-byte varints below: rowids and keys under 128
+    pages = {}
+    master = bytearray(size)          # page 1: a table-leaf page of sqlite_master records, each table rooted at page 2
+    cells, content = [], size
+    for i in range(roots):
+        sql = f"CREATE TABLE t{i} (a TEXT)".encode()
+        record = bytes([6, 23, 21, 21, 1, 13 + 2 * len(sql)]) + b"table" + b"t%03d" % i + b"t%03d" % i + b"\x02" + sql
+        cell = bytes([len(record), i + 1]) + record
+        if content - len(cell) < 108 + 2 * (len(cells) + 1):
+            break
+        content -= len(cell)
+        master[content:content + len(cell)] = cell
+        cells.append(content)
+    master[:100] = sqlitecarve.HEADER + _struct.pack(">H", size) + bytes(82)
+    _struct.pack_into(">BHHHB", master, 100, 0x0D, 0, len(cells), content, 0)
+    for k, at in enumerate(cells):
+        _struct.pack_into(">H", master, 108 + 2 * k, at)
+    pages[1] = bytes(master)
+    interior = bytearray(size)        # page 2: an interior page whose children are pages 3..300, all leaves
+    children = list(range(3, 300))
+    _struct.pack_into(">BHHHBI", interior, 0, 0x05, 0, len(children) - 1, 12, 0, children[-1])
+    for k, child in enumerate(children[:-1]):
+        at = size - 8 * (k + 1)
+        _struct.pack_into(">IB", interior, at, child, k % 128)
+        _struct.pack_into(">H", interior, 12 + 2 * k, at)
+    pages[2] = bytes(interior)
+    for child in children:
+        pages[child] = bytes([0x0D]) + bytes(size - 1)
+    data = b"".join(pages.get(n, bytes(size)) for n in range(1, 301))
+    calls = []
+    real = _struct.unpack_from
+    monkeypatch.setattr(sqlitecarve.struct, "unpack_from", lambda *a: calls.append(1) or real(*a))
+    sqlitecarve.read(data, None, "s.db", [])
+    assert len(cells) > 20 and len(calls) < 20 * len(children)     # the shared tree read once, not once per root

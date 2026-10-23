@@ -1701,7 +1701,8 @@ The databases are read without SQLite, from their pages and their `-wal` file's 
 `state` is `live`, an `older copy` (in an earlier version of its page, which the log holds), or `deleted` (carved
 from a page's free space, or in a page no table reaches any more), and `where` names the page or frame. A deleted
 row whose cell began with a small rowid has lost its record header (SQLite writes a 4-byte free-block header over a
-freed cell's start) and is not found; one with a large rowid, as Drive's file IDs are, keeps it. On NTFS, `ino` is
+freed cell's start) and is not found; one with a large rowid, as Drive's file IDs are, keeps it. A deleted row of a
+table of about 60 columns or more (a record header over 127 bytes) is not looked for. On NTFS, `ino` is
 the file reference: `mft_entry` and `mft_sequence`, and `file_now` says whether that MFT record holds the file now.
 
 On the Data Leakage PC: informant signed in as iaman.informant.personal@gmail.com on 2015-03-23, and two files were
