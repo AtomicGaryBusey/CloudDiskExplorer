@@ -90,10 +90,9 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's real-world round 18 (2026-10-23; the first with full transcripts, every claim checked against
   the tool output; all six cases succeeded, no inventions. Hacking Case: mail read 27 .dbx stores and 2,035
   messages; data-leakage: doc-meta reported all 17 documents; burns not answered).** New, most useful
-  first: 1. doc-meta: 6 of 7 OLE files on the DL PC give "DIF ENDOFCHAIN reached before table found" from
-  dissect.ole, though the file-type code recognises them (a fallback OLE reader, or read the property-set streams
-  ourselves); folder selection by extension silently skips disguised files (select by content); and a way to read
-  recoveries (fat-orphans, udf-history) by runs; 2. mail: an OST/PST free-space and orphan scan (NIST's "It's me"
+  first: 1. doc-meta: (done 2026-10-23: OLE files with no mini FAT, which dissect.ole 3.x cannot open, read by
+  `docmeta.cfb_streams`; `--by-content` under a folder; all 17 renamed documents in the shadow copy's Recycle Bin
+  read; upstream dissect.ole not yet told). Open: a way to read recoveries (fat-orphans, udf-history) by runs; 2. mail: an OST/PST free-space and orphan scan (NIST's "It's me"
   message lives in the OST's unused area; 14 messages found, no orphans); recipients shown only as Exchange DNs
   (resolve to SMTP addresses where the store has them); 3. exif: cancel does not stop a running job ("the cancel was
   requested and the job is still running"); 4. diff `hash: true` leaves moved rows' hash null; 5. ext-deleted:

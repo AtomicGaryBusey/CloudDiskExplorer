@@ -4585,6 +4585,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "97-2003 files (OLE property sets) and .docx, .xlsx, .pptx (docProps)")
     p.add_argument("path", nargs="*", metavar="PATH", help="a document, or a folder for every one under it (default: "
                                                            "every Office document the index has, live and deleted)")
+    p.add_argument("--by-content", action="store_true",
+                   help="under the folders named, also read files whose names are not a document's but whose first "
+                        "bytes are an OLE file's or an OOXML package's (a document renamed .txt or .avi); reads the "
+                        "first bytes of every file there")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

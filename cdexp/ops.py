@@ -1092,29 +1092,72 @@ def run_doc_meta(session, opts, log) -> Result:
 
     from . import docmeta
 
+    from . import files, recyclebin
+
+    def named(name):
+        return name.lower().rsplit(".", 1)[-1] in DOC_EXTENSIONS
+
+    by_content = bool(getattr(opts, "by_content", False))
+    if by_content and not opts.path:
+        raise SystemExit("--by-content reads the first bytes of every file under the folders named: name a folder")
     found, missing = _artifact_files(
         session, opts, _re.compile(r".*\.(?:" + "|".join(DOC_EXTENSIONS) + r")$", _re.IGNORECASE),
-        lambda name: name.lower().rsplit(".", 1)[-1] in DOC_EXTENSIONS)
-    from . import recyclebin
-
+        (lambda name: True) if by_content else named)
     found = {key: row for key, row in found.items() if not recyclebin.I_NAME.match(key[0])}   # $I records, not documents
+    passed = 0
+    if opts.path and not by_content:            # say what a folder held that its names kept out
+        every, _ = _artifact_files(session, opts, None, lambda name: True)
+        passed = sum(1 for key in every if key not in found and not recyclebin.I_NAME.match(key[0]))
+    sniffed = set()
+    if by_content:          # files named for something else whose first bytes are an OLE file's or a zip's
+        others = [key for key, row in found.items() if not named(row["name"])]
+        log(f"reading the first bytes of {len(others)} file(s) without a document's extension")
+        for n, key in enumerate(others, 1):
+            if n % 500 == 0:
+                log(f"  {n} of {len(others)}")
+            row = found[key]
+            head = b""
+            if row["size"]:
+                try:
+                    fh, _, _ = files.open_entry(session.volume, row)
+                    head = fh.read(8)
+                except Exception:
+                    pass
+            if head == docmeta.OLE_MAGIC or head[:4] == b"PK\x03\x04":
+                sniffed.add(key)
+            else:
+                del found[key]
     log(f"reading {len(found)} document(s)")
 
     def rows(result):
-        read = 0
+        read = zips = 0
         for (path, deleted), row in sorted(found.items()):
             try:
                 meta = docmeta.read(_read_capped(session, row, docmeta.MAX_FILE))
                 note = None
                 read += 1
+            except docmeta.NotOOXML:
+                if (path, deleted) in sniffed:      # a zip named for something else: not a document
+                    zips += 1
+                    continue
+                meta, note = {}, "not read: a zip file with no [Content_Types].xml, not an OOXML package"
             except Exception as exc:
                 meta, note = {}, f"not read: {str(exc)[:200]}"
             yield {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-1]},
                    **{k: (_ns_text(v) if k in ("created", "last_saved", "last_printed") and isinstance(v, int) else v)
                       for k, v in meta.items() if k in DOC_META_COLUMNS},
                    "note": note}
-        result.summary.update(documents=len(found), read=read)
-        result.notes.append(f"{len(found)} document(s), {read} read; times are UTC, as the application wrote them "
+        result.summary.update(documents=len(found) - zips, read=read)
+        if by_content:
+            result.summary["by_content"] = len(sniffed) - zips
+            result.notes.append(f"{len(sniffed) - zips} document(s) found by their contents under names that are not "
+                                f"a document's" + (f"; {zips} zip file(s) that are not OOXML packages left out" if zips
+                                                   else ""))
+        if passed:
+            result.notes.append(f"{passed} other file(s) under the folders named were not read: their names are not a "
+                                f"document's (--by-content, API by_content, reads a renamed document by its first "
+                                f"bytes)")
+        result.notes.append(f"{len(found) - zips} document(s), {read} read; times are UTC, as the application wrote them "
                             f"(OLE FILETIMEs, OOXML W3CDTF); editing_time is the total time the document was open "
                             f"for editing; a deleted document is read where its data is still there")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)

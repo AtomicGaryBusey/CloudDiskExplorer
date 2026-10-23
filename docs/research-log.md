@@ -1365,7 +1365,30 @@ last of 2016. syslog's lines split 18,329 in 2016 and 1,537 in 2019. auth.log ha
 a boot (systemd-logind's "New seat seat0." a second after rsyslog, sshd's "Server listening" at 11:41:55) give 711 in
 2016 and 1,642 in 2019.
 
-## 64. Open questions
+## 64. Renamed documents in the Data Leakage PC's shadow copy, and its disc burns (2026-10-23)
+
+The PC's Recycle Bin is empty on the live volume; its shadow copy (`1@vss1`, made 2015-03-25 14:57:27 UTC) still
+holds four `$R` folders. In them are 17 Office documents renamed to hide them (`a_gift_from_you.gif`,
+`landscape.png`, `my_favorite_movies.7z`, `super_bowl.avi`, `winter_storm.amr`, `my_friends.svg`,
+`new_year_calendar.one`, `my_favorite_cars.db`, `diary_#1d.txt` to `diary_#3p.txt` and others): 10 OOXML packages and
+7 OLE files, every one titled "[secret_project]_..." and written by "company". Selection by extension found none of
+them. Six of the seven OLE files also defeated dissect.ole 3.x: their headers give the mini FAT start as ENDOFCHAIN
+with a count of 0, and every stream, SummaryInformation too, is at least the 4096-byte cutoff (padded), so the file
+has no mini stream at all, which [MS-CFB] allows. dissect.ole's constructor reads the mini FAT as a chain anyway: it
+starts at sector 0xFFFFFFFE, asks the FAT for that sector's entry, takes the index (past 108) to the DIFAT, finds
+none, and raises "DIF ENDOFCHAIN reached before table found". The seventh file, `diary_#3d.txt`, has a one-sector
+mini FAT and opens. A walk of each file's FAT, DIFAT and directory found every chain intact. cdexp's own reader
+returns the same streams as dissect.ole for `diary_#3d.txt`, and reads the other six (two of them, the .avi and
+.amr, take 157 and 222 FAT sectors, so their FAT goes through the DIFAT). `doc-meta --by-content` reads all 17.
+
+NIST's answers (leakage-answers.pdf, Q32 and Q33) name System event ID 113 (cdrom) for mastered burns and time four
+of them on 2015-03-24 at 15:47:47, 15:56:11, 16:24:46 and 16:41:21 local (EDT). The PC's System.evtx has no 113
+records; at exactly those times (19:47:47, 19:56:11, 20:24:46, 20:41:21 UTC) it has four cdrom events with ID 133
+(records 1412, 1416, 1425, 1428, `\Device\CdRom0`). The record's binary data is the driver's IO_ERROR_LOG_PACKET,
+whose ErrorCode is 0x40040085: informational, facility 4 (I/O), code 133. The key's 113 does not match the image; a
+search for 113 finds nothing. (The cdexp MCP server's round 19 agent searched for 113, found none, and said so.)
+
+## 65. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

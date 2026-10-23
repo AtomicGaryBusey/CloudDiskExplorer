@@ -5,6 +5,17 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### doc-meta: renamed documents, and OLE files with no mini FAT
+- **Fixed:** an OLE compound file with no mini FAT (every stream at least 4096 bytes, which Office writes) was "not
+  read: DIF ENDOFCHAIN reached before table found": dissect.ole 3.x follows a chain from sector ENDOFCHAIN there.
+  Such files are now read by cdexp's own [MS-CFB] reader (`docmeta.cfb_streams`), which on files dissect.ole opens
+  returns the same streams. Six of the seven OLE documents in the Data Leakage PC's shadow-copy Recycle Bin were such
+  files (the cdexp MCP server's round 18).
+- **Added:** `doc-meta --by-content` (API `by_content`, feature `doc-meta-by-content`): under the folders named, also
+  documents whose names are not a document's, found by their first bytes; without it a note counts the files a
+  folder's names kept out. A zip that is not an OOXML package (no `[Content_Types].xml`) is no longer reported as
+  one. On the Data Leakage PC all 17 renamed documents in the shadow copy's Recycle Bin are read (none were by name).
+
 ### doc-meta: who wrote a document and when, as the document says
 - **Added:** `cdexp doc-meta` and the `doc-meta` analysis (feature `doc-meta`): Office 97-2003 files' SummaryInformation
   and DocumentSummaryInformation property sets ([MS-OLEPS], decoded by cdexp; the compound file read by dissect.ole)

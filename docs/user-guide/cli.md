@@ -1623,7 +1623,7 @@ within 0.11 s after the moment of each delete.
 List what Office documents say about themselves: who wrote them and when.
 
 ```
-cdexp doc-meta [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp doc-meta [-v LABEL] [--by-content] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every Office document the index has, live and deleted (`.doc`, `.xls`, `.ppt`, their template
@@ -1631,12 +1631,25 @@ kinds, `.msg`, `.vsd`, `.pub`, and `.docx`, `.xlsx`, `.pptx` with their macro an
 `$I` records are left out. A PATH is a document, or a folder for every one under it. A deleted document is read
 where its data is still there; a note says when it is not.
 
+Under a folder, documents are chosen by their names, and a note counts the other files there. `--by-content` also
+reads the first 8 bytes of each of those and takes the ones that are OLE compound files or OOXML packages (a zip with
+`[Content_Types].xml`): a document renamed to hide it. It needs a PATH, as it reads every file under it. The summary's
+`by_content` counts what it found. On the Data Leakage PC, the shadow copy's Recycle Bin holds 17 Office documents
+renamed `.gif`, `.png`, `.jpg`, `.7z`, `.zip`, `.avi`, `.amr`, `.svg`, `.one`, `.db` and `.txt`; by name doc-meta
+finds none of them, and with `--by-content` it reads all 17:
+
+```
+cdexp doc-meta -v 1@vss1 --by-content pc '/$Recycle.Bin'
+```
+
 One row per document: `file`, `deleted`, `format` (`OLE` or `OOXML`), `title`, `subject`, `author`, `last_saved_by`,
 `created`, `last_saved`, `last_printed` (UTC), `editing_time` (the total time it was open for editing), `revision`,
 `application`, `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`,
 `category`, and `note`.
 
-An Office 97-2003 file is an OLE compound file (read by dissect.ole); its `SummaryInformation` and
+An Office 97-2003 file is an OLE compound file, read by dissect.ole or, where it cannot open one, by cdexp's own
+reader of Microsoft's [MS-CFB] (dissect.ole fails on a file with no mini FAT, which Office writes when every stream is
+at least 4096 bytes: six of those 17 documents). Its `SummaryInformation` and
 `DocumentSummaryInformation` property sets are decoded as Microsoft's [MS-OLEPS] describes them, strings in the set's
 code page. A `.docx`, `.xlsx` or `.pptx` is a zip; its `docProps/core.xml` and `docProps/app.xml` are read with
 defusedxml. The times are the application's: a document copied or downloaded keeps them, so they can be older than

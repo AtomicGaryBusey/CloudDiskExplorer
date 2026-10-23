@@ -9,7 +9,7 @@ import zipfile
 
 import pytest
 
-from cdexp import docmeta, ops
+from cdexp import docmeta, files, ops
 
 FT = 129_855_041_800_000_000                    # 2012-07-03T14:23:00Z
 
@@ -55,6 +55,7 @@ def test_ooxml_core_and_app_properties():
            '</Properties>')
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as package:
+        package.writestr("[Content_Types].xml", "<Types/>")
         package.writestr("docProps/core.xml", core)
         package.writestr("docProps/app.xml", app)
     found = docmeta.read(buf.getvalue())
@@ -66,8 +67,9 @@ def test_ooxml_core_and_app_properties():
 def test_entities_in_ooxml_are_refused():
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as package:
+        package.writestr("[Content_Types].xml", "<Types/>")
         package.writestr("docProps/core.xml", '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><x>&a;</x>')
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="(?i)entit"):
         docmeta.read(buf.getvalue())
 
 
@@ -98,3 +100,181 @@ def test_the_command_leaves_out_recycle_bin_records(monkeypatch):
                                                                       ("/old.docx", True, None)]
     assert found[0]["created"].startswith("2001-09-09") and found[1]["note"] == "not read: no data"
     assert result.summary == {"documents": 2, "read": 1}
+
+
+FREE, END, FATSECT, DIFSECT = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD, 0xFFFFFFFC
+
+
+def compound_file(streams: dict, mini: bool, difat: bool = False) -> bytes:
+    """A version 3 [MS-CFB] file (512-byte sectors) holding `streams` in its root storage. mini=False pads every
+    stream to the 4096-byte cutoff and writes no mini FAT, as Office sometimes does (the Data Leakage PC's
+    Recycle Bin); mini=True keeps streams under the cutoff in the mini stream. difat=True lists the FAT sector in a
+    DIFAT sector instead of the header."""
+    sectors, fat = [], {}
+
+    def place(data: bytes) -> int:
+        data += bytes(-len(data) % 512)
+        first = len(sectors)
+        for i in range(len(data) // 512):
+            sectors.append(data[i * 512:(i + 1) * 512])
+            fat[first + i] = first + i + 1
+        fat[len(sectors) - 1] = END
+        return first
+
+    entries, ministream, minifat = [], b"", []
+    for name, data in streams.items():
+        if mini:
+            start = len(ministream) // 64
+            ministream += data + bytes(-len(data) % 64)
+            count = -(-len(data) // 64)
+            minifat += [start + i + 1 for i in range(count - 1)] + [END]
+            entries.append((name, 2, start, len(data)))
+        else:
+            data = data + bytes(max(0, 4096 - len(data)))
+            entries.append((name, 2, place(data), len(data)))
+    root_start, mini_start, mini_count = END, END, 0
+    if mini:
+        root_start = place(ministream)
+        mini_start = place(struct.pack(f"<{len(minifat)}I", *minifat))
+        mini_count = 1
+
+    def entry(name, kind, start, size, left=FREE, right=FREE, child=FREE):
+        raw = (name.encode("utf-16-le") + b"\0\0").ljust(64, b"\0")
+        raw += struct.pack("<HBB", len(name) * 2 + 2, kind, 1) + struct.pack("<III", left, right, child)
+        return raw + bytes(16 + 4 + 16) + struct.pack("<IQ", start, size)
+
+    # the root's child is entry 1; each entry's right sibling is the next (a degenerate tree, still a tree)
+    directory = entry("Root Entry", 5, root_start, len(ministream), child=1 if entries else FREE)
+    for i, (name, kind, start, size) in enumerate(entries, 1):
+        directory += entry(name, kind, start, size, right=i + 1 if i < len(entries) else FREE)
+    directory += bytes(-len(directory) % 512)
+    dir_start = place(directory)
+    fat_sector = len(sectors)
+    fat[fat_sector] = FATSECT
+    sectors.append(b"")
+    dif_start = END
+    if difat:
+        dif_start = len(sectors)
+        fat[dif_start] = DIFSECT
+        sectors.append(struct.pack("<128I", fat_sector, *([FREE] * 126), END))
+    table = [fat.get(i, FREE) for i in range(128)]
+    sectors[fat_sector] = struct.pack("<128I", *table)
+    header = docmeta.OLE_MAGIC + bytes(16) + struct.pack("<HHHHH", 0x3E, 3, 0xFFFE, 9, 6) + bytes(6)
+    header += struct.pack("<IIIIIIIII", 0, 1, dir_start, 0, 4096, mini_start, mini_count, dif_start, int(difat))
+    header += struct.pack("<109I", *([FREE] * 109 if difat else [fat_sector] + [FREE] * 108))
+    return header + b"".join(sectors)
+
+
+def _summary():
+    return property_stream([(1, docmeta.VT_I2, struct.pack("<h", 1252)), (2, docmeta.VT_LPSTR, _lpstr("[secret]")),
+                            (4, docmeta.VT_LPSTR, _lpstr("company")), (13, docmeta.VT_FILETIME, struct.pack("<Q", FT))])
+
+
+WANTED = ("\x05SummaryInformation", "\x05DocumentSummaryInformation")
+
+
+def test_a_compound_file_with_no_mini_fat():
+    """dissect.ole 3.x cannot open it (it follows a chain from sector ENDOFCHAIN); cfb_streams can."""
+    from dissect.ole import OLE
+
+    data = compound_file({"WordDocument": b"w" * 5000, "\x05SummaryInformation": _summary()}, mini=False)
+    with pytest.raises(Exception, match="ENDOFCHAIN"):
+        OLE(io.BytesIO(data))
+    found = docmeta.read(data)
+    assert found == {"format": "OLE", "title": "[secret]", "author": "company",
+                     "last_saved": (FT - docmeta.FILETIME_EPOCH) * 100}
+
+
+@pytest.mark.parametrize("difat", [False, True])
+def test_cfb_streams_read_the_mini_stream_and_the_difat(difat):
+    data = compound_file({"WordDocument": b"w" * 5000, "\x05SummaryInformation": _summary(),
+                          "\x05DocumentSummaryInformation": b"d" * 200}, mini=True, difat=difat)
+    ours = docmeta.cfb_streams(data, WANTED)
+    assert ours == {"\x05SummaryInformation": _summary(), "\x05DocumentSummaryInformation": b"d" * 200}
+    if not difat:       # dissect.ole reads the DIFAT only for FAT sectors past the header's 109, as Office writes them
+        assert ours == docmeta._dissect_streams(data, WANTED)
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_damaged_compound_files_raise_only_value_error(seed):
+    data = bytearray(compound_file({"\x05SummaryInformation": _summary()}, mini=seed % 2 == 0, difat=seed % 3 == 0))
+    rnd = random.Random(seed)
+    for _ in range(12):
+        at = rnd.randrange(8, len(data))
+        data[at] = rnd.randrange(256)
+    try:
+        docmeta.cfb_streams(bytes(data), WANTED)
+    except ValueError:
+        pass
+
+
+def test_a_loop_in_a_chain_or_the_difat_is_refused():
+    data = bytearray(compound_file({"\x05SummaryInformation": _summary()}, mini=False))
+    fat_sector = struct.unpack_from("<I", data, 0x4C)[0]
+    struct.pack_into("<I", data, 512 + fat_sector * 512 + 4 * 3, 0)    # sector 3 back to 0: the stream loops
+    with pytest.raises(ValueError, match="broken"):
+        docmeta.cfb_streams(bytes(data), WANTED)
+    data = bytearray(compound_file({"\x05SummaryInformation": _summary()}, mini=False, difat=True))
+    dif = struct.unpack_from("<I", data, 0x44)[0]
+    struct.pack_into("<I", data, 0x2C, 2)                               # two FAT sectors wanted, so the DIFAT goes on
+    struct.pack_into("<I", data, 512 + dif * 512 + 127 * 4, dif)        # and points at itself
+    with pytest.raises(ValueError, match="loops"):
+        docmeta.cfb_streams(bytes(data), WANTED)
+
+
+def test_a_zip_that_is_not_an_ooxml_package_is_refused():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as package:
+        package.writestr("photo.jpg", b"x")
+    with pytest.raises(docmeta.NotOOXML):
+        docmeta.read(buf.getvalue())
+
+
+def _ooxml():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as package:
+        package.writestr("[Content_Types].xml", "<Types/>")
+        package.writestr("docProps/app.xml", '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/'
+                                             'extended-properties"><Company>company</Company></Properties>')
+    return buf.getvalue()
+
+
+def test_by_content_reads_renamed_documents_under_a_folder(monkeypatch):
+    plain = io.BytesIO()
+    with zipfile.ZipFile(plain, "w") as package:
+        package.writestr("a.txt", "x")
+    contents = {"/$Recycle.Bin/S-1/$R1/diary.txt": compound_file({"\x05SummaryInformation": _summary()}, mini=False),
+                "/$Recycle.Bin/S-1/$R1/landscape.png": _ooxml(), "/$Recycle.Bin/S-1/$R1/real.png": b"\x89PNG\r\n\x1a\n",
+                "/$Recycle.Bin/S-1/$R1/photos.zip": plain.getvalue(), "/$Recycle.Bin/S-1/$R1/report.doc": b"not a document",
+                "/$Recycle.Bin/S-1/$I1.txt": b"\x02" + bytes(30)}
+    rows = {(p, 0): {"path": p, "name": p.rsplit("/", 1)[1], "size": len(d)} for p, d in contents.items()}
+
+    def artifact_files(session, opts, default, wanted):
+        return {k: r for k, r in rows.items() if wanted(r["name"])}, []
+
+    monkeypatch.setattr(ops, "_artifact_files", artifact_files)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: contents[row["path"]])
+    monkeypatch.setattr(files, "open_entry", lambda volume, row: (io.BytesIO(contents[row["path"]]), None, None))
+    session = types.SimpleNamespace(volume=None)
+    named = ops.run_doc_meta(session, types.SimpleNamespace(path=["/$Recycle.Bin"]), lambda m: None)
+    assert [r["file"] for r in named.rows] == ["/$Recycle.Bin/S-1/$R1/report.doc"]
+    assert any("4 other file(s)" in n and "--by-content" in n for n in named.notes), named.notes
+    result = ops.run_doc_meta(session, types.SimpleNamespace(path=["/$Recycle.Bin"], by_content=True), lambda m: None)
+    found = {r["file"]: r for r in result.rows}
+    assert set(found) == {"/$Recycle.Bin/S-1/$R1/diary.txt", "/$Recycle.Bin/S-1/$R1/landscape.png", "/$Recycle.Bin/S-1/$R1/report.doc"}
+    assert found["/$Recycle.Bin/S-1/$R1/diary.txt"]["author"] == "company" and found["/$Recycle.Bin/S-1/$R1/landscape.png"]["format"] == "OOXML"
+    assert result.summary == {"documents": 3, "read": 2, "by_content": 2}
+    assert any("1 zip file(s) that are not OOXML packages left out" in n for n in result.notes)
+    with pytest.raises(SystemExit, match="name a folder"):
+        ops.run_doc_meta(session, types.SimpleNamespace(path=None, by_content=True), lambda m: None)
+
+
+def test_the_api_takes_by_content_with_a_path():
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    assert analysis.Analyses._options("doc-meta", {"path": "/x", "by_content": True}).by_content is True
+    assert analysis.Analyses._options("doc-meta", {}).by_content is False
+    for body in ({"by_content": True}, {"path": "/x", "by_content": "yes"}):
+        with pytest.raises(ApiError):
+            analysis.Analyses._options("doc-meta", body)

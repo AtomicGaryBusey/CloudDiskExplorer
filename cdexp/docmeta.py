@@ -26,6 +26,8 @@ MAX_PROPERTIES = 1024
 MAX_TEXT = 4096
 MAX_XML = 1 << 20
 FILETIME_EPOCH = 116_444_736_000_000_000
+OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
+MAXREGSECT = 0xFFFFFFFA            # the highest sector number; above it are FREESECT, ENDOFCHAIN, FATSECT, DIFSECT
 
 SUMMARY = uuid.UUID("f29f85e0-4ff9-1068-ab91-08002b27b3d9").bytes_le
 DOC_SUMMARY = uuid.UUID("d5cdd502-2e9c-101b-9397-08002b2cf9ae").bytes_le
@@ -115,19 +117,122 @@ def property_set(stream: bytes, names: dict) -> dict:
     return out
 
 
-def from_ole(data: bytes) -> dict:
-    """The summary properties of an OLE compound file."""
+def _dissect_streams(data: bytes, wanted: tuple) -> dict:
     from dissect.ole import OLE
 
     ole = OLE(io.BytesIO(data))
-    found: dict = {"format": "OLE"}
-    for stream_name, names in (("\x05SummaryInformation", SUMMARY_NAMES),
-                               ("\x05DocumentSummaryInformation", DOC_SUMMARY_NAMES)):
+    out = {}
+    for name in wanted:
         try:
-            stream = ole.get(stream_name).open().read(MAX_STREAM)
+            out[name] = ole.get(name).open().read(MAX_STREAM)
         except Exception:
             continue
-        found.update({k: v for k, v in property_set(stream, names).items() if v not in (None, "")})
+    return out
+
+
+def cfb_streams(data: bytes, wanted: tuple) -> dict:
+    """The named streams of a compound file's root storage, read here from [MS-CFB] (the header's FAT sectors and
+    DIFAT, the directory's red-black tree from the root entry, the mini stream for streams under the cutoff).
+
+    For files dissect.ole cannot open: one with no mini FAT (the header's mini FAT start ENDOFCHAIN, every stream at
+    least 4096 bytes; Office writes them) makes dissect.ole 3.x follow a chain from sector 0xFFFFFFFE, which ends in
+    "DIF ENDOFCHAIN reached before table found". Six of the seven Office files in the Data Leakage PC's Recycle Bin
+    are such files. Raises ValueError for a damaged file."""
+    if len(data) < 512 or data[:8] != OLE_MAGIC:
+        raise ValueError("not an OLE compound file")
+    shift, mini_shift = struct.unpack_from("<HH", data, 30)
+    if shift not in (9, 12) or mini_shift != 6:
+        raise ValueError(f"sector shift {shift} and mini sector shift {mini_shift} are not [MS-CFB]'s")
+    size = 1 << shift
+    count = (len(data) - size) // size
+
+    def sector(number: int) -> bytes:
+        if number >= count:
+            raise ValueError(f"sector {number} is past the end of the file")
+        return data[size + number * size:size + (number + 1) * size]
+
+    def chain(start: int, table, limit: int) -> list:
+        out, seen = [], set()
+        while start <= MAXREGSECT:
+            if start >= len(table) or start in seen or len(out) >= limit:
+                raise ValueError("a broken sector chain")
+            seen.add(start)
+            out.append(start)
+            start = table[start]
+        return out
+
+    per = size // 4
+    fat_count, dir_start = struct.unpack_from("<II", data, 0x2C)
+    cutoff, mini_start, _, dif_start = struct.unpack_from("<IIII", data, 0x38)
+    fat_sectors = [s for s in struct.unpack_from("<109I", data, 0x4C) if s <= MAXREGSECT]
+    seen = set()
+    while dif_start <= MAXREGSECT and len(fat_sectors) < fat_count:
+        if dif_start in seen:
+            raise ValueError("the DIFAT loops")
+        seen.add(dif_start)
+        table = struct.unpack(f"<{per}I", sector(dif_start))
+        fat_sectors += [s for s in table[:-1] if s <= MAXREGSECT]
+        dif_start = table[-1]
+    fat = []
+    for number in fat_sectors[:max(fat_count, 0)]:
+        fat.extend(struct.unpack(f"<{per}I", sector(number)))
+    directory = b"".join(sector(s) for s in chain(dir_start, fat, count + 1))
+    entries = len(directory) // 128
+
+    def entry(sid: int) -> tuple:
+        raw = directory[sid * 128:(sid + 1) * 128]
+        length = min(struct.unpack_from("<H", raw, 64)[0], 64)
+        name = raw[:max(length - 2, 0)].decode("utf-16-le", "replace")
+        left, right, child = struct.unpack_from("<III", raw, 68)
+        start, length = struct.unpack_from("<IQ", raw, 116)
+        return name, raw[66], left, right, child, start, length if shift == 12 else length & 0xFFFFFFFF
+
+    if not entries:
+        raise ValueError("no directory")
+    root = entry(0)
+    found, stack, visited = {}, [root[4]], set()
+    while stack:                                # the root storage's children: a tree through left and right
+        sid = stack.pop()
+        if sid >= entries or sid in visited:
+            continue
+        visited.add(sid)
+        name, kind, left, right, _, start, length = entry(sid)
+        stack += [left, right]
+        if kind == 2 and name in wanted:
+            found[name] = (start, length)
+    out = {}
+    for name, (start, length) in found.items():
+        length = min(length, MAX_STREAM)
+        if length < cutoff:
+            minifat = []
+            for number in chain(mini_start, fat, count + 1):
+                minifat.extend(struct.unpack(f"<{per}I", sector(number)))
+            ministream = chain(root[5], fat, count + 1)
+            parts = []
+            for mini in chain(start, minifat, length // 64 + 2):
+                at = mini * 64
+                parts.append(sector(ministream[at // size])[at % size:at % size + 64] if at // size < len(ministream)
+                             else b"")
+            out[name] = b"".join(parts)[:length]
+        else:
+            out[name] = b"".join(sector(s) for s in chain(start, fat, length // size + 2))[:length]
+    return out
+
+
+def from_ole(data: bytes) -> dict:
+    """The summary properties of an OLE compound file (by dissect.ole, or cfb_streams where it cannot open it)."""
+    wanted = ("\x05SummaryInformation", "\x05DocumentSummaryInformation")
+    try:
+        streams = _dissect_streams(data, wanted)
+    except Exception as exc:
+        try:
+            streams = cfb_streams(data, wanted)
+        except ValueError:
+            raise exc from None
+    found: dict = {"format": "OLE"}
+    for stream_name, names in zip(wanted, (SUMMARY_NAMES, DOC_SUMMARY_NAMES)):
+        if stream_name in streams:
+            found.update({k: v for k, v in property_set(streams[stream_name], names).items() if v not in (None, "")})
     return found
 
 
@@ -151,11 +256,17 @@ def _xml_values(raw: bytes, names: dict, prefixed: bool) -> dict:
     return out
 
 
+class NotOOXML(ValueError):
+    """A zip file that is not an OOXML package (no [Content_Types].xml)."""
+
+
 def from_ooxml(data: bytes) -> dict:
     """The core and app properties of an OOXML package."""
     import datetime
 
     with zipfile.ZipFile(io.BytesIO(data)) as package:
+        if "[Content_Types].xml" not in package.namelist():
+            raise NotOOXML("a zip file with no [Content_Types].xml, not an OOXML package")
         found: dict = {"format": "OOXML"}
         for member, names, prefixed in (("docProps/core.xml", OOXML, True), ("docProps/app.xml", OOXML_APP, False)):
             try:
@@ -181,7 +292,7 @@ def from_ooxml(data: bytes) -> dict:
 
 def read(data: bytes) -> dict:
     """The metadata of a document, by its first bytes; raises ValueError for anything else."""
-    if data[:8] == bytes.fromhex("d0cf11e0a1b11ae1"):
+    if data[:8] == OLE_MAGIC:
         return from_ole(data)
     if data[:4] == b"PK\x03\x04":
         return from_ooxml(data)
