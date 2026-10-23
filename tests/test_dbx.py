@@ -108,14 +108,15 @@ def test_damaged_files_do_not_raise(seed):
 
 
 def test_records_naming_one_chain_are_bounded():
-    """Security review: thousands of records naming one large chain each rebuilt and parsed it again."""
+    """Security review: thousands of records naming one large chain each rebuilt and parsed it again (and a size
+    that differs in each defeated a cache of the text)."""
     blocks = 0x8000
     text = b"Subject: big\r\n\r\n" + b"z" * 40_000
     created = struct.pack("<Q", FT)
     parts, at = [(blocks, _blocks(blocks, text))], 0x2600
     for n in range(40):
         record = _record(at, n, [(0x02, created), (0x04, blocks), (0x07, f"<{n}@x>\0".encode()),
-                                 (0x08, b"big\0"), (0x11, len(text))])
+                                 (0x08, b"big\0"), (0x11, len(text) - n)])
         parts.append((at, record))
         at += (len(record) + 3) & ~3
     data = _file(parts)

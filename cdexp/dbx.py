@@ -106,10 +106,11 @@ def _time(data: bytes, ref) -> int | None:
     return (value - FILETIME_EPOCH) * 100 if 0 < value < 0x7FFFFFFFFFFFFFFF else None
 
 
-def _chain(data: bytes, start: int, size: int | None) -> tuple[bytes, bool]:
-    """A message's text from its first block: (text, whether it came from freed blocks, which lose 4 bytes each)."""
+def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) -> tuple[bytes, bool]:
+    """A message's text from its first block: (text, whether it came from freed blocks, which lose 4 bytes each); at
+    most `limit` bytes are gathered."""
     out, seen, at, freed = [], set(), start, None
-    limit = min(size or mbox.MAX_MESSAGE, mbox.MAX_MESSAGE)
+    limit = min(size or mbox.MAX_MESSAGE, mbox.MAX_MESSAGE, mbox.MAX_MESSAGE if limit is None else limit)
     total = 0
     while 0 < at < len(data) - 16 and at not in seen and _u32(data, at) == at and total < limit:
         seen.add(at)
@@ -165,9 +166,8 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
             gone[key] = (at, props)         # one copy each, one that points at the text if any does
     deleted = list(gone.values())
     out = []
-    # Each chain is rebuilt once, and the text parsed over the whole file is bounded: crafted records can all name
-    # one large chain.
-    work = {"chains": {}, "budget": 2 * len(data) + (1 << 20), "skipped": 0}
+    # The text rebuilt and parsed over the whole file is bounded: crafted records can all name one large chain.
+    work = {"budget": 2 * len(data) + (1 << 20), "skipped": 0}
     for number, (at, props) in enumerate(live + deleted, 1):
         try:
             out.append(_row(data, folder, at, props, bodies, deleted=number > len(live), work=work))
@@ -177,9 +177,12 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     pointed = {props.get(0x04) for _, props in live + freed}
     following = set(blocks.values())
     for at in sorted(set(blocks) - following - pointed):
-        text, _ = _chain(data, at, None)
-        if text and len(text) <= work["budget"]:
-            work["budget"] -= len(text)
+        if work["budget"] <= 0:
+            work["skipped"] += 1
+            continue
+        text, _ = _chain(data, at, None, work["budget"])
+        work["budget"] -= len(text)
+        if text:
             row = mbox.message(b"From - dbx\n" + text, folder, None, at, bodies)
             row.update(orphan=True, note="; ".join(filter(None, [
                 "message text no index record points to (its record was deleted or overwritten)", row.get("note")])))
@@ -189,7 +192,7 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
                      f"file (marked orphan)")
     if work["skipped"]:
         notes.append(f"{work['skipped']} message(s) listed without their text: the text parsed for this file reached "
-                     f"twice its size (records naming the same blocks again and again)")
+                     f"twice its size (records naming the same blocks again and again); the last one read may be cut short")
     unpointed = sum(1 for r in out if (r.get("note") or "").startswith("message text no index record"))
     if unpointed:
         notes.append(f"{unpointed} message text(s) no index record points to (marked orphan)")
@@ -204,14 +207,11 @@ def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: 
     notes = []
     row = None
     if work is None:
-        work = {"chains": {}, "budget": 2 * len(data) + (1 << 20), "skipped": 0}
-    if start:
-        if (start, size) not in work["chains"]:
-            work["chains"][start, size] = _chain(data, start, size)
-        text, from_freed = work["chains"][start, size]
-        if text and len(text) > work["budget"]:
-            work["skipped"] += 1
-            text = b""
+        work = {"budget": 2 * len(data) + (1 << 20), "skipped": 0}
+    if start and work["budget"] <= 0:
+        work["skipped"] += 1
+    elif start:
+        text, from_freed = _chain(data, start, size, work["budget"])
         work["budget"] -= len(text)
         if text:
             row = mbox.message(b"From - dbx\n" + text, folder, props.get(0x00), at, bodies)
