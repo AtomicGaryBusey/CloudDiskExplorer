@@ -2366,7 +2366,9 @@ cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,
 CSV columns: `usn`, `time` (100 ns), `reasons`, `file` and `parent` (segment-sequence), `name`, `path`,
 `attributes`, `source` (`DATA_MANAGEMENT` and the other source-info flags, set when Windows itself made
 the change for a service such as replication), `security_id`, `version`, `renamed_from` (on a RENAME_NEW_NAME record,
-the path its RENAME_OLD_NAME record gave the same file), and `rules` with `--rules`.
+the path its RENAME_OLD_NAME record gave the same file), and `rules` with `--rules`. `--name` also keeps a
+RENAME_NEW_NAME record whose `renamed_from` ends in a matching name, so a file renamed away from a name is followed to
+its new one in the same run.
 A name that starts with `=`, `+`, `-` or `@` is written with a `'` in front (see
 [Output conventions](#output-conventions)); in a bodyfile, `%` and `|` in names are written as `%25` and
 `%7C`, as for [`timeline`](#timeline).

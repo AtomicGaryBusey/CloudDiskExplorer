@@ -169,3 +169,14 @@ def test_the_api_takes_a_ref_with_its_sequence(server, image):
     server.json("POST", vol_url("j", label, "analysis/journal"), {"ref": True}, expect=400)
     server.json("POST", vol_url("j", label, "analysis/journal"), {"exclude": "not a list"}, expect=400)
     assert "journal-filters" in server.json("GET", "/api/info")["features"]
+
+
+def test_a_name_filter_also_keeps_the_new_name_of_a_file_renamed_from_one(env, image, capsys):
+    """The MCP server's round 15: `name: "*secret*"` gave the RENAME_OLD_NAME rows only, and the new names needed a
+    second job. A RENAME_NEW_NAME row whose renamed_from matches the name is kept too."""
+    renamed = _csv(capsys, str(image), "--reason", "RENAME_NEW_NAME")
+    row = next(r for r in renamed if r["renamed_from"] and r["renamed_from"].rsplit("/", 1)[-1] != r["name"])
+    old = row["renamed_from"].rsplit("/", 1)[-1]
+    found = _csv(capsys, str(image), "--name", old)
+    assert any(r["usn"] == row["usn"] and r["name"] == row["name"] for r in found)     # the new name, by the old
+    assert any(r["name"] == old for r in found)

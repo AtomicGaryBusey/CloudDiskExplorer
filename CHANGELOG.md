@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### journal: a name filter follows a rename to the new name
+- **Changed:** `journal --name` (the API's `name`) also keeps a RENAME_NEW_NAME row whose `renamed_from` ends in a
+  matching name, so `--name "*secret*"` gives the files' new names too, not only their RENAME_OLD_NAME rows (the cdexp
+  MCP server's round 15). Feature `journal-renames`.
+
 ### mail: the text of HTML and RTF bodies, and --bodies
 - **Fixed:** `mail` read only the plain-text body, so a message Outlook kept as HTML or RTF showed `body_length` 0:
   11 of the 14 messages in the Data Leakage PC's OST (the cdexp MCP server's round 15). The body now comes from the

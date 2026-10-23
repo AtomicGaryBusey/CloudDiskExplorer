@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import collections
 import csv
+import dataclasses
+import fnmatch
 import io
 import json
 import re
@@ -146,6 +148,11 @@ def run_journal(session, opts, log) -> Result:
         result.notes.append("leaving out records whose path matches " + ", ".join(
             cli._printable(p) for p in opts.exclude))
     pending_renames: dict = {}     # file ref -> the path its RENAME_OLD_NAME record gave, until its RENAME_NEW_NAME
+    # A name filter also keeps a RENAME_NEW_NAME row whose old name it matches: the file's new name, by its old one.
+    unnamed = dataclasses.replace(wanted, name=None) if wanted.name else None
+    if unnamed is not None:
+        result.notes.append(f"names matching {cli._printable(wanted.name)}, and the new names of files renamed from "
+                            f"one (RENAME_NEW_NAME rows whose renamed_from matches)")
 
     def rows():
         listed = 0
@@ -161,7 +168,9 @@ def run_journal(session, opts, log) -> Result:
                 elif record.reason & 0x2000:        # RENAME_NEW_NAME: the old name it pairs with, by file ref
                     renamed_from = pending_renames.pop(tuple(record.ref), None) if record.reason & 0x80000000 \
                         else pending_renames.get(tuple(record.ref))
-                if not wanted.match(record):
+                if not wanted.match(record) and not (
+                        renamed_from and unnamed is not None and unnamed.match(record)
+                        and fnmatch.fnmatch(renamed_from.rsplit("/", 1)[-1].lower(), wanted.name.lower())):
                     continue
                 record.path = paths.path(record)
                 if inside and not (record.path or "").casefold().startswith(inside) and not (
