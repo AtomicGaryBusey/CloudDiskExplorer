@@ -438,6 +438,35 @@ class Sweep:
                     page.get_by_text(re.compile(r"\b3 row\(s\)")).count() > 0
                     and all(page.get_by_text(n, exact=False).count() > 0 for n in ("t-fakeall", "t-fakebirth", "t-touch")))
 
+    def step_unread_dirs(self, page):
+        """A directory the index could not read (a remote read that kept failing) says so instead of looking empty.
+        Staged in the sweep's own copy of the exFAT index: a directory of it recorded as unreadable, then removed."""
+        import sqlite3
+
+        _, root = self.api("GET", "/api/disks/exfat/volumes/0/ls?path=/")
+        folder = next((r for r in root if r["kind"] == "dir" and not r["deleted"]), None)
+        if folder is None:
+            self.record("unread-dirs", "the exFAT fixture has a folder", False)
+            return
+        databases = [p for p in Path(self.env["CDEXP_CACHE"]).rglob("index-*.sqlite")
+                     if sqlite3.connect(p).execute("SELECT value FROM meta WHERE key = 'fs_type'").fetchone() == ("exfat",)]
+        gap = json.dumps({folder["path"]: "RemoteError: example.invalid did not answer in time"})
+        for path in databases:
+            with sqlite3.connect(path) as db:
+                db.execute("INSERT OR REPLACE INTO meta VALUES ('unreadable_paths', ?)", (gap,))
+        try:
+            self.open_volume(page, "exfat")
+            page.get_by_text(folder["name"], exact=True).first.dblclick()
+            page.wait_for_timeout(1200)
+            self.shot(page, "unread-directory")
+            self.record("unread-dirs", "a folder the index could not read warns that its contents are missing, not "
+                        "absent", page.get_by_text(re.compile("could not be read when the index was built")).count() > 0
+                        and page.get_by_text(re.compile("missing from the index, not absent")).count() > 0)
+        finally:
+            for path in databases:
+                with sqlite3.connect(path) as db:
+                    db.execute("DELETE FROM meta WHERE key = 'unreadable_paths'")
+
     def step_exfat_times(self, page):
         self.open_volume(page, "exfat")
         page.get_by_text("known.txt", exact=True).first.click()
@@ -846,7 +875,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "fat_deleted", "owner", "recycle_bin", "udf_history", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

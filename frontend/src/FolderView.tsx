@@ -93,6 +93,7 @@ export function FolderView(props: Props) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   // The folder has more entries than the pages loaded so far (the server sends them a page at a time).
   const [more, setMore] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   // The folder's own entry: its alternate data streams never appear among its children (the root's especially).
   const [folder, setFolder] = useState<Entry | null>(null);
@@ -116,6 +117,7 @@ export function FolderView(props: Props) {
       if (seq !== loadSeq.current) return;
       setEntries(page.entries);
       setMore(page.more);
+      setNote(page.note);
       setError(null);
       const own = await api.entry(tab.disk, tab.volume, tab.path).catch(() => null);
       if (seq === loadSeq.current) setFolder(own);
@@ -123,6 +125,7 @@ export function FolderView(props: Props) {
       if (seq !== loadSeq.current) return;
       setEntries(null);
       setMore(false);
+      setNote(null);
       setError(e instanceof ApiError ? e : new ApiError(String(e), 0, "error"));
     } finally {
       if (seq === loadSeq.current) setLoading(false);
@@ -463,6 +466,13 @@ export function FolderView(props: Props) {
               ))}
               . Exports of this folder include them.
             </MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
+      {!search && note && (
+        <div className="search-banner">
+          <MessageBar intent={/could not be read when the index was built/.test(note) ? "warning" : "info"}>
+            <MessageBarBody>{printable(note.charAt(0).toUpperCase() + note.slice(1))}</MessageBarBody>
           </MessageBar>
         </div>
       )}

@@ -1,0 +1,120 @@
+"""A directory the index build could not list (the cdexp MCP server's round 24: on usb-0716 a remote read timed out
+under /NGDC things, the build ended "done", and the folder listed as empty, so a diff would have called its files
+deleted). It is tried again after a remote failure; one that still fails is recorded, and ls, the GUI's index job and
+listing, and diff say so."""
+
+import json
+import stat
+import types
+
+import pytest
+
+from cdexp import cli, index as indexmod, ops
+from cdexp.blob import RemoteError
+from cdexp.index import Index
+from test_diff_options import _index, _session
+from test_gui import env, server, vol_url  # noqa: F401  (fixtures)
+
+
+class Node:
+    def __init__(self, name, kids=None, fail=0, error=None, inum=None):
+        self.name, self.kids, self.fail, self.inum = name, kids, fail, inum
+        self.error = error or RemoteError("example.org did not answer in time")
+        self.filetype = stat.S_IFDIR if kids is not None else stat.S_IFREG
+        self.size, self.listed = 0, 0
+
+    def iterdir(self):
+        self.listed += 1
+        if self.fail:
+            self.fail -= 1
+            raise self.error
+        return iter(self.kids)
+
+
+def _build(tmp_path, root):
+    ix = Index(tmp_path / "ix")
+    ix._reset()
+    ix._finish(indexmod._walk(root, ix, lambda m: None, kind_of=indexmod._generic_kind))
+    return ix
+
+
+@pytest.fixture(autouse=True)
+def no_waits(monkeypatch):
+    monkeypatch.setattr(indexmod, "DIR_RETRY_WAITS", (0, 0), raising=False)
+
+
+def test_a_remote_failure_is_tried_again(tmp_path):
+    things = Node("NGDC things", [Node("plan.pdf", inum=12)], fail=2, inum=11)
+    ix = _build(tmp_path, Node("", [things], inum=10))
+    assert things.listed == 3 and ix.lookup("/NGDC things/plan.pdf") is not None
+    assert ix.meta()["unreadable_dirs"] == "0" and ix.unreadable() == {}
+
+
+def test_a_directory_that_keeps_failing_is_recorded(tmp_path):
+    things = Node("NGDC things", [Node("plan.pdf", inum=12)], fail=99, inum=11)
+    ix = _build(tmp_path, Node("", [things, Node("kept.txt", inum=13)], inum=10))
+    assert things.listed == 3 and ix.lookup("/kept.txt") is not None
+    assert ix.meta()["unreadable_dirs"] == "1"
+    assert list(ix.unreadable()) == ["/NGDC things"] and "did not answer" in ix.unreadable()["/NGDC things"]
+    assert ix.unread_above("/NGDC things/plan.pdf")[0] == "/NGDC things" and ix.unread_above("/kept.txt") is None
+    note = cli.unread_note(ix, "/NGDC things")
+    assert note.startswith("this directory could not be read when the index was built") and "missing" in note
+    assert cli.unread_note(ix, "/NGDC things/plan.pdf").startswith("/NGDC things could not be read")
+
+
+def test_damage_is_recorded_but_not_retried(tmp_path):
+    broken = Node("broken", [], fail=99, error=ValueError("a bad directory entry"), inum=11)
+    ix = _build(tmp_path, Node("", [broken], inum=10))
+    assert broken.listed == 1 and ix.unreadable() == {"/broken": "ValueError: a bad directory entry"}
+
+
+def test_a_failure_whose_cause_is_remote_is_retried(tmp_path):
+    error = OSError("read failed")
+    error.__cause__ = RemoteError("example.org reset the connection")
+    flaky = Node("d", [], fail=1, error=error, inum=11)
+    _build(tmp_path, Node("", [flaky], inum=10))
+    assert flaky.listed == 2
+
+
+def test_diff_leaves_out_what_one_side_could_not_read(tmp_path):
+    a = _index(tmp_path / "a", [("/NGDC things", "dir", 0, 30, None, None, 0),
+                                ("/NGDC things/plan.pdf", "file", 9, 31, None, None, 0),
+                                ("/kept.txt", "file", 5, 32, None, None, 0)])
+    b = _index(tmp_path / "b", [("/NGDC things", "dir", 0, 30, None, None, 0),
+                                ("/kept.txt", "file", 6, 32, None, None, 0)])
+    b.db.execute("INSERT OR REPLACE INTO meta VALUES ('unreadable_paths', ?)",
+                 (json.dumps({"/NGDC things": "RemoteError: example.org did not answer in time"}),))
+    result = ops.run_diff(_session(a), _session(b), types.SimpleNamespace(only=None))
+    changes = {(r["change"], r["path"]) for r in result.rows}
+    assert changes == {("modified", "/kept.txt")}                     # plan.pdf is not "removed"
+    assert result.summary["not_compared"] == 1 and result.summary["unread_directories"] == {"/ngdc things": ["B"]}
+    assert any("not compared" in n and "not read in B" in n for n in result.notes)
+
+
+def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noqa: F811
+    real = indexmod._children
+
+    def flaky(node):
+        if str(getattr(node, "name", "")).lower() == "system32":
+            raise RemoteError("example.org did not answer in time")
+        return real(node)
+    monkeypatch.setattr(indexmod, "_children", flaky)
+
+    assert cli.main(["ls", str(fat_image), "/Windows/System32"]) in (None, 0)
+    err = capsys.readouterr().err
+    assert "1 directories could not be read" in err and "this directory could not be read" in err
+    with pytest.raises(SystemExit, match="could not be read when the index was built"):
+        cli.main(["ls", str(fat_image), "/Windows/System32/hello.txt"])
+    capsys.readouterr()
+
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")["label"]
+    job = server.wait_job(server.json("POST", vol_url("t", label, "index"), {"rebuild": True}, expect=202)["job"]["id"])
+    assert job["status"] == "done" and job["incomplete"] is True and job["unreadable_dirs"] == 1
+    assert job["unreadable_paths"][0].lower() == "/windows/system32" and "with gaps" in job["message"]
+    root = server.json("GET", vol_url("t", label, "ls", path="/"))
+    windows = next(r for r in root if r["name"].lower() == "windows")["name"]
+    response, _ = server.request("GET", vol_url("t", label, "ls", path=f"/{windows}/System32"))
+    assert "could%20not%20be%20read" in (response.getheader("X-Cdexp-Note") or "").replace(" ", "%20")
+    missing = server.json("GET", vol_url("t", label, "ls", path=f"/{windows}/System32/hello.txt"), expect=404)
+    assert "could not be read when the index was built" in missing["error"]

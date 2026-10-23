@@ -1040,8 +1040,14 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `fs_type`, `volume`, `seconds`, `complete`, `schema`, `built_at` | all | Filesystem, volume label, build time, completion flag (`"1"`), schema version, Unix time of the build |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
-| `names`, `unreadable_dirs`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS | Entries indexed, directories that could not be read, directories skipped because the walk had already entered the same inode |
+| `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS | Entries indexed, directories that could not be read, the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
+
+A directory whose listing fails on a remote read (after the reader's own five tries) is listed again after 5 s and
+then 20 s. One that still cannot be read, or fails for another reason (damage), is recorded: the build ends with a
+warning, every command that opens that index warns again, `ls` of the directory says that what it holds is missing
+from the index, not absent from the volume, a path under it that is not found says the same, and `diff` leaves the
+entries under it out of the comparison. Index again to try them again.
 
 You only need `index` to force a rebuild. Other commands build the index on demand.
 
@@ -3268,6 +3274,11 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
            [--deleted] [--hash] [--label-a NAME] [--label-b NAME] [--only CHANGE]... [--json] DISK_A DISK_B
 ```
+
+A directory either index could not read when it was built (`index`) holds entries only one side lists: they are
+left out of the comparison instead of being reported as removed or added, and a warning names the directories and
+counts the entries (`not_compared` and `unread_directories` in the JSON summary).
+
 
 | Option | Meaning |
 |---|---|

@@ -505,7 +505,13 @@ export const api = {
       "GET",
       `${volBase(disk, volume)}/ls?path=${enc(path)}&deleted=${deleted ? 1 : 0}${offset ? `&offset=${offset}` : ""}`,
     );
-    return { entries: data, more: response.headers.get("X-Cdexp-Truncated") === "1" };
+    const note = response.headers.get("X-Cdexp-Note");
+    return {
+      entries: data,
+      more: response.headers.get("X-Cdexp-Truncated") === "1",
+      // Why a folder lists nothing, or that the index could not read it (its contents are missing, not absent)
+      note: note ? decodeURIComponent(note) : null,
+    };
   },
   entry: async (disk: string, volume: string, path: string, ref?: number | string | null) =>
     (

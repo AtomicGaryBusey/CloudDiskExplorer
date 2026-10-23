@@ -3787,6 +3787,24 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         return found.hexdigest()
 
     old, new = entries(a, roots[0]), entries(b, roots[1])
+    # A directory either index could not read (a remote read that kept failing, damage) holds entries one side does
+    # not list: they would show as removed or added. They are left out, counted, and named in a note.
+    unread = {}
+    for side, session, root in (("A", a, roots[0]), ("B", b, roots[1])):
+        for path in session.index.unreadable():
+            if path == root or path.startswith(root.rstrip("/") + "/") or root == "/":
+                unread.setdefault(key_of(relative(path, root)), []).append(side)
+            elif root.startswith(path.rstrip("/") + "/"):
+                unread.setdefault("/", []).append(side)       # the root compared is under it: nothing below is known
+
+    def under_unread(key: str) -> bool:
+        return any(key != gap and (gap == "/" or key.startswith(gap + "/")) for gap in unread)
+
+    not_compared = 0
+    if unread:
+        for side in (old, new):
+            for key in [k for k in side if under_unread(k)]:
+                not_compared += len(side.pop(key))
     stable = compare_refs and a.volume.fs_type in STABLE_REFS
     shift = lambda key: key   # noqa: E731 (an old path's key at its place in B, once directory moves are known)
     # A directory moved on a volume whose record numbers survive a move (NTFS, ext, APFS, ...): matched by its
@@ -3935,6 +3953,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     {"counts": counts, "a": labels[0], "b": labels[1]})
     if getattr(opts, "label_a", None) or getattr(opts, "label_b", None):
         result.notes.append(f"A is {cli._printable(labels[0])}, B is {cli._printable(labels[1])}")
+    if unread:
+        result.summary["not_compared"] = not_compared
+        result.summary["unread_directories"] = {p: sides for p, sides in sorted(unread.items())}
+        named = "; ".join(f"{cli._printable(p)} (not read in {' and '.join(sides)})" for p, sides in sorted(unread.items())[:10])
+        result.notes.append(f"warning: {len(unread)} directories could not be read when an index was built ({named}"
+                            f"{'; ...' if len(unread) > 10 else ''}): the {not_compared} entries under them are not "
+                            f"compared, as one side does not list them; index that volume again to try them again")
     if roots != ("/", "/"):
         result.notes.append(f"compared {a.volume.label} from {cli._printable(roots[0])} with {b.volume.label} from "
                             f"{cli._printable(roots[1])}")

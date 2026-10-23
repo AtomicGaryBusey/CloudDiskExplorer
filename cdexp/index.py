@@ -64,6 +64,8 @@ FAT_READER = "3"
 UDF_READER = "1"
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
+DIR_RETRY_WAITS = (5, 20)          # seconds before listing a directory again after a remote read failed
+MAX_UNREADABLE_KEPT = 1000         # unreadable directories named in the index's meta (all are counted)
 
 
 _EPOCH_UTC = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -160,6 +162,30 @@ class Index:
 
     def meta(self) -> dict:
         return dict(self.db.execute("SELECT key, value FROM meta"))
+
+    def unreadable(self) -> dict:
+        """{path: why} of the directories the build could not list (the first MAX_UNREADABLE_KEPT; meta's
+        unreadable_dirs counts them all): what they held is missing from the index."""
+        row = self.db.execute("SELECT value FROM meta WHERE key = 'unreadable_paths'").fetchone()
+        try:
+            found = json.loads(row[0]) if row else {}
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def unread_above(self, path: str) -> tuple[str, str] | None:
+        """(directory, why) when `path` is an unreadable directory or under one, else None."""
+        unreadable = self.unreadable()
+        if not unreadable:
+            return None
+        path = "/" + path.strip("/") if path.strip("/") else "/"
+        current = path
+        while True:
+            if current in unreadable:
+                return current, unreadable[current]
+            if current == "/":
+                return None
+            current = current.rsplit("/", 1)[0] or "/"
 
     def lookup(self, path: str):
         path = "/" + path.strip("/") if path.strip("/") else "/"
@@ -403,6 +429,57 @@ def _mft_prefetch_ranges(volume: Volume, fs, mft) -> list[tuple[int, int]]:
             ranges.append((volume.offset + start, length))
         left -= count * fs.cluster_size
     return ranges
+
+
+def _remote_failure(exc: BaseException) -> bool:
+    """Whether a failure came from reading a remote source (a RemoteError, here or as a cause): worth another try."""
+    from .blob import RemoteError
+
+    seen = 0
+    while exc is not None and seen < 16:
+        if isinstance(exc, (RemoteError, TimeoutError)):
+            return True
+        exc, seen = exc.__cause__ or exc.__context__, seen + 1
+    return False
+
+
+class _Unreadable:
+    """The directories a build could not list. One whose listing failed on a remote read (after the reader's own
+    retries) is listed again after DIR_RETRY_WAITS; one that still fails, or fails for another reason (damage), is
+    kept by path with why in the index's meta, so ls, the GUI, diff and the build's summary can say what is missing
+    instead of showing it as empty."""
+
+    def __init__(self, log):
+        self.log, self.paths, self.count, self.retried = log, {}, 0, 0
+
+    def list(self, path: str, read, ignore=None):
+        """read()'s result, or None when the directory could not be listed: recorded, unless ignore(exc) says the
+        failure is no gap in the index."""
+        for attempt, wait in enumerate((0, *DIR_RETRY_WAITS)):
+            if wait:
+                self.retried += 1
+                self.log(f"  listing {path} failed on a remote read ({last}); trying again in {wait} s")
+                time.sleep(wait)
+            try:
+                return read()
+            except Exception as exc:
+                last = exc
+                if not _remote_failure(exc):
+                    break
+        if ignore is None or not ignore(last):
+            self.count += 1
+            if len(self.paths) < MAX_UNREADABLE_KEPT:
+                self.paths[path] = f"{type(last).__name__}: {last}"[:500]
+            self.log(f"  unreadable directory {path}: {last}")
+        return None
+
+    def report(self, info: dict) -> dict:
+        info["unreadable_dirs"] = self.count
+        info["unreadable_paths"] = json.dumps(self.paths)
+        if self.count:
+            self.log(f"warning: {self.count} directories could not be read, so what they hold is missing from the "
+                     f"index (e.g. {next(iter(self.paths))}); index the volume again to try them again")
+        return info
 
 
 def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
@@ -802,15 +879,16 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     seen_deleted: set[int] = set()      # deleted ones walked (an older entry of the same directory is not a loop)
     live_dirs = {fs.root_cluster: "/"}
     reused: list[tuple[str, int, dict, int]] = []   # deleted directories whose first cluster is in use again
+    unreadable = _Unreadable(log)
     while stack:
         path, directory = stack.pop()
-        try:
-            children = fs.directory(directory)
-        except (ExfatError, OSError) as exc:
-            if directory is not None and directory.deleted:
-                continue    # a deleted directory whose clusters are in use again: listed, nothing below it
-            errors += 1
-            log(f"  unreadable directory {path}: {exc}")
+        # A deleted directory whose clusters are in use again lists nothing below it, and is not a gap in the index;
+        # a remote read failing on it still is.
+        deleted = directory is not None and directory.deleted
+        children = unreadable.list(path, lambda: fs.directory(directory),
+                                   ignore=lambda exc: deleted and isinstance(exc, (ExfatError, OSError))
+                                   and not _remote_failure(exc))
+        if children is None:
             continue
         for child in children:
             name = clean(child.name)
@@ -848,6 +926,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     if clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
+    errors = unreadable.count
     for path, ref, details, cluster in reused:   # where that cluster went: a live directory begins there
         if cluster in live_dirs:
             details["exfat_deleted"]["now_at"] = live_dirs[cluster]
@@ -856,7 +935,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     log(f"indexed {count} entries ({errors} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return clean.report(log, {"names": count, "unreadable_dirs": errors, "directory_loops": loops})
+    return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops}))
 
 
 def _exfat_deleted_state(fs, entry) -> dict:
@@ -949,14 +1028,12 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     clean = _Names()
     stack = [("/", ROOT)]
     seen = {ROOT}
+    unreadable = _Unreadable(log)
     dir_paths = {ROOT: "/"}     # where each directory was listed, to place deleted entries found in it
     while stack:
         path, oid = stack.pop()
-        try:
-            children = fs.list(oid)
-        except (RefsError, OSError, ValueError, IndexError, KeyError) as exc:
-            errors += 1
-            log(f"  unreadable directory {path}: {exc}")
+        children = unreadable.list(path, lambda: fs.list(oid))
+        if children is None:
             continue
         for e in children:
             name = clean(e.name)
@@ -1014,13 +1091,14 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
     stats = fs.store.stats
+    errors = unreadable.count
     log(f"indexed {count} entries and {deleted} deleted ones from node slack ({errors} unreadable directories); "
         f"{stats.pages} metadata pages, "
         f"{len(stats.checksums_bad)} failed their checksum")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return clean.report(log, {"names": count, "deleted": deleted, "unreadable_dirs": errors, "directory_loops": loops,
-                              "refs_version": fs.version, "checksums_bad": len(stats.checksums_bad)})
+    return unreadable.report(clean.report(log, {"names": count, "deleted": deleted, "directory_loops": loops,
+                                                "refs_version": fs.version, "checksums_bad": len(stats.checksums_bad)}))
 
 
 def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
@@ -1172,12 +1250,11 @@ def _walk(root, index: Index, log, kind_of) -> dict:
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
     # same directory inode twice, or the walk would not end.
     seen = {getattr(root, "inum", None), ("cluster", getattr(root, "cluster", None))}
+    unreadable = _Unreadable(log)
     while stack:
         path, node = stack.pop()
-        try:
-            children = list(_children(node))
-        except Exception:
-            errors += 1
+        children = unreadable.list(path, lambda: list(_children(node)))
+        if children is None:
             continue
         for name, child, ref in children:
             # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
@@ -1227,10 +1304,10 @@ def _walk(root, index: Index, log, kind_of) -> dict:
     if clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
-    log(f"indexed {count} entries ({errors} unreadable directories)")
+    log(f"indexed {count} entries ({unreadable.count} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return clean.report(log, {"names": count, "unreadable_dirs": errors, "directory_loops": loops})
+    return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops}))
 
 
 def _is_fat(node) -> bool:

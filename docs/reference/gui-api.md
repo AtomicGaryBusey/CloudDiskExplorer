@@ -218,6 +218,7 @@ A background index build or export.
 | `output` | string | Exports only: the output folder |
 | `custody` | string | Finished `azure preserve`, `aws preserve` and `gcp preserve` jobs: the path of the chain-of-custody record |
 | `errors` | array of strings | Exports only, once the export has finished (not after cancellation or an unexpected error): up to 100 per-file error messages |
+| `incomplete`, `unreadable_dirs`, `unreadable_paths` | true, number, array of strings | Index builds that finished with gaps only: `status` is still `done`, but `unreadable_dirs` directories could not be listed (a remote read that kept failing after the retries, or damage), so what they hold is missing from the index; `unreadable_paths` names the first 20. Index again (`rebuild`) to try them again. |
 
 Index build progress comes from the build's own log lines. `progress` is set while a `N/M chunks`
 line is being reported (the `$MFT`, inode table and directory prefetches) and is `null` otherwise.
@@ -621,7 +622,9 @@ that entry. A deleted directory that lists nothing because its first cluster is 
 `X-Cdexp-Note` (percent-encoded) saying so, and naming the live directory that starts there now when there is one (a
 move, or the Recycle Bin): the entry's `exfat_recovery` holds the same. A deleted UDF directory whose own file entry
 is gone (no times) lists nothing either, and its note points to the `udf-history` analysis, where earlier versions of
-the directories may still list it.
+the directories may still list it. A directory the index build could not list comes with an `X-Cdexp-Note` saying
+that what it holds is missing from the index, not absent from the volume, and why; a path under one that is not
+found is a `404` whose `error` says the same.
 
 Errors: common volume errors, `409 not_indexed`, `404 not_found`, `400 bad_request` (`limit` or `offset`
 not a whole number in range).

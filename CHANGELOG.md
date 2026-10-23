@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### index: a directory that could not be read is tried again, then said so
+- **Fixed:** a directory whose listing failed on a remote read was left out of the index, which still ended
+  "done", and listed as empty, so a diff would have called its files deleted (the cdexp MCP server's round 24, on
+  usb-0716, read remotely). Such a listing is tried again after 5 s and 20 s; one that still fails, or fails from
+  damage, is recorded in the index (`unreadable_paths`). The build and every command opening the index warn; `ls`
+  and the GUI's folder view say what is missing and why; a path under it that is not found says so; the GUI's index
+  job carries `incomplete`, `unreadable_dirs` and `unreadable_paths`; `diff` leaves the entries under it out and
+  says so. FAT, ext, XFS, exFAT and ReFS builds (NTFS reads its MFT, optical and Apple trees are read whole).
+
 ### sticky-notes: Sticky Notes, live and deleted
 - **Added:** `cdexp sticky-notes` (and the GUI's Windows artifacts menu) lists each note of each user's
   StickyNotes.snt with its text and times (its storage's, and its ID's own), and a deleted note's traces: an ID the

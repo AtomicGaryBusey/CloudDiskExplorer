@@ -614,6 +614,14 @@ class App:
                         index = build_index(volume, state.disk_state.disk, state.index_path, log=log)
                         index.db.close()
                     state.reset_index()
+                    meta = index_meta(state)
+                    missing = int(meta.get("unreadable_dirs") or 0)
+                    if missing:     # the signal a client checks: the job is done, but the index has gaps
+                        paths = list(json.loads(meta.get("unreadable_paths") or "{}"))
+                        job.meta.update(incomplete=True, unreadable_dirs=missing, unreadable_paths=paths[:20])
+                        return (f"Indexed in {time.perf_counter() - start:.1f}s ({index_summary(state)}), with gaps: "
+                                f"{missing} directories could not be read (e.g. {paths[0] if paths else '?'}), so "
+                                f"what they hold is missing; index again to try them again")
                     return f"Indexed in {time.perf_counter() - start:.1f}s ({index_summary(state)})"
                 finally:
                     state.index_job = None
@@ -636,7 +644,8 @@ class App:
             index = state.require_index()
             entry = resolve_entry(index, query.get("path", "/"), query.get("ref"))   # @N as the CLI takes it
             if entry is None:
-                raise ApiError(404, f"not found: {query.get('path')}", "not_found")
+                gap = cli.unread_note(index, query.get("path") or "/")
+                raise ApiError(404, f"not found: {query.get('path')}" + (f" ({gap})" if gap else ""), "not_found")
             fs_type = index.meta().get("fs_type")
             mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
             note, more = None, False
@@ -645,7 +654,8 @@ class App:
             else:
                 rows = index.children(entry["path"], include_deleted, limit=limit + 1, offset=offset)
                 more, rows = len(rows) > limit, rows[:limit]
-                note = cli.empty_listing_note(entry, rows, fs_type)    # why a deleted directory lists nothing
+                # why a deleted directory lists nothing, or that the index could not read this one
+                note = cli.empty_listing_note(entry, rows, fs_type) or cli.unread_note(index, entry["path"])
         listed = [entry_json(row, fs_type, zone, mac) for row in rows]
         if query.get("types", "0") not in ("", "0"):   # what each file is (reads its first bytes): asked for
             self._add_types(state, rows, listed)
@@ -1328,11 +1338,16 @@ def _ticket_route(parts) -> bool:
         (len(parts) == 4 and parts[0] == "jobs" and parts[2:] == ["result", "download"])
 
 
-def index_summary(state: VolumeState) -> str:
+def index_meta(state: VolumeState) -> dict:
     with state.index_lock:
         index = state.get_index()
-        meta = index.meta() if index else {}
-    return f"{meta.get('names', '?')} names"
+        return index.meta() if index else {}
+
+
+def index_summary(state: VolumeState) -> str:
+    meta = index_meta(state)
+    missing = int(meta.get("unreadable_dirs") or 0)
+    return f"{meta.get('names', '?')} names" + (f", {missing} unreadable directories" if missing else "")
 
 
 class Handler(BaseHTTPRequestHandler):

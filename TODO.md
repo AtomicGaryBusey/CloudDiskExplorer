@@ -75,10 +75,9 @@ maintainer's (the project owner's) decision first.
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
 - **The MCP server's real-world round 24 (2026-10-23; search-index and the OST recovery in; 6 of 6 succeeded, no
-  hallucinations, no leaks; 3 of 4 recovered OST messages with recipients and bodies).** Ranked: 1. (a silent wrong
-  answer) index drops a directory after a remote read timeout and still ends "done": on usb-0716, /NGDC things
-  listed empty, and a diff would call its files deleted. Retry the read, else end "done with errors" with a count,
-  and ls on that directory say it was not read; tell the MCP session the signal. 2. "RE: Good job, buddy.": no
+  hallucinations, no leaks; 3 of 4 recovered OST messages with recipients and bodies).** Ranked: 1. (done 2026-10-23: a directory
+  whose listing fails on a remote read is tried again after 5 s and 20 s, then recorded; the index job carries
+  incomplete/unreadable_dirs/unreadable_paths, ls and the folder view say what is missing, diff leaves it out). 2. "RE: Good job, buddy.": no
   body, a bare "spy", no attachment (subnode block overwritten); cross-reference search-index
   (space_and_earth.mp4) in a note. 3. (done 92f3e86: `explorer`). 4. raw search of free space only, for ext4 (32.8
   GB at 0.93 MB/s). 5. Google Drive sync parsers (sync_log, snapshot.db). 6. text-logs: `address` empty on sshd
