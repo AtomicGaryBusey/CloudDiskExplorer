@@ -4645,6 +4645,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "times, the volumes and the files it loaded")
     p.add_argument("path", nargs="*", metavar="PATH", help="a .pf file, or a folder for every .pf under it "
                                                            "(default /Windows/Prefetch)")
+    p.add_argument("--files", action="store_true",
+                   help="list the files each run loaded in a files column (by default only files_total counts them)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

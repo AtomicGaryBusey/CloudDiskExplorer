@@ -278,6 +278,16 @@ def test_the_prefetch_command(tmp_path, monkeypatch):
     assert [r["executable"] for r in one.rows] == ["NC.EXE"]
 
 
+def test_prefetch_counts_its_files_unless_asked_to_list_them(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 14: every row carried its whole files list (14 Hacking Case rows came to about
+    40 KB). files_total counts them; --files lists them."""
+    session = _session(tmp_path, monkeypatch, {"/Windows/Prefetch/NC.EXE-1A2B3C4D.pf": _scca(17)})
+    (row,) = ops.run_prefetch(session, types.SimpleNamespace(path=None), lambda m: None).rows
+    assert row["files"] is None and row["files_total"] > 0
+    (row,) = ops.run_prefetch(session, types.SimpleNamespace(path=None, files=True), lambda m: None).rows
+    assert row["files"] and len(row["files"]) == row["files_total"]
+
+
 # -- UserAssist ------------------------------------------------------------------------------------------
 
 UA7 = "{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}"

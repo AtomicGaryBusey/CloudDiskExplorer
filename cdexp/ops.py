@@ -1107,6 +1107,7 @@ def run_prefetch(session, opts, log) -> Result:
     log(f"reading {len(found)} prefetch file(s)")
     problems = []
 
+    with_files = bool(getattr(opts, "files", False))
     def rows():
         for path, row in sorted(found.items()):
             if (row["size"] or 0) > prefetch.MAX_PF:
@@ -1123,11 +1124,14 @@ def run_prefetch(session, opts, log) -> Result:
                    "volumes": [{"serial": v.serial, "created": cli._time_full(v.created_ns)
                                 if v.created_ns is not None else None, "device_path": v.device_path}
                                for v in pf.volumes],
-                   "files": pf.files, "files_total": pf.files_total, "file": path, "compressed": pf.compressed,
+                   "files": pf.files if with_files else None, "files_total": pf.files_total, "file": path,
+                   "compressed": pf.compressed,
                    "note": "; ".join(pf.notes) or None}
         result.summary.update(files=len(found), unreadable=len(problems))
         result.notes.append(f"{len(found)} prefetch file(s); times are UTC; run_times holds up to 8 (Windows 8 on), "
-                            f"most recent first; files lists at most {prefetch.MAX_FILES} per prefetch file")
+                            f"most recent first; "
+                            + (f"files lists at most {prefetch.MAX_FILES} per prefetch file" if with_files else
+                               "files_total counts the files each run loaded (--files lists them)"))
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 

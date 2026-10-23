@@ -60,7 +60,7 @@ KINDS = {
     "exif": (None, {"path": None, "format": "csv", "output": None}),
     "zipscan": (None, {"path": None, "offset": None, "length": None, "disk_offset": None, "format": "csv",
                        "output": None}),
-    "prefetch": (None, {"path": None, "format": "csv", "output": None}),
+    "prefetch": (None, {"path": None, "files": False, "format": "csv", "output": None}),
     "execution": (None, {"sources": None, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
@@ -329,6 +329,9 @@ class Analyses:
             path = body.get("path")
             body = dict(body, path=[path] if isinstance(path, str) and path else None if path == "" else path)
             opts["path"] = strings("path")
+            if not isinstance(body.get("files", False), bool):
+                raise ApiError(400, "files must be true or false", "bad_request")
+            opts["files"] = body.get("files") is True
         elif kind == "execution":
             opts["sources"] = strings("sources", set(ops.EXECUTION_SOURCES))
         elif kind == "dedup":
