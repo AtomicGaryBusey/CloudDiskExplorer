@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### text-logs: the remote address and user of login lines
+- **Fixed:** `address` was filled only for web access logs, empty on sshd lines that name the IP (the cdexp MCP
+  server's round 24). sshd's login and disconnect lines, PAM's `rhost=`/`user=`, "session opened for user" and sudo's
+  lines now give `address` and `user`, each from an exact form; "Server listening on" (the machine's own address)
+  and unknown forms stay empty. On the OSDFCon 2019 webserver's auth.log: 1,178 lines with an address.
+
 ### mail: recovered messages cross-referenced with Windows Search's index
 - **Added:** a message `mail` recovers from an OST's unused space is matched with the Outlook message Windows
   Search indexed with the same subject and sent (or received) time, within 1 s; its note names the item and what the

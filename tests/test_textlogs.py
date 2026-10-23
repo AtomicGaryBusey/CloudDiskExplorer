@@ -6,6 +6,8 @@ import struct
 import types
 import zoneinfo
 
+import pytest
+
 from cdexp import files, ops, textlogs
 from cdexp.index import Index
 
@@ -37,7 +39,7 @@ def test_boots_give_each_part_of_an_unrotated_file_its_year():
     textlogs.resolve(lines, BRUSSELS, notes)
     assert [ln.year for ln in lines] == [2016, 2016, 2016, 2019, 2019, None]
     assert _utc(lines[2]) == "2016-05-04T17:37:44+00:00"            # CEST, UTC+2
-    assert lines[4].fields == {"host": "web", "program": "sudo", "pid": None,
+    assert lines[4].fields == {"host": "web", "program": "sudo", "pid": None, "user": "alice",
                                "message": "   alice : TTY=pts/0 ; PWD=/tmp ; USER=root ; COMMAND=/usr/bin/vim /etc/passwd"}
     assert lines[3].year_from.startswith("a boot wtmp records at 2019-10-05") and lines[5].kind is None
     assert notes == set()
@@ -106,7 +108,46 @@ def test_the_command_reads_the_logs_with_the_volumes_zone_and_wtmp(tmp_path, mon
     assert {r["file"] for r in found} == {"/var/log/syslog", "/var/log/apache2/access.log"}   # dpkg.log is not one
     sudo = next(r for r in found if r["program"] == "sudo")
     assert sudo["time"] == "2019-10-05T11:05:47.0000000Z" and sudo["year_from"].startswith("a boot wtmp records")
+    login = next(r for r in found if r["program"] == "sshd")
+    assert (login["address"], login["user"], sudo["user"]) == ("192.0.2.5", "alice", "alice")
     assert any("Europe/Brussels" in n for n in result.notes)
     grep = ops.run_text_logs(session, types.SimpleNamespace(path=None, grep="vim /etc/passwd",
                                                             after="2019-01-01T00:00:00Z"), lambda m: None)
     assert [r["line"] for r in grep.rows] == [5]
+
+
+# The remote address and the user of login lines (the cdexp MCP server's round 24: `address` was empty on sshd lines
+# that name the IP). Each form below is one the OSDFCon 2019 webserver's auth.log holds (1,178 of its sshd lines get
+# an address), with documentation addresses.
+LOGIN_LINES = [
+    ("sshd", "Failed password for root from 192.0.2.7 port 51234 ssh2", "192.0.2.7", "root"),
+    ("sshd", "Failed password for invalid user admin from 192.0.2.7 port 51234 ssh2", "192.0.2.7", "admin"),
+    ("sshd", "Accepted password for vulnosadmin from 192.0.2.8 port 40000 ssh2", "192.0.2.8", "vulnosadmin"),
+    ("sshd", "message repeated 5 times: [ Failed password for root from 192.0.2.7 port 51234 ssh2]", "192.0.2.7",
+     "root"),
+    ("sshd", "error: maximum authentication attempts exceeded for root from 192.0.2.7 port 51234 ssh2 [preauth]",
+     "192.0.2.7", "root"),
+    ("sshd", "pam_unix(sshd:auth): authentication failure; logname= uid=0 euid=0 tty=ssh ruser= rhost=192.0.2.7  "
+             "user=root", "192.0.2.7", "root"),
+    ("sshd", "PAM 5 more authentication failures; logname= uid=0 euid=0 tty=ssh ruser= rhost=192.0.2.7  user=root",
+     "192.0.2.7", "root"),
+    ("sshd", "Connection closed by 192.0.2.9 [preauth]", "192.0.2.9", None),
+    ("sshd", "Received disconnect from 192.0.2.9: 11: disconnected by user", "192.0.2.9", None),
+    ("sshd", "Received disconnect from 2001:db8::5 port 22: 11: Bye Bye [preauth]", "2001:db8::5", None),
+    ("sshd", "Invalid user test from 192.0.2.10 port 4000", "192.0.2.10", "test"),
+    ("sshd", "Accepted publickey for bob from host.example.org port 22 ssh2: RSA SHA256:x", "host.example.org", "bob"),
+    ("sshd", "pam_unix(sshd:session): session opened for user vulnosadmin by (uid=0)", None, "vulnosadmin"),
+    ("sshd", "Disconnecting: Too many authentication failures for root [preauth]", None, "root"),
+    ("sshd", "Server listening on 0.0.0.0 port 22.", None, None),                     # its own address
+    ("login", "pam_unix(login:auth): authentication failure; logname=LOGIN uid=0 euid=0 tty=/dev/tty1 ruser= rhost=  "
+              "user=vulnosadmin", None, "vulnosadmin"),
+    ("sudo", "vulnosadmin : TTY=pts/0 ; PWD=/var/www/html ; USER=root ; COMMAND=/usr/bin/curl http://192.0.2.4/x",
+     None, "vulnosadmin"),                                                            # an IP in its command: not a host
+    ("cron", "pam_unix(cron:session): session opened for user root by (uid=0)", None, None),
+]
+
+
+@pytest.mark.parametrize("program, message, address, user", LOGIN_LINES)
+def test_login_lines_give_their_address_and_user(program, message, address, user):
+    (line,) = textlogs.parse(f"Oct  5 11:05:47 web {program}[1521]: {message}\n")
+    assert (line.fields.get("address"), line.fields.get("user")) == (address, user)

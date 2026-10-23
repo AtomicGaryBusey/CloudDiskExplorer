@@ -80,7 +80,8 @@ maintainer's (the project owner's) decision first.
   incomplete/unreadable_dirs/unreadable_paths, ls and the folder view say what is missing, diff leaves it out). 2. (done 2026-10-23: a
   recovered message's note names the Windows.edb item with its subject and sent time: "RE: Good job, buddy." is
   item 393, to spy.conspirator@nist.gov with space_and_earth.mp4; attachment_count empty when unknown). 3. (done 92f3e86: `explorer`). 4. raw search of free space only, for ext4 (32.8
-  GB at 0.93 MB/s). 5. Google Drive sync parsers (sync_log, snapshot.db). 6. text-logs: `address` empty on sshd
+  GB at 0.93 MB/s). 5. Google Drive sync parsers (sync_log, snapshot.db). 6. (done 2026-10-23: sshd, PAM and sudo
+  lines give address and user; 1,178 on the webserver's auth.log) text-logs: `address` empty on sshd
   lines that name the IP.
 - **The MCP server's real-world round 23 (2026-10-23; commits to 4aa141e in; 6 of 6 succeeded, no hallucinations in
   about 250 claims. doc-meta --recovered: 17 of 17 on rm#2 and rm#3, titles matching the key; mail: 18 messages, 4

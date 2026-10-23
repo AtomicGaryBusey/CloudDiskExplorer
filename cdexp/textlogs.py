@@ -138,7 +138,75 @@ def _program(rest: str) -> dict:
     found = PROGRAM.match(rest)
     if not found:
         return {"message": rest}
-    return {"program": found["prog"], "pid": int(found["pid"]) if found["pid"] else None, "message": found["msg"]}
+    out = {"program": found["prog"], "pid": int(found["pid"]) if found["pid"] else None, "message": found["msg"]}
+    out.update(message_fields(found["prog"], found["msg"]))
+    return out
+
+
+# The remote address and the user a login line names, by its exact form (OpenSSH's sshd, PAM, sudo); a line in no
+# known form leaves them empty. "Server listening on ADDRESS" is the machine's own address, not a remote one.
+REPEATED = re.compile(r"^message repeated \d+ times: \[ ?(?P<inner>.*)\]$")
+SSHD = [re.compile(p) for p in (
+    r"^(?:Accepted|Failed) \S+ for (?:invalid user |illegal user )?(?P<user>.+?) from (?P<addr>\S+) port \d+",
+    r"^error: maximum authentication attempts exceeded for (?:invalid user )?(?P<user>.+?) from (?P<addr>\S+) "
+    r"port \d+",
+    r"^(?:Invalid|Illegal) user (?P<user>.*?) from (?P<addr>\S+?)(?: port \d+|$)",
+    r"^(?:Connection (?:closed|reset) by|Received disconnect from|Disconnected from|Did not receive identification "
+    r"string from|Unable to negotiate with|Timeout before authentication for) (?:(?:invalid |authenticating )?user "
+    r"(?P<user>\S+) )?(?P<addr>\S+?):?(?: port \d+|: |$| \[preauth\])",
+    r"^reverse mapping checking getaddrinfo for \S+ \[(?P<addr>[^\]]+)\]",
+    r"session (?:opened|closed) for user (?P<user>\S+)",
+    r"^Disconnecting: Too many authentication failures for (?:invalid user )?(?P<user>\S+)",
+)]
+PAM_HOST = re.compile(r"\brhost=(?P<addr>\S+)")
+PAM_USER = re.compile(r"\buser=(?P<user>\S+)")
+SUDO = re.compile(r"^\s*(?P<user>\S+) : (?:[^;]*; )*TTY=")
+HOSTNAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}\.)+[A-Za-z0-9-]{1,63}$")
+
+
+def _address(text: str | None) -> str | None:
+    """An IP address (IPv4, IPv6, IPv6 with a zone) or a host name (sshd's UseDNS), else None."""
+    import ipaddress
+
+    if not text:
+        return None
+    text = text.strip("[]").rstrip(":")
+    try:
+        ipaddress.ip_address(text.split("%", 1)[0])
+        return text
+    except ValueError:
+        return text if HOSTNAME.match(text) else None
+
+
+def message_fields(program: str, message: str) -> dict:
+    """{"address": the remote host, "user": the account} where a login line names them, else {}."""
+    found = REPEATED.match(message)
+    if found:
+        message = found["inner"]
+    name = program.lower()
+    out: dict = {}
+    if name.startswith("sshd"):
+        for pattern in SSHD:
+            match = pattern.search(message)
+            if match:
+                groups = match.groupdict()
+                if groups.get("addr") is not None and _address(groups["addr"]):
+                    out["address"] = _address(groups["addr"])
+                if groups.get("user"):
+                    out["user"] = groups["user"]
+                break
+    if "rhost=" in message:                     # pam_unix and its kind, from any program
+        host = PAM_HOST.search(message)
+        if host and _address(host["addr"]):
+            out.setdefault("address", _address(host["addr"]))
+        user = PAM_USER.search(message)
+        if user:
+            out.setdefault("user", user["user"])
+    elif name == "sudo":
+        user = SUDO.match(message)
+        if user:
+            out["user"] = user["user"]
+    return out
 
 
 def assign_years(lines: list[Line], boots_local: list[tuple[datetime.datetime, str]], mtime_local, notes: set):

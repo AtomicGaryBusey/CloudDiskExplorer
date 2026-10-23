@@ -1796,6 +1796,14 @@ out for a syslog line), `year_from`, `kind` (`syslog`, `iso`, `apache-access`, `
 none of these forms), `host`, `program`, `pid`, `message`, and for an access log `address`, `user`, `request`,
 `status`, `size`, `referrer` and `agent`.
 
+For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd
+writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid user ...", "Connection closed by
+...", "Received disconnect from ...", sshd's "maximum authentication attempts exceeded", and "message repeated N
+times: [ ... ]" around any of them), PAM's `rhost=` and `user=` (from any program), PAM's "session opened for user",
+and sudo's own lines (`user` only). A line in no known form leaves them empty, and so does sshd's "Server listening
+on ADDRESS", which is the machine's own address. On the OSDFCon 2019 webserver's auth.log, 1,178 of 2,353 lines name
+a remote host, 1,145 of them 192.168.210.131.
+
 A classic syslog line (`Oct  5 11:05:47 host sshd[3156]: ...`) has no year and no zone. The zone is the volume's, as
 [`timezone`](#timezone) finds it (`/etc/localtime`, `/etc/timezone`). The year is worked out, and `year_from` says
 from what:
