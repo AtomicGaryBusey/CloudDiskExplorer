@@ -1426,7 +1426,22 @@ only in its unused space (65). Windows 10's index (the Africa DFIR 2021 desktop,
 dates and sizes little-endian (`desktop.ini`'s 504 bytes and 2021-04-25 17:57:46 as `stat` gives them) and its text
 plain.
 
-## 67. Open questions
+## 67. A deleted OST message's body and recipients, through stale node pages (2026-10-23)
+
+The four messages section 65 recovers had no recipients, attachments or HTML body: those are in subnode blocks
+their property block does not lead to. In the OST (version 36), each block ends with a 24-byte footer (stored size,
+signature, CRC, BID, 2, inflated size, zero; libpff's format document), in 512-byte steps: a scan of every 512-byte
+boundary finds 492 blocks, among them the "It's me" property block at 0x61000, BID 0x4b70 (1,050 bytes stored, 2,780
+inflated, as its zlib stream gives). The node B-tree's 4 KiB pages (type 0x81 at offset 4072) are written anew on each
+change, and 21 leaf-page copies remain: five of them hold the entry nid 0x2015e4, bidData 0x4b70, bidSub 0x4b36,
+parent 0x21c2. Block 0x4b36 is the message's subnode list: the recipient table (0x692), an HTML body (nid 0x847f,
+2,206 bytes) and two tables of node type 0x16, which [MS-PST] does not name. Its recipient table's rows are 118 bytes
+(rgib[TCI_bm] is the row size; the cell-existence bitmap runs from rgib[TCI_1b]). Three of the four recovered
+messages' chains are whole: "It's me" (Sent Items, by the folder ID libpff gives the live folder), "RE: Last request"
+of 13:30 (Deleted Items) and "Watch out!" (Inbox), each with its recipient's SMTP address and body; "RE: Good job,
+buddy." names subnode block 0x3d6e, which is gone (the search index, 66, names its attachment, space_and_earth.mp4).
+
+## 68. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

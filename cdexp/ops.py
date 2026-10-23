@@ -1974,7 +1974,8 @@ def run_mail(session, opts, log) -> Result:
                     items, notes = dbx.read(data, path.rsplit("/", 1)[-1][:-4], bodies)
                 else:
                     store, items, notes = mailstore.read(data, bodies=bodies)
-                    carved = pstcarve.as_messages(pstcarve.unaccounted(pstcarve.read(data, notes), items), bodies)
+                    carved = pstcarve.as_messages(pstcarve.unaccounted(pstcarve.read(data, notes), items), bodies,
+                                                  store.get("folders"))
                     if carved:
                         mailstore.resolve_exchange(items + carved, notes)
                         notes.append(f"{len(carved)} message(s) recovered from the store's unused space, folder "

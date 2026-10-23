@@ -98,9 +98,9 @@ def _records(heap: Heap, hid: int, size: int, depth: int = 0):
         yield raw[at:at + size]
 
 
-def properties(heap: Heap) -> dict:
+def properties(heap: Heap, subnode=None) -> dict:
     """{property id: (type, value or None, where)} of a property context: where is "heap" or "subnode" (a value kept
-    in a subnode, which this block alone cannot reach)."""
+    in a subnode: read through `subnode(nid)` when given, else None)."""
     header = heap.get(heap.user_root)
     if header is None or len(header) < 8 or header[0] != BTH_SIGNATURE:
         raise ValueError("no BTH header")
@@ -132,6 +132,11 @@ def properties(heap: Heap) -> dict:
                 found[ident] = (kind, value & ((1 << (8 * FIXED_INLINE[kind])) - 1), "heap")
                 continue
             data = heap.get(value)
+            if data is None and value & 0x1F and subnode is not None:
+                data = subnode(value)
+                if data is not None:
+                    found[ident] = (kind, _decode(kind, data), "subnode")
+                    continue
             if data is None:
                 found[ident] = (kind, None, "subnode" if value & 0x1F else "another block")
                 continue
@@ -157,6 +162,198 @@ def _subject(text):
     if isinstance(text, str) and len(text) >= 2 and text[0] == "\x01":
         return text[2:]
     return text
+
+
+# -- the store's own maps, live and stale: which block a BID names, which node a block is (OST version 36) --------
+
+FOOTER = struct.Struct("<HHIQHHI")     # a 4 KiB OST block's last 24 bytes: size, signature, CRC, BID, 2, inflated, 0
+NODE_ENTRY = struct.Struct("<QQQI")    # a node B-tree leaf entry: nid, bidData, bidSub, nidParent
+MAX_VALUE = 16 << 20                   # bytes of a value read from a subnode
+MAX_TOTAL_VALUES = 256 << 20           # and in all, for every recovered message
+MAX_SUBNODES = 4096
+MAX_ROWS = 4096
+NID_RECIPIENTS, NID_ATTACHMENTS = 0x692, 0x671
+PR_BODY, PR_HTML, PR_RTF_COMPRESSED, PR_DISPLAY_NAME = 0x1000, 0x1013, 0x1009, 0x3001
+
+
+class Store:
+    """A 4 KiB OST's blocks by BID, found by their footers wherever they are (in use or not), and its node B-tree's
+    leaf entries, from every copy of every node page the file still holds: what libpff's format document describes
+    for Outlook 2013's OST (version 36). A deleted message's own node entry is gone from the live tree, but older
+    copies of the page that held it often remain."""
+
+    def __init__(self, data: bytes, notes: list):
+        self.data, self.notes = data, notes
+        self.blocks: dict = {}         # bid -> (start, stored size, inflated size)
+        self.at: dict = {}             # start -> bid
+        self.nodes: dict = {}          # bidData -> (nid, bidSub, parent nid)
+        self.by_nid: dict = {}         # nid (32 bits) -> bidData
+        self.inflated = 0
+        self.values = 0                # bytes read through subnodes, against MAX_TOTAL_VALUES
+        if len(data) < 12 or _u16(data, 10) != 36:
+            return
+        for end in range(1024, len(data) + 1, 512):
+            size, _, _, bid, two, inflated, zero = FOOTER.unpack_from(data, end - 24)
+            if two != 2 or zero or not size or size + 24 > 65536 or inflated > 65536:
+                continue
+            start = end - (size + 24 + 511) // 512 * 512
+            if start >= 0:
+                self.blocks.setdefault(bid, (start, size, inflated))
+                self.at.setdefault(start, bid)
+        for page in range(0, len(data) - 4096 + 1, 512):
+            if data[page + 4072] != 0x81 or data[page + 4073] != 0x81:
+                continue
+            count, most, size, level = struct.unpack_from("<HHBB", data, page + 4056)
+            if level or size != 32 or count > most or count * size > 4056:
+                continue
+            for i in range(count):
+                nid, bid_data, bid_sub, parent = NODE_ENTRY.unpack_from(data, page + 32 * i)
+                self.nodes.setdefault(bid_data, (nid & 0xFFFFFFFF, bid_sub, parent))
+                self.by_nid.setdefault(nid & 0xFFFFFFFF, bid_data)
+
+    def block(self, bid: int) -> bytes | None:
+        """A block's data, inflated when it is compressed (bounded)."""
+        found = self.blocks.get(bid)
+        if found is None:
+            return None
+        start, size, inflated = found
+        raw = self.data[start:start + size]
+        if inflated == size:
+            return raw
+        if self.inflated > MAX_TOTAL_INFLATED:
+            return None
+        try:
+            out = zlib.decompressobj().decompress(raw, inflated)
+        except zlib.error:
+            return None
+        self.inflated += len(out)
+        return out
+
+    def value(self, bid: int) -> bytes | None:
+        """A data block, or the blocks an XBLOCK lists, joined (one level; [MS-PST] 2.2.2.8.3.2)."""
+        if self.values >= MAX_TOTAL_VALUES:
+            return None
+        block = self.block(bid)
+        if block is None or not bid & 2 or len(block) < 8 or block[0] != 0x01:
+            self.values += len(block or b"")
+            return block
+        count, total = _u16(block, 2), _u32(block, 4)
+        out = bytearray()
+        for i in range(min(count, (len(block) - 8) // 8)):
+            part = self.block(struct.unpack_from("<Q", block, 8 + 8 * i)[0])
+            if part is None or len(out) >= MAX_VALUE or self.values + len(out) >= MAX_TOTAL_VALUES:
+                return None
+            out += part
+        self.values += len(out)
+        return bytes(out[:min(total, MAX_VALUE)])
+
+    def subnodes(self, bid_sub: int) -> dict:
+        """{nid (32 bits): (bidData, bidSub)} of a subnode B-tree (SL and SI blocks, [MS-PST] 2.2.2.8.3.3)."""
+        found: dict = {}
+        stack = [bid_sub]
+        while stack and len(found) < MAX_SUBNODES:
+            block = self.block(stack.pop())
+            if block is None or len(block) < 8 or block[0] != 0x02:
+                continue
+            level, count = block[1], _u16(block, 2)
+            size = 24 if level == 0 else 16
+            for i in range(min(count, (len(block) - 8) // size)):
+                nid, bid = struct.unpack_from("<QQ", block, 8 + size * i)
+                if level == 0:
+                    found[nid & 0xFFFFFFFF] = (bid, struct.unpack_from("<Q", block, 8 + size * i + 16)[0])
+                elif len(stack) < MAX_SUBNODES:
+                    stack.append(bid)
+        return found
+
+
+def table(heap: Heap, subnode=None) -> list[dict]:
+    """A table context's rows ([MS-PST] 2.3.4): {property id: value} each, its variable values from the heap or
+    through `subnode(nid)`."""
+    info = heap.get(heap.user_root)
+    if info is None or len(info) < 22 or info[0] != 0x7C:
+        raise ValueError("not a table context")
+    columns = info[1]
+    ends = struct.unpack_from("<4H", info, 2)
+    rows_at = _u32(info, 14)
+    described = []
+    for i in range(columns):
+        at = 22 + 8 * i
+        if at + 8 > len(info):
+            break
+        tag, offset, size, bit = struct.unpack_from("<IHBB", info, at)
+        described.append((tag >> 16, tag & 0xFFFF, offset, size, bit))
+    matrix = heap.get(rows_at) if not rows_at & 0x1F else (subnode(rows_at) if subnode else None)
+    if not matrix:
+        return []
+    width = ends[3]                 # rgib[TCI_bm]: where the cell-existence bitmap ends, so the row's size
+    if width <= 0 or ends[2] > width:
+        return []
+    rows = []
+    for at in range(0, min(len(matrix), width * MAX_ROWS) - width + 1, width):
+        row, present = {}, matrix[at + ends[2]:at + width]          # the bitmap: from rgib[TCI_1b]
+        for ident, kind, offset, size, bit in described:
+            if bit // 8 >= len(present) or not present[bit // 8] & (0x80 >> (bit % 8)) or offset + size > width:
+                continue
+            raw = matrix[at + offset:at + offset + size]
+            if kind in FIXED_INLINE or kind in (PT_INT64, PT_TIME) and size == 8:
+                number = int.from_bytes(raw, "little")
+                row[ident] = _decode(kind, raw) if kind == PT_TIME else number
+                continue
+            hnid = int.from_bytes(raw[:4], "little")
+            data = heap.get(hnid) if not hnid & 0x1F else (subnode(hnid) if subnode else None)
+            if data is not None:
+                row[ident] = _decode(kind, data)
+        rows.append(row)
+    return rows
+
+
+def reader(store: Store, bid_sub: int):
+    """subnode(nid) over a node's subnode B-tree: the value's bytes, or None."""
+    tree = store.subnodes(bid_sub) if bid_sub else {}
+
+    def subnode(nid):
+        found = tree.get(nid & 0xFFFFFFFF)
+        return store.value(found[0]) if found else None
+    return tree, subnode
+
+
+def node_parts(store: Store, bid: int) -> dict:
+    """What a message's node still leads to: its body, recipients, attachments and folder, as far as the blocks are
+    there. {} when no node entry names the block."""
+    node = store.nodes.get(bid)
+    if node is None:
+        return {}
+    nid, bid_sub, parent = node
+    parts: dict = {"nid": nid, "parent": parent, "missing": []}
+    if bid_sub and bid_sub not in store.blocks:
+        parts["missing"].append("its subnode block (overwritten)")
+        return parts
+    tree, subnode = reader(store, bid_sub)
+    parts["subnode"] = subnode
+    for which, nid_table, key in (("recipients", NID_RECIPIENTS, "recipients"),
+                                  ("attachments", NID_ATTACHMENTS, "attachments")):
+        entry = tree.get(nid_table)
+        if entry is None:
+            continue
+        data = store.value(entry[0])
+        if data is None:
+            parts["missing"].append(f"its {which} table's block")
+            continue
+        try:
+            heap = Heap(data)
+            inner = reader(store, entry[1])[1] if entry[1] else subnode
+            parts[key] = table(heap, inner)
+        except (ValueError, struct.error):
+            parts["missing"].append(f"its {which} table (damaged)")
+    folder_bid = store.by_nid.get(parent)
+    folder = store.block(folder_bid) if folder_bid is not None else None
+    if folder is not None:
+        try:
+            name = properties(Heap(folder)).get(PR_DISPLAY_NAME, (None, None, None))[1]
+            parts["folder"] = name if isinstance(name, str) else None
+        except (ValueError, struct.error):
+            pass
+    return parts
 
 
 def blocks(data: bytes, notes: list):
@@ -217,6 +414,7 @@ def read(data: bytes, notes: list) -> list[dict]:
         notes.append(f"the store's blocks are encrypted (bCryptMethod {data[0x201]}): its unused space is not scanned")
         return []
     found, hidden = [], 0
+    store = Store(data, notes)
     for at, how, block in blocks(data, notes):
         try:
             heap = Heap(block)
@@ -225,6 +423,12 @@ def read(data: bytes, notes: list) -> list[dict]:
             props = properties(heap)
         except (ValueError, struct.error):
             continue
+        parts = node_parts(store, store.at.get(at)) if at in store.at else {}
+        if parts.get("subnode"):
+            try:
+                props = properties(heap, parts["subnode"])
+            except (ValueError, struct.error):
+                pass
         message_class = props.get(0x001A, (None, None, None))[1]
         if not isinstance(message_class, str) or not message_class.upper().startswith("IPM."):
             continue
@@ -232,7 +436,11 @@ def read(data: bytes, notes: list) -> list[dict]:
             hidden += 1
             continue
         row = {"offset": at, "how": how, "subnodes": sorted(MESSAGE.get(i, f"0x{i:04X}") for i, (_, v, where)
-                                                              in props.items() if v is None and i in MESSAGE)}
+                                                              in props.items() if v is None and i in MESSAGE),
+               "node": parts.get("nid"), "parent": parts.get("parent"), "folder": parts.get("folder"), "recipients": parts.get("recipients"),
+               "attachments": parts.get("attachments"), "missing": parts.get("missing", []),
+               "html": props.get(PR_HTML, (None, None, None))[1],
+               "rtf": props.get(PR_RTF_COMPRESSED, (None, None, None))[1]}
         for ident, name in MESSAGE.items():
             value = props.get(ident, (None, None, None))[1]
             row[name] = _subject(value) if name == "subject" else value
@@ -243,29 +451,68 @@ def read(data: bytes, notes: list) -> list[dict]:
     return found
 
 
-def as_messages(carved: list[dict], bodies: bool = False) -> list[dict]:
-    """Carved messages in the shape mailstore gives live ones."""
+RECIPIENT_TYPES = {1: "to", 2: "cc", 3: "bcc"}
+
+
+def _recipients(rows) -> list[dict]:
+    """A recipient table's rows as mailstore gives them: name, address (SMTP where kept), type, Exchange DN."""
+    out = []
+    for row in rows or []:
+        smtp, email = row.get(0x39FE), row.get(0x3003)
+        kind = row.get(0x3002)
+        entry = {"name": row.get(0x3001) if isinstance(row.get(0x3001), str) else None,
+                 "address": smtp if isinstance(smtp, str) and smtp else email if isinstance(email, str) else None,
+                 "type": RECIPIENT_TYPES.get(row.get(0x0C15))}
+        if isinstance(email, str) and email != entry["address"] and (kind == "EX" or email.startswith("/")):
+            entry["exchange_dn"] = email
+        if any(entry.values()):
+            out.append(entry)
+    return out
+
+
+def _attachments(rows) -> list[dict]:
+    out = []
+    for row in rows or []:
+        name = next((row[k] for k in (0x3707, 0x3704, 0x3001) if isinstance(row.get(k), str) and row[k]), None)
+        size = row.get(0x0E20)
+        out.append({"name": name, "size": size if isinstance(size, int) else None})
+    return out
+
+
+def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None = None) -> list[dict]:
+    """Carved messages in the shape mailstore gives live ones; `folders` names the live folders by node ID."""
+    from . import mailstore
+
     out = []
     for m in carved:
         email, smtp = m.get("sender_email"), m.get("sender_smtp") or m.get("sent_representing_smtp")
-        body = m.get("body") if isinstance(m.get("body"), str) else None
-        missing = [name for name in m.get("subnodes") or [] if name in ("body", "display_to", "subject")]
-        if body is None and "body" not in missing:
-            missing.append("body")
+        body = m.get("body") if isinstance(m.get("body"), str) and m.get("body") else None
+        form = "plain" if body is not None else None
+        if body is None and isinstance(m.get("html"), (bytes, bytearray)) and m["html"]:
+            body, form = mailstore.html_text(bytes(m["html"])), "html"
+        missing = [name for name in m.get("subnodes") or [] if name in ("display_to", "subject")]
+        missing += m.get("missing") or []
+        if body is None and not any("subnode block" in x for x in missing):
+            missing.append("body" + (" (kept as compressed RTF, not read here)" if m.get("rtf") else ""))
+        folder = m.get("folder") or (folders or {}).get(m.get("parent"))
         out.append({"folder": "(unused space)", "orphan": True, "identifier": None, "subject": m.get("subject"),
                     "sender": m.get("sender") or m.get("sent_representing"), "sender_address": smtp or email,
                     "sender_exchange_dn": email if email and email != smtp and email.startswith("/") else None,
-                    "display_to": m.get("display_to"), "display_cc": m.get("display_cc"), "recipients": [],
+                    "display_to": m.get("display_to"), "display_cc": m.get("display_cc"),
+                    "recipients": _recipients(m.get("recipients")),
                     "delivered": m.get("delivered"), "submitted": m.get("submitted"), "created": m.get("created"),
                     "modified": m.get("modified"), "conversation_topic": m.get("conversation_topic"),
-                    "attachments": [], "body_format": "plain" if body is not None else None,
+                    "attachments": _attachments(m.get("attachments")), "body_format": form,
                     "body_length": len(body) if body is not None else None,
                     "body_preview": " ".join(body[:480].split())[:120] or None if body is not None else None,
                     "body": body if bodies else None,
                     "note": f"recovered from the store's unused space: the block at offset {m['offset']} "
                             f"({m['how']}), which no folder points to (a message deleted, or an older copy of one); "
-                            f"{m.get('message_class')}" + (f"; not in this block: {', '.join(missing)}" if missing
-                                                           else "")})
+                            f"{m.get('message_class')}"
+                            + (f"; in {folder} when the stale node entry that names it was written" if folder else "")
+                            + ("; its recipients, attachments and body from its subnodes, found through a stale copy "
+                               "of the node B-tree" if m.get("node") and not m.get("missing") else "")
+                            + (f"; not recovered: {', '.join(missing)}" if missing else "")})
     return out
 
 

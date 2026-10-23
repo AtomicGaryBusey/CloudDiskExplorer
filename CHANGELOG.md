@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: recovered messages' bodies, recipients, attachments and folders
+- **Added:** a message `mail` recovers from an OST's unused space (version 36) gets its recipients (with SMTP
+  addresses), attachment names and sizes, and its body (plain, or HTML as text) from its subnode blocks, and the
+  folder it was in. Every block is found by its footer, and the message's node entry in an older copy of a node
+  B-tree page that still remains; the note says what could not be recovered. Bounded in all bytes read. On the
+  Data Leakage PC's OST three of the four recovered messages come back whole (the cdexp MCP server's round 23).
+
 ### search-index: Windows Search's index
 - **Added:** `cdexp search-index` and the `search-index` analysis (feature `search-index`, GUI Windows artifacts ▸
   Search index…): every item Windows.edb holds (files, Outlook messages and attachments, IE history, Sticky Notes,

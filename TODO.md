@@ -77,9 +77,9 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's real-world round 23 (2026-10-23; commits to 4aa141e in; 6 of 6 succeeded, no hallucinations in
   about 250 claims. doc-meta --recovered: 17 of 17 on rm#2 and rm#3, titles matching the key; mail: 18 messages, 4
   from the OST's unused space, sent mail with from/to, 15 of the key's 16 (the 16th, "No problem", is only in
-  Windows.edb); prefetch 330 s with progress, was about 8 minutes).** Ranked: 1. mail from unused space: 3 of 4
-  have no body preview, and no recipient rows or attachments (they are in other blocks: needs the store's block
-  index, or matching subnode blocks by their BIDs). 2. (done 2026-10-23: `search-index`, Windows.edb on Windows 7
+  Windows.edb); prefetch 330 s with progress, was about 8 minutes).** Ranked: 1. (done 2026-10-23: bodies, recipients, attachments and
+  folders through stale node B-tree pages; 3 of 4 whole, the 4th's subnode block written over. Not done: PST
+  version 23, whose 512-byte pages and 16-byte block trailers differ, and compressed RTF bodies). 2. (done 2026-10-23: `search-index`, Windows.edb on Windows 7
   and 10; the "No problem" message. Not done: Windows 11's SQLite Windows.db; the database's transaction logs). 3. Explorer MRU keys: WordWheelQuery (the key's
   "secret" search), and the CD burning setting. 4. Sticky Notes (StickyNotes.snt, an OLE file: cfb_streams can read
   it). 5. a generic SQLite row reader. 6. diff: hashes on moved rows, and noise counted apart. 7. ext-deleted

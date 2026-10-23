@@ -1933,12 +1933,17 @@ A PST or OST's unused space is searched too: every data block it still holds, co
 most blocks zlib-compressed) or as stored, that is a message's property context, decoded as [MS-PST] lays it out.
 A message no live one accounts for (by subject and creation or submit time) is listed in the folder
 `(unused space)`, `orphan` true, its `note` naming the block's offset: a message deleted, or an older copy of one.
-Its subject, sender, To and Cc lines and times come from that block; its recipient rows, attachments and a body too
-large for the block are kept in other blocks, which it no longer leads to, and the note says which are missing.
+Its subject, sender, To and Cc lines and times come from that block. Its recipient rows, attachments and a body too
+large for the block are kept in subnode blocks: in Outlook 2013's OST (version 36) they are found through the node
+B-tree, whose pages are written anew on each change, so an older copy of a page often still names the deleted
+message's node, its subnode block and its folder. Every block is found by the footer at its end (its BID), so the
+chain is followed wherever the blocks are; the note says where the message was when that copy was written, and what
+could not be recovered (a subnode block written over).
 Outlook's own hidden items (configuration, navigation links) are counted, not listed. A store whose blocks are
 encrypted (usual in a PST) is not searched, and a note says so. On the Data Leakage PC's OST this finds four
-messages libpff does not list: "It's me" (iaman to spy, submitted 2015-03-23 20:38:47 UTC), "Watch out!" (spy to
-iaman, with its text), and replies to "Good job, buddy." and "Last request".
+messages libpff does not list: "It's me" (iaman to spy, submitted 2015-03-23 20:38:47 UTC, in Sent Items, its HTML
+body with its links), "Watch out!" (spy to iaman, Inbox), and replies to "Last request" (its body: "Stop it! ...")
+and "Good job, buddy." (whose subnode block was written over), each with its recipients' addresses.
 `body_format` says which form the message keeps
 it in (`plain`, `html` or `rtf`, the first it has; Outlook often keeps only HTML), and `body_length` and
 `body_preview` give its text's length and first 120 characters. HTML and RTF are turned into text: tags, styles and

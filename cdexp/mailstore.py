@@ -328,11 +328,15 @@ def _walk(store, emit, bodies: bool = False) -> None:
     """Every message of every folder (bounded), then the orphan items."""
     counts = {"messages": 0, "folders": 0}
     stack = [(_call(store, "get_root_folder"), "", 0)]
+    folders: dict = {}
     while stack:
         folder, path, depth = stack.pop()
         if folder is None or counts["folders"] >= MAX_FOLDERS:
             continue
         counts["folders"] += 1
+        identifier = _call(folder, "identifier")
+        if isinstance(identifier, int):
+            folders[identifier & 0xFFFFFFFF] = path or "/"
         for i in range(_call(folder, "number_of_sub_messages", 0) or 0):
             if counts["messages"] >= MAX_MESSAGES:
                 emit({"note": f"more than {MAX_MESSAGES} messages: the rest are not listed"})
@@ -351,6 +355,7 @@ def _walk(store, emit, bodies: bool = False) -> None:
                     continue
                 subs.append((sub, f"{path}/{_text(_call(sub, 'name'), 512) or '(unnamed)'}", depth + 1))
             stack.extend(reversed(subs))
+    emit({"folders": {str(k): v for k, v in folders.items()}})   # node IDs: a recovered message's folder by its parent
     orphans = _call(store, "number_of_orphan_items", 0) or 0
     for i in range(min(orphans, MAX_MESSAGES)):
         try:
@@ -443,6 +448,8 @@ def read(data: bytes, timeout: int = TIMEOUT, bodies: bool = False) -> tuple[dic
             continue
         if "store" in row:
             store = row["store"]
+        elif "folders" in row:
+            store["folders"] = {int(k): v for k, v in row["folders"].items() if str(k).isdigit()}
         elif "error" in row:
             raise MailstoreError(row["error"])
         elif "note" in row:

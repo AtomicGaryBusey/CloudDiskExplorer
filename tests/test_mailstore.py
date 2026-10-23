@@ -73,7 +73,9 @@ def test_messages_folders_and_orphans():
                                                                                   sender_name=None)].__getitem__)
     rows = []
     mailstore._walk(store, rows.append)
-    message, deleted = rows
+    (folders,) = [r for r in rows if "folders" in r]          # node IDs, for a recovered message's folder
+    assert folders == {"folders": {}}                          # these fake folders have no identifier
+    message, deleted = [r for r in rows if "folders" not in r]
     assert message["folder"] == "/Root - Mailbox/IPM_SUBTREE/Inbox" and not message["orphan"]
     assert message["header_from"] == "spy <spy.conspirator@nist.gov>" and message["header_date_utc"] == \
         "2015-03-23T19:26:23Z"

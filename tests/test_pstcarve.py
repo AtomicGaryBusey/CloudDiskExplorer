@@ -105,7 +105,7 @@ def test_recovered_messages_reach_mail_with_their_sender_resolved(monkeypatch):
     recovered = next(r for r in rows if r["folder"] == "(unused space)")
     assert recovered["orphan"] and recovered["subject"] == "It's me"
     assert (recovered["from"], recovered["to"]) == ("iaman <iaman@x>", "spy")     # the DN put as its SMTP address
-    assert recovered["submitted"].startswith("2015-03-23T19:26:23") and "not in this block: body" in recovered["note"]
+    assert recovered["submitted"].startswith("2015-03-23T19:26:23") and "not recovered: body" in recovered["note"]
     assert any("1 message(s) recovered from the store's unused space" in n for n in result.notes)
 
 
@@ -207,3 +207,110 @@ def test_input_is_fed_in_slices_not_copied_whole(monkeypatch):
     found = list(pstcarve.blocks(store((block, True)) + noise, []))
     assert [how for _, how, _ in found] == ["compressed"]
     assert fed and max(fed) <= pstcarve.INPUT_STEP
+
+
+# -- a deleted message's subnodes, through a stale node B-tree page (OST version 36) --------------------------------
+
+def heap_block(client: int, items: list[bytes]) -> bytes:
+    """A heap-on-node of `client` (0xBC, 0x7C) whose allocations are `items` (HIDs 1, 2, ...); the user root is HID 1."""
+    body, offsets = b"", [12]
+    for item in items:
+        body += item
+        offsets.append(12 + len(body))
+    header = struct.pack("<HBBI", 12 + len(body), pstcarve.HN_SIGNATURE, client, 1 << 5) + bytes(4)
+    return header + body + struct.pack(f"<HH{len(offsets)}H", len(items), 0, *offsets)
+
+
+def recipient_table(rows: list[tuple[str, str, int]]) -> bytes:
+    """A table context of (display name, SMTP address, recipient type) rows: three 4-byte columns, then the
+    cell-existence bitmap."""
+    strings, matrix = [], b""
+    for name, smtp, kind in rows:
+        hids = []
+        for text in (name, smtp):
+            strings.append(text.encode("utf-16-le"))
+            hids.append((2 + len(strings)) << 5)                   # HIDs 1 and 2 are TCINFO and the rows
+        matrix += struct.pack("<III", hids[0], hids[1], kind) + bytes([0xE0])   # all three present
+    columns = [(0x3001, pstcarve.PT_STRING, 0, 0), (0x39FE, pstcarve.PT_STRING, 4, 1), (0x0C15, pstcarve.PT_INT32, 8, 2)]
+    info = struct.pack("<BB4HIII", 0x7C, len(columns), 12, 12, 12, 13, 0, 2 << 5, 0)
+    info += b"".join(struct.pack("<IHBB", kind | ident << 16, offset, 4, bit) for ident, kind, offset, bit in columns)
+    return heap_block(0x7C, [info, matrix] + strings)
+
+
+def sl_block(entries: list[tuple[int, int]]) -> bytes:
+    return struct.pack("<BBHI", 0x02, 0, len(entries), 0) + b"".join(struct.pack("<QQQ", nid, bid, 0)
+                                                                     for nid, bid in entries)
+
+
+def node_page(entries: list[tuple[int, int, int, int]]) -> bytes:
+    page = bytearray(4096)
+    for i, (nid, bid_data, bid_sub, parent) in enumerate(entries):
+        struct.pack_into("<QQQI", page, 32 * i, nid, bid_data, bid_sub, parent)
+    struct.pack_into("<HHBB", page, 4056, len(entries), 126, 32, 0)
+    page[4072] = page[4073] = 0x81
+    return bytes(page)
+
+
+def ost4k(blocks: list[tuple[int, bytes, bool]], pages: list[bytes]) -> bytes:
+    """An OST version 36: a header, node pages at 4 KiB boundaries, then each block in 512-byte steps with its
+    footer (stored size, signature, CRC, BID, 2, inflated size, 0); compressed with zlib where asked."""
+    out = bytearray(b"!BDN" + bytes(4) + b"SO" + struct.pack("<H", 36) + bytes(4096 - 12))
+    for page in pages:
+        out += page
+    for bid, data, compressed in blocks:
+        stored = zlib.compress(data) if compressed else data
+        size = (len(stored) + 24 + 511) // 512 * 512
+        out += stored + bytes(size - len(stored) - 24) + struct.pack("<HHIQHHI", len(stored), 0, 0, bid, 2,
+                                                                         len(data), 0)
+    return bytes(out + bytes(512))
+
+
+HTML = b"<html><body><p>Use links below, <b>here</b>.</p></body></html>"
+
+
+def deleted_message(*, with_sl=True):
+    props = {0x001A: (pstcarve.PT_STRING, "IPM.Note"), 0x0037: (pstcarve.PT_STRING, "\x01\x00It's me"),
+             0x0C1A: (pstcarve.PT_STRING, "iaman"), 0x0039: (pstcarve.PT_TIME, FT), 0x3007: (pstcarve.PT_TIME, FT),
+             0x1013: ("subnode", None)}                              # its HTML body in a subnode
+    msg = property_block(props).replace(struct.pack("<HHI", 0x1013, pstcarve.PT_STRING, 0x2B),
+                                         struct.pack("<HHI", 0x1013, pstcarve.PT_BINARY, 0x847F))
+    blocks = [(0x4B70, msg, True), (0x4A40, HTML, False),
+              (0x4AE8, recipient_table([("spy", "spy@example.org", 1)]), True)]
+    if with_sl:
+        blocks.append((0x4B36, sl_block([(0x692, 0x4AE8), (0x847F, 0x4A40)]), False))
+    return ost4k(blocks, [node_page([(0x2015E4, 0x4B70, 0x4B36, 0x21C2)])])
+
+
+def test_a_deleted_messages_body_and_recipients_come_through_a_stale_node_page():
+    found = [m for m in pstcarve.read(deleted_message(), []) if m["subject"] == "It's me"]
+    assert len(found) == 1
+    m = found[0]
+    assert (m["node"], m["parent"], m["missing"]) == (0x2015E4, 0x21C2, [])
+    assert m["html"] == HTML
+    (out,) = pstcarve.as_messages([m], bodies=True, folders={0x21C2: "/Top/Sent Items"})
+    assert out["recipients"] == [{"name": "spy", "address": "spy@example.org", "type": "to"}]
+    assert out["body_format"] == "html" and "Use links below" in out["body"]
+    assert "in /Top/Sent Items when the stale node entry" in out["note"] and "not recovered" not in out["note"]
+
+
+def test_an_overwritten_subnode_block_is_named():
+    (m,) = [m for m in pstcarve.read(deleted_message(with_sl=False), []) if m["subject"] == "It's me"]
+    (out,) = pstcarve.as_messages([m])
+    assert out["recipients"] == [] and out["body"] is None
+    assert "not recovered: its subnode block (overwritten)" in out["note"]
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_damaged_maps_do_not_raise(seed):
+    rnd = random.Random(seed)
+    data = bytearray(deleted_message())
+    for _ in range(rnd.randrange(1, 40)):
+        data[rnd.randrange(16, len(data))] = rnd.randrange(256)
+    for m in pstcarve.read(bytes(data), []):
+        pstcarve.as_messages([m])
+
+
+def test_values_read_through_subnodes_are_bounded_in_all(monkeypatch):
+    monkeypatch.setattr(pstcarve, "MAX_TOTAL_VALUES", 10)
+    (m,) = [m for m in pstcarve.read(deleted_message(), []) if m["subject"] == "It's me"]
+    assert m["html"] is None                      # the budget was spent before the body could be read
