@@ -818,6 +818,75 @@ def run_exif(session, opts, log) -> Result:
     return result
 
 
+# -- zipscan ---------------------------------------------------------------------------------------------
+
+def run_zipscan(session, opts, log) -> Result:
+    """ZIP records found by their signatures (zipscan.py) in a file of the volume or a byte range of it, or with
+    disk_offset in a byte range of the disk: one row per member (local header, central entry or both, paired) and one
+    per end record. Offsets in the rows are the file's, or the disk's."""
+    from . import files, rawread, zipscan
+
+    def number(value, what):
+        if value is None or value == "":
+            return None
+        try:
+            return rawread.parse_number(value, what)
+        except ValueError as exc:
+            raise SystemExit(str(exc))
+
+    path = getattr(opts, "path", None) or None
+    offset, length = number(getattr(opts, "offset", None), "the offset"), number(getattr(opts, "length", None),
+                                                                                 "the length")
+    disk_offset = number(getattr(opts, "disk_offset", None), "the disk offset")
+    if path and disk_offset is not None:
+        raise SystemExit("give a PATH (with --offset into it), or --disk-offset without one, not both")
+    if path:
+        entries = session.index.lookup_all(path, case_insensitive=session.case_insensitive)
+        if not entries:
+            raise SystemExit(f"not found: {cli._printable(path)}")
+        entry = entries[0]          # a live entry before a deleted one at the same path
+        if entry["kind"] != "file":
+            raise SystemExit(f"{cli._printable(path)} is not a file")
+        try:
+            fh, _, _ = files.open_entry(session.volume, entry)
+        except Exception as exc:
+            raise SystemExit(f"{cli._printable(path)} could not be read: {str(exc)[:200]}")
+        size, start, where = entry["size"], offset or 0, f"{cli._printable(entry['path'])}"
+    else:
+        if disk_offset is None:
+            raise SystemExit("give a PATH to scan a file, or --disk-offset (and --length) to scan bytes of the disk")
+        if offset is not None:
+            raise SystemExit("--offset is into a PATH; for the disk give --disk-offset")
+        fh, size, start, where = session.disk, session.disk.size, disk_offset, "the disk"
+    if start >= size and size:
+        raise SystemExit(f"{where} has {size} bytes; offset {start} is past its end")
+    log(f"scanning {where} from byte {start} for ZIP signatures")
+    data, read_notes = zipscan.read_range(fh, size, start, length)
+    found = zipscan.scan(data)
+    counts = {"bytes": len(data), "members": len(found.members),
+              "paired": sum(m.record == "both" for m in found.members),
+              "mismatched": sum(bool(m.mismatch) for m in found.members), "end_records": len(found.ends)}
+    result = Result("zipscan", [(c, c.replace("_", " ")) for c in zipscan.COLUMNS], [], {}, dict(counts))
+
+    def rows():
+        yield from zipscan.rows(found, start)
+        result.notes.append(f"{counts['bytes']} bytes of {where} from {start}: {counts['members']} member(s), "
+                            f"{counts['paired']} with both a local header and a central entry, "
+                            f"{counts['mismatched']} where the two disagree, {counts['end_records']} end record(s); "
+                            f"offsets are {'the disk' if not path else 'the file'}'s; dos_time is as written (local, "
+                            f"no zone), mtime, atime and ctime from the extra fields are UTC")
+        result.notes.extend(read_notes + found.notes)
+
+    def as_csv(rows, _summary):
+        yield _csv_line(zipscan.COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in zipscan.COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- logins ----------------------------------------------------------------------------------------------
 
 LOGIN_COLUMNS = ["file", "record", "type", "time", "user", "uid", "line", "host", "address", "id", "pid", "session",

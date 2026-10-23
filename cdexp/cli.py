@@ -3104,6 +3104,15 @@ def cmd_exif(args):
 
     session = Session(args)
     _emit(ops.run_exif(session, args, log), args.format, args.output)
+def cmd_zipscan(args):
+    """ZIP records found by signature in a file, or in bytes of the disk (see ops.run_zipscan)."""
+    from . import ops
+
+    session = Session(args, need_volume=bool(args.path))
+    _emit(ops.run_zipscan(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_logins(args):
     """Linux login records: utmp, wtmp, btmp, lastlog, lastlog2 (see ops.run_logins)."""
     from . import ops
@@ -4557,6 +4566,20 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                        "times without an offset are the camera's local clock")
     p.add_argument("path", nargs="+", metavar="PATH", help="an image file, or a folder for every image under it (by "
                                                            "extension, or by its first bytes), deleted ones too")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("zipscan", cmd_zipscan, "ZIP records found by their PK signatures, for carved or damaged "
+                                             "archives and ZIPs inside files (OOXML, JAR, APK, a ZIP in a disk "
+                                             "image): local headers, data descriptors, central entries and the "
+                                             "EOCD, each central entry paired with its local header and any "
+                                             "disagreement flagged; no EOCD needed")
+    p.add_argument("path", nargs="?", metavar="PATH", help="a file of the volume (default: with --disk-offset, the "
+                                                           "disk's bytes)")
+    p.add_argument("--offset", metavar="N", help="start this many bytes into PATH (decimal, or hex with 0x)")
+    p.add_argument("--length", metavar="N", help="scan this many bytes (default to the end; at most "
+                                                 "256 MiB are scanned)")
+    p.add_argument("--disk-offset", metavar="N", help="without PATH: scan the disk's bytes from this offset")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

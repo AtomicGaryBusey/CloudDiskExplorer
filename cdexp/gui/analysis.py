@@ -55,6 +55,8 @@ KINDS = {
     "jumplists": (None, {"path": None, "format": "csv", "output": None}),
     "shellbags": (None, {"path": None, "format": "csv", "output": None}),
     "exif": (None, {"path": None, "format": "csv", "output": None}),
+    "zipscan": (None, {"path": None, "offset": None, "length": None, "disk_offset": None, "format": "csv",
+                       "output": None}),
     "prefetch": (None, {"path": None, "format": "csv", "output": None}),
     "execution": (None, {"sources": None, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
@@ -288,6 +290,29 @@ class Analyses:
                                "bad_request")
             body = dict(body, path=path)
             opts["path"] = strings("path")
+        elif kind == "zipscan":
+            from .. import rawread
+
+            path = text("path")
+            numbers = {}
+            for key in ("offset", "length", "disk_offset"):
+                value = body.get(key)
+                if value is None or value == "":
+                    continue
+                try:
+                    if isinstance(value, bool) or not isinstance(value, (int, str)):
+                        raise ValueError(f"{key} must be a number of bytes (or a string with 0x for hex)")
+                    numbers[key] = str(rawread.parse_number(value, key))
+                except ValueError as exc:
+                    raise ApiError(400, str(exc), "bad_request")
+            if bool(path) == ("disk_offset" in numbers):
+                raise ApiError(400, "give path (a file, with offset into it), or disk_offset without path",
+                               "bad_request")
+            if not path and "offset" in numbers:
+                raise ApiError(400, "offset is into path; for the disk give disk_offset", "bad_request")
+            body = dict(body, path=path or None)
+            opts.update(path=path or None, offset=numbers.get("offset"), length=numbers.get("length"),
+                        disk_offset=numbers.get("disk_offset"))
         elif kind == "prefetch":
             path = body.get("path")
             body = dict(body, path=[path] if isinstance(path, str) and path else None if path == "" else path)
@@ -374,7 +399,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "logins": "Login records", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -432,6 +457,8 @@ class Analyses:
                 return ops.run_shellbags(session, opts, log)
             if kind == "exif":
                 return ops.run_exif(session, opts, log)
+            if kind == "zipscan":
+                return ops.run_zipscan(session, opts, log)
             if kind == "logins":
                 return ops.run_logins(session, opts, log)
             if kind == "prefetch":

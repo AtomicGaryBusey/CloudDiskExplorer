@@ -1854,6 +1854,52 @@ The tags are read by [ExifRead](https://github.com/ianare/exif-py) (BSD-3-Clause
 JPEG, TIFF, HEIC, PNG, WebP and raw files. At most the first 16 MiB of a file are read for it, so damaged counts and
 offsets cannot make it read a whole large file; damaged EXIF (truncated, offsets out of range, huge counts, IFD
 loops) becomes a note on the row, never an error. MakerNotes and thumbnails are not read.
+
+### zipscan
+
+List the ZIP records in a file, or in bytes of the disk, found by their signatures rather than from the archive's
+end: for carved or damaged archives, and ZIPs inside other files (OOXML documents, JAR and APK files, a ZIP in a disk
+image).
+
+```
+cdexp zipscan [-v LABEL] [--format csv|json] [-o FILE] DISK PATH [--offset N] [--length N]
+cdexp zipscan [--format csv|json] [-o FILE] DISK --disk-offset N [--length N]
+```
+
+PATH is a file of the volume; `--offset` starts that many bytes into it and `--length` scans that many (decimal, or
+hex with `0x`). Without PATH, `--disk-offset` scans the disk's own bytes from that offset (as `read` and `owner
+--disk-offset` address them), and `-v` is not needed. At most 256 MiB are scanned; a note says when the range was
+longer.
+
+Python's `zipfile` needs the end of central directory record (EOCD), so it cannot list an archive whose end is
+missing, and a parser that sizes each member from its local header stops at the first streamed member. `zipscan`
+finds every `PK` signature in the bytes and decodes each record on its own (APPNOTE 6.3.10):
+
+- local file headers: version, flags, method, the DOS date and time, CRC-32, sizes, name, and the extra fields Zip64
+  (sizes), NTFS (0x000a: modified, accessed, created) and the Unix extended timestamp (0x5455);
+- data descriptors, when flag bit 3 says the sizes follow the data: the data ends at the next signature, a
+  descriptor's own (`PK 07 08`) or the next record's with an unsigned descriptor before it, and the note says the end
+  was found that way;
+- central directory entries: the local header offset, external attributes and comment;
+- the EOCD, the Zip64 EOCD and its locator, one row each (`eocd`, `zip64-eocd`, `zip64-locator`), with the entry
+  count and where the central directory is.
+
+Each central entry is paired with its local header: at the archive's start (from an EOCD: where the central
+directory begins less its recorded offset, so a ZIP embedded in other bytes pairs too) plus the entry's offset, or by
+name when no EOCD gives one. The two copies are written together, so when they disagree in name, method, CRC, sizes,
+DOS time or the encrypted flag, `mismatch` says how: evidence of editing, of a different version of the member, or
+of damage.
+
+One row per member: `offset` (of the local header, or of the central entry when there is no local one; in the file,
+or the disk with `--disk-offset`), `record` (`local`, `central` or `both`), `name` (UTF-8 when flag bit 11 is set,
+otherwise code page 437), `method`, `flags`, `encrypted` (flag bit 0; the note names WinZip AES and strong
+encryption), `crc`, `compressed_size`, `uncompressed_size`, `dos_time` (**as written: local, in no stated zone, not
+UTC**), `mtime`, `atime`, `ctime` (from the NTFS or Unix extra field, UTC), `data_offset` (where the member's data
+starts), `central_offset`, `external_attributes`, `comment`, `mismatch` and `note`.
+
+Nothing is trusted: the EOCD's entry count never drives a loop, every length is checked against the bytes there are,
+and at most 500,000 signatures and 100,000 records are looked at. A crafted or damaged archive gives notes, never an
+error. Member data is not decompressed or checked against its CRC.
 ### prefetch
 
 List what Windows Prefetch files say about the programs that ran: the executable, how many times, when last, and the
