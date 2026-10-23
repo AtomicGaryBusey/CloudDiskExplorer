@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### sqlite: any SQLite database's records, live and deleted
+- **Added:** `cdexp sqlite DISK PATH` (and the GUI's Any volume menu) lists a database's records through
+  sqlitecarve.py, with its `-wal`: live, older copies and deleted ones, by `--table` and `--state` (the cdexp MCP
+  server's round 23: a generic SQLite row reader).
+
 ### timezone: an earlier Windows zone, from what is left in the value's cell
 - **Added:** a Windows finding's `earlier`: a zone name's data cell that still ends in an earlier, longer name
   (Windows rewrites a value in place when the new one fits), with the installation's own zones (SOFTWARE's `Time

@@ -106,8 +106,8 @@ maintainer's (the project owner's) decision first.
   version 23, whose 512-byte pages and 16-byte block trailers differ, and compressed RTF bodies). 2. (done 2026-10-23: `search-index`, Windows.edb on Windows 7
   and 10; the "No problem" message. Not done: Windows 11's SQLite Windows.db; the database's transaction logs). 3. (done 2026-10-23: `explorer`, WordWheelQuery, TypedPaths
   and TypedURLs, RunMRU, RecentDocs, the Open and Save dialogs' lists, CD Burning). 4. (done 2026-10-23: `sticky-notes`, StickyNotes.snt with the
-  Metafile's IDs and free-space RTF. Not done: Windows 10's plum.sqlite, for want of a real one to check). 5. a generic SQLite row reader (sqlitecarve.py now reads any
-  database's pages and -wal, live and deleted; a command for any SQLite file is still to do). 6. (done 2026-10-23: 5903f87 moved rows hashed;
+  Metafile's IDs and free-space RTF. Not done: Windows 10's plum.sqlite, for want of a real one to check). 5. (done 2026-10-23: `cdexp sqlite`) a generic SQLite
+  row reader. 6. (done 2026-10-23: 5903f87 moved rows hashed;
   noise marked, counted and filterable) diff: hashes on moved rows, and noise counted apart. 7. ext-deleted
   likely_name null for the webserver's ofs-lib files. 8. flag EXIF GPS that looks edited. 9. tie an MTP shellbag
   entry to its usb portable_devices row. Also (done d6b5cf2): remote errors quoted a source URL's path; they name

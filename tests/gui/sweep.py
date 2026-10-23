@@ -670,6 +670,20 @@ class Sweep:
         page.keyboard.press("Escape")
         page.keyboard.press("Escape")
         page.wait_for_timeout(400)
+        self.open_analyze(page)
+        self.submenu(page, "Any volume")
+        page.get_by_role("menuitem", name="SQLite records…").first.click()
+        page.wait_for_timeout(700)
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(400)
+        self.shot(page, "sqlite-dialog")
+        self.record("artifact-forms", "the SQLite records form asks for the database file, and has tables and states",
+                    page.get_by_text("Enter the database file to read.").count() > 0
+                    and dialog.get_by_text("Tables (--table)").count() > 0
+                    and dialog.get_by_role("checkbox", name="older copy").count() > 0)
+        dialog.get_by_role("button", name="Cancel").first.click()
+        page.wait_for_timeout(400)
         self.open_volume(page, "udf-rm3")
         self.open_analyze(page)
         self.submenu(page, "Any volume")

@@ -87,6 +87,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "sticky-notes": "Sticky Notes",
   "google-drive": "Google Drive",
   "free-search": "Free-space search",
+  sqlite: "SQLite records",
 };
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
@@ -136,6 +137,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs, each line's time in UTC" },
+  { group: "Any volume", kind: "sqlite", label: "SQLite records…", icon: <DocumentSearch16Regular />, hint: "cdexp sqlite: any SQLite database's records without SQLite, live, older copies in its -wal, and deleted ones, the file read even when deleted or written over" },
   { group: "Linux", kind: "free-search", label: "Search free space…", icon: <DocumentSearch16Regular />, hint: "cdexp free-search: search only the blocks ext's bitmaps mark free, where deleted files' data stays, for text (UTF-8 and UTF-16LE) or bytes" },
   { group: "Linux", kind: "ext-deleted", label: "Deleted inodes…", icon: <DocumentSearch16Regular />, hint: "cdexp ext-deleted: ext's deleted inodes, their names and folders from the journal, and their data where an earlier copy still gives it" },
   { group: "Linux", kind: "ext-journal", label: "ext journal…", icon: <History16Regular />, hint: "cdexp ext-journal: the jbd2 journal's transactions and the blocks they logged" },
@@ -211,6 +213,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   explorer: "Empty: every user's NTUSER.DAT.",
   "sticky-notes": "Empty: every user's Sticky Notes file.",
   "google-drive": "Empty: every user's Google Drive folders.",
+  sqlite: "A database file (its -wal beside it is read too); required.",
 };
 
 const CHECKS = ["mftmirr", "i30", "usn", "logfile", "history"] as const;
@@ -324,6 +327,8 @@ export function AnalysisDialog({
   const [indexStores, setIndexStores] = useState<string[]>([]);
   const [wholeText, setWholeText] = useState(false);
   const [freeTexts, setFreeTexts] = useState("");
+  const [sqliteTables, setSqliteTables] = useState("");
+  const [sqliteStates, setSqliteStates] = useState<string[]>([]);
   const [freeHex, setFreeHex] = useState("");
   const [freeCase, setFreeCase] = useState(false);
   const [freeLimit, setFreeLimit] = useState("");
@@ -498,6 +503,12 @@ export function AnalysisDialog({
         return {};
       case "ext-deleted":
         return { ...(hashing ? {} : { hash: false }), ...times() };
+      case "sqlite": {
+        const list = lines(paths);
+        if (!list.length) return "Enter the database file to read.";
+        return { path: list, ...(lines(sqliteTables).length ? { table: lines(sqliteTables) } : {}),
+                 ...(sqliteStates.length ? { state: sqliteStates } : {}) };
+      }
       case "free-search": {
         const texts = lines(freeTexts), hexes = lines(freeHex);
         if (!texts.length && !hexes.length) return "Enter text or hex bytes to find.";
@@ -821,7 +832,7 @@ export function AnalysisDialog({
               )}
 
               {PATH_HINTS[kind] !== undefined && (
-                <Field label="Paths (PATH ...)" hint={`One per line: a file, or a folder for every one under it. ${PATH_HINTS[kind]}`}>
+                <Field label="Paths (PATH ...)" hint={kind === "sqlite" ? `One per line. ${PATH_HINTS[kind]}` : `One per line: a file, or a folder for every one under it. ${PATH_HINTS[kind]}`}>
                   <Textarea className="mono" value={paths} onChange={(_, d) => setPaths(d.value)} rows={2} resize="vertical" />
                 </Field>
               )}
@@ -911,6 +922,21 @@ export function AnalysisDialog({
               {kind === "ext-deleted" && (
                 <Checkbox checked={hashing} onChange={(_, d) => setHashing(!!d.checked)}
                           label="Read each recoverable file for its type and SHA-256 (off: --no-hash, faster)" />
+              )}
+              {kind === "sqlite" && (
+                <>
+                  <Field label="Tables (--table)" hint="One per line; empty: every table">
+                    <Textarea className="mono" value={sqliteTables} onChange={(_, d) => setSqliteTables(d.value)} rows={2} />
+                  </Field>
+                  <Field label="States (--state)" hint="None ticked: all">
+                    <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+                      {["live", "older copy", "deleted"].map((k) => (
+                        <Checkbox key={k} label={k} checked={sqliteStates.includes(k)}
+                                  onChange={(_, d) => setSqliteStates(toggle(sqliteStates, k, !!d.checked))} />
+                      ))}
+                    </div>
+                  </Field>
+                </>
               )}
               {kind === "free-search" && (
                 <>

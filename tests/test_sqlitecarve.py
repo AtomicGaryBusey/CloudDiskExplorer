@@ -218,3 +218,52 @@ def test_the_tree_walk_follows_each_page_once(monkeypatch):
     monkeypatch.setattr(sqlitecarve.struct, "unpack_from", lambda *a: calls.append(1) or real(*a))
     sqlitecarve.read(data, None, "s.db", [])
     assert len(cells) > 20 and len(calls) < 20 * len(children)     # the shared tree read once, not once per root
+
+
+def test_the_command_reads_a_database_and_its_wal(tmp_path, monkeypatch):
+    """`cdexp sqlite` (round 23's "a generic SQLite row reader"): a database file and the -wal beside it, from the
+    volume's index, each record with its table, rowid, state and values."""
+    import json
+    import types
+
+    from cdexp import files, ops
+    from cdexp.index import Index
+
+    db = _db(tmp_path / "s.db", wal=True)
+    db.execute("INSERT INTO local_entry VALUES (1125899906846942, 'plan.mp3', 1, 'ab', 7)")
+    db.execute("INSERT INTO local_entry VALUES (1125899906846943, 'notes.txt', 2, 'cd', 8)")
+    db.execute("DELETE FROM local_entry WHERE filename = 'notes.txt'")
+    shutil.copy(tmp_path / "s.db-wal", tmp_path / "copy-wal")
+    shutil.copy(tmp_path / "s.db", tmp_path / "copy.db")
+    db.close()
+    contents = {"/data/s.db": (tmp_path / "copy.db").read_bytes(), "/data/s.db-wal": (tmp_path / "copy-wal").read_bytes()}
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0), ("/data", "/", "data", "dir", 0, 2, 0)]
+               + [(p, "/data", p.rsplit("/", 1)[1], "file", len(d), 3 + n, 0) for n, (p, d) in enumerate(contents.items())])
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+    result = ops.run_sqlite(session, types.SimpleNamespace(path=["/data/s.db"], table=["local_entry"], state=None),
+                            lambda m: None)
+    rows = {json.loads(r["values"])["filename"]: r for r in result.rows}
+    assert rows["plan.mp3"]["state"] == "live" and rows["plan.mp3"]["rowid"] == 1125899906846942
+    assert rows["notes.txt"]["state"] in ("older copy", "deleted") and "frame" in rows["notes.txt"]["where"]
+    assert any("tables local_entry; -wal read" in n for n in result.notes)
+    live = ops.run_sqlite(session, types.SimpleNamespace(path=["/data/s.db"], table=None, state=["live"]),
+                          lambda m: None)
+    assert [json.loads(r["values"])["filename"] for r in live.rows] == ["plan.mp3"]
+    with pytest.raises(SystemExit, match="not found"):
+        ops.run_sqlite(session, types.SimpleNamespace(path=["/nope.db"], table=None, state=None), lambda m: None)
+
+
+def test_the_api_and_cli_take_sqlite():
+    from cdexp import cli
+    from cdexp.gui import analysis, server
+
+    opts = analysis.Analyses._options("sqlite", {"path": "/x.db", "table": ["t"], "state": ["deleted"]})
+    assert (opts.path, opts.table, opts.state) == (["/x.db"], ["t"], ["deleted"])
+    assert "sqlite" in server.FEATURES
+    args = cli.build_parser().parse_args(["sqlite", "d", "/x.db", "--state", "older copy"])
+    assert args.func is cli.cmd_sqlite and args.state == ["older copy"]

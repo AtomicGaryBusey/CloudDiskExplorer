@@ -2471,6 +2471,15 @@ def cmd_doc_meta(args):
     session.close()
 
 
+def cmd_sqlite(args):
+    """Any SQLite database's records (see ops.run_sqlite)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_sqlite(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_free_search(args):
     """A keyword search of an ext volume's free blocks (see ops.run_free_search)."""
     from . import ops
@@ -4710,6 +4719,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "the disc burning setting, each list's most recent dated")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT, or a folder for every one under it "
                                                            "(default every user's)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("sqlite", cmd_sqlite, "any SQLite database's records without SQLite: live, older copies in its "
+                                           "-wal, and deleted ones carved from free space (the file read live or "
+                                           "deleted)")
+    p.add_argument("path", nargs="+", metavar="PATH", help="the database file (its -wal beside it is read too)")
+    p.add_argument("--table", action="append", metavar="NAME", help="only this table (repeatable)")
+    p.add_argument("--state", action="append", choices=["live", "older copy", "deleted"],
+                   help="only records in this state (repeatable)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

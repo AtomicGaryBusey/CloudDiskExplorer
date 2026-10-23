@@ -2258,6 +2258,57 @@ def run_shellbags(session, opts, log) -> Result:
     return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
 
 
+SQLITE_COLUMNS = ["file", "table", "rowid", "state", "where", "values", "note"]
+MAX_SQLITE_FILE = 256 << 20
+
+
+def run_sqlite(session, opts, log) -> Result:
+    """Any SQLite database's records (sqlitecarve.py), without SQLite: live, older copies in its -wal, and deleted ones
+    carved from free space; the file and its -wal read live or deleted."""
+    from . import sqlitecarve
+
+    index = session.index
+    wanted_tables = set(getattr(opts, "table", None) or [])
+    states = set(getattr(opts, "state", None) or [])
+    files_found = []
+    for path in opts.path:
+        entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+        entry = next((e for e in entries if e["kind"] == "file"), None)
+        if entry is None:
+            raise SystemExit(f"sqlite: not found: {cli._printable(path)}")
+        wal = next((e for e in index.lookup_all(entry["path"] + "-wal", case_insensitive=session.case_insensitive)
+                    if e["kind"] == "file"), None)
+        files_found.append((entry, wal))
+
+    def rows(result):
+        listed = 0
+        for entry, wal in files_found:
+            notes: list = []
+            data = _read_capped(session, entry, MAX_SQLITE_FILE)
+            wal_data = _read_capped(session, wal, MAX_SQLITE_FILE) if wal is not None else None
+            tables, records = sqlitecarve.read(data, wal_data, entry["name"], notes)
+            for r in records:
+                if (wanted_tables and r.table not in wanted_tables) or (states and r.state not in states):
+                    continue
+                listed += 1
+                yield {"file": entry["path"], "table": r.table, "rowid": r.rowid, "state": r.state, "where": r.where,
+                       "values": json.dumps({k: (v.hex() if isinstance(v, bytes) else v) for k, v in r.values.items()},
+                                            ensure_ascii=False, default=str),
+                       "note": "; ".join(r.notes) or None}
+            result.notes.append(f"{cli._printable(entry['path'])}{' (deleted)' if entry['deleted'] else ''}: tables "
+                                + (", ".join(t.name for t in tables) or "none found")
+                                + (f"; -wal {'(deleted) ' if wal['deleted'] else ''}read" if wal is not None else
+                                   "; no -wal"))
+            result.notes.extend(f"{cli._printable(entry['path'])}: {cli._printable(n)}" for n in notes)
+        result.summary.update(records=listed)
+        result.notes.append(f"{listed} record(s); state: live (in the newest copy of a page a table reaches), older "
+                            f"copy (an earlier version of its page, in the -wal), deleted (carved from free space, "
+                            f"or in a page no table reaches); values as JSON, blobs in hex; read without SQLite, "
+                            f"so a database deleted or written over is read from what is left")
+
+    return _simple_result("sqlite", SQLITE_COLUMNS, rows)
+
+
 FREE_SEARCH_COLUMNS = ["offset", "disk_offset", "block", "pattern", "encoding", "context"]
 
 

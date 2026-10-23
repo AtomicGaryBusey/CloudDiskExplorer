@@ -237,7 +237,8 @@ export type AnalysisKind =
   | "explorer"
   | "sticky-notes"
   | "google-drive"
-  | "free-search";
+  | "free-search"
+  | "sqlite";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 

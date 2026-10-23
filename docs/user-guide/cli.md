@@ -1676,6 +1676,22 @@ writing (a running system's) is read as its pages are, without its transaction l
 Leakage PC (Windows 7) and the Africa DFIR 2021 Windows 10 desktop, each item checked had the size and modified time
 of the file itself.
 
+### sqlite
+
+List any SQLite database's records without SQLite: the live ones, older copies of rows its `-wal` still holds, and
+deleted ones left in free space, from the file and its `-wal` read live or deleted.
+
+```
+cdexp sqlite [-v LABEL] [--table NAME]... [--state live|older copy|deleted]... [--format csv|json] [-o FILE] DISK PATH...
+```
+
+One row per record: `file`, `table`, `rowid`, `state` (`live`: in the newest copy of a page a table reaches;
+`older copy`: an earlier version of its page, in the `-wal`; `deleted`: carved from a page's free space, or in a page
+no table reaches any more), `where` (the page or the `-wal` frame), `values` (a JSON object, blobs in hex) and
+`note` (a value cut where its page ends: overflow pages are not followed). A database whose file was written over is
+read from its `-wal` alone. The reader (`sqlitecarve.py`) is the one `google-drive` uses; its limits are described
+there.
+
 ### google-drive
 
 List what Google Drive's desktop client did and kept: its sync log's events, and its databases' rows, live and
