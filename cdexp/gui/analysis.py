@@ -49,6 +49,7 @@ KINDS = {
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"format": "csv", "output": None}),
     "logins": (None, {"path": None, "format": "csv", "output": None}),
+    "doc-meta": (None, {"path": None, "format": "csv", "output": None}),
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "format": "csv", "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "sort": "record",
                     "format": "csv", "output": None}),
@@ -301,7 +302,7 @@ class Analyses:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download"}),
                         after=text("after"), before=text("before"))
-        elif kind in ("lnk", "jumplists", "shellbags", "mail"):
+        elif kind in ("lnk", "jumplists", "shellbags", "mail", "doc-meta"):
             path = body.get("path")
             if isinstance(path, str):
                 path = [path] if path else None
@@ -432,7 +433,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -502,6 +503,8 @@ class Analyses:
                 return ops.run_logins(session, opts, log)
             if kind == "text-logs":
                 return ops.run_text_logs(session, opts, log)
+            if kind == "doc-meta":
+                return ops.run_doc_meta(session, opts, log)
             if kind == "prefetch":
                 return ops.run_prefetch(session, opts, log)
             if kind == "execution":

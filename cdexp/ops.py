@@ -1077,6 +1077,51 @@ def run_zipscan(session, opts, log) -> Result:
 
 LOGIN_COLUMNS = ["file", "record", "type", "time", "user", "uid", "line", "host", "address", "id", "pid", "session",
                  "exit", "service", "note"]
+DOC_META_COLUMNS = ["file", "deleted", "format", "title", "subject", "author", "last_saved_by", "created", "last_saved",
+                    "last_printed", "editing_time", "revision", "application", "company", "manager", "template",
+                    "pages", "words", "characters", "slides", "comments", "keywords", "category", "note"]
+DOC_EXTENSIONS = ("doc", "dot", "xls", "xlt", "ppt", "pot", "pps", "msg", "vsd", "pub", "docx", "docm", "dotx", "dotm",
+                  "xlsx", "xlsm", "xltx", "xltm", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm")
+
+
+def run_doc_meta(session, opts, log) -> Result:
+    """Document metadata (docmeta.py): the summary properties of OLE documents and the core and app properties of
+    OOXML ones, for each document named, or under each folder named, or with none every one the index has, live and
+    deleted."""
+    import re as _re
+
+    from . import docmeta
+
+    found, missing = _artifact_files(
+        session, opts, _re.compile(r".*\.(?:" + "|".join(DOC_EXTENSIONS) + r")$", _re.IGNORECASE),
+        lambda name: name.lower().rsplit(".", 1)[-1] in DOC_EXTENSIONS)
+    from . import recyclebin
+
+    found = {key: row for key, row in found.items() if not recyclebin.I_NAME.match(key[0])}   # $I records, not documents
+    log(f"reading {len(found)} document(s)")
+
+    def rows(result):
+        read = 0
+        for (path, deleted), row in sorted(found.items()):
+            try:
+                meta = docmeta.read(_read_capped(session, row, docmeta.MAX_FILE))
+                note = None
+                read += 1
+            except Exception as exc:
+                meta, note = {}, f"not read: {str(exc)[:200]}"
+            yield {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-1]},
+                   **{k: (_ns_text(v) if k in ("created", "last_saved", "last_printed") and isinstance(v, int) else v)
+                      for k, v in meta.items() if k in DOC_META_COLUMNS},
+                   "note": note}
+        result.summary.update(documents=len(found), read=read)
+        result.notes.append(f"{len(found)} document(s), {read} read; times are UTC, as the application wrote them "
+                            f"(OLE FILETIMEs, OOXML W3CDTF); editing_time is the total time the document was open "
+                            f"for editing; a deleted document is read where its data is still there")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+
+    return _simple_result("doc-meta", DOC_META_COLUMNS, rows)
+
+
 TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "year_from", "kind", "host", "program", "pid", "address",
                     "user", "request", "status", "size", "referrer", "agent", "message"]
 TEXT_LOG_NAMES = __import__("re").compile(r"(?i)^(?:auth\.log|syslog|messages|secure|kern\.log|mail\.log|mail\.err|"

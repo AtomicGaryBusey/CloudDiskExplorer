@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### doc-meta: who wrote a document and when, as the document says
+- **Added:** `cdexp doc-meta` and the `doc-meta` analysis (feature `doc-meta`): Office 97-2003 files' SummaryInformation
+  and DocumentSummaryInformation property sets ([MS-OLEPS], decoded by cdexp; the compound file read by dissect.ole)
+  and .docx, .xlsx and .pptx files' docProps (defusedxml): author, last saved by, created, last saved and printed,
+  editing time, revision, application, company and more (the cdexp MCP server's round 16: its agents decoded
+  SummaryInformation by hand). On the Data Leakage PC, informant's resignation letter: "Iaman Informant", created
+  2015-03-24 18:32 UTC, last saved 18:59, 27 minutes of editing, comment "It'll be all right!!!". On usb-0716, the
+  .doc deleted to its Recycle Bin was made by Aspose.Words for Java, not Word.
+
 ### text-logs: Linux text logs, each line's time in UTC
 - **Added:** `cdexp text-logs` and the `text-logs` analysis (feature `text-logs`): auth.log, syslog, messages,
   secure, kern.log, mail.log and Apache's access and error logs (rotated and `.gz` too), one row per line with its

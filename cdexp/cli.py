@@ -2406,6 +2406,15 @@ def cmd_mail(args):
     session.close()
 
 
+def cmd_doc_meta(args):
+    """Document metadata (see ops.run_doc_meta)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_doc_meta(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_text_logs(args):
     """Linux text logs (see ops.run_text_logs)."""
     from . import ops
@@ -4568,6 +4577,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                            "(default /var/log/wtmp*, btmp*, /var/run/utmp, "
                                                            "/run/utmp, /var/log/lastlog, "
                                                            "/var/lib/lastlog/lastlog2.db)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("doc-meta", cmd_doc_meta, "document metadata: author, last saved by, created, last saved and "
+                                               "printed, editing time, revision, application and company, from Office "
+                                               "97-2003 files (OLE property sets) and .docx, .xlsx, .pptx (docProps)")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a document, or a folder for every one under it (default: "
+                                                           "every Office document the index has, live and deleted)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

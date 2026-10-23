@@ -1618,6 +1618,30 @@ Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`)
 Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times
 within 0.11 s after the moment of each delete.
 
+### doc-meta
+
+List what Office documents say about themselves: who wrote them and when.
+
+```
+cdexp doc-meta [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH, every Office document the index has, live and deleted (`.doc`, `.xls`, `.ppt`, their template
+kinds, `.msg`, `.vsd`, `.pub`, and `.docx`, `.xlsx`, `.pptx` with their macro and template kinds); the Recycle Bin's
+`$I` records are left out. A PATH is a document, or a folder for every one under it. A deleted document is read
+where its data is still there; a note says when it is not.
+
+One row per document: `file`, `deleted`, `format` (`OLE` or `OOXML`), `title`, `subject`, `author`, `last_saved_by`,
+`created`, `last_saved`, `last_printed` (UTC), `editing_time` (the total time it was open for editing), `revision`,
+`application`, `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`,
+`category`, and `note`.
+
+An Office 97-2003 file is an OLE compound file (read by dissect.ole); its `SummaryInformation` and
+`DocumentSummaryInformation` property sets are decoded as Microsoft's [MS-OLEPS] describes them, strings in the set's
+code page. A `.docx`, `.xlsx` or `.pptx` is a zip; its `docProps/core.xml` and `docProps/app.xml` are read with
+defusedxml. The times are the application's: a document copied or downloaded keeps them, so they can be older than
+the file system's.
+
 ### text-logs
 
 List the lines of a Linux system's text logs, each with its time in UTC.
