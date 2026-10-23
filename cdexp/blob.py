@@ -29,7 +29,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, unquote
 
 import requests
 from defusedxml import ElementTree
@@ -74,7 +74,10 @@ _BARE_SAS_QUERY = re.compile(r"\?[^\s'\"<>)?]*\b(?:sig|token)=[^\s'\"<>)]*", re.
 _SAS_QUERY = re.compile(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>)]*")
 
 
-_USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@'\"<>]+@")
+# user:password@ up to the LAST "@" before the authority ends (a password may hold "@"), as urlsplit splits it
+_USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s'\"<>?#]*@")
+_ANY_URL = re.compile(r"\bhttps?://[^\s'\"<>)]+")
+_QUOTED_PATH = re.compile(r"\burl: \S+")
 
 
 def scrub(text: str) -> str:
@@ -375,10 +378,14 @@ class RemoteDisk(io.RawIOBase):
             except requests.RequestException as exc:
                 last_error = _plain_failure(exc, urlsplit(self.url).hostname or target) or \
                     scrub(f"{type(exc).__name__}: {exc}")
-                if query:   # whatever the credential is called, the URL's own query never reaches a message
-                    last_error = last_error.replace(query, "<redacted>")
-                if path.count("/") > 1:     # nor its path (urllib3 quotes "url: /PATH"): the file name only
-                    last_error = last_error.replace(path, "/…/" + path.rstrip("/").rsplit("/", 1)[-1])
+                # The URL's query and path never reach a message, however a library quoted them (percent-encoded
+                # or not): every URL in the text becomes where()'s host and file name, and urllib3's "url: PATH" the
+                # same; the exact strings are replaced too.
+                last_error = _QUOTED_PATH.sub(f"url: {target}", _ANY_URL.sub(lambda m: where(m.group(0)), last_error))
+                for secret in (query, path if path.count("/") > 1 else ""):
+                    if secret:
+                        for form in {secret, unquote(secret), requests.utils.requote_uri(secret)}:
+                            last_error = last_error.replace(form, "<redacted>")
                 if attempt == RETRIES - 1:
                     raise RemoteError(f"request to {target} failed: {last_error}") from None
             finally:

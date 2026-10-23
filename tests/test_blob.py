@@ -250,3 +250,24 @@ def test_errors_name_a_source_by_host_and_file_only(monkeypatch):
     text = str(raised.value)
     assert "share.example reset the connection" in text and "disk.E01" in text
     assert "TOKENinPATH123" not in text and "hunter2" not in text and "alice" not in text
+
+
+def test_redaction_does_not_depend_on_how_a_library_quoted_the_url(monkeypatch):
+    """The commit security review of d6b5cf2: an exact-text replace missed a percent-encoded path, and the userinfo
+    pattern stopped at the first "@" of a password holding one."""
+    import pytest
+    import requests
+
+    from cdexp import blob
+
+    assert blob.scrub("x https://al@ce:p@ss@host.example/a") == "x https://<redacted>@host.example/a"
+
+    def reset(self, method, url, **kw):
+        raise requests.ConnectionError(f"Max retries exceeded with url: /s/T%C3%B6KEN%20x/disk.E01 (Caused by "
+                                       f"SomeError('boom') at https://share.example/s/T%C3%B6KEN%20x/disk.E01)")
+    monkeypatch.setattr(requests.Session, "request", reset)
+    monkeypatch.setattr(blob.time, "sleep", lambda _s: None)
+    with pytest.raises(blob.RemoteError) as raised:
+        RemoteDisk("https://share.example/s/TöKEN x/disk.E01")
+    text = str(raised.value)
+    assert "KEN" not in text and "disk.E01" in text and "share.example" in text
