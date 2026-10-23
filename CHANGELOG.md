@@ -5,6 +5,17 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### browser-history: Internet Explorer 4 to 9's index.dat, and searches from search engines' URLs
+- **Added:** `browser-history` reads the `index.dat` files of `History.IE5` and its daily and weekly `MSHist01`
+  folders (Windows XP's Internet Explorer): a visit per URL record, with its user, title, hit count, and the freed
+  records the file's bitmap marks free. A weekly file's records give the visit in local time only (their UTC time is
+  when the file was written), so `time` is empty for those. The cache and cookie `index.dat` files are counted in a
+  note, instead of "0 history database(s)". Feature `browser-index-dat`.
+- **Added:** search rows for Internet Explorer (WebCache and index.dat), Firefox and Safari, decoded from visits to
+  search engines' results pages (Bing, Google, Yahoo, DuckDuckGo, MSN and Live Search, Ask, Baidu, Yandex). On the
+  CFReDS Hacking Case: "hacking" and "download rencode buddy" (MSN Search), "who am i" and "what is my ip" (Google).
+  Asked for by the cdexp MCP server's round 14.
+
 ### ext-deleted and ext-journal: deleted ext files, and what the jbd2 journal holds
 - **Added:** `cdexp ext-deleted` and `ext-journal`, with analyses and features of the same names (ext2/3/4).
   - `ext-deleted` scans every inode table for deleted inodes: owner, mode, UTC times with nanoseconds, the deletion

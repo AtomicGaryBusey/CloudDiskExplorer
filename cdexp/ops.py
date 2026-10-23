@@ -633,17 +633,18 @@ BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "ur
 
 def run_browser_history(session, opts, log) -> Result:
     """Browser history (browsers.py): the visits, searches and downloads of every Chromium, Firefox and Safari
-    history database and Internet Explorer WebCacheV01.dat the index has (or those named, or under the folders
+    history database, Internet Explorer WebCacheV01.dat and IE5 History.IE5 index.dat the index has (or those named, or under the folders
     named), each SQLite database with its write-ahead log applied in memory; filtered by kind and time as read."""
     from . import browsers, files
 
     index = session.index
     kinds = set(opts.kinds or browsers.KINDS)
     after, before = cli._when(opts.after), cli._when(opts.before)
-    found, missing, deleted = {}, [], 0
+    found, missing, deleted, other_index = {}, [], 0, 0
 
     def candidate(row) -> bool:
-        return row["kind"] == "file" and row["name"].lower() in {n.lower() for n in browsers.NAMES}
+        return row["kind"] == "file" and row["name"].lower() in {n.lower() for n in browsers.NAMES} and \
+            (row["name"].lower() != "index.dat" or browsers.browser_of(row["path"]) is not None)
 
     if opts.path:
         for path in opts.path:
@@ -660,8 +661,9 @@ def run_browser_history(session, opts, log) -> Result:
                 found.setdefault(entry["path"], entry)
     else:
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND name COLLATE NOCASE IN "
-                                    "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat')"):
+                                    "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat', 'index.dat')"):
             if browsers.browser_of(row["path"]) is None:
+                other_index += row["name"].lower() == "index.dat" and not row["deleted"]
                 continue
             if row["deleted"]:
                 deleted += 1
@@ -693,7 +695,8 @@ def run_browser_history(session, opts, log) -> Result:
             kind, events = browsers.read(data, wal, told, kinds)
             counts["wal_applied"] += any(t.startswith("write-ahead log applied") for t in told)
             browser = browsers.browser_of(path) or {"chromium": "Chromium-based", "firefox": "Firefox",
-                                                    "safari": "Safari", "webcache": "Internet Explorer"}.get(kind)
+                                                    "safari": "Safari", "webcache": "Internet Explorer",
+                                                    "index.dat": "Internet Explorer"}.get(kind)
             folder = path.rsplit("/", 1)[0]
             for e in events:
                 counts["events"] += 1
@@ -713,10 +716,13 @@ def run_browser_history(session, opts, log) -> Result:
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['databases']} history database(s), {counts['events']} event(s) read, "
-                            f"{counts['shown']} shown; times are UTC, to the microsecond; deleted (freed) records "
-                            f"are not recovered")
+                            f"{counts['shown']} shown; times are UTC, to the microsecond; records SQLite and ESE "
+                            f"have freed are not recovered (index.dat's freed records are listed, marked freed)")
         if deleted:
             result.notes.append(f"{deleted} deleted history database(s) in the index not read")
+        if other_index:
+            result.notes.append(f"{other_index} other index.dat file(s) not read: Internet Explorer's cache "
+                                f"(Content.IE5), cookies and the like, which are not history")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 

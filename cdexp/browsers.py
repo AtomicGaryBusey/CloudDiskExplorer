@@ -31,6 +31,22 @@ Schemas (the tables and columns read):
   b983c57245d9e5c09822a59ebe29f0311827205d); the code here is written anew, and adds titles, the MSHist containers and
   the other times.
 
+- Internet Explorer 4 to 9 index.dat ("Client UrlCache MMF Ver 5.2") in History.IE5 and its MSHist01... folders:
+  after a 16 KiB header (file size at 0x1C, block count at 0x24, allocation bitmap from 0x250), 128-byte blocks hold
+  records found by their signatures. A "URL " record gives the URL at the offset at 0x34 ("Visited: USER@URL", or
+  ":YYYYMMDDYYYYMMDD: USER@URL" in the daily and weekly MSHist files), FILETIMEs at 0x10 and 0x08, the hit count at
+  0x54. In the main file and a daily MSHist file, 0x10 is the visit in UTC (0x08 is the same in the main file, the
+  same visit in local time in a daily one). In a weekly MSHist file, 0x10 is when the file was written, the same for
+  every record, and 0x08 is the visit in local time: no UTC time is given for those, and a data area (offset and
+  size at 0x44) whose properties hold the page's title (property 0x10, UTF-16). Records in blocks the bitmap marks
+  free are listed too, marked freed. Written from libyal's MSIE Cache File format documentation (Joachim Metz,
+  libmsiecf) and checked against the CFReDS Hacking Case. The other index.dat files (Content.IE5's cache, Cookies)
+  are not history and are not read.
+
+Search terms: Chromium keeps them (keyword_search_terms). For the others, a visit to a search engine's results page
+(Bing, Google, Yahoo, DuckDuckGo, MSN and Live Search, Ask, Baidu, Yandex) gives a search row with the terms decoded
+from its URL.
+
 Times: Chromium's are microseconds since 1601 (WebKit/FILETIME epoch), Firefox's microseconds since 1970 (PRTime),
 Safari's seconds since 2001 (Mac absolute time, a double), WebCache's FILETIMEs (100 ns since 1601); all are UTC,
 except the ModifiedTime of an MSHist container's entry, which is local time.
@@ -78,7 +94,7 @@ CHROMIUM_VENDORS = [("/microsoft/edge", "Edge"), ("/microsoft edge", "Edge"), ("
                     ("/google/chrome", "Chrome"), ("/google-chrome", "Chrome"), ("/bravesoftware/", "Brave"),
                     ("/chromium/", "Chromium"), ("/opera software/", "Opera"), ("/com.operasoftware.", "Opera"),
                     ("/.config/opera", "Opera"), ("/vivaldi/", "Vivaldi")]
-NAMES = ("History", "places.sqlite", "History.db", "WebCacheV01.dat")
+NAMES = ("History", "places.sqlite", "History.db", "WebCacheV01.dat", "index.dat")
 USER = re.compile(r"^/(?:users|documents and settings|home)/([^/]+)/", re.IGNORECASE)
 
 
@@ -115,6 +131,8 @@ def browser_of(path: str) -> str | None:
     if name == "history.db" and "/library/safari/" in lower:
         return "Safari"
     if name == "webcachev01.dat":
+        return "Internet Explorer"
+    if name == "index.dat" and "/history.ie5/" in lower:   # not Content.IE5's cache or Cookies: those are not history
         return "Internet Explorer"
     return None
 
@@ -258,6 +276,11 @@ def family(db) -> str | None:
 def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple[str | None, list[Event]]:
     """The events of one history database (and its log), sorted by time, and which kind of history it is. What
     cannot be read goes in `notes`; nothing raises."""
+    wanted = set(kinds)
+    derive = "search" in wanted                   # searches decoded from visits' URLs need the visits read
+    if data.startswith(INDEX_DAT_MAGIC):
+        events = read_index_dat(data, notes, wanted | {"visit"} if derive else wanted)
+        return "index.dat", _finish(events, wanted)
     if data[4:8] == ESE_MAGIC:
         db, kind = open_webcache(data, notes), "webcache"
     else:
@@ -268,15 +291,69 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple
     if db is None or kind is None:
         return None, []
     reader = {"chromium": _chromium, "firefox": _firefox, "safari": _safari, "webcache": _webcache}[kind]
+    if kind == "chromium":
+        derive = False                            # its own keyword_search_terms give the searches
     events = []
     try:
-        events = list(reader(db, notes, set(kinds)))
+        events = list(reader(db, notes, wanted | {"visit"} if derive else wanted))
     except Exception as exc:
         notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
+    return kind, _finish(events, wanted, derive)
+
+
+def _finish(events: list[Event], wanted: set, derive: bool = True) -> list[Event]:
+    """The events cleaned, with a search for each visit to a search engine's results (when searches are wanted and
+    the history has no search table of its own), only the kinds wanted, sorted by time."""
     for e in events:
         _clean(e)
+    if derive and "search" in wanted:
+        found = []
+        for e in events:
+            terms = search_terms(e.url) if e.kind == "visit" else None
+            if terms:
+                found.append(Event("search", e.time_ns, url=e.url, title=e.title, search_terms=terms,
+                                   transition=e.transition, state=e.state, user=e.user))
+        events += found
+    events = [e for e in events if e.kind in wanted]
     events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
-    return kind, events
+    return events
+
+
+# Search engines' results pages: (host pattern, paths, the parameters holding the terms)
+SEARCH_ENGINES = [
+    (re.compile(r"(?:^|\.)bing\.com$"), ("/search", "/images/search", "/videos/search", "/news/search", "/shop"), ("q",)),
+    (re.compile(r"(?:^|\.)google(?:\.com?)?\.[a-z]{2,3}$|(?:^|\.)google\.com$"), ("/search", "/webhp", "/images", "/"),
+     ("q", "as_q")),
+    (re.compile(r"(?:^|\.)search\.yahoo\.(?:com|co\.[a-z]{2}|[a-z]{2})$"), ("/search", "/web", "/bin/search"), ("p",)),
+    (re.compile(r"(?:^|\.)duckduckgo\.com$"), ("/", "/html", "/lite"), ("q",)),
+    (re.compile(r"(?:^|\.)search\.(?:msn|live)\.com$"), ("/results.aspx", "/results.asp", "/default.aspx"), ("q",)),
+    (re.compile(r"(?:^|\.)ask\.com$"), ("/web", "/search"), ("q",)),
+    (re.compile(r"(?:^|\.)baidu\.com$"), ("/s",), ("wd", "word")),
+    (re.compile(r"(?:^|\.)yandex\.(?:ru|com|com\.tr|by|kz|ua)$"), ("/search", "/yandsearch"), ("text",)),
+]
+
+
+def search_terms(url: str | None) -> str | None:
+    """The terms of a search, when `url` is a known search engine's results page; else None."""
+    if not url or "?" not in url and "#" not in url:
+        return None
+    from urllib.parse import parse_qs, urlsplit
+
+    try:
+        parts = urlsplit(url[:8192])
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    for pattern, paths, names in SEARCH_ENGINES:
+        if not pattern.search(host) or (parts.path or "/") not in paths:
+            continue
+        for query in (parts.query, parts.fragment):
+            values = parse_qs(query, max_num_fields=200)
+            for name in names:
+                terms = " ".join((values.get(name) or [""])[0].split())
+                if terms:
+                    return terms[:1000]
+    return None
 
 
 TEXT_FIELDS = ("url", "title", "search_terms", "transition", "download_path", "state", "referrer", "mime_type",
@@ -383,6 +460,102 @@ def _safari(db, notes, kinds):
                     visit_count=item.get("visit_count"), visit_id=v.get("id"),
                     from_visit=v.get("redirect_source") or None,
                     transition="REDIRECT_SOURCE" if v.get("redirect_destination") else None)
+
+
+# -- Internet Explorer 4 to 9: index.dat (MSIE Cache File 5.2) ------------------------------------------------------
+
+INDEX_DAT_MAGIC = b"Client UrlCache MMF Ver 5.2\x00"
+INDEX_HEADER = 0x4000           # the header and allocation bitmap; 128-byte blocks follow
+INDEX_BLOCK = 0x80
+INDEX_BITMAP = 0x250
+MAX_INDEX_RECORDS = 1_000_000
+MSHIST_URL = re.compile(r"^:(\d{4})(\d{2})(\d{2})(\d{4})(\d{2})(\d{2}):")
+
+
+def _index_title(data: bytes) -> str | None:
+    """The page title in a history record's data area: after 16 bytes, entries of (size, property, type); property
+    0x10 of type 0x1F (VT_LPWSTR) is the title, in UTF-16."""
+    pos, steps = 16, 0
+    while pos + 4 <= len(data) and steps < 64:
+        size, pid, vtype = data[pos] | data[pos + 1] << 8, data[pos + 2], data[pos + 3]
+        if size < 4:
+            return None
+        if pid == 0x10 and vtype == VT_LPWSTR:
+            raw = data[pos + 4:pos + size]
+            return raw[:len(raw) & ~1].decode("utf-16-le", "replace").split("\x00", 1)[0] or None
+        pos, steps = pos + size, steps + 1
+    return None
+
+
+def _date(year: str, month: str, day: str) -> str | None:
+    try:
+        return datetime.date(int(year), int(month), int(day)).isoformat()
+    except ValueError:
+        return None
+
+
+def read_index_dat(data: bytes, notes: list[str], kinds) -> list[Event]:
+    """The visits of an IE5 history index.dat (History.IE5's own, or a daily or weekly MSHist one): every URL
+    record found by its signature, in allocated blocks or (marked freed) in free ones."""
+    if "visit" not in kinds:
+        return []
+    size = min(int.from_bytes(data[0x1C:0x20], "little") or len(data), len(data))
+    blocks = int.from_bytes(data[0x24:0x28], "little")
+    bitmap = data[INDEX_BITMAP:INDEX_HEADER]
+    if size < len(data):
+        notes.append(f"the header gives a size of {size} bytes; the {len(data) - size} after it are not read")
+    out, freed = [], 0
+    for at in range(INDEX_HEADER, size - INDEX_BLOCK + 1, INDEX_BLOCK):
+        if data[at:at + 4] != b"URL ":
+            continue
+        if len(out) >= MAX_INDEX_RECORDS:
+            notes.append(f"more than {MAX_INDEX_RECORDS} URL records: the rest are not read")
+            break
+        count = int.from_bytes(data[at + 4:at + 8], "little")
+        end = min(at + max(count, 1) * INDEX_BLOCK, size)
+        record = data[at:end]
+        if len(record) < 0x58:
+            continue
+        where = int.from_bytes(record[0x34:0x38], "little")
+        if not 0x58 <= where < len(record):
+            continue
+        url, user = webcache_url(record[where:].split(b"\x00", 1)[0].decode("cp1252", "replace"))
+        if not url:
+            continue
+        number = (at - INDEX_HEADER) // INDEX_BLOCK
+        allocated = number < blocks and number // 8 < len(bitmap) and bool(bitmap[number // 8] >> (number % 8) & 1)
+        freed += not allocated
+        offset, length = (int.from_bytes(record[i:i + 4], "little") for i in (0x44, 0x48))
+        title = _index_title(record[offset:offset + length]) if offset and length and offset < len(record) else None
+        when = filetime_ns(int.from_bytes(record[0x10:0x18], "little"))
+        other = filetime_ns(int.from_bytes(record[0x08:0x10], "little"))
+        local = iso_ns(other)[:-1] if other is not None else None
+        raw = record[where:where + 18].decode("ascii", "replace")
+        span = MSHIST_URL.match(raw)
+        if span:                            # a daily or weekly MSHist file: the second time is local
+            first, last = _date(*span.groups()[:3]), _date(*span.groups()[3:])
+            source = f"MSHist {first} to {last}"
+            if first and last and (datetime.date.fromisoformat(last) - datetime.date.fromisoformat(first)).days > 1:
+                # A weekly file: its first time is when the file was written, the same for every record (CFReDS
+                # Hacking Case); the visit is the second, local, time. No UTC time is given rather than a wrong one.
+                state = f"visited {local} (local time); the weekly file was written {iso_ns(when)}" if local \
+                    else None
+                when = None
+            else:
+                state = f"the same visit in local time: {local}" if local else None
+        else:
+            source = "History.IE5 index.dat"
+            state = f"modified {iso_ns(other)}" if other is not None else None
+        if url.startswith(":Host: "):
+            state = "; ".join(filter(None, ["a host entry, not a page", state]))
+        if not allocated:
+            state = "; ".join(filter(None, ["freed record (the bitmap marks its block free)", state]))
+        out.append(Event("visit", when, url=url, title=title,
+                         visit_count=int.from_bytes(record[0x54:0x58], "little"),
+                         transition=f"{source}, record at 0x{at:x}", state=state, user=user))
+    if freed:
+        notes.append(f"{freed} URL record(s) in blocks the bitmap marks free (deleted entries): marked freed")
+    return out
 
 
 # -- Internet Explorer WebCacheV01.dat (ESE) ----------------------------------------------------------------

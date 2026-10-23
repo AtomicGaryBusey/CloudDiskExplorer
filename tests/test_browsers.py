@@ -14,6 +14,7 @@ import random
 import shutil
 from pathlib import Path
 import sqlite3
+import struct
 import types
 
 import pytest
@@ -377,7 +378,9 @@ def test_internet_explorer_webcache():
         "application/octet-stream")
     assert browsers.iso_ns(download.time_ns) == "2023-02-24T13:38:04.225983Z"
     assert [e.kind for e in browsers.read(_webcache(), None, [], ["download"])[1]] == ["download"]
-    assert browsers.read(_webcache(), None, [], ["search"])[1] == []
+    searches = browsers.read(_webcache(), None, [], ["search"])[1]   # from the Bing visits' URLs, per container
+    assert sorted({e.search_terms for e in searches}) == ["download archlinux iso", "fox-it github dissect"]
+    assert len(searches) == 6 and {e.kind for e in searches} == {"search"}
 
 
 def test_a_dirty_webcache_is_noted():
@@ -385,7 +388,7 @@ def test_a_dirty_webcache_is_noted():
     data[52:56] = (2).to_bytes(4, "little")         # DBFILEHDR.dbstate: dirty shutdown
     notes = []
     kind, events = browsers.read(bytes(data), None, notes)
-    assert kind == "webcache" and len(events) == 60
+    assert kind == "webcache" and len(events) == 60 + 6           # visits and downloads, and searches from them
     assert notes == ["ESE database state: dirty shutdown; its transaction logs (V01*.log) are not replayed, so its "
                      "newest changes may be missing"]
 
@@ -442,7 +445,7 @@ def test_the_command_reads_a_webcache(tmp_path, monkeypatch):
         ("Internet Explorer", "John", "WebCache", WEBCACHE, "download",
          "2023-02-24T13:38:04.225983Z")]
     rows = list(ops.run_browser_history(session, _opts(path=["/users/john"]), lambda m: None).rows)
-    assert len(rows) == 60 and {r["browser"] for r in rows} == {"Internet Explorer"}
+    assert len(rows) == 60 + 6 and {r["browser"] for r in rows} == {"Internet Explorer"}
     assert browsers.browser_of(WEBCACHE) == "Internet Explorer"
 
 
@@ -488,3 +491,125 @@ def test_a_crafted_containers_table_reads_each_container_once(monkeypatch):
     events = list(browsers._webcache(SimpleNamespace(table=table), notes, ("download",)))
     assert len(events) == 5 and [n for n in notes if "could not be decoded" in n] == [
         "5 download entries: the download data could not be decoded (only the URL is given)"]
+
+
+# -- Internet Explorer 4 to 9: index.dat -------------------------------------------------------------------------
+# Built with the layout checked against the CFReDS Hacking Case's History.IE5 files (docs/research-log.md).
+
+FT = (UNIX + 11644473600) * 10_000_000         # 2024-03-01T12:00:00Z as a FILETIME
+HOUR = 3600 * 10_000_000
+IE_HISTORY = "/Documents and Settings/Mr. Evil/Local Settings/History/History.IE5"
+
+
+def _url_record(url: str, first: int, second: int, hits: int = 1, title: str | None = None) -> bytes:
+    data = b""
+    if title:
+        text = title.encode("utf-16-le") + b"\x00\x00"
+        data = bytes(16) + struct.pack("<HBB", 4 + len(text), 0x10, 0x1F) + text
+    body = url.encode("cp1252") + b"\x00"
+    url_at, data_at = 0x68, 0x68 + len(body)
+    size = data_at + len(data)
+    blocks = -(-size // 0x80)
+    record = bytearray(blocks * 0x80)
+    struct.pack_into("<4sIQQ", record, 0, b"URL ", blocks, second, first)
+    struct.pack_into("<I", record, 0x34, url_at)
+    struct.pack_into("<II", record, 0x44, data_at if data else 0, len(data))
+    struct.pack_into("<I", record, 0x54, hits)
+    record[url_at:url_at + len(body)] = body
+    record[data_at:data_at + len(data)] = data
+    return bytes(record)
+
+
+def _index_dat(records, freed=()) -> bytes:
+    """An index.dat holding `records` one after another from 0x5000; those whose positions are in `freed` are in
+    blocks the bitmap marks free."""
+    body = bytearray(0x1000)                    # where a HASH table would be
+    spans = []
+    for i, record in enumerate(records):
+        spans.append((len(body), len(record), i in freed))
+        body += record
+    body += bytes(-len(body) % 0x1000)
+    data = bytearray(0x4000) + body
+    data[:28] = browsers.INDEX_DAT_MAGIC
+    struct.pack_into("<III", data, 0x1C, len(data), 0x4000, len(body) // 0x80)
+    for start, length, is_freed in [(0, 0x1000, False)] + spans:
+        if not is_freed:
+            for block in range(start // 0x80, (start + length) // 0x80):
+                data[0x250 + block // 8] |= 1 << block % 8
+    return bytes(data)
+
+
+def test_index_dat_visits_titles_and_freed_records():
+    data = _index_dat([_url_record("Visited: Mr. Evil@http://www.2600.com/", FT, FT, 3, "2600: The Hacker Quarterly"),
+                       _url_record("Visited: Mr. Evil@http://gone.example/", FT + HOUR, FT + HOUR)], freed={1})
+    notes = []
+    kind, events = browsers.read(data, None, notes)
+    assert kind == "index.dat" and [e.kind for e in events] == ["visit", "visit"]
+    first, gone = events
+    assert (first.url, first.user, first.title, first.visit_count) == (
+        "http://www.2600.com/", "Mr. Evil", "2600: The Hacker Quarterly", 3)
+    assert browsers.iso_ns(first.time_ns) == "2024-03-01T12:00:00.000000Z" and first.transition.startswith(
+        "History.IE5 index.dat, record at 0x5000")
+    assert gone.state.startswith("freed record") and any("1 URL record(s) in blocks the bitmap marks free" in n
+                                                         for n in notes)
+
+
+def test_index_dat_daily_and_weekly_times():
+    daily = _index_dat([_url_record(":2024030120240302: Mr. Evil@http://a.example/", FT, FT - 5 * HOUR)])
+    weekly = _index_dat([_url_record(":2024022620240304: Mr. Evil@http://a.example/", FT + 99 * HOUR,
+                                     FT - 5 * HOUR)])
+    (day,) = browsers.read(daily, None, [])[1]
+    assert browsers.iso_ns(day.time_ns) == "2024-03-01T12:00:00.000000Z"
+    assert day.state == "the same visit in local time: 2024-03-01T07:00:00.000000"
+    assert day.transition.startswith("MSHist 2024-03-01 to 2024-03-02")
+    (week,) = browsers.read(weekly, None, [])[1]
+    assert week.time_ns is None         # its first time is when the weekly file was written, not the visit
+    assert week.state == ("visited 2024-03-01T07:00:00.000000 (local time); the weekly file was written "
+                          "2024-03-05T15:00:00.000000Z")
+
+
+def test_searches_are_decoded_from_search_engine_urls():
+    data = _index_dat([_url_record("Visited: bob@https://www.bing.com/search?q=DLP+DRM&form=QBLH", FT, FT),
+                       _url_record("Visited: bob@http://www.google.com/url?q=http://x.example/", FT, FT)])
+    kind, events = browsers.read(data, None, [], kinds=["search"])
+    assert [(e.kind, e.search_terms, e.user) for e in events] == [("search", "DLP DRM", "bob")]
+    assert browsers.search_terms("http://search.msn.com/results.aspx?FORM=MSNH&q=download%20rencode%20buddy") == \
+        "download rencode buddy"
+    assert browsers.search_terms("https://www.google.co.uk/webhp#q=who+am+i") == "who am i"
+    assert browsers.search_terms("https://search.yahoo.com/search?p=cd+burning+method") == "cd burning method"
+    assert browsers.search_terms("https://www.bing.com/maps?q=Seattle") is None      # not a results page
+    assert browsers.search_terms("https://evilbing.com/search?q=x") is None
+
+
+@pytest.mark.parametrize("damage", ["url offset", "block count", "header size", "truncated", "noise"])
+def test_a_damaged_index_dat_does_not_raise(damage):
+    data = bytearray(_index_dat([_url_record("Visited: x@http://a.example/", FT, FT, title="t")]))
+    if damage == "url offset":
+        struct.pack_into("<I", data, 0x5000 + 0x34, 0xFFFFFFF0)
+    elif damage == "block count":
+        struct.pack_into("<I", data, 0x5000 + 4, 0xFFFFFFFF)
+        struct.pack_into("<II", data, 0x5000 + 0x44, 0x60, 0xFFFFFFFF)
+    elif damage == "header size":
+        struct.pack_into("<II", data, 0x1C, 0xFFFFFFFF, 0)
+        struct.pack_into("<I", data, 0x24, 0xFFFFFFFF)
+    elif damage == "truncated":
+        data = data[:0x5000 + 0x40]
+    else:
+        data[0x4000:] = random.Random(5).randbytes(len(data) - 0x4000)
+    notes = []
+    browsers.read(bytes(data), None, notes)
+
+
+def test_the_command_reads_history_index_dat_and_says_what_it_skipped(tmp_path, monkeypatch):
+    history = _index_dat([_url_record("Visited: Mr. Evil@http://search.msn.com/results.aspx?q=hacking", FT, FT)])
+    cache = _index_dat([_url_record("http://www.2600.com/logo.gif", FT, FT)])
+    session = _session(tmp_path, monkeypatch, {
+        f"{IE_HISTORY}/index.dat": history,
+        "/Documents and Settings/Mr. Evil/Local Settings/Temporary Internet Files/Content.IE5/index.dat": cache})
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    rows = list(result.rows)
+    assert [(r["browser"], r["user"], r["kind"], r["search_terms"]) for r in rows] == [
+        ("Internet Explorer", "Mr. Evil", "visit", None), ("Internet Explorer", "Mr. Evil", "search", "hacking")]
+    assert any(n.startswith("1 other index.dat file(s) not read") for n in result.notes)
+    rows = list(ops.run_browser_history(session, _opts(path=["/Documents and Settings/Mr. Evil"]), lambda m: None).rows)
+    assert {r["database"] for r in rows} == {f"{IE_HISTORY}/index.dat"}      # a folder: the cache's is left out

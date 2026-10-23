@@ -1688,9 +1688,10 @@ With no PATH, every history database the index has is read (live files only; a n
 `History` file under a known Chromium folder (`AppData/Local/Google/Chrome/User Data/*/`, `Microsoft/Edge`,
 `BraveSoftware`, `Library/Application Support/Google/Chrome/`, `.config/google-chrome/`, `.config/chromium/` and the
 like), any `places.sqlite` (Firefox's `Profiles/*/`, Thunderbird's too), `Library/Safari/History.db`, and any
-`WebCacheV01.dat` (Internet Explorer's, in `AppData/Local/Microsoft/Windows/WebCache/`), under every user folder.
-Each PATH is a database, or a folder for every `History`, `places.sqlite`, `History.db` and `WebCacheV01.dat` under
-it.
+`WebCacheV01.dat` (Internet Explorer 10 and 11's, in `AppData/Local/Microsoft/Windows/WebCache/`), and every
+`index.dat` under a `History.IE5` folder (Internet Explorer 4 to 9's, in `Local Settings/History/History.IE5/` on
+Windows XP), under every user folder. The other `index.dat` files (`Content.IE5`'s cache, `Cookies`) are not history:
+a note counts them. Each PATH is a database, or a folder for every one of these under it.
 `--kind` can be given more than once; `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
 unless they say otherwise.
 
@@ -1704,7 +1705,9 @@ One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `
   its visit type (`LINK`, `TYPED`, `BOOKMARK`, `REDIRECT_PERMANENT`, ...). Safari's `history_visits` with
   `history_items`; `from_visit` is the visit that redirected to it.
 - **search**: Chromium's `keyword_search_terms`, the text typed into a search engine, one row per visit of the
-  search's URL, at that visit's time.
+  search's URL, at that visit's time. The others keep no search table, so a visit to a search engine's results page
+  (Bing, Google, Yahoo, DuckDuckGo, MSN and Live Search, Ask, Baidu, Yandex) gives a search row too, with the terms
+  decoded from its URL (`q=`, or `p=`, `wd=`, `text=`), the visit's time, and its `transition` and `state`.
 - **download**: Chromium's `downloads` with the last URL of its `downloads_url_chains` (older History files keep
   the URL and Unix times in `downloads` itself); Firefox's download annotations (`downloads/destinationFileURI` and
   `downloads/metaData` in `moz_annos`, Firefox 26 on), at the time the download was added.
@@ -1724,6 +1727,18 @@ the rows come from these:
   the referrer and the MIME type from the UTF-16 strings that end its ResponseHeaders. When they cannot be decoded,
   the row holds the entry's own `iedownload:{GUID}` URL and a note says so. Sizes and states are not decoded.
 
+Internet Explorer 4 to 9 kept its history in `index.dat` files ("Client UrlCache MMF Ver 5.2"): one in `History.IE5`,
+and one per day or week in its `MSHist01YYYYMMDDYYYYMMDD` folders. Each `URL ` record gives a **visit**: `url` and
+`user` from its `Visited: USER@` (or `:YYYYMMDDYYYYMMDD: USER@`) prefix, `title` from its data, `visit_count` its hit
+count, and `transition` the file and the record's offset. Records in blocks the file's bitmap marks free (deleted
+entries) are listed too, and `state` begins `freed record`.
+
+- In `History.IE5`'s own file, and in a daily `MSHist01` file, `time` is the visit in UTC. In a daily file, `state`
+  gives the same visit in local time.
+- In a weekly `MSHist01` file (one spanning more than a day), the record's UTC time is when Windows wrote the file,
+  the same for every record. `time` is therefore empty, and `state` gives the visit in local time (`visited ...`)
+  and when the file was written. The main file usually holds the same URL with its UTC time.
+
 Times are converted from each browser's clock: Chromium's microseconds since 1601, Firefox's microseconds since 1970,
 Safari's seconds since 2001 and WebCache's FILETIMEs. Databases are read by
 [dissect.database](https://github.com/fox-it/dissect.database), in memory: a browser that was running keeps its
@@ -1731,7 +1746,7 @@ newest changes in the write-ahead log beside the database (`History-wal`, `place
 one its committed frames are applied, as SQLite would on opening it, and a note says so. Nothing is written to disk.
 A file that is not a SQLite database, a table that is damaged (read up to the damage), and a log that cannot be
 applied are named in the notes, and reading carries on. Records SQLite has freed (deleted history) are not
-recovered. A `WebCacheV01.dat` is read with dissect.database's ESE reader, also in memory. Its transaction logs
+recovered (an `index.dat`'s freed records are: see above). A `WebCacheV01.dat` is read with dissect.database's ESE reader, also in memory. Its transaction logs
 (`V01*.log`) are not replayed: a database copied while Windows had it open can lack its newest changes, and when its
 header says it was not shut down cleanly (`dirty shutdown`), a note says so.
 

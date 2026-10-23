@@ -1264,7 +1264,28 @@ from spy and three of informant's replies, the last "Done" at 21:05 UTC on 24 Ma
 mail has its transport headers, so From, To and Date are given. Sent mail has none; its recipients come from the
 recipient table, as Exchange (X.500) addresses. libpff finds no orphan items in this OST.
 
-## 58. Open questions
+## 58. Internet Explorer's index.dat on the Hacking Case (2026-10-22)
+
+`browser-history` on the CFReDS Hacking Case (Windows XP, Mr. Evil): nine History.IE5 index.dat files (Mr. Evil's,
+SYSTEM's, the default profiles'), 194 events. Nine other index.dat files (Content.IE5's caches, Cookies, the help
+center's offline cache) are not history and are counted in a note. The layout was checked against the bytes: the
+header's file size (0x1C), block count (0x24) and allocated count (0x28), and the bitmap from 0x250, whose set bits
+equal the allocated count in all three files examined (230, 82 and 2,459). URL records sit in 128-byte blocks from
+0x4000. Their URL offset is at 0x34, the hit count at 0x54, and the data area at 0x44/0x48. The data holds the title
+as property 0x10, VT_LPWSTR, after 16 bytes: 59 of the 84 records in Mr. Evil's main file have one.
+
+The two FILETIMEs differ by file:
+- **Main file:** 0x10 and 0x08 are equal, and give the visit in UTC.
+- **Daily MSHist01 files:** 0x10 is UTC and 0x08 is exactly 5 hours earlier in every record. That is local time:
+  the registry's zone is Central, UTC-05:00 in daylight time.
+- **Weekly MSHist012004081620040823:** 0x10 is the same for all 41 records (2004-08-25T15:25:04.795Z, when the
+  file was written). 0x08 is the visit in local time: for 27 of them, 0x08 plus 5 hours is the main file's UTC
+  time for the same URL. So a weekly record gets no UTC time, only its local one.
+
+Search terms from URLs: MSN Search's "hacking" and "download rencode buddy" (2004-08-20) and Google's "who am i" and
+"what is my ip" (2004-08-25).
+
+## 59. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
