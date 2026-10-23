@@ -231,7 +231,52 @@ SHELL_FOLDERS = {
     "f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a": "Videos",
     "b4bfcc3a-db2c-424c-b029-7fe99a87c641": "Desktop",
     "0db7e03f-fc29-4dc6-9020-ff41b59e513a": "3D Objects",
+    # Windows 7's libraries (KNOWNFOLDERID, learn.microsoft.com/windows/win32/shell/knownfolderid)
+    "1b3ea5dc-b587-4786-b4ef-bd1dc332aeae": "Libraries",
+    "a302545d-deff-464b-abe8-61c8648d939b": "Libraries",
+    "7b0db17d-9cd2-4a93-9733-46cc89022e7c": "Documents library",
+    "2112ab0a-c86a-4ffe-a368-0de96e47012e": "Music library",
+    "a990ae9f-a03b-4e80-94bc-9912d7504104": "Pictures library",
+    "491e922f-5643-4af4-a7eb-4e7a138d8174": "Videos library",
 }
+FMTID_STORAGE = uuid.UUID("b725f130-47ef-101a-a5f1-02608c9eebac").bytes_le
+# A saved search's results view (signature 0x23A3DFD5): its caption follows this GUID, twelve 0xFF bytes, a zero and
+# a one, as a character count and UTF-16 ("Search Results in Authorized USB (E:)" on the CFReDS Data Leakage PC)
+SEARCH_CAPTION = uuid.UUID("7fde1a1e-8b31-49a5-93b8-6be14cfa4943").bytes_le + b"\xff" * 12 + \
+    (0).to_bytes(4, "little") + (1).to_bytes(4, "little")
+PID_STG_NAME = 10                   # System.ItemNameDisplay: the name Explorer shows
+VT_LPWSTR = 0x1F
+MAX_STORES = 64
+
+
+def property_string(buf: bytes, fmtid: bytes, pid: int) -> str | None:
+    """A VT_LPWSTR property from the serialized property stores ("1SPS") in a shell item: each storage is (size,
+    "1SPS", FMTID, then values of size, id, a reserved byte, type and padding, a character count and UTF-16)."""
+    at, seen = 0, 0
+    while seen < MAX_STORES:
+        at = buf.find(b"1SPS", at)
+        if at < 4:
+            if at < 0:
+                return None
+            at += 4
+            continue
+        seen += 1
+        size = int.from_bytes(buf[at - 4:at], "little")
+        start, end = at - 4, min(at - 4 + size, len(buf))
+        if size >= 24 and buf[at + 4:at + 20] == fmtid:
+            pos = at + 20
+            while pos + 17 <= end:
+                vsize = int.from_bytes(buf[pos:pos + 4], "little")
+                if vsize < 13 or pos + vsize > end:
+                    break
+                if int.from_bytes(buf[pos + 4:pos + 8], "little") == pid and \
+                        int.from_bytes(buf[pos + 9:pos + 11], "little") == VT_LPWSTR:
+                    chars = int.from_bytes(buf[pos + 13:pos + 17], "little")
+                    raw = buf[pos + 17:min(pos + 17 + 2 * chars, pos + vsize)]
+                    return raw[:len(raw) & ~1].decode("utf-16-le", "replace").split("\x00", 1)[0] or None
+                pos += vsize
+        at += 4 if size < 8 or start + size <= at else size - 4
+    return None
 
 
 def dos_ns(value: int) -> int | None:
@@ -506,7 +551,55 @@ class USERS_PROPERTY_VIEW(SHITEM):
     def name(self) -> str:
         # As upstream: an identifier of 16 bytes is a GUID, else the data signature stands for it
         view = uuid.UUID(bytes_le=self.item.identifier) if self.item.identifier_size == 16 else self.item.data_signature
-        return SHELL_FOLDERS.get(str(view)) or f"<USERS_PROPERTY_VIEW {{{view}}}>"
+        # A folder inside a library has no GUID: the name Explorer showed is in its property store.
+        return SHELL_FOLDERS.get(str(view)) or property_string(bytes(self.buf), FMTID_STORAGE, PID_STG_NAME) \
+            or self._search_caption() or f"<USERS_PROPERTY_VIEW {{{view}}}>"
+
+    def _search_caption(self) -> str | None:
+        buf = bytes(self.buf)
+        at = buf.find(SEARCH_CAPTION)
+        if at < 0 or at + len(SEARCH_CAPTION) + 2 > len(buf):
+            return None
+        at += len(SEARCH_CAPTION)
+        chars = int.from_bytes(buf[at:at + 2], "little")
+        text = buf[at + 2:at + 2 + 2 * chars].decode("utf-16-le", "replace")
+        return f"<{text}>" if chars and len(text) == chars and text.isprintable() else None
+
+
+class ZIP_CONTENT(SHITEM):
+    """A folder or file inside a zip file, as Explorer's compressed-folder view records it. Its third byte is not a
+    class type (0x34, 0x00 and 0x1a in one Windows 7 list). Laid out as on the CFReDS Data Leakage PC: at 0x20 the
+    byte length of a UTF-16 date string ("N/A" there) that follows; at 0x50 0xFFFF; at 0x54 and 0x58 the character
+    counts of the name and of the path inside the zip; the two UTF-16 strings, each ended by a NUL, from 0x5C."""
+
+    @staticmethod
+    def matches(buf, size: int) -> bool:
+        if size < 0x62 or bytes(buf[0x50:0x54]) != b"\xff\xff\x00\x00":
+            return False
+        name, parent = int.from_bytes(buf[0x54:0x58], "little"), int.from_bytes(buf[0x58:0x5C], "little")
+        return 1 <= name <= 512 and parent <= 2048 and 0x5C + 2 * (name + 1) + 2 * (parent + 1) <= size
+
+    def _strings(self) -> tuple[str, str]:
+        buf = bytes(self.buf)
+        name = int.from_bytes(buf[0x54:0x58], "little")
+        parent = int.from_bytes(buf[0x58:0x5C], "little")
+        first = buf[0x5C:0x5C + 2 * name].decode("utf-16-le", "replace")
+        at = 0x5C + 2 * (name + 1)
+        return first, buf[at:at + 2 * parent].decode("utf-16-le", "replace")
+
+    @property
+    def name(self) -> str:
+        return self._strings()[0]
+
+    @property
+    def kind(self) -> str:
+        return "ZIP_CONTENT"
+
+    @property
+    def inner_path(self) -> str:
+        """Where it is inside the zip ("ppt/slides")."""
+        name, parent = self._strings()
+        return parent + name
 
 
 class UNKNOWN_0x74(SHITEM):
@@ -609,6 +702,8 @@ def _item_class(item_buf, size: int):
             return UNKNOWN_0x74
     if size >= 38 and bytes(item_buf[size - 32:size - 16]) == DELEGATE_ITEM_IDENTIFIER:
         return DELEGATE
+    if ZIP_CONTENT.matches(item_buf, size):
+        return ZIP_CONTENT
     if size >= 3:
         class_type = item_buf[2]
         mask_type = class_type & 0x70

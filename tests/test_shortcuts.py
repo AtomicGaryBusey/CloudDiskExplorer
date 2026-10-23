@@ -442,3 +442,47 @@ def test_custom_destinations_count_every_marker(monkeypatch):
     assert shortcuts.read_custom(data, problems) == []
     assert time.monotonic() - began < 5
     assert any("more than 1000 shortcut markers" in p for p in problems)
+
+
+# -- shell items the round 15 found undecoded (CFReDS Data Leakage PC, Windows 7) ------------------------------------
+
+# Items inside winter_whether_advisory.zip as Explorer recorded them (BagMRU\1\4\0\0 and its subkey), byte for byte
+ZIP_PPT = bytes.fromhex(
+    "6a0034fefe070000000000000000000000000000000000000000000000000000100000004e002f0041000000000000003aaa4977000000"
+    "000000000000000000030000007f0300003054567700000000ffff000003000000000000007000700074000000000000000000")
+ZIP_SLIDES = bytes.fromhex(
+    "7800000000000000000000000000000000000000000000000000000000000000100000004e002f00410000000700000064eb3008000000"
+    "00000000000000000002000000000000000000000000000000ffff0000060000000400000073006c006900640065007300000070007000"
+    "74002f00000000000000")
+
+
+def _store(fmtid: bytes, pid: int, text: str) -> bytes:
+    data = text.encode("utf-16-le") + b"\x00\x00"
+    value = struct.pack("<IIBHHI", 17 + len(data), pid, 0, 0x1F, 0, len(text) + 1) + data
+    return struct.pack("<I", 24 + len(value) + 4) + b"1SPS" + fmtid + value + bytes(4)
+
+
+def test_items_inside_a_zip_file_are_named():
+    items = list(shellitems.parse_shell_item_list(ZIP_PPT + ZIP_SLIDES + b"\x00\x00"))
+    assert [(type(i).__name__, i.name) for i in items] == [("ZIP_CONTENT", "ppt"), ("ZIP_CONTENT", "slides")]
+    assert items[1].inner_path == "ppt/slides"
+    assert shellitems.path_of(items) == "ppt\\slides"
+
+
+def test_library_items_get_their_names():
+    library = uuid.UUID("491e922f-5643-4af4-a7eb-4e7a138d8174").bytes_le     # FOLDERID_VideosLibrary
+    head = struct.pack("<HBBHIHH", 0, 0, 0, 0, 0x23FEBBEE, 0, 16) + library
+    item = struct.pack("<H", len(head)) + head[2:]
+    assert shellitems.parse_shell_item_list(item + b"\x00\x00").__next__().name == "Videos library"
+    store = _store(shellitems.FMTID_STORAGE, shellitems.PID_STG_NAME, "Sample Videos")
+    head = struct.pack("<HBBHIHH", 0, 0, 0, 0, 0x10141981, len(store), 2) + b"\x00\x00" + store
+    item = struct.pack("<H", len(head)) + head[2:]
+    assert next(shellitems.parse_shell_item_list(item + b"\x00\x00")).name == "Sample Videos"
+
+
+def test_a_saved_search_view_gives_its_caption():
+    caption = "Search Results in Authorized USB (E:)"
+    body = struct.pack("<HBBHIHH", 0, 0x1F, 0, 0, 0x23A3DFD5, 0, 2) + b"\x00\x00" + bytes(40) + \
+        shellitems.SEARCH_CAPTION + struct.pack("<H", len(caption)) + caption.encode("utf-16-le") + bytes(8)
+    item = struct.pack("<H", len(body)) + body[2:]
+    assert next(shellitems.parse_shell_item_list(item + b"\x00\x00")).name == f"<{caption}>"

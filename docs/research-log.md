@@ -1285,7 +1285,28 @@ The two FILETIMEs differ by file:
 Search terms from URLs: MSN Search's "hacking" and "download rencode buddy" (2004-08-20) and Google's "who am i" and
 "what is my ip" (2004-08-25).
 
-## 59. Open questions
+## 59. Shell items on the Data Leakage PC: a zip that is a presentation, and a search of the USB drive (2026-10-22)
+
+informant's shellbags (UsrClass.dat) named 49 items `<UNKNOWN ...>` or `<USERS_PROPERTY_VIEW ...>`.
+
+- **Items inside `winter_whether_advisory.zip`** (on `D:\de` and on `E:\Secret Project Data\design`) share a
+  layout whose third byte is 0x34, 0x00 or 0x1a, so it is no class type. 0x50 is always `ff ff 00 00`. 0x54 and
+  0x58 are the character counts of the name and of its path inside the zip, and the two UTF-16 strings follow from
+  0x5C, each ended by a NUL. 0x20 is a byte count before a UTF-16 date string, "N/A" in all three. The names are
+  `ppt`, `ppt/slides` and `ppt/slideMasters`: the folders of a PowerPoint (OOXML) file. The "zip" is a presentation
+  with its extension changed, and informant browsed into its slides in Explorer.
+- **Library folders:** a library is named by its KNOWNFOLDERID (Microsoft's list). A folder inside one has a 2-byte
+  identifier and the data signature 0x10141981; its name is property 10 of FMTID_Storage in its property store
+  ("Sample Videos", "Custom Office Templates").
+- **Search view:** the root of three Recent shortcuts (`secret`, `[secret_project]_proposal`,
+  `[secret_project]_design_concept`) is a saved search's results view (signature 0x23A3DFD5). Its caption, "Search
+  Results in Authorized USB (E:)", follows the GUID {7FDE1A1E-8B31-49A5-93B8-6BE14CFA4943}, 12 bytes of 0xFF, a zero
+  and a one, as a character count and UTF-16. informant opened these files from a search of the USB drive. The
+  shortcuts' link info gives the files as `E:\RM#1\Secret Project Data\...`.
+
+Still unnamed: control panel items and the `<CDBURN>` items (a CD-burning folder on D:).
+
+## 60. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

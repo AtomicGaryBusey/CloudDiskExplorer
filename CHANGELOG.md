@@ -5,6 +5,17 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### lnk, jumplists, shellbags: items inside zip files, libraries and search views named
+- **Changed:** shell items that were shown as `<UNKNOWN size=... type=0x34>` and `<USERS_PROPERTY_VIEW {...}>` are
+  named (the cdexp MCP server's round 15, a repeat):
+  - a folder or file inside a zip file: its name and its path in the zip, from a layout read off the Data Leakage
+    PC's bytes (the item's third byte is no class type there);
+  - Windows 7's libraries, by their KNOWNFOLDERIDs (`Documents library`, ...), and a folder inside one, by the
+    display name in its property store (`Sample Videos`);
+  - a saved search's results view, by its caption (`<Search Results in Authorized USB (E:)>`).
+  On the Data Leakage PC, every shellbag and shortcut path but the control panel and CD-burning items is now named
+  (research log 59). Feature `shellitems-named`.
+
 ### recycle-bin: items gone from the volume, found in its shadow copies
 - **Changed:** on NTFS, an item whose `$R` (or INFO2 file) is not on the volume is looked for in the volume's
   shadow copies, and `contents_kind` names those holding it and what it is there. On the Data Leakage PC, the four
