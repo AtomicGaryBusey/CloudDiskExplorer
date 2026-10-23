@@ -67,3 +67,16 @@ def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, mon
     assert found[1]["orphan"] and found[1]["note"].startswith("deleted") and result.summary["stores"] == 2
     named = list(ops.run_mail(session, types.SimpleNamespace(path=["/Users/Coral"]), lambda m: None).rows)
     assert len(named) == 2                              # a folder named: the mbox files in it, by their .msf
+
+
+
+def test_a_huge_message_is_parsed_only_up_to_the_cap(monkeypatch):
+    """Security review: each message was copied whole before the cap applied, and recipients were not capped."""
+    monkeypatch.setattr(mbox, "MAX_MESSAGE", 200)
+    big = b"From - x\nSubject: big\n\n" + b"y" * 5000 + b"\n"
+    rows, _ = mbox.read(big + PLAIN, "f")
+    assert rows[0]["note"].startswith(f"{len(big)} bytes: only the first 200") and len(rows) == 2
+    monkeypatch.setattr(mbox, "MAX_MESSAGE", 1 << 20)
+    monkeypatch.setattr(mbox.mailstore, "MAX_RECIPIENTS", 5)
+    crowd = b"From - x\nTo: " + ", ".join(f"r{i}@x.example" for i in range(50)).encode() + b"\n\nhi\n"
+    assert len(mbox.read(crowd, "f")[0][0]["recipients"]) == 5

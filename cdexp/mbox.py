@@ -21,6 +21,8 @@ MAX_MBOX = 2 << 30              # bytes of an mbox read
 MAX_MESSAGES = 200_000
 MAX_MESSAGE = 64 << 20          # bytes of one message parsed (the rest of a larger one is not)
 MAX_PARTS = 1_000
+MAX_HEADER = 4096               # characters of a header kept (and parsed for addresses)
+MAX_ENVELOPE = 1024             # bytes of the "From " line looked at
 MOZILLA_DELETED = 0x0008        # X-Mozilla-Status: MSG_FLAG_EXPUNGED, deleted but not yet compacted away
 FROM_LINE = re.compile(rb"^From [^\r\n]*\r?\n", re.MULTILINE)
 
@@ -73,12 +75,14 @@ def _text(part) -> str:
         return payload.decode("cp1252", "replace")
 
 
-def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = False) -> dict:
-    """One message's row, as mailstore.py makes them for Outlook."""
-    head, _, rest = raw.partition(b"\n")          # the "From " line: the envelope sender and the time it arrived
+def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = False, size: int | None = None) -> dict:
+    """One message's row, as mailstore.py makes them for Outlook. `raw` may be cut short (`size` is its whole
+    length): at most the "From " line and MAX_MESSAGE bytes after it are given."""
+    cut = raw.find(b"\n", 0, MAX_ENVELOPE)       # the "From " line: the envelope sender and the time it arrived
+    head, rest = (raw[:cut], raw[cut + 1:]) if cut >= 0 else (raw[:MAX_ENVELOPE], raw[MAX_ENVELOPE:])
     msg = email.message_from_bytes(rest[:MAX_MESSAGE], policy=email.policy.compat32)
-    headers = {name: " ".join(str(msg.get(name) or "").split()) or None for name in ("From", "To", "Cc", "Date",
-                                                                                        "Message-ID", "Subject")}
+    headers = {name: " ".join(str(msg.get(name) or "")[:MAX_HEADER].split()) or None
+               for name in ("From", "To", "Cc", "Date", "Message-ID", "Subject")}
     date_utc, date_ns = _date(msg.get("Date"))
     plain = html = None
     attachments = []
@@ -90,10 +94,11 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         name = part.get_filename()
         if name or (part.get("Content-Disposition") or "").lower().startswith("attachment"):
             try:
-                size = len(part.get_payload(decode=True) or b"")
+                length = len(part.get_payload(decode=True) or b"")
             except Exception:
-                size = None
-            attachments.append({"name": name, "size": size})
+                length = None
+            if len(attachments) < mailstore.MAX_ATTACHMENTS:
+                attachments.append({"name": name, "size": length})
         elif part.get_content_type() == "text/plain" and plain is None:
             plain = _text(part)
         elif part.get_content_type() == "text/html" and html is None:
@@ -106,12 +111,14 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     except ValueError:
         flags = 0
     sender = _addresses(headers["From"])
-    recipients = [dict(r, type=kind) for kind in ("To", "Cc") for r in _addresses(msg.get(kind) or "")]
+    recipients = [dict(r, type=kind) for kind in ("To", "Cc")
+                  for r in _addresses(str(msg.get(kind) or "")[:MAX_HEADER])][:mailstore.MAX_RECIPIENTS]
     notes = []
     if flags & MOZILLA_DELETED:
         notes.append("deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since")
-    if len(rest) > MAX_MESSAGE:
-        notes.append(f"{len(rest)} bytes: only the first {MAX_MESSAGE} parsed")
+    whole = size if size is not None else len(raw)
+    if whole > len(head) + 1 + MAX_MESSAGE:
+        notes.append(f"{whole} bytes: only the first {MAX_MESSAGE} after its From line parsed")
     return {"folder": folder, "orphan": bool(flags & MOZILLA_DELETED), "identifier": number,
             "subject": headers["Subject"], "sender": (sender[0]["name"] or sender[0]["address"]) if sender else None,
             "header_from": headers["From"], "header_to": headers["To"], "header_cc": headers["Cc"],
@@ -138,7 +145,9 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     out = []
     for number, (offset, end) in enumerate(spans, 1):
         try:
-            out.append(message(data[offset:end], folder, number, offset, bodies))
+            # Sliced to what is parsed, so a huge message is not copied whole
+            out.append(message(data[offset:min(end, offset + MAX_ENVELOPE + MAX_MESSAGE)], folder, number, offset,
+                               bodies, size=end - offset))
         except Exception as exc:
             notes.append(f"message {number} at byte {offset}: not parsed ({type(exc).__name__})")
     return out, notes
