@@ -7,7 +7,9 @@ measured and validated.
 
 ### logins: a wtmp login's uid from /etc/passwd
 - **Changed:** utmp, wtmp and btmp records hold no uid; their rows now take it from the volume's /etc/passwd by
-  user name (the cdexp MCP server's round 16: uid was null on wtmp USER_PROCESS rows). The summary counts them.
+  user name (the cdexp MCP server's round 16: uid was null on wtmp USER_PROCESS rows). The summary counts them. On
+  the OSDFCon 2019 webserver, its 64 USER_PROCESS rows: vulnosadmin (1000) 36, root (0) 16, webmin (1001) 4, mail (8)
+  4, and 4 `UNKNOWN` with no uid. (The commit that added this said all 60 were vulnosadmin's; they are not.)
 
 ### recycle-bin: records only in a shadow copy
 - **Added:** on NTFS, the `$I` and `INFO2` records the volume no longer has but a shadow copy does are listed after
