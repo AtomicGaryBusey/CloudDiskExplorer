@@ -105,11 +105,11 @@ maintainer's (the project owner's) decision first.
   and recipient properties, not only transport headers); `mail --help`'s PATH still says ".pst or .ost"; 2. usb:
   Windows Portable Devices friendly and volume names ("LG Q7", HACKPLANET; `volume_names` empty), and the volume to
   device serial pairing (round 14 item 6; B4D8-5399 unexplained); 3. logins: lastlog rows' user from /etc/passwd
-  (uid_of is applied to utmp and wtmp only); 4. a `burns` view, built on the journal's
-  Burn\Burn staging folder and the IMAPI service's starts and stops (NIST's key has burns at 15:40, 16:40, 16:41 and
-  16:53 EDT, which match the staging the journal shows; withdrawn 2026-10-23: the MCP session's earlier basis, event
-  113 and "DAT/FIL/POST" .tmp names with burns at 19:47 to 20:41, came from one of its scoring agents with no source
-  and is not in the key); 5. prefetch: an
+  (uid_of is applied to utmp and wtmp only); 4. a `burns` view: mastered burns from System
+  event 113 (cdrom) and the DAT#####/FIL#####/POST#####.tmp staging files under Burn\Burn in the journal (NIST's
+  answers Q32 and Q33: four mastered burns on 2015-03-24, event-log entries at 15:47:47, 15:56:11, 16:24:46 and
+  16:41:21 local time, with their DAT/FIL/POST names; then the switch to "like a USB flash drive" at 16:53:16; the
+  correction in c8e6391 was wrong and is undone); 5. prefetch: an
   executable-name filter before parsing (232 files took about 6 minutes); 6. exif: name the files without an image
   extension it read, progress under a large folder, a default path; 7. execution: "amcache: 0" should say Windows 7
   has no Amcache.hve; 8. shellbags: doubled separators in `Network\10.11.11.128\\\...`; 9. reg: a way to apply
