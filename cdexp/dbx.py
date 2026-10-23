@@ -165,9 +165,12 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
             gone[key] = (at, props)         # one copy each, one that points at the text if any does
     deleted = list(gone.values())
     out = []
+    # Each chain is rebuilt once, and the text parsed over the whole file is bounded: crafted records can all name
+    # one large chain.
+    work = {"chains": {}, "budget": 2 * len(data) + (1 << 20), "skipped": 0}
     for number, (at, props) in enumerate(live + deleted, 1):
         try:
-            out.append(_row(data, folder, at, props, bodies, deleted=number > len(live)))
+            out.append(_row(data, folder, at, props, bodies, deleted=number > len(live), work=work))
         except Exception as exc:
             notes.append(f"record at {at:#x}: not read ({type(exc).__name__})")
     # Message text no record points to: the first blocks of chains, not another block's next nor a record's message
@@ -175,7 +178,8 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     following = set(blocks.values())
     for at in sorted(set(blocks) - following - pointed):
         text, _ = _chain(data, at, None)
-        if text:
+        if text and len(text) <= work["budget"]:
+            work["budget"] -= len(text)
             row = mbox.message(b"From - dbx\n" + text, folder, None, at, bodies)
             row.update(orphan=True, note="; ".join(filter(None, [
                 "message text no index record points to (its record was deleted or overwritten)", row.get("note")])))
@@ -183,21 +187,32 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     if deleted:
         notes.append(f"{len(deleted)} message(s) deleted or moved from this folder, from index records still in the "
                      f"file (marked orphan)")
+    if work["skipped"]:
+        notes.append(f"{work['skipped']} message(s) listed without their text: the text parsed for this file reached "
+                     f"twice its size (records naming the same blocks again and again)")
     unpointed = sum(1 for r in out if (r.get("note") or "").startswith("message text no index record"))
     if unpointed:
         notes.append(f"{unpointed} message text(s) no index record points to (marked orphan)")
     return out, notes
 
 
-def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: bool) -> dict:
+def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: bool, work: dict | None = None) -> dict:
     fields = {name: _text(data, props.get(ident)) for ident, name in TEXT_FIELDS.items()}
     times = {name: _time(data, props.get(ident)) for ident, name in TIME_FIELDS.items()}
     size = props.get(0x11) if isinstance(props.get(0x11), int) else None
     start = props.get(0x04) if isinstance(props.get(0x04), int) else None
     notes = []
     row = None
+    if work is None:
+        work = {"chains": {}, "budget": 2 * len(data) + (1 << 20), "skipped": 0}
     if start:
-        text, from_freed = _chain(data, start, size)
+        if (start, size) not in work["chains"]:
+            work["chains"][start, size] = _chain(data, start, size)
+        text, from_freed = work["chains"][start, size]
+        if text and len(text) > work["budget"]:
+            work["skipped"] += 1
+            text = b""
+        work["budget"] -= len(text)
         if text:
             row = mbox.message(b"From - dbx\n" + text, folder, props.get(0x00), at, bodies)
             if from_freed:

@@ -105,3 +105,21 @@ def test_damaged_files_do_not_raise(seed):
     loop = bytearray(_folder())
     struct.pack_into("<I", loop, 0x3000 + 12, 0x3000)            # a block whose next is itself
     dbx.read(bytes(loop), "x")
+
+
+def test_records_naming_one_chain_are_bounded():
+    """Security review: thousands of records naming one large chain each rebuilt and parsed it again."""
+    blocks = 0x8000
+    text = b"Subject: big\r\n\r\n" + b"z" * 40_000
+    created = struct.pack("<Q", FT)
+    parts, at = [(blocks, _blocks(blocks, text))], 0x2600
+    for n in range(40):
+        record = _record(at, n, [(0x02, created), (0x04, blocks), (0x07, f"<{n}@x>\0".encode()),
+                                 (0x08, b"big\0"), (0x11, len(text))])
+        parts.append((at, record))
+        at += (len(record) + 3) & ~3
+    data = _file(parts)
+    rows, notes = dbx.read(data, "x")
+    with_text = sum(1 for r in rows if r["body_format"])
+    assert len(rows) == 40 and with_text * len(text) <= 2 * len(data) + (1 << 20) + len(text)
+    assert with_text < 40 and any("listed without their text" in n for n in notes)
