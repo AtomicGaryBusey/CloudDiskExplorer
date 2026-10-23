@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### recycle-bin: records only in a shadow copy
+- **Added:** on NTFS, the `$I` and `INFO2` records the volume no longer has but a shadow copy does are listed after
+  the volume's, `record_file` as `LABEL@vssN:/path` (a folder's and a file's 8.3 names are not read twice). On the
+  Data Leakage PC: `$IT12FO0` (a folder, `Burn\de`) and `$IC64EA4.ini`, in 1@vss1 only (the cdexp MCP server's
+  round 16: its agent found them only by running the analysis on the shadow copy). Feature
+  `recycle-bin-shadow-records`.
+
 ### shellbags: folders on the Desktop rooted at Desktop
 - **Changed:** a folder at BagMRU's top level is on the Desktop, and its path now starts `Desktop\`. On the Data
   Leakage PC, `Desktop\S data\Secret Project Data\...` (the cdexp MCP server's round 16: without the root, its

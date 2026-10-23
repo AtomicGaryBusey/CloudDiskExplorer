@@ -1608,7 +1608,8 @@ INFO2, `$R...` beside a `$I`) and `contents_kind` (`file`, `dir`, `file (deleted
 `record_file` and whether it is deleted. On NTFS, an item not on the volume is looked for in the volume's shadow
 copies (up to 16), and `contents_kind` names those that hold it and what it is there: `not on the volume; in shadow
 copy 1@vss1 (a folder)`; read it with `-v 1@vss1`. A `$I` record does not say whether the item was a folder, and a
-folder's `size` is that of everything in it. A record file that cannot be read is named in the notes.
+folder's `size` is that of everything in it. Records (`$I`, `INFO2`) the volume no longer has but a shadow copy does
+are listed too, after the volume's: `record_file` is `LABEL@vssN:/path`, and a note says so. A record file that cannot be read is named in the notes.
 
 Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`), the 2012 NGDC usb-0716 drive's
 Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times

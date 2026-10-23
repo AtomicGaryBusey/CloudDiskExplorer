@@ -150,3 +150,40 @@ def test_an_item_gone_from_the_volume_is_looked_for_in_its_shadow_copies(tmp_pat
                                     volume=types.SimpleNamespace(fs_type="ntfs", label="0", fh=None))
     (row,) = list(ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None).rows)
     assert row["contents_kind"] == "not on the volume; in shadow copy 0@vss2 (a folder)"
+
+
+def test_records_only_in_a_shadow_copy_are_listed_once(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 16: the Data Leakage PC's $IT12FO0 was only in 1@vss1. The shadow copy lists a
+    folder and a file under their long and 8.3 names: each is read once, and a record the volume has is not repeated."""
+    from cdexp import disk as disk_mod
+
+    record = (BIN / "usb-0716-$I8FAFWF.doc").read_bytes()
+    sid = "S-1-5-21-1-2-3-1000"
+    contents = {f"/$Recycle.Bin/{sid}/$I8FAFWF.doc": record}
+    rows = [("/", None, "", "dir", 0, 5, 0), ("/$Recycle.Bin", "/", "$Recycle.Bin", "dir", 0, 6, 0),
+            (f"/$Recycle.Bin/{sid}", "/$Recycle.Bin", sid, "dir", 0, 7, 0),
+            (f"/$Recycle.Bin/{sid}/$I8FAFWF.doc", f"/$Recycle.Bin/{sid}", "$I8FAFWF.doc", "file", len(record), 8, 0)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+
+    entries = {"$Recycle.Bin": (1, {sid: 0, "S-1-5-~1": 0}),
+               f"$Recycle.Bin/{sid}": (2, {"$I8FAFWF.doc": 0, "$I8FAF~1.DOC": 0, "$IT12FO0": 0}),
+               "$Recycle.Bin/S-1-5-~1": (2, {}), f"$Recycle.Bin/{sid}/$I8FAFWF.doc": (3, {}),
+               f"$Recycle.Bin/{sid}/$I8FAF~1.DOC": (3, {}), f"$Recycle.Bin/{sid}/$IT12FO0": (4, {})}
+
+    def get(path):
+        segment, listing = entries[path]
+        return types.SimpleNamespace(segment=segment, listdir=lambda: listing, is_dir=lambda: bool(listing),
+                                     open=lambda: __import__("io").BytesIO(record))
+    shadow = types.SimpleNamespace(fs=types.SimpleNamespace(mft=types.SimpleNamespace(get=get)))
+    monkeypatch.setattr(disk_mod, "shadow_copies", lambda fh: [(1, 0, None)])
+    monkeypatch.setattr(disk_mod, "get_volume", lambda disk, label, keys: shadow)
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None, keys={},
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="1", fh=None))
+    found = list(ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None).rows)
+    assert [r["record_file"] for r in found] == [f"/$Recycle.Bin/{sid}/$I8FAFWF.doc",
+                                                 f"1@vss1:/$Recycle.Bin/{sid}/$IT12FO0"]
+    assert found[1]["note"].startswith("the record is only in shadow copy 1@vss1")

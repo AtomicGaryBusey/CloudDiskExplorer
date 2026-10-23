@@ -498,6 +498,7 @@ def run_fat_orphans(session, opts, log) -> Result:
 RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "contents",
                    "contents_kind", "record_file", "record_file_deleted", "note"]
 MAX_SHADOW_LOOKUPS = 16          # shadow copies searched for an item that is not on the volume
+MAX_SHADOW_RECORDS = 10_000      # record files read from shadow copies' Recycle Bins
 
 
 def run_recycle_bin(session, opts, log) -> Result:
@@ -527,9 +528,8 @@ def run_recycle_bin(session, opts, log) -> Result:
 
     shadows: list | None = None
 
-    def in_shadows(path) -> list[str]:
-        """The shadow copies of this NTFS volume holding `path`, each with what it is there: an item gone from the
-        volume may still be in one (the cdexp MCP server's agent found the Data Leakage PC's by listing 1@vss1)."""
+    def shadow_volumes() -> list:
+        """(label, volume) of this NTFS volume's shadow copies (none for another file system, or a shadow copy)."""
         nonlocal shadows
         if session.volume.fs_type != "ntfs" or "@vss" in session.volume.label:
             return []
@@ -547,8 +547,13 @@ def run_recycle_bin(session, opts, log) -> Result:
                     shadows.append((label, get_volume(session.disk, label, getattr(session, "keys", None) or {})))
                 except Exception:
                     continue
+        return shadows
+
+    def in_shadows(path) -> list[str]:
+        """The shadow copies of this NTFS volume holding `path`, each with what it is there: an item gone from the
+        volume may still be in one (the cdexp MCP server's agent found the Data Leakage PC's by listing 1@vss1)."""
         found = []
-        for label, volume in shadows:
+        for label, volume in shadow_volumes():
             try:
                 record = volume.fs.mft.get(path.lstrip("/"))
             except Exception:
@@ -565,7 +570,87 @@ def run_recycle_bin(session, opts, log) -> Result:
             return "not on the volume; in shadow copy " + ", ".join(copies)
         return "not on the volume"
 
+    def shadow_records() -> list:
+        """(path, [labels], record file's bytes) of Recycle Bin records in shadow copies that the volume no longer
+        has (the cdexp MCP server's round 16: the Data Leakage PC's $IT12FO0 was only in 1@vss1)."""
+        have = {row["path"].lower() for row in candidates}
+        found: dict = {}
+        for label, volume in shadow_volumes():
+            mft = volume.fs.mft
+            for top in ("$Recycle.Bin", "RECYCLER", "RECYCLED"):
+                try:
+                    names = list(mft.get(top).listdir())
+                except Exception:
+                    continue
+                # A folder is listed under its long name and its 8.3 one (S-1-5-~1): one each, the longer
+                longest: dict = {}
+                for n in names:
+                    if n.startswith(("$I", "$R")) or n.upper() == "INFO2":
+                        continue
+                    try:
+                        segment = mft.get(f"{top}/{n}").segment
+                    except Exception:
+                        continue
+                    if len(n) > len(longest.get(segment, "")):
+                        longest[segment] = n
+                for folder in [""] + sorted(longest.values()):
+                    where = f"{top}/{folder}".rstrip("/")
+                    try:
+                        inside = list(mft.get(where).listdir()) if folder else names
+                    except Exception:
+                        continue
+                    files: dict = {}
+                    for name in inside:             # and a file under its long name and its 8.3 one
+                        try:
+                            segment = mft.get(f"{where}/{name}").segment
+                        except Exception:
+                            continue
+                        if len(name) > len(files.get(segment, "")):
+                            files[segment] = name
+                    for name in sorted(files.values()):
+                        path = f"/{where}/{name}"
+                        if not (recyclebin.I_NAME.match(path) or recyclebin.INFO2_NAME.match(path)):
+                            continue
+                        if path.lower() in have:
+                            continue
+                        if path.lower() in found:
+                            found[path.lower()][1].append(label)
+                            continue
+                        if len(found) >= MAX_SHADOW_RECORDS:
+                            problems.append(f"more than {MAX_SHADOW_RECORDS} record files in shadow copies: the "
+                                            f"rest are not read")
+                            return list(found.values())
+                        limit = recyclebin.MAX_INFO2 if recyclebin.INFO2_NAME.match(path) else recyclebin.MAX_I_FILE
+                        try:
+                            data = mft.get(path.lstrip("/")).open().read(limit)
+                        except Exception as exc:
+                            problems.append(f"{label}:{cli._printable(path)}: {type(exc).__name__}")
+                            continue
+                        found[path.lower()] = (path, [label], data)
+        return list(found.values())
+
     def rows():
+        yield from live_rows()
+        for path, labels, data in shadow_records():
+            is_info2 = recyclebin.INFO2_NAME.match(path) is not None
+            try:
+                items = recyclebin.parse_info2(data) if is_info2 else [recyclebin.parse_i(data)]
+            except Exception as exc:
+                problems.append(f"{labels[0]}:{cli._printable(path)}: {cli._printable(str(exc))[:200]}")
+                continue
+            user = path.rsplit("/", 2)[-2]
+            user = None if user.lower() in ("$recycle.bin", "recycled", "recycler") else user
+            for item in items:
+                contents = recyclebin.contents_name(item, path)
+                note = f"the record is only in shadow copy {', '.join(labels)}, not on the volume"
+                yield {"original_path": item.original_path,
+                       "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
+                       "size": item.size, "format": item.format, "user": user, "record": item.record,
+                       "drive": item.drive, "purged": item.purged if is_info2 else None, "contents": contents,
+                       "contents_kind": kind_of(contents), "record_file": f"{labels[0]}:{path}",
+                       "record_file_deleted": False, "note": "; ".join(filter(None, [note, item.note]))}
+
+    def live_rows():
         for row in sorted(candidates, key=lambda r: (r["path"], r["deleted"])):
             is_info2 = recyclebin.INFO2_NAME.match(row["path"]) is not None
             try:
@@ -585,10 +670,14 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "drive": item.drive, "purged": item.purged if is_info2 else None, "contents": contents,
                        "contents_kind": kind_of(contents),
                        "record_file": row["path"], "record_file_deleted": bool(row["deleted"]), "note": item.note}
+
+    def all_rows():
+        yield from rows()
         result.summary.update(record_files=len(candidates), unreadable=len(problems))
         result.notes.append(f"{len(candidates)} Recycle Bin record file(s) (INFO2, $I); deleted times are UTC; "
                             f"user is the folder's SID (none on removable drives); an item not on the volume is "
-                            f"looked for in its shadow copies, which contents_kind names (read one as -v LABEL@vssN); "
+                            f"looked for in its shadow copies, which contents_kind names (read one as -v LABEL@vssN), "
+                            f"and records only in a shadow copy are listed too, record_file naming it; "
                             f"a folder's size is that of everything in it")
         result.notes.extend(f"not read: {p}" for p in problems)
 
@@ -598,7 +687,7 @@ def run_recycle_bin(session, opts, log) -> Result:
             yield _csv_line([r[c] if r[c] is not None else "" for c in RECYCLE_COLUMNS])
 
     result = Result("recycle-bin", [(c, c.replace("_", " ")) for c in RECYCLE_COLUMNS], [], {})
-    result.rows = rows()
+    result.rows = all_rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return result
 

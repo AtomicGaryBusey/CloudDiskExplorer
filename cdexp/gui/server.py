@@ -56,7 +56,7 @@ STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
-            "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows",
+            "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "evtx", "evtx-sort",
             "journal-under", "usb", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "mail-mbox", "mail-dbx", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "shellitems-named", "shellitems-mtp", "exif", "zipscan", "logins", "linux-accounts", "ext-owner", "ext-deleted", "ext-journal", "ext-likely-name", "prefetch", "prefetch-files", "jumplist-appids", "execution"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
