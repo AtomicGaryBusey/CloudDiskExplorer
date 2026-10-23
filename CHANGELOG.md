@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### diff: --hash compares moved files' contents
+- **Fixed:** with `--hash`, a file moved by its record or by its created time and size had no hash; its two copies
+  are now compared (`same`, `differs` with "contents differ" in the detail, or `unreadable on ...`). Features
+  `diff-move-hash`, `ext-deleted-times` and `ext-likely-from` declared in `/api/info` (the cdexp MCP server's rounds
+  18, 23 and 25).
+
 ### ext-deleted: names of files made and removed between commits; time filters
 - **Added:** `likely_name` for an inode whose only name ever heard is in deleted directory entries, all in copies
   committed after its deletion (dpkg's `.dpkg-tmp` files, PHP session files: 90 more on the OSDFCon webserver,

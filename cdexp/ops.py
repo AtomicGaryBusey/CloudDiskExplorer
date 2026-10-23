@@ -4150,6 +4150,17 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             if how.startswith("same contents"):
                 hashed[id(found[0][1])] = "same"
     for gone, arrived, how in moves:
+        if hashing and id(arrived[1]) not in hashed:
+            # Matched by record or by created time and size: its contents compared too, as a modified file's are
+            # (a file moved and then changed keeps its record and size)
+            first, second = digest(b if gone[0] == "deleted" else a, gone[1]), digest(b, arrived[1])
+            if first is None or second is None:
+                hashed[id(arrived[1])] = "unreadable on " + (
+                    "both sides" if first == second else "side A" if first is None else "side B")
+            else:
+                hashed[id(arrived[1])] = "same" if first == second else "differs"
+                if first != second:
+                    how += "; contents differ (SHA-256)"
         changes.remove(gone)
         changes.remove(arrived)
         if gone[0] == "deleted":

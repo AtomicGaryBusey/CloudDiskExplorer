@@ -145,7 +145,7 @@ def test_moves_windows_made(tmp_path, monkeypatch, capsys):
         "+ /elsewhere",
         "R /copyme.bin -> /elsewhere/copyme.bin   (same contents (SHA-256) and size; the old one is a deleted entry "
         "in B)   [hash: same]",
-        "R /old name.txt -> /new name.txt   (same record)"]
+        "R /old name.txt -> /new name.txt   (same record)   [hash: same]"]     # its contents compared too
 
 
 def test_a_moved_directory_keeps_its_case(tmp_path):
@@ -248,3 +248,34 @@ def test_a_acquired_after_b_is_said(tmp_path):
     assert not any("acquired after" in n for n in result.notes)
     _, _, result = _diff(_session(a), _session(b))                       # no E01: nothing said
     assert "acquired" not in result.summary
+
+
+def test_hash_compares_a_moved_files_contents(tmp_path, monkeypatch):
+    """The cdexp MCP server's rounds 18, 23 and 25: with --hash, a file moved (matched by its record, or its created
+    time and size) had no hash: its contents were never compared, though a file moved and then changed keeps both."""
+    a = _index(tmp_path / "a", [("/docs", "dir", 0, 30, None, None, 0),
+                                ("/docs/kept.doc", "file", 4, 40, SEC, SEC, 0),
+                                ("/docs/edited.doc", "file", 4, 41, SEC, SEC, 0),
+                                ("/docs/lost.doc", "file", 4, 42, SEC, SEC, 0)])
+    b = _index(tmp_path / "b", [("/docs", "dir", 0, 30, None, None, 0),
+                                ("/archive", "dir", 0, 31, None, None, 0),
+                                ("/archive/kept.doc", "file", 4, 40, SEC, SEC, 0),
+                                ("/archive/edited.doc", "file", 4, 41, SEC, SEC, 0),
+                                ("/archive/lost.doc", "file", 4, 42, SEC, SEC, 0)])
+    contents = {("a", "/docs/kept.doc"): b"same", ("b", "/archive/kept.doc"): b"same",
+                ("a", "/docs/edited.doc"): b"abcd", ("b", "/archive/edited.doc"): b"wxyz",
+                ("a", "/docs/lost.doc"): b"gone"}
+
+    def stream(volume, disk, row):
+        if (volume.label, row["path"]) not in contents:
+            raise OSError("unreadable")
+        return iter([contents[(volume.label, row["path"])]])
+    monkeypatch.setattr(files, "stream", stream)
+    _, rows, _ = _diff(_session(a, "ext", "a"), _session(b, "ext", "b"), hash=True)
+    moved = {r["path"]: (r["hash"], r["detail"]) for r in rows if r["change"] == "moved"}
+    assert moved["/archive/kept.doc"] == ("same", "same record")
+    assert moved["/archive/edited.doc"] == ("differs", "same record; contents differ (SHA-256)")
+    assert moved["/archive/lost.doc"][0] == "unreadable on side B"
+    from cdexp.gui import server
+
+    assert "diff-move-hash" in server.FEATURES and "ext-deleted-times" in server.FEATURES

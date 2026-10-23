@@ -3398,7 +3398,8 @@ differ (SHA-256)`): a file rewritten with the same size and a forged timestamp s
 With `--hash`, each changed file also says what was done with its contents (`[hash: ...]`, the JSON's `hash`):
 `same` (read on both sides, equal: something else changed), `differs`, `not hashed: sizes differ` (no need: the
 sizes already say they differ), or `unreadable on side A` (`B`, `both sides`); a file moved by its contents is
-`same`. Rows that are not a pair of files (added, removed, directories) have none. The summary counts them.
+`same`, and a file moved by its record or its created time and size has its two copies compared too (`; contents
+differ (SHA-256)` in its detail when they do: a file moved and then changed). Rows that are not a pair of files (added, removed, directories) have none. The summary counts them.
 Directories count only when they appear, disappear or move.
 
 **Moves.** A file removed from one path and added at another is listed once, as `moved` (`R FROM -> TO`), when exactly
