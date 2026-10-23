@@ -73,6 +73,7 @@ class Compound:
             raise ValueError("no directory")
         self.root = self.entry(0)
         self._minifat = self._ministream = None
+        self._children = None
 
     def sector(self, number: int) -> bytes:
         if number >= self.count:
@@ -100,18 +101,27 @@ class Compound:
                      size if self.shift == 12 else size & 0xFFFFFFFF)
 
     def children(self, storage: Entry) -> list[Entry]:
-        """A storage's entries: a tree through left and right from its child."""
-        found, stack, visited = [], [storage.child], set()
-        while stack:
-            sid = stack.pop()
-            if sid >= self.entries or sid in visited:
-                continue
-            visited.add(sid)
-            item = self.entry(sid)
-            stack += [item.left, item.right]
-            if item.kind in (1, 2):
-                found.append(item)
-        return found
+        """A storage's entries: a tree through left and right from its child. Every storage's are found in one walk
+        of the directory from the root, each entry read once and given to the first storage that reaches it (in a
+        sound file, its only one), so storages that share a tree cost no more than the directory's size."""
+        if self._children is None:
+            self._children, claimed, storages = {}, {0}, [self.root]
+            while storages:
+                parent = storages.pop()
+                found, stack = [], [parent.child]
+                while stack:
+                    sid = stack.pop()
+                    if sid >= self.entries or sid in claimed:
+                        continue
+                    claimed.add(sid)
+                    item = self.entry(sid)
+                    stack += [item.left, item.right]
+                    if item.kind in (1, 2):
+                        found.append(item)
+                        if item.kind == 1:
+                            storages.append(item)
+                self._children[parent.sid] = found
+        return self._children.get(storage.sid, [])
 
     def _mini(self):
         if self._minifat is None:                  # read once; chain() bounds both by the file's sectors
@@ -145,13 +155,10 @@ class Compound:
         minis: set = set()
         minifat, ministream = self._mini()
         sectors |= set(ministream) | set(self.chain(self.mini_start, self.fat, self.count + 1))
-        stack, visited = [self.root], set()
-        while stack:
+        stack = [self.root]
+        while stack:                               # children() gives each entry to one storage: no repeats
             storage = stack.pop()
             for item in self.children(storage):
-                if item.sid in visited:
-                    continue
-                visited.add(item.sid)
                 if item.kind == 1:
                     stack.append(item)
                 elif item.size < self.cutoff:

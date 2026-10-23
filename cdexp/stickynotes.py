@@ -119,16 +119,19 @@ def _carve(compound, live_rtf):
     for buf, unit, used, base, where in (
             (compound.mini_bytes(), 64, minis, 0, "mini stream"),
             (data, size, sectors, size, "file")):
-        for match in re.finditer(rb"\{\\rtf", buf):
-            at = match.start()
+        at = buf.find(b"{\\rtf")
+        while at >= 0:
             if at < base or (at - base) // unit in used:
+                at = buf.find(b"{\\rtf", at + 1)
                 continue
-            raw = buf[at:_rtf_end(buf, at)]
+            start, end = at, max(_rtf_end(buf, at), at + 1)
+            raw = buf[start:end]
+            at = buf.find(b"{\\rtf", end)     # on past it: each byte brace-scanned once, however many starts it holds
             if raw[:256] in live_rtf:
                 continue
             found += 1
             if found > MAX_NOTES:
                 return
             yield _row("free space", None, None, None, _lines(mailstore.rtf_text(raw)), True,
-                       f"RTF at offset {at} of the {where}, in space no live note holds: a deleted note, or an "
+                       f"RTF at offset {start} of the {where}, in space no live note holds: a deleted note, or an "
                        f"older copy of one")

@@ -158,3 +158,35 @@ def test_the_api_and_cli_take_it():
     assert analysis.Analyses._options("sticky-notes", {"path": "/x/StickyNotes.snt"}).path == ["/x/StickyNotes.snt"]
     assert "sticky-notes" in server.FEATURES
     assert cli.build_parser().parse_args(["sticky-notes", "d"]).func is cli.cmd_sticky_notes
+
+
+def test_carving_scans_each_byte_once(monkeypatch):
+    """The commit security review of 23b0a1d: free space full of "{\\rtf" made every start rescan up to 1 MiB."""
+    scanned = []
+    real = stickynotes._rtf_end
+    monkeypatch.setattr(stickynotes, "_rtf_end", lambda buf, at: scanned.append(real(buf, at) - at) or real(buf, at))
+    free = rb"{\rtf" * 2000                       # never closed: each scan runs to the buffer's end
+    rows = list(stickynotes.read_snt(snt([(NOTE_ID, RTF, "x")], [NOTE_ID], free=free), []))
+    assert sum(scanned) <= 2 * len(free) and [r["source"] for r in rows].count("free space") == 1
+    assert "offset 384 of the mini stream" in rows[-1]["note"]  # after Version, Metafile, 0 (two), 1 and 3: 6 mini sectors
+
+
+def test_storages_sharing_a_tree_are_walked_once(monkeypatch):
+    """The commit security review of 23b0a1d: storages whose child is one shared tree made each walk repeat it."""
+    data = bytearray(snt([(f"{i:08x}-d253-11e4-b", RTF, "x") for i in range(40)], []))
+    compound = cfb.Compound(bytes(data))
+    first = compound.children(compound.root)
+    shared = next(i for i in first if i.kind == 1).child
+    dir_at = 512 + struct.unpack_from("<I", data, 48)[0] * 512
+    for item in first:                             # every storage's child: the first storage's tree
+        if item.kind == 1:
+            struct.pack_into("<I", data, dir_at + 128 * item.sid + 76, shared)
+    compound = cfb.Compound(bytes(data))
+    reads = []
+    real = compound.entry
+    monkeypatch.setattr(compound, "entry", lambda sid: reads.append(sid) or real(sid))
+    for _ in range(3):
+        for item in compound.children(compound.root):
+            compound.children(item)
+    compound.live()
+    assert len(reads) == len(set(reads)) <= compound.entries
