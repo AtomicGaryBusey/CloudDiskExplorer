@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### zipscan: ZIP records from raw bytes
+- **Added:** `cdexp zipscan` and the `zipscan` analysis (feature `zipscan`): ZIP records decoded from raw bytes,
+  found by their PK signatures, for carved or damaged archives and ZIPs inside files or on the disk (`--disk-offset`):
+  local headers (Zip64 sizes, NTFS and Unix times from the extra field), data descriptors (the end found by the next
+  signature), central entries, and the EOCD and Zip64 end records, with no EOCD needed. Each central entry is paired
+  with its local header, and disagreements in name, method, CRC, sizes, DOS time or the encrypted flag are flagged.
+  Every count and length is bounded; the signatures are found once per scan (the MCP server's round 12).
+
 ### A range of a file, read from where it starts
 - **Added:** `cat --offset N --length N` and `--tail N`, and the same as `offset`, `length` and `tail` on the download
   route (feature `download-range`): the range is read from where it starts, so over the network only it is fetched,
