@@ -99,10 +99,9 @@ maintainer's (the project owner's) decision first.
   messages; data-leakage: doc-meta reported all 17 documents; burns not answered).** New, most useful
   first: 1. doc-meta: (done 2026-10-23: OLE files with no mini FAT, which dissect.ole 3.x cannot open, read by
   `docmeta.cfb_streams`; `--by-content` under a folder; all 17 renamed documents in the shadow copy's Recycle Bin
-  read; upstream dissect.ole not yet told). Open: a way to read recoveries (fat-orphans, udf-history) by runs; 2. mail: an OST/PST free-space and orphan scan (NIST's "It's me"
-  message lives in the OST's unused area; 14 messages found, no orphans; in progress 2026-10-23: the OST is version
-  36, 4 KiB pages and zlib blocks, and the deleted message's property block inflates from free space); (done:
-  recipients' SMTP addresses); 3. exif: cancel does not stop a running job ("the cancel was
+  read; upstream dissect.ole not yet told). Open: a way to read recoveries (fat-orphans, udf-history) by runs; 2. mail: (done 2026-10-23: the unused-space scan, `pstcarve`, finds
+  "It's me" and three more; recipients' SMTP addresses. Not done: an encrypted PST's unused space, and a recovered
+  message's recipient rows, attachments and subnode body, which need the store's block index); 3. exif: cancel does not stop a running job ("the cancel was
   requested and the job is still running"); 4. diff `hash: true` leaves moved rows' hash null; 5. ext-deleted:
   reused names still noisy beyond likely_name. Already listed: burns (round 17 item 4), mail from/to (17.1), exif
   and prefetch speed (17.5, 17.6), last_mounted_on "/\u0000arget", open-inner on an inner disk.

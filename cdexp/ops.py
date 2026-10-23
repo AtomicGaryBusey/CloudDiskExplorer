@@ -1692,7 +1692,7 @@ def run_mail(session, opts, log) -> Result:
     named that starts with a "From " line."""
     import re as _re
 
-    from . import dbx, mailstore, mbox, shortcuts
+    from . import dbx, mailstore, mbox, pstcarve, shortcuts
 
     index = session.index
     found, missing = _artifact_files(session, opts, _re.compile(r".*\.(pst|ost|dbx)$", _re.IGNORECASE),
@@ -1728,6 +1728,12 @@ def run_mail(session, opts, log) -> Result:
                     items, notes = dbx.read(data, path.rsplit("/", 1)[-1][:-4], bodies)
                 else:
                     store, items, notes = mailstore.read(data, bodies=bodies)
+                    carved = pstcarve.as_messages(pstcarve.unaccounted(pstcarve.read(data, notes), items), bodies)
+                    if carved:
+                        mailstore.resolve_exchange(items + carved, notes)
+                        notes.append(f"{len(carved)} message(s) recovered from the store's unused space, folder "
+                                     f"(unused space): their property blocks, which no folder points to")
+                        items = items + carved
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:300]}")
                 continue

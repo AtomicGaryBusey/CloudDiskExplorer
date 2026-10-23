@@ -1388,7 +1388,26 @@ records; at exactly those times (19:47:47, 19:56:11, 20:24:46, 20:41:21 UTC) it 
 whose ErrorCode is 0x40040085: informational, facility 4 (I/O), code 133. The key's 113 does not match the image; a
 search for 113 finds nothing. (The cdexp MCP server's round 19 agent searched for 113, found none, and said so.)
 
-## 65. Open questions
+## 65. Deleted messages in the Data Leakage PC's OST (2026-10-23)
+
+informant's OST (`iaman.informant@nist.gov.ost`, 16 MiB) has the header `!BDN`, client `SO`, version 36: Outlook
+2013's offline store, with 4 KiB pages and blocks compressed with zlib. libpff (libpff-python 20260926) lists 14
+messages and no orphan items, and this build's Python binding has no item recovery. The subject "It's me" appears
+nowhere in the raw bytes, in any encoding: the blocks are compressed. 181 zlib streams start in the file, 180 of them
+on a 64-byte boundary. Inflated, they are heaps-on-node ([MS-PST] 2.3.1: signature 0xEC) holding property contexts
+(0xBC) or table contexts (0x7C); 174 more such heaps are stored uncompressed; the header's bCryptMethod is 0. The
+property contexts with a message class are 50, 31 of them Outlook's hidden items (IPM.Configuration.*,
+IPM.Microsoft.*, rules). Of the 19 others, those whose subject and creation or submit time match no live message
+are four: "It's me" (IPM.Note, sender iaman, To "spy", created 2015-03-23 20:32:59, submitted 20:38:47 UTC; its
+body is in a subnode the block does not lead to), "Watch out!" (from spy.conspirator@nist.gov, To "iaman",
+submitted 2015-03-24 19:32:42, its whole text in the block: "USB device may be easily detected. So, try another
+method."), "RE: Good job, buddy." (iaman to spy, submitted 2015-03-23 19:19:22; the live message with that
+subject is spy's, at 19:20:41) and "RE: Last request" (iaman to spy, submitted 2015-03-24 13:30:10; the live one,
+in Deleted Items, was submitted at 13:35:10: informant replied twice). The live "RE: It's me" quotes the original's
+text. Sent messages keep their sender only as an Exchange DN; recipient rows elsewhere in the store pair each DN
+with its SMTP address, which is how the recovered messages' senders are named.
+
+## 66. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

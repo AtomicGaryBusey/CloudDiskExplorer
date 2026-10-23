@@ -5,6 +5,16 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: messages recovered from a PST or OST's unused space
+- **Added:** `mail` searches a PST or OST's bytes for the property blocks of messages no folder points to
+  (`cdexp/pstcarve.py`): zlib-compressed blocks (Outlook 2013's OST, version 36) and blocks as stored, each decoded
+  as [MS-PST]'s heap-on-node and property context. A message no live one accounts for is listed in the folder
+  `(unused space)`, with its subject, sender (its Exchange DN resolved to SMTP as for live mail), To and Cc lines,
+  times, and its text when the block holds it; the note names the offset and what is kept elsewhere. Bounded
+  (inflation budget, views not copies); encrypted stores are not searched. On the Data Leakage PC's OST: four
+  messages libpff does not list, among them "It's me" (the cdexp MCP server's round 18) and "Watch out!" with its
+  text.
+
 ### mail: sent and deleted messages' From and To, SMTP in place of Exchange DNs
 - **Fixed:** sent and deleted Outlook messages had no `from` or `to`: they come from the transport headers, which sent
   mail has none of. They now fall back to the message's own sender and recipient rows (or Outlook's To and Cc

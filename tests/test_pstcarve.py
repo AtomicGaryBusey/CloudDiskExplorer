@@ -1,0 +1,150 @@
+"""Messages in a PST or OST's unused space (cdexp/pstcarve.py; `cdexp mail`). Property blocks are built here as
+[MS-PST] lays them out; the real check was the Data Leakage PC's OST (version 36), where the store's unused space
+holds four sent and received messages that no folder points to (docs/research-log.md)."""
+
+import random
+import struct
+import zlib
+
+import pytest
+
+from cdexp import mailstore, ops, pstcarve
+
+FT = 130716123838556228                  # 2015-03-23T19:26:23.855Z
+NS = (FT - pstcarve.FILETIME_EPOCH) * 100
+DN = "/o=ExchangeLabs/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Recipients/cn=25fb3f-iaman"
+
+
+def property_block(props: dict) -> bytes:
+    """A heap-on-node holding a property context ([MS-PST] 2.3.1 to 2.3.3): {id: (type, value)}."""
+    allocations, records = [], []
+
+    def alloc(data: bytes) -> int:
+        allocations.append(data)
+        return (len(allocations) + 2) << 5                  # HIDs 1 and 2 are the BTH header and its records
+
+    for ident, (kind, value) in sorted(props.items()):
+        if kind in pstcarve.FIXED_INLINE:
+            stored = value
+        elif kind == pstcarve.PT_TIME:
+            stored = alloc(struct.pack("<Q", value))
+        elif kind == pstcarve.PT_STRING:
+            stored = alloc(value.encode("utf-16-le"))
+        elif kind == "subnode":
+            kind, stored = pstcarve.PT_STRING, 0x2B          # a NID: the value is in a subnode
+        else:
+            stored = alloc(value)
+        records.append(struct.pack("<HHI", ident, kind, stored))
+    items = [struct.pack("<BBBBI", pstcarve.BTH_SIGNATURE, 2, 6, 0, 2 << 5), b"".join(records)] + allocations
+    body, offsets = b"", [12]
+    for item in items:
+        body += item
+        offsets.append(12 + len(body))
+    page_map = 12 + len(body)
+    header = struct.pack("<HBBI", page_map, pstcarve.HN_SIGNATURE, pstcarve.PC_SIGNATURE, 1 << 5) + bytes(4)
+    return header + body + struct.pack(f"<HH{len(offsets)}H", len(items), 0, *offsets)
+
+
+def message(subject, sent, cls="IPM.Note", body=None, **more):
+    props = {0x001A: (pstcarve.PT_STRING, cls), 0x0037: (pstcarve.PT_STRING, "\x01\x00" + subject),
+             0x0C1A: (pstcarve.PT_STRING, "iaman"), 0x0C1F: (pstcarve.PT_STRING, DN),
+             0x0E04: (pstcarve.PT_STRING, "spy"), 0x0039: (pstcarve.PT_TIME, sent), 0x3007: (pstcarve.PT_TIME, sent)}
+    if body is not None:
+        props[0x1000] = (pstcarve.PT_STRING, body) if body != "subnode" else ("subnode", None)
+    props.update(more)
+    return property_block(props)
+
+
+def store(*blocks) -> bytes:
+    """A store's bytes: an OST version 36 header, then each block at a 64-byte boundary (compressed or as is)."""
+    out = bytearray(b"!BDN" + bytes(4) + b"SO" + struct.pack("<H", 36) + bytes(0x200 - 12) + bytes(0x400))
+    for data, compressed in blocks:
+        out += bytes(-len(out) % 64)
+        out += zlib.compress(data) if compressed else data
+    return bytes(out + bytes(64))
+
+
+def test_property_blocks_compressed_and_stored_are_read():
+    data = store((message("It's me", FT, body="subnode"), True),
+                 (message("Watch out!", FT + 10**9, body="USB device may be easily detected."), False),
+                 (message("Calendar", FT, cls="IPM.Configuration.Calendar"), True))
+    notes = []
+    found = pstcarve.read(data, notes)
+    assert [(m["subject"], m["how"]) for m in found] == [("It's me", "compressed"), ("Watch out!", "as stored")]
+    assert found[0]["submitted"] == NS and found[0]["sender_email"] == DN and found[0]["display_to"] == "spy"
+    assert found[0]["body"] is None and found[0]["subnodes"] == ["body"]
+    assert found[1]["body"] == "USB device may be easily detected."
+    assert any("1 property block(s) of Outlook's hidden items" in n for n in notes)
+
+
+def test_only_messages_no_live_one_accounts_for_are_kept_once():
+    live = [{"subject": "Hello", "created": NS, "submitted": NS}]
+    carved = [{"offset": 1, "subject": "Hello", "created": NS, "submitted": NS},          # a copy of a live one
+              {"offset": 2, "subject": "It's me", "created": NS, "submitted": None},
+              {"offset": 3, "subject": "It's me", "created": NS, "submitted": None, "sender": "iaman"},
+              {"offset": 4, "subject": "Hello", "created": NS - 1, "submitted": NS - 1}]  # another message
+    kept = pstcarve.unaccounted(carved, live)
+    assert [m["offset"] for m in kept] == [3, 4]         # the fuller copy of "It's me"; "Hello" sent earlier too
+
+
+def test_recovered_messages_reach_mail_with_their_sender_resolved(monkeypatch):
+    import types
+
+    data = store((message("It's me", FT, body="subnode"), True))
+    received = {"folder": "/Inbox", "subject": "RE: It's me", "created": NS + 10**9, "submitted": NS + 10**9,
+                "sender": "spy", "sender_address": "s@x", "recipients": [
+                    {"name": "iaman", "address": "iaman@x", "type": "to", "exchange_dn": DN}]}
+    row = {"path": "/Users/informant/AppData/Local/Microsoft/Outlook/a.ost", "deleted": 0}
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: data)
+    monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [dict(received)], []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query: []))
+    result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
+                          lambda m: None)
+    rows = list(result.rows)
+    recovered = next(r for r in rows if r["folder"] == "(unused space)")
+    assert recovered["orphan"] and recovered["subject"] == "It's me"
+    assert (recovered["from"], recovered["to"]) == ("iaman <iaman@x>", "spy")     # the DN put as its SMTP address
+    assert recovered["submitted"].startswith("2015-03-23T19:26:23") and "not in this block: body" in recovered["note"]
+    assert any("1 message(s) recovered from the store's unused space" in n for n in result.notes)
+
+
+def test_an_encrypted_store_is_not_scanned():
+    data = bytearray(store((message("x", FT), False)))
+    data[0x201] = 1
+    notes = []
+    assert pstcarve.read(bytes(data), notes) == [] and "encrypted" in notes[0]
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_damaged_blocks_do_not_raise(seed):
+    rnd = random.Random(seed)
+    block = bytearray(message("It's me", FT, body="text " * 20))
+    for _ in range(rnd.randrange(1, 12)):
+        block[rnd.randrange(len(block))] = rnd.randrange(256)
+    pstcarve.read(store((bytes(block), seed % 2 == 0), (bytes(block[:rnd.randrange(4, len(block))]), False)), [])
+
+
+def test_a_heap_whose_page_map_lies_is_refused():
+    block = bytearray(message("x", FT))
+    struct.pack_into("<H", block, 0, len(block) + 100)        # the page map past the block
+    with pytest.raises(ValueError):
+        pstcarve.Heap(bytes(block))
+    block = bytearray(message("x", FT))
+    map_at = struct.unpack_from("<H", block, 0)[0]
+    struct.pack_into("<H", block, map_at, 0xFFFF)              # more allocations than the block holds
+    with pytest.raises(ValueError):
+        pstcarve.Heap(bytes(block))
+
+
+def test_a_block_whose_first_bytes_look_like_a_signature_is_still_found():
+    """A block of 48,364 bytes to its page map starts EC BC: the two bytes before it, with its first two, look like
+    a block's signature too; the search must not let that match hide the real one."""
+    pad = 0
+    while True:
+        block = message("It's me", FT, body="x" * pad)
+        if struct.unpack_from("<H", block, 0)[0] >= 0xBCEC:
+            break
+        pad += 1
+    assert block[:2] == b"\xec\xbc"
+    assert [m["subject"] for m in pstcarve.read(store((block, False)), [])] == ["It's me"]
