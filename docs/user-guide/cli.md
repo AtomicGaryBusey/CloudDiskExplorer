@@ -2601,7 +2601,10 @@ ext4 zeroes a deleted file's extent tree and its size, so the inode alone does n
 journal may: `ext-deleted` then reads the journal (see [`ext-journal`](#ext-journal)) for copies of the inode's
 inode-table block and for directory blocks naming it. `journal_copies` counts the copies, `names` gives every name a
 logged directory block holds for the inode (with the directory block, `live` or `slack`, and the sequences). An inode
-number is reused, so a busy one (in `/tmp`) collects the names of several files that held it in turn. The
+number is reused, so a busy one (in `/tmp`) collects the names of several files that held it in turn: they are
+listed in journal order. The name live in the last directory copy committed before the inode's deletion time is
+marked `[likely its name when deleted]` and given in `likely_name`. A file made and removed between two commits is
+never live in a copy, so it gets no `likely_name`; its name may still be among the slack ones. The
 latest copy from an intact transaction that is the same file (the same `i_generation` and type) and still has
 extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for uninitialized) and `earlier_from`
 (sequence and commit time). `recovery` then checks those blocks against the block bitmap: `recoverable` when none is

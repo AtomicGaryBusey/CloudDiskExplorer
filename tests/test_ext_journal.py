@@ -163,7 +163,7 @@ def test_the_journal_gives_back_the_name_and_the_blocks():
     rows, result = _run(data, "ext-deleted")
     row = rows[0]
     assert row["journal_copies"] == 1 and row["earlier_size"] == len(facts["content"])
-    assert "notes.txt (dir block" in row["names"] and "live" in row["names"]
+    assert "notes.txt [likely its name when deleted] (dir block" in row["names"] and "live" in row["names"]
     start, count = facts["runs"][0]
     assert row["earlier_extents"] == f"0:{start}+{count}"
     assert row["recovery"].startswith("recoverable")
@@ -420,3 +420,14 @@ def test_an_extent_tree_of_distinct_index_nodes_is_bounded():
     notes = []
     extdeleted._extent_node(read_block(0), read_block, 0, [], notes, set())
     assert len(reads) <= extdeleted.MAX_EXTENT_NODES + 1 and len(notes) == 1
+
+
+def test_names_are_in_journal_order_with_the_likely_one_marked():
+    """The MCP server's round 15: an inode's names (several files can use one inode number over time) read as the
+    file's own; the name live in the last copy committed before the deletion is marked, and given as likely_name."""
+    data, facts = _deleted_image()
+    row = _run(data, "ext-deleted")[0][0]
+    assert row["likely_name"] == "notes.txt"
+    assert "notes.txt [likely its name when deleted] (dir block" in row["names"]
+    row = _run(_deleted_image(journal=False)[0], "ext-deleted")[0][0]
+    assert row["likely_name"] is None

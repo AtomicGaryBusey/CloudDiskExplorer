@@ -1595,8 +1595,8 @@ def run_udf_history(session, opts, log) -> Result:
 
 EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "links", "deleted", "modified",
                        "changed", "accessed", "created", "inode_in_use", "extents_zeroed", "inline_data", "names",
-                       "journal_copies", "earlier_size", "earlier_extents", "earlier_from", "recovery", "data_runs",
-                       "file_type", "type_mismatch", "sha256"]
+                       "likely_name", "journal_copies", "earlier_size", "earlier_extents", "earlier_from", "recovery",
+                       "data_runs", "file_type", "type_mismatch", "sha256"]
 EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block", "block_type", "group", "inodes",
                        "changes", "entries"]
 MAX_NAMES_PER_INODE = 16
@@ -1732,12 +1732,25 @@ def run_ext_deleted(session, opts, log) -> Result:
         for number, now in found.items():
             inline = extdeleted.inline_data(now)
             current = extdeleted.extents(now)
+            # One inode number can have named several files over time (it is reused): the names in journal order,
+            # and the likely one at deletion: live in the last directory copy committed before the inode's dtime.
+            dtime = now["dtime"]
+            orphan = bool(dtime) and dtime <= layout.inodes_count and not now["links"]   # i_dtime is a link then
+            deleted_ns = dtime * 1_000_000_000 if dtime and not orphan else None
             heard: dict = {}
-            for tx, block, entry in names.get(number, []):
+            likely, likely_ns = None, None
+            for tx, block, entry in sorted(names.get(number, []), key=lambda n: n[0].order):
                 key = (entry["name"], block, entry["state"])
                 if key in heard or len(heard) < MAX_NAMES_PER_INODE:
                     heard.setdefault(key, []).append(tx.sequence)
-            heard = [f"{extdeleted.name_text(name)} (dir block {block}, {how}, sequence "
+                before = tx.commit_ns is not None and deleted_ns is not None and tx.commit_ns <= deleted_ns + 1_000_000_000
+                if entry["state"] == "live" and before and (likely_ns is None or tx.commit_ns >= likely_ns):
+                    likely, likely_ns = entry["name"], tx.commit_ns
+            # (A file made and removed between two commits is never live in a copy: no name is marked for it. Picking
+            # the name first seen near the deletion was tried on the OSDFCon webserver and chose wrongly among the
+            # gcc temporaries that reused the same inodes.)
+            heard = [f"{extdeleted.name_text(name)}{' [likely its name when deleted]' if name == likely else ''} "
+                     f"(dir block {block}, {how}, sequence "
                      + (f"{seqs[0]}" if len(seqs) == 1 else f"{seqs[0]} to {seqs[-1]} in {len(seqs)} copies") + ")"
                      for (name, block, how), seqs in heard.items()]
             tx, then = earlier(number, now)
@@ -1786,7 +1799,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "extents_zeroed": not current and inline is None,
                    "inline_data": (extdeleted.name_text(data) if data.isascii() else "hex:" + data.hex())
                    if data else None,
-                   "names": " | ".join(heard) or None, "journal_copies": len(copies.get(number, [])),
+                   "names": " | ".join(heard) or None,
+                   "likely_name": extdeleted.name_text(likely) if likely is not None else None,
+                   "journal_copies": len(copies.get(number, [])),
                    "earlier_size": then["size"] if then is not None else None,
                    "earlier_extents": earlier_extents,
                    "earlier_from": _tx_text(tx) if then is not None else None, "recovery": recovery,

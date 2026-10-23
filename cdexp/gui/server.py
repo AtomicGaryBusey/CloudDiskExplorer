@@ -58,7 +58,7 @@ FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "n
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin",
             "owner-cluster", "find-times", "evtx",
-            "journal-under", "usb", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "exif", "zipscan", "logins", "linux-accounts", "ext-owner", "ext-deleted", "ext-journal", "prefetch", "execution"]   # GET /api/info: what this server offers beyond the original API
+            "journal-under", "usb", "journal-filters", "journal-renames", "journal-closes", "download-range", "mail", "mail-bodies", "browser-history", "browser-index-dat", "lnk", "jumplists", "shellbags", "exif", "zipscan", "logins", "linux-accounts", "ext-owner", "ext-deleted", "ext-journal", "ext-likely-name", "prefetch", "execution"]   # GET /api/info: what this server offers beyond the original API
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)

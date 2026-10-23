@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### ext-deleted: names in journal order, and the likely one at deletion
+- **Changed:** an inode's `names` are in journal order, and the name live in the last directory copy committed before
+  the inode's deletion time is marked `[likely its name when deleted]` and given in a new `likely_name` column. One
+  inode number can name several files over time, and the list read as one file's names (the cdexp MCP server's
+  round 15). On the OSDFCon webserver, 1,799 deleted inodes get a likely name, among them `.passwd.swp` and
+  `37292.c`. Files made and removed between two commits (the exploit's `ofs-lib.c`) get none: a rule picking the
+  name first seen near the deletion was tried and chose wrongly among gcc temporaries. Feature `ext-likely-name`.
+
 ### journal: --closes-only, one row per change
 - **Added:** `journal --closes-only` (the API's `closes_only`): only the CLOSE record that ends each change, which
   holds all its reasons, so a new file is one row rather than 3 to 5 (the cdexp MCP server's round 15). Feature
