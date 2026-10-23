@@ -109,7 +109,10 @@ maintainer's (the project owner's) decision first.
   event 113 (cdrom) and the DAT#####/FIL#####/POST#####.tmp staging files under Burn\Burn in the journal (NIST's
   answers Q32 and Q33: four mastered burns on 2015-03-24, event-log entries at 15:47:47, 15:56:11, 16:24:46 and
   16:41:21 local time, with their DAT/FIL/POST names; then the switch to "like a USB flash drive" at 16:53:16; the
-  correction in c8e6391 was wrong and is undone); 5. prefetch: an
+  correction in c8e6391 was wrong and is undone). The key says event 113, but the image's System.evtx holds the four
+  as cdrom event **133** (records 1412, 1416, 1425, 1428, at 19:47:47, 19:56:11, 20:24:46 and 20:41:21 UTC; the
+  driver's own packet in the record's binary data carries 0x40040085, code 133), so a filter on 113 finds none: the
+  view should take 133 and say the key's 113 does not match the image; 5. prefetch: an
   executable-name filter before parsing (232 files took about 6 minutes); 6. exif: name the files without an image
   extension it read, progress under a large folder, a default path; 7. execution: "amcache: 0" should say Windows 7
   has no Amcache.hve; 8. shellbags: doubled separators in `Network\10.11.11.128\\\...`; 9. reg: a way to apply
