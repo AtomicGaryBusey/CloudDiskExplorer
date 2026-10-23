@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### ext-deleted: names of files made and removed between commits; time filters
+- **Added:** `likely_name` for an inode whose only name ever heard is in deleted directory entries, all in copies
+  committed after its deletion (dpkg's `.dpkg-tmp` files, PHP session files: 90 more on the OSDFCon webserver,
+  1,889 of 1,913), with `likely_from` saying what gave the name; `--after`/`--before` (CLI, API and GUI) keep inodes
+  by deletion time before reading their data (the cdexp MCP server's round 25).
+
 ### free-search: search an ext volume's free space only
 - **Added:** `cdexp free-search` (and the GUI's Linux menu, on ext volumes) searches the blocks ext's block
   bitmaps mark free for text (UTF-8 and UTF-16LE, any case on request) or hex bytes, in 64 MiB windows fetched in

@@ -2619,7 +2619,7 @@ MAX_PARENT_RUNS = 4096           # and runs of each
 MAX_PARENT_RANGES = 1_000_000    # and runs in all
 EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "links", "deleted", "modified",
                        "changed", "accessed", "created", "inode_in_use", "extents_zeroed", "inline_data", "names",
-                       "likely_name", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
+                       "likely_name", "likely_from", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
                        "earlier_from", "recovery", "data_runs", "file_type", "type_mismatch", "sha256"]
 EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block", "block_type", "group", "inodes",
                        "changes", "entries"]
@@ -2680,6 +2680,8 @@ def run_ext_deleted(session, opts, log) -> Result:
 
     fs, layout, notes = _ext_layout(session, "ext-deleted")
     hashing = not getattr(opts, "no_hash", False)
+    since, until = cli._when(getattr(opts, "after", None)), cli._when(getattr(opts, "before", None))
+    outside = {"count": 0}
     log("reading the inode tables")
     found = dict(extdeleted.scan(layout, log, notes))
     copies: dict = collections.defaultdict(list)
@@ -2840,6 +2842,11 @@ def run_ext_deleted(session, opts, log) -> Result:
             dtime = now["dtime"]
             orphan = bool(dtime) and dtime <= layout.inodes_count and not now["links"]   # i_dtime is a link then
             deleted_ns = dtime * 1_000_000_000 if dtime and not orphan else None
+            if (since is not None or until is not None) and (
+                    deleted_ns is None or (since is not None and deleted_ns < since)
+                    or (until is not None and deleted_ns >= until)):
+                outside["count"] += 1       # filtered before any of its data is read
+                continue
             heard: dict = {}
             likely, likely_ns, likely_block = None, None, None
             for tx, block, entry in sorted(names.get(number, []), key=lambda n: n[0].order):
@@ -2849,6 +2856,20 @@ def run_ext_deleted(session, opts, log) -> Result:
                 before = tx.commit_ns is not None and deleted_ns is not None and tx.commit_ns <= deleted_ns + 1_000_000_000
                 if entry["state"] == "live" and before and (likely_ns is None or tx.commit_ns >= likely_ns):
                     likely, likely_ns, likely_block = entry["name"], tx.commit_ns, block
+            likely_from = "live in the last directory copy before its deletion" if likely is not None else None
+            if likely is None and deleted_ns is not None and names.get(number):
+                # Made and removed between two commits (dpkg's .dpkg-tmp files, session files), a file is never live
+                # in a copy: its name, when it is the only one ever heard for the inode and every copy holding it was
+                # committed after the deletion (a deleted entry appears once the file is unlinked; one already
+                # deleted before was an earlier file's). An inode reused by files of other names, as gcc's
+                # temporaries are, keeps none: they disagree. The journal is a ring: "after" can be years after.
+                only = {entry["name"] for _, _, entry in names[number]}
+                seen = [tx.commit_ns for tx, _, _ in names[number]]
+                if len(only) == 1 and seen and None not in seen and min(seen) >= deleted_ns:
+                    likely = next(iter(only))
+                    likely_block = next(block for _, block, _ in names[number])
+                    likely_from = ("the only name heard for this inode, in deleted directory entries, all in copies "
+                                   "committed after its deletion (an earlier file of the same inode could have had it)")
             # the folder: the live directory whose data block held the likely name, else the one all its names were in
             blocks_heard = {block for _, block, _ in names.get(number, [])}
             parent = directory_of(likely_block) if likely_block is not None else (
@@ -2908,6 +2929,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                    if data else None,
                    "names": " | ".join(heard) or None,
                    "likely_name": extdeleted.name_text(likely) if likely is not None else None,
+                   "likely_from": likely_from,
                    "parent_dir": parent, "journal_copies": len(copies.get(number, [])),
                    "earlier_size": then["size"] if then is not None else None,
                    "earlier_extents": earlier_extents,
@@ -2916,13 +2938,19 @@ def run_ext_deleted(session, opts, log) -> Result:
         recoverable = sum(1 for n, now in found.items() if earlier(n, now)[1] is not None)
         result.summary.update(deleted=len(found), with_journal_copy=recoverable, transactions=len(txs))
         result.notes.extend(dict.fromkeys(layout.notes + notes))
+        if since is not None or until is not None:
+            result.summary["outside_times"] = outside["count"]
+            result.notes.append(f"--after/--before: {outside['count']} deleted inodes deleted outside those times, or "
+                                f"with no deletion time (on the orphan list), are left out")
         result.notes.append(f"{len(found)} deleted inodes; the journal holds an earlier copy giving the data of "
                             f"{recoverable}. ext4 zeroes a deleted file's extents, the journal is a ring that keeps "
                             f"only its last transactions, and freed blocks may have been reused: parent_dir is the "
                             f"directory whose block held the name, as the journal's copy of that block names it (its "
                             f"\".\" entry) or else the live directory that holds the block now, its path rebuilt "
                             f"from the journal where the directory is gone; data_runs are "
-                            f"volume byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}")
+                            f"volume byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}; likely_from says "
+                            f"what gave likely_name: an entry live before the deletion, or the inode's only name "
+                            f"heard, in deleted entries all seen after it")
 
     def as_csv(rows, _summary):
         yield _csv_line(EXT_DELETED_COLUMNS)

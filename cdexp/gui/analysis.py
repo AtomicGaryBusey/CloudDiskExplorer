@@ -44,7 +44,7 @@ KINDS = {
     "mlog": (("refs",), {"format": "csv", "output": None}),
     "fat-orphans": (("fat",), {"no_hash": False, "format": "csv", "output": None}),
     "udf-history": (("udf",), {"extract": None, "no_hash": False, "format": "csv", "output": None}),
-    "ext-deleted": (("ext",), {"no_hash": False, "format": "csv", "output": None}),
+    "ext-deleted": (("ext",), {"no_hash": False, "after": None, "before": None, "format": "csv", "output": None}),
     "ext-journal": (("ext",), {"format": "csv", "output": None}),
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"format": "csv", "output": None}),
@@ -250,6 +250,12 @@ class Analyses:
             opts["no_hash"] = body.get("hash", True) is False
         elif kind == "ext-deleted":
             opts["no_hash"] = body.get("hash", True) is False
+            for key in ("after", "before"):
+                try:
+                    cli._when(text(key))
+                except SystemExit as exc:
+                    raise ApiError(400, f"{key}: {exc}", "bad_request")
+            opts.update(after=text("after"), before=text("before"))
         elif kind == "owner":
             offsets = body.get("offsets")
             if not isinstance(offsets, list) or not 1 <= len(offsets) <= ops.MAX_OWNER_OFFSETS or not all(

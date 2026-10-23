@@ -2937,7 +2937,7 @@ grew by 655 MB.
 ext2, ext3 and ext4: list deleted inodes, and what the journal still holds about each.
 
 ```
-cdexp ext-deleted [-v LABEL] [--no-hash] [--format csv|json] [-o FILE] DISK
+cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--format csv|json] [-o FILE] DISK
 ```
 
 `ext-deleted` reads every block group's inode table (skipping groups whose inodes were never used, and the never-used
@@ -2956,7 +2956,15 @@ logged directory block holds for the inode (with the directory block, `live` or 
 number is reused, so a busy one (in `/tmp`) collects the names of several files that held it in turn: they are
 listed in journal order. The name live in the last directory copy committed before the inode's deletion time is
 marked `[likely its name when deleted]` and given in `likely_name`. A file made and removed between two commits is
-never live in a copy, so it gets no `likely_name`; its name may still be among the slack ones. `parent_dir` is the
+never live in a copy: its name is in a directory's slack only. When that is the only name ever heard for the inode,
+and every copy holding it was committed after the deletion (a deleted entry appears once a file is unlinked; one
+already deleted before was an earlier file's), it is given as `likely_name` too; an earlier file of the same inode
+could still have had it. `likely_from` says which: `live in the last directory copy before its deletion`, or `the
+only name heard ...`. An inode reused by files of other names (gcc's temporaries) keeps none. On the OSDFCon 2019
+webserver this names 90 more files (dpkg's `.dpkg-tmp` files, PHP's session files): 1,889 of the 1,913 inodes with
+a name heard. `--after` (inclusive) and `--before` (exclusive) keep inodes by their deletion time, before any of
+their data is read; inodes on the orphan list (no deletion time) are left out then, and a note counts what was.
+`parent_dir` is the
 folder the likely name (or, without one, every name) was in: the directory the journal's copy of that block names
 by its `.` entry, else the live directory whose extents hold the block now. A directory deleted since is named from
 the journal's `..` entries and the names it had (on the OSDFCon 2019 webserver, 1,374 of 1,799 likely names get one,

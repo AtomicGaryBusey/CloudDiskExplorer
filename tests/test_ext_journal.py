@@ -7,6 +7,7 @@ transaction logs /home/alice's inode-table block and directory block as they wer
 dtime, zeroes its links, size and extents, frees its blocks and inode, and drops its directory entry (the previous
 entry's rec_len grows over it, so the name stays in the slack)."""
 
+import datetime
 import gzip
 import hashlib
 import io
@@ -473,3 +474,46 @@ def test_directory_extents_are_kept_as_ranges_with_one_cap(tmp_path, monkeypatch
     row = list(result.rows)[0]
     assert row["parent_dir"] == "/home/alice"                  # the journal's "." names it
     assert any("more than 3 directory extents" in n for n in result.notes)
+
+
+def _slack_only(commit_sec, second_name=None):
+    """The deleted fixture whose journal holds only the directory block as it was after the deletion: the name is in
+    its slack, never live in a copy (a file made and removed between two commits). With second_name, a later copy
+    whose slack names the inode otherwise (the inode reused by another file)."""
+    data, facts = _deleted_image(journal=False)
+    fs, bs, folder = _fs(data), facts["bs"], facts["dir"]
+    after = bytes(data[folder * bs:(folder + 1) * bs])
+    blocks = {1: _descriptor(5, [folder], bs), 2: after, 3: _commit(5, bs, sec=commit_sec)}
+    if second_name:
+        renamed = after.replace(b"notes.txt", second_name, 1)
+        blocks.update({4: _descriptor(6, [folder], bs), 5: renamed, 6: _commit(6, bs, sec=commit_sec + 1)})
+    _put_journal(data, fs, blocks, sequence=7)
+    return data
+
+
+def test_the_only_name_heard_after_the_deletion_is_likely_its_name():
+    """The cdexp MCP server's round 25: likely_name was empty for dpkg's .dpkg-tmp files and PHP's session files,
+    made and removed between two commits, whose one name is only ever in a directory's slack (90 such rows on the
+    OSDFCon webserver)."""
+    row = _run(_slack_only(DTIME + 60), "ext-deleted")[0][0]
+    assert row["likely_name"] == "notes.txt" and row["likely_from"].startswith("the only name heard")
+    before = _run(_slack_only(DTIME - 60), "ext-deleted")[0][0]           # already deleted: an earlier file's
+    assert before["likely_name"] is None and before["likely_from"] is None
+    two = _run(_slack_only(DTIME + 60, second_name=b"notes.bak"), "ext-deleted")[0][0]     # names disagree: none
+    assert two["likely_name"] is None and "notes.bak" in two["names"]
+    live = _run(_deleted_image()[0], "ext-deleted")[0][0]
+    assert live["likely_from"] == "live in the last directory copy before its deletion"
+
+
+def test_deleted_time_filters():
+    """The cdexp MCP server's round 25: no time filters on ext-deleted."""
+    data, _ = _deleted_image()
+    rows, result = _run(data, "ext-deleted", after=datetime.datetime.fromtimestamp(DTIME, datetime.timezone.utc)
+                        .isoformat())
+    assert len(rows) == 1 and result.summary["outside_times"] == 0
+    rows, result = _run(data, "ext-deleted", after=datetime.datetime.fromtimestamp(DTIME + 1, datetime.timezone.utc)
+                        .isoformat())
+    assert rows == [] and result.summary["outside_times"] == 1
+    assert any("left out" in n for n in result.notes)
+    rows, _ = _run(data, "ext-deleted", before=datetime.datetime.fromtimestamp(DTIME, datetime.timezone.utc).isoformat())
+    assert rows == []                                                       # --before is exclusive

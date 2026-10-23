@@ -4647,6 +4647,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                      "extents the journal still holds, and whether those blocks are "
                                                      "free now")
     p.add_argument("--no-hash", action="store_true", help="do not read the recoverable files' data for SHA-256")
+    p.add_argument("--after", metavar="TIME", help="deleted at or after this time (ISO 8601, UTC unless it says)")
+    p.add_argument("--before", metavar="TIME", help="deleted before this time")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

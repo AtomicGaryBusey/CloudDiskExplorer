@@ -80,7 +80,9 @@ maintainer's (the project owner's) decision first.
   Ranked: 1. (answered 2026-10-23: search-index on the DL PC gives "No problem" as item 388, Inbox, spy, sent
   2015-03-24 13:33:45 UTC; mail has it nowhere, live or recovered). 2. recovered "RE: Good job, buddy." has null
   body and attachments in its own columns (the note carries Windows.edb's). 3. timezone: an earlier zone (W10's
-  change from UTC-7) only inferred without evtx. 4. ext-deleted: likely_name null on obvious names; no time filters.
+  change from UTC-7) only inferred without evtx. 4. (done 2026-10-23: likely_name from an
+  inode's only name, heard after its deletion, with likely_from; --after/--before) ext-deleted: likely_name null on
+  obvious names; no time filters.
   5. diff: hash null for moved files (round 23's item). 6. doc-meta: "in use again" could name the record's owner.
 - **The MCP server's real-world round 24 (2026-10-23; search-index and the OST recovery in; 6 of 6 succeeded, no
   hallucinations, no leaks; 3 of 4 recovered OST messages with recipients and bodies).** Ranked: 1. (done 2026-10-23: a directory

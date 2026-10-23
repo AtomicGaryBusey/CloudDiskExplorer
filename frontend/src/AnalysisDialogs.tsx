@@ -495,7 +495,7 @@ export function AnalysisDialog({
       case "ext-journal":
         return {};
       case "ext-deleted":
-        return hashing ? {} : { hash: false };
+        return { ...(hashing ? {} : { hash: false }), ...times() };
       case "free-search": {
         const texts = lines(freeTexts), hexes = lines(freeHex);
         if (!texts.length && !hexes.length) return "Enter text or hex bytes to find.";
@@ -823,7 +823,7 @@ export function AnalysisDialog({
                   <Textarea className="mono" value={paths} onChange={(_, d) => setPaths(d.value)} rows={2} resize="vertical" />
                 </Field>
               )}
-              {(kind === "evtx" || kind === "browser-history" || kind === "text-logs") && (
+              {(kind === "evtx" || kind === "browser-history" || kind === "text-logs" || kind === "ext-deleted") && (
                 <div style={{ display: "flex", gap: 8 }}>
                   <Field label="After (--after)" hint="ISO 8601; UTC unless it says otherwise" style={{ flex: 1 }}>
                     <Input className="mono" value={after} placeholder="2015-03-24T00:00:00Z" onChange={(_, d) => setAfter(d.value)} />
