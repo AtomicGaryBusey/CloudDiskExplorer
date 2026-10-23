@@ -497,6 +497,7 @@ def run_fat_orphans(session, opts, log) -> Result:
 
 RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "contents",
                    "contents_kind", "record_file", "record_file_deleted", "note"]
+MAX_SHADOW_LOOKUPS = 16          # shadow copies searched for an item that is not on the volume
 
 
 def run_recycle_bin(session, opts, log) -> Result:
@@ -524,6 +525,46 @@ def run_recycle_bin(session, opts, log) -> Result:
             return None
         return chosen["kind"] + (" (deleted)" if chosen["deleted"] else "")
 
+    shadows: list | None = None
+
+    def in_shadows(path) -> list[str]:
+        """The shadow copies of this NTFS volume holding `path`, each with what it is there: an item gone from the
+        volume may still be in one (the cdexp MCP server's agent found the Data Leakage PC's by listing 1@vss1)."""
+        nonlocal shadows
+        if session.volume.fs_type != "ntfs" or "@vss" in session.volume.label:
+            return []
+        if shadows is None:
+            from .disk import get_volume, shadow_copies
+
+            shadows = []
+            try:
+                found = shadow_copies(session.volume.fh)[:MAX_SHADOW_LOOKUPS]
+            except Exception:              # no shadow copies to look in: the item is just not on the volume
+                found = []
+            for number, _created, _store in found:
+                label = f"{session.volume.label}@vss{number}"
+                try:
+                    shadows.append((label, get_volume(session.disk, label, getattr(session, "keys", None) or {})))
+                except Exception:
+                    continue
+        found = []
+        for label, volume in shadows:
+            try:
+                record = volume.fs.mft.get(path.lstrip("/"))
+            except Exception:
+                continue
+            found.append(f"{label} ({'a folder' if record.is_dir() else 'a file'})")
+        return found
+
+    def kind_of(contents) -> str:
+        here = present(contents) if contents else None
+        if here:
+            return here
+        copies = in_shadows(contents) if contents else []
+        if copies:
+            return "not on the volume; in shadow copy " + ", ".join(copies)
+        return "not on the volume"
+
     def rows():
         for row in sorted(candidates, key=lambda r: (r["path"], r["deleted"])):
             is_info2 = recyclebin.INFO2_NAME.match(row["path"]) is not None
@@ -542,11 +583,13 @@ def run_recycle_bin(session, opts, log) -> Result:
                        "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
                        "size": item.size, "format": item.format, "user": user, "record": item.record,
                        "drive": item.drive, "purged": item.purged if is_info2 else None, "contents": contents,
-                       "contents_kind": (present(contents) if contents else None) or "not on the volume",
+                       "contents_kind": kind_of(contents),
                        "record_file": row["path"], "record_file_deleted": bool(row["deleted"]), "note": item.note}
         result.summary.update(record_files=len(candidates), unreadable=len(problems))
         result.notes.append(f"{len(candidates)} Recycle Bin record file(s) (INFO2, $I); deleted times are UTC; "
-                            f"user is the folder's SID (none on removable drives)")
+                            f"user is the folder's SID (none on removable drives); an item not on the volume is "
+                            f"looked for in its shadow copies, which contents_kind names (read one as -v LABEL@vssN); "
+                            f"a folder's size is that of everything in it")
         result.notes.extend(f"not read: {p}" for p in problems)
 
     def as_csv(rows, _summary):

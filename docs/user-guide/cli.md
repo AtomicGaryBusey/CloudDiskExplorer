@@ -1605,7 +1605,10 @@ It reads every record file the index has, live or deleted: Windows XP and earlie
 removable drive), `record` and `drive` (INFO2), `purged` (INFO2: restored or emptied since, its path's first byte
 zeroed; the UTF-16 copy of the path still names it), `contents` (where the item itself is: `Dc1.exe` beside an
 INFO2, `$R...` beside a `$I`) and `contents_kind` (`file`, `dir`, `file (deleted)`, or `not on the volume`),
-`record_file` and whether it is deleted. A record file that cannot be read is named in the notes.
+`record_file` and whether it is deleted. On NTFS, an item not on the volume is looked for in the volume's shadow
+copies (up to 16), and `contents_kind` names those that hold it and what it is there: `not on the volume; in shadow
+copy 1@vss1 (a folder)`; read it with `-v 1@vss1`. A `$I` record does not say whether the item was a folder, and a
+folder's `size` is that of everything in it. A record file that cannot be read is named in the notes.
 
 Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`), the 2012 NGDC usb-0716 drive's
 Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times

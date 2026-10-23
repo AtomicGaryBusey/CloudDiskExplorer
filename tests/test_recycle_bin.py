@@ -120,3 +120,33 @@ def test_gui_kind():
     from cdexp.gui import analysis
 
     assert analysis.KINDS["recycle-bin"][0] is None
+
+
+def test_an_item_gone_from_the_volume_is_looked_for_in_its_shadow_copies(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 15: the Data Leakage PC's $R folders were "not on the volume", and its agent found
+    them only by listing 1@vss1 by hand. contents_kind now names the shadow copies that hold the item, and what it
+    is there."""
+    from cdexp import disk as disk_mod
+
+    record = (BIN / "usb-0716-$I8FAFWF.doc").read_bytes()
+    contents = {"/$RECYCLE.BIN/$I8FAFWF.doc": record}
+    rows = [("/", None, "", "dir", 0, 5, 0), ("/$RECYCLE.BIN", "/", "$RECYCLE.BIN", "dir", 0, 6, 0),
+            ("/$RECYCLE.BIN/$I8FAFWF.doc", "/$RECYCLE.BIN", "$I8FAFWF.doc", "file", len(record), 7, 0)]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+
+    class Fs:
+        def __init__(self, held):
+            self.mft = types.SimpleNamespace(get=lambda path: held[path])
+
+    held = {"$RECYCLE.BIN/$R8FAFWF.doc": types.SimpleNamespace(is_dir=lambda: True)}
+    copies = {"0@vss1": Fs({}), "0@vss2": Fs(held)}
+    monkeypatch.setattr(disk_mod, "shadow_copies", lambda fh: [(1, 0, None), (2, 0, None)])
+    monkeypatch.setattr(disk_mod, "get_volume", lambda disk, label, keys: types.SimpleNamespace(fs=copies[label]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None, keys={},
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0", fh=None))
+    (row,) = list(ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None).rows)
+    assert row["contents_kind"] == "not on the volume; in shadow copy 0@vss2 (a folder)"

@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### recycle-bin: items gone from the volume, found in its shadow copies
+- **Changed:** on NTFS, an item whose `$R` (or INFO2 file) is not on the volume is looked for in the volume's
+  shadow copies, and `contents_kind` names those holding it and what it is there. On the Data Leakage PC, the four
+  folders informant deleted from `Burn\Burn` (`prop`, `pd`, `tr`, `prog`) are "not on the volume; in shadow copy
+  1@vss1 (a folder)" (the cdexp MCP server's round 15). Feature `recycle-bin-shadows`.
+
 ### evtx: --sort time
 - **Added:** `evtx --sort time` (the API's `sort: "time"`): every file's rows together by `time_created`, instead of
   each file in record order (the cdexp MCP server's round 15 saw 25 March before 22 March in a System log). Up to a
