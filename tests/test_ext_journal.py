@@ -449,3 +449,27 @@ def test_parent_dir_names_the_folder_the_name_was_in(tmp_path):
     row = list(ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True), lambda *_: None).rows)[0]
     assert (row["likely_name"], row["parent_dir"]) == ("notes.txt", "/home/alice")
     assert _run(_deleted_image(journal=False)[0], "ext-deleted")[0][0]["parent_dir"] is None
+
+
+def test_directory_extents_are_kept_as_ranges_with_one_cap(tmp_path, monkeypatch):
+    """The commit security review of f0b1ecb: every block of every live directory's runs went into a dict (200,000
+    directories, 4,096 runs of 4,096 blocks each). Runs are kept as ranges, MAX_PARENT_RANGES in all."""
+    from cdexp.index import Index
+
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    real = fs.get_inode
+    monkeypatch.setattr(fs, "get_inode", lambda n, *a, **k: types.SimpleNamespace(
+        dataruns=lambda: [(1, 10 ** 15), (None, 5)]) if 1000 <= n < 1005 else real(n, *a, **k))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 2, 0), ("/home", "/", "home", "dir", 0, fs.get("/home").inum, 0),
+                ("/home/alice", "/home", "alice", "dir", 0, fs.get("/home/alice").inum, 0)]
+               + [(f"/d{i}", "/", f"d{i}", "dir", 0, 1000 + i, 0) for i in range(5)])
+    ix._finish({})
+    monkeypatch.setattr(ops, "MAX_PARENT_RANGES", 3)
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ext", fs=fs), index=ix)
+    result = ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True), lambda *_: None)
+    row = list(result.rows)[0]
+    assert row["parent_dir"] == "/home/alice"                  # the journal's "." names it
+    assert any("more than 3 directory extents" in n for n in result.notes)

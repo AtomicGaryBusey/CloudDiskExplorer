@@ -2148,7 +2148,8 @@ def run_udf_history(session, opts, log) -> Result:
 # -- ext-deleted, ext-journal -----------------------------------------------------------------------
 
 MAX_PARENT_DIRS = 200_000        # live directories whose blocks are mapped for ext-deleted's parent_dir
-MAX_PARENT_RUNS = 4096           # and runs, and blocks per run, of each
+MAX_PARENT_RUNS = 4096           # and runs of each
+MAX_PARENT_RANGES = 1_000_000    # and runs in all
 EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "links", "deleted", "modified",
                        "changed", "accessed", "created", "inode_in_use", "extents_zeroed", "inline_data", "names",
                        "likely_name", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
@@ -2246,7 +2247,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                                 dir_name[e["inode"]] = (e["name"], tag.fs_block)
     bs = layout.block_size
     result = Result("ext-deleted", [(c, c.replace("_", " ")) for c in EXT_DELETED_COLUMNS], [], {})
-    owners: dict | None = None
+    owners: list | None = None
+    owner_starts: list = []
     live_dirs: dict = {}
 
     def directory_of(block):
@@ -2257,8 +2259,16 @@ def run_ext_deleted(session, opts, log) -> Result:
             return None
         if block in block_dir:
             return directory_path(block_dir[block])
+        return live_owner(block)
+
+    def live_owner(block):
+        import bisect
+
         live_owners()
-        return owners.get(block)
+        at = bisect.bisect_right(owner_starts, block) - 1
+        if at >= 0 and block < owners[at][1]:
+            return owners[at][2]
+        return None
 
     def directory_path(inode, depth=0):
         live_owners()
@@ -2271,13 +2281,15 @@ def run_ext_deleted(session, opts, log) -> Result:
         name, block = dir_name[inode]
         parent = dir_parent.get(inode) or block_dir.get(block)
         above = directory_path(parent, depth + 1) if parent and parent != inode else \
-            (owners.get(block) or "(deleted directory)")
+            (live_owner(block) or "(deleted directory)")
         return f"{above.rstrip('/')}/{extdeleted.name_text(name)}"
 
     def live_owners():
-        nonlocal owners
+        """The live directories' extents as (first block, end block, path) ranges, sorted: one entry per run, not
+        per block, and MAX_PARENT_RANGES in all."""
+        nonlocal owners, owner_starts
         if owners is None:
-            owners = {}
+            owners = []
             if getattr(session, "index", None) is None:
                 return
             rows_ = session.index.db.execute("SELECT path, ref FROM entries WHERE kind = 'dir' AND deleted = 0 AND "
@@ -2291,10 +2303,14 @@ def run_ext_deleted(session, opts, log) -> Result:
                 except Exception:
                     continue
                 for start, count in runs[:MAX_PARENT_RUNS]:
-                    if start is None:
-                        continue
-                    for b in range(start, start + min(count, MAX_PARENT_RUNS)):
-                        owners.setdefault(b, row_["path"])
+                    if start is not None and count:
+                        owners.append((start, start + count, row_["path"]))
+                if len(owners) >= MAX_PARENT_RANGES:
+                    notes.append(f"more than {MAX_PARENT_RANGES} directory extents: parent_dir is looked for in "
+                                 f"the first only")
+                    break
+            owners.sort()
+            owner_starts = [start for start, _, _ in owners]
 
     def earlier(number, now):
         """The latest intact journal copy of the same file (same generation and type) that still gives its data."""
