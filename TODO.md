@@ -74,11 +74,20 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 15 (2026-10-22; linux-webserver and Data Leakage PC, both better: ext-deleted
+  put the attack's cleanup on the timeline, mail found spy.conspirator@nist.gov).** Most useful first: 1. mail
+  bodies: body_length is 0 for 11 of the 14 OST messages; read the HTML and compressed RTF bodies (PR_HTML,
+  PR_RTF_COMPRESSED); 2. journal: a `name` filter should also match a RENAME_NEW_NAME row whose `renamed_from`
+  matches (the new names of renamed "*secret*" files need a second job now); 3. journal: an option to keep one row
+  per file change (the final record, at USN close), as creates come as 3 to 5 rows; 4. ext-deleted `names`:
+  ordered by sequence, and the name whose sequence matches the deletion marked as the likely one; 5. evtx: sort by
+  time_created (rows come in record order); 6. shell items `<USERS_PROPERTY_VIEW ...>` and type 0x34 (Libraries,
+  items inside zips), a repeat; 7. recycle-bin: a $R folder "not on the volume" to say it was a folder and point to
+  the shadow copies; 8. ext-deleted's summary names API routes and `cdexp read` (low).
 - **The MCP server's real-world round 14 (2026-10-22).** 1. (done, b4ad0fd: a timed-out read while recognising an
   image or file system was taken as "not this format", so two archive.org E01s opened as raw disks; `refresh` now
-  reopens a raw disk). Open, most useful first: 2. browser-history to read IE5 `index.dat` (Hacking Case, usb-0716),
-  and to say what it skipped instead of "0 history database(s)"; 3. search terms from IE and WebCache visits (Bing
-  `q=` and others), as `search` rows beside Chromium's keyword_search_terms; 4. mail beyond PST/OST: Thunderbird
+  reopens a raw disk). 2. and 3. done: IE5 `index.dat` history, the skipped index.dat files counted, and search
+  rows from search engines' URLs. Open, most useful first: 4. mail beyond PST/OST: Thunderbird
   mbox and MIME (usb-0716) and Outlook Express `.dbx` (Hacking Case); 5. jump lists, lnk and shellbags: Office
   AppIDs (47bb2136fda3f1ed, ...) named, `<USERS_PROPERTY_VIEW ...>` targets resolved, shell items of type 0x34
   inside ZIPs decoded; 6. usb: pair volume serials with device serials, saying which pairings are proven; 7.
