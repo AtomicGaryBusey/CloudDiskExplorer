@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### journal: --closes-only, one row per change
+- **Added:** `journal --closes-only` (the API's `closes_only`): only the CLOSE record that ends each change, which
+  holds all its reasons, so a new file is one row rather than 3 to 5 (the cdexp MCP server's round 15). Feature
+  `journal-closes`.
+
 ### journal: a name filter follows a rename to the new name
 - **Changed:** `journal --name` (the API's `name`) also keeps a RENAME_NEW_NAME row whose `renamed_from` ends in a
   matching name, so `--name "*secret*"` gives the files' new names too, not only their RENAME_OLD_NAME rows (the cdexp

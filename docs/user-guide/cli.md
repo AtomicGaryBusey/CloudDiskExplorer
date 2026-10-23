@@ -2345,7 +2345,7 @@ in a deleted directory.
 ```
 cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,NAME] ...]
               [--since TIME] [--until TIME] [--name GLOB] [--ref SEGMENT[-SEQUENCE]] [--under PATH]
-              [--keep-unresolved] [--exclude PATTERN ...]
+              [--keep-unresolved] [--exclude PATTERN ...] [--closes-only]
               [--rules FILE|default] [--summary] DISK
 ```
 
@@ -2359,6 +2359,7 @@ cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,
 | `--ref SEGMENT[-SEQUENCE]` | Only records of this MFT segment, or of files in it; `SEGMENT-SEQUENCE` as the `file` column shows it (`223154-6`) for that one file, not every file that reused the segment |
 | `--under PATH` | Only records whose reconstructed path is inside this folder (any case); a record the journal and the volume can no longer place (its path starts with `<parent N-S>`) is left out, and a note says so |
 | `--keep-unresolved` | With `--under`: keep those records too, as they may be inside the folder (a deleted folder's files often are) |
+| `--closes-only` | One row per change: only the CLOSE record that ends it. Windows writes a record for each step of a change (a new file is often FILE_CREATE, then DATA_EXTEND, then CLOSE), and the last one holds all its reasons. A rename's CLOSE row still names the old path in `renamed_from`. A change still open when the disk was copied has no CLOSE record, so it is not listed |
 | `--exclude PATTERN` | Leave out records whose reconstructed path matches (`*` and `?`, any case; repeatable): `--exclude '*/~$*'` drops Office's lock files |
 | `--rules FILE` | Only records that match a rule (format below); `default` uses the built-in set |
 | `--summary` | Totals instead of records: changes by reason, deletions and renames by directory, the busiest minutes for deletion, and rule matches |

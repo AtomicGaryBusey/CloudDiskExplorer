@@ -4721,6 +4721,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--keep-unresolved", action="store_true",
                    help="with --under: also keep records whose folder the journal and the volume no longer place "
                         "(their path starts with <parent N-S>): they may be inside it")
+    p.add_argument("--closes-only", action="store_true",
+                   help="one row per change: only the CLOSE record that ends it, which holds all its reasons")
     p.add_argument("--rules", metavar="FILE|default",
                    help="only records that match a rule; ntfstool usn.analyze format, or 'default' for the "
                         "built-in set (credential theft, log deletion, web shells, staging)")

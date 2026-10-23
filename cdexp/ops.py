@@ -147,6 +147,11 @@ def run_journal(session, opts, log) -> Result:
     if excludes:
         result.notes.append("leaving out records whose path matches " + ", ".join(
             cli._printable(p) for p in opts.exclude))
+    closes_only = bool(getattr(opts, "closes_only", False))
+    if closes_only:
+        result.notes.append("only CLOSE records: one row per change, its reasons all those of the change "
+                            "(RENAME_NEW_NAME rows still name the old path in renamed_from); a change still open "
+                            "when the disk was copied has no CLOSE record and is not listed")
     pending_renames: dict = {}     # file ref -> the path its RENAME_OLD_NAME record gave, until its RENAME_NEW_NAME
     # A name filter also keeps a RENAME_NEW_NAME row whose old name it matches: the file's new name, by its old one.
     unnamed = dataclasses.replace(wanted, name=None) if wanted.name else None
@@ -171,6 +176,8 @@ def run_journal(session, opts, log) -> Result:
                 if not wanted.match(record) and not (
                         renamed_from and unnamed is not None and unnamed.match(record)
                         and fnmatch.fnmatch(renamed_from.rsplit("/", 1)[-1].lower(), wanted.name.lower())):
+                    continue
+                if closes_only and not record.reason & 0x80000000:
                     continue
                 record.path = paths.path(record)
                 if inside and not (record.path or "").casefold().startswith(inside) and not (

@@ -180,3 +180,14 @@ def test_a_name_filter_also_keeps_the_new_name_of_a_file_renamed_from_one(env, i
     found = _csv(capsys, str(image), "--name", old)
     assert any(r["usn"] == row["usn"] and r["name"] == row["name"] for r in found)     # the new name, by the old
     assert any(r["name"] == old for r in found)
+
+
+def test_closes_only_gives_one_row_per_change(env, image, capsys):
+    """The MCP server's round 15: a create is 3 to 5 records; the CLOSE record that ends a change holds all its
+    reasons, so --closes-only gives one row per change."""
+    every = _csv(capsys, str(image))
+    closes = _csv(capsys, str(image), "--closes-only")
+    assert closes and len(closes) < len(every) and all("CLOSE" in r["reasons"] for r in closes)
+    assert [r["usn"] for r in closes] == [r["usn"] for r in every if "CLOSE" in r["reasons"]]
+    renamed = [r for r in closes if "RENAME_NEW_NAME" in r["reasons"]]
+    assert renamed and all(r["renamed_from"] for r in renamed)
