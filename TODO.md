@@ -74,6 +74,18 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 18 (2026-10-23; the first with full transcripts, every claim checked against
+  the tool output; all six cases succeeded, no inventions. Hacking Case: mail read 27 .dbx stores and 2,035
+  messages; data-leakage: doc-meta reported all 17 documents; burns missed for the third round).** New, most useful
+  first: 1. doc-meta: 6 of 7 OLE files on the DL PC give "DIF ENDOFCHAIN reached before table found" from
+  dissect.ole, though the file-type code recognises them (a fallback OLE reader, or read the property-set streams
+  ourselves); folder selection by extension silently skips disguised files (select by content); and a way to read
+  recoveries (fat-orphans, udf-history) by runs; 2. mail: an OST/PST free-space and orphan scan (NIST's "It's me"
+  message lives in the OST's unused area; 14 messages found, no orphans); recipients shown only as Exchange DNs
+  (resolve to SMTP addresses where the store has them); 3. exif: cancel does not stop a running job ("the cancel was
+  requested and the job is still running"); 4. diff `hash: true` leaves moved rows' hash null; 5. ext-deleted:
+  reused names still noisy beyond likely_name. Already listed: burns (round 17 item 4), mail from/to (17.1), exif
+  and prefetch speed (17.5, 17.6), last_mounted_on "/\u0000arget", open-inner on an inner disk.
 - **The MCP server's real-world round 17 (2026-10-22; all six cases succeeded, no hallucinations; the Data Leakage
   PC got the full mail text, 12 of 13 Bing terms, the Eraser wipe and 20 of 24 renames from the journal, all 16
   Recycle Bin records).** Most useful first: 1. mail: from/to null on Sent and Deleted Items (fill from the sender
