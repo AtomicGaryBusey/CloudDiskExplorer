@@ -118,3 +118,96 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
     assert "could%20not%20be%20read" in (response.getheader("X-Cdexp-Note") or "").replace(" ", "%20")
     missing = server.json("GET", vol_url("t", label, "ls", path=f"/{windows}/System32/hello.txt"), expect=404)
     assert "could not be read when the index was built" in missing["error"]
+
+
+# -- HFS+ and APFS (apple.py): the MCP session's reviewer of 9f48f6e found their unreadable directories went only to
+# the build log, never to unreadable_dirs ---------------------------------------------------------------------------
+
+import lzma
+import tarfile
+from pathlib import Path
+
+from cdexp.disk import volumes
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+class _Dir:
+    """A libfshfs directory whose listing fails `fail` times on a remote read (libfshfs objects take no patches)."""
+
+    def __init__(self, real, fail):
+        self._real, self._fail = real, fail
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    @property
+    def number_of_sub_file_entries(self):
+        if self._fail[0]:
+            self._fail[0] -= 1
+            raise RemoteError("example.org did not answer in time")
+        return self._real.number_of_sub_file_entries
+
+
+def _hfs(fail):
+    disk = cli.open_any(str(FIXTURES / "dmg-hfs-zlib.dmg"))
+    volume = next(v for v in volumes(disk) if v.fs_type == "hfs")
+    real, counter = volume.fs.volume, [fail]
+    volume.fs.volume = types.SimpleNamespace(get_root_directory=lambda: _Dir(real.get_root_directory(), counter),
+                                             **{k: getattr(real, k) for k in ("get_file_entry_by_identifier",)
+                                                if hasattr(real, k)})
+    return disk, volume, counter
+
+
+def test_hfs_retries_then_records_an_unreadable_directory(tmp_path):
+    disk, volume, counter = _hfs(fail=2)
+    entries = volume.fs.entries()
+    assert counter == [0] and entries and volume.fs.unreadable == {}
+    disk, volume, _ = _hfs(fail=99)
+    ix = indexmod.build_index(volume, disk, tmp_path / "ix")
+    assert ix.meta()["unreadable_dirs"] == "1" and list(ix.unreadable()) == ["/"]
+    assert "did not answer" in ix.unreadable()["/"] and cli.unread_note(ix, "/").startswith("this directory")
+
+
+@pytest.fixture(scope="module")
+def apfs_plain(tmp_path_factory):
+    out = tmp_path_factory.mktemp("apfs-encrypted")
+    with lzma.open(FIXTURES / "apfs-encrypted.tar.xz") as src, tarfile.open(fileobj=src) as tar:
+        tar.extractall(out, filter="data")
+    return out / "apfs-encrypted.sparseimage"
+
+
+def test_apfs_records_an_unreadable_directory(apfs_plain, tmp_path, monkeypatch):
+    disk = cli.open_any(str(apfs_plain))
+    volume = next(v for v in volumes(disk) if "'PLAIN'" in v.description)
+    root = volume.fs.volume.get("/")
+    real = type(root).iterdir
+    calls = []
+
+    def failing(self):
+        if self.oid == root.oid:
+            calls.append(1)
+            raise RemoteError("example.org did not answer in time")
+        return real(self)
+    monkeypatch.setattr(type(root), "iterdir", failing)
+    volume.fs._entries = None                      # listed already while the volume was described
+    ix = indexmod.build_index(volume, disk, tmp_path / "ix")
+    assert len(calls) == 3 and ix.meta()["unreadable_dirs"] == "1" and list(ix.unreadable()) == ["/"]
+
+
+def test_the_merged_mac_volume_places_both_volumes_gaps():
+    from cdexp import apple
+
+    merged = object.__new__(apple.MergedMacFS)
+    folder = apple.Entry("/Users", "Users", "dir", 0, 5)
+    folder.firmlink = "Users"
+    system = types.SimpleNamespace(entries=lambda: [folder], problems=[],
+                                   unreadable={"/System/Library": "RemoteError: a", "/Users/old": "RemoteError: b"})
+    data = types.SimpleNamespace(entries=lambda: [apple.Entry("/Users", "Users", "dir", 0, 9)], problems=[],
+                                 unreadable={"/Users/x": "RemoteError: c"})
+    merged.system, merged.data, merged.problems, merged._entries = system, data, [], None
+    merged._by_ref, merged.firmlinks, merged.unreadable = {}, {}, {}
+    merged.entries()
+    assert merged.unreadable == {"/System/Library": "system volume: RemoteError: a",       # /Users/old is hidden
+                                 apple.DATA_MOUNT + "/Users/x": "Data volume: RemoteError: c",
+                                 "/Users/x": "Data volume: RemoteError: c"}

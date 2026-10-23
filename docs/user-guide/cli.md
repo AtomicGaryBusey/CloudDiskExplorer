@@ -1040,7 +1040,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `fs_type`, `volume`, `seconds`, `complete`, `schema`, `built_at` | all | Filesystem, volume label, build time, completion flag (`"1"`), schema version, Unix time of the build |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
-| `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS | Entries indexed, directories that could not be read, the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
+| `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read, the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 
 A directory whose listing fails on a remote read (after the reader's own five tries) is listed again after 5 s and

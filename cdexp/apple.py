@@ -307,6 +307,12 @@ def _join(path: str, name: str) -> str:
     return f"/{name}" if path == "/" else f"{path}/{name}"
 
 
+def _unread(reader, path: str, exc: Exception) -> None:
+    """A directory the reader could not list: a problem to log, and a gap the index keeps (reader.unreadable)."""
+    _note(reader.problems, f"unreadable directory {path}: {exc}")
+    reader.unreadable[path] = f"{type(exc).__name__}: {exc}"[:500]
+
+
 def _note(problems: list, text: str) -> None:
     """Keep the first problems found in a walk (index.py logs them), and a count of the rest."""
     if len(problems) < MAX_PROBLEMS:
@@ -380,6 +386,7 @@ class HfsFS:
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self.problems: list[str] = []
+        self.unreadable: dict[str, str] = {}   # path -> why, of directories that could not be listed
         self.root_entry = Entry("/", "", "dir", 0, 2)   # the root directory's own attributes (catalog ID 2)
         self._forks: dict[int, tuple | None] = {}       # files libfshfs refuses, read from their catalog records
         self._resource_forks: dict[int, tuple | None] = {}   # theirs, and those libfshfs would read wrongly
@@ -426,16 +433,18 @@ class HfsFS:
             self.root_entry.streams = self._xattrs(root, "/")
             stack = [("/", root)]
             seen = set()
+            from .index import retry_remote
+
             while stack:
                 path, directory = stack.pop()
                 try:
-                    count = directory.number_of_sub_file_entries
+                    count = retry_remote(lambda: directory.number_of_sub_file_entries)
                 except Exception as exc:
-                    _note(self.problems, f"unreadable directory {path}: {exc}")
+                    _unread(self, path, exc)
                     continue
                 for i in range(count):
                     try:
-                        fe = directory.get_sub_file_entry(i)
+                        fe = retry_remote(lambda: directory.get_sub_file_entry(i))
                         name = escape_component(escape_lone_surrogates(fe.name or ""))
                         mode = fe.file_mode
                         kind = _kind(mode)
@@ -723,6 +732,7 @@ class ApfsFS:
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self.problems: list[str] = []
+        self.unreadable: dict[str, str] = {}   # path -> why, of directories that could not be listed
         self.root_entry = Entry("/", "", "dir", 0, 2)   # the root directory's own attributes (inode 2)
 
     def _records(self, node) -> list:
@@ -795,17 +805,19 @@ class ApfsFS:
             self.root_entry.streams = self._xattrs(root, "/")
             stack = [("/", root)]
             seen = set()
+            from .index import retry_remote
+
             while stack:
                 path, directory = stack.pop()
                 try:
-                    records = list(directory.iterdir())
+                    records = retry_remote(lambda: list(directory.iterdir()))
                 except Exception as exc:
-                    _note(self.problems, f"unreadable directory {path}: {exc}")
+                    _unread(self, path, exc)
                     continue
                 for de in records:
                     try:
                         name = escape_component(escape_lone_surrogates(de.name))
-                        node = self.volume.inode(de.file_id)
+                        node = retry_remote(lambda: self.volume.inode(de.file_id))
                         mode = getattr(node, "mode", None)
                         kind = _kind(mode)
                         child = _join(path, name)
@@ -913,6 +925,7 @@ class MergedMacFS:
         self.label = self.system.label
         self.encrypted = self.data.encrypted
         self.problems: list[str] = []
+        self.unreadable: dict[str, str] = {}   # path -> why, of directories that could not be listed
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, tuple] = {}   # merged ref -> (reader, the entry as it knows it, the merged entry)
         self.firmlinks: dict[str, str] = {}   # system path -> Data path
@@ -966,6 +979,16 @@ class MergedMacFS:
             for e in data:
                 if under(e.path, target):
                     out.append(moved(e, folder + e.path[len(target):], DATA_TAG))
+        # The directories either volume could not list, where the merged view shows them: the system volume's as
+        # they are (but under a firmlink, which shows the Data volume's), the Data volume's under DATA_MOUNT and at
+        # each firmlinked folder that shows them
+        self.unreadable = {p: f"system volume: {why}" for p, why in getattr(self.system, "unreadable", {}).items()
+                           if not any(under(p, f) for f in self.firmlinks)}
+        for p, why in getattr(self.data, "unreadable", {}).items():
+            self.unreadable[DATA_MOUNT + ("" if p == "/" else p)] = f"Data volume: {why}"
+            for folder, target in self.firmlinks.items():
+                if under(p, target):
+                    self.unreadable[folder + p[len(target):]] = f"Data volume: {why}"
         if not any(e.path == DATA_MOUNT for e in out):
             _note(self.problems, f"the system volume has no {DATA_MOUNT} folder; the Data volume is shown there anyway")
         for e in data:

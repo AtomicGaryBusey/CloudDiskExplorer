@@ -443,6 +443,21 @@ def _remote_failure(exc: BaseException) -> bool:
     return False
 
 
+def retry_remote(read, on_retry=None):
+    """read(), tried again after each of DIR_RETRY_WAITS while it fails on a remote read (_remote_failure); any other
+    failure, or the last remote one, is raised. on_retry(exc, wait) is told before each wait."""
+    for wait in DIR_RETRY_WAITS:
+        try:
+            return read()
+        except Exception as exc:
+            if not _remote_failure(exc):
+                raise
+            if on_retry is not None:
+                on_retry(exc, wait)
+            time.sleep(wait)
+    return read()
+
+
 class _Unreadable:
     """The directories a build could not list. One whose listing failed on a remote read (after the reader's own
     retries) is listed again after DIR_RETRY_WAITS; one that still fails, or fails for another reason (damage), is
@@ -455,17 +470,13 @@ class _Unreadable:
     def list(self, path: str, read, ignore=None):
         """read()'s result, or None when the directory could not be listed: recorded, unless ignore(exc) says the
         failure is no gap in the index."""
-        for attempt, wait in enumerate((0, *DIR_RETRY_WAITS)):
-            if wait:
-                self.retried += 1
-                self.log(f"  listing {path} failed on a remote read ({last}); trying again in {wait} s")
-                time.sleep(wait)
-            try:
-                return read()
-            except Exception as exc:
-                last = exc
-                if not _remote_failure(exc):
-                    break
+        def told(exc, wait):
+            self.retried += 1
+            self.log(f"  listing {path} failed on a remote read ({exc}); trying again in {wait} s")
+        try:
+            return retry_remote(read, told)
+        except Exception as exc:
+            last = exc
         if ignore is None or not ignore(last):
             self.count += 1
             if len(self.paths) < MAX_UNREADABLE_KEPT:
@@ -1145,7 +1156,12 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
         log(f"note: {problem}")
     if getattr(fs, "problems", None):
         info["problems"] = json.dumps(fs.problems)
-    return info
+    # HFS+ and APFS: directories the reader could not list (after retrying remote reads), kept as the walk keeps them
+    unreadable = _Unreadable(log)
+    gaps = getattr(fs, "unreadable", None) or {}
+    unreadable.count = len(gaps)
+    unreadable.paths = dict(list(gaps.items())[:MAX_UNREADABLE_KEPT])
+    return unreadable.report(info)
 
 
 # -- generic directory walk ------------------------------------------------------------------

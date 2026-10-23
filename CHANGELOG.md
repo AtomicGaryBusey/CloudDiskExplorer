@@ -21,7 +21,9 @@ measured and validated.
   damage, is recorded in the index (`unreadable_paths`). The build and every command opening the index warn; `ls`
   and the GUI's folder view say what is missing and why; a path under it that is not found says so; the GUI's index
   job carries `incomplete`, `unreadable_dirs` and `unreadable_paths`; `diff` leaves the entries under it out and
-  says so. FAT, ext, XFS, exFAT and ReFS builds (NTFS reads its MFT, optical and Apple trees are read whole).
+  says so. FAT, ext, XFS, exFAT, ReFS, HFS+ and APFS builds, and the merged Mac volume (HFS+ and APFS were added
+  after the MCP session's reviewer found them still only logging an unreadable directory; NTFS reads its MFT, an
+  unreadable live UDF directory fails the build, and pycdlib reads an ISO 9660 tree whole).
 
 ### sticky-notes: Sticky Notes, live and deleted
 - **Added:** `cdexp sticky-notes` (and the GUI's Windows artifacts menu) lists each note of each user's
