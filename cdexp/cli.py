@@ -4620,6 +4620,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--hash", action="store_true",
                    help="compare contents (SHA-256) where size and times are the same, and match moves by contents "
                         "(reads those files on both sides)")
+    p.add_argument("--noise", choices=["include", "exclude", "only"], default="include",
+                   help="changes the system makes on its own (Spotlight, fseventsd, ._ files, browser caches, "
+                        "the search index, paging files): marked (include), left out, or alone")
     p.add_argument("--label-a", metavar="NAME", help="what to call A in the output (e.g. 'shadow copy 2026-10-01')")
     p.add_argument("--label-b", metavar="NAME", help="what to call B in the output")
     p.add_argument("--json", action="store_true")

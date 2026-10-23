@@ -4,6 +4,8 @@ import tarfile
 import types
 from pathlib import Path
 
+import pytest
+
 from cdexp import files, ops
 from cdexp.index import Index
 
@@ -279,3 +281,44 @@ def test_hash_compares_a_moved_files_contents(tmp_path, monkeypatch):
     from cdexp.gui import server
 
     assert "diff-move-hash" in server.FEATURES and "ext-deleted-times" in server.FEATURES
+
+
+def test_noise_is_marked_counted_and_filtered(tmp_path):
+    """The cdexp MCP server's round 23 (usb-0703 against usb-0716, exFAT): of 45 modified, most were the stick's
+    macOS trees (.Spotlight-V100, .fseventsd, ._ files); its agent filtered them by hand to find the 13 that
+    mattered. The Trash and the Recycle Bin are not noise: often evidence."""
+    a = _index(tmp_path / "a", [("/.Spotlight-V100", "dir", 0, 30, None, None, 0),
+                                ("/.Spotlight-V100/store.db", "file", 4, 40, SEC, SEC, 0),
+                                ("/._report.pdf", "file", 4, 41, SEC, SEC, 0),
+                                ("/report.pdf", "file", 4, 42, SEC, SEC, 0),
+                                ("/.Trashes", "dir", 0, 31, None, None, 0),
+                                ("/.Trashes/501", "dir", 0, 32, None, None, 0)])
+    b = _index(tmp_path / "b", [("/.Spotlight-V100", "dir", 0, 30, None, None, 0),
+                                ("/.Spotlight-V100/store.db", "file", 8, 40, SEC, 2 * SEC, 0),
+                                ("/._report.pdf", "file", 6, 41, SEC, 2 * SEC, 0),
+                                ("/report.pdf", "file", 9, 42, SEC, 2 * SEC, 0),
+                                ("/.Trashes", "dir", 0, 31, None, None, 0),
+                                ("/.Trashes/501", "dir", 0, 32, None, None, 0),
+                                ("/.Trashes/501/plan.xlsx", "file", 5, 43, SEC, SEC, 0)])
+    _, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"))
+    marked = {r["path"]: r["noise"] for r in rows}
+    assert marked == {"/.Spotlight-V100/store.db": True, "/._report.pdf": True, "/report.pdf": False,
+                      "/.Trashes/501/plan.xlsx": False}
+    assert result.summary["noise"]["modified"] == 2 and result.summary["counts"]["modified"] == 3
+    assert any("2 of 3 modified" in n for n in result.notes)
+    _, rows, result = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), noise="exclude")
+    assert {r["path"] for r in rows} == {"/report.pdf", "/.Trashes/501/plan.xlsx"}
+    assert result.summary["counts"]["modified"] == 1 and result.summary["noise"]["modified"] == 2
+    _, rows, _ = _diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"), noise="only")
+    assert {r["path"] for r in rows} == {"/.Spotlight-V100/store.db", "/._report.pdf"}
+    text = "".join(result.renderers["txt"](list(_diff(_session(a, "exfat", "a"), _session(b, "exfat", "b"))[1]), {}))
+    assert "/._report.pdf   (size 4 -> 6" in text and "[noise]" in text
+
+
+def test_the_api_takes_noise():
+    from cdexp.gui import analysis, server
+
+    assert analysis.Analyses._options("diff", {"noise": "exclude"}).noise == "exclude"
+    assert "diff-noise" in server.FEATURES
+    with pytest.raises(Exception, match="noise must be"):
+        analysis.Analyses._options("diff", {"noise": "hide"})

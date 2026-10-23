@@ -3367,8 +3367,17 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 
 ```
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
-           [--deleted] [--hash] [--label-a NAME] [--label-b NAME] [--only CHANGE]... [--json] DISK_A DISK_B
+           [--deleted] [--hash] [--noise include|exclude|only] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
+           [--json] DISK_A DISK_B
 ```
+
+Every row says whether it is `noise`: a change the system makes on its own, which rarely matters in a diff:
+macOS's `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems` and `.DocumentRevisions-V100` trees, AppleDouble `._`
+files and `.DS_Store`; Windows Search's index data (`ProgramData/Microsoft/Search/Data`), browser caches
+(INetCache, Chrome's caches, Firefox's cache2) and `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`. The Trash and
+the Recycle Bin, Prefetch and event logs are not noise: they are often evidence. The summary's `noise` counts it per
+kind of change, and a note says how much of each kind it is; `--noise exclude` leaves it out, `--noise only` lists
+it alone (`counts` then counts the rows listed). Text output marks it `[noise]`.
 
 A directory either index could not read when it was built (`index`) holds entries only one side lists: they are
 left out of the comparison instead of being reported as removed or added, and a warning names the directories and

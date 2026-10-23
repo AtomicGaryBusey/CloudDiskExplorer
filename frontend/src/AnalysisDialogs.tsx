@@ -300,6 +300,7 @@ export function AnalysisDialog({
   const [diffExclude, setDiffExclude] = useState("");
   const [diffDeleted, setDiffDeleted] = useState(false);
   const [diffHash, setDiffHash] = useState(false);
+  const [diffQuiet, setDiffQuiet] = useState(false);
   const [labelA, setLabelA] = useState("");
   const [labelB, setLabelB] = useState("");
   // the artifact analyses (evtx, prefetch, lnk, mail, doc-meta, ...)
@@ -489,6 +490,7 @@ export function AnalysisDialog({
                  ...(diffUnder.trim() ? { under: diffUnder.trim() } : {}),
                  ...(diffExclude.trim() ? { exclude: diffExclude.split("\n").map((x) => x.trim()).filter(Boolean) } : {}),
                  ...(diffDeleted ? { deleted: true } : {}), ...(diffHash ? { hash: true } : {}),
+                 ...(diffQuiet ? { noise: "exclude" } : {}),
                  ...(labelA.trim() ? { label_a: labelA.trim() } : {}), ...(labelB.trim() ? { label_b: labelB.trim() } : {}) };
       case "pageranges":
         return {};
@@ -1077,6 +1079,8 @@ export function AnalysisDialog({
                             label="Include deleted entries: what was deleted in B, and what was made and deleted between them (--deleted)" />
                   <Checkbox checked={diffHash} onChange={(_, d) => setDiffHash(!!d.checked)}
                             label="Compare contents where size and times match, and find moved copies by contents (--hash: reads those files)" />
+                  <Checkbox checked={diffQuiet} onChange={(_, d) => setDiffQuiet(!!d.checked)}
+                            label="Leave out what the system changes on its own: Spotlight, fseventsd, ._ files, browser caches, the search index, paging files (--noise exclude; counted in the summary)" />
                   <Field label="Only (--only)" hint="None ticked: all changes.">
                     <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
                       {DIFF_ONLY.map((c) => (

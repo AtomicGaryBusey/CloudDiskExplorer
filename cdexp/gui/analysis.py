@@ -75,7 +75,8 @@ KINDS = {
                                        "output": None}),
     "timeline": (None, {"no_deleted": False, "output": None}),
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
-    "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "label_a": None,
+    "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
+                    "label_a": None,
                     "label_b": None, "json": False}),
 }
 TIMES_CHECKS = {"mftmirr", "i30", "usn", "logfile", "history"}
@@ -422,6 +423,9 @@ class Analyses:
                         under=text("under") or None, exclude=strings("exclude") or None,
                         deleted=bool(body.get("deleted")), hash=bool(body.get("hash")),
                         label_a=text("label_a") or None, label_b=text("label_b") or None)
+            if body.get("noise", "include") not in ("include", "exclude", "only"):
+                raise ApiError(400, "noise must be include, exclude or only", "bad_request")
+            opts["noise"] = body.get("noise", "include")
         return argparse.Namespace(**opts)
 
     def _indexed_volumes(self, disk_state) -> list:

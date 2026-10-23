@@ -304,6 +304,8 @@ class Sweep:
                 self.record("analyses", "the Compare dialog's last options are reachable (scrolled into view)",
                             page.get_by_text(re.compile(r"\(--hash: reads those files\)")).first.is_visible()
                             and page.get_by_role("checkbox", name="moved").first.is_visible())
+                self.record("analyses", "Compare offers leaving out the system's own changes (--noise exclude)",
+                            page.get_by_text(re.compile(r"\(--noise exclude; counted in the summary\)")).count() == 1)
             cancel = page.get_by_role("button", name="Cancel")
             (cancel.first.click() if cancel.count() else page.keyboard.press("Escape"))
             page.wait_for_timeout(300)

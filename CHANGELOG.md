@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### diff: the system's own changes marked, counted apart and filterable
+- **Added:** each `diff` row says whether it is noise (Spotlight, fseventsd, `._` and `.DS_Store` files, the search
+  index's data, browser caches, paging files; not the Trash, Recycle Bin, Prefetch or event logs); the summary counts
+  noise per kind of change; `--noise exclude|only` (CLI, API, and a checkbox in the GUI's Compare); feature
+  `diff-noise` (the cdexp MCP server's round 23: 32 of a USB stick's 45 modified rows were macOS's).
+
 ### diff: --hash compares moved files' contents
 - **Fixed:** with `--hash`, a file moved by its record or by its created time and size had no hash; its two copies
   are now compared (`same`, `differs` with "contents differ" in the detail, or `unreadable on ...`). Features

@@ -3935,6 +3935,19 @@ def _acquired(session) -> str | None:
     return value if isinstance(value, str) else None
 
 
+# What an operating system changes on its own, whose changes rarely matter in a diff: macOS's Spotlight index, its
+# file-system event log, AppleDouble (._) files and .DS_Store; Windows Search's index data, browser caches, and the
+# paging, hibernation and swap files. Not the Trash or Recycle Bin, Prefetch or event logs: often evidence.
+DIFF_NOISE = __import__("re").compile(
+    r"(?i)(?:^|/)(?:\.Spotlight-V100|\.fseventsd|\.TemporaryItems|\.DocumentRevisions-V100)(?:/|$)"
+    r"|(?:^|/)\._[^/]*$|(?:^|/)\.DS_Store$"
+    r"|^/(?:pagefile|hiberfil|swapfile)\.sys$"
+    r"|/ProgramData/Microsoft/Search/Data/"
+    r"|/AppData/Local/(?:Microsoft/Windows/(?:INetCache|Temporary Internet Files)|Google/Chrome/User Data/[^/]+/"
+    r"(?:Cache|Code Cache|GPUCache|Media Cache)|Mozilla/Firefox/Profiles/[^/]+/cache2)/"
+    r"|/AppData/Local/Packages/[^/]+/AC/INetCache/")
+
+
 def run_diff(a, b, opts, log=lambda message: None) -> Result:
     case_insensitive = a.case_insensitive and b.case_insensitive
     same_fs =a.volume.fs_type == b.volume.fs_type
@@ -4174,12 +4187,19 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
     if opts.only:
         changes = [change for change in changes if change[0] in opts.only]
-    rows = []
+    rows, noise_mode = [], getattr(opts, "noise", None) or "include"
+    noise_counts: Counter = Counter()
     for change in changes:
         kind, row, detail = change[:3]
         found = {"change": kind, "path": row["path"], "kind": row["kind"], "size": row["size"], "detail": detail}
         if kind == "moved":
             found["from"] = change[3]
+        found["noise"] = bool(DIFF_NOISE.search(relative(row["path"], roots[1] if kind != "removed" else roots[0]))
+                              or (kind == "moved" and DIFF_NOISE.search(change[3] or "")))
+        if found["noise"]:
+            noise_counts[kind] += 1
+        if (noise_mode == "exclude" and found["noise"]) or (noise_mode == "only" and not found["noise"]):
+            continue
         if hashing:    # what --hash did with this row: compared files only; null for the rest
             found["hash"] = hashed.get(id(row))
         rows.append(found)
@@ -4191,14 +4211,24 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             source = f"{cli._printable(row['from'])} -> " if row.get("from") else ""
             yield f"{marks[row['change']]} {source}{cli._printable(row['path'])}" + (
                 f"   ({row['detail']})" if row["detail"] else "") + (
-                f"   [hash: {row['hash']}]" if row.get("hash") else "") + "\n"
+                f"   [hash: {row['hash']}]" if row.get("hash") else "") + ("   [noise]" if row.get("noise") else "") + "\n"
 
     def as_json(rows, _summary):
         yield json.dumps(list(rows), indent=1) + "\n"
 
     result = Result("diff", [("change", "change"), ("path", "path"), ("kind", "kind"), ("size", "size"),
-                             ("detail", "detail"), ("from", "from")] + ([("hash", "hash")] if hashing else []), rows, {"txt": as_text, "json": as_json},
-                    {"counts": counts, "a": labels[0], "b": labels[1]})
+                             ("detail", "detail"), ("from", "from")] + ([("hash", "hash")] if hashing else [])
+                    + [("noise", "noise")], rows, {"txt": as_text, "json": as_json},
+                    {"counts": counts, "a": labels[0], "b": labels[1],
+                     "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}})
+    if sum(noise_counts.values()):
+        result.notes.append(
+            f"noise (what the system changes on its own: Spotlight, fseventsd, ._ and .DS_Store files, the search "
+            f"index's data, browser caches, paging files), of the changes found: "
+            + ", ".join(f"{noise_counts[c]} of {sum(1 for ch in changes if ch[0] == c)} {c}" for c in DIFF_CHANGES
+                        if noise_counts.get(c)) + ("; left out (--noise exclude)" if noise_mode == "exclude" else
+                                                   "; only these listed (--noise only)" if noise_mode == "only" else
+                                                   "; marked noise, --noise exclude leaves them out"))
     if getattr(opts, "label_a", None) or getattr(opts, "label_b", None):
         result.notes.append(f"A is {cli._printable(labels[0])}, B is {cli._printable(labels[1])}")
     if unread:
