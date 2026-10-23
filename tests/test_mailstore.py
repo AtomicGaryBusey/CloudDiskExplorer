@@ -81,6 +81,7 @@ def test_messages_folders_and_orphans():
     assert message["delivered"] == (FT - mailstore.FILETIME_EPOCH) * 100 and message["submitted"] is None
     assert message["attachments"] == [{"name": "plan.xlsx", "size": 9000}]
     assert message["body_preview"].startswith("Hello, the plan is on.") and len(message["body_preview"]) <= 120
+    assert message["body_format"] == "plain" and message["body"] is None
     assert deleted["orphan"] and deleted["folder"] == "(orphan item)"          # the non-message orphan is skipped
     json.dumps(rows)
 
@@ -100,7 +101,7 @@ def test_the_command_lists_each_message(monkeypatch):
     message = {"folder": "/Inbox", "orphan": False, "subject": "Hi", "sender": "spy", "header_from": "spy <s@x>",
                "recipients": [{"name": "iaman", "address": "i@x", "type": "to"}], "delivered": 10 ** 18,
                "attachments": [{"name": "a.zip", "size": 3}], "body_length": 5, "body_preview": "hello"}
-    monkeypatch.setattr(mailstore, "read", lambda data: ({}, [message], ["a note"]))
+    monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [message], ["a note"]))
     result = ops.run_mail(types.SimpleNamespace(), types.SimpleNamespace(path=None), lambda m: None)
     rows = list(result.rows)
     assert rows[0]["user"] == "informant" and rows[0]["recipients"] == "iaman <i@x> (to)"
@@ -114,3 +115,34 @@ def test_the_workers_output_is_bounded(monkeypatch):
     monkeypatch.setattr(mailstore, "MAX_OUTPUT", 1)          # less than any line the worker writes
     store, messages, notes = mailstore.read(b"\x00" * 4096)
     assert store == {} and messages == [] and any("passed" in n for n in notes)
+
+
+def test_html_and_rtf_bodies_become_text():
+    page = (b'<html><head><meta charset="windows-1252"><style>p.Mso{color:red}</style></head><body>'
+            b'<p class=MsoNormal>I confirmed it.<o:p></o:p></p><p>&nbsp;</p><p>But, I need a more&nbsp;data.</p>'
+            b'<p>It\x92s done.</p></body></html>')
+    assert mailstore.html_text(page) == "I confirmed it.\n\nBut, I need a more data.\n\nIt’s done."
+    rtf = (rb"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}{\colortbl\red0\green0\blue0;}{\*\generator Riched20;}"
+           rb"\uc1\plain 15:57:30 Synchronizing Mailbox '\f1 iaman\f0 '\par caf\'e9 \u8217? done\tab x \{y\}\par}")
+    # (a tab, as all spacing, comes out as one space)
+    assert mailstore.rtf_text(rtf) == "15:57:30 Synchronizing Mailbox 'iaman'\ncafé ’ done x {y}"
+
+
+def test_the_body_comes_from_the_first_form_the_message_has():
+    plain = types.SimpleNamespace(plain_text_body=b"Hi  there\r\n", html_body=b"<p>not this</p>")
+    html = types.SimpleNamespace(plain_text_body=None, html_body=b"<p>Last request</p>", rtf_body=b"{\\rtf1 no}")
+    rtf = types.SimpleNamespace(plain_text_body=None, html_body=None, rtf_body=b"{\\rtf1 Sync log\\par}")
+    assert [mailstore.body_of(m) for m in (plain, html, rtf)] == [
+        ("plain", "Hi there"), ("html", "Last request"), ("rtf", "Sync log")]
+    message = Message("Last request", "spy")
+    message.plain_text_body, message.html_body = None, b"<p>This is the last request.</p>"
+    short, whole = mailstore._message(message, "/Inbox"), mailstore._message(message, "/Inbox", bodies=True)
+    assert (short["body_format"], short["body_length"], short["body"]) == ("html", 25, None)
+    assert whole["body"] == "This is the last request."
+
+
+@pytest.mark.parametrize("raw", [b"{" * 100_000 + b"x", b"}" * 1000 + b"text", b"{\\rtf1 \\u99999999999? \\'zz \\uc9 a}",
+                                 b"\\" * 5000, bytes(range(256)) * 50])
+def test_hostile_rtf_does_not_raise(raw):
+    assert isinstance(mailstore.rtf_text(raw), str)
+    assert isinstance(mailstore.html_text(raw), str)

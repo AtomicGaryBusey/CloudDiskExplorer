@@ -53,7 +53,7 @@ KINDS = {
                     "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "format": "csv",
                                "output": None}),
-    "mail": (None, {"path": None, "format": "csv", "output": None}),
+    "mail": (None, {"path": None, "bodies": False, "format": "csv", "output": None}),
     "lnk": (None, {"path": None, "format": "csv", "output": None}),
     "jumplists": (None, {"path": None, "format": "csv", "output": None}),
     "shellbags": (None, {"path": None, "format": "csv", "output": None}),
@@ -286,6 +286,10 @@ class Analyses:
                 path = [path] if path else None
             body = dict(body, path=path)
             opts["path"] = strings("path")
+            if kind == "mail":
+                if not isinstance(body.get("bodies", False), bool):
+                    raise ApiError(400, "bodies must be true or false", "bad_request")
+                opts["bodies"] = body.get("bodies") is True
         elif kind == "exif":
             path = body.get("path")
             if isinstance(path, str):

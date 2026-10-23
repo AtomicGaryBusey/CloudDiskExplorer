@@ -9,15 +9,20 @@ never written to a file.
 Per message: the folder path, subject, sender, the From, To, Cc and Date the transport headers give (received
 mail), the recipients' names and addresses from the message's recipient table (sent mail has no headers), the
 delivery, client submit, creation and modification times (FILETIMEs, UTC), the conversation topic, the number of
-attachments with their names and sizes, the body's length and its first characters. Bodies themselves are not
-returned: a mail body is personal data, read with `cat` or the GUI when needed.
+attachments with their names and sizes, and the body: which form it is kept in (plain text, HTML or RTF, the first
+there), the length of its text, and the text's first characters. HTML and RTF bodies are turned into text here (tags,
+styles and RTF control words dropped). The whole text is returned only when asked for (`bodies`): a mail body is
+personal data, and long.
 """
 
 from __future__ import annotations
 
 import email.parser
 import email.utils
+import html
+import html.parser
 import json
+import re
 import subprocess
 import sys
 
@@ -27,7 +32,9 @@ MAX_FOLDERS = 20_000
 MAX_DEPTH = 64
 MAX_ATTACHMENTS = 200          # listed per message
 MAX_RECIPIENTS = 200           # listed per message
-PREVIEW = 120                  # characters of the plain-text body shown
+PREVIEW = 120                  # characters of the body's text shown
+MAX_BODY = 1 << 20             # characters of a body's text returned when the bodies are asked for
+MAX_BODY_SOURCE = 8 << 20      # bytes of an HTML or RTF body turned into text
 TIMEOUT = 600                  # seconds the worker may take
 FILETIME_EPOCH = 116_444_736_000_000_000
 MAX_OUTPUT_LINE = 1 << 20
@@ -115,7 +122,134 @@ def _headers(text) -> dict:
     return out
 
 
-def _message(message, folder: str, orphan: bool = False) -> dict:
+class _HtmlText(html.parser.HTMLParser):
+    """The text of an HTML body: no tags, no styles or scripts, a line break for each paragraph, row and break."""
+
+    SKIP = {"style", "script", "head", "title", "xml"}
+    BREAK = {"p", "br", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "blockquote", "hr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.skipping = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.SKIP:
+            self.skipping += 1
+        elif tag in self.BREAK:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP:
+            self.skipping = max(0, self.skipping - 1)
+        elif tag in self.BREAK:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.skipping:
+            self.parts.append(data)
+
+
+def _lines(text: str) -> str:
+    """Text with each line's spaces collapsed and runs of blank lines made one."""
+    lines = [" ".join(line.replace("\xa0", " ").split()) for line in text.splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def html_text(raw) -> str:
+    if isinstance(raw, (bytes, bytearray)):
+        raw = bytes(raw[:MAX_BODY_SOURCE])
+        found = re.search(rb"charset=[\"']?([A-Za-z0-9_-]{1,40})", raw[:4096])
+        try:
+            raw = raw.decode(found.group(1).decode() if found else "utf-8")
+        except (LookupError, UnicodeDecodeError):
+            raw = raw.decode("cp1252", "replace")
+    parser = _HtmlText()
+    try:
+        parser.feed(str(raw)[:MAX_BODY_SOURCE])
+        parser.close()
+    except Exception:
+        pass
+    return _lines("".join(parser.parts))
+
+
+RTF_TOKEN = re.compile(rb"\\([a-z]{1,32})(-?\d{1,10})? ?|\\'([0-9a-fA-F]{2})|\\([^a-z])|([{}])|[\r\n]+|([^\\{}\r\n]+)")
+RTF_SKIP = {b"fonttbl", b"colortbl", b"stylesheet", b"info", b"pict", b"header", b"footer", b"listtable",
+            b"listoverridetable", b"rsidtbl", b"generator", b"xmlnstbl", b"themedata", b"datastore", b"latentstyles"}
+
+
+def rtf_text(raw) -> str:
+    """The text of an RTF body (Outlook's own, decompressed): \\par and \\line as line breaks, \\'hh as Windows-1252,
+    \\uN as Unicode; font, colour and style tables, pictures, and \\* destinations dropped."""
+    if isinstance(raw, str):
+        raw = raw.encode("cp1252", "replace")
+    raw = bytes(raw[:MAX_BODY_SOURCE])
+    out, stack, skip, uc, pending = [], [], False, 1, 0
+    star = False
+    for m in RTF_TOKEN.finditer(raw):
+        word, number, hexa, symbol, brace, text = m.groups()
+        if brace == b"{":
+            stack.append((skip, uc))
+            star = False
+            continue
+        if brace == b"}":
+            skip, uc = stack.pop() if stack else (False, 1)
+            continue
+        if symbol == b"*":
+            star = True
+            skip = True
+            continue
+        if word is not None:
+            if word in RTF_SKIP or star:      # \* makes the group of the control word after it one to skip
+                skip = True
+            star = False
+            if skip:
+                pass
+            elif word == b"uc" and number:
+                uc = max(0, min(int(number), 4))
+            elif word in (b"par", b"line", b"row", b"sect", b"page"):
+                out.append("\n")
+            elif word == b"tab" or word == b"cell":
+                out.append("\t")
+            elif word == b"u" and number:
+                out.append(chr(int(number) % 65536))
+                pending = uc
+            continue
+        if skip:
+            continue
+        if hexa is not None:
+            if pending:
+                pending -= 1
+            else:
+                out.append(bytes.fromhex(hexa.decode()).decode("cp1252", "replace"))
+        elif symbol is not None:
+            if symbol in (b"\\", b"{", b"}"):
+                out.append(symbol.decode())
+            elif symbol == b"~":
+                out.append(" ")
+        elif text is not None:
+            chunk = text.decode("cp1252", "replace")
+            if pending:
+                chunk, pending = chunk[pending:], max(0, pending - len(chunk))
+            out.append(chunk)
+    return _lines("".join(out))
+
+
+def body_of(message) -> tuple[str | None, str]:
+    """(the form the body is kept in: plain, html or rtf; its text), from the first form the message has."""
+    plain = _call(message, "plain_text_body")
+    if plain:
+        text = plain.decode("utf-8", "replace") if isinstance(plain, (bytes, bytearray)) else str(plain)
+        return "plain", _lines(text[:MAX_BODY_SOURCE])
+    source = _call(message, "html_body")
+    if source:
+        return "html", html_text(source)
+    source = _call(message, "rtf_body")
+    if source:
+        return "rtf", rtf_text(source)
+    return None, ""
+
+
+def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -> dict:
     attachments = []
     for i in range(min(_call(message, "number_of_attachments", 0) or 0, MAX_ATTACHMENTS)):
         try:
@@ -124,7 +258,7 @@ def _message(message, folder: str, orphan: bool = False) -> dict:
             continue
         attachments.append({"name": _text(_call(item, "name") or _call(item, "get_name"), 512),
                             "size": _call(item, "size")})
-    body = _text(_call(message, "plain_text_body"), 1 << 20) or ""
+    form, body = body_of(message)
     return {"folder": folder, "orphan": orphan, "identifier": _call(message, "identifier"),
             "subject": _text(_call(message, "subject"), 2048), "sender": _text(_call(message, "sender_name"), 512),
             **{f"header_{k}": v for k, v in _headers(_call(message, "transport_headers")).items()},
@@ -134,11 +268,12 @@ def _message(message, folder: str, orphan: bool = False) -> dict:
             "created": _ns(_call(message, "get_creation_time_as_integer")),
             "modified": _ns(_call(message, "get_modification_time_as_integer")),
             "conversation_topic": _text(_call(message, "conversation_topic"), 2048),
-            "attachments": attachments, "body_length": len(body),
-            "body_preview": " ".join(body[:PREVIEW * 4].split())[:PREVIEW] or None}
+            "attachments": attachments, "body_format": form, "body_length": len(body),
+            "body_preview": " ".join(body[:PREVIEW * 4].split())[:PREVIEW] or None,
+            "body": body[:MAX_BODY] if bodies else None}
 
 
-def _walk(store, emit) -> None:
+def _walk(store, emit, bodies: bool = False) -> None:
     """Every message of every folder (bounded), then the orphan items."""
     counts = {"messages": 0, "folders": 0}
     stack = [(_call(store, "get_root_folder"), "", 0)]
@@ -152,7 +287,7 @@ def _walk(store, emit) -> None:
                 emit({"note": f"more than {MAX_MESSAGES} messages: the rest are not listed"})
                 return
             try:
-                emit(_message(folder.get_sub_message(i), path or "/"))
+                emit(_message(folder.get_sub_message(i), path or "/", bodies=bodies))
                 counts["messages"] += 1
             except Exception as exc:
                 emit({"note": f"{path or '/'}: message {i} not read ({type(exc).__name__})"})
@@ -174,7 +309,7 @@ def _walk(store, emit) -> None:
         if _call(item, "subject") is None and _call(item, "sender_name") is None:
             continue           # not a message (a recipient table, an attachment, ...)
         try:
-            emit(_message(item, "(orphan item)", orphan=True))
+            emit(_message(item, "(orphan item)", orphan=True, bodies=bodies))
         except Exception:
             continue
 
@@ -198,12 +333,12 @@ def worker() -> int:
         return 0
     emit({"store": {"content_type": _text(_call(store, "content_type")),
                     "encryption": _text(_call(store, "encryption_type")), "size": _call(store, "size")}})
-    _walk(store, emit)
+    _walk(store, emit, bodies="--bodies" in sys.argv[1:])
     out.flush()
     return 0
 
 
-def read(data: bytes, timeout: int = TIMEOUT) -> tuple[dict, list[dict], list[str]]:
+def read(data: bytes, timeout: int = TIMEOUT, bodies: bool = False) -> tuple[dict, list[dict], list[str]]:
     """(the store's description, its messages, notes) from a mail store's bytes, parsed by the worker process."""
     if len(data) > MAX_STORE:
         raise MailstoreError(f"{len(data)} bytes: larger than the {MAX_STORE} read")
@@ -213,7 +348,8 @@ def read(data: bytes, timeout: int = TIMEOUT) -> tuple[dict, list[dict], list[st
         raise MailstoreError("libpff-python is not installed: pip install libpff-python") from None
     import threading
 
-    process = subprocess.Popen([sys.executable, "-I", "-m", "cdexp.mailstore"], stdin=subprocess.PIPE,
+    process = subprocess.Popen([sys.executable, "-I", "-m", "cdexp.mailstore"] + (["--bodies"] if bodies else []),
+                               stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     timer = threading.Timer(timeout, process.kill)
     timer.start()

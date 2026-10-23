@@ -1223,7 +1223,7 @@ def _simple_result(kind, columns, rows) -> Result:
 
 MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
-                "attachment_count", "body_length", "body_preview", "identifier", "note"]
+                "attachment_count", "body_format", "body_length", "body_preview", "identifier", "note", "body"]
 
 
 def run_mail(session, opts, log) -> Result:
@@ -1242,7 +1242,8 @@ def run_mail(session, opts, log) -> Result:
         messages = 0
         for (path, deleted), row in sorted(found.items()):
             try:
-                store, items, notes = mailstore.read(_read_capped(session, row, mailstore.MAX_STORE))
+                store, items, notes = mailstore.read(_read_capped(session, row, mailstore.MAX_STORE),
+                                                     bodies=bool(getattr(opts, "bodies", False)))
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:300]}")
                 continue
@@ -1261,8 +1262,9 @@ def run_mail(session, opts, log) -> Result:
                        "created": _ns_text(m.get("created")), "modified": _ns_text(m.get("modified")),
                        "conversation_topic": m.get("conversation_topic"),
                        "attachments": "; ".join(f"{a.get('name')} ({a.get('size')} bytes)" for a in attachments)
-                       or None, "attachment_count": len(attachments), "body_length": m.get("body_length"),
-                       "body_preview": m.get("body_preview"), "identifier": m.get("identifier"), "note": None}
+                       or None, "attachment_count": len(attachments), "body_format": m.get("body_format"),
+                       "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
+                       "identifier": m.get("identifier"), "note": None, "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems))
         result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "

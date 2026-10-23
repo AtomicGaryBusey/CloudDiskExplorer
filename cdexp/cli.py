@@ -4416,6 +4416,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                        "separate process")
     p.add_argument("path", nargs="*", metavar="PATH", help="a .pst or .ost file, or a folder for every one under it "
                                                            "(default: every one the index has)")
+    p.add_argument("--bodies", action="store_true", help="give each message's whole text in a `body` column (from "
+                                                         "its plain, HTML or RTF body; up to 1 MiB of text each)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

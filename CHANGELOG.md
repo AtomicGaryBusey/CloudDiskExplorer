@@ -5,6 +5,14 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: the text of HTML and RTF bodies, and --bodies
+- **Fixed:** `mail` read only the plain-text body, so a message Outlook kept as HTML or RTF showed `body_length` 0:
+  11 of the 14 messages in the Data Leakage PC's OST (the cdexp MCP server's round 15). The body now comes from the
+  first form the message has, plain, HTML or (decompressed) RTF, turned into text; a `body_format` column says
+  which. All 14 now have text: "I confirmed it. But, I need a more data. Do your best." ("Important request").
+- **Added:** `--bodies` (the API's `bodies`) gives each message's whole text, up to 1 MiB, in a `body` column.
+  Feature `mail-bodies`.
+
 ### browser-history: Internet Explorer 4 to 9's index.dat, and searches from search engines' URLs
 - **Added:** `browser-history` reads the `index.dat` files of `History.IE5` and its daily and weekly `MSHist01`
   folders (Windows XP's Internet Explorer): a visit per URL record, with its user, title, hit count, and the freed
