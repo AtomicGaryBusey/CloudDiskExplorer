@@ -2236,6 +2236,49 @@ def run_shellbags(session, opts, log) -> Result:
     return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
 
 
+FREE_SEARCH_COLUMNS = ["offset", "disk_offset", "block", "pattern", "encoding", "context"]
+
+
+def run_free_search(session, opts, log) -> Result:
+    """A keyword search of an ext volume's free blocks only (freesearch.py)."""
+    from . import freesearch
+
+    fs, layout, notes = _ext_layout(session, "free-search")
+    try:
+        regex, names, longest = freesearch.compile_patterns(list(getattr(opts, "text", None) or []),
+                                                            list(getattr(opts, "hex", None) or []),
+                                                            bool(getattr(opts, "ignore_case", False)))
+    except ValueError as exc:
+        raise SystemExit(f"free-search: {exc}")
+    log("reading the block bitmaps")
+    runs = freesearch.ext_free_runs(layout, notes)
+    free = sum(count for _, count in runs) * layout.block_size
+    limit = getattr(opts, "max_bytes", None)
+    log(f"{free >> 20} MiB of free space in {len(runs)} runs (of {layout.block_count * layout.block_size >> 20} MiB); "
+        f"reading {min(free, limit) >> 20 if limit else free >> 20} MiB")
+    volume, disk = session.volume, session.disk
+    place = getattr(volume, "offset", None) if getattr(volume, "is_contiguous", False) else None
+
+    def prefetch(pieces):
+        if place is not None and hasattr(disk, "prefetch_ranges"):
+            disk.prefetch_ranges([(place + offset, length) for offset, length in pieces])
+
+    def rows(result):
+        count = 0
+        for hit in freesearch.search(fs.fh, runs, layout.block_size, regex, names, longest, prefetch, log,
+                                     max_bytes=limit, notes=notes):
+            count += 1
+            yield {**hit, "disk_offset": place + hit["offset"] if place is not None else None}
+        result.summary.update(hits=count, free_bytes=free, runs=len(runs))
+        result.notes.append(f"{count} hit(s) in the free blocks the block bitmaps give; offset is the volume's, "
+                            f"disk_offset the disk's; context shows the bytes around each hit as text, the hit in "
+                            f"brackets. What the free space held is not always a deleted file's: ext-deleted names "
+                            f"deleted files and their blocks, and owner says what holds an offset now")
+        result.notes.extend(notes)
+
+    return _simple_result("free-search", FREE_SEARCH_COLUMNS, rows)
+
+
 GDRIVE_COLUMNS = ["user", "folder", "source", "time", "event", "name", "path", "doc_id", "ino", "mft_entry",
                   "mft_sequence", "file_now", "size", "modified", "created", "checksum", "shared", "value", "state", "where", "line",
                   "note"]

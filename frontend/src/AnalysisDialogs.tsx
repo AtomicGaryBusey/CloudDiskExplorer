@@ -86,6 +86,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
   "google-drive": "Google Drive",
+  "free-search": "Free-space search",
 };
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
@@ -102,6 +103,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "udf-history": ["udf"],
   "ext-deleted": ["ext"],
   "ext-journal": ["ext"],
+  "free-search": ["ext"],
 };
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string; group?: string }[] = [
@@ -134,6 +136,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs, each line's time in UTC" },
+  { group: "Linux", kind: "free-search", label: "Search free space…", icon: <DocumentSearch16Regular />, hint: "cdexp free-search: search only the blocks ext's bitmaps mark free, where deleted files' data stays, for text (UTF-8 and UTF-16LE) or bytes" },
   { group: "Linux", kind: "ext-deleted", label: "Deleted inodes…", icon: <DocumentSearch16Regular />, hint: "cdexp ext-deleted: ext's deleted inodes, their names and folders from the journal, and their data where an earlier copy still gives it" },
   { group: "Linux", kind: "ext-journal", label: "ext journal…", icon: <History16Regular />, hint: "cdexp ext-journal: the jbd2 journal's transactions and the blocks they logged" },
   { group: "Any volume", kind: "doc-meta", label: "Document metadata…", icon: <DocumentSearch16Regular />, hint: "cdexp doc-meta: who wrote an Office document or PDF and when, as the document says" },
@@ -319,6 +322,10 @@ export function AnalysisDialog({
   const [zipLength, setZipLength] = useState("");
   const [indexStores, setIndexStores] = useState<string[]>([]);
   const [wholeText, setWholeText] = useState(false);
+  const [freeTexts, setFreeTexts] = useState("");
+  const [freeHex, setFreeHex] = useState("");
+  const [freeCase, setFreeCase] = useState(false);
+  const [freeLimit, setFreeLimit] = useState("");
 
   useEffect(() => {
     if (!request) return;
@@ -489,6 +496,15 @@ export function AnalysisDialog({
         return {};
       case "ext-deleted":
         return hashing ? {} : { hash: false };
+      case "free-search": {
+        const texts = lines(freeTexts), hexes = lines(freeHex);
+        if (!texts.length && !hexes.length) return "Enter text or hex bytes to find.";
+        if (hexes.some((h) => !/^([0-9a-fA-F]{2}\s*)+$/.test(h))) return "Hex bytes are pairs of hex digits, like 4d5a90.";
+        const mib = freeLimit.trim();
+        if (mib && !/^\d+$/.test(mib)) return "The limit is a whole number of MiB.";
+        return { ...(texts.length ? { text: texts } : {}), ...(hexes.length ? { hex: hexes } : {}),
+                 ...(freeCase ? { ignore_case: true } : {}), ...(mib ? { max_bytes: Number(mib) * 1048576 } : {}) };
+      }
       case "evtx": {
         const ids = eventIds.split(/[\s,]+/).filter(Boolean);
         if (ids.some((x) => !/^\d+$/.test(x) || Number(x) > 65535)) return "Event IDs are whole numbers from 0 to 65535.";
@@ -893,6 +909,20 @@ export function AnalysisDialog({
               {kind === "ext-deleted" && (
                 <Checkbox checked={hashing} onChange={(_, d) => setHashing(!!d.checked)}
                           label="Read each recoverable file for its type and SHA-256 (off: --no-hash, faster)" />
+              )}
+              {kind === "free-search" && (
+                <>
+                  <Field label="Text (--text)" hint="One per line; each searched as UTF-8 and as UTF-16LE">
+                    <Textarea className="mono" value={freeTexts} onChange={(_, d) => setFreeTexts(d.value)} />
+                  </Field>
+                  <Field label="Bytes (--hex)" hint="One per line, in hex">
+                    <Textarea className="mono" value={freeHex} onChange={(_, d) => setFreeHex(d.value)} />
+                  </Field>
+                  <Checkbox checked={freeCase} onChange={(_, d) => setFreeCase(!!d.checked)} label="Any case (ASCII letters; --ignore-case)" />
+                  <Field label="At most (MiB of free space; --max-bytes)" hint="Empty: all of it">
+                    <Input className="mono" value={freeLimit} onChange={(_, d) => setFreeLimit(d.value)} />
+                  </Field>
+                </>
               )}
               {kind === "ext-journal" && (
                 <span>Lists the jbd2 journal's transactions, the blocks each logged and what they held.</span>

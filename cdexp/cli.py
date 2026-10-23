@@ -2461,6 +2461,15 @@ def cmd_doc_meta(args):
     session.close()
 
 
+def cmd_free_search(args):
+    """A keyword search of an ext volume's free blocks (see ops.run_free_search)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_free_search(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_google_drive(args):
     """Google Drive's desktop client (see ops.run_google_drive)."""
     from . import ops
@@ -4686,6 +4695,16 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "the disc burning setting, each list's most recent dated")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT, or a folder for every one under it "
                                                            "(default every user's)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("free-search", cmd_free_search, "search an ext volume's free blocks only (what its block bitmaps "
+                                                     "mark unallocated, where deleted files' data stays) for text "
+                                                     "(UTF-8 and UTF-16LE) or bytes")
+    p.add_argument("--text", action="append", metavar="TEXT", help="text to find, as UTF-8 and UTF-16LE (repeatable)")
+    p.add_argument("--hex", action="append", metavar="HEX", help="bytes to find, in hex (repeatable)")
+    p.add_argument("-i", "--ignore-case", action="store_true", help="ASCII letters in any case")
+    p.add_argument("--max-bytes", type=int, metavar="N", help="search at most N bytes of free space")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

@@ -2905,6 +2905,33 @@ cdexp fat-orphans usb01
 cdexp fat-orphans usb01 --format json -o orphans.jsonl
 ```
 
+### free-search
+
+Search an ext volume's free space only: the blocks its block bitmaps mark unallocated, where a deleted file's data
+stays until it is written over.
+
+```
+cdexp free-search [-v LABEL] (--text TEXT | --hex HEX)... [-i] [--max-bytes N] [--format csv|json] [-o FILE] DISK
+```
+
+`--text` is searched as UTF-8 and as UTF-16LE (repeatable); `-i` matches ASCII letters in any case; `--hex` gives
+bytes. One row per hit: `offset` (the volume's), `disk_offset` (where the volume lies in one piece), `block`,
+`pattern`, `encoding`, and `context`, the bytes around it as text with the hit in brackets. A string that runs from one
+free block into the next is found; one that continues into a block in use is found where it starts. At most 10,000
+hits; `--max-bytes` searches only the first N bytes of free space. ext2, ext3 and ext4: a block group whose bitmap
+was never written (BLOCK_UNINIT) is free but for its own bitmaps and inode table.
+
+The free space is read in 64 MiB windows, each fetched in parallel, and its size is logged before the search
+starts. Over the network what costs is what is stored: in an E01, a never-written chunk is stored in a few bytes. A
+hit says only that the bytes are in free space: `ext-deleted` names deleted files and the blocks they had, and
+`owner` says what holds an offset now.
+
+On the OSDFCon 2019 webserver, read from archive.org (an E01): its 30.5 GB root volume has 28.9 GB free in 3,959
+runs, and the E01 stores those 925,961 chunks in 293 MiB (902,441 of them in 128 bytes or less: never written).
+`free-search --text vulnosadmin` searched all of it in 798 s (36 MiB/s; the first 512 MiB, where most of the old data
+is, at about 1.7 MiB/s) and found 301 hits, among them older copies of `/etc/passwd` and `/etc/gshadow`; the cache
+grew by 655 MB.
+
 ### ext-deleted
 
 ext2, ext3 and ext4: list deleted inodes, and what the journal still holds about each.

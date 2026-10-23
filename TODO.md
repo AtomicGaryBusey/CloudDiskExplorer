@@ -87,8 +87,8 @@ maintainer's (the project owner's) decision first.
   whose listing fails on a remote read is tried again after 5 s and 20 s, then recorded; the index job carries
   incomplete/unreadable_dirs/unreadable_paths, ls and the folder view say what is missing, diff leaves it out). 2. (done 2026-10-23: a
   recovered message's note names the Windows.edb item with its subject and sent time: "RE: Good job, buddy." is
-  item 393, to spy.conspirator@nist.gov with space_and_earth.mp4; attachment_count empty when unknown). 3. (done 92f3e86: `explorer`). 4. raw search of free space only, for ext4 (32.8
-  GB at 0.93 MB/s). 5. (done 2026-10-23: `google-drive`, the sync log,
+  item 393, to spy.conspirator@nist.gov with space_and_earth.mp4; attachment_count empty when unknown). 3. (done 92f3e86: `explorer`). 4. (done 2026-10-23: `free-search`, ext's free blocks
+  only, the webserver's 28.9 GB in 798 s) raw search of free space only, for ext4 (32.8 GB at 0.93 MB/s). 5. (done 2026-10-23: `google-drive`, the sync log,
   snapshot.db and sync_config.db live or deleted, through sqlitecarve.py. Not done: Drive for desktop's DriveFS;
   index pages, where sync_config.db's account row also survives). 6. (done 2026-10-23: sshd, PAM and sudo
   lines give address and user; 1,178 on the webserver's auth.log) text-logs: `address` empty on sshd

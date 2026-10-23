@@ -63,6 +63,8 @@ KINDS = {
     "explorer": (None, {"path": None, "format": "csv", "output": None}),
     "sticky-notes": (None, {"path": None, "format": "csv", "output": None}),
     "google-drive": (None, {"path": None, "format": "csv", "output": None}),
+    "free-search": (None, {"text": None, "hex": None, "ignore_case": False, "max_bytes": None, "format": "csv",
+                           "output": None}),
     "search-index": (None, {"path": None, "stores": None, "grep": None, "text": False, "format": "csv",
                             "output": None}),
     "zipscan": (None, {"path": None, "offset": None, "length": None, "disk_offset": None, "format": "csv",
@@ -339,6 +341,22 @@ class Analyses:
             if not isinstance(body.get("text", False), bool):
                 raise ApiError(400, "text must be true or false", "bad_request")
             opts.update(path=strings("path"), stores=strings("stores"), grep=grep, text=body.get("text") is True)
+        elif kind == "free-search":
+            from .. import freesearch
+
+            texts, hexes = strings("text") or [], strings("hex") or []
+            if len(texts) + len(hexes) > 64:
+                raise ApiError(400, "at most 64 patterns", "bad_request")
+            if not isinstance(body.get("ignore_case", False), bool):
+                raise ApiError(400, "ignore_case must be true or false", "bad_request")
+            limit = body.get("max_bytes")
+            if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
+                raise ApiError(400, "max_bytes must be a whole number of bytes", "bad_request")
+            try:
+                freesearch.compile_patterns(texts, hexes, body.get("ignore_case") is True)
+            except ValueError as exc:
+                raise ApiError(400, str(exc), "bad_request")
+            opts.update(text=texts, hex=hexes, ignore_case=body.get("ignore_case") is True, max_bytes=limit)
         elif kind == "exif":
             path = body.get("path")
             if isinstance(path, str):
@@ -460,7 +478,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -540,6 +558,8 @@ class Analyses:
                 return ops.run_sticky_notes(session, opts, log)
             if kind == "google-drive":
                 return ops.run_google_drive(session, opts, log)
+            if kind == "free-search":
+                return ops.run_free_search(session, opts, log)
             if kind == "prefetch":
                 return ops.run_prefetch(session, opts, log)
             if kind == "execution":

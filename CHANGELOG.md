@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### free-search: search an ext volume's free space only
+- **Added:** `cdexp free-search` (and the GUI's Linux menu, on ext volumes) searches the blocks ext's block
+  bitmaps mark free for text (UTF-8 and UTF-16LE, any case on request) or hex bytes, in 64 MiB windows fetched in
+  parallel, a match across adjacent free blocks found; each hit with its volume and disk offsets, block and
+  context. On the OSDFCon 2019 webserver over archive.org, all 28.9 GB of free space in 13 minutes (the cdexp MCP
+  server's round 24: a Linux agent read the whole volume at 0.93 MB/s).
+
 ### google-drive: Google Drive's desktop client, and SQLite rows without SQLite
 - **Added:** `cdexp google-drive` (and the GUI's Windows artifacts menu) reads each account folder of Google Drive
   1.x and Backup and Sync: the sync log's events (sign-in, the file system's creates and deletes, each upload,

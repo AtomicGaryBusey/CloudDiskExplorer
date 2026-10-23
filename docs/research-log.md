@@ -1485,7 +1485,19 @@ at 20:32:45; shared from the context menu at 20:34:07 and 20:34:28; deleted at 2
 20:42:20 and 20:42:22. Its SQLite library had secure_delete off; the Python build here has it on, and the tests
 turn it off to write the same kind of file.
 
-## 71. Open questions
+## 71. Searching an ext volume's free space over the network (2026-10-23)
+
+The MCP server's Linux agent looked for a deleted file's string by reading the OSDFCon 2019 webserver's whole root
+volume (32.8 GB) at 0.93 MB/s. That volume (an LVM logical volume, 30.5 GB, ext4, 4 KiB blocks) has 28.9 GB free by
+its block bitmaps, in 3,959 runs; 197 of its block groups were never written (BLOCK_UNINIT). So reading free space
+only saves 7% here: what decides the time is what the E01 stores. The 925,961 32 KiB chunks behind the free space
+are stored in 293 MiB, and 902,441 of them in 128 bytes or less, which is what deflate makes of a chunk of zeros.
+`free-search` read the free space in 64 MiB windows, each prefetched (the E01's chunks behind them, per segment, in
+parallel): the first 512 MiB, holding most of the old data, at 1.3 to 1.7 MiB/s (archive.org's rate for chunks
+stored nearly whole), the rest at up to 49 MiB/s, all of it in 798 s, the cache growing by 655 MB. `vulnosadmin`
+gives 301 hits in free blocks, among them older copies of /etc/passwd and /etc/gshadow.
+
+## 72. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
