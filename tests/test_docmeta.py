@@ -278,3 +278,19 @@ def test_the_api_takes_by_content_with_a_path():
     for body in ({"by_content": True}, {"path": "/x", "by_content": "yes"}):
         with pytest.raises(ApiError):
             analysis.Analyses._options("doc-meta", body)
+
+
+def test_a_fat_larger_than_the_file_or_naming_a_sector_twice_is_refused():
+    """Repeating one FAT sector through the header and the DIFAT, with a huge FAT count, would otherwise build a FAT
+    far larger than the file (the commit security review of 45f7359)."""
+    base = compound_file({"\x05SummaryInformation": _summary()}, mini=False)
+    fat_sector = struct.unpack_from("<I", base, 0x4C)[0]
+    data = bytearray(base)
+    struct.pack_into("<I", data, 0x2C, 0xFFFFFFF0)
+    with pytest.raises(ValueError, match="larger than the file"):
+        docmeta.cfb_streams(bytes(data), WANTED)
+    data = bytearray(base)
+    struct.pack_into("<I", data, 0x2C, 2)
+    struct.pack_into("<I", data, 0x50, fat_sector)          # the header's second FAT slot repeats the first
+    with pytest.raises(ValueError, match="twice"):
+        docmeta.cfb_streams(bytes(data), WANTED)

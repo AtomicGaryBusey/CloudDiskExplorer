@@ -164,6 +164,8 @@ def cfb_streams(data: bytes, wanted: tuple) -> dict:
     per = size // 4
     fat_count, dir_start = struct.unpack_from("<II", data, 0x2C)
     cutoff, mini_start, _, dif_start = struct.unpack_from("<IIII", data, 0x38)
+    if fat_count > count:
+        raise ValueError("the FAT is larger than the file")
     fat_sectors = [s for s in struct.unpack_from("<109I", data, 0x4C) if s <= MAXREGSECT]
     seen = set()
     while dif_start <= MAXREGSECT and len(fat_sectors) < fat_count:
@@ -173,8 +175,11 @@ def cfb_streams(data: bytes, wanted: tuple) -> dict:
         table = struct.unpack(f"<{per}I", sector(dif_start))
         fat_sectors += [s for s in table[:-1] if s <= MAXREGSECT]
         dif_start = table[-1]
-    fat = []
-    for number in fat_sectors[:max(fat_count, 0)]:
+    fat_sectors = fat_sectors[:fat_count]
+    if len(set(fat_sectors)) != len(fat_sectors):
+        raise ValueError("the FAT names a sector twice")
+    fat = []                                    # at most one entry per sector of the file, each sector read once
+    for number in fat_sectors:
         fat.extend(struct.unpack(f"<{per}I", sector(number)))
     directory = b"".join(sector(s) for s in chain(dir_start, fat, count + 1))
     entries = len(directory) // 128
@@ -200,14 +205,15 @@ def cfb_streams(data: bytes, wanted: tuple) -> dict:
         stack += [left, right]
         if kind == 2 and name in wanted:
             found[name] = (start, length)
-    out = {}
+    out, minifat, ministream = {}, None, None
     for name, (start, length) in found.items():
         length = min(length, MAX_STREAM)
         if length < cutoff:
-            minifat = []
-            for number in chain(mini_start, fat, count + 1):
-                minifat.extend(struct.unpack(f"<{per}I", sector(number)))
-            ministream = chain(root[5], fat, count + 1)
+            if minifat is None:                 # read once; chain() bounds both by the file's sectors
+                minifat = []
+                for number in chain(mini_start, fat, count + 1):
+                    minifat.extend(struct.unpack(f"<{per}I", sector(number)))
+                ministream = chain(root[5], fat, count + 1)
             parts = []
             for mini in chain(start, minifat, length // 64 + 2):
                 at = mini * 64
