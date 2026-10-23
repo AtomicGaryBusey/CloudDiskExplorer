@@ -2511,7 +2511,12 @@ cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,
 CSV columns: `usn`, `time` (100 ns), `reasons`, `file` and `parent` (segment-sequence), `name`, `path`,
 `attributes`, `source` (`DATA_MANAGEMENT` and the other source-info flags, set when Windows itself made
 the change for a service such as replication), `security_id`, `version`, `renamed_from` (on a RENAME_NEW_NAME record,
-the path its RENAME_OLD_NAME record gave the same file), and `rules` with `--rules`. `--name` also keeps a
+the path its RENAME_OLD_NAME record gave the same file), `file_now` (on NTFS: whether the record's own file, its MFT
+segment and sequence, is `on the volume` now, or `deleted` with its MFT record free or holding another file), and
+`rules` with `--rules`. `path` is the one the journal gives the file then, not today's, so two files can have one
+path: on the Africa DFIR 2021 Windows 10 desktop, Chrome made and deleted a placeholder `SDelete.zip` (1307-14) as the
+download started, then renamed the download (1179-10) to that name; `file_now` shows the first deleted, its record now
+holding another file, and the second on the volume. `--name` also keeps a
 RENAME_NEW_NAME record whose `renamed_from` ends in a matching name, so a file renamed away from a name is followed to
 its new one in the same run.
 A name that starts with `=`, `+`, `-` or `@` is written with a `'` in front (see

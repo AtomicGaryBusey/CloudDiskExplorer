@@ -11,6 +11,7 @@ import gzip
 import io
 import json
 import struct
+import types
 from collections import Counter
 from pathlib import Path
 
@@ -202,3 +203,31 @@ def test_the_notes_say_why_a_rename_is_two_rows_and_what_exclude_matches(env, im
     assert "renamed or moved out of an excluded folder is kept" in err
     cli.main(["journal", str(image), "--reason", "RENAME_NEW_NAME", "--closes-only"])
     assert "two rows" not in capsys.readouterr().err
+
+
+def test_file_now_tells_two_files_with_one_path_apart(env, image, capsys):
+    """The cdexp MCP server's round 22: a placeholder SDelete.zip was made and deleted as a download started, and
+    the download was renamed to that name; the agent read the placeholder's FILE_DELETE as the live file's. file_now
+    says whether the record's own file (MFT segment and sequence) is on the volume now."""
+    deleted = _csv(capsys, str(image), "--name", "g1000.txt", "--reason", "FILE_DELETE")
+    assert deleted and all(r["file_now"].startswith("deleted") for r in deleted)
+    cli.main(["journal", str(image), "--closes-only"])
+    out = capsys.readouterr()
+    every = list(csv.DictReader(io.StringIO(out.out)))
+    assert any(r["file_now"] == "on the volume" for r in every)
+    assert "file_now says whether the record's file" in out.err
+
+
+def test_file_now_from_the_mft_record():
+    class Fs:
+        def __init__(self, records):
+            self.mft = types.SimpleNamespace(get=lambda segment: types.SimpleNamespace(
+                header=types.SimpleNamespace(SequenceNumber=records[segment][0], Flags=records[segment][1])))
+
+    paths = journal.Paths(Fs({1307: (15, 1), 1179: (10, 1), 50: (4, 0), 60: (9, 0)}), {})
+    assert paths.file_now((1179, 10)) == "on the volume"
+    assert paths.file_now((1307, 14)) == "deleted; its MFT record now holds another file (sequence 15)"
+    assert paths.file_now((50, 4)) == "deleted (its MFT record is free)"
+    assert paths.file_now((60, 7)).startswith("deleted; its MFT record was used again since (sequence 9)")
+    assert paths.file_now((99, 1)) is None                       # a record the volume cannot give
+    assert journal.RefsPaths({}).file_now((0x700, 0)) is None

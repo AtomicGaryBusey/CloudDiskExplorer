@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### journal: which of two files with one path is still there
+- **Added:** `journal`'s `file_now` (NTFS): whether the record's own file (its MFT segment and sequence) is on the
+  volume now, or deleted with its MFT record free or holding another file. A record's path is the journal's, so
+  two files can share one: on the Windows 10 desktop a placeholder `SDelete.zip` was made and deleted as Chrome's
+  download started, and the download renamed to that name; the cdexp MCP server's round 22 agent read the
+  placeholder's FILE_DELETE as the live file's. One MFT record read per file, cached: 0.8 s on 326,026 records.
+- **Changed:** `prefetch` logs each file read, as `read N of M prefetch files` (the GUI's progress form, which the old
+  message every 25 files did not match), so a cancel takes effect between files.
+
 ### Quick fixes from the MCP server's round 17
 - **Added:** `ext-deleted`'s `parent_dir`: the folder a deleted file's name was in, from the journal's copy of the
   directory block (its `.` entry) or the live directory holding the block, a deleted directory's path rebuilt from

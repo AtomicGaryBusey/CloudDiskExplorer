@@ -282,6 +282,9 @@ def test_the_prefetch_command(tmp_path, monkeypatch):
     assert [r["executable"] for r in named.rows] == ["TOR.EXE"]          # BAD.EXE was picked, and does not parse
     assert sorted(read) == ["/Windows/Prefetch/BAD.EXE-00000002.pf", "/Windows/Prefetch/TOR.EXE-00000001.pf"]
     assert any("1 other file(s) not read" in n for n in named.notes)     # the round 17 ask: NC.EXE never read
+    said = []
+    list(ops.run_prefetch(session, types.SimpleNamespace(path=None), said.append).rows)
+    assert said[1:] == ["read 1 of 3 prefetch files", "read 2 of 3 prefetch files"]   # each file (round 22)
 
 
 def test_prefetch_counts_its_files_unless_asked_to_list_them(tmp_path, monkeypatch):

@@ -98,7 +98,7 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 # -- journal ----------------------------------------------------------------------------------------
 
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
-                   "security_id", "version", "renamed_from"]
+                   "security_id", "version", "renamed_from", "file_now"]
 MAX_PENDING_RENAMES = 100_000   # RENAME_OLD_NAME records held until their RENAME_NEW_NAME
 
 
@@ -201,6 +201,7 @@ def run_journal(session, opts, log) -> Result:
                        "attributes": journal.flag_names(record.attributes, journal.ATTRIBUTES),
                        "source": journal.flag_names(record.source, journal.SOURCES),
                        "security_id": record.security_id, "version": record.version, "renamed_from": renamed_from,
+                       "file_now": paths.file_now(tuple(record.ref)),
                        **({"rules": record.rules} if rules else {}),
                        "_seconds": 0 if record.time is None else record.time // 1_000_000_000,
                        "_segment": (record.ref[0] << 32 | record.ref[1]) if refs else record.ref[0],
@@ -215,6 +216,11 @@ def run_journal(session, opts, log) -> Result:
         if not opts.summary:
             result.notes.append(f"{listed} of {sum(versions[v] for v in (2, 3))} records listed"
                                 + (f" ({len(rules)} rules)" if rules else ""))
+            if listed and not refs:
+                result.notes.append("path is the one the journal's records give (the file's name under its folder "
+                                    "then), not today's; two files can have one path at once, so file_now says "
+                                    "whether the record's file (its MFT segment and sequence) is on the volume now, "
+                                    "or deleted with its MFT record free or holding another file")
             if listed and not closes_only:
                 result.notes.append("NTFS writes a record as each change is made and one more, with CLOSE and all "
                                     "the change's reasons, when the file is closed: a rename is two rows with different "
@@ -225,7 +231,7 @@ def run_journal(session, opts, log) -> Result:
         for row in rows:
             yield _csv_line([row["usn"], row["time"], "|".join(row["reasons"]), row["file"], row["parent"],
                              row["name"], row["path"], "|".join(row["attributes"]), "|".join(row["source"]),
-                             row["security_id"], row["version"], row["renamed_from"]]
+                             row["security_id"], row["version"], row["renamed_from"], row["file_now"]]
                             + (["|".join(row["rules"])] if rules else []))
 
     def as_bodyfile(rows, _summary):
@@ -1527,8 +1533,8 @@ def run_prefetch(session, opts, log) -> Result:
     with_files = bool(getattr(opts, "files", False))
     def rows():
         for done, (path, row) in enumerate(sorted(found.items())):
-            if done and done % 25 == 0:
-                log(f"{done} of {len(found)} prefetch files read")
+            if done:            # every file: over HTTPS each is slow, and a GUI job's cancel takes effect here
+                log(f"read {done} of {len(found)} prefetch files")
             if (row["size"] or 0) > prefetch.MAX_PF:
                 problems.append(f"{cli._printable(path)}: {row['size']} bytes, larger than {prefetch.MAX_PF}; not read")
                 continue

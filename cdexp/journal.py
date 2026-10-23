@@ -194,6 +194,10 @@ class RefsPaths:
     def path(self, record) -> str:
         return f"{self.directory(record.parent)}/{record.name}"
 
+    @staticmethod
+    def file_now(ref) -> None:
+        return None                 # ReFS object IDs are not reused; not looked up here
+
 
 class Paths:
     """Reconstruct a record's path: its own name under its parent's path at that time.
@@ -223,13 +227,30 @@ class Paths:
         if self._names(record):
             self.names[record.ref] = (record.parent, record.name)
 
-    def _live_seq(self, segment: int) -> int | None:
+    def _live(self, segment: int) -> tuple[int | None, bool]:
+        """(sequence number, in use) of the volume's MFT record `segment` now, read once."""
         if segment not in self._seq:
             try:
-                self._seq[segment] = self.fs.mft.get(segment).header.SequenceNumber
+                header = self.fs.mft.get(segment).header
+                self._seq[segment] = (header.SequenceNumber, bool(header.Flags & 1))
             except Exception:
-                self._seq[segment] = None
+                self._seq[segment] = (None, False)
         return self._seq[segment]
+
+    def _live_seq(self, segment: int) -> int | None:
+        return self._live(segment)[0]
+
+    def file_now(self, ref: tuple[int, int]) -> str | None:
+        """Whether the file a record is about is on the volume now: its MFT record by segment and sequence. Two
+        files can have the same path at once (a placeholder made and deleted as a download starts, then the
+        download renamed to its name): this tells them apart."""
+        seq, in_use = self._live(ref[0])
+        if seq is None:
+            return None
+        if seq == ref[1]:
+            return "on the volume" if in_use else "deleted (its MFT record is free)"
+        return (f"deleted; its MFT record now holds another file (sequence {seq})" if in_use else
+                f"deleted; its MFT record was used again since (sequence {seq}) and is free")
 
     def directory(self, ref: tuple[int, int], depth: int = 0) -> str:
         if ref[0] == 5:
