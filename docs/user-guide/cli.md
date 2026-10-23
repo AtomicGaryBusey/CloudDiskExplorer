@@ -1662,6 +1662,36 @@ writing (a running system's) is read as its pages are, without its transaction l
 Leakage PC (Windows 7) and the Africa DFIR 2021 Windows 10 desktop, each item checked had the size and modified time
 of the file itself.
 
+### explorer
+
+List what Explorer remembers a user did: searches, typed paths, programs run, documents opened, files chosen in
+Open and Save dialogs, and how Windows burns discs.
+
+```
+cdexp explorer [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH, every user's `NTUSER.DAT` (with its transaction logs replayed); a PATH is an `NTUSER.DAT`, or a
+folder for every one under it. One row per entry: `hive`, `user`, `list`, `key`, `position` (0 the list's most
+recent), `value`, `text`, `target`, `key_written`, `note`. The lists, under
+`Software\Microsoft\Windows\CurrentVersion\Explorer` unless named:
+
+- `WordWheelQuery`: what was typed in Explorer's search box (Windows 7 and later).
+- `TypedPaths`: what was typed in Explorer's address bar; `TypedURLs`: in Internet Explorer's
+  (`Software\Microsoft\Internet Explorer\TypedURLs`).
+- `RunMRU`: what was run from the Run dialog.
+- `RecentDocs`: documents and folders opened, all together and per extension; `target` is the shortcut Windows
+  made in Recent.
+- `OpenSavePidlMRU` (`OpenSaveMRU` on Windows XP): the files chosen in Open and Save dialogs, per extension, as
+  paths; `LastVisitedPidlMRU` (`LastVisitedMRU`): each program, with the folder its dialog last used in `target`.
+- `CD Burning`: `DefaultToMastered`, how Windows burns a disc unless asked (0 like a USB flash drive, the Live File
+  System; 1 with a CD/DVD player, mastered), and `CD Recorder Drive`, the writer.
+
+Each list is ordered by its `MRUListEx` or `MRUList` value. `key_written` is the key's last-written time (UTC): for
+a list, when its position 0 entry was added or moved to the front; the other positions are not dated. On the Data
+Leakage PC, informant's `WordWheelQuery` holds one search, "secret" (key written 2015-03-23 18:40:17 UTC); `RunMRU`
+holds `\\10.11.11.128\secured_drive` and `cmd`; `DefaultToMastered` is 0.
+
 ### doc-meta
 
 List what Office documents say about themselves: who wrote them and when.

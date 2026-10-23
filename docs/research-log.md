@@ -1441,7 +1441,17 @@ messages' chains are whole: "It's me" (Sent Items, by the folder ID libpff gives
 of 13:30 (Deleted Items) and "Watch out!" (Inbox), each with its recipient's SMTP address and body; "RE: Good job,
 buddy." names subnode block 0x3d6e, which is gone (the search index, 66, names its attachment, space_and_earth.mp4).
 
-## 68. Open questions
+## 68. Explorer's most-recently-used lists (2026-10-23)
+
+informant's NTUSER.DAT on the Data Leakage PC, read by `explorer`: WordWheelQuery holds one search, "secret" (key
+written 2015-03-23 18:40:17 UTC). RunMRU holds `\\10.11.11.128\secured_drive` (the most recent, key written 20:23:28)
+and `cmd`. RecentDocs lists 15 entries, the resignation letter (.docx, then .xps) most recent at 2015-03-25
+15:29:08, and "BD-RE Drive (D:) IAMAN CD" and "BD-RE Drive (D:)" among its folders. OpenSavePidlMRU has the letter's
+.xps and .docx and three downloads (ccsetup504.exe, Eraser 6.2.0.2962.exe, IE11). CD Burning: DefaultToMastered 0
+(burn like a USB flash drive) and a CD Recorder Drive volume GUID, the key written 2015-03-24 20:53:16; which value
+was written then, the key's time cannot say.
+
+## 69. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

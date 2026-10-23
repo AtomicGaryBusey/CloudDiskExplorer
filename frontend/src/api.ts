@@ -233,7 +233,8 @@ export type AnalysisKind =
   | "logins"
   | "text-logs"
   | "zipscan"
-  | "search-index";
+  | "search-index"
+  | "explorer";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 

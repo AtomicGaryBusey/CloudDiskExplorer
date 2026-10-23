@@ -83,6 +83,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "text-logs": "Text logs",
   zipscan: "ZIP records",
   "search-index": "Search index",
+  explorer: "Explorer history",
 };
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
@@ -124,6 +125,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "jumplists", label: "Jump lists…", icon: <DocumentSearch16Regular />, hint: "cdexp jumplists: each program's recent and pinned items, with the programs named from their AppIDs" },
   { group: "Windows artifacts", kind: "shellbags", label: "Shellbags…", icon: <DocumentSearch16Regular />, hint: "cdexp shellbags: the folders Explorer kept view settings for, which remain after the folders are gone" },
   { group: "Windows artifacts", kind: "browser-history", label: "Browser history…", icon: <History16Regular />, hint: "cdexp browser-history: visits, searches and downloads of Chromium browsers, Firefox, Safari and Internet Explorer" },
+  { group: "Windows artifacts", kind: "explorer", label: "Explorer history…", icon: <History16Regular />, hint: "cdexp explorer: Explorer's searches, typed paths, Run dialog, recent documents, Open and Save dialogs' files and folders, and the disc burning setting" },
   { group: "Windows artifacts", kind: "search-index", label: "Search index…", icon: <DocumentSearch16Regular />, hint: "cdexp search-index: what Windows Search indexed (Windows.edb): files, Outlook messages and attachments, IE history and Sticky Notes, with their text, deleted ones too" },
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
@@ -199,6 +201,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   logins: "Empty: /var/log/wtmp*, btmp*, utmp, lastlog and lastlog2.",
   "text-logs": "Empty: the usual logs in /var/log and its apache2, httpd and nginx folders.",
   "search-index": "Empty: /ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb.",
+  explorer: "Empty: every user's NTUSER.DAT.",
 };
 
 const CHECKS = ["mftmirr", "i30", "usn", "logfile", "history"] as const;
@@ -499,6 +502,7 @@ export function AnalysisDialog({
                  ...(lines(names).length ? { name: lines(names) } : {}) };
       case "execution":
         return sources.length ? { sources } : {};
+      case "explorer":
       case "lnk":
       case "jumplists":
       case "shellbags":

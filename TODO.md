@@ -80,8 +80,8 @@ maintainer's (the project owner's) decision first.
   Windows.edb); prefetch 330 s with progress, was about 8 minutes).** Ranked: 1. (done 2026-10-23: bodies, recipients, attachments and
   folders through stale node B-tree pages; 3 of 4 whole, the 4th's subnode block written over. Not done: PST
   version 23, whose 512-byte pages and 16-byte block trailers differ, and compressed RTF bodies). 2. (done 2026-10-23: `search-index`, Windows.edb on Windows 7
-  and 10; the "No problem" message. Not done: Windows 11's SQLite Windows.db; the database's transaction logs). 3. Explorer MRU keys: WordWheelQuery (the key's
-  "secret" search), and the CD burning setting. 4. Sticky Notes (StickyNotes.snt, an OLE file: cfb_streams can read
+  and 10; the "No problem" message. Not done: Windows 11's SQLite Windows.db; the database's transaction logs). 3. (done 2026-10-23: `explorer`, WordWheelQuery, TypedPaths
+  and TypedURLs, RunMRU, RecentDocs, the Open and Save dialogs' lists, CD Burning). 4. Sticky Notes (StickyNotes.snt, an OLE file: cfb_streams can read
   it). 5. a generic SQLite row reader. 6. diff: hashes on moved rows, and noise counted apart. 7. ext-deleted
   likely_name null for the webserver's ofs-lib files. 8. flag EXIF GPS that looks edited. 9. tie an MTP shellbag
   entry to its usb portable_devices row. Also (done d6b5cf2): remote errors quoted a source URL's path; they name

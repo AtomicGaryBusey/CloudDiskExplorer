@@ -2155,6 +2155,41 @@ def run_shellbags(session, opts, log) -> Result:
     return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
 
 
+EXPLORER_COLUMNS = ["hive", "user", "list", "key", "position", "value", "text", "target", "key_written", "note"]
+
+
+def run_explorer(session, opts, log) -> Result:
+    """Explorer's most-recently-used lists and disc burning setting (explorermru.py) in each NTUSER.DAT named (or
+    under each folder named), or with none in every user's, with their transaction logs replayed."""
+    from . import explorermru, shortcuts, timezone, winsys
+
+    found, missing = _artifact_files(session, opts, shortcuts.USER_HIVES, lambda name: name.lower() == "ntuser.dat")
+    found = {k: v for k, v in found.items() if not v["deleted"] and k[0].lower().endswith("/ntuser.dat")}
+    log(f"reading {len(found)} NTUSER.DAT hive(s)")
+    problems = []
+
+    def rows(result):
+        listed = 0
+        for (path, _deleted), row in sorted(found.items()):
+            try:
+                hive, _replayed, _logs = timezone.load_hive(session.volume, session.disk, session.index, row)
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: {cli._printable(winsys._hive_error(path, exc))}")
+                continue
+            for entry in explorermru.entries(hive):
+                listed += 1
+                yield {"hive": path, "user": shortcuts.user_of(path), **entry,
+                       "key_written": _ns_text(entry["key_written"])}
+        result.summary.update(hives=len(found), entries=listed, problems=len(problems))
+        result.notes.append(f"{len(found)} NTUSER.DAT hive(s), transaction logs replayed, {listed} entries; position "
+                            f"0 is each list's most recent, and key_written (UTC) dates it: when it was added or "
+                            f"moved to the front; target is the shell items' path where a value holds them")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    return _simple_result("explorer", EXPLORER_COLUMNS, rows)
+
+
 # -- owner -----------------------------------------------------------------------------------------------
 
 OWNER_COLUMNS = ["offset", "disk_offset", "cluster", "path", "stream", "deleted", "claimed", "offset_in_file", "extent",

@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### explorer: Explorer's most-recently-used lists
+- **Added:** `cdexp explorer` (and the GUI's Windows artifacts menu) lists each user's Explorer searches
+  (WordWheelQuery), typed paths and Internet Explorer URLs, the Run dialog, recent documents, files and folders of
+  Open and Save dialogs, and the disc burning setting, each list in order with its most recent entry dated (the
+  cdexp MCP server's round 23).
+
 ### mail: recovered messages' bodies, recipients, attachments and folders
 - **Added:** a message `mail` recovers from an OST's unused space (version 36) gets its recipients (with SMTP
   addresses), attachment names and sizes, and its body (plain, or HTML as text) from its subnode blocks, and the
