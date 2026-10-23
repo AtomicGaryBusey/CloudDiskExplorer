@@ -1,0 +1,160 @@
+"""SQLite records from a database's pages and its -wal, live and deleted (cdexp/sqlitecarve.py), on databases
+SQLite itself writes here. The real check was Google Drive's snapshot.db on the Data Leakage PC: deleted at sign-out
+and written over, its -wal still held the deleted cloud_entry, local_entry and mapping rows."""
+
+import random
+import shutil
+import sqlite3
+
+import pytest
+
+from cdexp import sqlitecarve
+
+SCHEMA = ("CREATE TABLE local_entry (inode_number INTEGER, filename TEXT, modified INTEGER, checksum TEXT, "
+          "size INTEGER, PRIMARY KEY (inode_number))")
+
+
+def _db(path, wal=False):
+    db = sqlite3.connect(path, isolation_level=None)
+    db.execute("PRAGMA page_size = 1024")
+    db.execute("PRAGMA secure_delete = OFF")      # as most builds (Google Drive's) have it; some zero deleted rows
+    if wal:
+        db.execute("PRAGMA journal_mode = WAL")
+        db.execute("PRAGMA wal_autocheckpoint = 0")
+    db.execute(SCHEMA)
+    return db
+
+
+def _rows(records, table="local_entry"):
+    return {(r.values["inode_number"], r.values["filename"], r.state) for r in records if r.table == table}
+
+
+def test_live_and_deleted_rows_of_a_database_file(tmp_path):
+    db = _db(tmp_path / "s.db")
+    for i, name in enumerate(["happy_holiday.jpg", "plan.xlsx", "notes.txt"], 1):
+        db.execute("INSERT INTO local_entry VALUES (?, ?, ?, ?, ?)", (1125899906846942 + i, name, 1422636560.5,
+                                                                      "2c4553f99533d85adb104b3a5c38521a", 100 * i))
+    db.execute("DELETE FROM local_entry WHERE filename = 'plan.xlsx'")
+    db.close()
+    notes = []
+    tables, records = sqlitecarve.read((tmp_path / "s.db").read_bytes(), None, "s.db", notes)
+    assert [t.name for t in tables] == ["local_entry"] and tables[0].alias == 0
+    rows = _rows(records)
+    assert (1125899906846943, "happy_holiday.jpg", "live") in rows and (1125899906846945, "notes.txt", "live") in rows
+    deleted = [r for r in records if r.values.get("filename") == "plan.xlsx"]
+    assert len(deleted) == 1 and deleted[0].state == "deleted" and deleted[0].values["size"] == 200
+    assert notes == []
+
+
+def test_a_database_written_over_is_read_from_its_wal(tmp_path):
+    db = _db(tmp_path / "s.db", wal=True)
+    db.execute("INSERT INTO local_entry VALUES (7, 'do_u_wanna_build_a_snow_man.mp3', 1422636560.55, 'ab', 6844294)")
+    db.execute("INSERT INTO local_entry VALUES (8, 'happy_holiday.jpg', 1422563714.52, 'cd', 440517)")
+    db.execute("DELETE FROM local_entry")                       # sign-out empties the table
+    shutil.copy(tmp_path / "s.db-wal", tmp_path / "copy-wal")   # before close checkpoints it away
+    db.close()
+    notes = []
+    tables, records = sqlitecarve.read(b"\x17\x00\x00\x00SCCA" + bytes(4096), (tmp_path / "copy-wal").read_bytes(),
+                                       "s.db", notes)
+    assert "only its -wal is read" in notes[0] and [t.name for t in tables] == ["local_entry"]
+    names = {r.values["filename"]: r for r in records}
+    assert set(names) == {"do_u_wanna_build_a_snow_man.mp3", "happy_holiday.jpg"}
+    assert names["happy_holiday.jpg"].values["size"] == 440517 and "frame" in names["happy_holiday.jpg"].where
+
+
+def test_an_older_copy_of_a_page_in_the_wal(tmp_path):
+    db = _db(tmp_path / "s.db", wal=True)
+    db.execute("INSERT INTO local_entry VALUES (1, 'first.txt', 1, 'aa', 1)")
+    db.execute("UPDATE local_entry SET filename = 'renamed.txt' WHERE inode_number = 1")
+    shutil.copy(tmp_path / "s.db-wal", tmp_path / "copy-wal")
+    shutil.copy(tmp_path / "s.db", tmp_path / "copy.db")
+    db.close()
+    _, records = sqlitecarve.read((tmp_path / "copy.db").read_bytes(), (tmp_path / "copy-wal").read_bytes(), "s.db", [])
+    states = {r.values["filename"]: r.state for r in records if r.table == "local_entry"}
+    assert states == {"renamed.txt": "live", "first.txt": "older copy"}
+
+
+def test_a_dropped_tables_rows_on_the_freelist(tmp_path):
+    db = sqlite3.connect(tmp_path / "s.db", isolation_level=None)
+    db.execute("PRAGMA page_size = 1024")
+    db.execute("PRAGMA secure_delete = OFF")
+    db.execute("CREATE TABLE cloud_entry (doc_id TEXT, filename TEXT, size INTEGER, PRIMARY KEY (doc_id))")
+    db.execute("CREATE TABLE keep (x TEXT)")
+    for i in range(40):
+        db.execute("INSERT INTO cloud_entry VALUES (?, ?, ?)", (f"0Bz0ye6gXtiZa{i:015d}", f"file {i}.jpg", i))
+    db.execute("DROP TABLE cloud_entry")
+    db.close()
+    _, records = sqlitecarve.read((tmp_path / "s.db").read_bytes(), None, "s.db", [])
+    found = {r.values["filename"] for r in records if r.table == "cloud_entry"}
+    assert len(found) >= 30 and all(r.state == "deleted" for r in records if r.table == "cloud_entry")
+
+
+def test_no_false_rows_from_numbers_alone(tmp_path):
+    db = sqlite3.connect(tmp_path / "s.db", isolation_level=None)
+    db.execute("CREATE TABLE rel (child INTEGER, parent INTEGER)")
+    db.execute("CREATE TABLE junk (data BLOB)")
+    db.execute("INSERT INTO junk VALUES (?)", (bytes(range(256)) * 8,))
+    db.close()
+    _, records = sqlitecarve.read((tmp_path / "s.db").read_bytes(), None, "s.db", [])
+    assert not [r for r in records if r.table == "rel"]
+
+
+@pytest.mark.parametrize("sql, columns, alias", [
+    (SCHEMA, ["inode_number", "filename", "modified", "checksum", "size"], 0),
+    ("CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, x)", ["id", "x"], 0),
+    ("CREATE TABLE u (id INT, PRIMARY KEY (id))", ["id"], None),                    # INT: not the rowid
+    ("CREATE TABLE \"w x\" (a TEXT, b TEXT, UNIQUE (a, b))", ["a", "b"], None),
+])
+def test_create_table_columns_and_the_rowid_alias(sql, columns, alias):
+    table = sqlitecarve.parse_create(sql)
+    assert (table.columns, table.alias) == (columns, alias)
+    assert sqlitecarve.parse_create("CREATE TABLE v (a) WITHOUT ROWID") is None
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_damaged_databases_do_not_raise(tmp_path, seed):
+    db = _db(tmp_path / "s.db", wal=True)
+    for i in range(30):
+        db.execute("INSERT INTO local_entry VALUES (?, ?, 1, 'x', 2)", (i, f"name {i}"))
+    shutil.copy(tmp_path / "s.db-wal", tmp_path / "copy-wal")
+    db.close()
+    rnd = random.Random(seed)
+    data, wal = bytearray((tmp_path / "s.db").read_bytes()), bytearray((tmp_path / "copy-wal").read_bytes())
+    for buf in (data, wal):
+        for _ in range(rnd.randrange(1, 60)):
+            buf[rnd.randrange(len(buf))] = rnd.randrange(256)
+    sqlitecarve.read(bytes(data), bytes(wal), "s.db", [])
+
+
+def test_carving_is_bounded(tmp_path, monkeypatch):
+    db = _db(tmp_path / "s.db")
+    for i in range(200):              # file IDs as large as NTFS references: the 4 bytes a deleted cell loses are
+        db.execute("INSERT INTO local_entry VALUES (?, ?, 1, 'x', 2)",      # inside its rowid, not its header
+                   (1125899906846942 + i, f"name {i}"))
+    db.execute("DELETE FROM local_entry WHERE inode_number % 2 = 1")     # in free space between live cells
+    db.close()
+    data = (tmp_path / "s.db").read_bytes()
+    _, everything = sqlitecarve.read(data, None, "s.db", [])
+    monkeypatch.setattr(sqlitecarve, "MAX_CARVED", 2048)
+    notes = []
+    _, records = sqlitecarve.read(data, None, "s.db", notes)
+    deleted = lambda rs: [r for r in rs if r.state == "deleted"]        # noqa: E731
+    # 91 of the 100 deleted rows come back here; the cap stops the search early
+    assert len(deleted(everything)) >= 90 and len(deleted(records)) < len(deleted(everything))
+    assert any("was not searched" in n for n in notes)
+    monkeypatch.setattr(sqlitecarve, "MAX_TABLES", 0)
+    notes = []
+    sqlitecarve.read((tmp_path / "s.db").read_bytes(), None, "s.db", notes)
+    assert any("tables: the 0 with the most columns" in n for n in notes)
+
+
+def test_a_deleted_cell_with_a_small_rowid_loses_its_header(tmp_path):
+    """The limit: a freed cell's first 4 bytes become a freeblock header. With a 1-byte rowid they are the payload
+    length, the rowid, the header's length and the first serial type, so the record cannot be read."""
+    db = _db(tmp_path / "s.db")
+    for i in range(1, 6):
+        db.execute("INSERT INTO local_entry VALUES (?, ?, 1, 'x', 2)", (i, f"name {i}"))
+    db.execute("DELETE FROM local_entry WHERE inode_number = 3")
+    db.close()
+    _, records = sqlitecarve.read((tmp_path / "s.db").read_bytes(), None, "s.db", [])
+    assert "name 3" not in {r.values["filename"] for r in records} and len(records) == 4

@@ -1464,7 +1464,28 @@ not read. dissect.ole's listing of the root also showed the note's three streams
 holds one RTF body, the live note's; nothing deleted. The Africa DFIR 2021 Windows 10 image has no Sticky Notes file,
 so `plum.sqlite` is not read: no real one to check against.
 
-## 70. Open questions
+## 70. Google Drive on the Data Leakage PC (2026-10-23)
+
+informant's `AppData/Local/Google/Drive/user_default` holds a live sync_log.log (2,171 lines) and, deleted,
+snapshot.db, sync_config.db and their -wal and -shm files. The log says why: "Sign out remove token success" at
+2015-03-25 11:22:47 -0400, then "Deleting file:" for each of the six (11:22:48.878), the time the MFT gives their
+change (15:22:48.85 UTC). Both databases were written over since: snapshot.db's first cluster now begins with
+`SCCA` (a Prefetch file), sync_config.db's with an LNK header. Their -wal files are intact: snapshot.db-wal holds 32
+frames of 1,024-byte pages (all 20 pages of the database, over 6 commits), sync_config.db-wal 4. No commit gives a
+database SQLite opens: at the last the schema is empty (sign-out dropped the tables), and before it pages are
+missing. Read page by page, the frames hold the rows the sign-out deleted: in page 2's frame 15, a leaf page with no
+cells left, the cloud_entry row of do_u_wanna_build_a_snow_man.mp3 (doc_id 0Bz0ye6gXtiZaVl8yVU5mWHlGbWc, 6,844,294
+bytes, MD5 2c4553f9..., shared 1), whose header and values are whole; happy_holiday.jpg's lost its first four bytes
+to a free-block header, with its header length, and is not read, though the log names its doc_id
+(0Bz0ye6gXtiZaakx6d3R3c0JmM1U). local_entry, mapping and local_relations rows tie the mp3 to file ID
+1125899906846942, which is 2^50 + 4318: MFT entry 4318, sequence 4, now a Chrome cache file at sequence 17. The
+sync folder's file ID, 844424930207017 (3 << 48 | 75049), is MFT entry 75049 at sequence 3, `/Users/informant/
+Google Drive` today. The log's events: sign-in 20:05:32 UTC; both files created in the folder at 20:32:35, uploaded
+at 20:32:45; shared from the context menu at 20:34:07 and 20:34:28; deleted at 20:42:16 and so from Drive at
+20:42:20 and 20:42:22. Its SQLite library had secure_delete off; the Python build here has it on, and the tests
+turn it off to write the same kind of file.
+
+## 71. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

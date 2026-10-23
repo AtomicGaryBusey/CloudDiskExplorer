@@ -1,0 +1,445 @@
+"""SQLite records read from a database's pages and its write-ahead log's frames, live and deleted, without SQLite.
+
+For a database that SQLite itself cannot open as it was: deleted (its file overwritten, only its -wal left), or
+whose rows were deleted. A table's rows are in its b-tree's leaf pages (type 0x0D, [the SQLite file format] 1.6):
+a pointer array names each live cell, and a cell is [payload length][rowid][record header: its length, then a serial
+type per column][the column values]. A row deleted from a page leaves its bytes where they were until something is
+written over them; a page that loses all its rows keeps them all. They are found here by their record header, which
+must give the table's number of columns with serial types its columns' declared types allow, and values that decode
+(text as UTF-8 with no control characters). The rowid comes from the varint before the header where the payload
+length before it agrees; a deleted cell's first four bytes are often overwritten (a freeblock's header), and then it
+is unknown.
+
+The write-ahead log ([the SQLite file format] 4) holds whole pages, a frame each ([page number][commit size][salts]
+[checksums][page]), each a later version of a page than the database file's; frames whose salts are not the header's
+are left over from before a checkpoint and not read. A record is `live` in the newest copy of its page, an `older
+copy` in an earlier one (a version the database has since replaced), `deleted` when carved from a page's free space.
+Overflow pages are not followed: a value that continues on one is cut where the page ends, and the record says so.
+"""
+
+from __future__ import annotations
+
+import re
+import struct
+from dataclasses import dataclass, field
+
+HEADER = b"SQLite format 3\x00"
+WAL_MAGIC = (0x377F0682, 0x377F0683)
+MAX_PAGES = 200_000             # pages and frames read from one database and its log
+MAX_RECORDS = 1_000_000
+MAX_COLUMNS = 128
+MAX_TABLES = 64                 # tables a schema gives that are carved for (the most columns first)
+MAX_CARVED = 32 << 20           # bytes of free space searched for deleted records, per database
+
+
+@dataclass
+class Table:
+    name: str
+    columns: list[str]
+    kinds: list[str]                    # "text", "integer", "real", "blob" or "" (any), by declared type
+    alias: int | None = None            # the INTEGER PRIMARY KEY column (stored as NULL; its value is the rowid)
+
+
+@dataclass
+class Record:
+    table: str | None
+    values: dict
+    rowid: int | None
+    state: str                          # live, older copy, deleted
+    where: str                          # "page N of FILE" or "frame N of FILE (page N)"
+    offset: int
+    notes: list = field(default_factory=list)
+
+
+def varint(data, at: int) -> tuple[int, int]:
+    """(value, the offset after it) of a SQLite varint at `at`; IndexError past the end."""
+    value = 0
+    for k in range(9):
+        byte = data[at + k]
+        if k == 8:
+            return (value << 8) | byte, at + 9
+        value = (value << 7) | (byte & 0x7F)
+        if byte < 0x80:
+            return value, at + k + 1
+    raise IndexError
+
+
+def _size(serial: int) -> int | None:
+    if serial in (10, 11):
+        return None
+    if serial >= 12:
+        return (serial - 12) // 2
+    return (0, 1, 2, 3, 4, 6, 8, 8, 0, 0)[serial]
+
+
+def _value(serial: int, raw: bytes):
+    if serial == 0:
+        return None
+    if 1 <= serial <= 6:
+        return int.from_bytes(raw, "big", signed=True)
+    if serial == 7:
+        return struct.unpack(">d", raw)[0]
+    if serial in (8, 9):
+        return serial - 8
+    if serial % 2:
+        return raw.decode("utf-8")              # strict: a carved record whose text does not decode is not one
+    return bytes(raw)
+
+
+def _allowed(kind: str, serial: int) -> bool:
+    if serial == 0:
+        return True
+    if kind == "text":
+        return serial >= 13 and serial % 2 == 1
+    if kind in ("integer", "real"):
+        return 1 <= serial <= 9
+    if kind == "blob":
+        return serial >= 12 and serial % 2 == 0
+    return True
+
+
+def _affinity(declared: str) -> str:
+    """SQLite's affinity rules (3.1 of its datatype document), simplified to what a value may be."""
+    upper = declared.upper()
+    if "INT" in upper:
+        return "integer"
+    if any(word in upper for word in ("CHAR", "CLOB", "TEXT")):
+        return "text"
+    if any(word in upper for word in ("REAL", "FLOA", "DOUB")):
+        return "real"
+    if "BLOB" in upper:
+        return "blob"
+    return ""
+
+
+def parse_create(sql: str) -> Table | None:
+    """A CREATE TABLE statement's columns (not its constraints), or None for anything else."""
+    found = re.match(r"(?is)^\s*CREATE\s+(?:TEMP\w*\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"
+                     r"(?:\"(?P<q1>[^\"]+)\"|\[(?P<q2>[^\]]+)\]|`(?P<q3>[^`]+)`|'(?P<q4>[^']+)'|(?P<bare>[^\s(]+))"
+                     r"\s*\((?P<body>.*)\)\s*(?:WITHOUT\s+ROWID|STRICT|,|\s)*$", sql or "")
+    if not found or re.search(r"(?i)\bWITHOUT\s+ROWID\b", sql):
+        return None
+    name = next(found[g] for g in ("q1", "q2", "q3", "q4", "bare") if found[g])
+    parts, depth, current = [], 0, ""
+    for char in found["body"]:
+        depth += (char == "(") - (char == ")")
+        if char == "," and depth == 0:
+            parts.append(current)
+            current = ""
+        else:
+            current += char
+    parts.append(current)
+    table = Table(name, [], [])
+    declared_types, key = {}, None
+    for part in parts:
+        words = part.strip().split()
+        if words and words[0].upper() == "PRIMARY":
+            single = re.match(r"(?i)^\s*PRIMARY\s+KEY\s*\(\s*[\"'`\[]?([^\s,)\"'`\]]+)[\"'`\]]?\s*(?:ASC|DESC)?\s*\)", part)
+            key = single[1] if single else None
+        if not words or words[0].upper() in ("PRIMARY", "UNIQUE", "FOREIGN", "CHECK", "CONSTRAINT"):
+            continue
+        declared_types[words[0].strip("\"'`[]")] = words[1].upper() if len(words) > 1 else ""
+        name = words[0].strip("\"'`[]")
+        declared = " ".join(w for w in words[1:] if w.upper() not in ("NOT", "NULL", "PRIMARY", "KEY", "UNIQUE"))
+        if re.search(r"(?i)^\s*\S+\s+INTEGER\s+PRIMARY\s+KEY\b", part):
+            table.alias = len(table.columns)
+        table.columns.append(name)
+        table.kinds.append(_affinity(declared.split("(")[0]))
+        if len(table.columns) >= MAX_COLUMNS:
+            break
+    # A table constraint PRIMARY KEY (column) on one column declared exactly INTEGER makes it the rowid too
+    if table.alias is None and key in table.columns and declared_types.get(key) == "INTEGER":
+        table.alias = table.columns.index(key)
+    return table if table.columns else None
+
+
+MASTER = Table("sqlite_master", ["type", "name", "tbl_name", "rootpage", "sql"], ["text", "text", "text", "integer",
+                                                                                    "text"])
+
+
+def _decode(page: bytes, at: int, table: Table, end: int) -> tuple[dict, int, list] | None:
+    """The record whose header starts at `at` read as a row of `table`: (values, the offset after it, notes), or None
+    when it is not one."""
+    try:
+        length, after = varint(page, at)
+    except IndexError:
+        return None
+    if not 2 <= length <= 1 + 9 * len(table.columns) or at + length > end:
+        return None
+    serials, cursor = [], after
+    while cursor < at + length:
+        try:
+            serial, cursor = varint(page, cursor)
+        except IndexError:
+            return None
+        serials.append(serial)
+    if cursor != at + length or len(serials) != len(table.columns):
+        return None
+    values, notes, body = {}, [], at + length
+    for name, kind, serial, index in zip(table.columns, table.kinds, serials, range(len(serials))):
+        size = _size(serial)
+        if size is None or not _allowed(kind, serial):
+            return None
+        if index == table.alias and serial != 0:
+            return None
+        raw = page[body:body + size]
+        if len(raw) < size or body + size > end:
+            if serial >= 12 and raw:            # running onto an overflow page (not followed), or past the space
+                notes.append(f"{name} cut at the page's end ({len(raw)} of {size} bytes)")
+                values[name] = raw.decode("utf-8", "replace") if serial % 2 else bytes(raw)
+                body = end
+                continue
+            return None
+        try:
+            value = _value(serial, raw)
+        except UnicodeDecodeError:
+            return None
+        if isinstance(value, str) and any(ord(c) < 32 and c not in "\t\r\n" for c in value):
+            return None
+        if isinstance(value, float) and not (value == 0 or 1e-6 <= abs(value) <= 1e18):
+            return None                         # NaN, infinities and the like: bytes that are no float a row holds
+        values[name] = value
+        body += size
+    return values, body, notes
+
+
+def _rowid_before(page: bytes, at: int, record_end: int) -> int | None:
+    """The rowid of a cell whose record header starts at `at`: the varint just before it, when the payload length
+    before that agrees with the record's size."""
+    for size in range(1, 10):
+        start = at - size
+        if start < 1:
+            break
+        try:
+            rowid, after = varint(page, start)
+        except IndexError:
+            continue
+        if after != at:
+            continue
+        for length_size in range(1, 10):
+            begin = start - length_size
+            if begin < 0:
+                break
+            try:
+                payload, end = varint(page, begin)
+            except IndexError:
+                continue
+            if end == start and payload == record_end - at:
+                return rowid
+    return None
+
+
+def _plausible(values: dict, table: Table) -> bool:
+    """A carved record: one with a value, and some text when its table has text columns (an all-NULL or text-less
+    header matches by chance in any run of small bytes). A table with no text column needs its rowid confirmed too."""
+    if all(v is None for v in values.values()):
+        return False
+    texts = [v for v, kind in zip(values.values(), table.kinds) if kind == "text"]
+    return not texts or any(isinstance(v, str) and v.strip() for v in texts)
+
+
+def page_records(page: bytes, number: int, tables: list[Table], header_offset: int = 0, budget: list | None = None):
+    """(values, table, rowid, live?, offset, notes) of each record a page holds. A table-leaf page (0x0D): its live
+    cells by the pointer array, then any other record header in the rest of it. An interior or index page: none. Any
+    other page (a freelist page, whose header is written over, or bytes no b-tree page has): records carved from its
+    first byte."""
+    base = header_offset
+    if len(page) < base + 8 or page[base] in (0x02, 0x05, 0x0A):
+        return
+    cells = struct.unpack_from(">H", page, base + 3)[0] if page[base] == 0x0D else 0
+    if page[base] != 0x0D:
+        base = header_offset - 8                # no pointer array: carved from the start
+    live_spans, found = [], 0
+    for k in range(min(cells, (len(page) - base - 8) // 2)):
+        pointer = struct.unpack_from(">H", page, base + 8 + 2 * k)[0]
+        try:
+            payload, after = varint(page, pointer)
+            rowid, at = varint(page, after)
+        except IndexError:
+            continue
+        for table in tables:
+            decoded = _decode(page, at, table, min(len(page), at + payload))
+            if decoded is not None:
+                values, end, notes = decoded
+                if table.alias is not None:
+                    values[table.columns[table.alias]] = rowid
+                live_spans.append((pointer, max(end, at + payload)))
+                yield values, table, rowid, True, pointer, notes
+                found += 1
+                break
+    pointers_end = base + 8 + 2 * cells
+    at = pointers_end
+    if budget is not None:                      # [bytes left]: the free space carved, across all pages
+        if budget[0] <= 0:
+            return
+        budget[0] -= len(page) - at
+    while at < len(page) - 2:
+        if any(start <= at < end for start, end in live_spans):
+            at = next(end for start, end in live_spans if start <= at < end)
+            continue
+        for table in tables:
+            decoded = _decode(page, at, table, len(page))
+            if decoded is None:
+                continue
+            values, end, notes = decoded
+            if not _plausible(values, table):
+                continue
+            rowid = _rowid_before(page, at, end)
+            if rowid is None and "text" not in table.kinds:
+                continue                        # numbers alone match anywhere: only a cell whose lengths agree
+            if table.alias is not None:
+                values[table.columns[table.alias]] = rowid
+            yield values, table, rowid, False, at, notes
+            found += 1
+            at = end - 1
+            break
+        at += 1
+
+
+def wal_frames(wal: bytes):
+    """(frame number, page number, commit size, page) of each frame written since the log's last reset."""
+    if len(wal) < 32 or struct.unpack(">I", wal[:4])[0] not in WAL_MAGIC:
+        return
+    size, salts = struct.unpack(">I", wal[8:12])[0], wal[16:24]
+    if size == 1:
+        size = 65536
+    if size < 512 or size & (size - 1):
+        return
+    at, frame = 32, 0
+    while at + 24 + size <= len(wal) and frame < MAX_PAGES:
+        if wal[at + 8:at + 16] != salts:
+            break
+        number, commit = struct.unpack(">II", wal[at:at + 8])
+        yield frame, number, commit, wal[at + 24:at + 24 + size]
+        at += 24 + size
+        frame += 1
+
+
+def database_pages(data: bytes):
+    """(page number, page) of a database file's pages."""
+    if not data.startswith(HEADER) or len(data) < 100:
+        return
+    size = struct.unpack(">H", data[16:18])[0]
+    size = 65536 if size == 1 else size
+    if size < 512 or size & (size - 1):
+        return
+    for number in range(1, min(len(data) // size, MAX_PAGES) + 1):
+        yield number, data[(number - 1) * size:number * size]
+
+
+def _create_texts(page: bytes):
+    """CREATE TABLE statements anywhere in a page's bytes, to its balanced closing parenthesis: the schema of a table
+    whose sqlite_master record lost its header (a deleted record's first bytes, written over)."""
+    for match in re.finditer(rb"CREATE TABLE ", page):
+        depth, at = 0, match.end()
+        while at < len(page) and at - match.start() < 8192:
+            char = page[at]
+            if char == 0x28:
+                depth += 1
+            elif char == 0x29:
+                depth -= 1
+                if depth == 0:
+                    try:
+                        yield page[match.start():at + 1].decode("utf-8")
+                    except UnicodeDecodeError:
+                        pass
+                    break
+            elif char < 0x20 and char not in (9, 10, 13):
+                break
+            at += 1
+
+
+def _leaves(pages: dict, root: int, limit: int) -> set:
+    """The table-leaf pages a b-tree reaches from `root` through its interior pages (0x05), in `pages` (number ->
+    page); a page missing from them ends that branch."""
+    found, stack, seen = set(), [root], set()
+    while stack and len(seen) < limit:
+        number = stack.pop()
+        if number in seen or number not in pages:
+            continue
+        seen.add(number)
+        page, base = pages[number], 100 if number == 1 else 0
+        if len(page) < base + 12:
+            continue
+        if page[base] == 0x0D:
+            found.add(number)
+        elif page[base] == 0x05:
+            cells = struct.unpack_from(">H", page, base + 3)[0]
+            stack.append(struct.unpack_from(">I", page, base + 8)[0])
+            for k in range(min(cells, (len(page) - base - 12) // 2)):
+                pointer = struct.unpack_from(">H", page, base + 12 + 2 * k)[0]
+                if pointer + 4 <= len(page):
+                    stack.append(struct.unpack_from(">I", page, pointer)[0])
+    return found
+
+
+def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple[list[Table], list[Record]]:
+    """The tables and the records of a database (its file's bytes, or None when it is gone) and its -wal."""
+    versions: list[tuple[str, int, bytes]] = []        # (where, page number, page), oldest first
+    if data and data.startswith(HEADER):
+        versions += [(f"page {n} of {name}", n, page) for n, page in database_pages(data)]
+    elif data:
+        notes.append(f"{name} does not begin with SQLite's header (written over?): only its -wal is read")
+    frames = list(wal_frames(wal or b""))
+    versions += [(f"frame {f} of {name}-wal (page {n})", n, page) for f, n, _, page in frames]
+    if wal and not frames:
+        notes.append(f"{name}-wal holds no frames this reader can use")
+    newest = {}
+    for i, (_, number, _) in enumerate(versions):
+        newest[number] = i
+    # The schema: every sqlite_master record in every page and frame, live or carved, the newest first. Page 1 is
+    # its root; a schema too large for one page continues on other leaf pages.
+    tables: dict[str, Table] = {}
+    for i in range(len(versions) - 1, -1, -1):
+        number, page = versions[i][1], versions[i][2]
+        for values, _, _, _, _, _ in page_records(page, number, [MASTER], header_offset=100 if number == 1 else 0):
+            if values.get("type") == "table" and values.get("name") and not values["name"].startswith("sqlite_") \
+                    and str(values.get("sql") or "").upper().startswith("CREATE TABLE"):
+                parsed = parse_create(values.get("sql") or "")
+                if parsed and parsed.name not in tables:
+                    tables[parsed.name] = parsed
+    for i in range(len(versions) - 1, -1, -1):          # a table whose schema record lost its header: its text
+        for text in _create_texts(versions[i][2]):
+            parsed = parse_create(text)
+            if parsed and parsed.name not in tables and not parsed.name.startswith("sqlite_"):
+                tables[parsed.name] = parsed
+    # Which pages are live: the leaves reached from page 1 (sqlite_master) and each table's root page, in the newest
+    # copy of every page. A newest page no b-tree reaches (on the freelist, or a dropped table's) holds deleted rows.
+    current = {versions[i][1]: versions[i][2] for i in newest.values()}
+    reached = _leaves(current, 1, MAX_PAGES) if 1 in current else set()
+    for number in list(reached):
+        for values, _, _, live, _, _ in page_records(current[number], number, [MASTER],
+                                                     header_offset=100 if number == 1 else 0):
+            if live and isinstance(values.get("rootpage"), int) and values.get("type") == "table":
+                reached |= _leaves(current, values["rootpage"], MAX_PAGES)
+    ordered = sorted(tables.values(), key=lambda t: -len(t.columns))    # the most columns first: fewer false matches
+    if len(ordered) > MAX_TABLES:
+        notes.append(f"{len(ordered)} tables: the {MAX_TABLES} with the most columns are read")
+        ordered = ordered[:MAX_TABLES]
+    budget = [MAX_CARVED]
+    records: list[Record] = []
+    seen = {}
+    for i, (where, number, page) in enumerate(versions):
+        for values, table, rowid, live, offset, cut in page_records(page, number, ordered,
+                                                                    header_offset=100 if number == 1 else 0,
+                                                                    budget=budget):
+            if not live or (newest[number] == i and number not in reached):
+                state = "deleted"               # carved from free space, or a cell of a page no b-tree reaches
+            else:
+                state = "live" if newest[number] == i else "older copy"
+            key = (table.name, tuple(sorted((k, repr(v)) for k, v in values.items())))
+            rank = {"live": 0, "older copy": 1, "deleted": 2}[state]
+            if key in seen:
+                if rank < seen[key][0]:
+                    record = records[seen[key][1]]
+                    record.state, record.where, record.offset, seen[key] = state, where, offset, (rank, seen[key][1])
+                continue
+            if len(records) >= MAX_RECORDS:
+                notes.append(f"more than {MAX_RECORDS} records: the rest are not read")
+                return list(tables.values()), records
+            seen[key] = (rank, len(records))
+            records.append(Record(table.name, values, rowid, state, where, offset, cut))
+    if budget[0] <= 0:
+        notes.append(f"{name}: more than {MAX_CARVED >> 20} MiB of free space; the rest was not searched for deleted "
+                     f"records")
+    return list(tables.values()), records

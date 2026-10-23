@@ -5,6 +5,18 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### google-drive: Google Drive's desktop client, and SQLite rows without SQLite
+- **Added:** `cdexp google-drive` (and the GUI's Windows artifacts menu) reads each account folder of Google Drive
+  1.x and Backup and Sync: the sync log's events (sign-in, the file system's creates and deletes, each upload,
+  download and sharing change, shares from the context menu, sign-out), snapshot.db's cloud and local entries
+  (Drive IDs, MD5s, sizes, file IDs with their MFT records and whether they hold the file now) and sync_config.db's
+  settings (credentials never shown), live or deleted.
+- **Added:** `sqlitecarve.py` reads SQLite records from a database's pages and its -wal's frames without SQLite:
+  live rows, older copies, and deleted rows carved from free space and from pages no table reaches, with the schema
+  from sqlite_master (or its text when its record lost its header). Bounded in pages, tables and bytes carved.
+- On the Data Leakage PC, both databases were deleted at sign-out and written over; their -wal files still hold the
+  uploaded files' rows (the cdexp MCP server's round 24).
+
 ### text-logs: the remote address and user of login lines
 - **Fixed:** `address` was filled only for web access logs, empty on sshd lines that name the IP (the cdexp MCP
   server's round 24). sshd's login and disconnect lines, PAM's `rhost=`/`user=`, "session opened for user" and sudo's

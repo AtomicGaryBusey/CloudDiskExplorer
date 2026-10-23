@@ -2461,6 +2461,15 @@ def cmd_doc_meta(args):
     session.close()
 
 
+def cmd_google_drive(args):
+    """Google Drive's desktop client (see ops.run_google_drive)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_google_drive(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_sticky_notes(args):
     """Sticky Notes (see ops.run_sticky_notes)."""
     from . import ops
@@ -4677,6 +4686,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                "the disc burning setting, each list's most recent dated")
     p.add_argument("path", nargs="*", metavar="PATH", help="an NTUSER.DAT, or a folder for every one under it "
                                                            "(default every user's)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("google-drive", cmd_google_drive, "Google Drive's desktop client (before Drive for desktop): "
+                                                         "its sync log's events, and its databases' rows, live and "
+                                                         "deleted (signing out deletes them)")
+    p.add_argument("path", nargs="*", metavar="PATH", help="a sync_log.log or database, or a folder for every one "
+                                                           "under it (default every user's)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

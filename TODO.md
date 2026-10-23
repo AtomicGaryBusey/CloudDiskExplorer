@@ -80,7 +80,9 @@ maintainer's (the project owner's) decision first.
   incomplete/unreadable_dirs/unreadable_paths, ls and the folder view say what is missing, diff leaves it out). 2. (done 2026-10-23: a
   recovered message's note names the Windows.edb item with its subject and sent time: "RE: Good job, buddy." is
   item 393, to spy.conspirator@nist.gov with space_and_earth.mp4; attachment_count empty when unknown). 3. (done 92f3e86: `explorer`). 4. raw search of free space only, for ext4 (32.8
-  GB at 0.93 MB/s). 5. Google Drive sync parsers (sync_log, snapshot.db). 6. (done 2026-10-23: sshd, PAM and sudo
+  GB at 0.93 MB/s). 5. (done 2026-10-23: `google-drive`, the sync log,
+  snapshot.db and sync_config.db live or deleted, through sqlitecarve.py. Not done: Drive for desktop's DriveFS;
+  index pages, where sync_config.db's account row also survives). 6. (done 2026-10-23: sshd, PAM and sudo
   lines give address and user; 1,178 on the webserver's auth.log) text-logs: `address` empty on sshd
   lines that name the IP.
 - **The MCP server's real-world round 23 (2026-10-23; commits to 4aa141e in; 6 of 6 succeeded, no hallucinations in
@@ -91,7 +93,8 @@ maintainer's (the project owner's) decision first.
   version 23, whose 512-byte pages and 16-byte block trailers differ, and compressed RTF bodies). 2. (done 2026-10-23: `search-index`, Windows.edb on Windows 7
   and 10; the "No problem" message. Not done: Windows 11's SQLite Windows.db; the database's transaction logs). 3. (done 2026-10-23: `explorer`, WordWheelQuery, TypedPaths
   and TypedURLs, RunMRU, RecentDocs, the Open and Save dialogs' lists, CD Burning). 4. (done 2026-10-23: `sticky-notes`, StickyNotes.snt with the
-  Metafile's IDs and free-space RTF. Not done: Windows 10's plum.sqlite, for want of a real one to check). 5. a generic SQLite row reader. 6. diff: hashes on moved rows, and noise counted apart. 7. ext-deleted
+  Metafile's IDs and free-space RTF. Not done: Windows 10's plum.sqlite, for want of a real one to check). 5. a generic SQLite row reader (sqlitecarve.py now reads any
+  database's pages and -wal, live and deleted; a command for any SQLite file is still to do). 6. diff: hashes on moved rows, and noise counted apart. 7. ext-deleted
   likely_name null for the webserver's ofs-lib files. 8. flag EXIF GPS that looks edited. 9. tie an MTP shellbag
   entry to its usb portable_devices row. Also (done d6b5cf2): remote errors quoted a source URL's path; they name
   host and file only, and scrub() drops user:password@.

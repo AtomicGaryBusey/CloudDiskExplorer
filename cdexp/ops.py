@@ -2236,6 +2236,91 @@ def run_shellbags(session, opts, log) -> Result:
     return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
 
 
+GDRIVE_COLUMNS = ["user", "folder", "source", "time", "event", "name", "path", "doc_id", "ino", "mft_entry",
+                  "mft_sequence", "file_now", "size", "modified", "created", "checksum", "shared", "value", "state", "where", "line",
+                  "note"]
+GDRIVE_FILES = re.compile(r"(?i)^(?P<folder>/(?:users|documents and settings)/[^/]+/(?:appdata/local|local settings/"
+                          r"application data|library/application support)/google/drive/[^/]+)/"
+                          r"(?P<name>snapshot\.db|sync_config\.db|sync_log\.log)(?P<wal>-wal)?$")
+MAX_GDRIVE_FILE = 256 << 20
+
+
+def run_google_drive(session, opts, log) -> Result:
+    """Google Drive's desktop client (gdrive.py): each account folder's sync_log.log, snapshot.db and sync_config.db
+    with their -wal files, live or deleted (signing out deletes the databases), in every user's AppData (or under
+    each folder named)."""
+    from . import gdrive, shortcuts
+
+    found, missing = _artifact_files(session, opts, GDRIVE_FILES,
+                                     lambda name: name.lower().rstrip("-wal") in ("snapshot.db", "sync_config.db",
+                                                                                  "sync_log.log")
+                                     or name.lower() in ("snapshot.db-wal", "sync_config.db-wal"))
+    folders: dict = {}
+    for (path, deleted), row in sorted(found.items(), key=lambda kv: kv[0][1]):     # a live file before a deleted one
+        match = GDRIVE_FILES.match(path)
+        if match:
+            key = (match["name"].lower() + (match["wal"] or ""))
+            folders.setdefault(match["folder"], {}).setdefault(key, (row, bool(deleted)))
+    log(f"reading {len(folders)} Google Drive account folder(s)")
+    problems = []
+    ntfs = session.volume.fs_type == "ntfs"
+    if ntfs:
+        from . import journal
+
+        now = journal.Paths(getattr(session.volume, "fs", None), {})   # whether a file ID's MFT record holds it now
+
+    def read(row):
+        return _read_capped(session, row, MAX_GDRIVE_FILE) if row is not None else None
+
+    def rows(result):
+        listed = 0
+        for folder, files in sorted(folders.items()):
+            notes: list = []
+            user = shortcuts.user_of(folder + "/")
+            gone = [name for name, (_, deleted) in files.items() if deleted]
+            events = []
+            try:
+                if "sync_log.log" in files:
+                    text = read(files["sync_log.log"][0]).decode("utf-8", "replace")
+                    events += list(gdrive.log_events(text, notes))
+                for name in ("snapshot.db", "sync_config.db"):
+                    if name in files or name + "-wal" in files:
+                        data = read(files.get(name, (None, False))[0])
+                        wal = read(files.get(name + "-wal", (None, False))[0])
+                        events += list(gdrive.database_rows(name, data, wal, notes))
+            except Exception as exc:
+                problems.append(f"{cli._printable(folder)}: {cli._printable(str(exc))[:300]}")
+                continue
+            for event in events:
+                listed += 1
+                ino = event.get("ino")
+                yield {"user": user, "folder": folder, "source": event.get("source"), "time": _ns_text(event.get("time")),
+                       "event": event.get("event"), "name": event.get("name"), "path": event.get("path"),
+                       "doc_id": event.get("doc_id"), "ino": ino,
+                       "mft_entry": ino & 0xFFFFFFFFFFFF if ntfs and isinstance(ino, int) else None,
+                       "mft_sequence": ino >> 48 if ntfs and isinstance(ino, int) else None,
+                       "file_now": now.file_now((ino & 0xFFFFFFFFFFFF, ino >> 48))
+                       if ntfs and isinstance(ino, int) else None,
+                       "size": event.get("size"), "modified": _ns_text(event.get("modified")),
+                       "created": _ns_text(event.get("created")), "checksum": event.get("checksum"),
+                       "shared": event.get("shared"), "value": event.get("value"), "state": event.get("state"),
+                       "where": event.get("where"), "line": event.get("line"), "note": event.get("note")}
+            if gone:
+                problems.append(f"{cli._printable(folder)}: deleted, read where their data still is: "
+                                + ", ".join(sorted(gone)))
+            problems.extend(f"{cli._printable(folder)}: {cli._printable(n)}" for n in notes)
+        result.summary.update(folders=len(folders), rows=listed, problems=len(problems))
+        result.notes.append(f"{len(folders)} Google Drive account folder(s), {listed} row(s); times UTC (the log's "
+                            f"lines carry their offset); state: a database row live, in an older copy of its page, "
+                            f"or deleted (read from free space); doc_id is the item's ID in its drive.google.com link"
+                            + ("; ino is the NTFS file reference: mft_entry and mft_sequence, and file_now says "
+                               "whether that MFT record holds the file now" if ntfs else ""))
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    return _simple_result("google-drive", GDRIVE_COLUMNS, rows)
+
+
 STICKY_COLUMNS = ["path", "user", "file_deleted", "source", "note_id", "id_time", "created", "modified", "text",
                   "rtf", "note"]
 STICKY_FILES = re.compile(r"(?i)^/(?:users|documents and settings)/[^/]+/(?:appdata/roaming|application data)"

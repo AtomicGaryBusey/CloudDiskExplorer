@@ -1668,6 +1668,48 @@ writing (a running system's) is read as its pages are, without its transaction l
 Leakage PC (Windows 7) and the Africa DFIR 2021 Windows 10 desktop, each item checked had the size and modified time
 of the file itself.
 
+### google-drive
+
+List what Google Drive's desktop client did and kept: its sync log's events, and its databases' rows, live and
+deleted.
+
+```
+cdexp google-drive [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH, every account folder under every user's `AppData/Local/Google/Drive` (`Library/Application
+Support/Google/Drive` on a Mac): Google Drive 1.x and Backup and Sync 2.x and 3.x, whose first account folder is
+`user_default`. Drive for desktop (2017 on, DriveFS) keeps another format, not read here. Each file is read live, or
+deleted where its data still is: signing out deletes the databases. A PATH is a file, or a folder for every one under
+it.
+
+One row per event or database row: `user`, `folder`, `source`, `time`, `event`, `name`, `path`, `doc_id`, `ino`,
+`mft_entry`, `mft_sequence`, `file_now`, `size`, `modified`, `created`, `checksum`, `shared`, `value`, `state`,
+`where`, `line`, `note`. Times are UTC.
+
+- From `sync_log.log` (its lines carry their own offset): `client started` (its build), `signed in` (the account),
+  `local create`, `modify`, `delete`, `move` (the file system's events, at the time each carries), each change a
+  worker completed (`upload create`: a local file sent to Drive; `upload delete`: one deleted here, and so from
+  Drive; `download create`, `download change_acl`, ...), `shared` (Share chosen from Explorer's context menu), the
+  entries the client wrote to snapshot.db, `signed out`, and `client deleted its file`.
+- From `snapshot.db`: `cloud entry` (a Drive item: `doc_id`, its ID in its drive.google.com link, name, times, size,
+  MD5 `checksum`, `shared`) and `local entry` (a synced file: its file ID `ino`, path, time, size, MD5).
+- From `sync_config.db`: `setting` (the sync folder, the client's version, ...). The values the client keeps its
+  credentials and switches in (`tango_storage`, `feature_switch`) are never shown.
+
+The databases are read without SQLite, from their pages and their `-wal` file's frames (`sqlitecarve.py`):
+`state` is `live`, an `older copy` (in an earlier version of its page, which the log holds), or `deleted` (carved
+from a page's free space, or in a page no table reaches any more), and `where` names the page or frame. A deleted
+row whose cell began with a small rowid has lost its record header (SQLite writes a 4-byte free-block header over a
+freed cell's start) and is not found; one with a large rowid, as Drive's file IDs are, keeps it. On NTFS, `ino` is
+the file reference: `mft_entry` and `mft_sequence`, and `file_now` says whether that MFT record holds the file now.
+
+On the Data Leakage PC: informant signed in as iaman.informant.personal@gmail.com on 2015-03-23, and two files were
+uploaded at 20:32:45 UTC, shared from the context menu at 20:34, and deleted at 20:42:16 (from Drive at 20:42:20);
+`do_u_wanna_build_a_snow_man.mp3` is Drive item 0Bz0ye6gXtiZaVl8yVU5mWHlGbWc, the ID in the "It's me" message's
+link. The client signed out on 2015-03-25 at 15:22:47 and deleted its databases; both were written over since, and
+their `-wal` files still hold the deleted rows (the MD5s and sizes).
+
 ### sticky-notes
 
 List the notes a user wrote with Sticky Notes, and what is left of deleted ones.

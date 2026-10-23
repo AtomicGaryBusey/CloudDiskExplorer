@@ -1,0 +1,139 @@
+"""Google Drive's desktop client (cdexp/gdrive.py; `cdexp google-drive`). Log lines in the forms Google Drive
+1.20 writes; databases SQLite writes here. The real check was the Data Leakage PC: two files uploaded, shared and
+deleted on 2015-03-23, the client signed out on the 25th, its databases deleted and written over, their -wal files
+still holding the deleted rows."""
+
+import shutil
+import sqlite3
+import types
+
+from cdexp import files, gdrive, ops
+from cdexp.index import Index
+
+LOG = r"""2015-03-23 16:02:51,002 -0400 INFO pid=2576 1224:MainThread      logging:1612 Google Drive (build 1.20.8672.3137)
+2015-03-23 16:05:32,279 -0400 INFO pid=2576 2828:LaunchThreads   common.service.user:64 Initializing User instance with new credentials. someone@example.org
+2015-03-23 16:32:35,072 -0400 INFO pid=2576 4004:LocalWatcher    common.aggregator:114 --------> Received event RawEvent(CREATE, path=u'\\\\?\\C:\\Users\\u\\Google Drive\\plan.mp3', time=1427142755.072, is_dir=False, ino=1125899906846942L, size=6844294L)
+2015-03-23 16:32:35,072 -0400 INFO pid=2576 4004:LocalWatcher    common.change_buffer:1017 Adding event to change buffer: RawEvent(CREATE, path=u'\\\\?\\C:\\Users\\u\\Google Drive\\plan.mp3', time=1427142755.072)
+2015-03-23 16:32:45,415 -0400 INFO pid=2576 608:Worker-2        common.persistence.snapshot_sqlite:248 Updating cloud entry doc_id=0Bz0ye6gXtiZaVl8yVU5mWHlGbWc, filename=plan.mp3
+2015-03-23 16:32:45,415 -0400 INFO pid=2576 608:Worker-2        common.persistence.snapshot_sqlite:225 Updating local entry inode=1125899906846942, filename=plan.mp3, modified=1422636560.55, checksum=2c4553f99533d85adb104b3a5c38521a, size=6844294
+2015-03-23 16:32:45,415 -0400 INFO pid=2576 608:Worker-2        common.workers:199 Worker successfully completed [ImmutableChange(Direction.UPLOAD, Action.CREATE, ino=4503599627374809, path=u'\\\\?\\C:\\Users\\u\\Google Drive', name=u'a.jpg', parent_ino=844424930207017, affects_gdoc=False), ImmutableChange(Direction.UPLOAD, Action.CREATE, ino=1125899906846942, path=u'\\\\?\\C:\\Users\\u\\Google Drive', name=u'plan.mp3', parent_ino=844424930207017)]
+2015-03-23 16:34:07,861 -0400 INFO pid=2576 1224:MainThread      common.contextmenu_action_controller:187 Share Google document: C:\Users\u\Google Drive\plan.mp3
+2015-03-23 16:34:25,884 -0400 INFO pid=2576 3568:Worker-0        common.workers:199 Worker successfully completed [ImmutableChange(Direction.DOWNLOAD, Action.CHANGE_ACL, ino=1125899906846942, name=plan.mp3, rid=0Bz0ye6gXtiZaVl8yVU5mWHlGbWc, parent_ino=844424930207017)]
+2015-03-23 16:42:16,964 -0400 INFO pid=2576 4004:LocalWatcher    common.aggregator:114 --------> Received event RawEvent(DELETE, path=u'\\\\?\\C:\\Users\\u\\Google Drive\\plan.mp3', time=1427143336.964, ino=1125899906846942L, parent_ino=844424930207017L)
+2015-03-25 11:22:47,053 -0400 INFO pid=3164 1528:MainThread      common.sync_app:1778 Sign out remove token success: True
+2015-03-25 11:22:48,878 -0400 INFO pid=3164 1528:MainThread      common.sync_app:1741 Deleting file: C:\Users\u\AppData\Local\Google\Drive\user_default\snapshot.db
+FeatureSwitchSettings(
+not a line of the log
+"""
+
+
+def test_the_log_s_events():
+    events = list(gdrive.log_events(LOG, []))
+    kinds = [e["event"] for e in events]
+    assert kinds == ["client started", "signed in", "local create", "snapshot: cloud entry", "snapshot: local entry",
+                     "upload create", "upload create", "shared", "download change_acl", "local delete", "signed out",
+                     "client deleted its file"]
+    assert events[1]["name"] == "someone@example.org"
+    create = events[2]
+    assert create["path"] == "\\\\?\\C:\\Users\\u\\Google Drive\\plan.mp3" and create["ino"] == 1125899906846942
+    assert create["time"] == 1427142755072000000                       # the file system's own time, not the line's
+    uploads = events[5:7]
+    assert [u["name"] for u in uploads] == ["a.jpg", "plan.mp3"] and uploads[1]["ino"] == 1125899906846942
+    assert uploads[1]["path"].endswith("Google Drive\\plan.mp3") and uploads[0]["time"] == 1427142765415000000
+    assert events[8]["doc_id"] == "0Bz0ye6gXtiZaVl8yVU5mWHlGbWc" and events[4]["checksum"].startswith("2c4553")
+
+
+def _snapshot(path, signed_out):
+    db = sqlite3.connect(path, isolation_level=None)
+    db.execute("PRAGMA page_size = 1024")
+    db.execute("PRAGMA secure_delete = OFF")
+    db.execute("PRAGMA journal_mode = WAL")
+    db.execute("PRAGMA wal_autocheckpoint = 0")
+    db.execute("CREATE TABLE cloud_entry (doc_id TEXT, filename TEXT, modified INTEGER, created INTEGER, acl_role "
+               "INTEGER, doc_type INTEGER, removed INTEGER, size INTEGER, checksum TEXT, shared INTEGER, resource_type "
+               "TEXT, PRIMARY KEY (doc_id))")
+    db.execute("CREATE TABLE local_entry (inode_number INTEGER, filename TEXT, modified INTEGER, checksum TEXT, size "
+               "INTEGER, PRIMARY KEY (inode_number))")
+    db.execute("CREATE TABLE mapping (inode_number INTEGER, doc_id TEXT, UNIQUE (inode_number))")
+    db.execute("CREATE TABLE local_relations (child_inode_number INTEGER, parent_inode_number INTEGER)")
+    db.execute("INSERT INTO cloud_entry VALUES ('0Bz0ye6gXtiZaVl8yVU5mWHlGbWc', 'plan.mp3', 1422636560, 1427142765, "
+               "0, 1, 0, 6844294, '2c4553f99533d85adb104b3a5c38521a', 1, 'file')")
+    db.execute("INSERT INTO local_entry VALUES (844424930207017, '\\\\?\\C:\\Users\\u\\Google Drive', NULL, NULL, NULL)")
+    db.execute("INSERT INTO local_entry VALUES (1125899906846942, 'plan.mp3', 1422636560.55, "
+               "'2c4553f99533d85adb104b3a5c38521a', 6844294)")
+    db.execute("INSERT INTO mapping VALUES (1125899906846942, '0Bz0ye6gXtiZaVl8yVU5mWHlGbWc')")
+    db.execute("INSERT INTO local_relations VALUES (1125899906846942, 844424930207017)")
+    if signed_out:
+        for table in ("cloud_entry", "local_entry", "mapping", "local_relations"):
+            db.execute(f"DELETE FROM {table}")
+    shutil.copy(str(path) + "-wal", str(path) + ".wal-copy")
+    shutil.copy(path, str(path) + ".copy")
+    db.close()
+    return (open(str(path) + ".copy", "rb").read(), open(str(path) + ".wal-copy", "rb").read())
+
+
+def test_snapshot_rows_live_and_after_sign_out(tmp_path):
+    # After sign-out's DELETE the -wal still holds the frame where the rows were live: an older copy of the page
+    # (on the Data Leakage PC that frame was reused too, and the rows were read from free space: deleted)
+    for signed_out, state in ((False, "live"), (True, "older copy")):
+        data, wal = _snapshot(tmp_path / f"s{signed_out}.db", signed_out)
+        rows = list(gdrive.database_rows("snapshot.db", data, wal, []))
+        cloud = next(r for r in rows if r["event"] == "cloud entry")
+        assert (cloud["doc_id"], cloud["size"], cloud["shared"], cloud["state"]) == ("0Bz0ye6gXtiZaVl8yVU5mWHlGbWc",
+                                                                                     6844294, 1, state)
+        assert cloud["created"] == 1427142765 * 10**9
+        local = next(r for r in rows if r["event"] == "local entry" and r["name"] == "plan.mp3")
+        assert local["ino"] == 1125899906846942 and local["doc_id"] == "0Bz0ye6gXtiZaVl8yVU5mWHlGbWc"
+        assert local["path"] == "\\\\?\\C:\\Users\\u\\Google Drive\\plan.mp3" and local["state"] == state
+
+
+def test_settings_hide_credentials(tmp_path):
+    db = sqlite3.connect(tmp_path / "c.db", isolation_level=None)
+    db.execute("CREATE TABLE data (entry_key TEXT, data_key TEXT, data_value TEXT, UNIQUE (entry_key, data_key, "
+               "data_value))")
+    db.execute("INSERT INTO data VALUES ('local_sync_root_path', 'value', 'C:\\Users\\u\\Google Drive')")
+    db.execute("INSERT INTO data VALUES ('tango_storage', 'value', 'gAJ9cQFVC0NsaWVudFRva2Vu')")
+    db.close()
+    rows = {r["name"]: r["value"] for r in gdrive.database_rows("sync_config.db", (tmp_path / "c.db").read_bytes(),
+                                                                None, [])}
+    assert rows["local_sync_root_path"] == "C:\\Users\\u\\Google Drive"
+    assert "gAJ9" not in rows["tango_storage"] and rows["tango_storage"].startswith("(not shown")
+
+
+def test_the_command_reads_a_deleted_account_folder(tmp_path, monkeypatch):
+    data, wal = _snapshot(tmp_path / "s.db", True)
+    folder = "/Users/u/AppData/Local/Google/Drive/user_default"
+    contents = {folder + "/sync_log.log": LOG.encode(), folder + "/snapshot.db": b"\x17\x00\x00\x00SCCA" + bytes(1024),
+                folder + "/snapshot.db-wal": wal}
+    rows = [("/", None, "", "dir", 0, 1, 0)]
+    parts = folder.strip("/").split("/")
+    for i in range(1, len(parts) + 1):
+        path = "/" + "/".join(parts[:i])
+        rows.append((path, "/" + "/".join(parts[:i - 1]) if i > 1 else "/", parts[i - 1], "dir", 0, 10 + i, 0))
+    for n, (path, blob) in enumerate(contents.items()):
+        rows.append((path, folder, path.rsplit("/", 1)[1], "file", len(blob), 40 + n, 0 if path.endswith(".log") else 1))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0", fs=None))
+    result = ops.run_google_drive(session, types.SimpleNamespace(path=None), lambda m: None)
+    found = list(result.rows)
+    upload = next(r for r in found if r["event"] == "upload create" and r["name"] == "plan.mp3")
+    assert (upload["user"], upload["mft_entry"], upload["mft_sequence"]) == ("u", 4318, 4)
+    assert upload["time"] == "2015-03-23T20:32:45.4150000Z"
+    cloud = next(r for r in found if r["event"] == "cloud entry")
+    assert cloud["state"] == "older copy" and cloud["doc_id"] == "0Bz0ye6gXtiZaVl8yVU5mWHlGbWc"
+    assert any("deleted, read where their data still is" in n for n in result.notes)
+    assert any("only its -wal is read" in n for n in result.notes)
+
+
+def test_the_api_and_cli_take_it():
+    from cdexp import cli
+    from cdexp.gui import analysis, server
+
+    assert analysis.Analyses._options("google-drive", {"path": "/x"}).path == ["/x"]
+    assert "google-drive" in server.FEATURES
+    assert cli.build_parser().parse_args(["google-drive", "d"]).func is cli.cmd_google_drive

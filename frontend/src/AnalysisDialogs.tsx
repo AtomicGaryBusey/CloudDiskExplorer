@@ -85,6 +85,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "search-index": "Search index",
   explorer: "Explorer history",
   "sticky-notes": "Sticky Notes",
+  "google-drive": "Google Drive",
 };
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
@@ -127,6 +128,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "shellbags", label: "Shellbags…", icon: <DocumentSearch16Regular />, hint: "cdexp shellbags: the folders Explorer kept view settings for, which remain after the folders are gone" },
   { group: "Windows artifacts", kind: "browser-history", label: "Browser history…", icon: <History16Regular />, hint: "cdexp browser-history: visits, searches and downloads of Chromium browsers, Firefox, Safari and Internet Explorer" },
   { group: "Windows artifacts", kind: "explorer", label: "Explorer history…", icon: <History16Regular />, hint: "cdexp explorer: Explorer's searches, typed paths, Run dialog, recent documents, Open and Save dialogs' files and folders, and the disc burning setting" },
+  { group: "Windows artifacts", kind: "google-drive", label: "Google Drive…", icon: <History16Regular />, hint: "cdexp google-drive: the Drive client's sync log and its databases' rows, live and deleted" },
   { group: "Windows artifacts", kind: "sticky-notes", label: "Sticky Notes…", icon: <History16Regular />, hint: "cdexp sticky-notes: each user's Sticky Notes with their times, and deleted notes' traces" },
   { group: "Windows artifacts", kind: "search-index", label: "Search index…", icon: <DocumentSearch16Regular />, hint: "cdexp search-index: what Windows Search indexed (Windows.edb): files, Outlook messages and attachments, IE history and Sticky Notes, with their text, deleted ones too" },
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
@@ -205,6 +207,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   "search-index": "Empty: /ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb.",
   explorer: "Empty: every user's NTUSER.DAT.",
   "sticky-notes": "Empty: every user's Sticky Notes file.",
+  "google-drive": "Empty: every user's Google Drive folders.",
 };
 
 const CHECKS = ["mftmirr", "i30", "usn", "logfile", "history"] as const;
@@ -507,6 +510,7 @@ export function AnalysisDialog({
         return sources.length ? { sources } : {};
       case "explorer":
       case "sticky-notes":
+      case "google-drive":
       case "lnk":
       case "jumplists":
       case "shellbags":

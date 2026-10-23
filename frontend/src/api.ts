@@ -235,7 +235,8 @@ export type AnalysisKind =
   | "zipscan"
   | "search-index"
   | "explorer"
-  | "sticky-notes";
+  | "sticky-notes"
+  | "google-drive";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 
