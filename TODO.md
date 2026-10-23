@@ -74,6 +74,19 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 17 (2026-10-22; all six cases succeeded, no hallucinations; the Data Leakage
+  PC got the full mail text, 12 of 13 Bing terms, the Eraser wipe and 20 of 24 renames from the journal, all 16
+  Recycle Bin records).** Most useful first: 1. mail: from/to null on Sent and Deleted Items (fill from the sender
+  and recipient properties, not only transport headers); `mail --help`'s PATH still says ".pst or .ost"; 2. usb:
+  Windows Portable Devices friendly and volume names ("LG Q7", HACKPLANET; `volume_names` empty), and the volume to
+  device serial pairing (round 14 item 6; B4D8-5399 unexplained); 3. logins: lastlog rows' user from /etc/passwd
+  (uid_of is applied to utmp and wtmp only); 4. a `burns` view: IMAPI burns from event 113 and the DAT/FIL/POST .tmp
+  staging files (NIST's four mastered burns at 19:47:47, 19:56, 20:24, 20:41 were missed); 5. prefetch: an
+  executable-name filter before parsing (232 files took about 6 minutes); 6. exif: name the files without an image
+  extension it read, progress under a large folder, a default path; 7. execution: "amcache: 0" should say Windows 7
+  has no Amcache.hve; 8. shellbags: doubled separators in `Network\10.11.11.128\\\...`; 9. reg: a way to apply
+  transaction logs whose sequence does not follow (flagged, as it can roll a hive back: spoliation-free but
+  unverified); 10. ext-deleted: a parent_dir column.
 - **The MCP server's real-world round 16 (2026-10-22; all six cases succeeded, no hallucinations).** Done: 1. MTP
   items named (shellitems-mtp); 2. `text-logs` (Linux text logs, a syslog line's year from wtmp's boots); 3. Recycle
   Bin records only in a shadow copy; 4. BagMRU's top-level folders rooted at Desktop; 5. `reg --segment` / API
