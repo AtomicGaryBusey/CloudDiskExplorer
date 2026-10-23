@@ -1371,13 +1371,7 @@ def run_search_index(session, opts, log) -> Result:
     log(f"reading {len(found)} Windows Search database(s)")
     notes: list = []
 
-    def person(names, addresses):
-        names = (names or "").split("; ") if names else []
-        addresses = (addresses or "").split("; ") if addresses else []
-        if len(names) == len(addresses):
-            return "; ".join(f"{n} <{a}>" if n and a and n != a else (a or n) for n, a in zip(names, addresses)) or None
-        return "; ".join(filter(None, [*names, *addresses])) or None
-
+    person = _search_person
     def rows(result):
         items = shown = 0
         for path, row in sorted(found.items()):
@@ -1930,6 +1924,90 @@ MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "subject", "send
                 "attachment_count", "body_format", "body_length", "body_preview", "identifier", "note", "body"]
 
 
+MATCH_SECONDS = 1               # a recovered message and an indexed one: sent (or received) times this close
+
+
+def _search_person(names, addresses):
+    """Windows Search's parallel name and address lists as "name <address>; ...", or what there is of them."""
+    names = (names or "").split("; ") if names else []
+    addresses = (addresses or "").split("; ") if addresses else []
+    if len(names) == len(addresses):
+        return "; ".join(f"{n} <{a}>" if n and a and n != a else (a or n) for n, a in zip(names, addresses)) or None
+    return "; ".join(filter(None, [*names, *addresses])) or None
+
+
+def _indexed_messages(session, log) -> dict:
+    """Outlook's messages in Windows Search's index on this volume (winsearch.DEFAULT; mapi15 items), each with the
+    attachment items under it: {"path": the database, "messages": [...]}, or no messages when there is none."""
+    from . import files, winsearch
+
+    row = next((e for e in session.index.lookup_all(winsearch.DEFAULT, case_insensitive=session.case_insensitive)
+                if e["kind"] == "file" and not e["deleted"]), None)
+    if row is None:
+        return {"path": None, "messages": []}
+    log("reading Windows Search's index to cross-reference recovered messages")
+    messages, attached = [], {}
+    try:
+        fh, _, _ = files.open_entry(session.volume, row)
+        for item in winsearch.read(fh, []):
+            url = item["url"] or ""
+            if (item["store"] or "").lower() != "mapi15":
+                continue
+            if "/at=" in url:
+                attached.setdefault(url.split("/at=", 1)[0], []).append(item)
+            elif item["sent"] is not None or item["received"] is not None:
+                messages.append(item)
+    except Exception as exc:
+        log(f"Windows Search's index could not be read: {cli._printable(str(exc))[:200]}")
+        return {"path": row["path"], "messages": []}
+    for item in messages:
+        item["attached"] = attached.get(item["url"] or "", [])
+    return {"path": row["path"], "messages": messages}
+
+
+def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> None:
+    """For each message recovered from a store's unused space, the message Windows Search indexed with the same
+    subject and sent (or received) time, named in its note with what the index says of it: where it was, its
+    recipients and attachments, and its text where the recovered body is gone. The recovered columns stay the
+    recovered message's own."""
+    if not indexed:
+        try:
+            indexed.update(_indexed_messages(session, log))
+        except Exception as exc:           # never at the cost of the messages: they are listed without it
+            log(f"Windows Search's index not cross-referenced: {cli._printable(str(exc))[:200]}")
+            indexed.update(path=None, messages=[])
+    window = MATCH_SECONDS * 1_000_000_000
+
+    def near(a, b):
+        return a is not None and b is not None and abs(a - b) <= window
+    for m in carved:
+        subject = (m.get("subject") or "").casefold()
+        if not subject:
+            continue
+        for item in indexed["messages"]:
+            sent = near(m.get("submitted"), item["sent"])
+            if (item["subject"] or "").casefold() != subject or not (sent or near(m.get("delivered"), item["received"])):
+                continue
+            said = [f"in {item['path'].rsplit('/', 1)[0] or '/'} when indexed" if item["path"] else None,
+                    f"from {_search_person(item['from_name'], item['from_address'])}"
+                    if item["from_name"] or item["from_address"] else None,
+                    f"to {_search_person(item['to_name'], item['to_address'])}"
+                    if item["to_name"] or item["to_address"] else None,
+                    f"cc {item['cc_address']}" if item["cc_address"] else None]
+            files_named = [f"{a['path'].rsplit(' : ', 1)[-1] if ' : ' in (a['path'] or '') else a['subject']} "
+                           f"({a['size']} bytes)" for a in item["attached"]] or (
+                [item["attachments"]] if item["attachments"] else [])
+            if files_named:
+                said.append("attachments " + "; ".join(files_named))
+            if m.get("body") is None and m.get("body_preview") is None and item["text"]:
+                said.append(f'its indexed text: "{" ".join(item["text"][:480].split())[:200]}"')
+            m["note"] = (m.get("note") or "") + (
+                f"; Windows Search's index ({indexed['path']}, item {item['doc_id']}, indexed "
+                f"{_ns_text(item['indexed'])}) holds a message with this subject and the same "
+                f"{'sent' if sent else 'received'} time (within {MATCH_SECONDS} s): "
+                + ", ".join(filter(None, said)))
+
+
 def run_mail(session, opts, log) -> Result:
     """Mail stores: Outlook's .pst and .ost (mailstore.py, libpff in a separate process), Outlook Express's .dbx
     folders (dbx.py), and mbox files such as
@@ -1959,6 +2037,7 @@ def run_mail(session, opts, log) -> Result:
                 found.setdefault((entry["path"], entry["deleted"]), entry)
     log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
     problems = []
+    indexed: dict = {}          # Windows Search's messages on this volume, read once when a message is recovered
 
     def rows(result):
         messages = 0
@@ -1977,6 +2056,7 @@ def run_mail(session, opts, log) -> Result:
                     carved = pstcarve.as_messages(pstcarve.unaccounted(pstcarve.read(data, notes), items), bodies,
                                                   store.get("folders"))
                     if carved:
+                        _cross_reference_search_index(session, carved, indexed, log)
                         mailstore.resolve_exchange(items + carved, notes)
                         notes.append(f"{len(carved)} message(s) recovered from the store's unused space, folder "
                                      f"(unused space): their property blocks, which no folder points to")
@@ -2010,7 +2090,8 @@ def run_mail(session, opts, log) -> Result:
                        "created": _ns_text(m.get("created")), "modified": _ns_text(m.get("modified")),
                        "conversation_topic": m.get("conversation_topic"),
                        "attachments": "; ".join(f"{a.get('name')} ({a.get('size')} bytes)" for a in attachments)
-                       or None, "attachment_count": len(attachments), "body_format": m.get("body_format"),
+                       or None, "attachment_count": None if m.get("attachments_unknown") else len(attachments),
+                       "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
                        "identifier": m.get("identifier"), "note": m.get("note"), "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems))

@@ -2004,6 +2004,15 @@ encrypted (usual in a PST) is not searched, and a note says so. On the Data Leak
 messages libpff does not list: "It's me" (iaman to spy, submitted 2015-03-23 20:38:47 UTC, in Sent Items, its HTML
 body with its links), "Watch out!" (spy to iaman, Inbox), and replies to "Last request" (its body: "Stop it! ...")
 and "Good job, buddy." (whose subnode block was written over), each with its recipients' addresses.
+
+When a message is recovered, `mail` also reads Windows Search's index on the same volume
+(`/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`, as `search-index` does) and looks for an
+Outlook message with the same subject and the same sent time (or received time), within 1 s. The note then names
+that item and what the index says of it: its folder when indexed, sender, recipients, attachments with their sizes,
+and its indexed text where the recovered body is gone. The recovered columns stay what the store itself holds; a
+recovered message whose attachment table was lost has an empty `attachment_count` (unknown), not 0. On the Data
+Leakage PC, "RE: Good job, buddy." matches item 393, sent at the same 19:19:22.086 UTC: to spy.conspirator@nist.gov,
+with space_and_earth.mp4 (1,814,110 bytes) attached.
 `body_format` says which form the message keeps
 it in (`plain`, `html` or `rtf`, the first it has; Outlook often keeps only HTML), and `body_length` and
 `body_preview` give its text's length and first 120 characters. HTML and RTF are turned into text: tags, styles and

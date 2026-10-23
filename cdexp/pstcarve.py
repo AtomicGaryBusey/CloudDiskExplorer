@@ -522,6 +522,9 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
         if body is None and not any("subnode block" in x for x in missing):
             missing.append("body" + (" (kept as compressed RTF, not read here)" if m.get("rtf") else ""))
         folder = m.get("folder") or (folders or {}).get(m.get("parent"))
+        # Its recipients and attachments are known only when its subnodes were read: else none can be claimed
+        lost = m.get("node") is None or any("subnode block" in x for x in m.get("missing") or [])
+        lost_attachments = lost or any("attachments table" in x for x in m.get("missing") or [])
         out.append({"folder": "(unused space)", "orphan": True, "identifier": None, "subject": m.get("subject"),
                     "sender": m.get("sender") or m.get("sent_representing"), "sender_address": smtp or email,
                     "sender_exchange_dn": email if email and email != smtp and email.startswith("/") else None,
@@ -529,7 +532,8 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
                     "recipients": _recipients(m.get("recipients")),
                     "delivered": m.get("delivered"), "submitted": m.get("submitted"), "created": m.get("created"),
                     "modified": m.get("modified"), "conversation_topic": m.get("conversation_topic"),
-                    "attachments": _attachments(m.get("attachments")), "body_format": form,
+                    "attachments": _attachments(m.get("attachments")), "attachments_unknown": lost_attachments,
+                    "body_format": form,
                     "body_length": len(body) if body is not None else None,
                     "body_preview": " ".join(body[:480].split())[:120] or None if body is not None else None,
                     "body": body if bodies else None,

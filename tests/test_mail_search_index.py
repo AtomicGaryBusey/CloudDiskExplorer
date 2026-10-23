@@ -1,0 +1,98 @@
+"""A message recovered from an OST's unused space, cross-referenced with Windows Search's index (ops.run_mail; the
+cdexp MCP server's round 24). On the Data Leakage PC, "RE: Good job, buddy." lost its subnode block, so the OST no
+longer says it went to spy.conspirator@nist.gov with space_and_earth.mp4; Windows.edb's item 393 does, sent at the
+same 19:19:22.086 UTC."""
+
+import types
+
+from cdexp import files, ops, pstcarve, winsearch
+
+SEC = 1_000_000_000
+SENT = 1427138362086000000          # 2015-03-23 19:19:22.086 UTC
+URL = "mapi15://{S-1}/iaman@x($e1)/0/Sent Items/abc"
+
+
+def _item(**kw):
+    base = {k: None for k in ("doc_id", "store", "path", "url", "item_type", "size", "indexed", "sent", "received",
+                              "subject", "from_name", "from_address", "to_name", "to_address", "cc_address",
+                              "attachments", "text")}
+    return {**base, **kw}
+
+
+INDEXED = [
+    _item(doc_id=393, store="mapi15", path="/iaman@x/Sent Items/RE: Good job, buddy.", url=URL, sent=SENT,
+          received=SENT - 22 * SEC, subject="RE: Good job, buddy.", from_name="iaman", to_name="spy",
+          to_address="spy.conspirator@nist.gov", attachments="space_and_earth.mp4", indexed=SENT + 3600 * SEC,
+          text="This is a sample. From: spy"),
+    _item(doc_id=394, store="mapi15", path="/iaman@x/Sent Items/RE: Good job, buddy. : space_and_earth.mp4",
+          url=URL + "/at=1:space_and_earth.mp4", size=1814110, sent=SENT, subject="space_and_earth.mp4 (RE: ...)"),
+    _item(doc_id=395, store="mapi15", path="/iaman@x/Inbox/RE: Good job, buddy.", url=URL + "x",
+          sent=SENT + 79 * SEC, subject="RE: Good job, buddy.", from_name="spy"),       # spy's answer: not it
+    _item(doc_id=7, store="file", path="C:/x.txt", sent=SENT, subject="RE: Good job, buddy."),   # not a message
+]
+
+
+def _carved(**kw):
+    m = {"offset": 541696, "how": "compressed", "subject": "RE: Good job, buddy.", "sender": "iaman",
+         "display_to": "spy", "submitted": SENT, "delivered": SENT - 22 * SEC, "message_class": "IPM.Note",
+         "node": 0x2015E4, "missing": ["its subnode block (overwritten)"]}
+    return pstcarve.as_messages([{**m, **kw}])
+
+
+def _session(monkeypatch, present=True):
+    row = {"kind": "file", "deleted": 0, "path": winsearch.DEFAULT}
+    index = types.SimpleNamespace(lookup_all=lambda path, case_insensitive=True: [row] if present else [])
+    monkeypatch.setattr(files, "open_entry", lambda volume, entry: (None, None, None))
+    monkeypatch.setattr(winsearch, "read", lambda fh, notes, with_text=True: iter(INDEXED))
+    return types.SimpleNamespace(index=index, case_insensitive=True, volume=None)
+
+
+def test_a_recovered_message_names_what_the_index_holds(monkeypatch):
+    (m,) = carved = _carved()
+    assert m["attachments"] == [] and m["attachments_unknown"] is True     # unknown, not "none"
+    ops._cross_reference_search_index(_session(monkeypatch), carved, {}, lambda message: None)
+    note = m["note"]
+    assert "item 393" in note and "item 395" not in note and "same sent time" in note
+    assert "in /iaman@x/Sent Items when indexed" in note and "to spy <spy.conspirator@nist.gov>" in note
+    assert "attachments space_and_earth.mp4 (1814110 bytes)" in note and 'its indexed text: "This is a sample.' in note
+    assert m["recipients"] == []                                             # the recovered columns stay its own
+
+
+def test_no_match_without_the_same_time_or_subject(monkeypatch):
+    session = _session(monkeypatch)
+    for kw in ({"submitted": SENT + 5 * SEC, "delivered": None}, {"subject": "Good job, buddy."}):
+        (m,) = carved = _carved(**kw)
+        ops._cross_reference_search_index(session, carved, {}, lambda message: None)
+        assert "Windows Search" not in m["note"]
+
+
+def test_the_index_is_read_once_and_a_volume_without_one_is_fine(monkeypatch):
+    session = _session(monkeypatch)
+    reads = []
+    real = winsearch.read
+    monkeypatch.setattr(winsearch, "read", lambda fh, notes, with_text=True: reads.append(1) or real(fh, notes))
+    indexed: dict = {}
+    for _ in range(3):
+        ops._cross_reference_search_index(session, _carved(), indexed, lambda message: None)
+    assert len(reads) == 1
+    (m,) = carved = _carved()
+    ops._cross_reference_search_index(_session(monkeypatch, present=False), carved, {}, lambda message: None)
+    assert "Windows Search" not in m["note"]
+
+
+def test_a_whole_recovered_message_keeps_its_attachment_count():
+    (m,) = pstcarve.as_messages([{"offset": 1, "how": "raw", "subject": "s", "message_class": "IPM.Note",
+                                  "node": 5, "missing": [], "attachments": []}])
+    assert m["attachments_unknown"] is False
+    (m,) = pstcarve.as_messages([{"offset": 1, "how": "raw", "subject": "s", "message_class": "IPM.Note"}])
+    assert m["attachments_unknown"] is True                                  # no node entry: nothing known
+
+
+def test_a_failing_cross_reference_costs_no_messages(monkeypatch):
+    def broken(path, case_insensitive=True):
+        raise OSError("the index could not be read")
+    session = types.SimpleNamespace(index=types.SimpleNamespace(lookup_all=broken), case_insensitive=True, volume=None)
+    (m,) = carved = _carved()
+    told = []
+    ops._cross_reference_search_index(session, carved, {}, told.append)
+    assert "Windows Search" not in m["note"] and any("not cross-referenced" in t for t in told)

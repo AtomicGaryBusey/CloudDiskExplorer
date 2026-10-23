@@ -5,6 +5,15 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: recovered messages cross-referenced with Windows Search's index
+- **Added:** a message `mail` recovers from an OST's unused space is matched with the Outlook message Windows
+  Search indexed with the same subject and sent (or received) time, within 1 s; its note names the item and what the
+  index holds of it: folder when indexed, sender, recipients, attachments with sizes, and the text where the
+  recovered body is gone. On the Data Leakage PC, "RE: Good job, buddy." now names spy.conspirator@nist.gov and
+  space_and_earth.mp4 (the cdexp MCP server's round 24).
+- **Fixed:** a recovered message whose attachment table was lost said `attachment_count` 0; it is now empty
+  (unknown).
+
 ### index: a directory that could not be read is tried again, then said so
 - **Fixed:** a directory whose listing failed on a remote read was left out of the index, which still ended
   "done", and listed as empty, so a diff would have called its files deleted (the cdexp MCP server's round 24, on
