@@ -74,6 +74,13 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 21 (2026-10-23; 6 of 6 succeeded, no hallucinations; it caught an eval
+  leak).** 1. (done: `lnk`'s note named a case's volume label; no string outside docstrings and comments names a
+  case now, and a test keeps it so; the MCP server stripped its own). 2. doc-meta on recovered byte ranges
+  (fat-orphans, udf-history rows by runs): rm#3's documents are only recoverable, so `by_content` gave 0 rows. 3. a
+  ctime filter on `find` (inode change / MFT entry modified: `changed_after`). 4. a warning when a guest's clock jumps
+  at boot (the usb-drive-diff agent found the VM's clock about 3 h fast by itself). 5. (done: MTP/WPD devices in
+  `usb`). 6. udf-history detail per file version. Also (done): evtx's dirty-header note once, not per file.
 - **The MCP server's real-world round 19 (2026-10-23; six of six succeeded, nothing invented, checked against the
   transcripts. DL PC: the burns rebuilt from the journal and LNKs against the key's timeline (practice 15:40, the
   16:40 to 16:45 burn and verify, the type-1 disc 16:53 to 17:01), every time conversion right, 9 of 12 mails, 10 of
@@ -102,8 +109,9 @@ maintainer's (the project owner's) decision first.
   PC got the full mail text, 12 of 13 Bing terms, the Eraser wipe and 20 of 24 renames from the journal, all 16
   Recycle Bin records).** Most useful first: 1. mail: from/to null on Sent and Deleted Items (fill from the sender
   and recipient properties, not only transport headers); `mail --help`'s PATH still says ".pst or .ost"; 2. usb:
-  Windows Portable Devices friendly and volume names ("LG Q7", HACKPLANET; `volume_names` empty), and the volume to
-  device serial pairing (round 14 item 6; B4D8-5399 unexplained); 3. logins: lastlog rows' user from /etc/passwd
+  (done 2026-10-23: `portable_devices` from Windows Portable Devices, MTP phones included; EMDMgmt volumes paired
+  with devices, proven or by time, and with their mounts; B4D8-5399 is E:, disk signature e221034c, rm#2. Not done:
+  Windows 10's Partition/Diagnostic event log, whose volume boot records would prove a volume serial's device); 3. logins: lastlog rows' user from /etc/passwd
   (uid_of is applied to utmp and wtmp only); 4. a `burns` view: mastered burns from System
   event 113 (cdrom) and the DAT#####/FIL#####/POST#####.tmp staging files under Burn\Burn in the journal (NIST's
   answers Q32 and Q33: four mastered burns on 2015-03-24, event-log entries at 15:47:47, 15:56:11, 16:24:46 and

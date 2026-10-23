@@ -1305,12 +1305,25 @@ an MBR disk signature with the partition's byte offset, or a GPT partition GUID.
 serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT, the volumes (and shares) their Explorer mounted
 (`MountPoints2`), with the key's last-written time and the drive letter where MountedDevices gives one. From
 `Windows/inf/setupapi.dev.log`, the start of each device's first install section, in the machine's local time.
+From SOFTWARE's `Windows Portable Devices\Devices`, the names Windows showed: a volume's label with its device's
+serial, and a phone or camera over MTP (which has no USBSTOR key) with its USB IDs, name and times from `Enum\USB`.
+
+Each EMDMgmt volume is paired with a device where the registry allows it, and `paired_by` says how. Proven: the
+EMDMgmt key names the device, or exactly one device's portable-device entry has the volume's label. Not proven: the
+volume's key was written within 5 seconds of one device's install or arrival. Two devices with the label are listed
+as `candidates`. A MountPoints2 key written within 5 seconds of the volume gives its volume GUID, the user, and from
+MountedDevices its drive letter and disk (an MBR disk's signature and partition offset), which the device's own first
+sector confirms.
 
 A volume recorded by MBR disk signature is tied to its device by the signature in the device's own first sector
 (bytes 440 to 443). On CFReDS's Data Leakage PC: two SanDisk Cruzer Fit sticks (4C530012450531101593 and
 4C530012550531106501), the volumes "Authorized USB" (5C75-4D3E) and "IAMAN $_@" (9E6A-5B82, then B4D8-5399), and drive
 E: (signature e221034c, partition at 64 KiB) mounted by the user informant; rm#2's own first sector holds that
-signature, and its media serial is the second stick's.
+signature, and its media serial is the second stick's. There `usb` pairs "Authorized USB" with the first stick and
+the first "IAMAN $_@" with the second, by time (1.5 and 0.8 seconds from each one's first install), and gives
+B4D8-5399 its mount: E:, signature e221034c, partition at 64 KiB, which is rm#2. On the Africa DFIR 2021 Windows 10
+desktop, the portable devices are "HACKPLANET" (the LGE USB Drive AA00000000000873), "USB STICK" (a SanDisk Cruzer
+Blade) and "LG Q7", a phone over MTP (USB 1004:633E, serial LMQ725K2C1B72A).
 
 ### system
 
@@ -1745,7 +1758,7 @@ read, whatever the file header says, and each chunk's header and records are che
 
 - a record in a chunk past the ones the file header counts, or numbered at or past its next record number, is
   listed with `recovered` saying why. Windows writes chunks before it updates the header, so a log that was not
-  closed cleanly (its header marked dirty, which a note says) can hold records the header does not count yet;
+  closed cleanly (its header marked dirty; one note counts such files and names a few) can hold records the header does not count yet;
 - a chunk or record that fails its checksum, a record that cannot be decoded (the chunk's later records are then
   lost too: dissect.eventlog stops there), or fewer records decoded than the chunk's record headers chain through,
   is named in the notes, by chunk number and file offset, and reading carries on;

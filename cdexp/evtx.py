@@ -37,6 +37,10 @@ SYSTEM_FIELDS = {"EventID", "EventID_Qualifiers", "Version", "Level", "Task", "O
 SYSTEM_PREFIXES = ("Provider_", "TimeCreated_", "Correlation_", "Execution_", "Security_")
 
 
+DIRTY_NOTE = ("the file header is marked dirty: the log was not closed cleanly, so it may not count the newest chunks "
+              "and records")
+
+
 @dataclass
 class Record:
     record: int | None
@@ -105,8 +109,7 @@ def read_header(data: bytes) -> Header:
     if zlib.crc32(data[:120]) != checksum:
         header.problems.append("the file header fails its checksum")
     if header.dirty:
-        header.problems.append("the file header is marked dirty: the log was not closed cleanly, so it may not count "
-                               "the newest chunks and records")
+        header.problems.append(DIRTY_NOTE)
     if (major, minor) not in ((3, 1), (3, 2)):
         header.problems.append(f"unknown EVTX version {major}.{minor}")
     return header

@@ -2379,6 +2379,26 @@ def usb_lines(finding: dict) -> list[str]:
     for v in finding["volume_names"]:
         lines.append(f"volume name:     {_printable(v['label'] or '-')}  serial {v['volume_serial'] or '-'}  "
                      f"(EMDMgmt, written {_time(v['written'])})")
+        if v.get("device_serial"):
+            lines.append(f"  device:        {_printable(v['device_serial'])} ({_printable(v['paired_by'])})")
+        elif v.get("candidates"):
+            lines.append(f"  device:        one of {', '.join(_printable(c) for c in v['candidates'])}")
+        if v.get("volume_guid"):
+            disk = (f", MBR disk signature {v['disk_signature']}, partition at byte {v['partition_offset']}"
+                    if v.get("disk_signature") else "")
+            letter = f" as {_printable(v['drive_letter'])}" if v.get("drive_letter") else ""
+            lines.append(f"  mounted:       {_printable(v['volume_guid'])}{letter} by {_printable(v['mounted_by'])} "
+                         f"(MountPoints2 written within {_pair_seconds()} s){disk}")
+    for p in finding.get("portable_devices", []):
+        ids = f", USB {p['vid']}:{p['pid']}" if p.get("vid") else ""
+        lines.append(f"portable device: {_printable(p['friendly_name'] or '-')}  ({p['kind']}, serial "
+                     f"{_printable(p['device_serial'] or '-')}{ids}; written {_time(p['written'])})")
+        if p.get("device_description"):
+            lines.append(f"  name:          {_printable(p['device_description'])}")
+        for field, label in (("first_installed", "first installed"), ("last_arrival", "last arrival"),
+                             ("last_removal", "last removal")):
+            if p.get(field) is not None:
+                lines.append(f"  {label + ':':<16} {_time(p[field])}")
     for p in finding["mount_points"]:
         target = p["volume_guid"] or p["share"] or p["key"].rsplit("\\", 1)[-1]
         letter = f" ({_printable(p['drive_letter'])})" if p["drive_letter"] else ""
@@ -2390,6 +2410,12 @@ def usb_lines(finding: dict) -> list[str]:
         lines.append(f"note:            SOFTWARE hive: {_printable(finding['software_error'])}")
     lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
     return lines + _replay_line(finding)
+
+
+def _pair_seconds() -> int:
+    from . import usb
+
+    return usb.PAIR_SECONDS
 
 
 def cmd_usb(args):

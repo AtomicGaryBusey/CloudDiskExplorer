@@ -14,6 +14,17 @@
   the key's last-written time.
 - setupapi.dev.log: the first `Device Install` section of each USBSTOR instance, its start time in the machine's
   local time (no zone).
+- Portable devices: SOFTWARE's `Windows Portable Devices\\Devices` subkeys, each a volume or device Windows showed
+  in Explorer under a name: the key names the device (`..._??_USBSTOR#DISK&VEN_...#SERIAL&0#{...}` for a volume,
+  `USB#VID_xxxx&PID_yyyy#SERIAL` for a phone or camera over MTP, which has no USBSTOR key) and FriendlyName is the
+  volume's label or the device's name ("HACKPLANET", "LG Q7" on the Africa DFIR 2021 Windows 10 desktop). The Windows 7
+  seen (the Data Leakage PC) has none.
+
+Each EMDMgmt volume is paired with a device where the registry allows, and `paired_by` says how: the key names the
+device (EMDMgmt's device-path prefix), or one device's portable-device entry has the volume's label (both proven);
+or, not proven, the volume was written within PAIR_SECONDS of one device's install or arrival. A MountPoints2 key
+written within PAIR_SECONDS of the volume gives its volume GUID, and MountedDevices that GUID's drive letter and
+disk (an MBR disk's signature and partition offset): the device whose own first sector has that signature holds it.
 
 The layout is the one documented in practitioners' references and dissect.target's `regf/usb.py`; it was checked
 on NIST CFReDS's Data Leakage PC (Windows 7). Every value names its key, for `cdexp reg`.
@@ -30,6 +41,7 @@ PROPERTIES = "{83da6326-97a6-4088-9453-a1923f573b29}"
 DEVICE_TIMES = {0x64: "installed", 0x65: "first_installed", 0x66: "last_arrival", 0x67: "last_removal"}
 MAX_DEVICES = 10_000
 MAX_VALUES = 10_000
+PAIR_SECONDS = 5                 # a volume's EMDMgmt write this close to a device's install, arrival or a mount
 MAX_SETUPAPI = 64 << 20          # bytes of setupapi.dev.log read
 MAX_SETUPAPI_LINE = 4096         # a section header longer than this is not one
 FILETIME_EPOCH = 116_444_736_000_000_000
@@ -208,6 +220,91 @@ def volume_names(software) -> list[dict]:
     return found
 
 
+def portable_devices(software, system=None, control_set: str | None = None) -> list[dict]:
+    """SOFTWARE's Windows Portable Devices entries: the name Windows showed for each volume or MTP device, and which
+    device it is; an MTP device's times from SYSTEM's Enum\\USB."""
+    key = winsys._open(software, "Microsoft\\Windows Portable Devices\\Devices") if software is not None else None
+    found = []
+    for sub in key.subkeys() if key is not None else ():
+        if len(found) >= MAX_VALUES:
+            break
+        name = winsys._values(sub).get("FriendlyName")
+        entry = {"key": f"Microsoft\\Windows Portable Devices\\Devices\\{sub.name}",
+                 "friendly_name": name if isinstance(name, str) else None, "kind": "unknown", "device_serial": None,
+                 "vid": None, "pid": None, "written": registry.filetime_ns(sub.timestamp)}
+        storage = re.search(r"USBSTOR#[^#]+#([^#]+)#", sub.name, re.IGNORECASE)
+        mtp = re.match(r"^USB#VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})#([^#]+)$", sub.name, re.IGNORECASE)
+        if storage:
+            entry.update(kind="volume", device_serial=_serial(storage.group(1))[0])
+        elif mtp:
+            entry.update(kind="device (MTP)", device_serial=mtp.group(3), vid=mtp.group(1).upper(),
+                         pid=mtp.group(2).upper())
+            usb = winsys._open(system, f"{control_set}\\Enum\\USB\\VID_{mtp.group(1)}&PID_{mtp.group(2)}\\"
+                                       f"{mtp.group(3)}") if system is not None and control_set else None
+            if usb is not None:
+                values = winsys._values(usb)
+                entry["usb_key"] = f"{control_set}\\Enum\\USB\\VID_{mtp.group(1)}&PID_{mtp.group(2)}\\{mtp.group(3)}"
+                entry["device_description"] = next((v for v in (values.get("FriendlyName"), values.get("DeviceDesc"))
+                                                    if isinstance(v, str)), None)
+                entry.update(_device_times(usb))
+        found.append(entry)
+    return found
+
+
+def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], points: list[dict],
+                 mounted: list[dict]) -> None:
+    """Give each EMDMgmt volume its device (device_serial, paired_by, candidates) and its mount (volume_guid,
+    drive_letter, disk_signature, partition_offset, mounted_by), as far as the registry shows them."""
+    window = PAIR_SECONDS * 1_000_000_000
+    by_guid = {m["volume_guid"]: m for m in mounted if m["volume_guid"]}
+    for v in names:
+        v.update(paired_by=None, candidates=[], volume_guid=None, drive_letter=None, disk_signature=None,
+                 partition_offset=None, mounted_by=None)
+        if v["device_serial"]:
+            v["paired_by"] = "EMDMgmt's key names the device"
+        elif v["label"]:
+            labelled = sorted({p["device_serial"] for p in portable
+                               if p["kind"] == "volume" and p["device_serial"] and p["friendly_name"] == v["label"]})
+            if len(labelled) == 1:
+                v["device_serial"] = labelled[0]
+                v["paired_by"] = "label: the one device whose Windows Portable Devices entry has this volume label"
+            elif labelled:
+                v["candidates"] = labelled
+        if v["device_serial"] is None and v["written"] is not None:
+            near = []
+            for d in devices:
+                for field in ("first_installed", "installed", "last_arrival"):
+                    if d.get(field) is not None and abs(v["written"] - d[field]) <= window:
+                        near.append((abs(v["written"] - d[field]), d["serial"], field))
+            serials = sorted({serial for _, serial, _ in near})
+            if len(serials) == 1:
+                gap, serial, field = min(near)
+                v["device_serial"] = serial
+                event = {"first_installed": "first install", "installed": "install"}.get(field, "last arrival")
+                v["paired_by"] = f"time, not proven: EMDMgmt written {gap / 1e9:.1f} s from the device's {event}"
+            elif serials:
+                v["candidates"] = sorted(set(v["candidates"]) | set(serials))
+        if v["written"] is None:
+            continue
+        guids = {(p["volume_guid"], p["user"]) for p in points
+                 if p.get("volume_guid") and p["written"] is not None and abs(v["written"] - p["written"]) <= window}
+        if len({g for g, _ in guids}) == 1:
+            guid = next(iter(guids))[0]
+            v.update(volume_guid=guid, mounted_by=", ".join(sorted(u for _, u in guids)))
+            entry = by_guid.get(guid)
+            if entry is not None:
+                v.update(disk_signature=entry.get("disk_signature"), partition_offset=entry.get("partition_offset"))
+                letter = next((m["drive_letter"] for m in mounted if m["drive_letter"] and m is not entry
+                               and m.get("disk_signature") == entry.get("disk_signature")
+                               and m.get("partition_offset") == entry.get("partition_offset")
+                               and m.get("device") == entry.get("device")), None)
+                v["drive_letter"] = letter
+                if v["device_serial"] is None and entry.get("serial"):
+                    v["device_serial"] = entry["serial"]
+                    v["paired_by"] = ("time, not proven: mounted (MountPoints2) within the window, and MountedDevices "
+                                      "names that volume's device")
+
+
 def mount_points(hive) -> list[dict]:
     """One user's MountPoints2 subkeys: the volumes (by GUID) and shares their Explorer mounted."""
     base = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\MountPoints2"
@@ -280,6 +377,16 @@ def summary(system, software, users, setupapi: str | None) -> dict:
     if any(m["kind"] == "mbr" for m in mounted):
         notes.append("a volume Windows records by MBR disk signature and partition offset is matched to its device "
                      "by the signature in the device's own first sector (bytes 440 to 443)")
+    portable = portable_devices(software, system, control_set)
+    for p in portable:
+        p["device_key"] = next((d["key"] for d in found_devices if p["device_serial"]
+                                and d["serial"].upper() == p["device_serial"].upper()), None)
+    names = volume_names(software)
+    pair_volumes(names, found_devices, portable, mounts, mounted)
+    if any(v["paired_by"] and v["paired_by"].startswith("time") for v in names):
+        notes.append(f"a volume paired by time was written within {PAIR_SECONDS} s of the device's install or arrival, "
+                     f"or of a mount: likely, not proven; the device's own first sector (its disk signature) or the "
+                     f"volume's boot sector (its serial) proves it")
     return {"control_set": current, "devices": found_devices, "mounted": mounted,
-            "volume_names": volume_names(software), "mount_points": mounts, "notes": notes,
+            "volume_names": names, "portable_devices": portable, "mount_points": mounts, "notes": notes,
             "setupapi_read": setupapi is not None}

@@ -122,3 +122,56 @@ def test_hostile_setupapi_and_letters():
                            "mount_points": [{"user": "u", "key": "k", "volume_guid": "{g}", "share": None,
                                              "drive_letter": "\x1b[31mE:", "written": None}]})
     assert "\x1b" not in "\n".join(lines)
+
+
+def test_portable_devices_name_volumes_and_mtp_phones():
+    """Windows Portable Devices: a volume's label by its USBSTOR serial, and an MTP phone, which has no USBSTOR key,
+    with its times from Enum\\USB (the layout the Africa DFIR 2021 Windows 10 desktop has)."""
+    system, software = hw.Key("SYSTEM"), hw.Key("SOFTWARE")
+    system.key("Select").value("Current", hw.REG_DWORD, 1)
+    phone = system.key("ControlSet001").key("Enum").key("USB").key("VID_1004&PID_633E").key("LMQ725K2C1B72A")
+    phone.value("FriendlyName", hw.REG_SZ, "LG Q7")
+    phone.key("Properties").key(usb.PROPERTIES).key("0065").value("", 0x10, struct.pack("<Q", FT))
+    devices = software.key("Microsoft").key("Windows Portable Devices").key("Devices")
+    devices.key(f"SWD#WPDBUSENUM#_??_USBSTOR#DISK&VEN_LGE&PROD_USB_DRIVE&REV_1100#AA00000000000873&0#{INTERFACE}") \
+        .value("FriendlyName", hw.REG_SZ, "HACKPLANET")
+    devices.key("USB#VID_1004&PID_633E#LMQ725K2C1B72A").value("FriendlyName", hw.REG_SZ, "LG Q7")
+    system, software = (registry.open_hive(hw.hive(h))[0] for h in (system, software))
+    found = {p["friendly_name"]: p for p in usb.summary(system, software, [], None)["portable_devices"]}
+    assert (found["HACKPLANET"]["kind"], found["HACKPLANET"]["device_serial"]) == ("volume", "AA00000000000873")
+    q7 = found["LG Q7"]
+    assert (q7["kind"], q7["device_serial"], q7["vid"], q7["pid"]) == ("device (MTP)", "LMQ725K2C1B72A", "1004", "633E")
+    assert q7["first_installed"] == (FT - usb.FILETIME_EPOCH) * 100 and q7["device_description"] == "LG Q7"
+
+
+S = 1_000_000_000
+
+
+def _volume(label, written, serial=None):
+    return {"key": "EMDMgmt\\x", "label": label, "volume_serial": "B4D8-5399", "device_serial": serial,
+            "written": written}
+
+
+def test_volumes_pair_with_devices_by_name_label_or_time_and_say_which():
+    devices = [{"serial": "A1", "key": "k1", "first_installed": 1000 * S, "installed": None, "last_arrival": None},
+               {"serial": "B2", "key": "k2", "first_installed": 5000 * S, "installed": None, "last_arrival": None}]
+    portable = [{"kind": "volume", "device_serial": "C3", "friendly_name": "STICK"},
+                {"kind": "volume", "device_serial": "D4", "friendly_name": "TWICE"},
+                {"kind": "volume", "device_serial": "E5", "friendly_name": "TWICE"}]
+    mounted = [{"name": "\\??\\Volume{g}", "volume_guid": "{g}", "drive_letter": None, "kind": "mbr",
+                "disk_signature": "e221034c", "partition_offset": 65536},
+               {"name": "\\DosDevices\\E:", "volume_guid": None, "drive_letter": "E:", "kind": "mbr",
+                "disk_signature": "e221034c", "partition_offset": 65536}]
+    points = [{"volume_guid": "{g}", "user": "informant", "written": 9000 * S - S // 2}]
+    names = [_volume("X", 1, serial="Z9"), _volume("STICK", 1), _volume("TWICE", 1), _volume("A", 1000 * S + S),
+             _volume("IAMAN", 9000 * S), _volume("FAR", 3000 * S)]
+    usb.pair_volumes(names, devices, portable, points, mounted)
+    named, label, twice, timed, mount, far = names
+    assert named["paired_by"] == "EMDMgmt's key names the device" and named["device_serial"] == "Z9"
+    assert label["device_serial"] == "C3" and label["paired_by"].startswith("label")
+    assert twice["device_serial"] is None and twice["candidates"] == ["D4", "E5"]     # a label two devices share
+    assert timed["device_serial"] == "A1" and timed["paired_by"].startswith("time, not proven")
+    assert (mount["volume_guid"], mount["drive_letter"], mount["disk_signature"], mount["partition_offset"],
+            mount["mounted_by"]) == ("{g}", "E:", "e221034c", 65536, "informant")
+    assert mount["device_serial"] is None                                             # an MBR disk names no device
+    assert far["device_serial"] is None and far["volume_guid"] is None and far["candidates"] == []

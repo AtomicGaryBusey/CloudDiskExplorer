@@ -5,6 +5,21 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### usb: portable devices, and which device each volume was on
+- **Added:** `usb`'s `portable_devices` (feature `usb-pairing`): SOFTWARE's Windows Portable Devices names, a
+  volume's label by its device's serial and a phone or camera over MTP, which has no USBSTOR key, with its USB IDs
+  and times. On the Africa DFIR 2021 Windows 10 desktop: "HACKPLANET" (the LGE USB Drive), "USB STICK" and the phone
+  "LG Q7" (the cdexp MCP server's rounds 17 and 19 read them by hand).
+- **Added:** each EMDMgmt volume paired with a device and `paired_by` saying how: named by the key or by a label only
+  one device has (proven), or written within 5 s of one device's install or arrival (not proven, and said so); and
+  its mount from a MountPoints2 key written within 5 s: volume GUID, user, drive letter and MBR disk signature. On the
+  Data Leakage PC the volume B4D8-5399 gets E: and disk signature e221034c at 64 KiB, which is rm#2's own first
+  sector: the second Cruzer Fit, reformatted (rounds 14 and 17 left it unexplained).
+- **Changed:** `evtx` gives one note for every file whose header is marked dirty (a running system's logs all are:
+  141 notes on one Windows 10 image), and the summary counts them as `dirty`.
+- **Fixed:** `lnk`'s note named a test case's volume label, which the cdexp MCP server's agents saw as outside
+  knowledge (round 21). A test now checks that no string in cdexp but docstrings and comments names a test case.
+
 ### Output that misled the MCP server's round 19
 - **Changed:** `browser-history`: a weekly MSHist file's visits, which record only the machine's local time, get a
   UTC `time` from the zone of record, and `state` names the zone; with none, `time` stays empty and a note says why.

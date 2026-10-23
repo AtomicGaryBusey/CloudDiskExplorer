@@ -736,7 +736,7 @@ def run_evtx(session, opts, log) -> Result:
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
     log(f"reading {len(found)} event log file(s)")
-    problems, counts = [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0}
+    problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0}
 
     def rows():
         records = in_record_order()
@@ -786,8 +786,14 @@ def run_evtx(session, opts, log) -> Result:
                            "channel": rec.channel, "computer": rec.computer, "user_sid": rec.user_sid,
                            "data": json.dumps(rec.data, separators=(",", ":"), ensure_ascii=False),
                            "chunk": rec.chunk, "recovered": rec.recovered}
-            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
-        result.summary.update(counts, problems=len(problems))
+            dirty.extend(path for t in told if t == evtx.DIRTY_NOTE)
+            problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told if t != evtx.DIRTY_NOTE)
+        result.summary.update(counts, problems=len(problems), dirty=len(dirty))
+        if dirty:       # one note, not one per file: a live system's logs are all open (141 on one Windows 10 image)
+            shown = ", ".join(cli._printable(p.rsplit("/", 1)[-1]) for p in dirty[:5])
+            result.notes.append(f"{len(dirty)} file header(s) marked dirty: the logs were not closed cleanly (as a "
+                                f"running system's are), so they may not count their newest chunks and records: "
+                                f"{shown}" + (f" and {len(dirty) - 5} more" if len(dirty) > 5 else ""))
         result.notes.append(f"{counts['files']} event log file(s), {counts['records']} record(s) read, {counts['shown']} "
                             f"shown; times are UTC, to the microsecond (as dissect.eventlog decodes them); level 1 "
                             f"Critical, 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any (audits)")
@@ -1781,7 +1787,7 @@ def run_lnk(session, opts, log) -> Result:
                             f"the index); ANSI strings read as Windows-1252; drive_type, volume_serial and "
                             f"volume_label are the shortcut's own record of the target's volume (its LinkInfo "
                             f"VolumeID), as Windows saw it when it wrote the shortcut: a USB drive that does not "
-                            f"report itself as removable is \"fixed\" (the Data Leakage PC's \"Authorized USB\"); "
+                            f"report itself as removable is \"fixed\"; "
                             f"usb lists the volume serials and labels Windows recorded (EMDMgmt), to match them against")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)

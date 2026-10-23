@@ -89,7 +89,8 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
 
     rows, result = run()     # the default folder: every .evtx under it, any case, nothing else
     assert len(rows) == 10 and {r["file"] for r in rows} == {f"{LOGS}/TestLogX.evtx", f"{LOGS}/Sub/Other.EVTX"}
-    assert result.summary == {"files": 2, "records": 10, "shown": 10, "recovered": 0, "problems": 0}
+    assert result.summary == {"files": 2, "records": 10, "shown": 10, "recovered": 0, "problems": 0,
+                              "dirty": 0}
     first = rows[0]
     assert first["time_created"] == "2021-07-22T15:44:21.4167180Z" and first["provider"] == "TestAppX"
     assert first["data"] == '{"Data":["Test log message, information"]}'      # compact JSON
@@ -222,3 +223,15 @@ def test_sort_by_time_merges_the_files(tmp_path, monkeypatch):
     monkeypatch.setattr(ops, "MAX_SORTED_BYTES", 1000)        # (security review: rows' bytes are bounded too)
     rows = list((result := ops.run_evtx(session, opts, lambda m: None)).rows)
     assert [r["record"] for r in rows] == [r["record"] for r in plain] and any("MiB" in n for n in result.notes)
+
+
+def test_dirty_headers_are_one_note_not_one_per_file(tmp_path, monkeypatch):
+    """A running system's logs are all open, so every header is dirty (141 files on one Windows 10 image): one note
+    counts them, the cdexp MCP server's round 21 asked."""
+    data = _with_header(DISSECT_LOG.read_bytes(), flags=evtx.DIRTY)
+    session = _session(tmp_path, monkeypatch, {f"/Logs/log{i}.evtx": data for i in range(7)})
+    result = ops.run_evtx(session, _opts(path=["/Logs"]), lambda m: None)
+    list(result.rows)
+    dirty = [n for n in result.notes if "marked dirty" in n]
+    assert len(dirty) == 1 and dirty[0].startswith("7 file header(s) marked dirty") and dirty[0].endswith("and 2 more")
+    assert result.summary["dirty"] == 7 and result.summary["problems"] == 0
