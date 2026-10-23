@@ -74,6 +74,19 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 19 (2026-10-23; six of six succeeded, nothing invented, checked against the
+  transcripts. DL PC: the burns rebuilt from the journal and LNKs against the key's timeline (practice 15:40, the
+  16:40 to 16:45 burn and verify, the type-1 disc 16:53 to 17:01), every time conversion right, 9 of 12 mails, 10 of
+  13 Bing terms; usb-drive-diff: Coral's Thunderbird through `mail`, 29 rows, the orphaned draft).** New, most
+  useful first: 1. journal: each RENAME_NEW_NAME row appears twice (DL PC), and `exclude` filters `path` but not
+  `renamed_from`; 2. recycle-bin: a record found only in a shadow copy says "in shadow copy 1@vss1 (a folder)" but
+  not the $R path inside it, so a following `find $R*` on the live volume found nothing; 3. lnk: drive_type "fixed"
+  for targets on "Authorized USB": check what the LNK records and say whether it is the LNK's own value; 4.
+  browser-history: about 40 Hacking Case rows with no time and no column naming their source file; 5. disk_info
+  lists the acquiring drive (DVD+-RW GT80N, from the E01 header) among the evidence fields: label it as acquisition
+  metadata; 6. check-archive takes no path, and zips inside an inner disk can't be listed (a member listing by path,
+  without inflating, would do; see open-inner on an inner disk); 7. small: a Linux installed-package list (dpkg
+  status, rpm database), doc-meta for PDFs (Info dictionary, XMP), stat's UDF extents.
 - **The MCP server's real-world round 18 (2026-10-23; the first with full transcripts, every claim checked against
   the tool output; all six cases succeeded, no inventions. Hacking Case: mail read 27 .dbx stores and 2,035
   messages; data-leakage: doc-meta reported all 17 documents; burns not answered).** New, most useful
