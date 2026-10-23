@@ -33,6 +33,7 @@ MAX_INODES_SCANNED = 1 << 27      # inode slots read, at most (32 GiB of 256-byt
 MAX_DELETED = 1 << 20             # deleted inodes reported, at most
 MAX_EXTENTS = 4096                # extents (or block runs) followed for one inode
 MAX_TREE_DEPTH = 5
+MAX_EXTENT_NODES = 1024           # index nodes of one inode's extent tree read, at most
 MAX_MAPPED_BLOCKS = 1 << 22       # blocks a block-mapped (ext2/3) inode's indirect blocks are followed for
 MAX_INLINE = 4096
 READ_CHUNK = 1 << 20
@@ -164,8 +165,11 @@ def _extent_node(buf, read_block, level, found, notes, seen):
         else:
             _, leaf_lo, leaf_hi = struct.unpack_from("<IIH", buf, at)
             child = leaf_hi << 32 | leaf_lo
-            if read_block is None or level >= MAX_TREE_DEPTH or child in seen:
-                notes.append(f"extent tree node at block {child} not followed")
+            if read_block is None or level >= MAX_TREE_DEPTH or child in seen or len(seen) >= MAX_EXTENT_NODES:
+                note = f"extent tree nodes not followed (unreadable here, deeper than {MAX_TREE_DEPTH} levels, " \
+                       f"repeated, or past {MAX_EXTENT_NODES} nodes)"
+                if note not in notes:
+                    notes.append(note)
                 continue
             seen.add(child)
             _extent_node(read_block(child) or b"", read_block, level + 1, found, notes, seen)

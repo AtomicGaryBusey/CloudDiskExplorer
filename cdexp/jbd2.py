@@ -217,9 +217,12 @@ class Journal:
             if tx.commit_block is None or not tx.descriptors and not tx.revoked:
                 continue
             c, ok = index[tx.commit_block], True
+            by_descriptor: dict[int, list[Tag]] = {}
+            for t in tx.tags:
+                by_descriptor.setdefault(t.descriptor, []).append(t)
             for d in tx.descriptors + tx.revoke_blocks:
                 span = (tx.commit_block - d) % ring
-                if any(not 0 < (t.journal_block - d) % ring < span for t in tx.tags if t.descriptor == d):
+                if any(not 0 < (t.journal_block - d) % ring < span for t in by_descriptor.get(d, ())):
                     ok = False
                 k = (index[d] + 1) % len(positions)
                 while ok and k != c:

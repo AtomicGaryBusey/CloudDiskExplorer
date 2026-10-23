@@ -406,3 +406,17 @@ def test_hashing_and_bitmap_checks_have_a_budget_for_the_whole_scan(monkeypatch)
     monkeypatch.setattr(ops, "MAX_TOTAL_BITMAP_CHECKS", 0)
     row = _run(data, "ext-deleted")[0][0]
     assert "only the first 0 checked against the block bitmap" in row["recovery"]
+
+
+def test_an_extent_tree_of_distinct_index_nodes_is_bounded():
+    reads = []
+
+    def read_block(number):                     # every index node points at 340 new ones, 5 levels deep
+        reads.append(number)
+        if len(reads) > 5000:
+            raise AssertionError("the walk is not bounded")
+        children = b"".join(struct.pack("<IIHH", i, len(reads) * 1000 + i + 1, 0, 0) for i in range(340))
+        return struct.pack("<HHHHI", 0xF30A, 340, 340, 1, 0) + children
+    notes = []
+    extdeleted._extent_node(read_block(0), read_block, 0, [], notes, set())
+    assert len(reads) <= extdeleted.MAX_EXTENT_NODES + 1 and len(notes) == 1
