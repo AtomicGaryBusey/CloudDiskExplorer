@@ -499,6 +499,7 @@ RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record
                    "contents_kind", "record_file", "record_file_deleted", "note"]
 MAX_SHADOW_LOOKUPS = 16          # shadow copies searched for an item that is not on the volume
 MAX_SHADOW_RECORDS = 10_000      # record files read from shadow copies' Recycle Bins
+MAX_SHADOW_RECORD_BYTES = 256 << 20   # and their bytes, in all
 
 
 def run_recycle_bin(session, opts, log) -> Result:
@@ -571,8 +572,9 @@ def run_recycle_bin(session, opts, log) -> Result:
         return "not on the volume"
 
     def shadow_records() -> list:
-        """(path, [labels], record file's bytes) of Recycle Bin records in shadow copies that the volume no longer
-        has (the cdexp MCP server's round 16: the Data Leakage PC's $IT12FO0 was only in 1@vss1)."""
+        """(path, [labels], the first copy's MFT) of Recycle Bin records in shadow copies that the volume no longer
+        has (the cdexp MCP server's round 16: the Data Leakage PC's $IT12FO0 was only in 1@vss1); read later, one at
+        a time."""
         have = {row["path"].lower() for row in candidates}
         found: dict = {}
         for label, volume in shadow_volumes():
@@ -620,20 +622,21 @@ def run_recycle_bin(session, opts, log) -> Result:
                             problems.append(f"more than {MAX_SHADOW_RECORDS} record files in shadow copies: the "
                                             f"rest are not read")
                             return list(found.values())
-                        limit = recyclebin.MAX_INFO2 if recyclebin.INFO2_NAME.match(path) else recyclebin.MAX_I_FILE
-                        try:
-                            data = mft.get(path.lstrip("/")).open().read(limit)
-                        except Exception as exc:
-                            problems.append(f"{label}:{cli._printable(path)}: {type(exc).__name__}")
-                            continue
-                        found[path.lower()] = (path, [label], data)
+                        found[path.lower()] = (path, [label], mft)
         return list(found.values())
 
     def rows():
         yield from live_rows()
-        for path, labels, data in shadow_records():
+        budget = MAX_SHADOW_RECORD_BYTES
+        for path, labels, mft in shadow_records():
             is_info2 = recyclebin.INFO2_NAME.match(path) is not None
+            if budget <= 0:
+                problems.append(f"records in shadow copies past {MAX_SHADOW_RECORD_BYTES >> 20} MiB: not read")
+                break
             try:
+                data = mft.get(path.lstrip("/")).open().read(
+                    min(recyclebin.MAX_INFO2 if is_info2 else recyclebin.MAX_I_FILE, budget))
+                budget -= len(data)
                 items = recyclebin.parse_info2(data) if is_info2 else [recyclebin.parse_i(data)]
             except Exception as exc:
                 problems.append(f"{labels[0]}:{cli._printable(path)}: {cli._printable(str(exc))[:200]}")
@@ -1117,7 +1120,23 @@ def run_logins(session, opts, log) -> Result:
             if row is not None:
                 add(row)
     log(f"reading {len(found)} login record file(s)")
-    problems, counts = [], {"files": len(found), "records": 0}
+    problems, counts = [], {"files": len(found), "records": 0, "uid_from_passwd": 0}
+    uids: dict | None = None
+
+    def uid_of(user):
+        """A record with no uid of its own (utmp, wtmp, btmp): the uid /etc/passwd gives its user name, if one."""
+        nonlocal uids
+        if uids is None:
+            from . import linuxusers
+
+            try:
+                by_uid, _ = linuxusers.names(session.volume, session.disk, index)
+            except Exception:
+                by_uid = {}
+            uids = {}
+            for number, name in by_uid.items():
+                uids.setdefault(name, number)
+        return uids.get(user) if user else None
 
     def rows():
         for path, (row, kind) in sorted(found.items()):
@@ -1138,15 +1157,20 @@ def run_logins(session, opts, log) -> Result:
             told = []
             for rec in linuxlogs.read(kind, data, told):
                 counts["records"] += 1
+                uid = rec.uid
+                if uid is None and rec.user and rec.type in ("USER_PROCESS", "LOGIN_PROCESS", "DEAD_PROCESS"):
+                    uid = uid_of(rec.user)
+                    counts["uid_from_passwd"] += uid is not None
                 yield {"file": path, "record": rec.record, "type": rec.type,
                        "time": cli._time_full(rec.time_ns) if rec.time_ns is not None else None, "user": rec.user,
-                       "uid": rec.uid, "line": rec.line, "host": rec.host, "address": rec.address, "id": rec.id,
+                       "uid": uid, "line": rec.line, "host": rec.host, "address": rec.address, "id": rec.id,
                        "pid": rec.pid, "session": rec.session, "exit": rec.exit, "service": rec.service,
                        "note": rec.note}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['files']} login record file(s), {counts['records']} record(s); times are UTC; "
-                            f"btmp holds failed logins; lastlog's record number is the uid")
+                            f"btmp holds failed logins; lastlog's record number is the uid; for utmp, wtmp and btmp "
+                            f"records, which hold no uid, uid is the one /etc/passwd gives the user name now")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 

@@ -148,13 +148,26 @@ def test_the_logins_command_over_an_index(tmp_path, monkeypatch):
         ("/var/log/btmp", "LOGIN_PROCESS", "admin"), ("/var/log/lastlog", "LASTLOG", 3),
         ("/var/log/wtmp", "USER_PROCESS", "alice"), ("/var/log/wtmp.1.gz", "BOOT_TIME", "reboot")]
     assert found[2]["address"] == "203.0.113.9" and found[2]["time"] == "2020-09-13T12:26:40.0000000Z"
-    assert result.summary == {"files": 5, "records": 4, "problems": 2}
+    assert result.summary == {"files": 5, "records": 4, "uid_from_passwd": 0, "problems": 2}
     assert any("/var/log/wtmp: the last 2 bytes" in n for n in result.notes)
     assert any("/var/log/btmp.1.gz: not read" in n for n in result.notes)
     csv_text = "".join(result.renderers["csv"](found, {}))
     assert csv_text.splitlines()[0] == ",".join(ops.LOGIN_COLUMNS)
     one = ops.run_logins(_session(ix), types.SimpleNamespace(path=["/var/log/btmp", "/nope"]), lambda m: None)
     assert [r["user"] for r in one.rows] == ["admin"] and "not found: /nope" in one.notes
+
+
+
+def test_wtmp_logins_get_their_uid_from_passwd(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 16: uid was null on wtmp USER_PROCESS rows (the record holds none)."""
+    contents = {"/var/log/wtmp": _utmp(7, "alice", "pts/0", "203.0.113.9", sec=1_600_000_000)
+                + _utmp(7, "ghost", "pts/1", "", sec=1_600_000_100),
+                "/etc/passwd": b"root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/sh\n"}
+    ix = _index(tmp_path, contents, dirs=("/etc", "/var", "/var/log"))
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    result = ops.run_logins(_session(ix), types.SimpleNamespace(path=None), lambda m: None)
+    assert [(r["user"], r["uid"]) for r in result.rows] == [("alice", 1000), ("ghost", None)]
+    assert result.summary["uid_from_passwd"] == 1
 
 
 # -- passwd, shadow, group, sudoers -------------------------------------------------------------------------------

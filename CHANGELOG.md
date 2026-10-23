@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### logins: a wtmp login's uid from /etc/passwd
+- **Changed:** utmp, wtmp and btmp records hold no uid; their rows now take it from the volume's /etc/passwd by
+  user name (the cdexp MCP server's round 16: uid was null on wtmp USER_PROCESS rows). The summary counts them.
+
 ### recycle-bin: records only in a shadow copy
 - **Added:** on NTFS, the `$I` and `INFO2` records the volume no longer has but a shadow copy does are listed after
   the volume's, `record_file` as `LABEL@vssN:/path` (a folder's and a file's 8.3 names are not read twice). On the

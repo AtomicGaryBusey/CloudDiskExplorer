@@ -152,9 +152,10 @@ def test_an_item_gone_from_the_volume_is_looked_for_in_its_shadow_copies(tmp_pat
     assert row["contents_kind"] == "not on the volume; in shadow copy 0@vss2 (a folder)"
 
 
-def test_records_only_in_a_shadow_copy_are_listed_once(tmp_path, monkeypatch):
-    """The cdexp MCP server's round 16: the Data Leakage PC's $IT12FO0 was only in 1@vss1. The shadow copy lists a
-    folder and a file under their long and 8.3 names: each is read once, and a record the volume has is not repeated."""
+
+def _shadow_session(tmp_path, monkeypatch):
+    """A volume with one $I record, and a shadow copy listing a folder and a file under their long and 8.3 names,
+    and a record the volume does not have."""
     from cdexp import disk as disk_mod
 
     record = (BIN / "usb-0716-$I8FAFWF.doc").read_bytes()
@@ -168,7 +169,6 @@ def test_records_only_in_a_shadow_copy_are_listed_once(tmp_path, monkeypatch):
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
-
     entries = {"$Recycle.Bin": (1, {sid: 0, "S-1-5-~1": 0}),
                f"$Recycle.Bin/{sid}": (2, {"$I8FAFWF.doc": 0, "$I8FAF~1.DOC": 0, "$IT12FO0": 0}),
                "$Recycle.Bin/S-1-5-~1": (2, {}), f"$Recycle.Bin/{sid}/$I8FAFWF.doc": (3, {}),
@@ -183,7 +183,25 @@ def test_records_only_in_a_shadow_copy_are_listed_once(tmp_path, monkeypatch):
     monkeypatch.setattr(disk_mod, "get_volume", lambda disk, label, keys: shadow)
     session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None, keys={},
                                     volume=types.SimpleNamespace(fs_type="ntfs", label="1", fh=None))
+    return session, sid
+
+
+def test_records_only_in_a_shadow_copy_are_listed_once(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 16: the Data Leakage PC's $IT12FO0 was only in 1@vss1. Each folder and file is
+    read once (not again under its 8.3 name), and a record the volume has is not repeated."""
+    session, sid = _shadow_session(tmp_path, monkeypatch)
     found = list(ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None).rows)
     assert [r["record_file"] for r in found] == [f"/$Recycle.Bin/{sid}/$I8FAFWF.doc",
                                                  f"1@vss1:/$Recycle.Bin/{sid}/$IT12FO0"]
     assert found[1]["note"].startswith("the record is only in shadow copy 1@vss1")
+
+
+def test_shadow_records_are_read_within_a_budget(tmp_path, monkeypatch):
+    """Security review: every shadow-only record file was read into memory before any was parsed; they are now read
+    as their rows are made, 256 MiB in all."""
+    session, _ = _shadow_session(tmp_path, monkeypatch)
+    monkeypatch.setattr(ops, "MAX_SHADOW_RECORD_BYTES", 0)
+    result = ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None)
+    found = list(result.rows)
+    assert len(found) == 1 and "@vss" not in found[0]["record_file"]
+    assert any("past 0 MiB" in n for n in result.notes)
