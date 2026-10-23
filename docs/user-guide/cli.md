@@ -1727,7 +1727,8 @@ a `.gz` rotation is decompressed). The default is `/var/log/wtmp*` and `/var/log
 
 One row per record: `file`, `record` (its number in the file; lastlog: the uid), `type` (`EMPTY`, `RUN_LVL`,
 `BOOT_TIME`, `NEW_TIME`, `OLD_TIME`, `INIT_PROCESS`, `LOGIN_PROCESS`, `USER_PROCESS`, `DEAD_PROCESS`, `ACCOUNTING`,
-`LASTLOG`, `LASTLOG2`), `time` (UTC, to the microsecond), `user`, `uid`, `line` (the terminal: `pts/0`, `tty1`,
+`LASTLOG`, `LASTLOG2`), `time` (UTC, to the microsecond), `user` (for a lastlog record, which holds only the uid,
+the name `/etc/passwd` gives that uid now), `uid`, `line` (the terminal: `pts/0`, `tty1`,
 `ssh:notty`), `host`, `address` (IPv4 or IPv6, from `ut_addr_v6`), `id`, `pid`, `session`, `exit`
 (`termination/exit` status of a `DEAD_PROCESS`), `service` (lastlog2's PAM service) and `note`. All-zero slots are
 skipped and counted in the notes; a record cut short at the end of a file (a copy taken while it was written) is
@@ -1990,7 +1991,9 @@ XP's place) and under `Local Settings\Software\Microsoft\Windows\Shell` (UsrClas
 
 One row per folder, each followed by its subfolders: `hive`, `user`, `key` and `slot` (the registry key and value
 holding its shell item), `mru_position` (its place in the key's MRUListEx, 0 the most recent), `path`, `item_type` (the
-shell item's kind: `ROOT_FOLDER`, `VOLUME`, `FILE_ENTRY (folder)`, `NETWORK`, ...), `key_written` (the last-written
+shell item's kind: `ROOT_FOLDER`, `VOLUME`, `FILE_ENTRY (folder)`, `NETWORK`, ...; a network share's item is named
+by its UNC path, which starts the path again: `\\10.11.11.128\secured_drive\Common Data`, not under the shell's
+`Network\10.11.11.128`), `key_written` (the last-written
 time of the key holding the value: it dates the change of that key's MRU position 0), `folder_written` (the folder's
 own subkey's last-written time), `item_modified`, `item_created` and `item_accessed` (the times inside the shell item:
 the folder's modified time when it was recorded, and its created and accessed times from the BEEF0004 extension block;
@@ -2008,13 +2011,16 @@ Leakage Case PC (Windows 7: 125, among them `E:\RM#1\Secret Project Data` and `V
 List what photos' EXIF says: the camera, when each picture was taken, and where.
 
 ```
-cdexp exif [-v LABEL] [--format csv|json] [-o FILE] DISK PATH [PATH ...]
+cdexp exif [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 Each PATH is an image file, or a folder for every image under it: by extension (JPEG, TIFF, HEIC/HEIF, PNG, WebP
 and the usual raw formats: DNG, CR2, NEF, ARW, ORF, RW2, RAF and others), or for a file with another extension, by
 its first bytes (see [File types](#file-types)), deleted files included. A folder gives at most 20,000 images, and
-at most 50,000 other files are read for their type; a note says when either cap is reached. One row per file:
+at most 50,000 other files are read for their type; a note says when either cap is reached, and names the files
+found by their contents (whose rows' `note` says so too). With no PATH, every file the index has whose name is an
+image's, live and deleted, without reading any other for its type. Progress is logged as folders are searched and
+images read, which is also where a GUI job's cancel takes effect. One row per file:
 
 - `file`, `deleted`; `make`, `model`, `software`;
 - `datetime_original` (when the picture was taken), `datetime_digitized`, `datetime` (IFD0 DateTime: when the file
@@ -2085,11 +2091,13 @@ List what Windows Prefetch files say about the programs that ran: the executable
 volumes and files it loaded.
 
 ```
-cdexp prefetch [-v LABEL] [--files] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 Each PATH is a `.pf` file on the volume, or a folder for every `.pf` file under it (any case, live files only); the
-default is `/Windows/Prefetch`. Every format version is read: 17 (Windows XP, 2003), 23 (Vista, 7), 26 (8, 8.1), 30
+default is `/Windows/Prefetch`. `--name` (repeatable, any case) keeps only executables whose name matches, picked by
+the files' own names (`NAME.EXE-HASH.pf`) before any is read: on a volume of 232 Prefetch files read over HTTPS,
+`--name 'eraser*'` reads one. Every format version is read: 17 (Windows XP, 2003), 23 (Vista, 7), 26 (8, 8.1), 30
 (Windows 10, both layouts of its header) and 31 (Windows 11), and the files Windows 10 and later compress (`MAM`,
 XPRESS Huffman). One row per file: `executable` (as the file names it, at most 29 characters), `prefetch_hash` (as in
 the file name), `version`, `run_count`, `last_run` and `run_times` (UTC; one time to Windows 7, up to eight from
@@ -2131,7 +2139,8 @@ and `focus_time_ms`, `position`, `sha1`, `size`, `link_date`, `user`, `artifact`
   (32- and 64-bit), 8.0, 8.1, 10 and 11 are read; `note` names the format, and a CRC32 mismatch.
 - **Amcache** (`Amcache.hve`, Windows 8 on and 7 with updates): `Root\InventoryApplicationFile` and the older
   `Root\File` keys: the path, the SHA-1 of the file's first 31,457,280 bytes (its leading `0000` removed), the size,
-  the PE link date, and `time` the key's last write.
+  the PE link date, and `time` the key's last write. With no `Amcache.hve` on the volume (usual on Windows 7 and
+  earlier) a note says so, and names Windows 7's `RecentFileCache.bcf` when it is there (not read).
 
 The Shimcache parser is ported from dissect.target's, with Windows XP, 7 32-bit and 8.0 added. Verified on NIST's
 Hacking Case: Mr. Evil's UserAssist (122 entries, among them Cain, Ethereal, NetStumbler, Look@LAN, WinPcap and mIRC,
@@ -2739,7 +2748,12 @@ logged directory block holds for the inode (with the directory block, `live` or 
 number is reused, so a busy one (in `/tmp`) collects the names of several files that held it in turn: they are
 listed in journal order. The name live in the last directory copy committed before the inode's deletion time is
 marked `[likely its name when deleted]` and given in `likely_name`. A file made and removed between two commits is
-never live in a copy, so it gets no `likely_name`; its name may still be among the slack ones. The
+never live in a copy, so it gets no `likely_name`; its name may still be among the slack ones. `parent_dir` is the
+folder the likely name (or, without one, every name) was in: the directory the journal's copy of that block names
+by its `.` entry, else the live directory whose extents hold the block now. A directory deleted since is named from
+the journal's `..` entries and the names it had (on the OSDFCon 2019 webserver, 1,374 of 1,799 likely names get one,
+many in `/tmp/update-extraction-2fab6b0a/...`, unpacked and removed); a part it cannot place is
+`(deleted directory, inode N)`. The
 latest copy from an intact transaction that is the same file (the same `i_generation` and type) and still has
 extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for uninitialized) and `earlier_from`
 (sequence and commit time). `recovery` then checks those blocks against the block bitmap: `recoverable` when none is

@@ -542,3 +542,15 @@ def test_a_folder_at_bagmrus_top_level_is_on_the_desktop():
     hive, _ = registry.open_hive(hw.hive(root))
     paths = [b.path for b in shortcuts.walk_bags(hive, shortcuts.NTUSER_BAGS[0], [])]
     assert paths == ["My Computer", "Desktop\\S data", "Desktop\\S data\\Secret Project Data"]
+
+
+def test_a_network_shares_unc_name_starts_the_path_again():
+    """The cdexp MCP server's round 17: `Network\\10.11.11.128\\\\\\10.11.11.128\\secured_drive\\...`, the share's
+    UNC name joined under the shell's Network\\server."""
+    from cdexp import shellitems
+
+    named = [types.SimpleNamespace(name=n) for n in ("Network", "10.11.11.128", "\\\\10.11.11.128\\secured_drive",
+                                                     "Common Data")]
+    assert shellitems.path_of(named[:2]) == "Network\\10.11.11.128"
+    assert shellitems.path_of(named) == "\\\\10.11.11.128\\secured_drive\\Common Data"
+    assert shellitems.path_of([types.SimpleNamespace(name="C:\\"), types.SimpleNamespace(name="x")]) == "C:\\x"

@@ -236,6 +236,44 @@ def test_gui_kind_and_feature():
     assert "exif" in gui_server.FEATURES and analysis.KINDS["exif"][0] is None
     assert analysis.Analyses._options("exif", {"path": "/DCIM"}).path == ["/DCIM"]
     assert analysis.Analyses._options("exif", {"path": ["/a", "/b.jpg"]}).path == ["/a", "/b.jpg"]
-    for bad in ({}, {"path": ""}, {"path": 5}):
-        with pytest.raises(ApiError):
-            analysis.Analyses._options("exif", bad)
+    assert "exif-default-path" in gui_server.FEATURES
+    assert analysis.Analyses._options("exif", {}).path is None and analysis.Analyses._options("exif", {"path": ""}).path is None
+    with pytest.raises(ApiError):
+        analysis.Analyses._options("exif", {"path": 5})
+
+
+def test_no_path_reads_every_file_named_as_an_image_and_names_what_contents_found(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 17: a default path, and the files found by their contents named."""
+    contents = {"/DCIM/IMG_0001.JPG": (PHOTO, 0), "/DCIM/renamed.dat": (PHOTO, 0), "/DCIM/gone.jpg": (PHOTO, 1)}
+    session = _session(tmp_path, monkeypatch, contents)
+    every = ops.run_exif(session, types.SimpleNamespace(path=None), lambda m: None)
+    assert sorted(r["file"] for r in every.rows) == ["/DCIM/IMG_0001.JPG", "/DCIM/gone.jpg"]   # by name only
+    assert any("with no path" in n for n in every.notes)
+    under = ops.run_exif(session, types.SimpleNamespace(path=["/DCIM"]), lambda m: None)
+    found = {r["file"]: r for r in under.rows}
+    assert found["/DCIM/renamed.dat"]["note"].startswith("found by its contents")
+    assert found["/DCIM/IMG_0001.JPG"]["note"] is None or "found by its contents" not in found["/DCIM/IMG_0001.JPG"]["note"]
+    assert any("1 are images: /DCIM/renamed.dat" in n for n in under.notes)
+    assert cli.build_parser().parse_args(["exif", "d"]).path == []
+
+
+def test_a_long_walk_reports_progress_and_can_be_cancelled(tmp_path, monkeypatch):
+    """The same round: over /Users it ran more than 4 minutes with no progress, and a cancel did not stop it. The
+    walk and the reading now log, which is where a GUI job's cancel takes effect."""
+    contents = {f"/DCIM/f{i:04}.txt": (b"text", 0) for i in range(450)}
+    contents.update({f"/DCIM/p{i:03}.jpg": (PHOTO, 0) for i in range(60)})
+    session = _session(tmp_path, monkeypatch, contents)
+    said = []
+    result = ops.run_exif(session, types.SimpleNamespace(path=["/DCIM"]), said.append)
+    list(result.rows)
+    assert any(m.startswith("looking for images: 200 entries seen") for m in said)
+    assert any(m == "read 50 of 60 images" for m in said)
+
+    class Cancelled(BaseException):
+        pass
+
+    def cancel(message):
+        if message.startswith("looking for images"):
+            raise Cancelled
+    with pytest.raises(Cancelled):
+        ops.run_exif(session, types.SimpleNamespace(path=["/DCIM"]), cancel)

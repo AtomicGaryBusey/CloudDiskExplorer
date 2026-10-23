@@ -101,8 +101,8 @@ maintainer's (the project owner's) decision first.
   `docmeta.cfb_streams`; `--by-content` under a folder; all 17 renamed documents in the shadow copy's Recycle Bin
   read; upstream dissect.ole not yet told). Open: a way to read recoveries (fat-orphans, udf-history) by runs; 2. mail: (done 2026-10-23: the unused-space scan, `pstcarve`, finds
   "It's me" and three more; recipients' SMTP addresses. Not done: an encrypted PST's unused space, and a recovered
-  message's recipient rows, attachments and subnode body, which need the store's block index); 3. exif: cancel does not stop a running job ("the cancel was
-  requested and the job is still running"); 4. diff `hash: true` leaves moved rows' hash null; 5. ext-deleted:
+  message's recipient rows, attachments and subnode body, which need the store's block index); 3. (done 2026-10-23: exif logs as it goes, where a cancel takes
+  effect); 4. diff `hash: true` leaves moved rows' hash null; 5. ext-deleted:
   reused names still noisy beyond likely_name. Already listed: burns (round 17 item 4), mail from/to (17.1), exif
   and prefetch speed (17.5, 17.6), last_mounted_on "/\u0000arget", open-inner on an inner disk.
 - **The MCP server's real-world round 17 (2026-10-22; all six cases succeeded, no hallucinations; the Data Leakage
@@ -111,20 +111,18 @@ maintainer's (the project owner's) decision first.
   recipients; SMTP in place of Exchange DNs; `mail --help`); 2. usb:
   (done 2026-10-23: `portable_devices` from Windows Portable Devices, MTP phones included; EMDMgmt volumes paired
   with devices, proven or by time, and with their mounts; B4D8-5399 is E:, disk signature e221034c, rm#2. Not done:
-  Windows 10's Partition/Diagnostic event log, whose volume boot records would prove a volume serial's device); 3. logins: lastlog rows' user from /etc/passwd
-  (uid_of is applied to utmp and wtmp only); 4. a `burns` view: mastered burns from System
+  Windows 10's Partition/Diagnostic event log, whose volume boot records would prove a volume serial's device); 3. logins: (done 2026-10-23: lastlog's user from /etc/passwd); 4. a `burns` view: mastered burns from System
   event 113 (cdrom) and the DAT#####/FIL#####/POST#####.tmp staging files under Burn\Burn in the journal (NIST's
   answers Q32 and Q33: four mastered burns on 2015-03-24, event-log entries at 15:47:47, 15:56:11, 16:24:46 and
   16:41:21 local time, with their DAT/FIL/POST names; then the switch to "like a USB flash drive" at 16:53:16; the
   correction in c8e6391 was wrong and is undone). The key says event 113, but the image's System.evtx holds the four
   as cdrom event **133** (records 1412, 1416, 1425, 1428, at 19:47:47, 19:56:11, 20:24:46 and 20:41:21 UTC; the
   driver's own packet in the record's binary data carries 0x40040085, code 133), so a filter on 113 finds none: the
-  view should take 133 and say the key's 113 does not match the image; 5. prefetch: an
-  executable-name filter before parsing (232 files took about 6 minutes); 6. exif: name the files without an image
-  extension it read, progress under a large folder, a default path; 7. execution: "amcache: 0" should say Windows 7
-  has no Amcache.hve; 8. shellbags: doubled separators in `Network\10.11.11.128\\\...`; 9. reg: a way to apply
+  view should take 133 and say the key's 113 does not match the image; 5. to 8. (done 2026-10-23:
+  `prefetch --name`; exif's default path, progress, cancel and the files found by contents named; execution's
+  no-Amcache note; shellbags' UNC paths); 9. reg: a way to apply
   transaction logs whose sequence does not follow (flagged, as it can roll a hive back: spoliation-free but
-  unverified); 10. ext-deleted: a parent_dir column.
+  unverified); 10. (done 2026-10-23: ext-deleted's parent_dir).
 - **The MCP server's real-world round 16 (2026-10-22; all six cases succeeded, no hallucinations).** Done: 1. MTP
   items named (shellitems-mtp); 2. `text-logs` (Linux text logs, a syslog line's year from wtmp's boots); 3. Recycle
   Bin records only in a shadow copy; 4. BagMRU's top-level folders rooted at Desktop; 5. `reg --segment` / API

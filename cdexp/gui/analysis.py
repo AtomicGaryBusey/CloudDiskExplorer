@@ -62,7 +62,7 @@ KINDS = {
     "exif": (None, {"path": None, "format": "csv", "output": None}),
     "zipscan": (None, {"path": None, "offset": None, "length": None, "disk_offset": None, "format": "csv",
                        "output": None}),
-    "prefetch": (None, {"path": None, "files": False, "format": "csv", "output": None}),
+    "prefetch": (None, {"path": None, "files": False, "names": None, "format": "csv", "output": None}),
     "execution": (None, {"sources": None, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
@@ -323,11 +323,8 @@ class Analyses:
             path = body.get("path")
             if isinstance(path, str):
                 path = [path] if path else None
-            if not path:
-                raise ApiError(400, "path is required: an image file or a folder (a string, or a list of them)",
-                               "bad_request")
             body = dict(body, path=path)
-            opts["path"] = strings("path")
+            opts["path"] = strings("path")         # none: every file the index has named as an image
         elif kind == "zipscan":
             from .. import rawread
 
@@ -358,6 +355,9 @@ class Analyses:
             if not isinstance(body.get("files", False), bool):
                 raise ApiError(400, "files must be true or false", "bad_request")
             opts["files"] = body.get("files") is True
+            name = body.get("name")
+            body = dict(body, name=[name] if isinstance(name, str) and name else None if name == "" else name)
+            opts["names"] = strings("name")
         elif kind == "execution":
             opts["sources"] = strings("sources", set(ops.EXECUTION_SOURCES))
         elif kind == "dedup":

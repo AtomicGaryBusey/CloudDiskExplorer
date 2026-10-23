@@ -276,6 +276,12 @@ def test_the_prefetch_command(tmp_path, monkeypatch):
     one = ops.run_prefetch(session, types.SimpleNamespace(path=["/windows/prefetch/nc.exe-1a2b3c4d.pf"]),
                            lambda m: None)
     assert [r["executable"] for r in one.rows] == ["NC.EXE"]
+    read = []
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: read.append(row["path"]) or iter([contents[row["path"]]]))
+    named = ops.run_prefetch(session, types.SimpleNamespace(path=None, names=["tor*", "BAD.exe"]), lambda m: None)
+    assert [r["executable"] for r in named.rows] == ["TOR.EXE"]          # BAD.EXE was picked, and does not parse
+    assert sorted(read) == ["/Windows/Prefetch/BAD.EXE-00000002.pf", "/Windows/Prefetch/TOR.EXE-00000001.pf"]
+    assert any("1 other file(s) not read" in n for n in named.notes)     # the round 17 ask: NC.EXE never read
 
 
 def test_prefetch_counts_its_files_unless_asked_to_list_them(tmp_path, monkeypatch):
@@ -502,6 +508,14 @@ def test_the_execution_command(tmp_path, monkeypatch):
     assert amc["sha1"] == SHA1 and amc["time_is"] == "key written"
     assert any("/Users/broken/NTUSER.DAT" in n for n in result.notes)
     assert "".join(result.renderers["csv"]([amc], {})).startswith("source,path,time,time_is,")
+    assert not any("no Amcache.hve" in n for n in result.notes)
+    del contents["/Windows/AppCompat/Programs/Amcache.hve"]
+    contents["/Windows/AppCompat/Programs/RecentFileCache.bcf"] = b"\xfe\xff\xee\xff"
+    (tmp_path / "w7").mkdir()
+    win7 = ops.run_execution(_session(tmp_path / "w7", monkeypatch, contents), types.SimpleNamespace(sources=["amcache"]),
+                             lambda m: None)
+    assert list(win7.rows) == [] and win7.summary == {"amcache": 0, "problems": 0}       # the round 17 question
+    assert any("no Amcache.hve" in n and "RecentFileCache.bcf is here" in n for n in win7.notes)
     only = ops.run_execution(session, types.SimpleNamespace(sources=["shimcache"]), lambda m: None)
     assert {r["source"] for r in only.rows} == {"shimcache"} and set(only.summary) == {"shimcache", "problems"}
 
@@ -514,7 +528,11 @@ def test_cli_and_gui_registration():
     args = cli.build_parser().parse_args(["prefetch", "--format", "json", "d", "/Windows/Prefetch/X.pf"])
     assert args.path == ["/Windows/Prefetch/X.pf"] and args.func is cli.cmd_prefetch
     assert analysis.KINDS["prefetch"][0] is None and analysis.KINDS["execution"][0] is None
-    assert {"prefetch", "execution"} <= set(server.FEATURES)
+    assert {"prefetch", "execution", "prefetch-names"} <= set(server.FEATURES)
+    assert cli.build_parser().parse_args(["prefetch", "--name", "a*", "--name", "b", "d"]).names == ["a*", "b"]
+    assert analysis.Analyses._options("prefetch", {"name": "eraser*"}).names == ["eraser*"]
+    assert analysis.Analyses._options("prefetch", {"name": ["a", "b"]}).names == ["a", "b"]
+    assert analysis.Analyses._options("prefetch", {}).names is None
     opts = analysis.Analyses._options("execution", {"sources": ["amcache"]})
     assert opts.sources == ["amcache"]
     with pytest.raises(Exception):

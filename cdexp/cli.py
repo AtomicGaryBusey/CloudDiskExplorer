@@ -4696,8 +4696,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                        "when it was taken, digitized and changed, GPS latitude and longitude in "
                                        "decimal degrees, altitude, GPS time in UTC, map datum, orientation, size); "
                                        "times without an offset are the camera's local clock")
-    p.add_argument("path", nargs="+", metavar="PATH", help="an image file, or a folder for every image under it (by "
-                                                           "extension, or by its first bytes), deleted ones too")
+    p.add_argument("path", nargs="*", metavar="PATH", help="an image file, or a folder for every image under it (by "
+                                                           "extension, or by its first bytes), deleted ones too "
+                                                           "(default: every file the index has named as an image)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
@@ -4722,6 +4723,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                            "(default /Windows/Prefetch)")
     p.add_argument("--files", action="store_true",
                    help="list the files each run loaded in a files column (by default only files_total counts them)")
+    p.add_argument("--name", dest="names", action="append", metavar="GLOB",
+                   help="only executables whose name matches, any case (repeatable): NAME.EXE-HASH.pf files are "
+                        "picked by their names before any is read (e.g. --name 'eraser*' --name ccleaner64.exe)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

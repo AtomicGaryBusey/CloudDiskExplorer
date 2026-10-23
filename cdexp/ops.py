@@ -977,7 +977,14 @@ def run_exif(session, opts, log) -> Result:
 
     index = session.index
     found, missing, capped = {}, [], []
-    checks = 0
+    checks, walked, sniffed = 0, 0, set()
+    if not opts.path:       # every file the index has with an image's extension, live and deleted (no content read)
+        for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND size > 0 ORDER BY path, deleted"):
+            if exif.is_image_name(row["name"]):
+                if len(found) >= exif.MAX_EXIF_FILES:
+                    capped.append(f"more than {exif.MAX_EXIF_FILES} image files: the rest are not read")
+                    break
+                found.setdefault((row["path"], row["deleted"], row["ref"]), row)
     for path in opts.path or []:
         entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
         if not entries:
@@ -990,6 +997,9 @@ def run_exif(session, opts, log) -> Result:
         if entry["kind"] != "dir":
             continue
         for row in index.walk(entry["path"]):
+            walked += 1
+            if walked % 200 == 0:       # progress, and where a GUI job's cancel takes effect
+                log(f"looking for images: {walked} entries seen, {len(found)} image(s), {checks} read for their type")
             if row["kind"] != "file" or not row["size"] or (row["path"], row["deleted"], row["ref"]) in found:
                 continue
             if len(found) >= exif.MAX_EXIF_FILES:
@@ -1002,13 +1012,16 @@ def run_exif(session, opts, log) -> Result:
                 checks += 1
                 if files.file_type(session.volume, row)["file_type"] not in exif.IMAGE_TYPES:
                     continue
+                sniffed.add((row["path"], row["deleted"], row["ref"]))
             found[(row["path"], row["deleted"], row["ref"])] = row
     log(f"reading EXIF from {len(found)} file(s)")
     counts = {"files": len(found), "with_exif": 0, "with_gps": 0, "unreadable": 0}
     local = set()
 
     def rows():
-        for _key, row in sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+        for done, (key, row) in enumerate(sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1]))):
+            if done and done % 25 == 0:
+                log(f"read {done} of {len(found)} images")
             try:
                 fh, _, _ = files.open_entry(session.volume, row)
             except Exception as exc:
@@ -1024,7 +1037,9 @@ def run_exif(session, opts, log) -> Result:
                    "datetime_digitized": photo.datetime_digitized, "datetime": photo.datetime,
                    "latitude": photo.latitude, "longitude": photo.longitude, "altitude": photo.altitude,
                    "gps_time": photo.gps_time, "map_datum": photo.map_datum, "orientation": photo.orientation,
-                   "width": photo.width, "height": photo.height, "note": "; ".join(photo.notes) or None}
+                   "width": photo.width, "height": photo.height,
+                   "note": "; ".join((["found by its contents: its name is not an image's"] if key in sniffed else [])
+                                     + photo.notes) or None}
         result.summary.update(counts)
         result.notes.append(f"{counts['files']} file(s), {counts['with_exif']} with EXIF, {counts['with_gps']} with "
                             f"a GPS position; latitude and longitude are decimal degrees (south and west negative), "
@@ -1032,8 +1047,15 @@ def run_exif(session, opts, log) -> Result:
         if local:
             result.notes.append(f"{', '.join(sorted(local))} without an offset (OffsetTime*) are the camera's local "
                                 f"clock, in no stated zone: given without Z, not UTC")
+        if not opts.path:
+            result.notes.append("with no path: every file the index has whose name is an image's, live and deleted; "
+                                "name a folder to find images under other names too")
         if checks:
-            result.notes.append(f"{checks} file(s) without an image extension were read for their type")
+            result.notes.append(f"{checks} file(s) without an image extension were read for their type"
+                                + (f"; {len(sniffed)} are images: " + ", ".join(
+                                    cli._printable(k[0]) for k in sorted(sniffed)[:10])
+                                   + (f" and {len(sniffed) - 10} more" if len(sniffed) > 10 else "")
+                                   if sniffed else "; none is an image"))
         if checks >= exif.MAX_EXIF_TYPE_CHECKS:
             result.notes.append(f"only {exif.MAX_EXIF_TYPE_CHECKS} files without an image extension were read for "
                                 f"their type; the rest were taken by extension only")
@@ -1375,11 +1397,12 @@ def run_logins(session, opts, log) -> Result:
             if row is not None:
                 add(row)
     log(f"reading {len(found)} login record file(s)")
-    problems, counts = [], {"files": len(found), "records": 0, "uid_from_passwd": 0}
+    problems, counts = [], {"files": len(found), "records": 0, "uid_from_passwd": 0, "user_from_passwd": 0}
     uids: dict | None = None
+    names: dict = {}
 
-    def uid_of(user):
-        """A record with no uid of its own (utmp, wtmp, btmp): the uid /etc/passwd gives its user name, if one."""
+    def passwd():
+        """/etc/passwd's accounts, read once: {user name: uid}, and `names` {uid: user name}."""
         nonlocal uids
         if uids is None:
             from . import linuxusers
@@ -1391,7 +1414,17 @@ def run_logins(session, opts, log) -> Result:
             uids = {}
             for number, name in by_uid.items():
                 uids.setdefault(name, number)
-        return uids.get(user) if user else None
+                names.setdefault(number, name)
+        return uids
+
+    def uid_of(user):
+        """A record with no uid of its own (utmp, wtmp, btmp): the uid /etc/passwd gives its user name, if one."""
+        return passwd().get(user) if user else None
+
+    def user_of(uid):
+        """A lastlog record, which holds a uid and no name: the name /etc/passwd gives that uid, if one."""
+        passwd()
+        return names.get(uid)
 
     def rows():
         for path, (row, kind) in sorted(found.items()):
@@ -1416,16 +1449,21 @@ def run_logins(session, opts, log) -> Result:
                 if uid is None and rec.user and rec.type in ("USER_PROCESS", "LOGIN_PROCESS", "DEAD_PROCESS"):
                     uid = uid_of(rec.user)
                     counts["uid_from_passwd"] += uid is not None
+                user = rec.user
+                if user is None and rec.type == "LASTLOG" and uid is not None:
+                    user = user_of(uid)
+                    counts["user_from_passwd"] += user is not None
                 yield {"file": path, "record": rec.record, "type": rec.type,
-                       "time": cli._time_full(rec.time_ns) if rec.time_ns is not None else None, "user": rec.user,
+                       "time": cli._time_full(rec.time_ns) if rec.time_ns is not None else None, "user": user,
                        "uid": uid, "line": rec.line, "host": rec.host, "address": rec.address, "id": rec.id,
                        "pid": rec.pid, "session": rec.session, "exit": rec.exit, "service": rec.service,
                        "note": rec.note}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['files']} login record file(s), {counts['records']} record(s); times are UTC; "
-                            f"btmp holds failed logins; lastlog's record number is the uid; for utmp, wtmp and btmp "
-                            f"records, which hold no uid, uid is the one /etc/passwd gives the user name now")
+                            f"btmp holds failed logins; lastlog's record number is the uid, and its user the name "
+                            f"/etc/passwd gives that uid now; for utmp, wtmp and btmp records, which hold no uid, uid "
+                            f"is the one /etc/passwd gives the user name now")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 
@@ -1472,6 +1510,17 @@ def run_prefetch(session, opts, log) -> Result:
                     found.setdefault(row["path"], row)
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
+    wanted = [n.lower() for n in getattr(opts, "names", None) or []]
+    skipped = 0
+    if wanted:          # by the executable's name in the file's (NAME.EXE-HASH.pf): nothing else is read
+        import fnmatch
+
+        def executable_of(path):
+            stem = path.rsplit("/", 1)[-1]
+            stem = stem[:-3] if stem.lower().endswith(".pf") else stem
+            return stem.rsplit("-", 1)[0] if "-" in stem else stem
+        kept = {p: r for p, r in found.items() if any(fnmatch.fnmatchcase(executable_of(p).lower(), w) for w in wanted)}
+        skipped, found = len(found) - len(kept), kept
     log(f"reading {len(found)} prefetch file(s)")
     problems = []
 
@@ -1503,6 +1552,9 @@ def run_prefetch(session, opts, log) -> Result:
                             f"format's limit, so a longer name is cut short there too); "
                             + (f"files lists at most {prefetch.MAX_FILES} per prefetch file" if with_files else
                                "files_total counts the files each run loaded (--files lists them)"))
+        if wanted:
+            result.notes.append(f"only executables named {', '.join(cli._printable(n) for n in wanted)} (by the "
+                                f"prefetch file's name, before reading it): {skipped} other file(s) not read")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 
@@ -1553,6 +1605,8 @@ def run_execution(session, opts, log) -> Result:
         problems.extend(f"{cli._printable(hive_row['path'])}: {cli._printable(n)}" for n in notes)
         return found
 
+    informed: list = []
+
     def rows():
         if "userassist" in sources:
             hives, more = execution.user_hives(index)
@@ -1584,6 +1638,13 @@ def run_execution(session, opts, log) -> Result:
         if "amcache" in sources:
             hives, more = execution.amcache_hives(index)
             log(f"reading {len(hives)} Amcache.hve hive(s)")
+            if not hives:
+                recent = index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND kind = 'file' AND "
+                                          "lower(name) = 'recentfilecache.bcf' LIMIT 1").fetchone()
+                informed.append("no Amcache.hve on this volume: Windows 8 and later keep one (Windows 7 only with "
+                                "later compatibility updates), so none is usual on Windows 7 and earlier"
+                                + (f"; Windows 7's RecentFileCache.bcf is here ({cli._printable(recent['path'])}), "
+                                   f"which execution does not read" if recent else ""))
             for hive_row in hives:
                 for e in hive_of(hive_row, execution.amcache) or ():
                     yield row("amcache", e["path"], time=when(e["written"]), time_is="key written", sha1=e["sha1"],
@@ -1592,6 +1653,7 @@ def run_execution(session, opts, log) -> Result:
         result.summary.update(counts, problems=len(problems))
         result.notes.append("times are UTC; a Shimcache time is the file's last-modified time, not a run time, and "
                             "position 0 is the most recent entry; UserAssist counts what Explorer started")
+        result.notes.extend(informed)
         result.notes.extend(problems)
 
     def as_csv(rows, _summary):
@@ -2085,10 +2147,12 @@ def run_udf_history(session, opts, log) -> Result:
 
 # -- ext-deleted, ext-journal -----------------------------------------------------------------------
 
+MAX_PARENT_DIRS = 200_000        # live directories whose blocks are mapped for ext-deleted's parent_dir
+MAX_PARENT_RUNS = 4096           # and runs, and blocks per run, of each
 EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "links", "deleted", "modified",
                        "changed", "accessed", "created", "inode_in_use", "extents_zeroed", "inline_data", "names",
-                       "likely_name", "journal_copies", "earlier_size", "earlier_extents", "earlier_from", "recovery",
-                       "data_runs", "file_type", "type_mismatch", "sha256"]
+                       "likely_name", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
+                       "earlier_from", "recovery", "data_runs", "file_type", "type_mismatch", "sha256"]
 EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block", "block_type", "group", "inodes",
                        "changes", "entries"]
 MAX_NAMES_PER_INODE = 16
@@ -2152,6 +2216,9 @@ def run_ext_deleted(session, opts, log) -> Result:
     found = dict(extdeleted.scan(layout, log, notes))
     copies: dict = collections.defaultdict(list)
     names: dict = collections.defaultdict(list)
+    block_dir: dict = {}            # a directory's first block, as the journal logged it: its own inode (".")
+    dir_parent: dict = {}           # a directory inode's parent ("..")
+    dir_name: dict = {}             # a directory inode's name, and the block that named it
     txs = []
     if found:
         journal, txs = _ext_journal(fs, notes, log)
@@ -2165,8 +2232,69 @@ def run_ext_deleted(session, opts, log) -> Result:
                     for entry in decoded:
                         if entry["inode"] in found and len(names[entry["inode"]]) < MAX_COPIES_PER_INODE:
                             names[entry["inode"]].append((tx, tag.fs_block, entry))
+                    if len(block_dir) < MAX_PARENT_DIRS:
+                        own = next((e["inode"] for e in decoded[:2] if e["name"] == b"." and e["state"] == "live"), None)
+                        up = next((e["inode"] for e in decoded[:2] if e["name"] == b".." and e["state"] == "live"),
+                                  None)
+                        if own:
+                            block_dir[tag.fs_block] = own
+                            if up:
+                                dir_parent[own] = up
+                        for e in decoded:
+                            if e["type"] == "directory" and e["state"] == "live" and e["name"] not in (b".", b"..") \
+                                    and len(dir_name) < MAX_PARENT_DIRS:
+                                dir_name[e["inode"]] = (e["name"], tag.fs_block)
     bs = layout.block_size
     result = Result("ext-deleted", [(c, c.replace("_", " ")) for c in EXT_DELETED_COLUMNS], [], {})
+    owners: dict | None = None
+    live_dirs: dict = {}
+
+    def directory_of(block):
+        """The directory whose data held file system block `block`: the one the journal's copy of it names (its "."
+        entry), else the live directory whose extents hold it now; its path from the live index, or rebuilt from the
+        journal's ".." entries and names, a part it cannot place given as "(deleted directory, inode N)"."""
+        if block is None:
+            return None
+        if block in block_dir:
+            return directory_path(block_dir[block])
+        live_owners()
+        return owners.get(block)
+
+    def directory_path(inode, depth=0):
+        live_owners()
+        if inode in live_dirs:
+            return live_dirs[inode]
+        if inode == 2:
+            return "/"
+        if depth > 64 or inode not in dir_name:
+            return f"(deleted directory, inode {inode})"
+        name, block = dir_name[inode]
+        parent = dir_parent.get(inode) or block_dir.get(block)
+        above = directory_path(parent, depth + 1) if parent and parent != inode else \
+            (owners.get(block) or "(deleted directory)")
+        return f"{above.rstrip('/')}/{extdeleted.name_text(name)}"
+
+    def live_owners():
+        nonlocal owners
+        if owners is None:
+            owners = {}
+            if getattr(session, "index", None) is None:
+                return
+            rows_ = session.index.db.execute("SELECT path, ref FROM entries WHERE kind = 'dir' AND deleted = 0 AND "
+                                             "ref IS NOT NULL LIMIT ?", (MAX_PARENT_DIRS + 1,)).fetchall()
+            if len(rows_) > MAX_PARENT_DIRS:
+                notes.append(f"more than {MAX_PARENT_DIRS} directories: parent_dir is looked for in the first only")
+            for row_ in rows_[:MAX_PARENT_DIRS]:
+                live_dirs[row_["ref"]] = row_["path"]
+                try:
+                    runs = fs.get_inode(row_["ref"]).dataruns()
+                except Exception:
+                    continue
+                for start, count in runs[:MAX_PARENT_RUNS]:
+                    if start is None:
+                        continue
+                    for b in range(start, start + min(count, MAX_PARENT_RUNS)):
+                        owners.setdefault(b, row_["path"])
 
     def earlier(number, now):
         """The latest intact journal copy of the same file (same generation and type) that still gives its data."""
@@ -2230,14 +2358,18 @@ def run_ext_deleted(session, opts, log) -> Result:
             orphan = bool(dtime) and dtime <= layout.inodes_count and not now["links"]   # i_dtime is a link then
             deleted_ns = dtime * 1_000_000_000 if dtime and not orphan else None
             heard: dict = {}
-            likely, likely_ns = None, None
+            likely, likely_ns, likely_block = None, None, None
             for tx, block, entry in sorted(names.get(number, []), key=lambda n: n[0].order):
                 key = (entry["name"], block, entry["state"])
                 if key in heard or len(heard) < MAX_NAMES_PER_INODE:
                     heard.setdefault(key, []).append(tx.sequence)
                 before = tx.commit_ns is not None and deleted_ns is not None and tx.commit_ns <= deleted_ns + 1_000_000_000
                 if entry["state"] == "live" and before and (likely_ns is None or tx.commit_ns >= likely_ns):
-                    likely, likely_ns = entry["name"], tx.commit_ns
+                    likely, likely_ns, likely_block = entry["name"], tx.commit_ns, block
+            # the folder: the live directory whose data block held the likely name, else the one all its names were in
+            blocks_heard = {block for _, block, _ in names.get(number, [])}
+            parent = directory_of(likely_block) if likely_block is not None else (
+                directory_of(next(iter(blocks_heard))) if len({directory_of(b) for b in blocks_heard}) == 1 else None)
             # (A file made and removed between two commits is never live in a copy: no name is marked for it. Picking
             # the name first seen near the deletion was tried on the OSDFCon webserver and chose wrongly among the
             # gcc temporaries that reused the same inodes.)
@@ -2293,7 +2425,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                    if data else None,
                    "names": " | ".join(heard) or None,
                    "likely_name": extdeleted.name_text(likely) if likely is not None else None,
-                   "journal_copies": len(copies.get(number, [])),
+                   "parent_dir": parent, "journal_copies": len(copies.get(number, [])),
                    "earlier_size": then["size"] if then is not None else None,
                    "earlier_extents": earlier_extents,
                    "earlier_from": _tx_text(tx) if then is not None else None, "recovery": recovery,
@@ -2303,7 +2435,10 @@ def run_ext_deleted(session, opts, log) -> Result:
         result.notes.extend(dict.fromkeys(layout.notes + notes))
         result.notes.append(f"{len(found)} deleted inodes; the journal holds an earlier copy giving the data of "
                             f"{recoverable}. ext4 zeroes a deleted file's extents, the journal is a ring that keeps "
-                            f"only its last transactions, and freed blocks may have been reused: data_runs are "
+                            f"only its last transactions, and freed blocks may have been reused: parent_dir is the "
+                            f"directory whose block held the name, as the journal's copy of that block names it (its "
+                            f"\".\" entry) or else the live directory that holds the block now, its path rebuilt "
+                            f"from the journal where the directory is gone; data_runs are "
                             f"volume byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}")
 
     def as_csv(rows, _summary):

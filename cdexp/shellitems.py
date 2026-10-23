@@ -816,11 +816,12 @@ def _extensions(entry: SHITEM, item_buf, size: int) -> None:
 
 
 def path_of(items) -> str:
-    """The items' names as a Windows path."""
+    """The items' names as a Windows path. A network share's item is named by its UNC path (\\\\server\\share),
+    a path of its own: it starts the path again, rather than joining the shell's Network\\server above it."""
     names = [item.name for item in items]
     path = ""
     for name in names:
-        if not path:
+        if not path or (isinstance(name, str) and name.startswith("\\\\")):
             path = name
         elif path.endswith("\\"):
             path += name

@@ -5,6 +5,21 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Quick fixes from the MCP server's round 17
+- **Added:** `ext-deleted`'s `parent_dir`: the folder a deleted file's name was in, from the journal's copy of the
+  directory block (its `.` entry) or the live directory holding the block, a deleted directory's path rebuilt from
+  the journal's `..` entries and names. On the OSDFCon 2019 webserver 1,374 of 1,799 likely names get one.
+- **Added:** `prefetch --name GLOB` (API `name`, feature `prefetch-names`): only matching executables, picked by the
+  files' names before any is read.
+- **Changed:** `exif` takes no path for every file named as an image; logs progress while it searches folders and
+  reads images, which is where a GUI job's cancel takes effect (a cancel had not stopped a long run); names the
+  files it found by their contents (feature `exif-default-path`).
+- **Changed:** `logins` gives a lastlog row's user, from /etc/passwd by its uid.
+- **Changed:** `execution` says when a volume has no Amcache.hve (usual on Windows 7), and names Windows 7's
+  RecentFileCache.bcf when it is there.
+- **Fixed:** a network share's shellbag path was `Network\server\\\server\share\...`: the share's UNC name now
+  starts the path (`\\server\share\...`).
+
 ### mail: messages recovered from a PST or OST's unused space
 - **Added:** `mail` searches a PST or OST's bytes for the property blocks of messages no folder points to
   (`cdexp/pstcarve.py`): zlib-compressed blocks (Outlook 2013's OST, version 36) and blocks as stored, each decoded

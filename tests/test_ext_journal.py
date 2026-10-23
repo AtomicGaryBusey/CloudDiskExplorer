@@ -431,3 +431,21 @@ def test_names_are_in_journal_order_with_the_likely_one_marked():
     assert "notes.txt [likely its name when deleted] (dir block" in row["names"]
     row = _run(_deleted_image(journal=False)[0], "ext-deleted")[0][0]
     assert row["likely_name"] is None
+
+
+def test_parent_dir_names_the_folder_the_name_was_in(tmp_path):
+    """The cdexp MCP server's round 17: a deleted file's folder. The journal's copy of the directory block names
+    its directory (its "." entry); the live index gives that directory's path."""
+    from cdexp.index import Index
+
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 2, 0), ("/home", "/", "home", "dir", 0, fs.get("/home").inum, 0),
+                ("/home/alice", "/home", "alice", "dir", 0, fs.get("/home/alice").inum, 0)])
+    ix._finish({})
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ext", fs=fs), index=ix)
+    row = list(ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True), lambda *_: None).rows)[0]
+    assert (row["likely_name"], row["parent_dir"]) == ("notes.txt", "/home/alice")
+    assert _run(_deleted_image(journal=False)[0], "ext-deleted")[0][0]["parent_dir"] is None
