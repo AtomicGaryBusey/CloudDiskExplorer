@@ -125,7 +125,8 @@ class Journal:
     # -- the walk ------------------------------------------------------------------------------------------------
 
     def _headers(self, log=None):
-        """{journal block: (type, sequence, the block's bytes for descriptors and revokes, commit time)}."""
+        """{journal block: (type, sequence, commit time)}. No block's bytes are kept: a journal whose every block is
+        a header would otherwise be held in memory whole; descriptors and revokes are read again when parsed."""
         found = {}
         bs = self.block_size
         per = max(1, READ_CHUNK // bs)
@@ -139,12 +140,11 @@ class Journal:
                 magic, kind, seq = struct.unpack_from(">III", data, i * bs)
                 if magic != MAGIC or kind not in (DESCRIPTOR, COMMIT, REVOKE):
                     continue
-                block = data[i * bs:(i + 1) * bs]
                 ns = None
                 if kind == COMMIT:
-                    seconds, nanos = struct.unpack_from(">QI", block, 0x30)
+                    seconds, nanos = struct.unpack_from(">QI", data, i * bs + 0x30)
                     ns = seconds * 1_000_000_000 + min(nanos, 999_999_999) if seconds else None
-                found[start + i] = (kind, seq, block if kind != COMMIT else None, ns)
+                found[start + i] = (kind, seq, ns)
             if len(data) < n * bs:
                 self.notes.append(f"the journal ends at block {start + len(data) // bs}, before its stated length")
                 break
@@ -182,7 +182,7 @@ class Journal:
         txs: dict[int, Transaction] = {}
         tags_total = revoked_total = 0
         for number in positions:
-            kind, seq, block, ns = headers[number]
+            kind, seq, ns = headers[number]
             tx = txs.get(seq)
             if tx is None:
                 if len(txs) >= MAX_TRANSACTIONS:
@@ -192,7 +192,7 @@ class Journal:
                 tx = txs[seq] = Transaction(seq, order - (1 << 32) if order >= 1 << 31 else order)
             if kind == DESCRIPTOR:
                 tx.descriptors.append(number)
-                tags = self._tags(number, block)
+                tags = self._tags(number, self.block(number)) if tags_total < MAX_TAGS else []
                 if tags_total + len(tags) > MAX_TAGS:
                     self.notes.append(f"more than {MAX_TAGS} logged blocks: the rest are not read")
                     tags = tags[:max(0, MAX_TAGS - tags_total)]
@@ -201,7 +201,8 @@ class Journal:
                     tag.overwritten = tag.journal_block in headers
                 tx.tags.extend(tags)
             elif kind == REVOKE:
-                records = self._revoked(block)[:max(0, MAX_REVOKED - revoked_total)]
+                records = self._revoked(self.block(number))[:max(0, MAX_REVOKED - revoked_total)] \
+                    if revoked_total < MAX_REVOKED else []
                 revoked_total += len(records)
                 tx.revoke_blocks.append(number)
                 tx.revoked.extend(records)

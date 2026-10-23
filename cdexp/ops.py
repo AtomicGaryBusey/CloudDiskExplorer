@@ -1574,6 +1574,9 @@ EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block
 MAX_NAMES_PER_INODE = 16
 MAX_COPIES_PER_INODE = 256
 MAX_BITMAP_CHECKS = 1 << 20
+# Over the whole scan: crafted inodes can all point at the same large extents, so per-inode caps alone don't bound it.
+MAX_TOTAL_BITMAP_CHECKS = 1 << 26
+MAX_TOTAL_HASHED = 4 << 30        # bytes read for sha256 and file_type
 
 
 def _ext_time(ns) -> str | None:
@@ -1654,6 +1657,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                 return tx, inode
         return None, None
 
+    budget = {"checks": MAX_TOTAL_BITMAP_CHECKS, "bytes": MAX_TOTAL_HASHED}
+
     def recover(inode, tree_notes):
         """(recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous)."""
         extents = extdeleted.extents(inode, layout.read_block, tree_notes)
@@ -1664,9 +1669,10 @@ def run_ext_deleted(session, opts, log) -> Result:
             if logical * bs != position or uninit:
                 whole = False
             for b in range(block, block + count):
-                if checked >= MAX_BITMAP_CHECKS:
+                if checked >= MAX_BITMAP_CHECKS or budget["checks"] <= 0:
                     break
                 checked += 1
+                budget["checks"] -= 1
                 if layout.block_in_use(b) is not False:
                     in_use += 1
             total += count
@@ -1729,7 +1735,10 @@ def run_ext_deleted(session, opts, log) -> Result:
             else:
                 recovery = "not recoverable: the inode's extents are zeroed and the journal holds no copy of it"
             size = then["size"] if then is not None and not current else now["size"]
-            if runs and not data:
+            if runs and not data and size > budget["bytes"]:
+                recovery += f"; not hashed or typed: the scan's {MAX_TOTAL_HASHED >> 30} GiB for that is used up"
+            elif runs and not data:
+                budget["bytes"] -= size
                 read, pieces = filetype.runs_reader(layout.fh, runs, size)
                 kind = filetype.describe(name, read, size)
                 if hashing:

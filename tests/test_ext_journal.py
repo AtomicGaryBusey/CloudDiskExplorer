@@ -386,3 +386,23 @@ def test_cli_and_gui_kinds(env, tmp_path, capsys):
     assert analysis.KINDS["ext-deleted"][0] == ("ext",) and "ext-journal" in analysis.KINDS
     assert {"ext-deleted", "ext-journal"} <= set(server.FEATURES)
 
+
+
+# -- bounds over the whole scan (security review) ------------------------------------------------------------------
+
+def test_header_blocks_are_not_held_in_memory():
+    data, _ = _deleted_image()
+    journal = jbd2.Journal(_fs(data).journal.fh)
+    headers = journal._headers()
+    assert headers and all(not isinstance(v, (bytes, bytearray)) for h in headers.values() for v in h)
+    assert [len(t.tags) for t in journal.transactions()] == [2]      # descriptors are read again when parsed
+
+
+def test_hashing_and_bitmap_checks_have_a_budget_for_the_whole_scan(monkeypatch):
+    data, facts = _deleted_image()
+    monkeypatch.setattr(ops, "MAX_TOTAL_HASHED", 1)
+    row = _run(data, "ext-deleted")[0][0]
+    assert "not hashed or typed" in row["recovery"] and row["sha256"] is None
+    monkeypatch.setattr(ops, "MAX_TOTAL_BITMAP_CHECKS", 0)
+    row = _run(data, "ext-deleted")[0][0]
+    assert "only the first 0 checked against the block bitmap" in row["recovery"]
