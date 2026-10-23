@@ -74,15 +74,12 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
-- **The MCP server's real-world round 16 (2026-10-22; all six cases succeeded, no hallucinations).** Most useful
-  first: 1. shellbags: MTP items (`<MTP_VOLUME>\<MTP_FILE_ENTRY>`) named, as the Windows 10 agent decoded DCIM\Camera
-  by hand; 2. Linux text logs (auth.log, syslog, Apache access logs): year-less local times to UTC with the volume's
-  zone, the year from the file's mtime or rotation; 3. recycle-bin: `$I` records only in a shadow copy (the Data
-  Leakage PC's $IT12FO0); 4. shellbags: Desktop-rooted items (`S data\Secret Project Data\...` without its Desktop
-  root); 5. registry keys whose names hold "/" (Java prefs' ipscan): a `segments` list or an escaped form in the reg
-  route; 6. small: logins' uid null on wtmp USER_PROCESS rows; a note that prefetch names stop at 29 characters (the
-  format's limit); progress during a long prefetch run; system's Uninstall subkeys with no DisplayName counted; an
-  OLE property-set reader (SummaryInformation: Author, Last Saved By, times).
+- **The MCP server's real-world round 16 (2026-10-22; all six cases succeeded, no hallucinations).** Done: 1. MTP
+  items named (shellitems-mtp); 2. `text-logs` (Linux text logs, a syslog line's year from wtmp's boots); 3. Recycle
+  Bin records only in a shadow copy; 4. BagMRU's top-level folders rooted at Desktop; 5. `reg --segment` / API
+  `segments` for keys whose names hold "/"; 6. logins' uid from /etc/passwd, prefetch progress and its 29-character
+  note, system's `programs_unnamed`, and `doc-meta` (OLE property sets and OOXML docProps). Left: control panel and
+  CD-burning shell items unnamed.
 - **The MCP server's real-world round 15 (2026-10-22; linux-webserver and Data Leakage PC, both better: ext-deleted
   put the attack's cleanup on the timeline, mail found spy.conspirator@nist.gov).** Done: 1. mail bodies from HTML
   and RTF, `--bodies`; 2. a journal name filter keeps renamed files' new names; 3. journal `--closes-only`; 4.
