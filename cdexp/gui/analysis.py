@@ -49,7 +49,7 @@ KINDS = {
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"format": "csv", "output": None}),
     "logins": (None, {"path": None, "format": "csv", "output": None}),
-    "doc-meta": (None, {"path": None, "by_content": False, "format": "csv", "output": None}),
+    "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "format": "csv", "output": None}),
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "format": "csv", "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "sort": "record",
                     "format": "csv", "output": None}),
@@ -319,6 +319,9 @@ class Analyses:
                     raise ApiError(400, "by_content reads the first bytes of every file under the folders named: "
                                         "give a path", "bad_request")
                 opts["by_content"] = body.get("by_content") is True
+                if not isinstance(body.get("recovered", False), bool):
+                    raise ApiError(400, "recovered must be true or false", "bad_request")
+                opts["recovered"] = body.get("recovered") is True
         elif kind == "exif":
             path = body.get("path")
             if isinstance(path, str):

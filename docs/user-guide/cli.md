@@ -1637,7 +1637,7 @@ within 0.11 s after the moment of each delete.
 List what Office documents say about themselves: who wrote them and when.
 
 ```
-cdexp doc-meta [-v LABEL] [--by-content] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp doc-meta [-v LABEL] [--by-content] [--recovered] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every Office document the index has, live and deleted (`.doc`, `.xls`, `.ppt`, their template
@@ -1660,6 +1660,15 @@ One row per document: `file`, `deleted`, `format` (`OLE` or `OOXML`), `title`, `
 `created`, `last_saved`, `last_printed` (UTC), `editing_time` (the total time it was open for editing), `revision`,
 `application`, `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`,
 `category`, and `note`.
+
+`--recovered` also reads the documents the volume's recovery finds, which exist only as data runs: it runs
+[`fat-orphans`](#fat-orphans) on FAT and exFAT, [`udf-history`](#udf-history) on UDF and
+[`ext-deleted`](#ext-deleted) on ext, takes the recovered files whose first bytes are an OLE file's or a zip's, and
+reads each from its runs through the volume (`deleted` true; `note` names the recovery and the runs). A PATH keeps
+those under it. On NTFS, deleted files are in the index already, so it adds nothing. On the Data Leakage case's
+burned CD (rm#3), `udf-history` recovers 17 files from earlier versions of the disc's directories, all Office
+documents, and `doc-meta --recovered` reads all 17; on the reformatted USB stick (rm#2) `fat-orphans` recovers 18
+files and 17 of them are the same documents.
 
 An Office 97-2003 file is an OLE compound file, read by dissect.ole or, where it cannot open one, by cdexp's own
 reader of Microsoft's [MS-CFB] (dissect.ole fails on a file with no mini FAT, which Office writes when every stream is

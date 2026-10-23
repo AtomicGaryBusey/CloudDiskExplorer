@@ -78,7 +78,7 @@ maintainer's (the project owner's) decision first.
   678a23d, 1282a71 and f0b1ecb; 6 of 6 succeeded, no hallucinations in about 190 claims. DL PC: all four burns found
   blind from cdrom event 133, 17 of 17 renamed documents typed through the shadow copy; Hacking Case: IP and MAC;
   rm#3's 16 unread sectors match the key's read-error list; Win10: the LG Q7 and its serial from 959f94f).** Ranked:
-  1. doc-meta over runs, for recovered files (round 18, 21). 2. prefetch: (done 2026-10-23: each file logged, in the GUI's
+  1. (done 2026-10-23: `doc-meta --recovered`). 2. prefetch: (done 2026-10-23: each file logged, in the GUI's
   progress form) and perhaps a filter beyond name globs; exif ran 8+
   min on /Users/John Doe before f0b1ecb, and usb took 103 s while both ran. 3. journal: (done 2026-10-23: not a reused record; the path is
   the journal's own, and two files had it at once: `file_now` tells them apart). 4. ext-deleted times per earlier
@@ -86,8 +86,7 @@ maintainer's (the project owner's) decision first.
   for a UDF deleted folder's contents. 8. doc-meta for PDFs.
 - **The MCP server's real-world round 21 (2026-10-23; 6 of 6 succeeded, no hallucinations; it caught an eval
   leak).** 1. (done: `lnk`'s note named a case's volume label; no string outside docstrings and comments names a
-  case now, and a test keeps it so; the MCP server stripped its own). 2. doc-meta on recovered byte ranges
-  (fat-orphans, udf-history rows by runs): rm#3's documents are only recoverable, so `by_content` gave 0 rows. 3. a
+  case now, and a test keeps it so; the MCP server stripped its own). 2. (done 2026-10-23: doc-meta --recovered; rm#3's 17 read). 3. a
   ctime filter on `find` (inode change / MFT entry modified: `changed_after`). 4. a warning when a guest's clock jumps
   at boot (the usb-drive-diff agent found the VM's clock about 3 h fast by itself). 5. (done: MTP/WPD devices in
   `usb`). 6. udf-history detail per file version. Also (done): evtx's dirty-header note once, not per file.
@@ -109,7 +108,7 @@ maintainer's (the project owner's) decision first.
   messages; data-leakage: doc-meta reported all 17 documents; burns not answered).** New, most useful
   first: 1. doc-meta: (done 2026-10-23: OLE files with no mini FAT, which dissect.ole 3.x cannot open, read by
   `docmeta.cfb_streams`; `--by-content` under a folder; all 17 renamed documents in the shadow copy's Recycle Bin
-  read; upstream dissect.ole not yet told). Open: a way to read recoveries (fat-orphans, udf-history) by runs; 2. mail: (done 2026-10-23: the unused-space scan, `pstcarve`, finds
+  read; upstream dissect.ole not yet told). (done too: `--recovered` reads fat-orphans, udf-history and ext-deleted recoveries); 2. mail: (done 2026-10-23: the unused-space scan, `pstcarve`, finds
   "It's me" and three more; recipients' SMTP addresses. Not done: an encrypted PST's unused space, and a recovered
   message's recipient rows, attachments and subnode body, which need the store's block index); 3. (done 2026-10-23: exif logs as it goes, where a cancel takes
   effect); 4. diff `hash: true` leaves moved rows' hash null; 5. ext-deleted:

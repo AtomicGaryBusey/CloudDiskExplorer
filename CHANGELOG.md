@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### doc-meta: documents that exist only as recovered data
+- **Added:** `doc-meta --recovered` (API `recovered`, feature `doc-meta-recovered`): runs the volume's recovery
+  (fat-orphans on FAT and exFAT, udf-history on UDF, ext-deleted on ext) and reads each recovered document from its
+  data runs. The Data Leakage case's burned CD (rm#3) and reformatted USB stick (rm#2) hold 17 deleted Office
+  documents each; doc-meta read none of them before and reads all 17 now (the cdexp MCP server's rounds 18, 21,
+  22).
+
 ### journal: which of two files with one path is still there
 - **Added:** `journal`'s `file_now` (NTFS): whether the record's own file (its MFT segment and sequence) is on the
   volume now, or deleted with its MFT record free or holding another file. A record's path is the journal's, so

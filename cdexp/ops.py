@@ -1202,7 +1202,14 @@ def run_doc_meta(session, opts, log) -> Result:
                 sniffed.add(key)
             else:
                 del found[key]
+    recovered = recovered_documents(session, opts, log) if getattr(opts, "recovered", False) else None
     log(f"reading {len(found)} document(s)")
+
+    def meta_row(path, deleted, meta, note):
+        return {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-1]},
+                **{k: (_ns_text(v) if k in ("created", "last_saved", "last_printed") and isinstance(v, int) else v)
+                   for k, v in meta.items() if k in DOC_META_COLUMNS},
+                "note": note}
 
     def rows(result):
         read = zips = 0
@@ -1218,11 +1225,29 @@ def run_doc_meta(session, opts, log) -> Result:
                 meta, note = {}, "not read: a zip file with no [Content_Types].xml, not an OOXML package"
             except Exception as exc:
                 meta, note = {}, f"not read: {str(exc)[:200]}"
-            yield {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-1]},
-                   **{k: (_ns_text(v) if k in ("created", "last_saved", "last_printed") and isinstance(v, int) else v)
-                      for k, v in meta.items() if k in DOC_META_COLUMNS},
-                   "note": note}
+            yield meta_row(path, deleted, meta, note)
+        recovered_read = recovered_listed = 0
+        for item in (recovered or {}).get("items", []):
+            where = f"recovered by {item['source']} from its data runs ({item['runs_text']})"
+            try:
+                meta = docmeta.read(item["read"]())
+                recovered_read += 1
+                note = where
+            except docmeta.NotOOXML:
+                continue                            # a zip that is not a document
+            except Exception as exc:
+                meta, note = {}, f"{where}; not read: {str(exc)[:200]}"
+            recovered_listed += 1
+            yield meta_row(item["path"], True, meta, note)
         result.summary.update(documents=len(found) - zips, read=read)
+        if recovered is not None:
+            result.summary.update(recovered=recovered_listed, recovered_read=recovered_read)
+            if "source" in recovered:
+                result.notes.append(f"{recovered_listed} document(s) among the files {recovered['source']} recovers "
+                                    f"({recovered['checked']} looked at by their first bytes), {recovered_read} read "
+                                    f"from their data runs; a recovered file's runs may hold other data since, which "
+                                    f"its reading shows")
+            result.notes.extend(recovered["notes"])
         if by_content:
             result.summary["by_content"] = len(sniffed) - zips
             result.notes.append(f"{len(sniffed) - zips} document(s) found by their contents under names that are not "
@@ -1238,6 +1263,67 @@ def run_doc_meta(session, opts, log) -> Result:
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
 
     return _simple_result("doc-meta", DOC_META_COLUMNS, rows)
+
+
+MAX_RECOVERED_CHECKS = 20_000   # recovered files whose first bytes doc-meta reads for a document's
+
+
+def recovered_documents(session, opts, log) -> dict:
+    """{"items": [...], "notes": [...]}: the documents the volume's own recovery finds (fat-orphans on FAT and exFAT,
+    udf-history on UDF, ext-deleted on ext), each a file whose first bytes are an OLE file's or a zip's, read from
+    its data runs (volume byte ranges) through the volume."""
+    import argparse
+
+    from . import docmeta, filetype
+
+    fs_type = session.volume.fs_type
+    runner = {"fat": ("fat-orphans", run_fat_orphans), "exfat": ("fat-orphans", run_fat_orphans),
+              "udf": ("udf-history", run_udf_history), "ext": ("ext-deleted", run_ext_deleted)}.get(fs_type)
+    if runner is None:
+        return {"items": [], "notes": [f"--recovered reads what fat-orphans, udf-history and ext-deleted recover (FAT, "
+                                       f"exFAT, UDF, ext); on {fs_type} deleted documents are in the index already"]}
+    source, run = runner
+    log(f"recovering deleted files with {source}")
+    result = run(session, argparse.Namespace(no_hash=True, extract=None), log)
+    wanted = [p.rstrip("/").lower() + "/" for p in (opts.path or [])]
+    items, checked, capped = [], 0, False
+    fh = session.volume.fh
+    for row in result.rows:
+        runs_text = row.get("data_runs")
+        size = row.get("size")
+        if not runs_text or not size:
+            continue
+        if source == "ext-deleted":
+            name = row.get("likely_name") or f"(inode {row['inode']})"
+            path = f"{(row.get('parent_dir') or '(folder unknown)').rstrip('/')}/{name}"
+        else:
+            path = row.get("path") or row.get("name") or "(no name)"
+        if wanted and not any(path.lower().startswith(w) or path.lower() + "/" == w for w in wanted):
+            continue
+        if checked >= MAX_RECOVERED_CHECKS:
+            capped = True
+            break
+        checked += 1
+        try:
+            runs = [(int(a), int(b)) for a, b in (part.split("+") for part in runs_text.split(";"))]
+        except ValueError:
+            continue
+        read, _ = filetype.runs_reader(fh, runs, size)
+        try:
+            head = read(0, 8)
+        except Exception:
+            continue
+        if head != docmeta.OLE_MAGIC and head[:4] != b"PK\x03\x04":
+            continue
+        if size > docmeta.MAX_FILE:
+            items.append({"path": path, "source": source, "runs_text": runs_text,
+                          "read": lambda size=size: (_ for _ in ()).throw(
+                              ValueError(f"{size} bytes, larger than {docmeta.MAX_FILE}"))})
+            continue
+        items.append({"path": path, "source": source, "runs_text": runs_text,
+                      "read": lambda read=read, size=size: read(0, size)})
+    notes = [f"more than {MAX_RECOVERED_CHECKS} recovered files: the rest were not looked at"] if capped else []
+    return {"items": items, "notes": notes, "source": source, "checked": checked}
 
 
 TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "year_from", "kind", "host", "program", "pid", "address",

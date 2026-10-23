@@ -294,3 +294,47 @@ def test_a_fat_larger_than_the_file_or_naming_a_sector_twice_is_refused():
     struct.pack_into("<I", data, 0x50, fat_sector)          # the header's second FAT slot repeats the first
     with pytest.raises(ValueError, match="twice"):
         docmeta.cfb_streams(bytes(data), WANTED)
+
+
+def test_recovered_documents_are_read_from_their_data_runs(monkeypatch):
+    """The cdexp MCP server's rounds 18, 21 and 22: doc-meta could not read what fat-orphans, udf-history and
+    ext-deleted recover, which exists only as data runs. --recovered runs the volume's recovery and reads each
+    document from its runs (the burned CD's 17 documents, which udf-history recovers, were the real check)."""
+    ole = compound_file({"\x05SummaryInformation": _summary()}, mini=False)
+    plain = io.BytesIO()
+    with zipfile.ZipFile(plain, "w") as package:
+        package.writestr("a.txt", "x")
+    pieces = [ole, _ooxml(), plain.getvalue(), b"\x89PNG\r\n\x1a\n" + bytes(100)]
+    volume, rows = b"", []
+    for i, data in enumerate(pieces):
+        half = len(data) // 2
+        first, second = len(volume) + 512, len(volume) + 512 + half + 4096       # in two runs, a gap between
+        volume += bytes(512) + data[:half] + bytes(4096) + data[half:]
+        rows.append({"path": f"/tr/file{i}.txt", "size": len(data), "data_runs": f"{first}+{half};{second}+{len(data) - half}"})
+    rows.append({"path": "/tr/none", "size": 10, "data_runs": None})
+    monkeypatch.setattr(ops, "run_udf_history", lambda session, opts, log: types.SimpleNamespace(rows=iter(rows)))
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({}, []))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="udf", fh=io.BytesIO(volume)))
+    result = ops.run_doc_meta(session, types.SimpleNamespace(path=None, recovered=True), lambda m: None)
+    found = {r["file"]: r for r in result.rows}
+    assert set(found) == {"/tr/file0.txt", "/tr/file1.txt"}                  # not the plain zip, nor the picture
+    assert (found["/tr/file0.txt"]["format"], found["/tr/file0.txt"]["author"]) == ("OLE", "company")
+    assert found["/tr/file1.txt"]["company"] == "company" and found["/tr/file1.txt"]["deleted"] is True
+    assert found["/tr/file0.txt"]["note"].startswith("recovered by udf-history from its data runs (")
+    assert result.summary["recovered"] == 2 and result.summary["recovered_read"] == 2
+    assert any(n.startswith("2 document(s) among the files udf-history recovers (4 looked at") for n in result.notes)
+    under = ops.run_doc_meta(session, types.SimpleNamespace(path=["/elsewhere"], recovered=True), lambda m: None)
+    assert list(under.rows) == []
+    ntfs = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fh=None))
+    result = ops.run_doc_meta(ntfs, types.SimpleNamespace(path=None, recovered=True), lambda m: None)
+    assert list(result.rows) == [] and any("in the index already" in n for n in result.notes)
+
+
+def test_the_api_takes_recovered():
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    assert analysis.Analyses._options("doc-meta", {"recovered": True}).recovered is True
+    assert analysis.Analyses._options("doc-meta", {}).recovered is False
+    with pytest.raises(ApiError):
+        analysis.Analyses._options("doc-meta", {"recovered": "yes"})

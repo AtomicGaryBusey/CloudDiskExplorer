@@ -4619,6 +4619,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="under the folders named, also read files whose names are not a document's but whose first "
                         "bytes are an OLE file's or an OOXML package's (a document renamed .txt or .avi); reads the "
                         "first bytes of every file there")
+    p.add_argument("--recovered", action="store_true",
+                   help="also read the documents the volume's recovery finds from their data runs: fat-orphans on "
+                        "FAT and exFAT, udf-history on UDF, ext-deleted on ext (a PATH keeps those under it)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
