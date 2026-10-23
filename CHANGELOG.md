@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### system, prefetch: small things from the cdexp MCP server's round 16
+- **Added:** `system`'s `programs_unnamed` counts the Uninstall subkeys with no DisplayName (they were in `notes`
+  only). `prefetch` logs its progress every 25 files, and its note says an executable's name stops at 29 characters
+  because the format keeps no more.
+
 ### logins: a wtmp login's uid from /etc/passwd
 - **Changed:** utmp, wtmp and btmp records hold no uid; their rows now take it from the volume's /etc/passwd by
   user name (the cdexp MCP server's round 16: uid was null on wtmp USER_PROCESS rows). The summary counts them. On

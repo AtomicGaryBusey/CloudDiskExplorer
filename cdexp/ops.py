@@ -1222,7 +1222,9 @@ def run_prefetch(session, opts, log) -> Result:
 
     with_files = bool(getattr(opts, "files", False))
     def rows():
-        for path, row in sorted(found.items()):
+        for done, (path, row) in enumerate(sorted(found.items())):
+            if done and done % 25 == 0:
+                log(f"{done} of {len(found)} prefetch files read")
             if (row["size"] or 0) > prefetch.MAX_PF:
                 problems.append(f"{cli._printable(path)}: {row['size']} bytes, larger than {prefetch.MAX_PF}; not read")
                 continue
@@ -1242,7 +1244,8 @@ def run_prefetch(session, opts, log) -> Result:
                    "note": "; ".join(pf.notes) or None}
         result.summary.update(files=len(found), unreadable=len(problems))
         result.notes.append(f"{len(found)} prefetch file(s); times are UTC; run_times holds up to 8 (Windows 8 on), "
-                            f"most recent first; "
+                            f"most recent first; executable is as the file holds it, at most 29 characters (the "
+                            f"format's limit, so a longer name is cut short there too); "
                             + (f"files lists at most {prefetch.MAX_FILES} per prefetch file" if with_files else
                                "files_total counts the files each run loaded (--files lists them)"))
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)

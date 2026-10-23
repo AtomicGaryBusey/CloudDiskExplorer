@@ -420,6 +420,7 @@ def test_system_summary_shutdown_and_programs():
     zip_ = programs["7-Zip 9.20"]
     assert zip_["wow64"] and zip_["key"] == "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\7-Zip"
     assert zip_["install_date"] is None                  # a REG_DWORD, not the string Windows' list reads
+    assert found["programs_unnamed"] == 2          # (the cdexp MCP server's round 16 asked for the count)
     assert found["notes"] == ["2 subkeys of Microsoft\\Windows\\CurrentVersion\\Uninstall have no DisplayName "
                               "(updates, components): not listed"]
 

@@ -814,8 +814,8 @@ The values in the first block come from `key` in the SOFTWARE hive, `shutdown_ti
 SYSTEM hive; a value that is missing, or not of the type Windows writes, is `null` (a note says so for the times).
 `install_date` is `InstallDate` and `install_time` is `InstallTime` (Windows 10 and later), both ns since 1970, UTC.
 A program's `install_date` is the string its installer wrote, as written (usually `YYYYMMDD`); `written` is the key's
-last-write time; `wow64` is true for programs under `WOW6432Node`. Subkeys with no `DisplayName` are counted in
-`notes`, not listed; at most 10,000 programs are listed, with a note when there were more.
+last-write time; `wow64` is true for programs under `WOW6432Node`. Subkeys with no `DisplayName` (updates,
+components) are not listed: `programs_unnamed` counts them, and `notes` says so per key; at most 10,000 programs are listed, with a note when there were more.
 
 A SYSTEM hive that cannot be read gives `system_error`; the SOFTWARE hive's findings are still shown. Without one,
 `control_set`, `shutdown_key` and `shutdown_time` are `null`.

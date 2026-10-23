@@ -455,10 +455,10 @@ def _shutdown(system) -> dict:
     return found
 
 
-def _programs(software) -> tuple[list[dict], list[str]]:
-    """The installed programs in the Uninstall keys: (programs, notes). A subkey with no DisplayName (an update, a
-    component, a leftover) is counted, not listed, as Windows' own list leaves it out."""
-    programs, notes = [], []
+def _programs(software) -> tuple[list[dict], list[str], int]:
+    """The installed programs in the Uninstall keys: (programs, notes, subkeys with no DisplayName). Such a subkey (an
+    update, a component, a leftover) is counted, not listed, as Windows' own list leaves it out."""
+    programs, notes, unnamed_total = [], [], 0
     for base in UNINSTALL:
         key = _open(software, base)
         unnamed = 0
@@ -475,7 +475,7 @@ def _programs(software) -> tuple[list[dict], list[str]]:
                 continue
             if len(programs) >= MAX_PROGRAMS:
                 notes.append(f"more than {MAX_PROGRAMS} installed programs: only the first {MAX_PROGRAMS} are listed")
-                return programs, notes
+                return programs, notes, unnamed_total + unnamed
             date = values.get("InstallDate")
             programs.append({"name": name, "version": _text(values, "DisplayVersion"),
                              "publisher": _text(values, "Publisher"),
@@ -485,7 +485,8 @@ def _programs(software) -> tuple[list[dict], list[str]]:
                              "wow64": base.startswith("WOW6432Node")})
         if unnamed:
             notes.append(f"{unnamed} subkeys of {base} have no DisplayName (updates, components): not listed")
-    return programs, notes
+        unnamed_total += unnamed
+    return programs, notes, unnamed_total
 
 
 def summary(software, system=None) -> dict:
@@ -527,7 +528,7 @@ def summary(software, system=None) -> dict:
     else:
         found.update(control_set=None, shutdown_key=None, shutdown_time=None)
         found["notes"].append("no SYSTEM hive read: last shutdown not shown")
-    found["programs"], notes = _programs(software)
+    found["programs"], notes, found["programs_unnamed"] = _programs(software)
     found["notes"] += notes
     return found
 
