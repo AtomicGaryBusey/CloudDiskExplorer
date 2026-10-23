@@ -1217,6 +1217,26 @@ def run_doc_meta(session, opts, log) -> Result:
                    for k, v in meta.items() if k in DOC_META_COLUMNS},
                 "note": note}
 
+    owners: dict = {}
+
+    def reused(row) -> str | None:
+        """A deleted FAT or exFAT document whose clusters are in use again: which live files hold them now."""
+        extra = cli._ntfs_extra(row)
+        state = extra.get("fat_deleted") or extra.get("exfat_deleted") or {}
+        if "in use again" not in str(state.get("contents") or ""):
+            return None
+        if "table" not in owners:                   # built once, for every such document
+            from . import owner
+
+            try:
+                owners["table"] = owner.build(session.volume, session.index, log)
+            except Exception:
+                owners["table"] = None
+        held = cli._held_now(session, row, state.get("cluster"), owners["table"]) if owners["table"] is not None \
+            else None
+        return f"its clusters held now by {held}" if held else \
+            "its clusters in use again by data no indexed file holds (an orphaned directory's file, or metadata)"
+
     def rows(result):
         read = zips = 0
         for (path, deleted), row in sorted(found.items()):
@@ -1233,6 +1253,8 @@ def run_doc_meta(session, opts, log) -> Result:
                 meta, note = {}, f"not read: {str(exc)[:200]}"
             if meta.get("pdf_note"):
                 note = "; ".join(filter(None, [note, meta.pop("pdf_note")]))
+            if deleted:
+                note = "; ".join(filter(None, [note, reused(row)]))
             yield meta_row(path, deleted, meta, note)
         recovered_read = recovered_listed = 0
         for item in (recovered or {}).get("items", []):

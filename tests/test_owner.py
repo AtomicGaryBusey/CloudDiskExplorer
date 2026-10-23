@@ -250,3 +250,14 @@ def test_stat_flags_an_ntfs_time_before_ntfs(env, tmp_path, capsys):
     lines = {line[:21].strip(): line for line in capsys.readouterr().out.splitlines()}
     assert "! before NTFS existed (Windows NT 3.1, 1993)" in lines["$FILE_NAME changed"]
     assert "before NTFS existed" not in lines["created"]
+
+
+def test_doc_meta_names_who_holds_a_deleted_documents_clusters_now(env, tmp_path, capsys):
+    """The cdexp MCP server's round 25: doc-meta said a deleted document's clusters were in use again without saying
+    by what, which stat already could."""
+    import json
+
+    image = _image(tmp_path, "exfat.img.gz")
+    cli.main(["doc-meta", str(image), "/staging/stale.bin", "--format", "json"])
+    (row,) = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert row["deleted"] and "its clusters held now by /extended.bin" in row["note"]

@@ -1508,9 +1508,9 @@ def empty_listing_note(entry, rows, fs_type) -> str | None:
     return None
 
 
-def _held_now(session, row, cluster) -> str | None:
+def _held_now(session, row, cluster, table=None) -> str | None:
     """FAT and exFAT: the live files whose data is in a deleted entry's clusters now (its first cluster and size, as
-    owner.py places it), or None."""
+    owner.py places it), or None. `table` is owner.build's, when the caller asks for many (built here otherwise)."""
     from . import owner
 
     if not isinstance(cluster, int) or cluster < 2:
@@ -1520,7 +1520,7 @@ def _held_now(session, row, cluster) -> str | None:
         return None
     unit = session.volume.fs.cluster_size
     try:
-        table = owner.build(session.volume, session.index, log)
+        table = table if table is not None else owner.build(session.volume, session.index, log)
         end = start + max(1, -(-(row["size"] or 0) // unit)) * unit
         found, more = owner.overlapping(session.index, table, start, end)
     except Exception:

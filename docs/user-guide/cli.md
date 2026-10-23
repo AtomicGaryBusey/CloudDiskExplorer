@@ -1776,7 +1776,8 @@ cdexp doc-meta [-v LABEL] [--by-content] [--recovered] [--format csv|json] [-o F
 With no PATH, every Office document the index has, live and deleted (`.doc`, `.xls`, `.ppt`, their template
 kinds, `.msg`, `.vsd`, `.pub`, and `.docx`, `.xlsx`, `.pptx` with their macro and template kinds); the Recycle Bin's
 `$I` records are left out. A PATH is a document, or a folder for every one under it. A deleted document is read
-where its data is still there; a note says when it is not.
+where its data is still there; a note says when it is not, and on FAT and exFAT, when its clusters are in use again,
+which live files hold them now (as `stat` says).
 
 Under a folder, documents are chosen by their names, and a note counts the other files there. `--by-content` also
 reads the first 8 bytes of each of those and takes the ones that are OLE compound files or OOXML packages (a zip with

@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### doc-meta: who holds a deleted document's clusters now
+- **Added:** a deleted FAT or exFAT document whose clusters are in use again says which live files hold them now,
+  as `stat` does (the owner table built once a run; the cdexp MCP server's round 25).
+
 ### diff: the system's own changes marked, counted apart and filterable
 - **Added:** each `diff` row says whether it is noise (Spotlight, fseventsd, `._` and `.DS_Store` files, the search
   index's data, browser caches, paging files; not the Trash, Recycle Bin, Prefetch or event logs); the summary counts
