@@ -74,6 +74,14 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 25 (2026-10-23; through 74b94c0; 6 of 6 succeeded, no hallucinations, no
+  leaks, 2,178 s against round 24's 3,986; `explorer` answered the DL PC's "secret" search and the Live File System
+  burn setting; the agent ran neither sticky-notes nor search-index, nor found the cdrom burns of rounds 21-24).**
+  Ranked: 1. (answered 2026-10-23: search-index on the DL PC gives "No problem" as item 388, Inbox, spy, sent
+  2015-03-24 13:33:45 UTC; mail has it nowhere, live or recovered). 2. recovered "RE: Good job, buddy." has null
+  body and attachments in its own columns (the note carries Windows.edb's). 3. timezone: an earlier zone (W10's
+  change from UTC-7) only inferred without evtx. 4. ext-deleted: likely_name null on obvious names; no time filters.
+  5. diff: hash null for moved files (round 23's item). 6. doc-meta: "in use again" could name the record's owner.
 - **The MCP server's real-world round 24 (2026-10-23; search-index and the OST recovery in; 6 of 6 succeeded, no
   hallucinations, no leaks; 3 of 4 recovered OST messages with recipients and bodies).** Ranked: 1. (done 2026-10-23: a directory
   whose listing fails on a remote read is tried again after 5 s and 20 s, then recorded; the index job carries
