@@ -74,6 +74,19 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 14 (2026-10-22).** 1. (done, b4ad0fd: a timed-out read while recognising an
+  image or file system was taken as "not this format", so two archive.org E01s opened as raw disks; `refresh` now
+  reopens a raw disk). Open, most useful first: 2. browser-history to read IE5 `index.dat` (Hacking Case, usb-0716),
+  and to say what it skipped instead of "0 history database(s)"; 3. search terms from IE and WebCache visits (Bing
+  `q=` and others), as `search` rows beside Chromium's keyword_search_terms; 4. mail beyond PST/OST: Thunderbird
+  mbox and MIME (usb-0716) and Outlook Express `.dbx` (Hacking Case); 5. jump lists, lnk and shellbags: Office
+  AppIDs (47bb2136fda3f1ed, ...) named, `<USERS_PROPERTY_VIEW ...>` targets resolved, shell items of type 0x34
+  inside ZIPs decoded; 6. usb: pair volume serials with device serials, saying which pairings are proven; 7.
+  prefetch: a count of `files` by default, the list on request (14 Hacking Case rows came to about 40 KB); 8. small:
+  diff's move rows to say exFAT records no move time, owner to cross-reference the image's "not read" sectors, text
+  from OOXML in recovered ranges. From the ext journal work: report the journal's copies of other files that held a
+  deleted inode's number (another generation) as rows of their own; names from the slack of current directory
+  blocks; meta_bg and external journals; no GUI menu entry for ext-deleted and ext-journal yet.
 - **The MCP server's real-world round 13 (2026-10-22; Africa DFIR CTF 2021 Win10, OSDFCon 2019 Linux, CFReDS Data
   Leakage PC).** No hallucinations; misses were for want of parsers. Most useful first: 1. EXIF/GPS (the Win10 photo's
   location; to be cdexp's, beside file types); 2. browser history SQLite with visits and keyword_search_terms (WebKit
