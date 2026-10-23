@@ -1236,7 +1236,35 @@ byte 440 and its E01 records media serial 4C530012550531106501, so E:, mounted b
 13:38:00; it may be rm#2 before its repartitioning (its earlier FAT32 sat at 16384), but nothing here ties it to a
 device, so that stays open.
 
-## 56. Open questions
+## 56. Deleted files on the OSDFCon 2019 webserver, from the ext4 journal (2026-10-22)
+
+`cdexp ext-deleted` and `ext-journal` on the OSDFCon 2019 webserver (Ubuntu 14.04, ext4 on LVM,
+`lvm:VulnOSv2-vg/root`). The volume was imaged without a clean unmount: its 128 MiB journal holds 3,635
+transactions (3,618 intact) from 2016-04-03 up to the acquisition, and every one from sequence 35668 onwards (the
+attack day, 2019-10-05, 09:41 to 11:32) is still in the log. There are 15,551 deleted inodes (12,462 files, 2,739
+symlinks, 350 directories), 24 of them deleted on the attack day. ext4 zeroed the extents of 10,752; the journal
+holds an earlier copy giving the data of 1,763. For 1,737 of those, every block is free now; for 8, some or all
+are in use again. Another 2,163 hold their data inline (mostly symlinks). Deleted names come back from journalled
+directory blocks, live then and in rec_len slack:
+- `/tmp`: `37292.c` (Exploit-DB 37292, CVE-2015-1328, the overlayfs local root), `ofs-lib.c`, `ofs-lib.so`, gcc
+  temporaries, and an inline symlink to `(overlay-whiteout)` (the exploit, built at about 11:05);
+- `/etc`: `.passwd.swp` (passwd edited at 11:14);
+- `/root`: `.flag.txt.swx` and `.viminfo.tmp` (flag.txt edited at 11:17).
+
+The exploit's own data is not recoverable. Its inode numbers were reused for later temporary files, so the journal's
+copies of those slots are of other files, with a different generation. For the same reason a row's `names` can list
+several files that held the same inode number at different times: the sequences in each name say when.
+
+## 57. Outlook mail on the Data Leakage PC (2026-10-22)
+
+`cdexp mail` (libpff, in a separate process) on CFReDS's Data Leakage PC: informant's
+`iaman.informant@nist.gov.ost` (16 MiB, Outlook 2013 with Exchange Online) holds 14 messages, from 23 to 24 March 2015.
+Inbox holds 5, all from spy (spy.conspirator@nist.gov). Sent Items holds 2 replies. Deleted Items holds 4: one
+from spy and three of informant's replies, the last "Done" at 21:05 UTC on 24 March. Sync Issues holds 3. Received
+mail has its transport headers, so From, To and Date are given. Sent mail has none; its recipients come from the
+recipient table, as Exchange (X.500) addresses. libpff finds no orphan items in this OST.
+
+## 58. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

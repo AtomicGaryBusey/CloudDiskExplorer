@@ -5,6 +5,19 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### ext-deleted and ext-journal: deleted ext files, and what the jbd2 journal holds
+- **Added:** `cdexp ext-deleted` and `ext-journal`, with analyses and features of the same names (ext2/3/4).
+  - `ext-deleted` scans every inode table for deleted inodes: owner, mode, UTC times with nanoseconds, the deletion
+    time or orphan-list link, and inline data. It adds the names and earlier extents the jbd2 journal still holds,
+    checks those blocks against the block bitmap, and gives `data_runs` and `sha256` when they are free.
+  - `ext-journal` lists the journal's transactions (sequence, commit time, intact, in the log or checkpointed) and
+    the blocks each one logged, classified. Inode-table copies are compared with the inodes now, extents included.
+    Directory blocks are decoded, with deleted entries in rec_len slack. Revoke records are parsed.
+  - Work is bounded per inode and over the whole scan (hashing 4 GiB, bitmap checks 2**26); journal header blocks
+    are read again when parsed rather than held in memory.
+  - On the OSDFCon 2019 webserver: 15,551 deleted inodes; the journal gives the data of 1,763. The attack's
+    deleted names come back: `37292.c`, `ofs-lib.so`, `.passwd.swp`, `.flag.txt.swx` (research log 56).
+
 ### mail: Outlook PST and OST messages
 - **Added:** `cdexp mail` and the `mail` analysis (feature `mail`): one row per message in each `.pst` and `.ost`
   (folder, subject, sender, header From/To/Cc/Date, recipients, four times, attachments, a 120-character preview),
