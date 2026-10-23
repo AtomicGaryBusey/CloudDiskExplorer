@@ -58,6 +58,19 @@ HEADER_FIELDS = {"a": "description", "c": "case number", "n": "evidence number",
                  "ov": "acquired on", "m": "acquired", "u": "system time", "p": "password hash"}
 
 
+# For an optical disc, md, sn and l are the drive the disc was read in (the Data Leakage case's RM#3, a CD-R: "DVD+-RW
+# GT80N", "HL-DT-ST"), not the evidence; a disc has no model of its own.
+OPTICAL_FIELDS = {"model": "reading drive's model", "serial number": "reading drive's serial number",
+                  "device label": "reading drive's label"}
+
+
+def for_media(details: dict, media_type: int) -> dict:
+    """The header's case details, the drive fields named for what they are on this media."""
+    if media_type != 0x03:
+        return details
+    return {OPTICAL_FIELDS.get(key, key): value for key, value in details.items()}
+
+
 class EwfError(Exception):
     pass
 
@@ -391,7 +404,8 @@ class EwfDisk(io.RawIOBase):
         if len(chunks) < needed:
             raise EwfError(f"the tables list {len(chunks)} chunks; the media needs {needed}")
         self.chunks = chunks[:needed]
-        self.evidence = Evidence(len(segments), media, details, md5, sha1, errors, repairs)
+        self.evidence = Evidence(len(segments), media, for_media(details, media.media_type), md5, sha1, errors,
+                                 repairs)
         self._error_starts = [first for first, _ in errors]
         self._cache: OrderedDict[int, bytes] = OrderedDict()
         self._cached = 0

@@ -147,7 +147,8 @@ def run_journal(session, opts, log) -> Result:
                            re.IGNORECASE | re.DOTALL) for pattern in (getattr(opts, "exclude", None) or ())]
     if excludes:
         result.notes.append("leaving out records whose path matches " + ", ".join(
-            cli._printable(p) for p in opts.exclude))
+            cli._printable(p) for p in opts.exclude) + " (a rename's path is its new one: a file renamed or moved out "
+            "of an excluded folder is kept, its old path in renamed_from)")
     closes_only = bool(getattr(opts, "closes_only", False))
     if closes_only:
         result.notes.append("only CLOSE records: one row per change, its reasons all those of the change "
@@ -214,6 +215,10 @@ def run_journal(session, opts, log) -> Result:
         if not opts.summary:
             result.notes.append(f"{listed} of {sum(versions[v] for v in (2, 3))} records listed"
                                 + (f" ({len(rules)} rules)" if rules else ""))
+            if listed and not closes_only:
+                result.notes.append("NTFS writes a record as each change is made and one more, with CLOSE and all "
+                                    "the change's reasons, when the file is closed: a rename is two rows with different "
+                                    "USNs (--closes-only, API closes_only, keeps one row per change)")
 
     def as_csv(rows, _summary):
         yield _csv_line(JOURNAL_COLUMNS + (["rules"] if rules else []))
@@ -560,7 +565,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                 record = volume.fs.mft.get(path.lstrip("/"))
             except Exception:
                 continue
-            found.append(f"{label} ({'a folder' if record.is_dir() else 'a file'})")
+            found.append(f"{label}:{path} ({'a folder' if record.is_dir() else 'a file'})")
         return found
 
     def kind_of(contents) -> str:
@@ -569,7 +574,7 @@ def run_recycle_bin(session, opts, log) -> Result:
             return here
         copies = in_shadows(contents) if contents else []
         if copies:
-            return "not on the volume; in shadow copy " + ", ".join(copies)
+            return "not on the volume; in shadow copy " + ", ".join(copies) + " (read it with -v LABEL@vssN)"
         return "not on the volume"
 
     def shadow_records() -> list:
@@ -857,6 +862,32 @@ def run_browser_history(session, opts, log) -> Result:
             raise ValueError(f"{rows[0]['size']} bytes, larger than {limit}")
         return b"".join(files.stream(session.volume, session.disk, rows[0]))
 
+    zone, local_only = ..., {"converted": 0, "left": 0}
+
+    def localised(events):
+        """Visits with only a local time (a weekly MSHist file's) put on UTC with the zone of record, then the events
+        sorted again by time."""
+        nonlocal zone
+        from . import zoneofrecord
+
+        if zone is ...:
+            try:
+                zone = session.zone()
+            except Exception:
+                zone = None
+        for e in events:
+            if e.time_ns is not None or e.local_ns is None:
+                continue
+            utc = zoneofrecord.wall_to_utc_ns(e.local_ns, zone) if zone is not None else None
+            if utc is None:
+                local_only["left"] += 1
+                continue
+            e.time_ns = utc
+            e.state = "; ".join(filter(None, [e.state, f"time: that local time on the zone of record, "
+                                                       f"{zone.name} ({zone.source})"]))
+            local_only["converted"] += 1
+        events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
+
     def rows():
         for path, row in sorted(found.items()):
             told = []
@@ -878,6 +909,8 @@ def run_browser_history(session, opts, log) -> Result:
                                                     "safari": "Safari", "webcache": "Internet Explorer",
                                                     "index.dat": "Internet Explorer"}.get(kind)
             folder = path.rsplit("/", 1)[0]
+            if any(e.time_ns is None and e.local_ns is not None for e in events):
+                localised(events)
             for e in events:
                 counts["events"] += 1
                 if after is not None and (e.time_ns is None or e.time_ns < after) or \
@@ -898,6 +931,14 @@ def run_browser_history(session, opts, log) -> Result:
         result.notes.append(f"{counts['databases']} history database(s), {counts['events']} event(s) read, "
                             f"{counts['shown']} shown; times are UTC, to the microsecond; records SQLite and ESE "
                             f"have freed are not recovered (index.dat's freed records are listed, marked freed)")
+        if local_only["converted"]:
+            result.notes.append(f"{local_only['converted']} event(s) from weekly MSHist files, which record only the "
+                                f"machine's local time, put on UTC with the zone of record, {zone.name} ({zone.source}); "
+                                f"state says so")
+        if local_only["left"]:
+            result.notes.append(f"{local_only['left']} event(s) from weekly MSHist files have no time: they record "
+                                f"only the machine's local time (in state), and no zone of record is known to put it on "
+                                f"UTC (set one with `cdexp zone`)")
         if deleted:
             result.notes.append(f"{deleted} deleted history database(s) in the index not read")
         if other_index:
@@ -1737,7 +1778,11 @@ def run_lnk(session, opts, log) -> Result:
         result.summary.update(files=len(found), unreadable=len(problems))
         result.notes.append(f"{len(found)} shortcut file(s); times are UTC: target_* from the shortcut's header (the "
                             f"target's times when the shortcut was last written), lnk_* the .lnk file's own (from "
-                            f"the index); ANSI strings read as Windows-1252")
+                            f"the index); ANSI strings read as Windows-1252; drive_type, volume_serial and "
+                            f"volume_label are the shortcut's own record of the target's volume (its LinkInfo "
+                            f"VolumeID), as Windows saw it when it wrote the shortcut: a USB drive that does not "
+                            f"report itself as removable is \"fixed\" (the Data Leakage PC's \"Authorized USB\"); "
+                            f"usb lists the volume serials and labels Windows recorded (EMDMgmt), to match them against")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 

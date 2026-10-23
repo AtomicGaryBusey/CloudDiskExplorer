@@ -78,13 +78,13 @@ maintainer's (the project owner's) decision first.
   transcripts. DL PC: the burns rebuilt from the journal and LNKs against the key's timeline (practice 15:40, the
   16:40 to 16:45 burn and verify, the type-1 disc 16:53 to 17:01), every time conversion right, 9 of 12 mails, 10 of
   13 Bing terms; usb-drive-diff: Coral's Thunderbird through `mail`, 29 rows, the orphaned draft).** New, most
-  useful first: 1. journal: each RENAME_NEW_NAME row appears twice (DL PC), and `exclude` filters `path` but not
-  `renamed_from`; 2. recycle-bin: a record found only in a shadow copy says "in shadow copy 1@vss1 (a folder)" but
-  not the $R path inside it, so a following `find $R*` on the live volume found nothing; 3. lnk: drive_type "fixed"
-  for targets on "Authorized USB": check what the LNK records and say whether it is the LNK's own value; 4.
-  browser-history: about 40 Hacking Case rows with no time and no column naming their source file; 5. disk_info
-  lists the acquiring drive (DVD+-RW GT80N, from the E01 header) among the evidence fields: label it as acquisition
-  metadata; 6. check-archive takes no path, and zips inside an inner disk can't be listed (a member listing by path,
+  useful first: 1. to 5. done 2026-10-23: journal's "duplicates" are each change's two records (distinct USNs; a
+  note says so and points at --closes-only), and exclude keeps matching the new path only, on purpose (a file moved out
+  of an excluded folder is kept; the note says so); recycle-bin names the path inside the shadow copy; lnk's
+  drive_type is the LNK's own VolumeID value (DRIVE_FIXED for all four "Authorized USB" shortcuts, one checked by hand in its
+  bytes; a note says so); browser-history's 43 rows were a weekly MSHist file's, `database` already named it, and they now get UTC
+  times from the zone of record; an optical disc's E01 drive fields are labelled the reading drive's. Also seen: RM#2's
+  E01 media type is 0x11, which MEDIA_TYPES does not name (shown "media type 0x11"; libewf's list to check). 6. check-archive takes no path, and zips inside an inner disk can't be listed (a member listing by path,
   without inflating, would do; see open-inner on an inner disk); 7. small: a Linux installed-package list (dpkg
   status, rpm database), doc-meta for PDFs (Info dictionary, XMP), stat's UDF extents.
 - **The MCP server's real-world round 18 (2026-10-23; the first with full transcripts, every claim checked against

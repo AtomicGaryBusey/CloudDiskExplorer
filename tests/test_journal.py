@@ -191,3 +191,14 @@ def test_closes_only_gives_one_row_per_change(env, image, capsys):
     assert [r["usn"] for r in closes] == [r["usn"] for r in every if "CLOSE" in r["reasons"]]
     renamed = [r for r in closes if "RENAME_NEW_NAME" in r["reasons"]]
     assert renamed and all(r["renamed_from"] for r in renamed)
+
+
+def test_the_notes_say_why_a_rename_is_two_rows_and_what_exclude_matches(env, image, capsys):
+    """The MCP server's round 19 read each rename's two records (the change, then its CLOSE) as a duplicate, and
+    expected --exclude to match renamed_from; the notes say what both are."""
+    cli.main(["journal", str(image), "--reason", "RENAME_NEW_NAME", "--exclude", "*/CHURN1/*"])
+    err = capsys.readouterr().err
+    assert "two rows with different USNs" in err and "--closes-only" in err
+    assert "renamed or moved out of an excluded folder is kept" in err
+    cli.main(["journal", str(image), "--reason", "RENAME_NEW_NAME", "--closes-only"])
+    assert "two rows" not in capsys.readouterr().err

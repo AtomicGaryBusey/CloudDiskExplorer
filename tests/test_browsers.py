@@ -564,6 +564,7 @@ def test_index_dat_daily_and_weekly_times():
     assert day.transition.startswith("MSHist 2024-03-01 to 2024-03-02")
     (week,) = browsers.read(weekly, None, [])[1]
     assert week.time_ns is None         # its first time is when the weekly file was written, not the visit
+    assert browsers.iso_ns(week.local_ns) == "2024-03-01T07:00:00.000000Z"     # the visit on the machine's clock
     assert week.state == ("visited 2024-03-01T07:00:00.000000 (local time); the weekly file was written "
                           "2024-03-05T15:00:00.000000Z")
 
@@ -627,3 +628,26 @@ def test_a_crafted_url_or_record_does_not_stop_the_reading():
     struct.pack_into("<I", big, 0x5000 + 4, 0xFFFFFFFF)
     (event,) = browsers.read(bytes(big), None, [])[1]
     assert len(event.url) < browsers.MAX_INDEX_URL
+
+
+def test_a_weekly_files_local_times_go_on_utc_with_the_zone_of_record(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 19: about 40 Hacking Case rows had no time. They are a weekly MSHist file's,
+    which records only local time; the zone of record puts them on UTC (there Central Standard Time, UTC-5 in
+    August, as the daily files' own pairs of times agree)."""
+    from cdexp import zoneofrecord
+
+    path = "/Documents and Settings/Mr. Evil/Local Settings/History/History.IE5/MSHist012024022620240304/index.dat"
+    weekly = _index_dat([_url_record(":2024022620240304: Mr. Evil@http://www.google.com/search?q=wardriving",
+                                     FT + 99 * HOUR, FT - 5 * HOUR)])
+    session = _session(tmp_path, monkeypatch, {path: weekly})
+    session.zone = lambda: zoneofrecord.parse("UTC-05:00", "the examiner")
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    rows = list(result.rows)
+    assert [(r["kind"], r["time"]) for r in rows] == [("visit", "2024-03-01T12:00:00.000000Z"),
+                                                      ("search", "2024-03-01T12:00:00.000000Z")]
+    assert rows[0]["state"].endswith("time: that local time on the zone of record, -05:00 (the examiner)")
+    assert any("2 event(s) from weekly MSHist files" in n for n in result.notes)
+    session.zone = lambda: None
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert [r["time"] for r in result.rows] == [None, None]
+    assert any("no zone of record is known" in n for n in result.notes)

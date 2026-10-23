@@ -149,7 +149,8 @@ def test_an_item_gone_from_the_volume_is_looked_for_in_its_shadow_copies(tmp_pat
     session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None, keys={},
                                     volume=types.SimpleNamespace(fs_type="ntfs", label="0", fh=None))
     (row,) = list(ops.run_recycle_bin(session, types.SimpleNamespace(), lambda m: None).rows)
-    assert row["contents_kind"] == "not on the volume; in shadow copy 0@vss2 (a folder)"
+    assert row["contents_kind"] == ("not on the volume; in shadow copy 0@vss2:/$RECYCLE.BIN/$R8FAFWF.doc (a folder) "
+                                    "(read it with -v LABEL@vssN)")     # the path in it too (round 19)
 
 
 

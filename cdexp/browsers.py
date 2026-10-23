@@ -118,6 +118,8 @@ class Event:
     referrer: str | None = None
     mime_type: str | None = None
     user: str | None = None         # the account the record names (WebCache's Visited: USER@), when it names one
+    local_ns: int | None = None     # with no time_ns: the time on the machine's clock (as if UTC), for the caller to
+                                    # put on UTC with the zone of record (a weekly MSHist file's visit)
 
 
 def browser_of(path: str) -> str | None:
@@ -319,7 +321,7 @@ def _finish(events: list[Event], wanted: set, derive: bool = True) -> list[Event
             terms = search_terms(e.url) if e.kind == "visit" else None
             if terms:
                 found.append(Event("search", e.time_ns, url=e.url, title=e.title, search_terms=terms,
-                                   transition=e.transition, state=e.state, user=e.user))
+                                   transition=e.transition, state=e.state, user=e.user, local_ns=e.local_ns))
         events += found
     events = [e for e in events if e.kind in wanted]
     events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
@@ -545,15 +547,17 @@ def read_index_dat(data: bytes, notes: list[str], kinds) -> list[Event]:
         local = iso_ns(other)[:-1] if other is not None else None
         raw = record[where:where + 18].decode("ascii", "replace")
         span = MSHIST_URL.match(raw)
+        local_ns = None
         if span:                            # a daily or weekly MSHist file: the second time is local
             first, last = _date(*span.groups()[:3]), _date(*span.groups()[3:])
             source = f"MSHist {first} to {last}"
             if first and last and (datetime.date.fromisoformat(last) - datetime.date.fromisoformat(first)).days > 1:
                 # A weekly file: its first time is when the file was written, the same for every record (CFReDS
-                # Hacking Case); the visit is the second, local, time. No UTC time is given rather than a wrong one.
+                # Hacking Case); the visit is the second, local, time, which the caller puts on UTC with the zone
+                # of record (local_ns). No UTC time is given rather than a wrong one.
                 state = f"visited {local} (local time); the weekly file was written {iso_ns(when)}" if local \
                     else None
-                when = None
+                when, local_ns = None, other
             else:
                 state = f"the same visit in local time: {local}" if local else None
         else:
@@ -565,7 +569,7 @@ def read_index_dat(data: bytes, notes: list[str], kinds) -> list[Event]:
             state = "; ".join(filter(None, ["freed record (the bitmap marks its block free)", state]))
         out.append(Event("visit", when, url=url, title=title,
                          visit_count=int.from_bytes(record[0x54:0x58], "little"),
-                         transition=f"{source}, record at 0x{at:x}", state=state, user=user))
+                         transition=f"{source}, record at 0x{at:x}", state=state, user=user, local_ns=local_ns))
     if freed:
         notes.append(f"{freed} URL record(s) in blocks the bitmap marks free (deleted entries): marked freed")
     return out

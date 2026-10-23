@@ -5,6 +5,21 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Output that misled the MCP server's round 19
+- **Changed:** `browser-history`: a weekly MSHist file's visits, which record only the machine's local time, get a
+  UTC `time` from the zone of record, and `state` names the zone; with none, `time` stays empty and a note says why.
+  The Hacking Case's 43 timeless rows now have times (Central Standard Time; the daily files' own pairs of times
+  agree on UTC-5).
+- **Changed:** `recycle-bin`: an item only in a shadow copy is named with its path there
+  (`in shadow copy 1@vss1:/$Recycle.Bin/.../$R55Z163 (a folder)`); the agent had searched the live volume for it.
+- **Changed:** `info` and the API's `evidence`: an optical disc image's `model`, `serial number` and `device label` are
+  the drive it was read in, and are named `reading drive's ...` (the Data Leakage case's CD-R, RM#3: an HL-DT-ST
+  DVD+-RW GT80N, which the agent took for the evidence).
+- **Changed:** notes: `journal` says a change is two records (the change, then its CLOSE, with different USNs; the
+  agent read each rename as a duplicate) and that `--exclude` matches a rename's new path, so a file moved out of an
+  excluded folder is kept; `lnk` says `drive_type` is the shortcut's own record (the Data Leakage PC's four
+  shortcuts to "Authorized USB" record DRIVE_FIXED; one was checked by hand in its bytes).
+
 ### doc-meta: renamed documents, and OLE files with no mini FAT
 - **Fixed:** an OLE compound file with no mini FAT (every stream at least 4096 bytes, which Office writes) was "not
   read: DIF ENDOFCHAIN reached before table found": dissect.ole 3.x follows a chain from sector ENDOFCHAIN there.

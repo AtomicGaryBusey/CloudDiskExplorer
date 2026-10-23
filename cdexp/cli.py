@@ -1316,8 +1316,10 @@ def cmd_info(args):
     footer = read_footer(disk)
     if image:
         _out(f"image:    {image}")
-        for key, value in evidence_lines(disk):
-            _out(f"  {key + ':':<17} {value}")
+        lines = list(evidence_lines(disk))
+        width = max([17] + [len(key) + 1 for key, _ in lines])
+        for key, value in lines:
+            _out(f"  {key + ':':<{width}} {value}")
     elif footer:
         _out(f"vhd:      {footer.disk_type} VHD, {footer.current_size / 2**30:.2f} GiB")
     else:

@@ -951,7 +951,7 @@ image:    EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case4
 
 | Line | Meaning |
 |---|---|
-| `description`, `case number`, `evidence number`, `examiner`, `notes`, `model`, `serial number`, `device label`, `acquired with`, `acquired on`, `acquired`, `system time` | The case details the image's header records, those present. `acquired` and `system time` are shown in UTC when the image stores POSIX times; when it stores a date and time without a zone (EnCase's older `header` section), they are the acquiring computer's local time, and say so |
+| `description`, `case number`, `evidence number`, `examiner`, `notes`, `model`, `serial number`, `device label`, `acquired with`, `acquired on`, `acquired`, `system time` | The case details the image's header records, those present. For an optical disc, `model`, `serial number` and `device label` are the drive it was read in, not the disc, and are named `reading drive's model`, `reading drive's serial number` and `reading drive's label` (the Data Leakage case's CD-R RM#3: an HL-DT-ST DVD+-RW GT80N). `acquired` and `system time` are shown in UTC when the image stores POSIX times; when it stores a date and time without a zone (EnCase's older `header` section), they are the acquiring computer's local time, and say so |
 | `media` | The media type and its sectors |
 | `segment files` | How many segment files were read |
 | `set GUID` | The GUID every segment of the set carries (FTK Imager writes none) |
@@ -1610,7 +1610,8 @@ zeroed; the UTF-16 copy of the path still names it), `contents` (where the item 
 INFO2, `$R...` beside a `$I`) and `contents_kind` (`file`, `dir`, `file (deleted)`, or `not on the volume`),
 `record_file` and whether it is deleted. On NTFS, an item not on the volume is looked for in the volume's shadow
 copies (up to 16), and `contents_kind` names those that hold it and what it is there: `not on the volume; in shadow
-copy 1@vss1 (a folder)`; read it with `-v 1@vss1`. A `$I` record does not say whether the item was a folder, and a
+copy 1@vss1:/$Recycle.Bin/S-1-5-21-.../$R55Z163 (a folder) (read it with -v LABEL@vssN)`, the copy's label and the
+path in it; read it with `-v 1@vss1` (the live volume does not have it, so `find` there finds nothing). A `$I` record does not say whether the item was a folder, and a
 folder's `size` is that of everything in it. Records (`$I`, `INFO2`) the volume no longer has but a shadow copy does
 are listed too, after the volume's: `record_file` is `LABEL@vssN:/path`, and a note says so. A record file that cannot be read is named in the notes.
 
@@ -1818,8 +1819,10 @@ entries) are listed too, and `state` begins `freed record`.
 - In `History.IE5`'s own file, and in a daily `MSHist01` file, `time` is the visit in UTC. In a daily file, `state`
   gives the same visit in local time.
 - In a weekly `MSHist01` file (one spanning more than a day), the record's UTC time is when Windows wrote the file,
-  the same for every record. `time` is therefore empty, and `state` gives the visit in local time (`visited ...`)
-  and when the file was written. The main file usually holds the same URL with its UTC time.
+  the same for every record. The visit is the record's local time (`visited ...` in `state`), and `time` is that
+  local time put on UTC with the volume's zone of record (see `zone`); `state` says so and names the zone. With no
+  zone of record, `time` is empty and a note says why. On the Hacking Case the zone is Central Standard Time (UTC-5
+  in August 2004), and the daily files' own pairs of times agree: local minus UTC is -5 hours in all 62.
 
 Times are converted from each browser's clock: Chromium's microseconds since 1601, Firefox's microseconds since 1970,
 Safari's seconds since 2001 and WebCache's FILETIMEs. Databases are read by
@@ -1892,8 +1895,10 @@ One row per shortcut: `lnk`, `user` (the profile folder), `deleted`, `lnk_create
 (the `.lnk` file's own times, from the index), `target_path` (from LinkInfo: the local path, or the network share and
 the rest of the path; else the shell items' path), `arguments`, `working_dir`, `target_created`, `target_modified` and
 `target_accessed` (the target's times, as the shortcut's header recorded them when it was last written), `target_size`,
-`drive_type` (`fixed`, `removable`, `CD-ROM`, `remote`, ...), `volume_serial` (`XXXX-XXXX`), `volume_label`,
-`network_share`, `machine_id` (the NetBIOS name of the machine the target was on, from the TrackerDataBlock),
+`drive_type` (`fixed`, `removable`, `CD-ROM`, `remote`, ...), `volume_serial` (`XXXX-XXXX`), `volume_label` (the
+shortcut's own record of the target's volume, as Windows saw it when it wrote the shortcut: a USB drive that does
+not report itself as removable is `fixed`, as the Data Leakage PC's "Authorized USB" is in all four of its
+shortcuts; `usb` lists the volume serials and labels Windows recorded), `network_share`, `machine_id` (the NetBIOS name of the machine the target was on, from the TrackerDataBlock),
 `droid_mac` (the MAC address in its file tracking ID, when that is a version 1 GUID), `description`, `relative_path`,
 `id_list_path` (the target as its shell items name it, such as `My Computer\C:\secret.docx`) and `note` (what is
 damaged). Times are UTC; ANSI strings are read as Windows-1252, as the code page they were written in is not recorded.

@@ -407,6 +407,7 @@ def test_the_commands_over_an_index(tmp_path, monkeypatch):
     assert found[0]["user"] == "old" and found[0]["network_share"] == "\\\\SERVER\\share"
     assert found[2]["volume_serial"] == "1234-ABCD" and found[2]["droid_mac"] == "08:00:27:3a:4b:5c"
     assert found[1]["note"].startswith("not read") and result.summary == {"files": 3, "unreadable": 1}
+    assert any("the shortcut's own record of the target's volume" in n and '"fixed"' in n for n in result.notes)
     assert json.loads("".join(result.renderers["json"]([found[2]], {})))["target_path"] == "C:\\Users\\x\\secret.docx"
     named = list(ops.run_lnk(session, types.SimpleNamespace(path=["/Users/x/Desktop"]), lambda m: None).rows)
     assert [r["lnk"] for r in named] == ["/Users/x/Desktop/elsewhere.lnk"]

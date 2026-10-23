@@ -347,3 +347,16 @@ def test_check_image_progress_says_how_long_is_left():
 
     assert [ops._duration(s) for s in (0.2, 40, 89, 720, 5399, 9000)] == ["1 s", "40 s", "89 s", "12 min", "90 min",
                                                                          "2.5 h"]
+
+
+def test_an_optical_discs_drive_fields_name_the_drive_that_read_it():
+    """The cdexp MCP server's round 19 read the Data Leakage case's RM#3 (a CD-R) as having model "DVD+-RW GT80N":
+    for an optical disc, md, sn and l are the drive it was read in."""
+    text = ("1\nmain\na\tc\tmd\tsn\tl\tav\n"
+            "cfreds_2015_data_leakage_rm#3\t0x11\tDVD+-RW GT80N\t12/06/27 7U01\tHL-DT-ST\t7.09\n\n")
+    details = ewf.parse_header(text)
+    disc = ewf.for_media(details, 0x03)
+    assert disc["reading drive's model"] == "DVD+-RW GT80N" and disc["reading drive's label"] == "HL-DT-ST"
+    assert disc["reading drive's serial number"] == "12/06/27 7U01" and "model" not in disc
+    assert list(disc)[:2] == ["description", "case number"]               # the order kept
+    assert ewf.for_media(details, 0x01) == details                        # a fixed disk's are its own
