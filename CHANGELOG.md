@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Remote errors name a source by host and file only
+- **Fixed:** an error reading a remote disk quoted its URL's whole path, and free error text kept a URL's
+  `user:password@` (only the query, where a SAS token lives, was removed). A share link can carry its credential in
+  the path. Errors now name the source as scheme, host and file name (`https://host/…/disk.E01`), a library's
+  quoted path is cut to the file name, and `scrub()` (CLI and GUI) drops `user:password@` from any URL. A connection
+  reset is described in words. The cdexp MCP server's round 23 found a reset error quoting a source URL.
+
 ### GUI: the artifact analyses in the Analyze menu
 - **Added:** forms for the analyses the API had and the GUI did not: event logs, Prefetch, execution evidence,
   shortcuts, jump lists, shellbags, browser history and mail (Windows artifacts), login records, text logs, deleted

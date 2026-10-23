@@ -74,11 +74,25 @@ _BARE_SAS_QUERY = re.compile(r"\?[^\s'\"<>)?]*\b(?:sig|token)=[^\s'\"<>)]*", re.
 _SAS_QUERY = re.compile(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>)]*")
 
 
+_USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@'\"<>]+@")
+
+
 def scrub(text: str) -> str:
-    """Remove query strings (SAS tokens) from any URLs in text, e.g. exception messages."""
-    text = _SAS_QUERY.sub(r"\1?<redacted>", str(text))
+    """Remove query strings (SAS tokens) and user:password@ from any URLs in text, e.g. exception messages."""
+    text = _USERINFO.sub(r"\1<redacted>@", _SAS_QUERY.sub(r"\1?<redacted>", str(text)))
     # Libraries also quote bare paths ("url: /disk.vhd?sv=...&sig=..."): drop any query with a signature or token.
     return _BARE_SAS_QUERY.sub("?<redacted>", text)
+
+
+def where(url: str) -> str:
+    """A URL as error messages name it: scheme, host and file name only. Some services put the credential in the
+    path (a share link's token), and the person reading the message knows which source it is."""
+    parts = urlsplit(url)
+    host = parts.netloc.rpartition("@")[2]
+    segments = [s for s in parts.path.split("/") if s]
+    if len(segments) <= 1:
+        return f"{parts.scheme}://{host}{parts.path}"
+    return f"{parts.scheme}://{host}/…/{segments[-1]}"
 
 
 def redact(url: str) -> str:
@@ -198,6 +212,8 @@ def _plain_failure(exc: Exception, host: str) -> str | None:
         return f"cannot resolve host {host} (check the URL, the network or DNS)"
     if "Connection refused" in text or "ConnectionRefusedError" in text:
         return f"{host} refused the connection"
+    if "Connection reset" in text or "ConnectionResetError" in text or "Connection aborted" in text:
+        return f"{host} reset the connection (it will be tried again; a network or server problem)"
     if isinstance(exc, requests.exceptions.SSLError):
         return f"the TLS connection to {host} failed (a proxy or certificate problem?)"
     return None
@@ -320,8 +336,9 @@ class RemoteDisk(io.RawIOBase):
         if method == "GET" and self.etag_header:
             headers["If-Match"] = self.etag_header
         last_error = None
-        target = redact(url or self.url)
+        target = where(url or self.url)
         query = urlsplit(url or self.url).query
+        path = urlsplit(url or self.url).path
         for attempt in range(RETRIES):
             start = time.perf_counter()
             status = None
@@ -360,6 +377,8 @@ class RemoteDisk(io.RawIOBase):
                     scrub(f"{type(exc).__name__}: {exc}")
                 if query:   # whatever the credential is called, the URL's own query never reaches a message
                     last_error = last_error.replace(query, "<redacted>")
+                if path.count("/") > 1:     # nor its path (urllib3 quotes "url: /PATH"): the file name only
+                    last_error = last_error.replace(path, "/…/" + path.rstrip("/").rsplit("/", 1)[-1])
                 if attempt == RETRIES - 1:
                     raise RemoteError(f"request to {target} failed: {last_error}") from None
             finally:

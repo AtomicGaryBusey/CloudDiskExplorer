@@ -226,3 +226,27 @@ def test_redact_drops_user_and_password():
     """A credential in the userinfo goes too (the MCP server's security scan)."""
     assert redact("https://user:pass@h.example/d.vhd?sig=x") == "https://h.example/d.vhd"
     assert redact("https://token@h.example:8443/d.vhd") == "https://h.example:8443/d.vhd"
+
+
+def test_errors_name_a_source_by_host_and_file_only(monkeypatch):
+    """The cdexp MCP server's round 23: a connection-reset error quoted a disk's whole source URL. A share link can
+    carry its credential in the path, and a URL a user:password; neither reaches a message."""
+    import pytest
+    import requests
+
+    from cdexp import blob
+
+    assert blob.where("https://u:p@host.example/s/TOKENinPATH123/disk.E01?x=1") == "https://host.example/…/disk.E01"
+    assert blob.where("https://host.example/disk.vhd") == "https://host.example/disk.vhd"
+    assert blob.scrub("failed: https://alice:hunter2@host.example/a/b.vhd") == "failed: https://<redacted>@host.example/a/b.vhd"
+
+    def reset(self, method, url, **kw):
+        raise requests.ConnectionError(f"('Connection aborted.', ConnectionResetError(54, 'Connection reset by peer')) "
+                                       f"url: {requests.utils.urlparse(url).path}")
+    monkeypatch.setattr(requests.Session, "request", reset)
+    monkeypatch.setattr(blob.time, "sleep", lambda _s: None)
+    with pytest.raises(blob.RemoteError) as raised:
+        RemoteDisk("https://alice:hunter2@share.example/s/TOKENinPATH123/evidence/disk.E01")
+    text = str(raised.value)
+    assert "share.example reset the connection" in text and "disk.E01" in text
+    assert "TOKENinPATH123" not in text and "hunter2" not in text and "alice" not in text

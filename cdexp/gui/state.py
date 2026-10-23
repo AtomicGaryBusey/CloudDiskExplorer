@@ -81,10 +81,12 @@ def held_secrets() -> list[str]:
 
 def scrub(text, secret: str | None = None) -> str:
     """Remove query strings (SAS tokens) from any URLs in a message, and every secret held in memory."""
+    from ..blob import scrub as scrub_urls
+
     text = str(text)
     for held in ([secret] if secret else []) + held_secrets():
         text = text.replace(held, "<redacted>")
-    return _SAS_QUERY.sub("?<redacted>", _URL_QUERY.sub(r"\1?<redacted>", text))
+    return scrub_urls(_SAS_QUERY.sub("?<redacted>", _URL_QUERY.sub(r"\1?<redacted>", text)))   # and user:pass@
 
 
 def iso_time(ns) -> str | None:
