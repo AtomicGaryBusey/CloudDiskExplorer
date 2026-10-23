@@ -49,8 +49,8 @@ KINDS = {
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"format": "csv", "output": None}),
     "logins": (None, {"path": None, "format": "csv", "output": None}),
-    "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "format": "csv",
-                    "output": None}),
+    "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "sort": "record",
+                    "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "format": "csv",
                                "output": None}),
     "mail": (None, {"path": None, "bodies": False, "format": "csv", "output": None}),
@@ -261,6 +261,9 @@ class Analyses:
             if ids not in (None, []) and (not isinstance(ids, list) or not all(
                     isinstance(i, int) and not isinstance(i, bool) and 0 <= i <= 0xFFFF for i in ids)):
                 raise ApiError(400, "ids must be a list of event IDs (0 to 65535)", "bad_request")
+            if body.get("sort", "record") not in ("record", "time"):
+                raise ApiError(400, 'sort must be "record" or "time"', "bad_request")
+            opts["sort"] = body.get("sort", "record")
             for key in ("after", "before"):
                 try:
                     cli._when(text(key))

@@ -1646,13 +1646,15 @@ record on the same `line`.
 List the records of Windows event logs (`.evtx`, Windows Vista and later), filtered as they are read.
 
 ```
-cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--after TIME] [--before TIME] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--after TIME] [--before TIME] [--sort record|time] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 Each PATH is an `.evtx` file on the volume, or a folder for every `.evtx` file under it (any case, live files only);
 the default is `/Windows/System32/winevt/Logs`. `--id` and `--provider` (any case) can be given more than once;
-`--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC unless they say otherwise. One row per
-record: `file`, `record` (EventRecordID), `time_created` (UTC, to the microsecond), `event_id`, `level` (1 Critical,
+`--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC unless they say otherwise. Rows come file
+by file in record order, which is not always time order (a log that wrapped, a clock that was changed); `--sort time`
+gives every file's rows together by `time_created` (up to a million rows; past that, record order, with a note).
+One row per record: `file`, `record` (EventRecordID), `time_created` (UTC, to the microsecond), `event_id`, `level` (1 Critical,
 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any; audits are 0), `provider`, `channel`, `computer`, `user_sid`
 (when the event has one), `data` (the event's own data, everything outside `<System>`, as compact JSON; binary data
 as hex), `chunk` (the 64 KiB chunk it was read from) and `recovered`.

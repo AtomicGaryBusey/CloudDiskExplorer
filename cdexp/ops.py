@@ -567,6 +567,9 @@ EVTX_COLUMNS = ["file", "record", "time_created", "event_id", "level", "provider
 EVTX_DEFAULT = "/Windows/System32/winevt/Logs"
 
 
+MAX_SORTED_EVENTS = 1_000_000   # records held to sort by time; past it they are given in record order
+
+
 def run_evtx(session, opts, log) -> Result:
     """Windows event log records (evtx.py): each .evtx file named, or under each folder named, record by record,
     filtered by event ID, provider and time as it is read; damaged chunks and records the file header does not
@@ -594,6 +597,23 @@ def run_evtx(session, opts, log) -> Result:
     problems, counts = [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0}
 
     def rows():
+        records = in_record_order()
+        if getattr(opts, "sort", None) != "time":
+            yield from (r for _, r in records)
+            return
+        held = []
+        for pair in records:
+            held.append(pair)
+            if len(held) > MAX_SORTED_EVENTS:
+                problems.append(f"more than {MAX_SORTED_EVENTS} records shown: given in record order, not by time")
+                yield from (r for _, r in held)
+                yield from (r for _, r in records)
+                return
+        held.sort(key=lambda pair: (pair[0] is None, pair[0] or 0))
+        yield from (r for _, r in held)
+
+    def in_record_order():
+        """(time in ns, row) of each record shown, file by file in record order; the notes at the end."""
         for path, row in sorted(found.items()):
             if (row["size"] or 0) > evtx.MAX_EVTX:
                 problems.append(f"{cli._printable(path)}: {row['size']} bytes, larger than {evtx.MAX_EVTX}; not read")
@@ -616,11 +636,12 @@ def run_evtx(session, opts, log) -> Result:
                 if after is not None and (ns is None or ns < after) or before is not None and (ns is None or ns >= before):
                     continue
                 counts["shown"] += 1
-                yield {"file": path, "record": rec.record, "time_created": cli._time_full(ns) if ns is not None else None,
-                       "event_id": rec.event_id, "level": rec.level, "provider": rec.provider, "channel": rec.channel,
-                       "computer": rec.computer, "user_sid": rec.user_sid,
-                       "data": json.dumps(rec.data, separators=(",", ":"), ensure_ascii=False), "chunk": rec.chunk,
-                       "recovered": rec.recovered}
+                yield ns, {"file": path, "record": rec.record,
+                           "time_created": cli._time_full(ns) if ns is not None else None,
+                           "event_id": rec.event_id, "level": rec.level, "provider": rec.provider,
+                           "channel": rec.channel, "computer": rec.computer, "user_sid": rec.user_sid,
+                           "data": json.dumps(rec.data, separators=(",", ":"), ensure_ascii=False),
+                           "chunk": rec.chunk, "recovered": rec.recovered}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['files']} event log file(s), {counts['records']} record(s) read, {counts['shown']} "

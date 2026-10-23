@@ -4571,6 +4571,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--after", metavar="TIME", help="only records created at or after this ISO 8601 time (UTC unless "
                                                    "it says otherwise)")
     p.add_argument("--before", metavar="TIME", help="only records created before this ISO 8601 time")
+    p.add_argument("--sort", choices=["record", "time"], default="record",
+                   help="record: each file in record order (the default); time: all rows by time_created")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

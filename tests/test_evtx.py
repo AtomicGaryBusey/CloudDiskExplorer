@@ -200,3 +200,21 @@ def test_the_log_windows_11_wrote():
     assert records[6].data["Data"] == ["cdexp test event 7: Données privées, esc \x1b[31m red"]
     assert cli._printable(records[6].data["Data"][0]).endswith("esc \\x1b[31m red")
     assert bytes.fromhex(records[10].data["Binary"]).decode("utf-16-le") == "cdexp raw data"
+
+
+def test_sort_by_time_merges_the_files(tmp_path, monkeypatch):
+    """The MCP server's round 15: rows come file by file in record order, so 03-25 came before 03-22 in a System
+    log; --sort time gives every row by time_created."""
+    data = DISSECT_LOG.read_bytes()
+    session = _session(tmp_path, monkeypatch, {f"{LOGS}/A.evtx": data, f"{LOGS}/B.evtx": data})
+    plain = list(ops.run_evtx(session, _opts(), lambda m: None).rows)
+    opts = _opts()
+    opts.sort = "time"
+    result = ops.run_evtx(session, opts, lambda m: None)
+    rows = list(result.rows)
+    assert sorted(r["time_created"] for r in plain) == [r["time_created"] for r in rows]
+    assert [r["file"] for r in rows[:2]] == [f"{LOGS}/A.evtx", f"{LOGS}/B.evtx"]     # the two files interleaved
+    assert result.summary["shown"] == 10
+    monkeypatch.setattr(ops, "MAX_SORTED_EVENTS", 3)
+    rows = list((result := ops.run_evtx(session, opts, lambda m: None)).rows)
+    assert [r["record"] for r in rows] == [r["record"] for r in plain] and any("record order" in n for n in result.notes)
