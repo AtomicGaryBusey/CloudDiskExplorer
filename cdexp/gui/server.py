@@ -54,7 +54,7 @@ from .state import (MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, Vol
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
+FEATURES = ["find-filters", "timezone", "registry", "registry-segments", "open-inner", "accounts", "network", "system", "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at",
             "volume-metadata", "fat-deleted", "fat-orphans",
             "diff-filters", "udf-history", "times-local", "file-types", "owner", "recycle-bin", "recycle-bin-shadows", "recycle-bin-shadow-records",
             "owner-cluster", "find-times", "evtx", "evtx-sort",
@@ -938,8 +938,17 @@ class App:
             while len(self._hives) > HIVE_CACHE:
                 self._hives.pop(next(iter(self._hives)))
         hive, replayed = cached
+        segments = None
+        if query.get("segments") not in (None, ""):
+            try:
+                segments = json.loads(str(query.get("segments")))
+            except ValueError:
+                segments = None
+            if not isinstance(segments, list) or not all(isinstance(s, str) for s in segments):
+                raise ApiError(400, 'segments must be a JSON list of key names, e.g. ["Software","JavaSoft"]',
+                               "bad_request")
         try:
-            key = registry.key_json(hive, str(query.get("key", "")))
+            key = registry.key_json(hive, str(query.get("key", "")), segments=segments)
         except KeyError:
             raise ApiError(404, f"no key {query.get('key')!r} in {row['path']}", "no_key") from None
         key["hive"] = row["path"]

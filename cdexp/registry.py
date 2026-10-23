@@ -244,17 +244,36 @@ def value_json(value) -> dict:
     return {"name": value.name, "type": TYPES.get(value.type, str(value.type)), "data": data}
 
 
-def key_json(hive, path: str, limit: int = 10000) -> dict:
-    """A key's last-write time, values and subkeys. `path` uses backslashes or slashes; "" is the root."""
-    parts = [p for p in path.replace("/", "\\").split("\\") if p]
-    try:
-        key = hive.open("\\".join(parts)) if parts else hive.root()
-    except Exception:
-        raise KeyError(path) from None
+MAX_SEGMENTS = 512
+
+
+def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = None) -> dict:
+    """A key's last-write time, values and subkeys. `path` uses backslashes or slashes; "" is the root. `segments`,
+    in its place, names each key from the root as it is, so a name holding "/" or "\\" (Java's preferences write an
+    upper-case letter as "/" and the letter: "/I/P/Scan") can be reached."""
+    if segments is not None:
+        if len(segments) > MAX_SEGMENTS:
+            raise KeyError("/".join(segments[:3]))
+        parts = [str(s) for s in segments]
+        try:
+            key = hive.root()
+            for name in parts:
+                key = key.subkey(name)
+        except Exception:
+            raise KeyError(parts) from None
+    else:
+        parts = [p for p in path.replace("/", "\\").split("\\") if p]
+        try:
+            key = hive.open("\\".join(parts)) if parts else hive.root()
+        except Exception:
+            raise KeyError(path) from None
     subkeys = []
     for i, sub in enumerate(key.subkeys()):
         if i >= limit:
             break
         subkeys.append({"name": sub.name, "written": filetime_ns(sub.timestamp)})
     values = [value_json(v) for i, v in zip(range(limit), key.values())]
-    return {"path": "\\".join(parts), "written": filetime_ns(key.timestamp), "subkeys": subkeys, "values": values}
+    found = {"path": "\\".join(parts), "written": filetime_ns(key.timestamp), "subkeys": subkeys, "values": values}
+    if segments is not None:
+        found["segments"] = parts
+    return found

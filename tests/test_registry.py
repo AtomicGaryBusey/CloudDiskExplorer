@@ -232,7 +232,13 @@ def test_gui_routes_for_the_time_zone_and_a_registry_key(tmp_path, monkeypatch):
     assert missing.value.code == "no_key"
     with pytest.raises(gui_server.ApiError):
         app.registry_key("d", "0", {"hive": ""})
-    assert "timezone" in gui_server.FEATURES and "registry" in gui_server.FEATURES
+    key = app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "segments": '["Select"]'})
+    assert key["segments"] == ["Select"] and {v["name"] for v in key["values"]} >= {"Current"}
+    with pytest.raises(gui_server.ApiError) as bad:
+        app.registry_key("d", "0", {"hive": "/Windows/System32/config/SYSTEM", "segments": "Select"})
+    assert bad.value.code == "bad_request"
+    assert "timezone" in gui_server.FEATURES and "registry" in gui_server.FEATURES and "registry-segments" in \
+        gui_server.FEATURES
 
 
 def test_timezone_text_escapes_what_the_evidence_says():
@@ -313,3 +319,19 @@ def test_a_hive_that_breaks_the_parser_mid_walk_is_one_error(monkeypatch, tmp_pa
     assert found[0]["name"] == "Central Standard Time"
     assert found[1]["artifact"] == "/x/System32/config/SYSTEM"
     assert found[1]["error"] == "the hive cannot be read: error: unpack requires a buffer of 4 bytes"
+
+
+def test_a_key_whose_name_holds_a_slash_is_read_by_segments():
+    """The cdexp MCP server's round 16: Java preferences' keys (an upper-case letter written "/" and the letter, as
+    "/I/P/Scan") could not be named by a path."""
+    root = hw.Key("ROOT")
+    prefs = root.key("Software").key("JavaSoft").key("Prefs").key("/I/P/Scan")
+    prefs.value("last/I/P", hw.REG_SZ, "192.0.2.0")
+    hive, _ = registry.open_hive(hw.hive(root))
+    key = registry.key_json(hive, "", segments=["Software", "JavaSoft", "Prefs", "/I/P/Scan"])
+    assert key["segments"] == ["Software", "JavaSoft", "Prefs", "/I/P/Scan"]
+    assert [v["name"] for v in key["values"]] == ["last/I/P"]
+    with pytest.raises(KeyError):
+        registry.key_json(hive, "Software/JavaSoft/Prefs//I/P/Scan")          # the path form splits the name
+    with pytest.raises(KeyError):
+        registry.key_json(hive, "", segments=["Software", "Nope"])

@@ -1353,11 +1353,14 @@ A key of a registry hive file on the volume: its last-write time, subkeys and va
 logs replayed as above.
 
 ```
-cdexp reg [-v LABEL] [--json] DISK HIVE [KEY]
+cdexp reg [-v LABEL] [--json] [--segment NAME ...] DISK HIVE [KEY]
 ```
 
 `HIVE` is the hive file's path (`/Windows/System32/config/SYSTEM`, `/Users/NAME/NTUSER.DAT`); `KEY` uses
-backslashes or slashes (`Select`, `ControlSet001/Control/TimeZoneInformation`); without it the root key is shown.
+backslashes or slashes (`Select`, `ControlSet001/Control/TimeZoneInformation`); without it the root key is shown. A key
+whose name holds `/` or `\\` (Java preferences write an upper-case letter as `/` and the letter: `/I/P/Scan`) is named
+with `--segment`, once per key from the root, in place of KEY:
+`cdexp reg DISK /Users/NAME/NTUSER.DAT --segment Software --segment JavaSoft --segment Prefs --segment /I/P/Scan`.
 Strings and numbers are printed as they are, binary data as hex. The hive is read with **dissect.regf**.
 
 ### find

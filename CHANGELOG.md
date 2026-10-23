@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### reg: keys whose names hold a slash
+- **Added:** `reg --segment NAME` (repeated) and the API's `segments` (a JSON list) name a key from the root one name
+  at a time, as it is, so a name holding `/` or `\` can be read: Java preferences write an upper-case letter as `/`
+  and the letter (`/I/P/Scan`), and the path form split them (the cdexp MCP server's round 16). Feature
+  `registry-segments`.
+
 ### system, prefetch: small things from the cdexp MCP server's round 16
 - **Added:** `system`'s `programs_unnamed` counts the Uninstall subkeys with no DisplayName (they were in `notes`
   only). `prefetch` logs its progress every 25 files, and its note says an executable's name stops at 29 characters

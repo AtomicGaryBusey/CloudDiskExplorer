@@ -846,6 +846,7 @@ The last four hives read are kept in memory.
 |---|---|---|
 | `hive` | required | The hive file's path; on NTFS, FAT, exFAT and ReFS compared ignoring case |
 | `key` | root | Key path, with `\\` or `/` |
+| `segments` | none | In place of `key`: a JSON list of the key names from the root, each taken as it is, for a name that holds `/` or `\\` (Java preferences write an upper-case letter as `/` and the letter: `["Software","JavaSoft","Prefs","/I/P/Scan"]`); the response then has `segments` too (feature `registry-segments`) |
 
 Response `200`: `{"hive", "path", "written", "subkeys": [{"name", "written"}], "values": [{"name", "type", "data"}],
 "replay": {...}}`. `type` is `REG_SZ`, `REG_DWORD` and so on; `data` is a string, a number, a list of strings

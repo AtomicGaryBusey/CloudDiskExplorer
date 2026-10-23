@@ -2425,7 +2425,7 @@ def cmd_reg(args):
                 logs.append(b"".join(files.stream(session.volume, session.disk, log_row)))
     try:
         hive, replayed = registry.open_hive(primary, logs)
-        key = registry.key_json(hive, args.key or "")
+        key = registry.key_json(hive, args.key or "", segments=getattr(args, "segments", None))
     except registry.HiveError as exc:
         raise SystemExit(f"{_printable(args.hive)}: {exc}")
     except KeyError:
@@ -4436,8 +4436,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("key", nargs="?", default="", help=r"key path, e.g. 'Select' or 'ControlSet001\Control' (default: "
                                                       "the root key)")
     p.add_argument("--json", action="store_true", help="print the key as JSON")
-
-    p = disk_command("stat", cmd_stat, "show all metadata for one entry")
+    p.add_argument("--segment", dest="segments", action="append", metavar="NAME",
+                   help="instead of KEY, each key's name from the root, as it is (repeat it); for a name that holds "
+                        "/ or \\, such as Java preferences' /I/P/Scan")
     p.add_argument("path")
 
     p = disk_command("cp", cmd_cp, "extract files with hashes and a CSV manifest")
