@@ -1,0 +1,69 @@
+"""mbox files (cdexp/mbox.py; Thunderbird's folders in `cdexp mail`). Messages are made here; the real check was
+usb-0716's VM (2012 NGDC, Digital Corpora): Coral's Thunderbird Inbox, Sent and Drafts (docs/research-log.md)."""
+
+import types
+
+from cdexp import files, mbox, ops
+from cdexp.index import Index
+
+PLAIN = (b"From - Tue Jun 19 21:39:00 2012\r\n"
+         b"X-Mozilla-Status: 0001\r\n"
+         b"From: Perry Patsum <perrypatsum@yahoo.com>\r\nTo: Coral <coralbluetwo@hotmail.com>\r\n"
+         b"Subject: Re: ???\r\nDate: Tue, 19 Jun 2012 14:39:34 -0700\r\nMessage-ID: <1@x>\r\n\r\n"
+         b"Call me.\r\n>From the office, not home.\r\n\r\n")
+DRAFT = (b"From - Mon Jul  2 16:03:49 2012\r\n"
+         b"X-Mozilla-Status: 0009\r\n"
+         b"From: Coral <coralbluetwo@hotmail.com>\r\nTo: Perry Patsum <perrypatsum@yahoo.com>, b@x.example\r\n"
+         b"Subject: Some good news\r\nDate: Mon, 02 Jul 2012 11:03:49 -0500\r\nMIME-Version: 1.0\r\n"
+         b"Content-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n"
+         b"--b1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Perry,</p><p>I think I&nbsp;found it.</p>\r\n"
+         b"--b1\r\nContent-Type: audio/mpeg; name=\"Crazydave1.mp3\"\r\nContent-Disposition: attachment; "
+         b"filename=\"Crazydave1.mp3\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAECAw==\r\n--b1--\r\n")
+
+
+def test_messages_their_fields_and_thunderbirds_deleted_flag():
+    rows, notes = mbox.read(PLAIN + DRAFT, "pop3.live.com/Inbox", bodies=True)
+    assert notes == [] and len(rows) == 2                # ">From" in a body does not start a message
+    first, second = rows
+    assert (first["subject"], first["sender"], first["header_date_utc"]) == ("Re: ???", "Perry Patsum",
+                                                                             "2012-06-19T21:39:34Z")
+    assert first["body"] == "Call me.\n>From the office, not home." and not first["orphan"]
+    assert second["orphan"] and second["note"].startswith("deleted (X-Mozilla-Status 0x0008)")
+    assert second["body_format"] == "html" and second["body"] == "Perry,\n\nI think I found it."
+    assert second["attachments"] == [{"name": "Crazydave1.mp3", "size": 4}]
+    assert [(r["address"], r["type"]) for r in second["recipients"]] == [("perrypatsum@yahoo.com", "to"),
+                                                                         ("b@x.example", "to")]
+    assert second["offset"] == len(PLAIN) and rows[0]["body"] is not None
+    assert mbox.read(PLAIN, "x")[0][0]["body"] is None   # the whole text only when asked for
+
+
+def test_damaged_input_does_not_raise():
+    for data in (b"From \n", b"From x\n\xff\xfe" * 1000, b"From a\nContent-Type: multipart/mixed; boundary=\n\n--\n",
+                 b"From a\nX-Mozilla-Status: zz\nDate: not a date\n\nx"):
+        rows, notes = mbox.read(data, "f")
+        assert isinstance(rows, list)
+
+
+def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, monkeypatch):
+    base = "/Users/Coral/AppData/Roaming/Thunderbird/Profiles/7rmkl1x3.default/Mail/pop3.live.com"
+    contents = {f"{base}/Inbox": PLAIN + DRAFT, f"{base}/Inbox.msf": b"// <!-- <mdb:mork", f"{base}/Trash": b"",
+                f"{base}/Trash.msf": b"x", f"{base}/popstate.dat": b"From not a mailbox"}
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    for n, d in enumerate(base.strip("/").split("/")):
+        path = "/" + "/".join(base.strip("/").split("/")[:n + 1])
+        rows.append((path, path.rsplit("/", 1)[0] or "/", d, "dir", 0, 6 + n, 0))
+    for path, data in contents.items():
+        rows.append((path, base, path.rsplit("/", 1)[1], "file", len(data), 50 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None, volume=None)
+    result = ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None)
+    found = list(result.rows)
+    assert [(r["store"].rsplit("/", 1)[1], r["folder"], r["user"]) for r in found] == [
+        ("Inbox", "pop3.live.com/Inbox", "Coral")] * 2
+    assert found[1]["orphan"] and found[1]["note"].startswith("deleted") and result.summary["stores"] == 2
+    named = list(ops.run_mail(session, types.SimpleNamespace(path=["/Users/Coral"]), lambda m: None).rows)
+    assert len(named) == 2                              # a folder named: the mbox files in it, by their .msf

@@ -102,7 +102,9 @@ def test_the_command_lists_each_message(monkeypatch):
                "recipients": [{"name": "iaman", "address": "i@x", "type": "to"}], "delivered": 10 ** 18,
                "attachments": [{"name": "a.zip", "size": 3}], "body_length": 5, "body_preview": "hello"}
     monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [message], ["a note"]))
-    result = ops.run_mail(types.SimpleNamespace(), types.SimpleNamespace(path=None), lambda m: None)
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query: []))      # no mbox beside it
+    result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
+                          lambda m: None)
     rows = list(result.rows)
     assert rows[0]["user"] == "informant" and rows[0]["recipients"] == "iaman <i@x> (to)"
     assert rows[0]["attachments"] == "a.zip (3 bytes)" and rows[0]["delivered"].startswith("2001-09-09")

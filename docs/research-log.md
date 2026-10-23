@@ -1306,7 +1306,18 @@ informant's shellbags (UsrClass.dat) named 49 items `<UNKNOWN ...>` or `<USERS_P
 
 Still unnamed: control panel items and the `<CDBURN>` items (a CD-burning folder on D:).
 
-## 60. Open questions
+## 60. Thunderbird mail on the 2012 NGDC USB drive's VM (2026-10-22)
+
+usb-0716 (Digital Corpora's 2012 NGDC scenario, tracy-external, 2012-07-16) holds an 8.1 GB `VM.vmdk`. Inside it,
+on volume 1, Coral's Thunderbird profile keeps `Mail/pop3.live.com/Inbox` (23.5 MB), `Sent` and `Drafts`, each an
+mbox beside its `.msf` index; Trash and the Local Folders are empty. `cdexp mail -v 1 inner:...#/VM.vmdk` gives 29
+messages: 19 in Inbox from 2012-06-19 to 2012-07-09 (9 from Perry Patsum, perrypatsum@yahoo.com, the first with
+Crazydave1.mp3 attached; 8 from m57.biz addresses; one each from Pat TeeSumTwelve and Tracy Sumtwelve), 6 sent and 4 in
+Drafts. All four drafts carry X-Mozilla-Status 0x0009 (read, and 0x0008 expunged): earlier
+versions of Coral's drafts to Perry ("Re: Whats going on" on 28 June, "Some good news" twice on 2 July, "Some things
+for you" on 9 July), deleted when replaced or sent but still in the file, as the folder was never compacted.
+
+## 61. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

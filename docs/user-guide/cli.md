@@ -1758,13 +1758,18 @@ header says it was not shut down cleanly (`dirty shutdown`), a note says so.
 
 ### mail
 
-List the messages in Outlook mail stores (`.pst`, `.ost`).
+List the messages in Outlook mail stores (`.pst`, `.ost`) and mbox files (Thunderbird's folders).
 
 ```
 cdexp mail [-v LABEL] [--bodies] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-With no PATH, every `.pst` and `.ost` the index has, live and deleted. A PATH may be a store or a folder. One row
+With no PATH, every `.pst` and `.ost` the index has, live and deleted, and every mbox file with a Thunderbird index
+(`.msf`) beside it (`Profiles/*/Mail/ACCOUNT/Inbox`, `Sent`, `Drafts`, ...). A PATH may be a store, an mbox file (any
+file that starts with a `From ` line), or a folder for every one of these in it. An mbox is read in this process by
+Python's email package; `folder` is the account and folder (`pop3.live.com/Inbox`), `date` the message's Date header,
+and `submitted` the same time. Thunderbird only marks a message it deletes (X-Mozilla-Status 0x0008) until the folder
+is compacted: such a message is listed with `orphan` true and a note saying so. One row
 per message: its folder, subject, sender, the From, To, Cc and Date of its transport headers (received mail),
 its recipients from the recipient table (sent mail has no headers), the delivered, submitted, created and
 modified times (UTC), attachment names and sizes, and the body: `body_format` says which form the message keeps

@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: mbox files (Thunderbird)
+- **Added:** `mail` reads mbox files: every one beside a Thunderbird index (`.msf`), and any file named that starts
+  with a `From ` line, parsed by Python's email package into the same columns as Outlook's messages. A message
+  Thunderbird marked deleted (X-Mozilla-Status 0x0008) but has not compacted away is listed with `orphan` true. On
+  usb-0716's VM (2012 NGDC): Coral's Inbox, Sent and Drafts, 29 messages, four of them earlier versions of her drafts
+  to Perry Patsum that Thunderbird had marked deleted (the cdexp MCP server's round 14). Feature `mail-mbox`.
+
 ### jumplists: AppIDs computed from programs' paths
 - **Changed:** an AppID not in the table is looked up among those computed from programs' usual paths and
   AppUserModelIDs: every Office program from 2003 on (32- and 64-bit, Click-to-Run), Sticky Notes, Getting Started,

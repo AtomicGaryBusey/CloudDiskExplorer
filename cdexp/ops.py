@@ -1314,23 +1314,45 @@ MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "subject", "send
 
 
 def run_mail(session, opts, log) -> Result:
-    """Outlook mail stores (mailstore.py): each .pst/.ost named, or under each folder named, or with none every
-    one the index has, live and deleted: one row per message (folders, then libpff's orphan items)."""
+    """Mail stores: Outlook's .pst and .ost (mailstore.py, libpff in a separate process) and mbox files such as
+    Thunderbird's folders (mbox.py), each named, or under each folder named, or with none every one the index has,
+    live and deleted: one row per message. An mbox is a file with a Thunderbird index (.msf) beside it, or any file
+    named that starts with a "From " line."""
     import re as _re
 
-    from . import mailstore, shortcuts
+    from . import mailstore, mbox, shortcuts
 
+    index = session.index
     found, missing = _artifact_files(session, opts, _re.compile(r".*\.(pst|ost)$", _re.IGNORECASE),
                                      lambda name: name.lower().endswith((".pst", ".ost")))
+    folders = None
+    if opts.path:
+        folders = [e[0]["path"].rstrip("/") + "/" for e in (index.lookup_all(p, case_insensitive=session.case_insensitive)
+                                                             for p in opts.path) if e and e[0]["kind"] == "dir"]
+    if folders is None or folders:          # with no path, or folders named: the mbox files beside a .msf in them
+        for row in index.db.execute("SELECT path FROM entries WHERE kind = 'file' AND name LIKE '%.msf'"):
+            box = row["path"][:-4]
+            if folders is not None and not any(box.lower().startswith(f.lower()) for f in folders):
+                continue
+            entry = next((e for e in index.lookup_all(box, case_insensitive=session.case_insensitive)
+                          if e["kind"] == "file"), None)
+            if entry is not None:
+                found.setdefault((entry["path"], entry["deleted"]), entry)
     log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
     problems = []
 
     def rows(result):
         messages = 0
         for (path, deleted), row in sorted(found.items()):
+            bodies = bool(getattr(opts, "bodies", False))
             try:
-                store, items, notes = mailstore.read(_read_capped(session, row, mailstore.MAX_STORE),
-                                                     bodies=bool(getattr(opts, "bodies", False)))
+                data = _read_capped(session, row, mailstore.MAX_STORE)
+                if not data:
+                    continue                # an empty mbox: a folder with nothing in it
+                if mbox.is_mbox(data):
+                    items, notes = mbox.read(data, "/".join(path.rsplit("/", 2)[-2:]), bodies)
+                else:
+                    store, items, notes = mailstore.read(data, bodies=bodies)
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:300]}")
                 continue
@@ -1351,11 +1373,12 @@ def run_mail(session, opts, log) -> Result:
                        "attachments": "; ".join(f"{a.get('name')} ({a.get('size')} bytes)" for a in attachments)
                        or None, "attachment_count": len(attachments), "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
-                       "identifier": m.get("identifier"), "note": None, "body": m.get("body")}
+                       "identifier": m.get("identifier"), "note": m.get("note"), "body": m.get("body")}
         result.summary.update(stores=len(found), messages=messages, problems=len(problems))
         result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "
-                            f"orphan items are messages libpff found outside every folder (deleted)")
+                            f"orphan items are messages libpff found outside every folder (deleted), or messages "
+                            f"an mbox file marks deleted (Thunderbird's X-Mozilla-Status) but still holds")
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 
