@@ -82,7 +82,7 @@ maintainer's (the project owner's) decision first.
   progress form) and perhaps a filter beyond name globs; exif ran 8+
   min on /Users/John Doe before f0b1ecb, and usb took 103 s while both ran. 3. journal: (done 2026-10-23: not a reused record; the path is
   the journal's own, and two files had it at once: `file_now` tells them apart). 4. ext-deleted times per earlier
-  name. 5. a guest clock-jump warning. 6. duplicate folder rows in fat-orphans. 7. udf-history: a per-row pointer
+  name. 5. a guest clock-jump warning. 6. (done 2026-10-23: fat-orphans lists each folder once). 7. udf-history: a per-row pointer
   for a UDF deleted folder's contents. 8. (done 2026-10-23: doc-meta for PDFs).
 - **The MCP server's real-world round 21 (2026-10-23; 6 of 6 succeeded, no hallucinations; it caught an eval
   leak).** 1. (done: `lnk`'s note named a case's volume label; no string outside docstrings and comments names a

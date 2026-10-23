@@ -2715,8 +2715,10 @@ When a directory and its parent are deleted and the parent's own entry or cluste
 directory any more, but its cluster still holds its entries. `fat-orphans` reads the start of every free cluster,
 keeps those that begin with a `.` entry naming themselves, leaves out the deleted directories the index already
 reaches, and lists each one (`orphan@CLUSTER`) and then its entries. An orphan's own name and times were in its
-parent's entry for it: when another orphan still lists it (as rm#2's orphan@3 lists `design`, orphan@4), its `name`
-comes from there (`name_from` "its entry in orphan@3"); otherwise `name` is empty and `name_from` "unrecoverable".
+parent's entry for it: when another orphan still lists it (as rm#2's orphan@3 lists `design`, orphan@4), that entry's
+row is the folder's only row, with its name and times, and its `contents` says where its own entries are ("directory:
+its entries are the rows of orphan@4"); otherwise the orphan has a row of its own, with `name` empty and `name_from`
+"unrecoverable". Each folder appears once.
 `parent`, from its `..` entry, is where it was. Every row has a `path` built that way, so it stands alone:
 `/(orphan@3: name lost)/design/winter_storm.amr`. The notes say how much was searched ("searched 261119 clusters ...:
 the 261119 the first FAT marks free; 7 begin a directory, 0 of them still reachable from the tree"), so no rows means

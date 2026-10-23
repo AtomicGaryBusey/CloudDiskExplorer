@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### fat-orphans: each folder once
+- **Fixed:** an orphaned folder another orphan's listing still names appeared twice under one path: as that entry
+  (with its name and times) and as its own `orphan@N` row (without them). It is now the entry's row alone, whose
+  `contents` names the orphan@N its entries are under (rm#2: 25 rows, not 30; the cdexp MCP server's round 22
+  miscounted).
+
 ### doc-meta: PDFs
 - **Added:** `doc-meta` reads PDFs (`cdexp/pdfmeta.py`, feature `doc-meta-pdf`, column `producer`): the document
   information dictionary (through the last trailer, in compressed object streams too), the catalog's XMP packet,

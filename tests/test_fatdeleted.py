@@ -274,10 +274,11 @@ def test_nested_orphans_are_named_and_the_search_is_counted(env, windows, tmp_pa
     rows = [json.loads(line) for line in out.out.decode().splitlines()]
     top = next(r for r in rows if r["directory"] == "orphan@5" and r["name"] == "")
     assert top["path"] == "/Parent folder (deleted)/(orphan@5: name lost)" and top["name_from"].startswith("unrecoverable")
-    named = next(r for r in rows if r["directory"] == f"orphan@{inner}" and r["kind"] == "dir" and not r["size"]
-                 and r["name"] == "INNER")
-    assert named["path"] == "/Parent folder (deleted)/(orphan@5: name lost)/INNER"
-    assert named["name_from"] == "its entry in orphan@5"
+    # INNER is one row: its entry in orphan@5's listing (its own orphan@N row was a second one; MCP round 22)
+    (named,) = [r for r in rows if r["kind"] == "dir" and r["name"] == "INNER"]
+    assert named["directory"] == "orphan@5" and named["path"] == "/Parent folder (deleted)/(orphan@5: name lost)/INNER"
+    assert named["contents"] == f"directory: its entries are the rows of orphan@{inner}"
+    assert len({r["path"] for r in rows}) == len(rows)                     # no path twice
     notes = next(r for r in rows if r["directory"] == f"orphan@{inner}" and r["name"] == "NOTES.TXT")
     assert notes["path"] == named["path"] + "/NOTES.TXT"
     assert next(r for r in rows if r["name"] == "secret notes.txt")["path"] == top["path"] + "/secret notes.txt"
