@@ -181,7 +181,7 @@ def _extra(raw: bytes, member: Member, central: bool, sizes: list) -> dict:
     return fields
 
 
-def _local(data: bytes, pos: int) -> Member | None:
+def _local(data: bytes, pos: int, ends=None) -> Member | None:
     if pos + 30 > len(data):
         return Member("local", offset=pos, notes=["the local header is cut off by the end of the scanned bytes"])
     (version, flags, method, time, date, crc, csize, usize, name_len,
@@ -200,7 +200,7 @@ def _local(data: bytes, pos: int) -> Member | None:
         m.notes.append("the name or extra field runs past the end of the scanned bytes")
         return m
     if flags & 8:
-        _descriptor(data, m, 0x0001 in fields)
+        _descriptor(data, m, 0x0001 in fields, ends)
     else:
         m.data_end = end + m.compressed_size
         if m.data_end > len(data):
@@ -208,11 +208,11 @@ def _local(data: bytes, pos: int) -> Member | None:
     return m
 
 
-def _descriptor(data: bytes, m: Member, zip64: bool) -> None:
+def _descriptor(data: bytes, m: Member, zip64: bool, ends=None) -> None:
     """Flag bit 3: the CRC and sizes follow the data. The data ends at the next signature: a descriptor's own (PK 07
     08), or the next record's with an unsigned descriptor just before it."""
     m.notes.append("streamed (flag bit 3): sizes in a data descriptor")
-    hits = _next_signatures(data, m.data_offset)
+    hits = _next_signatures(data, m.data_offset, ends=ends)
     for sig_pos in hits:
         signed = data[sig_pos:sig_pos + 4] == DESCRIPTOR
         for wide in ((True, False) if zip64 else (False, True)):
@@ -234,14 +234,30 @@ def _descriptor(data: bytes, m: Member, zip64: bool) -> None:
     m.notes.append("no data descriptor matched the bytes up to the next signature: sizes unknown")
 
 
-def _next_signatures(data: bytes, start: int, limit: int = 64) -> list[int]:
-    """Positions of the next signatures that could end a member's data, from `start` (bounded)."""
-    found = []
-    for match in _SIGNATURES.finditer(data, start):
+def _end_signatures(data: bytes) -> tuple[list[int], list[bytes]]:
+    """(positions, signatures) of every signature that can end a member's data, found once per scan (bounded by
+    MAX_SIGNATURES), so each streamed member's search is a lookup, not a new pass over the bytes."""
+    positions, kinds = [], []
+    for n, match in enumerate(_SIGNATURES.finditer(data)):
+        if n >= MAX_SIGNATURES:
+            break
         if match.group() in _ENDS:
-            found.append(match.start())
-            if match.group() != DESCRIPTOR or len(found) >= limit:
-                break
+            positions.append(match.start())
+            kinds.append(match.group())
+    return positions, kinds
+
+
+def _next_signatures(data: bytes, start: int, limit: int = 64, ends=None) -> list[int]:
+    """Positions of the next signatures that could end a member's data, from `start` (bounded)."""
+    import bisect
+
+    positions, kinds = ends if ends is not None else _end_signatures(data)
+    found = []
+    for i in range(bisect.bisect_left(positions, start), min(len(positions), bisect.bisect_left(positions, start)
+                                                                 + limit)):
+        found.append(positions[i])
+        if kinds[i] != DESCRIPTOR:
+            break
     return found
 
 
@@ -298,6 +314,7 @@ def scan(data: bytes) -> Scan:
     locals_, centrals = [], []
     claimed = set()             # descriptor positions a member's data ended at
     seen = orphans = implausible = failed = 0
+    ends = _end_signatures(data)
     for match in _SIGNATURES.finditer(data):
         seen += 1
         if seen > MAX_SIGNATURES or len(locals_) + len(centrals) + len(result.ends) >= MAX_MEMBERS:
@@ -312,7 +329,7 @@ def scan(data: bytes) -> Scan:
             continue
         try:
             if sig == LOCAL:
-                m = _local(data, pos)
+                m = _local(data, pos, ends)
                 locals_.append(m)
                 if m.data_end is not None and data[m.data_end:m.data_end + 4] == DESCRIPTOR:
                     claimed.add(m.data_end)
@@ -331,7 +348,10 @@ def scan(data: bytes) -> Scan:
                             f"{MAX_METHOD}, so they are not headers")
     if orphans:
         result.notes.append(f"{orphans} data descriptor signature(s) no streamed member ended at")
-    _pair(locals_, centrals, result)
+    try:
+        _pair(locals_, centrals, result)
+    except Exception as exc:     # a guard: a crafted pair must not end the scan without its records
+        result.notes.append(f"local and central records not paired: {type(exc).__name__}: {exc}"[:300])
     return result
 
 
@@ -378,7 +398,7 @@ def _pair(locals_: list[Member], centrals: list[Member], result: Scan) -> None:
     for m in locals_:
         if id(m) not in paired:
             result.members.append(m)
-    result.members.sort(key=lambda m: m.offset if m.offset is not None else m.central_offset)
+    result.members.sort(key=lambda m: m.offset if m.offset is not None else m.central_offset or 0)
 
 
 def _merge(local: Member, c: Member) -> Member:
@@ -395,7 +415,7 @@ def _merge(local: Member, c: Member) -> Member:
     sizes_known = not (local.flags & 8) or local.data_end is not None
     for what, a, b in (("crc", local.crc, c.crc), ("compressed size", local.compressed_size, c.compressed_size),
                        ("uncompressed size", local.uncompressed_size, c.uncompressed_size)):
-        if sizes_known and a != b:
+        if sizes_known and a is not None and b is not None and a != b:
             m.mismatch.append(f"{what}: local {a:#x}, central {b:#x}" if what == "crc"
                               else f"{what}: local {a}, central {b}")
     if local.dos_time != c.dos_time:

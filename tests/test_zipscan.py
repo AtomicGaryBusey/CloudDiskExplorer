@@ -270,3 +270,22 @@ def test_the_parser_gui_kind_and_feature():
                 {"path": "/a", "offset": -1}, {"path": "/a", "length": True}, {"disk_offset": "x"}):
         with pytest.raises(ApiError):
             analysis.Analyses._options("zipscan", bad)
+
+
+def test_streamed_members_share_one_signature_search():
+    """Many streamed members before a long run of descriptor signatures: each looks the next signature up in one
+    list built once per scan, rather than searching the bytes again (security review)."""
+    import time
+
+    member = (b"PK\x03\x04" + struct.pack("<HHHHHIIIHH", 20, 8, 0, 0, 0x21, 0, 0, 0, 1, 0) + b"a")
+    data = member * 20_000 + b"PK\x07\x08" * 200_000
+    began = time.monotonic()
+    found = zipscan.scan(data)
+    assert time.monotonic() - began < 10 and found.notes is not None
+
+
+def test_a_central_entry_without_sizes_is_compared_safely():
+    local = zipscan.Member("local", crc=None, compressed_size=None, uncompressed_size=5)
+    central = zipscan.Member("central", crc=7, compressed_size=3, uncompressed_size=5)
+    result = zipscan.Scan()
+    zipscan._pair([local], [central], result)          # must not raise on the missing local values
