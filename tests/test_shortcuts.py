@@ -486,3 +486,17 @@ def test_a_saved_search_view_gives_its_caption():
         shellitems.SEARCH_CAPTION + struct.pack("<H", len(caption)) + caption.encode("utf-16-le") + bytes(8)
     item = struct.pack("<H", len(body)) + body[2:]
     assert next(shellitems.parse_shell_item_list(item + b"\x00\x00")).name == f"<{caption}>"
+
+
+def test_app_ids_are_computed_from_programs_paths():
+    """The cdexp MCP server's round 14: Office AppIDs such as 47bb2136fda3f1ed were "unknown AppID". The CRC-64 is
+    checked against published pairs, then Office's AppIDs are computed from its usual paths."""
+    assert shortcuts.app_id_of("Microsoft.InternetExplorer.Default") == "28c8b86deab549a1"
+    assert shortcuts.app_id_of("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\notepad.exe") == "9b9cdc69c1c24e2b"
+    assert shortcuts.app_id_of("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\\Microsoft Office\\Office14\\WINWORD.EXE") \
+        == "a7bd71699cd38d1c"                                   # Word 2010 (32-bit) in Eric Zimmerman's list
+    assert shortcuts.app_name("47bb2136fda3f1ed") == "Microsoft Word 2013 (64-bit; computed from its path)"
+    assert shortcuts.app_name("69bacc0499d41c4").startswith("Microsoft Excel 2013")   # its leading zero dropped
+    assert shortcuts.app_name("6d2bac8f1edf6668") == "Microsoft Outlook 2013 (computed from its AppUserModelID)"
+    assert shortcuts.app_name("12dc1ea8e34b5a6") == "Microsoft Paint 6.1"
+    assert shortcuts.app_name("0123456789abcdef") == "unknown AppID"

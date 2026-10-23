@@ -5,6 +5,20 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### jumplists: AppIDs computed from programs' paths
+- **Changed:** an AppID not in the table is looked up among those computed from programs' usual paths and
+  AppUserModelIDs: every Office program from 2003 on (32- and 64-bit, Click-to-Run), Sticky Notes, Getting Started,
+  XPS Viewer and CCleaner. The CRC-64 (Hexacorn's polynomial, all-ones start, no final XOR, the path upper-cased in
+  UTF-16LE, its folder as a KNOWNFOLDERID) reproduces three published AppIDs. A jump list's file name drops leading
+  zeros; both sides are now compared as 16 digits. On the Data Leakage PC every jump list is named: 47bb2136fda3f1ed is
+  Word 2013 (64-bit), 069bacc0499d41c4 Excel 2013 (64-bit), 6d2bac8f1edf6668 Outlook 2013 (the cdexp MCP server's
+  round 14). Feature `jumplist-appids`.
+
+### prefetch: the loaded files counted, listed with --files
+- **Changed:** `prefetch` rows give `files_total` and leave `files` empty unless `--files` (the API's `files: true`)
+  is given: the lists made rows long (14 Hacking Case rows came to about 40 KB; the cdexp MCP server's round 14).
+  Feature `prefetch-files`.
+
 ### lnk, jumplists, shellbags: items inside zip files, libraries and search views named
 - **Changed:** shell items that were shown as `<UNKNOWN size=... type=0x34>` and `<USERS_PROPERTY_VIEW {...}>` are
   named (the cdexp MCP server's round 15, a repeat):

@@ -102,8 +102,69 @@ def _wide(raw: bytes) -> str:
     return raw[:end].decode("utf-16-le", "replace")
 
 
+# An AppID is a CRC-64 of the program's path (or of an explicit AppUserModelID), its folder written as a KNOWNFOLDERID
+# GUID, upper-cased, in UTF-16LE: the reflected polynomial 0x92C64265D32139A4 (Hexacorn's "JumpLists file names and
+# AppID calculator", 2013), initial value all ones, no final XOR. That reproduces Microsoft.InternetExplorer.Default
+# (28c8b86deab549a1), Notepad as {1AC14E77-...}\notepad.exe (9b9cdc69c1c24e2b) and Word 2010 and 2013 (32-bit) from
+# Eric Zimmerman's list, so the AppIDs of Office programs at their usual paths are computed rather than listed.
+APP_ID_POLY = 0x92C64265D32139A4
+PROGRAM_FOLDERS = {"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}": "32-bit",            # FOLDERID_ProgramFilesX86
+                   "{6D809377-6AF0-444B-8957-A3773F02200E}": "64-bit",            # FOLDERID_ProgramFilesX64
+                   "{905E63B6-C1BF-494E-B29C-65B732D3D21A}": "Program Files"}     # FOLDERID_ProgramFiles
+OFFICE_PROGRAMS = {"WINWORD.EXE": "Word", "EXCEL.EXE": "Excel", "POWERPNT.EXE": "PowerPoint",
+                   "OUTLOOK.EXE": "Outlook", "ONENOTE.EXE": "OneNote", "MSACCESS.EXE": "Access",
+                   "MSPUB.EXE": "Publisher", "VISIO.EXE": "Visio", "INFOPATH.EXE": "InfoPath",
+                   "LYNC.EXE": "Lync / Skype for Business"}
+OFFICE_VERSIONS = {"11": "2003", "12": "2007", "14": "2010", "15": "2013", "16": "2016 or later"}
+SYSTEM32 = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}"                                # FOLDERID_System
+# Other programs whose AppIDs were checked against the CFReDS Data Leakage PC's jump lists (each list's entries name
+# the program it belongs to)
+NAMED_APP_IDS = {"Microsoft.Windows.StickyNotes": "Sticky Notes", "Microsoft.Windows.GettingStarted": "Getting Started",
+                 f"{SYSTEM32}\\xpsrchvw.exe": "XPS Viewer",
+                 "{6D809377-6AF0-444B-8957-A3773F02200E}\\CCleaner\\CCleaner64.exe": "CCleaner (64-bit)"}
+_APP_ID_TABLE: list[int] = []
+_COMPUTED: dict[str, str] = {}
+
+
+def app_id_of(name: str) -> str:
+    """The AppID Windows gives a program at `name` (its folder as a KNOWNFOLDERID GUID) or an AppUserModelID."""
+    if not _APP_ID_TABLE:
+        for i in range(256):
+            c = i
+            for _ in range(8):
+                c = (c >> 1) ^ APP_ID_POLY if c & 1 else c >> 1
+            _APP_ID_TABLE.append(c)
+    crc = 0xFFFFFFFFFFFFFFFF
+    for byte in name.upper().encode("utf-16-le"):
+        crc = _APP_ID_TABLE[(crc ^ byte) & 0xFF] ^ (crc >> 8)
+    return f"{crc:016x}"
+
+
+def _computed_app_ids() -> dict:
+    if not _COMPUTED:
+        for name, program in NAMED_APP_IDS.items():
+            _COMPUTED[app_id_of(name)] = f"{program} (computed from {name})"
+        for number, year in OFFICE_VERSIONS.items():      # Office's own AppUserModelIDs (Outlook sets one)
+            for exe, program in OFFICE_PROGRAMS.items():
+                _COMPUTED.setdefault(app_id_of(f"Microsoft.Office.{exe}.{number}"),
+                                     f"Microsoft {program} {year} (computed from its AppUserModelID)")
+        for folder, bits in PROGRAM_FOLDERS.items():
+            for number, year in OFFICE_VERSIONS.items():
+                for sub in (f"Microsoft Office\\Office{number}", f"Microsoft Office\\root\\Office{number}",
+                            f"Microsoft Office {number}\\root\\Office{number}"):
+                    for exe, program in OFFICE_PROGRAMS.items():
+                        where = "Click-to-Run, " if "root" in sub else ""
+                        _COMPUTED.setdefault(app_id_of(f"{folder}\\{sub}\\{exe}"),
+                                             f"Microsoft {program} {year} ({where}{bits}; computed from its path)")
+    return _COMPUTED
+
+
 def app_name(app_id: str) -> str:
-    return APP_IDS.get(app_id.lower(), "unknown AppID")
+    """The program an AppID stands for. A jump list's file name drops the AppID's leading zeros
+    (69bacc0499d41c4), so both sides are compared as 16 digits."""
+    key = app_id.lower().rjust(16, "0")
+    listed = {k.rjust(16, "0"): v for k, v in APP_IDS.items()}
+    return listed.get(key) or _computed_app_ids().get(key) or "unknown AppID"
 
 
 def droid_mac(droid: uuid.UUID | None) -> str | None:

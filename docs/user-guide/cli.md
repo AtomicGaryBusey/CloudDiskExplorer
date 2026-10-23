@@ -1825,7 +1825,11 @@ cdexp jumplists [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 Each PATH is an `.automaticDestinations-ms` or `.customDestinations-ms` file, or a folder for every one under it. With
 no PATH it reads every one in `Users\*\AppData\Roaming\Microsoft\Windows\Recent\AutomaticDestinations` and
 `CustomDestinations`, live and deleted. The file name is the application's AppID; `application` names it from a short
-table of common AppIDs (Explorer, Office, browsers, Notepad, ...), else `unknown AppID`.
+table of common AppIDs (Explorer, Office, browsers, Notepad, ...), or from AppIDs computed from programs' usual paths
+and AppUserModelIDs (every Office program from 2003 on, 32- and 64-bit, Click-to-Run too; Sticky Notes, Getting
+Started, XPS Viewer, CCleaner), which say `computed from ...`; else `unknown AppID`. An AppID is a CRC-64 of the
+program's path, its folder written as a KNOWNFOLDERID, upper-cased and in UTF-16LE (or of the AppUserModelID a
+program sets); a jump list's file name drops its leading zeros.
 
 An automaticDestinations-ms file is an OLE compound file: one shortcut per stream, and a `DestList` stream with one
 record per entry. One row per DestList entry: `jumplist`, `user`, `app_id`, `application`, `kind` (`automatic (DestList
@@ -1957,7 +1961,7 @@ List what Windows Prefetch files say about the programs that ran: the executable
 volumes and files it loaded.
 
 ```
-cdexp prefetch [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp prefetch [-v LABEL] [--files] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 Each PATH is a `.pf` file on the volume, or a folder for every `.pf` file under it (any case, live files only); the
@@ -1966,7 +1970,8 @@ default is `/Windows/Prefetch`. Every format version is read: 17 (Windows XP, 20
 XPRESS Huffman). One row per file: `executable` (as the file names it, at most 29 characters), `prefetch_hash` (as in
 the file name), `version`, `run_count`, `last_run` and `run_times` (UTC; one time to Windows 7, up to eight from
 Windows 8 on, most recent first), `volumes` (each volume's `serial`, as `dir` shows it, `created` and
-`device_path`), `files` (the files the program loaded in its first ten seconds, at most 1024) and `files_total`,
+`device_path`), `files` (with `--files`: the files the program loaded in its first ten seconds, at most 1024;
+empty otherwise, as the lists make rows long) and `files_total` (how many),
 `file` (the `.pf` file), `compressed`, and `note` (what could not be read). In CSV, the lists are compact JSON. A file
 that cannot be read is named in the notes.
 
