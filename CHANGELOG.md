@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### fat-orphans: a quick format said where it fits
+- **Changed:** orphaned directories with a live file system all but empty and no deleted entries in it get a note
+  that this is what a quick format leaves (consistent, not proof). The Data Leakage USB stick gets it.
+
 ### timezone: history runs out of time order
 - **Changed:** a zone history run logged later than the next one's first record is marked out of time order (the
   clock was set back between them): the Data Leakage PC's Pacific record is the earliest zone, not a brief change.
