@@ -3106,9 +3106,13 @@ never live in a copy: its name is in a directory's slack only. When that is the 
 and every copy holding it was committed after the deletion (a deleted entry appears once a file is unlinked; one
 already deleted before was an earlier file's), it is given as `likely_name` too; an earlier file of the same inode
 could still have had it. `likely_from` says which: `live in the last directory copy before its deletion`, or `the
-only name heard ...`. An inode reused by files of other names (gcc's temporaries) keeps none. On the OSDFCon 2019
-webserver this names 90 more files (dpkg's `.dpkg-tmp` files, PHP's session files): 1,889 of the 1,913 inodes with
-a name heard. `--after` (inclusive) and `--before` (exclusive) keep inodes by their deletion time, before any of
+only name heard ...`. Otherwise the inode's creation time decides: its times are its last file's, so a name already
+in a copy committed before that file was made is an earlier file's of the same inode number, and the one name first
+seen after it was made is its own (`the only name first seen after this inode's file was made`). When every name
+heard is older, none is given, and `likely_from` says so: on the OSDFCon 2019 webserver, `ofs-lib.c` and
+`ofs-lib.so` (the exploit's) are in `names` of inodes that gcc's temporaries reused a minute later. There this names
+90 files by the only-name rule (dpkg's `.dpkg-tmp` files, PHP's session files) and 9 by the creation time (gcc's and
+MySQL's temporaries): 1,898 of the 1,913 inodes with a name heard; the other 15 say why not. `--after` (inclusive) and `--before` (exclusive) keep inodes by their deletion time, before any of
 their data is read; inodes on the orphan list (no deletion time) are left out then, and a note counts what was.
 `parent_dir` is the
 folder the likely name (or, without one, every name) was in: the directory the journal's copy of that block names

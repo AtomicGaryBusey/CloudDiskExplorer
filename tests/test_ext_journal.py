@@ -501,7 +501,7 @@ def test_the_only_name_heard_after_the_deletion_is_likely_its_name():
     row = _run(_slack_only(DTIME + 60), "ext-deleted")[0][0]
     assert row["likely_name"] == "notes.txt" and row["likely_from"].startswith("the only name heard")
     before = _run(_slack_only(DTIME - 60), "ext-deleted")[0][0]           # already deleted: an earlier file's
-    assert before["likely_name"] is None and before["likely_from"] is None
+    assert before["likely_name"] is None and before["likely_from"].startswith("none: every name heard")  # older
     two = _run(_slack_only(DTIME + 60, second_name=b"notes.bak"), "ext-deleted")[0][0]     # names disagree: none
     assert two["likely_name"] is None and "notes.bak" in two["names"]
     live = _run(_deleted_image()[0], "ext-deleted")[0][0]
@@ -520,3 +520,23 @@ def test_deleted_time_filters():
     assert any("left out" in n for n in result.notes)
     rows, _ = _run(data, "ext-deleted", before=datetime.datetime.fromtimestamp(DTIME, datetime.timezone.utc).isoformat())
     assert rows == []                                                       # --before is exclusive
+
+
+def test_a_name_first_seen_after_the_file_was_made_is_its_own():
+    """The cdexp MCP server's rounds 23 and 26: the webserver's ofs-lib.c and ofs-lib.so had no likely_name. Their
+    inodes were reused by gcc's temporaries a minute later, so the inodes' times are those files', and every name
+    heard is older than them: none is given, and likely_from says why. Where one name is first seen after the
+    inode's file was made and the others before, that one is its own (9 more named on the webserver)."""
+    number = _deleted_image()[1]["inode"]
+
+    def with_crtime(seconds, nanoseconds=0):
+        data = bytearray(_slack_only(DTIME + 60, second_name=b"notes.bak"))   # notes.txt at +60, notes.bak at +61
+        fs = _fs(data)
+        slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (number - 1) * fs.sb.s_inode_size
+        struct.pack_into("<II", data, slot + 0x90, seconds, nanoseconds << 2)
+        return _run(data, "ext-deleted")[0][0]
+
+    own = with_crtime(DTIME + 60, 500_000_000)                     # made between the two copies
+    assert own["likely_name"] == "notes.bak" and own["likely_from"].startswith("the only name first seen after")
+    none = with_crtime(DTIME + 65)                                  # made after both: neither name is its own
+    assert none["likely_name"] is None and none["likely_from"].startswith("none: every name heard")

@@ -79,7 +79,7 @@ maintainer's (the project owner's) decision first.
   gave W10 Pacific).** Ranked: 1. (done 2026-10-23, e14c879: a move's side A is A's live copy; "not on side A: made
   after A"). 2. (done 2026-10-23: filled and named in the note) recovered mail's own
   to/attachments empty where the matched Windows.edb item has them. 3. (done 2026-10-23: `clock-changes`, Kernel-General 1 and Security 4616, CLI and GUI) guest clock-set events. 4. (done 2026-10-23, b085890: google-drive names the shadow copies when its databases are deleted).
-  5. (done 2026-10-23: kind and newsgroups) mail: a mail-or-news column. 6. smaller: ext-deleted likely_name gaps,
+  5. (done 2026-10-23: kind and newsgroups) mail: a mail-or-news column. 6. smaller: (done 2026-10-23: the creation-time rule) ext-deleted likely_name gaps,
   signature-search ergonomics (ctime filter done 3bb37a7).
 - **The MCP server's real-world round 25 (2026-10-23; through 74b94c0; 6 of 6 succeeded, no hallucinations, no
   leaks, 2,178 s against round 24's 3,986; `explorer` answered the DL PC's "secret" search and the Live File System
@@ -117,7 +117,8 @@ maintainer's (the project owner's) decision first.
   Metafile's IDs and free-space RTF. Not done: Windows 10's plum.sqlite, for want of a real one to check). 5. (done 2026-10-23: `cdexp sqlite`) a generic SQLite
   row reader. 6. (done 2026-10-23: 5903f87 moved rows hashed;
   noise marked, counted and filterable) diff: hashes on moved rows, and noise counted apart. 7. ext-deleted
-  likely_name null for the webserver's ofs-lib files. 8. (done 2026-10-23: gps_edit_signs) flag EXIF GPS that
+  (done 2026-10-23: their inodes' times are later files' (gcc's temporaries); likely_from says so,
+  and 9 more are named by the creation time) likely_name null for the webserver's ofs-lib files. 8. (done 2026-10-23: gps_edit_signs) flag EXIF GPS that
   looks edited. 9. (done 2026-10-23: shellbags'
   `device`, and the phone named) tie an MTP shellbag entry to its usb portable_devices row. Also (done d6b5cf2): remote errors quoted a source URL's path; they name
   host and file only, and scrub() drops user:password@.

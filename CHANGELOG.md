@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### ext-deleted: names by the inode's creation time, and why none
+- **Changed:** when no name was live before the deletion, the one name first seen after the inode's file was made is
+  its own (names seen earlier are earlier files' of the same inode number); when every name is older, `likely_from`
+  says so. On the OSDFCon webserver: 9 more named, and the exploit's `ofs-lib.c` and `ofs-lib.so` explained as
+  earlier occupants of inodes gcc's temporaries reused (the cdexp MCP server's rounds 23 and 26).
+
 ### reiserfs-deleted: deleted files from ReiserFS's journal
 - **Added:** `reiserfs-deleted` (CLI and GUI) reads the journal's committed transactions and lists files and folders
   whose stat data a logged leaf holds and the live tree does not, with their names, folders, times and data. The

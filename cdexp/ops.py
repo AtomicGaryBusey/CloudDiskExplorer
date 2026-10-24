@@ -3384,6 +3384,25 @@ def run_ext_deleted(session, opts, log) -> Result:
                     likely_block = next(block for _, block, _ in names[number])
                     likely_from = ("the only name heard for this inode, in deleted directory entries, all in copies "
                                    "committed after its deletion (an earlier file of the same inode could have had it)")
+            created = now.get("crtime")
+            if likely is None and created and names.get(number):
+                # The inode's times are its last file's: a name already in a copy committed before that file was
+                # made is an earlier file's of the same inode number (the webserver's ofs-lib.c and ofs-lib.so, whose
+                # inodes gcc's temporaries reused a minute later). One name first seen after it was made is its own.
+                first: dict = {}
+                for tx, block, entry in names[number]:
+                    if tx.commit_ns is not None:
+                        first[entry["name"]] = min(tx.commit_ns, first.get(entry["name"], tx.commit_ns))
+                own = [n for n, seen in first.items() if seen >= created]
+                if len(own) == 1:
+                    likely = own[0]
+                    likely_block = next(block for _, block, entry in names[number] if entry["name"] == likely)
+                    likely_from = (f"the only name first seen after this inode's file was made ({_ext_time(created)});"
+                                   f" the others were in copies committed before: earlier files of the same inode")
+                elif not own and first:
+                    likely_from = (f"none: every name heard was in a copy committed before this inode's file was "
+                                   f"made ({_ext_time(created)}), so they are earlier files' of the same inode "
+                                   f"number (see names); this file's own name is not in the journal")
             # the folder: the live directory whose data block held the likely name, else the one all its names were in
             blocks_heard = {block for _, block, _ in names.get(number, [])}
             parent = directory_of(likely_block) if likely_block is not None else (
@@ -3469,8 +3488,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                             f"\".\" entry) or else the live directory that holds the block now, its path rebuilt "
                             f"from the journal where the directory is gone; data_runs are "
                             f"volume byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}; likely_from says "
-                            f"what gave likely_name: an entry live before the deletion, or the inode's only name "
-                            f"heard, in deleted entries all seen after it")
+                            f"what gave likely_name: an entry live before the deletion, the inode's only name "
+                            f"heard, in deleted entries all seen after it, or the only name first seen after the "
+                            f"inode's file was made; or why none was given")
 
     def as_csv(rows, _summary):
         yield _csv_line(EXT_DELETED_COLUMNS)
