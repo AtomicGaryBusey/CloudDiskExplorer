@@ -253,3 +253,40 @@ def test_several_names_in_one_call(env, image, capsys, server):
                       expect=202)["job"]
     assert server.wait_job(job["id"])["status"] == "done"
     server.json("POST", vol_url("j2", label, "analysis/journal"), {"name": [3]}, expect=400)
+
+
+def test_lifecycles_one_row_per_file_and_replacements(env, image, capsys):
+    """The cdexp MCP server's round 29: one row per file lifecycle, with a same-name replacement marked, as a browser's
+    download leaves it: an empty placeholder named for the download is deleted, and the partial file renamed onto
+    its name (the replacement), a fraction of a second later."""
+    from cdexp import ops
+
+    def row(file, reasons, name, second, parent="5-5"):
+        return {"file": file, "reasons": reasons, "name": name, "parent": parent, "path": f"/Downloads/{name}",
+                "time": f"2026-10-24T10:00:{second:02d}Z", "_seconds": 1_793_000_000 + second}
+    records = [row("100-1", ["FILE_CREATE"], "report.pdf", 0), row("100-1", ["FILE_CREATE", "CLOSE"], "report.pdf", 0),
+               row("101-1", ["FILE_CREATE"], "report.pdf.crdownload", 1),
+               row("101-1", ["DATA_EXTEND"], "report.pdf.crdownload", 5),
+               row("100-1", ["FILE_DELETE", "CLOSE"], "report.pdf", 9),
+               row("101-1", ["RENAME_OLD_NAME"], "report.pdf.crdownload", 9),
+               row("101-1", ["RENAME_NEW_NAME"], "report.pdf", 9),
+               row("101-1", ["RENAME_NEW_NAME", "CLOSE"], "report.pdf", 9)]
+    result = types.SimpleNamespace(summary={}, notes=[])
+    lives = {r["file"]: r for r in ops._lifecycles(iter(records), result)}
+    placeholder, download = lives["100-1"], lives["101-1"]
+    assert placeholder["deleted"] == "2026-10-24T10:00:09Z" and placeholder["records"] == 3
+    assert placeholder["name_taken_by"] == "101-1, 0 s after this was deleted"
+    assert download["took_name_of"] == "100-1: renamed to its name 0 s after it was deleted"
+    assert json.loads(download["names"]) == ["/Downloads/report.pdf.crdownload", "/Downloads/report.pdf"]
+    assert download["created"] == "2026-10-24T10:00:01Z" and download["closes"] == 1
+    assert result.summary["lifecycles"] == 2
+    # A name taken back more than a minute later is not a replacement
+    late = [dict(r, _seconds=r["_seconds"] + (120 if r["file"] == "101-1" and "RENAME_NEW_NAME" in r["reasons"]
+                                                  else 0)) for r in records]
+    assert not any(r["took_name_of"] for r in ops._lifecycles(iter(late), types.SimpleNamespace(summary={}, notes=[])))
+    # On the history fixture: one row per file, each file's names in order
+    cli.main(["journal", str(image), "--lifecycles", "--format", "json"])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert len(rows) == len({r["file"] for r in rows}) > 3000
+    renamed = next(r for r in rows if len(json.loads(r["names"])) == 2)
+    assert "RENAME_NEW_NAME" in renamed["reasons"] and renamed["records"] >= 2

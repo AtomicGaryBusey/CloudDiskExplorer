@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### journal --lifecycles
+- **Added:** one row per file (names in order, created, deleted, records, reasons), with a file that took a name
+  another gave up in the same folder within 60 s marked on both rows (a browser's download replacing its
+  placeholder). API `lifecycles`, feature `journal-lifecycles`.
+
 ### packages: installs typed by hand
 - **Added:** rows installed by a command typed by hand are marked, and a note lists those commands, oldest first, with
   how long after the installer each ran (the webserver's eggdrop and ngircd, 31 days later).

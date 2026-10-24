@@ -263,12 +263,84 @@ def run_journal(session, opts, log) -> Result:
         yield json.dumps(summary["report"], indent=2) + "\n"
 
     result.rows = rows()
+    if getattr(opts, "lifecycles", False) and not opts.summary:
+        result.rows = _lifecycles(result.rows, result)
+        result.columns = [(c, c.replace("_", " ")) for c in LIFECYCLE_COLUMNS]
+
+        def lifecycle_csv(rows, _summary):
+            yield _csv_line(LIFECYCLE_COLUMNS)
+            for row in rows:
+                yield _csv_line([row[c] if row[c] is not None else "" for c in LIFECYCLE_COLUMNS])
+        result.renderers = {"csv": lifecycle_csv, "json": _jsonl}
+        return result
     if opts.summary:
         result.renderers = {"txt": summary_text, "json": summary_json}
     else:
         result.columns = [(c, c.replace("_", " ")) for c in JOURNAL_COLUMNS] + ([("rules", "rules")] if rules else [])
         result.renderers = {"csv": as_csv, "json": _jsonl, "bodyfile": as_bodyfile}
     return result
+
+
+LIFECYCLE_COLUMNS = ["file", "path", "names", "first", "last", "created", "deleted", "records", "closes", "reasons",
+                     "took_name_of", "name_taken_by"]
+MAX_LIFECYCLES = 1_000_000          # files held for journal --lifecycles; past it, the rest are counted
+REPLACE_SECONDS = 60                # a name taken by another file this soon after it was given up: a replacement
+
+
+def _lifecycles(records, result):
+    """journal --lifecycles: the journal's rows (as filtered) gathered into one row per file (MFT segment and sequence),
+    in the order each first appears: its names in order, first and last records, its creation and deletion, how many
+    records and closes, the union of its reasons; and where a file took a name another gave up (deleted, or renamed
+    away) in the same folder within REPLACE_SECONDS, both rows say so (the cdexp MCP server's round 29: a browser's
+    download placeholder deleted and the partial download renamed onto its name)."""
+    files: dict = {}
+    order: list = []
+    left: dict = {}                   # (parent, name in lower case) -> (file that gave it up, when)
+    over = 0
+    for row in records:
+        key, when, reasons = row["file"], row["_seconds"], set(row["reasons"])
+        life = files.get(key)
+        if life is None:
+            if len(files) >= MAX_LIFECYCLES:
+                over += 1
+                continue
+            life = files[key] = {"file": key, "path": None, "names": [], "first": row["time"], "last": row["time"],
+                                 "created": None, "deleted": None, "records": 0, "closes": 0, "reasons": set(),
+                                 "took_name_of": None, "name_taken_by": None}
+            order.append(key)
+        life["records"] += 1
+        life["closes"] += "CLOSE" in reasons
+        life["last"] = row["time"]
+        life["reasons"] |= reasons
+        if row["path"] and (not life["names"] or life["names"][-1] != row["path"]) and len(life["names"]) < 64:
+            life["names"].append(row["path"])
+        life["path"] = row["path"] or life["path"]
+        if "FILE_CREATE" in reasons and life["created"] is None:
+            life["created"] = row["time"]
+        if "FILE_DELETE" in reasons:
+            life["deleted"] = row["time"]
+        spot = (row["parent"], (row["name"] or "").lower())
+        if "FILE_DELETE" in reasons or "RENAME_OLD_NAME" in reasons:
+            left[spot] = (key, when, "deleted" if "FILE_DELETE" in reasons else "renamed away")
+        elif "FILE_CREATE" in reasons or "RENAME_NEW_NAME" in reasons:
+            before = left.pop(spot, None)
+            if before and before[0] != key and 0 <= when - before[1] <= REPLACE_SECONDS and \
+                    life["took_name_of"] is None:
+                how = "created with" if "FILE_CREATE" in reasons else "renamed to"
+                life["took_name_of"] = (f"{before[0]}: {how} its name {when - before[1]} s after it was "
+                                        f"{before[2]}")
+                if before[0] in files and files[before[0]]["name_taken_by"] is None:
+                    files[before[0]]["name_taken_by"] = f"{key}, {when - before[1]} s after this was {before[2]}"
+    for key in order:
+        life = files[key]
+        yield dict(life, names=json.dumps(life["names"], ensure_ascii=False),
+                   reasons="|".join(sorted(life["reasons"])))
+    result.summary["lifecycles"] = len(order)
+    result.notes.append(f"one row per file (MFT segment and sequence) of the records listed: {len(order)} files"
+                        + (f"; {over} more files' records past the first {MAX_LIFECYCLES} not gathered" if over
+                           else "") + f". took_name_of and name_taken_by mark a name given up (deleted, or renamed "
+                        f"away) and taken by another file in the same folder within {REPLACE_SECONDS} s: a "
+                        f"replacement, as a browser's download placeholder and the partial file renamed onto it")
 
 
 # -- index-slack ------------------------------------------------------------------------------------

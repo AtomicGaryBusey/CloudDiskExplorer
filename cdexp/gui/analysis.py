@@ -37,7 +37,7 @@ KINDS = {
     "check-archive": (("archive",), {"all": True, "json": False, "csv": False}),
     "check-times": (("ntfs", "apfs"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
-                                   "under": None, "exclude": None, "keep_unresolved": False, "closes_only": False,
+                                   "under": None, "exclude": None, "keep_unresolved": False, "closes_only": False, "lifecycles": False,
                        "summary": False, "format": "csv", "output": None}),
     "logfile": (NTFS, {"record": None, "format": "csv", "output": None}),
     "dedup": (NTFS, {"extract": None, "max_size": MAX_FILE_SIZE, "format": "csv", "output": None}),
@@ -247,7 +247,8 @@ class Analyses:
             opts.update(reason=strings("reason"), since=text("since"), until=text("until"), name=names,
                         ref=None if ref in (None, "") else ref, rules=text("rules"), summary=bool(body.get("summary")),
                         under=text("under"), exclude=strings("exclude"),
-                        keep_unresolved=bool(body.get("keep_unresolved")), closes_only=body.get("closes_only") is True)
+                        keep_unresolved=bool(body.get("keep_unresolved")), closes_only=body.get("closes_only") is True,
+                        lifecycles=body.get("lifecycles") is True)
         elif kind == "logfile":
             record = body.get("record")
             if record not in (None, "") and (not isinstance(record, int) or isinstance(record, bool) or record < 0):
