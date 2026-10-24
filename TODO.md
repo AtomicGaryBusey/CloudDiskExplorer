@@ -294,7 +294,8 @@ maintainer's (the project owner's) decision first.
   afflib-tools 3.7.20 (Debian 12) could not make a readable encrypted test file (affcat refused it with the
   passphrase) nor an AFM, so there is no reference to check against yet; AFF4.
 
-- **Live response: flush registry hives before imaging (requested 2026-10-21).** On a running Windows 8.1 or later
+- **Live response: flush registry hives before imaging (requested 2026-10-21; done 2026-10-23:
+  `tools/live/cdexp-flush-hives.ps1`, docs/user-guide/live-response.md; all 10 hives flushed on Windows 11).** On a running Windows 8.1 or later
   system, the newest registry data is often only in the hives' transaction logs, and part of it can still be in
   memory. `RegFlushKey` (`RegistryKey.Flush()` in .NET) on each loaded hive writes it to the logs on disk, so an
   image taken afterwards holds it (cdexp replays the logs). **Spoliation warning, to go in the feature's

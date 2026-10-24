@@ -1561,7 +1561,17 @@ images read correctly at once; the compressed one did once a compact index pack'
 block before its first head (the first head is at base + 1), which the data showed: big.bin's LZ4 stream starts at
 block 1 while its pack's base is 0.
 
-## 76. Open questions
+## 76. Flushing hives on a live Windows 11 (2026-10-23)
+
+The owner asked for a live-response helper that flushes the registry before imaging (with a spoliation warning: it
+writes to the system). Run as SYSTEM on a Windows 11 build 26200 test VM, two things the obvious code got wrong:
+`hivelist`'s values end in a NUL, which made every path fail silently and garbled the console listing; and
+`RegFlushKey` on SAM failed with "access denied" through a handle opened read-only or read and set-value, and
+through a backup-privilege open, but worked through one opened with create-subkey access too (nothing is created).
+With both fixed, all ten loaded hives flushed. `SYSTEM.LOG1` grew from 20,480 to 163,840 bytes while its last write
+time stayed where it was: a flush shows in the logs' sizes, not in their timestamps.
+
+## 77. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

@@ -468,6 +468,14 @@ and all three clouds' Linux sets. Sources for every AWS and Google Cloud path:
 
 Any command also accepts a local image or archive path instead of a saved name.
 
+## Live response: flushing registry hives (writes to the live system)
+
+`tools/live/cdexp-flush-hives.ps1` flushes a running Windows system's registry hives to disk before it is imaged, so
+the image's transaction logs hold the newest changes, and logs what it did. **It writes to the system it runs on**
+(the hives' logs, `$LogFile`, `$UsnJrnl`): a deliberate live-response step only, never on a system that must be
+preserved as found. Cloud Disk Explorer itself never writes to evidence. See
+[docs/user-guide/live-response.md](docs/user-guide/live-response.md), which starts with the spoliation warning.
+
 ## Credits and acknowledgements
 
 Cloud Disk Explorer stands on other people's work. Everything it depends on, or learned from, is

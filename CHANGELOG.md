@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Live response: a hive flush helper (writes to the live system)
+- **Added:** `tools/live/cdexp-flush-hives.ps1` flushes a running Windows system's loaded hives (`RegFlushKey`)
+  before imaging and logs each hive's logs before and after, with a spoliation warning in the tool and its page
+  (docs/user-guide/live-response.md). Checked on Windows 11: all 10 hives flushed. cdexp itself still never writes
+  to evidence.
+
 ### AFF: AFD folders
 - **Added:** an AFD folder (`file_000.aff`, `file_001.aff`, ...) opens as one image, locally or at a URL;
   affconvert's AFD reads identically to its source.
