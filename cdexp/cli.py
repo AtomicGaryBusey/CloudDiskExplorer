@@ -688,8 +688,8 @@ def _unsupported_format(disk) -> str | None:
         raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return None
-    if head[:4] == b"QFI\xfb":
-        return "a QEMU QCOW image"
+    if head[:4] == b"QFI\xfb" and head[4:8] == b"\0\0\0\1":
+        return "a QEMU QCOW version 1 image (only qcow2 is read)"
     if len(head) >= 0x44 and int.from_bytes(head[0x40:0x44], "little") == 0xBEDA107F:
         return "a VirtualBox VDI image"
     return None
@@ -698,7 +698,7 @@ def _unsupported_format(disk) -> str | None:
 def _open_container(disk, source: str, opener=None, parent=None, search=()):
     """The disk inside a VHDX or a dynamic/differencing VHD, or None if `disk` is neither. `search`: folders to look
     for a differencing disk's parent in, besides where its locators point (parents:DIR#CHILD)."""
-    from . import aff, vhd, vhdx, vmdk
+    from . import aff, qcow, vhd, vhdx, vmdk
 
     if aff.is_aff(disk):            # an AFF image, wherever it was found (inside an archive too)
         try:
@@ -713,6 +713,12 @@ def _open_container(disk, source: str, opener=None, parent=None, search=()):
         head = disk.read(len(b"# Disk DescriptorFile"))
     except OSError:
         head = b""
+    if qcow.is_qcow(disk) and _unsupported_format(disk) is None:      # qcow2 (version 1 is refused above)
+        try:
+            return qcow.QcowDisk(disk, source, opener=opener, open_raw=_raw_backing_opener, parent=parent,
+                                 search=search)
+        except qcow.QcowError as exc:
+            raise ContainerError(f"qcow2: {exc}") from None
     if head == b"# Disk DescriptorFile":       # a VMDK descriptor: its extents are files beside it
         try:
             disk.seek(0)
@@ -787,6 +793,18 @@ def _extent_opener(descriptor: str):
                 raise ContainerError(f"the extent {plain!r}: not a regular file")
         return open_source(path, cache_dir=CACHE)
     return open_extent
+
+
+def _raw_backing_opener(source: str):
+    """A qcow2 image's raw backing file (its format extension says raw): a regular file, or a URL."""
+    if "://" not in source:
+        try:
+            mode = os.stat(source).st_mode
+        except OSError as exc:
+            raise ContainerError(f"{source}: {exc.strerror or exc}") from None
+        if not S_ISREG(mode):
+            raise ContainerError(f"{source}: not a regular file")
+    return open_source(source, cache_dir=CACHE)
 
 
 def _parent_opener(child: str, seen: tuple = (), search=()):

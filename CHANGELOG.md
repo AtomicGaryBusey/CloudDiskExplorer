@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### qcow2 images
+- **Added:** QEMU qcow2 images (versions 2 and 3) open as the disk inside: stored, zero and zlib-compressed
+  clusters, backing chains over qcow2 or raw files (a missing backing file is refused), internal snapshots listed.
+  Nine qemu-img-made images, each read as qemu-img reads it; encryption, zstd, external data files and subclusters
+  are refused by name.
+
 ### VMDK: descriptors with separate extents, and snapshot chains
 - **Added:** a VMDK descriptor file opens the disk its extents assemble (FLAT, SPARSE, ZERO; monolithicFlat,
   twoGbMaxExtentSparse/Flat), extents found by file name beside it; snapshot (delta) disks read over their parent
