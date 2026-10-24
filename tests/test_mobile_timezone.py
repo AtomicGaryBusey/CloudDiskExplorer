@@ -201,3 +201,24 @@ def test_settings_xml_of_unclosed_elements_is_read_in_linear_time():
     assert timezone._xml_settings(b'<setting name="x">' * 200_000, ("auto_time",)) == {}
     assert time.perf_counter() - start < 2
     assert timezone._xml_settings(b'<setting value="0" name="auto_time" id="5" />', ("auto_time",)) == {"auto_time": "0"}
+
+
+def test_android_12_settings_global_in_binary_xml(tmp_path, monkeypatch):
+    """Android 12 and later write settings_global.xml as Android Binary XML: auto_time_zone read from it."""
+    from test_abx import settings
+
+    index, stream = _index(tmp_path, {
+        "/property/persist.sys.timezone": ("file", b"Europe/Berlin", APRIL_2018, None),
+        "/system/users/0/settings_global.xml": ("file", settings(auto_time="1", auto_time_zone="0"), APRIL_2018,
+                                                None)})
+    monkeypatch.setattr(timezone.files, "stream", stream)
+    found, = [f for f in timezone.find(SimpleNamespace(fs_type="ext"), None, index) if f["source"] == "Android property"]
+    assert found["auto_time_zone"] is False and found["auto_time"] is True
+    assert any("is Android Binary XML (Android 12 and later), read as AOSP defines it" in n for n in found["notes"])
+    (tmp_path / "cut").mkdir()
+    index, stream = _index(tmp_path / "cut", {
+        "/property/persist.sys.timezone": ("file", b"Europe/Berlin", APRIL_2018, None),
+        "/system/users/0/settings_global.xml": ("file", settings(auto_time="1")[:30], APRIL_2018, None)})
+    monkeypatch.setattr(timezone.files, "stream", stream)
+    found, = [f for f in timezone.find(SimpleNamespace(fs_type="ext"), None, index) if f["source"] == "Android property"]
+    assert "auto_time_zone" not in found and any("could not be read: cut short" in n for n in found["notes"])

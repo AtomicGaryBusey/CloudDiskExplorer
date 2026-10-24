@@ -1291,8 +1291,9 @@ and gives no "offset when written" then.
 **A memory card or USB drive formatted FAT** records local times with no offset, so it cannot say its zone: look at
 the device or computer that wrote it.
 
-Android 12 and later write `settings_global.xml` as Android Binary XML, which is not read yet: the zone itself
-(`persist.sys.timezone`) is still found.
+Android 12 and later write `settings_global.xml` as Android Binary XML (ABX), read as AOSP's `BinaryXmlSerializer`
+defines it, and a note says so: checked against files written to that definition, not yet against a phone's own. A
+damaged one is named in a note and its settings not shown; the zone itself (`persist.sys.timezone`) is still found.
 `TimeZoneInformation` stores its daylight-saving dates as the kernel's `TIME_FIELDS` (the weekday last), not as a
 `SYSTEMTIME` like the `TZI` value under `Time Zones` in the SOFTWARE hive; both are read correctly. Windows also keeps
 per-year rules for zones whose rules changed (`Time Zones\<zone>\Dynamic DST`: `FirstEntry`, `LastEntry`, a `TZI`

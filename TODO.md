@@ -347,8 +347,9 @@ maintainer's (the project owner's) decision first.
   AGPL-compatibly licensed Python reader is known yet; check dissect and libyal before writing one, and use
   reiserfsprogs (GPL-2) as reference only. Test images need a Linux VM with an older kernel (or a reiserfsprogs
   mkfs plus files written by a userspace tool).
-- **Android 12+ settings_global.xml** is Android Binary XML (ABX): auto_time_zone is not shown for those phones (no
-  sample here yet; the zone itself is found).
+- **Android 12+ settings_global.xml** is Android Binary XML (ABX). (Done 2026-10-24: `cdexp/abx.py`, read as AOSP's
+  BinaryXmlSerializer defines it; auto_time_zone and auto_time shown.) Still: check it against a real Android 12+
+  phone's file (no sample here yet), and read other ABX files (packages.xml) where an analysis needs them.
 - **iPod classic (non-iOS) settings**: /iPod_Control/Device/Preferences and clock are undocumented binary files; the
   NPS 2008 iPod0 images hold the same bytes in both (virgin and reboot2), so there is nothing to decode against.
 - **VMware VMDK, the rest.** Sparse extents (monolithicSparse, streamOptimized) are read (2026-10-21). Still to do:

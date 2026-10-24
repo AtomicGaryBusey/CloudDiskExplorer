@@ -27,7 +27,7 @@ import re
 import struct
 from datetime import datetime, timezone as _utc_tz
 
-from . import files, registry
+from . import abx, files, registry
 
 MAX_HIVE_READ = 512 << 20          # a SYSTEM hive is tens of MB; never read more than this into memory
 MAX_SMALL_FILE = 1 << 20           # /etc/localtime, /etc/timezone
@@ -658,6 +658,19 @@ def _xml_settings(data: bytes, wanted) -> dict:
     return found
 
 
+def _abx_settings(data: bytes, wanted) -> dict:
+    """The value of each wanted <setting name=... value=...> in an Android Binary XML settings file (abx.py)."""
+    found = {}
+    for event in abx.events(data):
+        if event[0] == "start" and event[1] == "setting":
+            name, value = event[2].get("name"), event[2].get("value")
+            if name in wanted and name not in found and value is not None:
+                found[name] = value
+                if len(found) == len(wanted):
+                    break
+    return found
+
+
 def _settings(volume, disk, index, root: str, finding: dict) -> None:
     """auto_time_zone and auto_time: the zone and the time from the network (1) or set by hand (0)."""
     import sqlite3
@@ -667,11 +680,17 @@ def _settings(volume, disk, index, root: str, finding: dict) -> None:
     if xml is not None and xml["kind"] == "file" and xml["size"] <= MAX_SETTINGS:
         data = _read(volume, disk, xml, MAX_SETTINGS)
         finding["settings"] = xml["path"]
-        if data.startswith(b"ABX\x00"):
-            finding["notes"].append(f"{xml['path']} is Android Binary XML (Android 12 and later), not read yet: "
-                                    f"auto_time_zone is not shown")
-            return
-        for name, value in _xml_settings(data, wanted).items():
+        if abx.is_abx(data):                    # Android Binary XML: Android 12 and later
+            try:
+                found = _abx_settings(data, wanted)
+            except abx.AbxError as exc:
+                finding["notes"].append(f"{xml['path']} is Android Binary XML and could not be read: {exc}")
+                return
+            finding["notes"].append(f"{xml['path']} is Android Binary XML (Android 12 and later), read as AOSP "
+                                    f"defines it")
+        else:
+            found = _xml_settings(data, wanted)
+        for name, value in found.items():
             finding[name] = value == "1"
         return
     db = _lookup(index, f"{root}/data/com.android.providers.settings/databases/settings.db")
