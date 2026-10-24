@@ -829,6 +829,106 @@ def run_evtx(session, opts, log) -> Result:
     return result
 
 
+# -- pcap --------------------------------------------------------------------------------------------------
+
+PCAP_COLUMNS = ["file", "kind", "first", "last", "protocol", "source", "source_port", "destination",
+                "destination_port", "packets", "bytes", "name", "detail"]
+PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap", ".dmp")     # .cap and .dmp only when their header says so
+MAX_PCAP_FILES = 1000
+
+
+def run_pcap(session, opts, log) -> Result:
+    """Packet captures (pcap.py): each capture named, or under each folder named, or every one on the volume; one row
+    per conversation (flow), then one per name found in it (DNS questions and answers, HTTP requests' Host, TLS
+    server names), in packet order."""
+    from . import files, pcap
+
+    index = session.index
+    found, missing = {}, []
+
+    def add(row):
+        if row["kind"] == "file" and not row["deleted"] and row["name"].lower().endswith(PCAP_SUFFIXES):
+            found.setdefault(row["path"], row)
+
+    for path in opts.path or []:
+        entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
+        if not entries:
+            missing.append(path)
+        elif entries[0]["kind"] == "dir":
+            for row in index.walk(entries[0]["path"]):
+                add(row)
+        elif entries[0]["kind"] == "file":
+            found.setdefault(entries[0]["path"], entries[0])
+    if not opts.path:
+        clause = " OR ".join("lower(name) LIKE ?" for _ in PCAP_SUFFIXES)
+        for row in index.db.execute(f"SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND ({clause}) "
+                                    f"ORDER BY path LIMIT ?", (*[f"%{s}" for s in PCAP_SUFFIXES], MAX_PCAP_FILES + 1)):
+            add(row)
+    named = set(found) if opts.path else set()
+    log(f"reading {len(found)} capture file(s)")
+    problems, counts = [], {"files": 0, "packets": 0, "flows": 0, "names": 0, "not_captures": 0}
+
+    def ns_text(ns):
+        return cli._time_full(ns) if ns is not None else None
+
+    def rows():
+        for path, row in sorted(found.items())[:MAX_PCAP_FILES]:
+            try:
+                capture, names = pcap.read(files.stream(session.volume, session.disk, row))
+            except pcap.PcapError as exc:
+                if path in named or not path.lower().endswith((".cap", ".dmp")):
+                    problems.append(f"{cli._printable(path)}: {exc}")
+                counts["not_captures"] += 1
+                continue
+            except Exception as exc:
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                continue
+            counts["files"] += 1
+            counts["packets"] += capture.packets
+            counts["flows"] += len(capture.flows)
+            counts["names"] += len(names)
+            for flow in sorted(capture.flows.values(), key=lambda f: (f.first is None, f.first or 0)):
+                yield {"file": path, "kind": "flow", "first": ns_text(flow.first), "last": ns_text(flow.last),
+                       "protocol": flow.protocol, "source": flow.a, "source_port": flow.a_port, "destination": flow.b,
+                       "destination_port": flow.b_port, "packets": flow.packets, "bytes": flow.bytes, "name": None,
+                       "detail": None}
+            for when, kind, source, destination, name, detail in names:
+                (src, _, sport), (dst, _, dport) = source.rpartition(":"), destination.rpartition(":")
+                yield {"file": path, "kind": kind, "first": ns_text(when), "last": None,
+                       "protocol": "UDP" if kind.startswith("dns") else "TCP", "source": src,
+                       "source_port": int(sport), "destination": dst, "destination_port": int(dport),
+                       "packets": None, "bytes": None, "name": name, "detail": detail}
+            told = [f"{capture.format}; link types {', '.join(map(str, sorted(capture.link_types)))}"]
+            if capture.undecoded:
+                told.append(f"{capture.undecoded} of {capture.packets} packets not decoded (a link or network "
+                            f"layer not read)")
+            if capture.flows_left_out:
+                told.append(f"{capture.flows_left_out} packets in conversations past the first {pcap.MAX_FLOWS}: "
+                            f"counted, not listed")
+            if len(names) >= pcap.MAX_NAMES:
+                told.append(f"names past the first {pcap.MAX_NAMES} not listed")
+            problems.append(f"{cli._printable(path)}: " + "; ".join(told + capture.problems))
+        result.summary.update(counts)
+        if len(found) > MAX_PCAP_FILES:
+            problems.append(f"more than {MAX_PCAP_FILES} capture files: the first {MAX_PCAP_FILES} by path read")
+        result.notes.append(f"{counts['files']} capture(s), {counts['packets']} packets, {counts['flows']} "
+                            f"conversation(s), {counts['names']} name(s); times are UTC as the capture recorded "
+                            f"them; source is the side that sent a conversation's first packet; names come from "
+                            f"single packets, nothing is reassembled")
+        result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
+        result.notes.extend(problems)
+
+    def as_csv(rows, _summary):
+        yield _csv_line(PCAP_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in PCAP_COLUMNS])
+
+    result = Result("pcap", [(c, c.replace("_", " ")) for c in PCAP_COLUMNS], [], {})
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
 # -- browser-history -------------------------------------------------------------------------------------
 
 BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "title", "search_terms",

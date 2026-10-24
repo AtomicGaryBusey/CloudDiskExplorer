@@ -2066,6 +2066,35 @@ Verified on `TestLogX.evtx` from dissect.eventlog's tests (five events Windows w
 copies of it with damaged records, a damaged chunk header, a dirty header counting no chunks, an extra chunk past the
 header's last, and every kind of truncation.
 
+### pcap
+
+Conversations in packet captures (pcap and pcapng, as tcpdump, Wireshark, `netsh trace` converted, and most capture
+tools write them), and the names in them.
+
+```
+cdexp pcap [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+With no PATH, every `.pcap`, `.pcapng`, `.cap` and `.dmp` file on the volume is read (the first 1,000 by path); a
+`.cap` or `.dmp` whose header is not a capture's is skipped without a note, and one named is reported. Each capture
+gives one `flow` row per conversation (protocol and the two ends, either direction; `source` is the side that sent
+its first packet, usually the one that opened it; `first`, `last`, `packets`, `bytes`), then one row per name found,
+in packet order:
+
+| `kind` | `name` | `detail` |
+|---|---|---|
+| `dns query` | the name asked for (UDP 53, and mDNS on 5353) | the name and its query type |
+| `dns answer` | the name answered | the A and AAAA addresses, `no address`, or the error code |
+| `http request` | the request's `Host` header | method and path |
+| `tls server name` | the server name (SNI) in a TLS ClientHello | |
+
+Links read: Ethernet (with VLAN tags), Linux cooked capture (v1 and v2), raw IP and BSD loopback; IPv4 and IPv6
+(with extension headers; a later fragment counts but carries no names); TCP, UDP and ICMP. Nothing is reassembled: a
+request or ClientHello split over two segments gives only what its first holds. A note per file gives its format,
+link types, packets not decoded, and any damage (reading stops at a damaged or cut-short packet and says where).
+On the test capture (tcpdump's, of real dnsmasq, curl and OpenSSL traffic) the packets, conversations and names are
+the ones tshark reads.
+
 ### browser-history
 
 List browser history: the visits, searches and downloads of Chromium browsers (Chrome, Edge, Brave, Opera,

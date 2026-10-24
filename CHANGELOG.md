@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### pcap: packet captures
+- **Added:** `pcap` reads pcap and pcapng captures (every one on the volume by default): one row per conversation,
+  then the DNS questions and answers, HTTP requests' hosts and TLS server names in them. Checked against tshark on
+  a capture of real traffic.
+
 ### evtx: Windows XP's .evt logs
 - **Added:** `evtx` reads Windows NT to XP and Server 2003's `.evt` logs too (by default from
   `/Windows/System32/config`), into the same columns, round the circular buffer, and recovers whole records outside

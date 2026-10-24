@@ -1,0 +1,369 @@
+"""Packet captures (pcap and pcapng): conversations, and the names in them.
+
+Written from the formats' specifications (the pcap file format, draft-ietf-opsawg-pcap; pcapng,
+draft-ietf-opsawg-pcapng) and the link-layer header types tcpdump.org lists, read as a stream. Each packet is decoded
+far enough to put it in a conversation (a flow: protocol and the two ends, either direction) and to take the names it
+carries: DNS questions (and answers' addresses), HTTP requests' Host and path, and TLS ClientHello's server name (SNI).
+Nothing is reassembled: a request split over two TCP segments gives only what its first one holds.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import struct
+from dataclasses import dataclass, field
+
+MAX_PACKET = 1 << 18            # a packet longer than this is taken as damage (snap lengths are at most 256 KiB)
+MAX_FLOWS = 200_000             # conversations held; past it new ones are counted, not listed
+MAX_NAMES = 200_000
+HTTP_METHODS = (b"GET ", b"POST ", b"HEAD ", b"PUT ", b"DELETE ", b"OPTIONS ", b"PATCH ", b"CONNECT ")
+PROTOCOLS = {1: "ICMP", 6: "TCP", 17: "UDP", 58: "ICMPv6"}
+
+
+class PcapError(Exception):
+    pass
+
+
+class Chunks:
+    """Exact reads from an iterator of byte chunks."""
+
+    def __init__(self, chunks):
+        self.chunks, self.buffer, self.offset = iter(chunks), bytearray(), 0
+
+    def read(self, n: int) -> bytes:
+        while len(self.buffer) < n:
+            more = next(self.chunks, None)
+            if more is None:
+                break
+            self.buffer += more
+        out = bytes(self.buffer[:n])
+        del self.buffer[:n]
+        self.offset += len(out)
+        return out
+
+
+@dataclass
+class Flow:
+    protocol: str
+    a: str
+    a_port: int | None
+    b: str
+    b_port: int | None
+    first: int
+    last: int
+    packets: int = 0
+    bytes: int = 0
+
+
+@dataclass
+class Capture:
+    format: str = ""
+    link_types: set = field(default_factory=set)
+    packets: int = 0
+    undecoded: int = 0              # packets whose link or network layer is not decoded
+    flows: dict = field(default_factory=dict)
+    names: list = field(default_factory=list)   # (time ns, kind, source, destination, name, detail)
+    flows_left_out: int = 0
+    problems: list = field(default_factory=list)
+
+
+def _packets(reader: Chunks, capture: Capture):
+    """(time ns, link type, packet bytes) of each packet in a pcap or pcapng stream."""
+    head = reader.read(4)
+    if len(head) < 4:
+        raise PcapError("empty")
+    if head in (b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d"):
+        yield from _pcap(reader, head, capture)
+    elif head == b"\x0a\x0d\x0d\x0a":
+        yield from _pcapng(reader, capture)
+    else:
+        raise PcapError(f"not a pcap or pcapng capture (it starts {head.hex()})")
+
+
+def _pcap(reader: Chunks, magic: bytes, capture: Capture):
+    endian = "<" if magic[0] in (0xD4, 0x4D) else ">"
+    nano = magic in (b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d")
+    rest = reader.read(20)
+    if len(rest) < 20:
+        raise PcapError("the file header is cut short")
+    major, minor, _zone, _sigfigs, _snap, link = struct.unpack(endian + "HHiIII", rest)
+    link &= 0x0FFFFFFF
+    capture.format = f"pcap {major}.{minor}" + (", nanosecond times" if nano else "")
+    capture.link_types.add(link)
+    record = struct.Struct(endian + "IIII")
+    while True:
+        at = reader.offset
+        raw = reader.read(16)
+        if not raw:
+            return
+        if len(raw) < 16:
+            capture.problems.append(f"a packet header cut short at byte {at}: the capture ends there")
+            return
+        seconds, fraction, kept, _length = record.unpack(raw)
+        if kept > MAX_PACKET:
+            capture.problems.append(f"a packet of {kept} bytes at byte {at}: damage; the rest is not read")
+            return
+        data = reader.read(kept)
+        if len(data) < kept:
+            capture.problems.append(f"the packet at byte {at} is cut short: the capture ends there")
+            return
+        yield seconds * 1_000_000_000 + fraction * (1 if nano else 1000), link, data
+
+
+def _pcapng(reader: Chunks, capture: Capture):
+    capture.format = "pcapng"
+    endian, interfaces, kind = "<", [], 0x0A0D0D0A
+    first = True
+    while True:
+        at = reader.offset
+        if first:
+            head = struct.pack("<I", kind)
+            first = False
+        else:
+            head = reader.read(4)
+            if not head:
+                return
+        size_raw = reader.read(4)
+        if len(head) < 4 or len(size_raw) < 4:
+            capture.problems.append(f"a block cut short at byte {at}: the capture ends there")
+            return
+        if head == b"\x0a\x0d\x0d\x0a":      # a section header: its byte order mark sets the endianness
+            bom = reader.read(4)
+            endian = "<" if bom == b"\x4d\x3c\x2b\x1a" else ">" if bom == b"\x1a\x2b\x3c\x4d" else None
+            if endian is None:
+                capture.problems.append(f"a section header at byte {at} with no byte order mark: not read on")
+                return
+            size = struct.unpack(endian + "I", size_raw)[0]
+            if not 28 <= size <= 1 << 20 or size % 4:
+                capture.problems.append(f"a section header of {size} bytes at byte {at}: damage; not read on")
+                return
+            body = bom + reader.read(size - 16)     # the byte order mark is the body's first 4 bytes
+            interfaces = []
+        else:
+            size = struct.unpack(endian + "I", size_raw)[0]
+            if not 12 <= size <= MAX_PACKET + 64 or size % 4:
+                capture.problems.append(f"a block of {size} bytes at byte {at}: damage; the rest is not read")
+                return
+            body = reader.read(size - 12)
+        tail = reader.read(4)
+        if len(body) < size - 12 or len(tail) < 4:
+            capture.problems.append(f"the block at byte {at} is cut short: the capture ends there")
+            return
+        kind = struct.unpack(endian + "I", head)[0]
+        if kind == 1 and len(body) >= 8:                      # interface description
+            link = struct.unpack_from(endian + "H", body)[0]
+            resolution = 1000                                  # microseconds unless if_tsresol says otherwise
+            options = body[8:]
+            while len(options) >= 4:
+                code, length = struct.unpack_from(endian + "HH", options)
+                value = options[4:4 + length]
+                if code == 0:
+                    break
+                if code == 9 and value:
+                    r = value[0]
+                    resolution = None if r & 0x80 else 10 ** max(0, 9 - r) if r <= 9 else None
+                    if resolution is None:
+                        capture.problems.append("an interface with a time resolution other than 10^-n s: its "
+                                                "times are read as microseconds")
+                        resolution = 1000
+                options = options[4 + length + (-length % 4):]
+            interfaces.append((link, resolution))
+            capture.link_types.add(link)
+        elif kind == 6 and len(body) >= 20:                   # enhanced packet
+            iface, high, low, kept, _length = struct.unpack_from(endian + "IIIII", body)
+            if iface >= len(interfaces) or 20 + kept > len(body):
+                capture.undecoded += 1
+                continue
+            link, resolution = interfaces[iface]
+            yield ((high << 32) | low) * resolution, link, body[20:20 + kept]
+        elif kind == 3 and len(body) >= 4 and interfaces:     # simple packet: no time
+            link, _ = interfaces[0]
+            yield None, link, body[4:]
+
+
+def _link(link: int, data: bytes) -> tuple[int | None, bytes]:
+    """(ethertype or 4/6 for IP, network-layer bytes) for the link types captures use."""
+    if link == 1:                                              # Ethernet
+        if len(data) < 14:
+            return None, b""
+        kind, at = struct.unpack_from(">H", data, 12)[0], 14
+        while kind in (0x8100, 0x88A8) and len(data) >= at + 4:   # VLAN tags
+            kind, at = struct.unpack_from(">H", data, at + 2)[0], at + 4
+        return kind, data[at:]
+    if link in (101, 12, 14):                                  # raw IP
+        return (0x0800 if data[:1] and data[0] >> 4 == 4 else 0x86DD), data
+    if link == 228:
+        return 0x0800, data
+    if link == 229:
+        return 0x86DD, data
+    if link == 113 and len(data) >= 16:                        # Linux cooked capture
+        return struct.unpack_from(">H", data, 14)[0], data[16:]
+    if link == 276 and len(data) >= 20:                        # Linux cooked capture v2
+        return struct.unpack_from(">H", data, 0)[0], data[20:]
+    if link in (0, 108) and len(data) >= 4:                    # BSD loopback: the family in host or network order
+        family = struct.unpack_from("<I", data)[0]
+        family = family if family < 256 else struct.unpack_from(">I", data)[0]
+        return (0x0800 if family == 2 else 0x86DD if family in (10, 24, 28, 30) else None), data[4:]
+    return None, b""
+
+
+def _ip(kind: int | None, data: bytes):
+    """(protocol number, source, destination, transport bytes) of an IPv4 or IPv6 packet, or None."""
+    if kind == 0x0800 and len(data) >= 20 and data[0] >> 4 == 4:
+        header = (data[0] & 0x0F) * 4
+        total = struct.unpack_from(">H", data, 2)[0]
+        fragment = struct.unpack_from(">H", data, 6)[0] & 0x1FFF
+        end = min(len(data), total) if total >= header else len(data)
+        body = data[header:end] if not fragment else b""       # a later fragment has no transport header
+        return data[9], str(ipaddress.IPv4Address(data[12:16])), str(ipaddress.IPv4Address(data[16:20])), body
+    if kind == 0x86DD and len(data) >= 40 and data[0] >> 4 == 6:
+        nxt, at = data[6], 40
+        while nxt in (0, 43, 60) and len(data) >= at + 8:      # hop-by-hop, routing and destination options
+            nxt, at = data[at], at + (data[at + 1] + 1) * 8
+        if nxt == 44:                                           # a fragment: the first holds the transport header
+            if len(data) < at + 8 or struct.unpack_from(">H", data, at + 2)[0] & 0xFFF8:
+                return data[at] if len(data) > at else nxt, str(ipaddress.IPv6Address(data[8:24])), \
+                    str(ipaddress.IPv6Address(data[24:40])), b""
+            nxt, at = data[at], at + 8
+        return nxt, str(ipaddress.IPv6Address(data[8:24])), str(ipaddress.IPv6Address(data[24:40])), data[at:]
+    return None
+
+
+def _dns_name(data: bytes, at: int, depth: int = 0) -> tuple[str | None, int]:
+    labels, end = [], None
+    while at < len(data) and depth < 20:
+        n = data[at]
+        if n == 0:
+            return ".".join(labels), (end if end is not None else at + 1)
+        if n & 0xC0 == 0xC0:
+            if at + 1 >= len(data):
+                return None, at
+            end = end if end is not None else at + 2
+            at, depth = ((n & 0x3F) << 8) | data[at + 1], depth + 1
+            continue
+        labels.append(data[at + 1:at + 1 + n].decode("ascii", "replace"))
+        at += 1 + n
+    return None, at
+
+
+def dns(payload: bytes) -> list[tuple[str, str]]:
+    """(kind, text) for a DNS message: its questions ("dns query"), and in a response its A and AAAA answers."""
+    if len(payload) < 12:
+        return []
+    flags, questions, answers = struct.unpack_from(">HHH", payload, 2)
+    if questions > 16 or answers > 64 or flags & 0x7800:      # not a standard query: not DNS, or not one read
+        return []
+    out, at, asked = [], 12, []
+    for _ in range(questions):
+        name, at = _dns_name(payload, at)
+        if name is None or at + 4 > len(payload):
+            return out
+        qtype = struct.unpack_from(">H", payload, at)[0]
+        at += 4
+        asked.append(name)
+        if not flags & 0x8000:
+            out.append(("dns query", f"{name} (type {qtype})"))
+    if flags & 0x8000:
+        found = []
+        for _ in range(answers):
+            name, at = _dns_name(payload, at)
+            if name is None or at + 10 > len(payload):
+                break
+            rtype, _class, _ttl, length = struct.unpack_from(">HHIH", payload, at)
+            value = payload[at + 10:at + 10 + length]
+            at += 10 + length
+            if rtype == 1 and length == 4:
+                found.append(str(ipaddress.IPv4Address(value)))
+            elif rtype == 28 and length == 16:
+                found.append(str(ipaddress.IPv6Address(value)))
+        rcode = flags & 0x000F
+        for name in asked:
+            out.append(("dns answer", f"{name} -> {', '.join(found) or ('no address' if not rcode else f'error {rcode}')}"))
+    return out
+
+
+def http(payload: bytes) -> tuple[str, str] | None:
+    """(Host, "METHOD path") of an HTTP request's first segment."""
+    if not payload.startswith(HTTP_METHODS):
+        return None
+    head = payload[:4096].split(b"\r\n\r\n", 1)[0].split(b"\r\n")
+    request = head[0].decode("latin-1", "replace")
+    host = next((line[5:].strip().decode("latin-1", "replace") for line in head[1:]
+                 if line[:5].lower() == b"host:"), "")
+    return host, " ".join(request.split(" ")[:2])
+
+
+def sni(payload: bytes) -> str | None:
+    """The server name in a TLS ClientHello's first segment."""
+    if len(payload) < 43 or payload[0] != 0x16 or payload[5] != 0x01:
+        return None
+    at = 43                                                     # record (5), handshake (4), version (2), random (32)
+    if at >= len(payload):
+        return None
+    at += 1 + payload[at]                                       # session ID
+    if at + 2 > len(payload):
+        return None
+    at += 2 + struct.unpack_from(">H", payload, at)[0]          # cipher suites
+    if at >= len(payload):
+        return None
+    at += 1 + payload[at]                                       # compression methods
+    if at + 2 > len(payload):
+        return None
+    end = min(len(payload), at + 2 + struct.unpack_from(">H", payload, at)[0])
+    at += 2
+    while at + 4 <= end:
+        kind, length = struct.unpack_from(">HH", payload, at)
+        if kind == 0 and at + 9 <= end:                         # server_name: list length, type, name length, name
+            n = struct.unpack_from(">H", payload, at + 7)[0]
+            return payload[at + 9:at + 9 + n].decode("ascii", "replace")
+        at += 4 + length
+    return None
+
+
+def read(chunks) -> tuple[Capture, list]:
+    """A capture's packets read from `chunks`: (Capture with its flows, and the names found in packet order)."""
+    capture = Capture()
+    reader = Chunks(chunks)
+    for when, link, data in _packets(reader, capture):
+        capture.packets += 1
+        decoded = _ip(*_link(link, data))
+        if decoded is None:
+            capture.undecoded += 1
+            continue
+        number, source, destination, body = decoded
+        protocol = PROTOCOLS.get(number, f"IP protocol {number}")
+        sport = dport = None
+        payload = b""
+        if number in (6, 17) and len(body) >= (20 if number == 6 else 8):
+            sport, dport = struct.unpack_from(">HH", body)
+            payload = body[(body[12] >> 4) * 4:] if number == 6 else body[8:]
+        ends = sorted([(source, sport), (destination, dport)], key=lambda e: (e[0], e[1] or 0))
+        key = (protocol, *ends[0], *ends[1])
+        flow = capture.flows.get(key)
+        if flow is None:
+            if len(capture.flows) >= MAX_FLOWS:
+                capture.flows_left_out += 1
+            else:
+                # The first packet's sender is side a: usually the one that opened the conversation.
+                flow = capture.flows[key] = Flow(protocol, source, sport, destination, dport, when, when)
+        if flow is not None:
+            flow.packets += 1
+            flow.bytes += len(data)
+            if when is not None:
+                flow.first = when if flow.first is None else min(flow.first, when)
+                flow.last = when if flow.last is None else max(flow.last, when)
+        if not payload or len(capture.names) >= MAX_NAMES:
+            continue
+        ends_text = (f"{source}:{sport}", f"{destination}:{dport}")
+        if number == 17 and 53 in (sport, dport) or number == 17 and 5353 in (sport, dport):
+            for kind, text in dns(payload):
+                capture.names.append((when, kind, *ends_text, text.split(" ", 1)[0], text))
+        elif number == 6:
+            request = http(payload)
+            if request is not None:
+                capture.names.append((when, "http request", *ends_text, request[0], request[1]))
+                continue
+            name = sni(payload)
+            if name is not None:
+                capture.names.append((when, "tls server name", *ends_text, name, "TLS ClientHello"))
+    return capture, capture.names

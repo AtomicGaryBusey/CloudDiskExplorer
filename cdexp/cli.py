@@ -3533,6 +3533,15 @@ def cmd_logins(args):
 
     session = Session(args)
     _emit(ops.run_logins(session, args, log), args.format, args.output)
+def cmd_pcap(args):
+    """Packet captures: conversations and the names in them (see ops.run_pcap)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_pcap(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_prefetch(args):
     """Windows Prefetch files (see ops.run_prefetch)."""
     from . import ops
@@ -4961,6 +4970,15 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                      "size, and whether the item is still beside it")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("pcap", cmd_pcap, "packet captures (pcap, pcapng): one row per conversation (protocol, the two "
+                                       "ends, first and last packet, packets, bytes), then the names in them: DNS "
+                                       "questions and answers, HTTP requests' Host and path, TLS server names (SNI)")
+    p.add_argument("path", nargs="*", metavar="PATH",
+                   help="a capture, or a folder for every .pcap, .pcapng, .cap and .dmp under it (default: every one "
+                        "on the volume; .cap and .dmp files that are not captures are skipped)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output")
 
     p = disk_command("logins", cmd_logins, "Linux login records: utmp, wtmp and btmp (logins, logouts, boots, "
                                            "failed logins: user, terminal, host, IPv4 or IPv6 address, UTC time) "

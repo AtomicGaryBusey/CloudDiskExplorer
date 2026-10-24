@@ -51,6 +51,7 @@ KINDS = {
     "owner": (None, {"offsets": None, "disk_offset": False, "cluster": False, "format": "csv", "output": None}),
     "recycle-bin": (None, {"format": "csv", "output": None}),
     "logins": (None, {"path": None, "format": "csv", "output": None}),
+    "pcap": (None, {"path": None, "format": "csv", "output": None}),
     "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "format": "csv", "output": None}),
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "format": "csv", "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "sort": "record",
@@ -276,7 +277,7 @@ class Analyses:
                                     f"or strings with 0x for hex)", "bad_request")
             opts.update(offsets=[str(o) for o in offsets], disk_offset=bool(body.get("disk_offset")),
                         cluster=bool(body.get("cluster")))
-        elif kind == "logins":
+        elif kind in ("logins", "pcap"):
             path = body.get("path")
             body = dict(body, path=[path] if isinstance(path, str) and path else path or None)
             opts["path"] = strings("path")
@@ -506,7 +507,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -576,6 +577,8 @@ class Analyses:
                 return ops.run_exif(session, opts, log)
             if kind == "zipscan":
                 return ops.run_zipscan(session, opts, log)
+            if kind == "pcap":
+                return ops.run_pcap(session, opts, log)
             if kind == "logins":
                 return ops.run_logins(session, opts, log)
             if kind == "text-logs":

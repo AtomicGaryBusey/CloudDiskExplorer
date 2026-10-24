@@ -534,6 +534,11 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   [libvmdk](https://github.com/libyal/libvmdk) (LGPL-3.0) was the reference reader the VMDK reader was checked
   against, used only in testing; **QEMU**'s `qemu-img` and `qemu-io` (GPL-2.0) made and read back the descriptor,
   extent and snapshot fixtures (`tests/fixtures/make-vmdk.sh`), run only to make them.
+- Packet captures (`cdexp/pcap.py`, written from them): the IETF OPSAWG drafts describing the pcap and pcapng file
+  formats, and tcpdump.org's list of link-layer header types. Its fixture (`tests/fixtures/make-pcap.sh`) is loopback
+  traffic from **dnsmasq**, **curl**, **Python**'s `http.server` and **OpenSSL**, captured by **tcpdump**, converted
+  to pcapng by **Wireshark**'s `editcap`, and read by `tshark` for the reference counts (all GPL-2.0 or compatible
+  licences), run only to make it.
 - VirtualBox VDI images (`cdexp/vdi.py`): the VDI header layout as VirtualBox's open-source tree defines it, used
   as a description only; its fixtures are made by `qemu-img`.
 - QEMU images (`cdexp/qcow.py`, written from it): QEMU's description of the qcow2 format (`docs/interop/qcow2.txt`

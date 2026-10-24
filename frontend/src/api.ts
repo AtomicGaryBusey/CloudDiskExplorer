@@ -233,6 +233,7 @@ export type AnalysisKind =
   | "doc-meta"
   | "exif"
   | "logins"
+  | "pcap"
   | "text-logs"
   | "zipscan"
   | "search-index"

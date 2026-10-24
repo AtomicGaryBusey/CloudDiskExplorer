@@ -1,0 +1,7 @@
+{"packets":34,
+"tcp_conversations":2,
+"udp_conversations":2,
+"dns_queries":["web.example.test","missing.example.test"],
+"http_hosts":["web.example.test\t/evidence.txt"],
+"tls_sni":["tls.example.test"]
+}

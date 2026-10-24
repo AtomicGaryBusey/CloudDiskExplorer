@@ -82,6 +82,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "doc-meta": "Document metadata",
   exif: "Photo EXIF",
   logins: "Login records",
+  pcap: "Packet captures",
   "text-logs": "Text logs",
   zipscan: "ZIP records",
   "search-index": "Search index",
@@ -142,6 +143,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Windows artifacts", kind: "sticky-notes", label: "Sticky Notes…", icon: <History16Regular />, hint: "cdexp sticky-notes: each user's Sticky Notes with their times, and deleted notes' traces" },
   { group: "Windows artifacts", kind: "search-index", label: "Search index…", icon: <DocumentSearch16Regular />, hint: "cdexp search-index: what Windows Search indexed (Windows.edb): files, Outlook messages and attachments, IE history and Sticky Notes, with their text, deleted ones too" },
   { group: "Windows artifacts", kind: "mail", label: "Mail stores…", icon: <DocumentSearch16Regular />, hint: "cdexp mail: Outlook PST and OST (with messages from their unused space), Outlook Express .dbx and mbox files" },
+  { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs, each line's time in UTC" },
   { group: "Any volume", kind: "sqlite", label: "SQLite records…", icon: <DocumentSearch16Regular />, hint: "cdexp sqlite: any SQLite database's records without SQLite, live, older copies in its -wal, and deleted ones, the file read even when deleted or written over" },
@@ -218,6 +220,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   shellbags: "Empty: every user's NTUSER.DAT and UsrClass.dat.",
   exif: "Empty: every file named as an image.",
   logins: "Empty: /var/log/wtmp*, btmp*, utmp, lastlog and lastlog2.",
+  pcap: "Empty: every .pcap, .pcapng, .cap and .dmp capture on the volume.",
   "text-logs": "Empty: the usual logs in /var/log and its apache2, httpd and nginx folders.",
   "search-index": "Empty: /ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb.",
   explorer: "Empty: every user's NTUSER.DAT.",
@@ -564,6 +567,7 @@ export function AnalysisDialog({
       case "shellbags":
       case "exif":
       case "logins":
+      case "pcap":
         return withPaths();
       case "text-logs":
         return { ...withPaths(), ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
