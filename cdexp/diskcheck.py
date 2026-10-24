@@ -68,11 +68,23 @@ def _outside(size: int, partitions: list[tuple[int, int, str]]) -> list[tuple[in
     return gaps
 
 
-def _written(disk, gaps: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """The parts of the gaps that hold data: Get Page Ranges when available, else non-zero 512-byte sectors."""
+def _allocation(disk) -> tuple[list[tuple[int, int]] | None, str]:
+    """The disk's written ranges and where they come from: a cloud disk's own list, a disk image's allocation
+    tables (VMDK, qcow2, VDI), or None: a scan for non-zero sectors."""
     if disk.allocated is not None:
+        return disk.allocated, "Get Page Ranges"
+    if hasattr(disk, "allocated_ranges"):
+        found = disk.allocated_ranges()
+        if found is not None:
+            return found, "the image's allocation tables"
+    return None, "a scan for non-zero sectors"
+
+
+def _written(disk, gaps: list[tuple[int, int]], allocated=None) -> list[tuple[int, int]]:
+    """The parts of the gaps that hold data: written ranges when known, else non-zero 512-byte sectors."""
+    if allocated is not None:
         found = []
-        for start, end in disk.allocated:
+        for start, end in allocated:
             for gap_start, gap_end in gaps:
                 lo, hi = max(start, gap_start), min(end, gap_end)
                 if lo < hi:
@@ -131,7 +143,8 @@ def survey(disk) -> dict:
     after_partition = {end: label for _, end, label in partitions}
     bitlocker = {end: label for start, end, label in partitions if _read(disk, start, start + 11)[3:11] == b"-FVE-FS-"}
     regions: list[Region] = []
-    for lo, hi in _written(disk, _outside(size, partitions)):
+    allocated, written_from = _allocation(disk)
+    for lo, hi in _written(disk, _outside(size, partitions), allocated):
         position = lo
         while position < hi:
             cover = next(((s, e, k) for s, e, k in known if s <= position < e), None)
@@ -147,7 +160,8 @@ def survey(disk) -> dict:
     unexplained = [r for r in regions if unexplained_kind(r.kind) and r.nonzero]
     return {"size": size, "partitions": [(s, e, label) for s, e, label in partitions], "gpt": gpt,
             "file_systems": boots.found,
-            "page_ranges": disk.allocated is not None, "regions": regions, "unexplained": unexplained,
+            "page_ranges": allocated is not None, "written_from": written_from, "regions": regions,
+            "unexplained": unexplained,
             "unpartitioned": sum(e - s for s, e in _outside(size, partitions))}
 
 

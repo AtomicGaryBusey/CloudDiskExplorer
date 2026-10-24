@@ -284,8 +284,8 @@ maintainer's (the project owner's) decision first.
   NPS 2008 iPod0 images hold the same bytes in both (virgin and reboot2), so there is nothing to decode against.
 - **VMware VMDK, the rest.** Sparse extents (monolithicSparse, streamOptimized) are read (2026-10-21). Still to do:
   (done 2026-10-23: descriptor files with separate extents, and snapshot chains checked by CID; checked against
-  qemu-img; ESXi's -delta/-sesparse snapshot formats not yet), and `allocated` ranges from the grain tables (so
-  `check-disk` can skip unwritten space). qcow2 read since 2026-10-23 (`qcow.py`; zstd and encryption not); VDI read since 2026-10-23
+  qemu-img; ESXi's -delta/-sesparse snapshot formats not yet), and (done 2026-10-23, also qcow2 and VDI)
+  allocated ranges from the grain tables, so `check-disk` skips unwritten space. qcow2 read since 2026-10-23 (`qcow.py`; zstd and encryption not); VDI read since 2026-10-23
   (dynamic, fixed; differencing refused); qcow version 1 is refused by name (AFF is read since 2026-10-23).
 - **AFF (Advanced Forensic Format).** 84 files on NIST CFReDS (NPS's iPod and Seed 1 copies among them); AFF4 too.
   AFF1-3 read since 2026-10-23 (`aff.py`; Digital Corpora's NPS AFFs identical to their E01s). NEXT: encrypted AFF

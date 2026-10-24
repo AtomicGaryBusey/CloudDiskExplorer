@@ -337,6 +337,30 @@ class VmdkDisk(io.RawIOBase):
         self.pos += done
         return done
 
+    def allocated_ranges(self) -> list[tuple[int, int]] | None:
+        """The virtual ranges this extent (or, for a snapshot, its parent) holds grains for; not grains written as
+        zeros. None when what lies below cannot tell."""
+        from .seeking import merge_ranges, parent_ranges
+
+        own, below = [], []
+        for number in range(self.grains):
+            start = number * self.grain
+            sector = self.grain_sector(number)
+            span = (start, min(start + self.grain, self.size))
+            if sector > 1:
+                own.append(span)
+            elif sector == 0:
+                below.append(span)
+        if self.below is None:
+            return merge_ranges(own)
+        if self.parent is None:
+            return None                         # an extent of a composite: the composite unites its parent
+        inherited = parent_ranges(self.parent, self.size)
+        if inherited is None:
+            return None
+        clipped = [(max(a, c), min(b, d)) for a, b in inherited for c, d in merge_ranges(below) if max(a, c) < min(b, d)]
+        return merge_ranges(own, clipped)
+
     def prefetch_ranges(self, ranges, progress=None) -> int:
         if not hasattr(self.fh, "prefetch_ranges"):
             return 0
@@ -488,6 +512,30 @@ class VmdkComposite(io.RawIOBase):
             done += n
         self.pos += done
         return done
+
+    def allocated_ranges(self) -> list[tuple[int, int]] | None:
+        """Written ranges: flat extents whole, sparse extents' grains, with the parent's where a snapshot leaves
+        grains to it; None when a part cannot tell."""
+        from .seeking import merge_ranges, parent_ranges
+
+        own, below = [], []
+        for start, length, kind, target, _ in self.extents:
+            if kind == "FLAT":
+                own.append((start, start + length))
+            elif kind == "SPARSE":
+                found = target.allocated_ranges() if target.below is None else None
+                if target.below is None:
+                    own.extend((start + a, start + b) for a, b in found or [])
+                else:
+                    for number in range(target.grains):
+                        sector = target.grain_sector(number)
+                        span = (start + number * target.grain, start + min((number + 1) * target.grain, length))
+                        (own if sector > 1 else below if sector == 0 else []).append(span)
+        inherited = parent_ranges(self.parent, self.size) if self.parent is not None else []
+        if inherited is None:
+            return None
+        clipped = [(max(a, c), min(b, d)) for a, b in inherited for c, d in merge_ranges(below) if max(a, c) < min(b, d)]
+        return merge_ranges(own, clipped)
 
     @property
     def stats(self):

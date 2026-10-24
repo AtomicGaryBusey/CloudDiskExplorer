@@ -298,6 +298,34 @@ class QcowDisk(io.RawIOBase):
         self.pos += done
         return done
 
+    def allocated_ranges(self) -> list[tuple[int, int]] | None:
+        """The virtual ranges this image or its backing files hold data for (stored or compressed clusters; not
+        zero clusters), from the L1 and L2 tables; None when a backing file cannot tell (a raw one)."""
+        from .seeking import merge_ranges, parent_ranges
+
+        per, own, below = self.cluster // 8, [], []
+        for i1, entry1 in enumerate(self.l1):
+            l2 = entry1 & L1_MASK
+            first = i1 * per
+            if not l2:
+                below.append((first * self.cluster, (first + per) * self.cluster))
+                continue
+            for i2, entry in enumerate(self._l2(l2)):
+                start = (first + i2) * self.cluster
+                if start >= self.size:
+                    break
+                if entry & COMPRESSED or (entry & L1_MASK and not (entry & ZERO_FLAG and self.version == 3)):
+                    own.append((start, min(start + self.cluster, self.size)))
+                elif not (entry & ZERO_FLAG and self.version == 3):
+                    below.append((start, min(start + self.cluster, self.size)))
+        inherited = parent_ranges(self.parent, self.size)
+        if inherited is None:
+            return None
+        # the parent's ranges count only where this image leaves clusters to it
+        clipped = [(max(a, c), min(b, d)) for a, b in inherited for c, d in merge_ranges(below)
+                   if max(a, c) < min(b, d)] if inherited else []
+        return merge_ranges(own, clipped)
+
     def prefetch_ranges(self, ranges, progress=None) -> int:
         if not hasattr(self.fh, "prefetch_ranges"):
             return 0

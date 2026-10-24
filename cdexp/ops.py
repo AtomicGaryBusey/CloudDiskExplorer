@@ -5183,7 +5183,7 @@ def run_check_disk(disk, opts, log) -> Result:
     chosen = [r for r in report["regions"] if r.nonzero and (opts.extract_all or diskcheck.unexplained_kind(r.kind))]
     extracted = diskcheck.extract(disk, chosen, Path(opts.extract)) if opts.extract and chosen else []
     summary = {"size": report["size"], "gpt": report["gpt"], "partitions": len(report["partitions"]),
-               "written ranges from": "Get Page Ranges" if report["page_ranges"] else "a scan for non-zero sectors",
+               "written ranges from": report["written_from"],
                "unpartitioned bytes": report["unpartitioned"],
                "written outside partitions": sum(r["length"] for r in rows if r["what"] != "written, all zeros"),
                "unexplained": f"{len(report['unexplained'])} region(s), "

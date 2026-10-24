@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-disk: written ranges from VMDK, qcow2 and VDI allocation tables
+- **Added:** in a VMDK, qcow2 or VDI image, `check-disk` takes the written ranges from the image's own tables
+  (and its parents' through snapshot chains) instead of scanning; every fixture's non-zero bytes lie inside them.
+
 ### VirtualBox VDI images
 - **Added:** VDI images (dynamic and fixed) open as the disk inside, read as qemu-img reads them; differencing
   images are refused by name.

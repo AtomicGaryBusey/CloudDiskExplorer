@@ -129,6 +129,13 @@ class VdiDisk(io.RawIOBase):
         self.pos += done
         return done
 
+    def allocated_ranges(self) -> list[tuple[int, int]]:
+        """The virtual ranges the image stores blocks for (not free or zero blocks)."""
+        from .seeking import merge_ranges
+
+        return merge_ranges([(i * self.block, min((i + 1) * self.block, self.size)) for i, entry in enumerate(self.map)
+                             if entry not in (FREE, ZERO) and i * self.block < self.size])
+
     def prefetch_ranges(self, ranges, progress=None) -> int:
         if not hasattr(self.fh, "prefetch_ranges"):
             return 0

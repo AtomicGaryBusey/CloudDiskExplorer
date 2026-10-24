@@ -22,3 +22,26 @@ def position(current: int, size: int | None, offset: int, whence: int = io.SEEK_
     if target < 0:
         raise OSError(errno.EINVAL, f"negative seek position {target}")
     return target
+
+
+def merge_ranges(*lists) -> list[tuple[int, int]]:
+    """(start, end) ranges from several lists, sorted, overlapping and touching ones joined."""
+    out: list[list[int]] = []
+    for start, end in sorted(r for ranges in lists for r in ranges):
+        if out and start <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], end)
+        else:
+            out.append([start, end])
+    return [(a, b) for a, b in out]
+
+
+def parent_ranges(parent, size: int) -> list[tuple[int, int]] | None:
+    """A parent disk's written ranges up to `size`, or None when it cannot tell (a raw file: all of it)."""
+    if parent is None:
+        return []
+    found = getattr(parent, "allocated", None)
+    if found is None and hasattr(parent, "allocated_ranges"):
+        found = parent.allocated_ranges()
+    if found is None:
+        return None
+    return [(a, min(b, size)) for a, b in found if a < size]

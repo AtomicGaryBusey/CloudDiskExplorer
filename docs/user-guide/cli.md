@@ -3315,8 +3315,10 @@ No file system tool looks there, so it can hide data.
 cdexp check-disk [--json] [--extract DIR [--extract-all]] DISK
 ```
 
-On an Azure disk the written regions come from Get Page Ranges, so the rest of the disk is never read; on
-a local image the unpartitioned space is scanned for non-zero sectors. Each region gets a name:
+On an Azure disk the written regions come from Get Page Ranges, so the rest of the disk is never read; in a VMDK,
+qcow2 or VDI image they come from the image's own allocation tables (grains, clusters or blocks it stores, with its
+parent's or backing file's where a snapshot leaves them; `written ranges from: the image's allocation tables`); on
+a raw image, or one over a raw backing file, the unpartitioned space is scanned for non-zero sectors. Each region gets a name:
 
 | Name | What it is |
 |---|---|
