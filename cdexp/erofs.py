@@ -421,19 +421,34 @@ class ErofsFS:
             nid = self.sb.get("packed_nid")
             if not nid:
                 raise ErofsError("a fragment, but the volume names no packed inode")
-            self._packed_ino = self.inode(nid)
-            self._packed_extents = self._extents(self._packed_ino) if self._packed_ino["layout"] in (
-                COMPRESSED_FULL, COMPRESSED_COMPACT) else None
-            self._packed_cache: dict = {}
+            ino = self.inode(nid)
+            extents = self._extents(ino) if ino["layout"] in (COMPRESSED_FULL, COMPRESSED_COMPACT) else None
+            # The packed inode holds fragments; one of its own would send a read of it back into itself
+            if extents and any(e[2] == "fragment" for e in extents):
+                raise ErofsError(f"the packed inode ({nid}) has a fragment of its own")
+            if extents is None and ino["size"] > self.volume_size:
+                raise ErofsError(f"the packed inode ({nid}) is {ino['size']} bytes, more than the volume")
+            self._packed_ino, self._packed_extents, self._packed_cache = ino, extents, {}
         return self._packed_ino
 
     def _fragment(self, offset: int, length: int, nid: int) -> bytes:
         ino = self._packed()
-        if offset + length > ino["size"]:
+        if offset < 0 or length < 0 or offset + length > ino["size"]:
             raise ErofsError(f"inode {nid}: its fragment ({length} bytes at {offset}) runs past the packed inode")
         if self._packed_extents is not None:
             return self.read_compressed(ino, self._packed_extents, offset, length, self._packed_cache)
-        return self.read_all(ino, offset + length)[offset:]
+        out = bytearray()                    # flat: only the pieces the fragment covers
+        for start, n, at, inline in self._pieces(ino):
+            lo, hi = max(offset, start), min(offset + length, start + n)
+            if lo >= hi:
+                continue
+            if inline is not None:
+                out += inline[lo - start:hi - start]
+            elif at is not None:
+                out += self._read(at + lo - start, hi - lo)
+            else:
+                out += bytes(hi - lo)
+        return bytes(out)
 
     def read_compressed(self, ino: dict, extents, offset: int, length: int, cache: dict | None = None) -> bytes:
         import bisect

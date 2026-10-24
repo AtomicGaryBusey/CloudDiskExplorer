@@ -168,3 +168,27 @@ def test_zstandard_is_refused_by_name_and_extents_are_bounded(monkeypatch):
     large = next(e for e in fs.entries() if e.path == "/docs/large.bin")
     with pytest.raises(ErofsError, match="a compressed extent of .* more than this reads"):
         fs.open(large).read()
+
+
+def test_a_packed_inode_cannot_read_itself_or_be_read_from_its_start(monkeypatch):
+    """The commit security review (2026-10-24): a packed inode with a fragment of its own sent reads back into itself
+    without end, and a flat packed inode was read from its first byte up to the fragment wanted, however far in."""
+    fs = ErofsFS(io.BytesIO(gzip.open(FIXTURES / "erofs-newer-fragments.img.gz").read()))
+    real = fs._extents
+
+    def with_a_fragment(ino):
+        got = real(ino)
+        if ino["nid"] == fs.sb["packed_nid"]:
+            return got + [(ino["size"], 1, "fragment", 0, 1, None)]
+        return got
+    monkeypatch.setattr(fs, "_extents", with_a_fragment)
+    with pytest.raises(ErofsError, match="has a fragment of its own"):
+        fs._packed()
+    flat = ErofsFS(io.BytesIO(gzip.open(FIXTURES / "erofs-newer-fragments.img.gz").read()))
+    ino = flat.inode(flat.sb["packed_nid"])
+    flat._packed_ino, flat._packed_extents, flat._packed_cache = dict(ino, layout=0, u=0), None, {}
+    reads = []
+    real_read = flat._read
+    monkeypatch.setattr(flat, "_read", lambda at, n: reads.append(n) or real_read(at, n))
+    flat._fragment(4000, 16, 1)
+    assert reads == [16]                                   # only the 16 bytes asked for
