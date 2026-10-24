@@ -2514,6 +2514,13 @@ def system_lines(finding: dict) -> list[str]:
                  + (f", {_time(finding['install_time'])} (InstallTime)" if finding.get("install_time") else ""))
     if finding.get("system_root"):
         lines.append(f"system root:     {_printable(finding['system_root'])}")
+    logon = finding.get("last_logon")
+    if logon:
+        who = ", ".join(_printable(p) for p in (logon.get("display_name"), logon.get("sid")) if p)
+        lines.append(f"last logon:      {_printable(logon['user'])}" + (f" ({who})" if who else "")
+                     + f"  ({logon['source']}, key written {_time(logon['written'])})")
+        if logon.get("note"):
+            lines.append(f"                 {logon['note']}")
     lines.append(f"values from:     {finding['key']}")
     if finding.get("shutdown_key"):
         lines.append(f"last shutdown:   {_time(finding['shutdown_time'])} ({_printable(finding['system'])}, "

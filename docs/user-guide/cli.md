@@ -1405,7 +1405,12 @@ the service pack (`CSDVersion`), `DisplayVersion` or `ReleaseId`, `EditionID`, `
 Windows 10 and later, `InstallTime` (a FILETIME). **Windows 10 and later rewrite both at each feature update**, so
 there they can be the last upgrade rather than the first installation. From the SYSTEM hive in the same folder, when
 there is one: the last shutdown, `ShutdownTime` in `ControlSetNNN\Control\Windows` of the control set
-`Select\Current` names. Then the installed programs, from `Microsoft\Windows\CurrentVersion\Uninstall` and, on 64-bit
+`Select\Current` names. The last user to log on (`last_logon`): Vista and later's
+`Microsoft\Windows\CurrentVersion\Authentication\LogonUI` (`LastLoggedOnUser`, with the SID and display name; the key
+is written at each logon, so its time dates the last), or else XP's `Winlogon` `DefaultUserName` and
+`DefaultDomainName` (the name the logon screen offers, which can be set by hand; the key's time is any change to
+Winlogon). On the CFReDS images: `.\informant` (Data Leakage PC, 2015-03-25 13:05:47 UTC) and
+`N-1A9ODN6ZXK4LQ\Mr. Evil` (Hacking Case). Then the installed programs, from `Microsoft\Windows\CurrentVersion\Uninstall` and, on 64-bit
 Windows, `WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall` (marked `[32-bit]`): each subkey's `DisplayName`,
 `DisplayVersion`, `Publisher`, `InstallDate` (as the installer wrote it: usually `YYYYMMDD`, sometimes not),
 `InstallLocation`, the key's last-write time and its path, for [`reg`](#reg). Subkeys with no `DisplayName` (updates,

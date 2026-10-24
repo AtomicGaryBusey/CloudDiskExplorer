@@ -489,6 +489,36 @@ def _programs(software) -> tuple[list[dict], list[str], int]:
     return programs, notes, unnamed_total
 
 
+LOGONUI = "Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI"
+WINLOGON = "Microsoft\\Windows NT\\CurrentVersion\\Winlogon"
+
+
+def last_logon(software) -> dict | None:
+    """The account that last logged on, as the logon screen keeps it (the cdexp MCP server's round 30): Vista and
+    later's LogonUI key (LastLoggedOnUser, LastLoggedOnSAMUser, LastLoggedOnUserSID, LastLoggedOnDisplayName; the
+    key is written at each logon, so its time dates the last), or else XP's Winlogon DefaultUserName and
+    DefaultDomainName (the name the logon screen offers: the last to log on interactively, unless set by hand)."""
+    key = _open(software, LOGONUI)
+    if key is not None:
+        values = _values(key)
+        user = _text(values, "LastLoggedOnUser") or _text(values, "LastLoggedOnSAMUser")
+        if user:
+            return {"source": LOGONUI, "user": user, "sam_user": _text(values, "LastLoggedOnSAMUser"),
+                    "sid": _text(values, "LastLoggedOnUserSID"), "display_name": _text(values, "LastLoggedOnDisplayName"),
+                    "written": registry.filetime_ns(key.timestamp)}
+    key = _open(software, WINLOGON)
+    if key is not None:
+        values = _values(key)
+        user = _text(values, "DefaultUserName")
+        if user:
+            domain = _text(values, "DefaultDomainName")
+            return {"source": WINLOGON, "user": f"{domain}\\{user}" if domain else user, "sam_user": None, "sid": None,
+                    "display_name": None, "written": registry.filetime_ns(key.timestamp),
+                    "note": "DefaultUserName: the name the logon screen offers, the last to log on interactively "
+                            "unless it was set by hand; the key's time is any change to Winlogon, not the logon"}
+    return None
+
+
 def summary(software, system=None) -> dict:
     """The product, version, owner and install date from SOFTWARE, the last shutdown from SYSTEM, and the installed
     programs."""
@@ -521,6 +551,7 @@ def summary(software, system=None) -> dict:
                               "they can be the last upgrade, not the first installation")
         if found["install_date"] is not None and abs(found["install_date"] - found["install_time"]) >= 1_000_000_000:
             found["notes"].append("InstallDate and InstallTime differ by a second or more")
+    found["last_logon"] = last_logon(software)
     if system is not None:
         shutdown = _shutdown(system)
         found["notes"] += shutdown.pop("notes")

@@ -518,3 +518,30 @@ def test_system_gui_route(tmp_path, monkeypatch):
     found = app.windows_view("d", "0", "system")["found"]
     assert found[0]["registered_owner"] == "Greg Schardt" and found[0]["shutdown_time"] == _ns(SHUTDOWN)
     assert "system" in gui_server.FEATURES
+
+
+def test_the_last_user_to_log_on():
+    """The cdexp MCP server's round 30: the account of the last user to log on. Vista and later keep it in LogonUI
+    (the key written at each logon, so its time dates the last); XP's logon screen offers Winlogon's DefaultUserName.
+    On the CFReDS images: Windows 7 (Data Leakage PC) .\\informant, XP (Hacking Case) N-1A9ODN6ZXK4LQ\\Mr. Evil."""
+    from cdexp import registry
+
+    software = hw.Key("SOFTWARE")
+    microsoft = software.key("Microsoft")
+    microsoft.key("Windows NT").key("CurrentVersion").value("ProductName", hw.REG_SZ, "Windows 7") \
+        .key("Winlogon").value("DefaultUserName", hw.REG_SZ, "old").value("DefaultDomainName", hw.REG_SZ, "PC")
+    logonui = microsoft.key("Windows").key("CurrentVersion").key("Authentication").key("LogonUI", FT)
+    logonui.value("LastLoggedOnUser", hw.REG_SZ, ".\\informant").value("LastLoggedOnSAMUser", hw.REG_SZ,
+                                                                       ".\\informant") \
+        .value("LastLoggedOnUserSID", hw.REG_SZ, "S-1-5-21-1-2-3-1000")
+    seven = winsys.summary(registry.open_hive(hw.hive(software))[0])["last_logon"]
+    assert (seven["user"], seven["sid"], seven["source"]) == (".\\informant", "S-1-5-21-1-2-3-1000", winsys.LOGONUI)
+    assert seven["written"] == 1093619303474474000                          # the LogonUI key's time
+    xp = winsys.summary(registry.open_hive(_xp_software())[0])["last_logon"]
+    assert xp is None                                                      # the XP fixture has no Winlogon value
+    software = hw.Key("SOFTWARE")
+    software.key("Microsoft").key("Windows NT").key("CurrentVersion").value("ProductName", hw.REG_SZ, "XP") \
+        .key("Winlogon").value("DefaultUserName", hw.REG_SZ, "Mr. Evil").value("DefaultDomainName", hw.REG_SZ,
+                                                                             "N-1A9ODN6ZXK4LQ")
+    xp = winsys.summary(registry.open_hive(hw.hive(software))[0])["last_logon"]
+    assert xp["user"] == "N-1A9ODN6ZXK4LQ\\Mr. Evil" and xp["source"] == winsys.WINLOGON and "set by hand" in xp["note"]
