@@ -657,9 +657,16 @@ could not read are zeros in the image; `info` counts them and `check-image` list
 
 An E01 can also be opened inside another source with `inner:` (for example `inner:evidence.zip#/case/case.E01`):
 its other segments are the files `case.E02`, ... in the same folder of the same archive or volume, up to the first
-missing, checked as a set beside it would be. Logical evidence files (`.L01`) and EWF2
-images (`.Ex01`, `.Lx01`) are refused by name (`E01: a logical evidence file (L01): it holds files, not a
-disk; not supported yet`).
+missing, checked as a set beside it would be. Logical evidence files (`.L01`, `.Lx01`) are refused by name (`E01: a
+logical evidence file (L01): it holds files, not a disk; not supported yet`).
+
+EnCase 7's EWF2 images (`.Ex01`, then `.Ex02` ... `.Ex99`, `.ExAA` ... `.EzZZ`) open the same way. Each segment's
+sections are read from its end back (EWF2 puts each section's descriptor after its data); the case data and device
+information give the case details, sector size and count, and the sector tables each chunk: compressed (zlib, its own
+Adler-32), stored with an Adler-32 after it, or a pattern fill (8 bytes repeated, nothing stored). The stored MD5 and
+SHA-1 are shown and checked by `check-image`, and an error table's ranges are counted as E01's are. Encrypted images
+and BZip2 compression are refused by name. Checked on sets libewf 20260924 wrote (`tests/fixtures/make-ex01.sh`: two
+segment files, 512- and 4096-byte sectors, every chunk kind); no EnCase-written Ex01 has been tried.
 
 ### Split sets
 

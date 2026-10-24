@@ -507,6 +507,10 @@ def _open_ewf(source: str, first, nested: bool = False):
             segments.append(_open_inner(name) if nested else open_source(name, cache_dir=CACHE))
         if len(segments) > 1:
             log(f"EnCase image: {len(segments)} segment files")
+        if ewf.kind_of(first) == "ewf2":
+            from .ewf2 import Ewf2Disk
+
+            return Ewf2Disk(segments, [scrub(n) for n in names])
         return ewf.EwfDisk(segments, [scrub(n) for n in names])     # a URL anywhere in it (inner:) loses its query
     except (ewf.EwfError, OSError) as exc:
         for segment in segments:

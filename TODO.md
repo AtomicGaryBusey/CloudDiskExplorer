@@ -429,8 +429,10 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
   experimental 20260924 (github.com/libyal/libewf, its tarball's SHA-256 as GitHub lists it, signature good from
   Joachim Metz's key 0ED9020DA90D3F6E70BD3945D9625E5D7AD0177E), built in Docker only (image cdexp-libewf, nothing
   installed on the host). Its `ewfacquire -f encase7-v2` writes real EWF2 (magic EVF2, segment file version 2.1,
-  ewfverify passes): NEXT, an Ex01 reader against it. No libewf tool writes L01 or Lx01 (ewfexport `-f files` only
-  reads them), so logical evidence files still need real ones from EnCase or FTK.
+  ewfverify passes): (done 2026-10-24: cdexp/ewf2.py, three sets identical) an Ex01 reader against it. Still: an
+  EnCase-written Ex01, encrypted Ex01, BZip2 Ex01. No libewf tool writes L01 or Lx01 (ewfexport `-f files` only
+  reads them), and FTK Imager writes logical images as AD1, not L01, so logical evidence files still need real ones
+  from EnCase.
 
 ## GUI
 

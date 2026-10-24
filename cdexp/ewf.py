@@ -21,7 +21,7 @@ descriptor. The sections used here:
 A stored chunk ends with an Adler-32 of its data; a compressed one is a zlib stream with its own Adler-32. Both are
 checked on every read: a chunk that fails is an error, never different bytes. Everything the evidence declares
 (sizes, counts, offsets) is bounded by the files that hold it. Logical evidence files (L01) and EWF2 (Ex01) are
-recognized and refused by name.
+recognized and refused by name; EWF2 (Ex01) is read by ewf2.py.
 """
 
 from __future__ import annotations
@@ -107,7 +107,12 @@ def refusal(fh) -> str | None:
     if kind == "l01":
         return "a logical evidence file (L01): it holds files, not a disk; not supported yet"
     if kind == "ewf2":
-        return "an EWF2 (Ex01/Lx01) image: not supported yet (EWF-E01 is)"
+        try:
+            fh.seek(0)
+            if fh.read(8) == EWF2[1]:
+                return "an EWF2 logical evidence file (Lx01): it holds files, not a disk; not supported yet"
+        except OSError:
+            pass
     return None
 
 
@@ -136,6 +141,10 @@ def segment_names(source: str) -> list[str] | None:
     from .parts import _split_name
 
     _, name = _split_name(source)
+    if re.fullmatch(r"(.+)\.[Ee][Xx]01", name):        # EWF2: X.Ex01, X.Ex02, ...
+        from .ewf2 import segment_names as ex01_names
+
+        return ex01_names(source)
     m = re.fullmatch(r"(.+)\.([Ee])01", name)
     if not m:
         return None
@@ -483,7 +492,8 @@ class EwfDisk(io.RawIOBase):
             wanted.update(range(first, min(last, len(self.chunks) - 1) + 1))
         total = 0
         for segment, fh in enumerate(self.segments):
-            raw = [(c.offset, c.end - c.offset) for i in sorted(wanted) if (c := self.chunks[i]).segment == segment]
+            raw = [(c.offset, c.end - c.offset) for i in sorted(wanted)
+                   if (c := self.chunks[i]).segment == segment and c.end > c.offset]   # not EWF2's pattern fills
             if raw and hasattr(fh, "prefetch_ranges"):
                 total += fh.prefetch_ranges(raw, progress) or 0
         return total

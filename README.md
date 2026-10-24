@@ -240,8 +240,10 @@ SAS query; each must carry the right segment number and, when recorded, the set'
 Adler-32 as it is read, and a damaged chunk is an error, never different bytes. `info` and the GUI show the case
 details, the stored MD5 and SHA-1, and the sectors the acquisition could not read; `check-image` reads every chunk
 and compares the MD5 and SHA-1 with the stored ones. Checked on Nordvik et al.'s four published E01 images (20 GiB
-in all): the MD5 and SHA-1 of each matched the stored ones. Not yet: logical evidence files (L01) and EWF2
-(`.Ex01`), which are refused by name.
+in all): the MD5 and SHA-1 of each matched the stored ones. EnCase 7's EWF2 (`.Ex01`, `.Ex02`, ...) is read too:
+compressed, stored and pattern-filled chunks, each checked as E01's are; checked on sets libewf 20260924 wrote, which
+EnCase-written Ex01 files have not yet confirmed. Not yet: logical evidence files (`.L01`, `.Lx01`) and encrypted or
+BZip2-compressed Ex01, which are refused by name.
 
 AFF images (`.aff`, afflib and `aimage`): the disk is read page by page, each page stored, zlib- or LZMA-compressed
 or all zeros; `info` shows the acquisition and the stored MD5, SHA-1 and SHA-256, and `check-image` compares them.
@@ -574,7 +576,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - EnCase images (`cdexp/ewf.py`, written from it): **Joachim Metz**'s "Expert Witness Compression Format (EWF)"
   documentation in [libewf](https://github.com/libyal/libewf) (GFDL 1.3). The test images in `tests/fixtures/ewf/`
   were made with libewf's `ewfacquire` and checked with its `ewfverify` (LGPL-3.0), run only to make and check
-  fixtures. **Rune Nordvik et al.**'s ReFS images (Mendeley Data, doi:10.17632/938fjzx8rc.1, CC BY 4.0), which are
+  fixtures. EWF2 (`cdexp/ewf2.py`, written from it) the same way: Joachim Metz's "Expert Witness Compression Format 2
+  (EWF2)" documentation, with libewf experimental 20260924 (built from its signed release tarball, in a container)
+  writing the Ex01 fixtures (`tests/fixtures/make-ex01.sh`). **Rune Nordvik et al.**'s ReFS images (Mendeley Data, doi:10.17632/938fjzx8rc.1, CC BY 4.0), which are
   E01 files, were the reader's check against images made elsewhere; they are not in the repository.
 - ECMA-130 (raw CD sectors: sync, header, EDC, P/Q parity); CDEmu libmirage's MDS notes (GPL, consulted only).
 - ECMA-119 (ISO 9660), the Joliet specification, IEEE P1282 Rock Ridge / SUSP, ECMA-167 3rd edition and the
