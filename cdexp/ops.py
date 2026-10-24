@@ -1233,6 +1233,7 @@ def run_browser_history(session, opts, log) -> Result:
         return b"".join(files.stream(session.volume, session.disk, rows[0]))
 
     zone, local_only = ..., {"converted": 0, "left": 0}
+    offsets: Counter = Counter()        # the UTC offsets applied to local-only times, "+HH:MM" -> events
 
     def localised(events):
         """Visits with only a local time (a weekly MSHist file's) put on UTC with the zone of record, then the events
@@ -1253,8 +1254,12 @@ def run_browser_history(session, opts, log) -> Result:
                 local_only["left"] += 1
                 continue
             e.time_ns = utc
+            # The offset applied, said outright (the cdexp MCP server's round 31): local time less UTC
+            minutes = round((e.local_ns - utc) / 60e9)
+            offset = f"{'+' if minutes >= 0 else '-'}{abs(minutes) // 60:02}:{abs(minutes) % 60:02}"
+            offsets[offset] += 1
             e.state = "; ".join(filter(None, [e.state, f"time: that local time on the zone of record, "
-                                                       f"{zone.name} ({zone.source})"]))
+                                                       f"{zone.name} ({zone.source}), UTC{offset} then"]))
             local_only["converted"] += 1
         events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
 
@@ -1302,9 +1307,11 @@ def run_browser_history(session, opts, log) -> Result:
                             f"{counts['shown']} shown; times are UTC, to the microsecond; records SQLite and ESE "
                             f"have freed are not recovered (index.dat's freed records are listed, marked freed)")
         if local_only["converted"]:
+            result.summary["local_offsets"] = dict(offsets)
             result.notes.append(f"{local_only['converted']} event(s) from weekly MSHist files, which record only the "
-                                f"machine's local time, put on UTC with the zone of record, {zone.name} ({zone.source}); "
-                                f"state says so")
+                                f"machine's local time, put on UTC with the zone of record, {zone.name} ({zone.source}): "
+                                + ", ".join(f"UTC{o} for {n}" for o, n in sorted(offsets.items()))
+                                + "; each one's state says which")
         if local_only["left"]:
             result.notes.append(f"{local_only['left']} event(s) from weekly MSHist files have no time: they record "
                                 f"only the machine's local time (in state), and no zone of record is known to put it on "

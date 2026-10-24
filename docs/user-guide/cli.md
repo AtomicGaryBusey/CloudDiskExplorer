@@ -2257,7 +2257,8 @@ entries) are listed too, and `state` begins `freed record`.
   gives the same visit in local time.
 - In a weekly `MSHist01` file (one spanning more than a day), the record's UTC time is when Windows wrote the file,
   the same for every record. The visit is the record's local time (`visited ...` in `state`), and `time` is that
-  local time put on UTC with the volume's zone of record (see `zone`); `state` says so and names the zone. With no
+  local time put on UTC with the volume's zone of record (see `zone`); `state` says so, names the zone and the offset
+  applied (`UTC-05:00 then`), and a note counts the visits at each offset (`summary.local_offsets`). With no
   zone of record, `time` is empty and a note says why. On the Hacking Case the zone is Central Standard Time (UTC-5
   in August 2004), and the daily files' own pairs of times agree: local minus UTC is -5 hours in all 62.
 

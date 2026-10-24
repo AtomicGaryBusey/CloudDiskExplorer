@@ -645,8 +645,11 @@ def test_a_weekly_files_local_times_go_on_utc_with_the_zone_of_record(tmp_path, 
     rows = list(result.rows)
     assert [(r["kind"], r["time"]) for r in rows] == [("visit", "2024-03-01T12:00:00.000000Z"),
                                                       ("search", "2024-03-01T12:00:00.000000Z")]
-    assert rows[0]["state"].endswith("time: that local time on the zone of record, -05:00 (the examiner)")
-    assert any("2 event(s) from weekly MSHist files" in n for n in result.notes)
+    assert rows[0]["state"].endswith("time: that local time on the zone of record, -05:00 (the examiner), UTC-05:00 "
+                                     "then")
+    # The offset applied, said outright (the cdexp MCP server's round 31)
+    assert any("2 event(s) from weekly MSHist files" in n and "UTC-05:00 for 2" in n for n in result.notes)
+    assert result.summary["local_offsets"] == {"-05:00": 2}
     session.zone = lambda: None
     result = ops.run_browser_history(session, _opts(), lambda m: None)
     assert [r["time"] for r in result.rows] == [None, None]
