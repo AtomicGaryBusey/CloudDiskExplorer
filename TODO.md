@@ -433,6 +433,14 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
   EnCase-written Ex01, encrypted Ex01, BZip2 Ex01. No libewf tool writes L01 or Lx01 (ewfexport `-f files` only
   reads them), and FTK Imager writes logical images as AD1, not L01, so logical evidence files still need real ones
   from EnCase.
+- AD1 (AccessData/Exterro "custom content image": FTK Imager's logical image of chosen files and folders; requested by
+  the owner 2026-10-24). Not read at all yet. Common because FTK Imager is free and widely used for file
+  collections. A logical format like AFF4-L: open it as one volume of its files, folders and recorded times, and check
+  the hashes it records. Needs: a format description (no official one is published; look for open readers to study,
+  without taking code, such as the AD1 support in open-source forensic tools), and test files: FTK Imager runs on
+  Windows (the "Windows 11 (Personal)" VM is cleared for Windows tasks), but its download from Exterro sits behind a
+  registration form the owner must fill in. Also to cover: AD1 split into segments (.ad1, .ad2, ...) and AD1's own
+  encryption ("Decrypt AD1 Image" in FTK Imager), at least refused by name.
 
 ## GUI
 
