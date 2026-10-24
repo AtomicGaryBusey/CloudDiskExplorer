@@ -2880,14 +2880,14 @@ def cmd_reg(args):
             if log_row["kind"] == "file" and log_row["size"]:
                 logs.append(b"".join(files.stream(session.volume, session.disk, log_row)))
     try:
-        hive, replayed = registry.open_hive(primary, logs)
+        hive, replayed = registry.open_hive(primary, logs, bool(getattr(args, "apply_unordered_logs", False)))
         key = registry.key_json(hive, args.key or "", segments=getattr(args, "segments", None))
     except registry.HiveError as exc:
         raise SystemExit(f"{_printable(args.hive)}: {exc}")
     except KeyError:
         raise SystemExit(f"{_printable(args.hive)}: no key {_printable(args.key)}")
     key["replay"] = {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied,
-                     "notes": replayed.notes}
+                     "out_of_sequence": replayed.out_of_sequence, "notes": replayed.notes}
     if args.json:
         print(json.dumps(key, indent=2, default=str))
     else:
@@ -5004,6 +5004,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("key", nargs="?", default="", help=r"key path, e.g. 'Select' or 'ControlSet001\Control' (default: "
                                                       "the root key)")
     p.add_argument("--json", action="store_true", help="print the key as JSON")
+    p.add_argument("--apply-unordered-logs", action="store_true",
+                   help="also apply transaction log entries that do not follow the hive's sequence number (Windows "
+                        "may have rewritten the hive since): shown flagged as unverified, as they can be older than "
+                        "the hive; nothing is written to the evidence")
     p.add_argument("--segment", dest="segments", action="append", metavar="NAME",
                    help="instead of KEY, each key's name from the root, as it is (repeat it); for a name that holds "
                         "/ or \\, such as Java preferences' /I/P/Scan")

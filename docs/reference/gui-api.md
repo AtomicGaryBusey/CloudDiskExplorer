@@ -876,6 +876,7 @@ The last four hives read are kept in memory.
 |---|---|---|
 | `hive` | required | The hive file's path; on NTFS, FAT, exFAT and ReFS compared ignoring case |
 | `key` | root | Key path, with `\\` or `/` |
+| `out_of_sequence` | false | `1` or `true`: also apply transaction log entries that do not follow the hive's sequence number, flagged (`replay.out_of_sequence`, and a note): unverified, as they can be older than the hive (`reg --apply-unordered-logs`) |
 | `segments` | none | In place of `key`: a JSON list of the key names from the root, each taken as it is, for a name that holds `/` or `\\` (Java preferences write an upper-case letter as `/` and the letter: `["Software","JavaSoft","Prefs","/I/P/Scan"]`); the response then has `segments` too (feature `registry-segments`) |
 
 Response `200`: `{"hive", "path", "written", "subkeys": [{"name", "written"}], "values": [{"name", "type", "data"}],

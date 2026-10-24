@@ -10,6 +10,9 @@ and to the hive later, so the newest data can be only in the log:
   even a hive whose sequence numbers match can lag behind its logs. Each entry carries a sequence number, the dirty
   pages it wrote, and two Marvin32 hashes. Entries are applied in sequence order from the hive's secondary sequence
   number, each only if both hashes check, stopping at the first entry that does not follow or does not check.
+  Entries that do not follow the hive's sequence number at all (Windows may have rewritten the hive since) are not
+  applied unless asked (`out_of_sequence`): then from the first of them on, flagged as unverified, since they can show
+  keys older than the hive's own.
 
 Nothing is written to the evidence: the replay works on a copy in memory. Hives are parsed by dissect.regf. The
 rules above follow Maxim Suhanov's "Windows registry file format specification"; regipy's recovery code (MIT) was
@@ -44,6 +47,7 @@ class Replay:
     applied: int = 0                         # entries (new format) or pages (old format) applied
     sequence: tuple[int, int] = (0, 0)       # the hive's sequence numbers after replay
     notes: list[str] = field(default_factory=list)
+    out_of_sequence: bool = False            # entries applied that did not follow the hive's sequence (on request)
 
 
 def _rotl(x: int, n: int) -> int:
@@ -89,9 +93,10 @@ def _sequences(block: bytes) -> tuple[int, int]:
     return struct.unpack_from("<II", block, 4)
 
 
-def replay(primary: bytes, logs: list[bytes]) -> tuple[bytes | bytearray, Replay]:
+def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> tuple[bytes | bytearray, Replay]:
     """The hive with its transaction logs applied (`logs`: the contents of .LOG, .LOG1 and .LOG2, in any order;
-    empty ones are ignored), and what was done."""
+    empty ones are ignored), and what was done. `out_of_sequence`: new-format entries that do not follow the hive's
+    secondary sequence number are applied too, from the first of them, and the report says so."""
     if len(primary) < BASE_BLOCK or len(primary) > MAX_HIVE or primary[:4] != b"regf":
         raise HiveError("not a registry hive (no regf base block)")
     seq1, seq2 = _sequences(primary)
@@ -105,7 +110,7 @@ def replay(primary: bytes, logs: list[bytes]) -> tuple[bytes | bytearray, Replay
     # however large a (crafted) log says the hive bins area is.
     limit = min(MAX_HIVE, len(primary) + sum(len(log) for log in logs))
     if new:
-        return _replay_new(primary, new, report, limit)
+        return _replay_new(primary, new, report, limit, out_of_sequence)
     if old and report.dirty:
         return _replay_old(primary, old, report, limit)
     if old:
@@ -114,7 +119,8 @@ def replay(primary: bytes, logs: list[bytes]) -> tuple[bytes | bytearray, Replay
     return primary, report
 
 
-def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int) -> tuple[bytes, Replay]:
+def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
+                out_of_sequence: bool = False) -> tuple[bytes, Replay]:
     report.format = "new"
     entries = {}
     for log in logs:
@@ -122,6 +128,17 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int) -
             entries.setdefault(entry[0], entry)
     hive = bytearray(primary)
     expected = report.sequence[1]
+    ahead = sorted(seq for seq in entries if seq > expected)
+    if out_of_sequence and expected not in entries and ahead:
+        # Asked for: entries the hive's sequence number does not lead to, from the first of them. Windows may have
+        # rewritten the hive since they were logged, so what they show is unverified and can be older than the hive.
+        report.notes.append(f"applied out of sequence, as asked: the hive's secondary sequence number is "
+                            f"{report.sequence[1]} and the logs' entries start at {ahead[0]}, so entries "
+                            f"{report.sequence[1]} to {ahead[0] - 1} are not in them; Windows may have rewritten the "
+                            f"hive since, so the keys shown are unverified and can be older than the hive's own "
+                            f"(nothing is written to the evidence)")
+        report.out_of_sequence = True
+        expected = ahead[0]
     bins_size = None
     while expected in entries:
         _seq, bins_size, pages = entries[expected]
@@ -151,7 +168,8 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int) -
     if later and not report.applied:
         report.notes.append(f"the logs hold entries {later[0]} to {later[-1]}, which do not follow the hive's "
                             f"secondary sequence number ({report.sequence[1]}), so none was applied; Windows may have "
-                            f"rewritten the hive since (applying them anyway can roll it back)")
+                            f"rewritten the hive since (applying them anyway can roll it back; `reg "
+                            f"--apply-unordered-logs`, or the API's out_of_sequence, does, flagged as unverified)")
     elif later:
         report.notes.append(f"log entries {later[0]} to {later[-1]} were not applied: entry {expected} is missing "
                             f"or damaged")
@@ -213,13 +231,14 @@ def _replay_old(primary: bytes, logs: list[bytes], report: Replay, limit: int) -
     return hive, report
 
 
-def open_hive(primary: bytes, logs: list[bytes] = ()):
-    """(dissect.regf RegistryHive, Replay) for a hive's contents and its logs' contents."""
+def open_hive(primary: bytes, logs: list[bytes] = (), out_of_sequence: bool = False):
+    """(dissect.regf RegistryHive, Replay) for a hive's contents and its logs' contents (`out_of_sequence`: see
+    replay)."""
     import io
 
     from dissect.regf import regf
 
-    data, report = replay(primary, list(logs))
+    data, report = replay(primary, list(logs), out_of_sequence)
     try:
         return regf.RegistryHive(io.BytesIO(data)), report
     except Exception as exc:

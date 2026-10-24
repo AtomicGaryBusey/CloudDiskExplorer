@@ -976,7 +976,8 @@ class App:
                 raise ApiError(400, f"{row['path']} is a {row['kind']}, not a hive file", "bad_request")
             if row["size"] > MAX_HIVE:
                 raise ApiError(422, f"{row['path']} is larger than {MAX_HIVE} bytes", "unreadable")
-            cache_key = (name, label, row["path"], row["ref"])
+            unordered = str(query.get("out_of_sequence", "")).lower() in ("1", "true", "yes")
+            cache_key = (name, label, row["path"], row["ref"], unordered)
             cached = self._hives.pop(cache_key, None)
             if cached is None:
                 volume = state.open_volume()
@@ -989,7 +990,7 @@ class App:
                                  if not r["deleted"] and r["kind"] == "file" and 0 < r["size"] <= MAX_HIVE]
                         if found:
                             logs.append(b"".join(files.stream(volume, disk, found[0])))
-                    cached = registry.open_hive(primary, logs)
+                    cached = registry.open_hive(primary, logs, unordered)
                 except (registry.HiveError, files.ContentsUnavailable) as exc:
                     raise ApiError(422, scrub(str(exc)), "unreadable") from None
             self._hives[cache_key] = cached
@@ -1011,7 +1012,7 @@ class App:
             raise ApiError(404, f"no key {query.get('key')!r} in {row['path']}", "no_key") from None
         key["hive"] = row["path"]
         key["replay"] = {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied,
-                         "notes": replayed.notes}
+                         "out_of_sequence": replayed.out_of_sequence, "notes": replayed.notes}
         return key
 
     def held_key(self, account: str) -> str | None:

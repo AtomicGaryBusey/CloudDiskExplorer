@@ -239,8 +239,8 @@ maintainer's (the project owner's) decision first.
   driver's own packet in the record's binary data carries 0x40040085, code 133), so a filter on 113 finds none: the
   view should take 133 and say the key's 113 does not match the image; 5. to 8. (done 2026-10-23:
   `prefetch --name`; exif's default path, progress, cancel and the files found by contents named; execution's
-  no-Amcache note; shellbags' UNC paths); 9. reg: a way to apply
-  transaction logs whose sequence does not follow (flagged, as it can roll a hive back: spoliation-free but
+  no-Amcache note; shellbags' UNC paths); 9. (done 2026-10-24: `reg --apply-unordered-logs`,
+  API `out_of_sequence`, flagged) reg: a way to apply transaction logs whose sequence does not follow (flagged, as it can roll a hive back: spoliation-free but
   unverified); 10. (done 2026-10-23: ext-deleted's parent_dir).
 - **The MCP server's real-world round 16 (2026-10-22; all six cases succeeded, no hallucinations).** Done: 1. MTP
   items named (shellitems-mtp); 2. `text-logs` (Linux text logs, a syslog line's year from wtmp's boots); 3. Recycle

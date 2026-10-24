@@ -138,6 +138,16 @@ def test_new_format_logs_are_replayed_in_sequence_with_hashes_checked():
     assert report.applied == 0 and any("hash does not match" in n for n in report.notes)
     _, report = registry.open_hive(primary, [hw.new_log(8, [[(page * 512, data)]], bins_size)])
     assert report.applied == 0 and any("do not follow" in n for n in report.notes)   # entry 7 is missing
+    assert any("--apply-unordered-logs" in n for n in report.notes) and not report.out_of_sequence
+    # Asked for (the cdexp MCP server's round 16): applied from the first entry the logs hold, flagged
+    hive, report = registry.open_hive(primary, [hw.new_log(8, [[(page * 512, data)]], bins_size)], True)
+    assert report.applied == 1 and report.out_of_sequence and report.sequence == (8, 8)
+    assert any(n.startswith("applied out of sequence, as asked") and "unverified" in n for n in report.notes)
+    assert {v.name: v.value for v in hive.open("ControlSet001\\Control\\TimeZoneInformation").values()}[
+        "StandardName"] == "Eastern Standard Time"
+    # never entries older than the hive's own (they are in it already)
+    _, report = registry.open_hive(primary, [hw.new_log(5, [[(page * 512, data)]], bins_size)], True)
+    assert report.applied == 0 and not report.out_of_sequence
 
 
 def test_old_format_log_is_used_only_when_a_write_did_not_finish():

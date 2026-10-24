@@ -1339,6 +1339,12 @@ Virtual Summit 2023, a dirty SYSTEM hive whose logs hold entries 3024 to 3059 ag
 logs anyway would have made the hive's newest key 14 minutes older (17:14 to 17:00 UTC): the logs were older than the
 hive, and replaying them would have rolled the registry back.
 
+`reg --apply-unordered-logs` (the API's `out_of_sequence`) applies them anyway, from the first entry the logs hold, still
+each only if its hashes check and stopping at the first that does not follow; the result says
+`"out_of_sequence": true` and a note names the gap and says the keys shown are unverified and can be older than the
+hive's own. It is a way to look at what the logs hold, in memory: nothing is written to the evidence, and the plain
+reading stays the default.
+
 > **Spoliation warning.** Forcing Windows to flush its registry before imaging (`RegFlushKey`, or
 > `RegistryKey.Flush()` in .NET) writes to the system under examination: it changes the hives' log files and their
 > times, adds NTFS `$LogFile` and `$UsnJrnl` records, and can make Windows write the hive files. It is a live-response
