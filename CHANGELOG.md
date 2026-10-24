@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-times: the records alone, and a note when no log is left
+- **Added:** a `records` check, which needs no log: files whose eight `$SI` and `$FILE_NAME` times are all at whole
+  seconds (SetMace-style writes; none on a real Windows 7 volume). With no journal records and no logged creation to
+  compare with, the result says so and points at `find --with truncated-times` (the cdexp MCP server's 2026-10-21
+  list).
+
 ### timeline: fractions of a second
 - **Added:** `timeline --fractions` (and `fractions` in the GUI's API) writes the sub-second part of each time; whole
   seconds stay the default, as the Sleuth Kit writes them (the cdexp MCP server's 2026-10-21 list).

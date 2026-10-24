@@ -5255,7 +5255,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                      "NTFS: cross-check timestamps against $I30, $UsnJrnl and $LogFile (finds direct MFT writes "
                      "such as SetMace; reads about as much as indexing)")
     p.add_argument("path", nargs="?", default="/", help="check this directory and everything under it (default /)")
-    p.add_argument("--only", action="append", choices=["mftmirr", "i30", "usn", "logfile", "history"],
+    p.add_argument("--only", action="append", choices=["mftmirr", "i30", "records", "usn", "logfile", "history"],
                    help="run only these checks")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
     p.add_argument("--history", action="store_true",

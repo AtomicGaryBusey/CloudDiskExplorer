@@ -226,7 +226,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   sqlite: "A database file (its -wal beside it is read too); required.",
 };
 
-const CHECKS = ["mftmirr", "i30", "usn", "logfile", "history"] as const;
+const CHECKS = ["mftmirr", "i30", "records", "usn", "logfile", "history"] as const;
 const REASONS = [
   "DATA_OVERWRITE", "DATA_EXTEND", "DATA_TRUNCATION", "NAMED_DATA_OVERWRITE", "NAMED_DATA_EXTEND",
   "NAMED_DATA_TRUNCATION", "FILE_CREATE", "FILE_DELETE", "EA_CHANGE", "SECURITY_CHANGE", "RENAME_OLD_NAME",
@@ -690,7 +690,7 @@ export function AnalysisDialog({
 
               {kind === "check-times" && request.fsType !== "apfs" && (
                 <>
-                  <Field label="Checks (--only)" hint="None ticked: mftmirr, i30, usn and logfile, plus history with older copies.">
+                  <Field label="Checks (--only)" hint="None ticked: mftmirr, i30, records (whole-second times in all eight, which needs no log), usn and logfile, plus history with older copies.">
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
                       {CHECKS.map((c) => (
                         <Checkbox

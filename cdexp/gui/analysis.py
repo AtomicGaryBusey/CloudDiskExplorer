@@ -84,7 +84,7 @@ KINDS = {
                     "label_a": None,
                     "label_b": None, "json": False}),
 }
-TIMES_CHECKS = {"mftmirr", "i30", "usn", "logfile", "history"}
+TIMES_CHECKS = {"mftmirr", "i30", "records", "usn", "logfile", "history"}
 DIFF_CHANGES = {"added", "removed", "modified", "moved", "deleted"}
 
 

@@ -122,13 +122,15 @@ def test_shadow_copies_widen_the_lens(env, volume, tmp_path, capsys):
     setmace(forged, targets, FORGED)
     for name in targets:
         without = {f["check"] for f in _report(capsys, str(forged))["findings"] if f["path"] == f"/{name}"}
-        assert without == {"i30"}, name  # the live journal and log have forgotten these files' creation
+        # The live journal and log have forgotten these files' creation; the records check sees SetMace's
+        # whole-second times without them.
+        assert without == {"i30", "records"}, name
     findings = _report(capsys, str(forged), "--history")["findings"]
     for name in targets:
         with_history = {f["check"] for f in findings if f["path"] == f"/{name}"}
         # The stitched journal and the older MFTs now see it too, and shadow copy 1's $LogFile still holds the
         # creation of the two files made before it (mid.txt's is in neither copy's log).
-        expected = {"i30", "usn", "history"} | ({"logfile"} if name != "mid.txt" else set())
+        expected = {"i30", "records", "usn", "history"} | ({"logfile"} if name != "mid.txt" else set())
         assert with_history == expected, name
-    assert all(f["severity"] == "inconsistent" for f in findings)
+    assert all(f["severity"] == ("note" if f["check"] == "records" else "inconsistent") for f in findings)
     assert not [f for f in findings if f["path"] == "/api.txt"]

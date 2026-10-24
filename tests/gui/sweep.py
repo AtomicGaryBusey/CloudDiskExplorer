@@ -287,6 +287,9 @@ class Sweep:
             self.shot(page, "dialog-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-"))
             opened = page.get_by_role("dialog").count() > 0
             self.record("analyses", f"{name} opens its dialog", opened)
+            if name.startswith("Check timestamps"):
+                self.record("analyses", "Check timestamps offers the records check, which needs no log",
+                            page.get_by_role("checkbox", name="records").count() == 1)
             if name.startswith("Compare"):
                 self.record("analyses", "Compare offers a folder on each side (--root-a, --root-b)",
                             page.get_by_label("Folder in A (--root-a)").count() == 1

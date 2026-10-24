@@ -3451,7 +3451,7 @@ updating them; timestomping through the Windows API (`SetFileTime`) updates them
 so it is not reported here (`find --with truncated-times` and the time pattern cover that).
 
 ```
-cdexp check-times [-v LABEL] [--only mftmirr|i30|usn|logfile|history ...] [--json]
+cdexp check-times [-v LABEL] [--only mftmirr|i30|records|usn|logfile|history ...] [--json]
                   [--history] [--also SOURCE[:VOLUME] ...] DISK [PATH]
 ```
 
@@ -3467,6 +3467,7 @@ cdexp check-times [-v LABEL] [--only mftmirr|i30|usn|logfile|history ...] [--jso
 |---|---|---|---|
 | `mftmirr` | The first four MFT records with their copies in `$MFTMirr` (a few KiB; also done at every index build) | A record differs; the finding says which copy is intact | 0 |
 | `i30` | Each file's `$SI` created and modified times with the copies in its directory's `$I30` index entry, which NTFS updates together | The created time differs (`inconsistent`); the modified time is more than a minute behind the entry (`note`) | 0 of 163,000-250,000 entries |
+| `records` | The MFT records alone, with no log: each file's eight `$SI` and `$FILE_NAME` times. NTFS writes `$FILE_NAME`'s from the clock, to 100 ns | All eight are at whole seconds (`note`): written directly, as SetMace does, or extracted with whole-second times and then renamed or moved, which copies `$SI` to `$FILE_NAME` | 0 of 80,091 files (a Windows 7 system volume) |
 | `usn` | `$SI` created with the time of the file's `FILE_CREATE` record in `$Extend/$UsnJrnl:$J` | Later than the record; or more than a minute earlier with no `BASIC_INFO_CHANGE` record (an API time change) and no file-name tunneling (a name freed in the same directory within 15 s) to explain it | 0 |
 | `logfile` | `$SI` created with the value NTFS logged in `$LogFile` when it created the record's current instance, plus later logged changes | They differ and the journal shows neither an API change nor tunneling | 0 |
 
@@ -3476,6 +3477,11 @@ from outside Azure (20 s once cached). Each check prints its coverage. The journ
 reach back so far (on the test volumes, days to weeks of journal and the last hours of log), so a file
 changed earlier is checked by `i30` alone. A file whose times were also changed through the API is
 excused by `usn` and `logfile`, since that change explains a difference; `i30` still checks it.
+
+When neither the journal nor the log is left to compare with (no journal records, and no logged creation of any
+file checked), the result says so in a note and points at `find --with truncated-times`: times changed through
+`SetFileTime` then leave only their own form. Times before the volume's own creation are not reported: Windows setup
+and copies keep files' times, so on one Windows 7 system volume 78,559 of 80,101 files had one.
 
 ```
 $ cdexp check-times web01

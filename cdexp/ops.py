@@ -4362,7 +4362,7 @@ def run_check_times(session, opts, log) -> Result:
         paths.setdefault(ref, path)
     directories = sorted({ref for ref, _, kind in rows if kind == "dir"})
     wanted = None if root == "/" else set(paths)
-    checks = opts.only or ["mftmirr", "i30", "usn", "logfile"] + (["history"] if opts.history else [])
+    checks = opts.only or ["mftmirr", "i30", "records", "usn", "logfile"] + (["history"] if opts.history else [])
     started = time.perf_counter()
     opened = []  # disks opened for --also, closed when the check is done (the GUI server is long-lived)
     try:
@@ -4425,6 +4425,8 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
     if "i30" in checks:
         log("check 1/3: $I30 index entries")
         reports["i30"] = timecheck.check_i30(session.volume, session.disk, db, directories, paths, log)
+    if "records" in checks:
+        reports["records"] = timecheck.check_records(db, wanted, paths)
     if "usn" in checks:
         log("check 2/3: $UsnJrnl change journal")
         if stitched is not None:
@@ -4483,6 +4485,12 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
 
     result = Result("check-times", FINDING_COLUMNS, [vars(f) for f in findings],
                     {"txt": as_text, "json": as_json}, summary)
+    if ("usn" in reports or "logfile" in reports) and not timecheck.independent(reports):
+        result.notes.append(
+            "nothing independent to compare the times with: no change journal records and no $LogFile record of "
+            "a file's creation (see the coverage lines). Times changed through SetFileTime then leave only their "
+            "own form: `find --with truncated-times` lists the files whose created, modified and accessed times "
+            "are whole seconds or milliseconds while changed is not")
     result.notes.append(f"{time.perf_counter() - started:.1f} s; {session.disk.stats}")
     return result
 

@@ -1594,7 +1594,17 @@ test volume the last such row matches the live size of 2,006 of the 2,008 files 
 3; on 3.7 the one such row did not match, and 3.4 logs none. So `mlog` now reports that size on 3.14 and later, and
 a replay can restore a log-only file's name, times and size but not its contents.
 
-## 79. Open questions
+## 79. check-times with no log left: what the records alone say (2026-10-23)
+
+The cdexp MCP server asked for checks that need no change journal or `$LogFile`, naming two: times before the
+volume's own creation, and both copies of the times at whole seconds. Measured on the Data Leakage PC's Windows 7
+system volume (80,101 live files with `$FILE_NAME` times): 78,559 have a `$SI` created time more than a day before the
+`$MFT`'s own, and 14,096 a `$FILE_NAME` created time, because setup and copies keep files' times and the clock was set
+back at setup. That check would flag nearly everything, so it is not made. All eight times at whole seconds: none
+(all four `$FILE_NAME` times whole: none). The test volume's SetMace-style writes (one whole-second FILETIME in all
+eight) are all caught by it, with or without a log. So `records` reports that, as a note.
+
+## 80. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

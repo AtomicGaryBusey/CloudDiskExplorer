@@ -142,6 +142,45 @@ def check_i30(volume, disk, index_db, directories: list[int], paths: dict[int, s
     return report
 
 
+# -- the records alone --------------------------------------------------------------------------------
+
+def check_records(index_db, wanted: set | None, paths: dict[int, str]) -> Report:
+    """What the MFT records show without any log: files whose eight $SI and $FILE_NAME times are all at whole
+    seconds. NTFS takes $FILE_NAME's times from the clock (100 ns) when it creates or renames a file, so all eight
+    whole is a record written directly (SetMace-style tools set both), or a file extracted with whole-second times
+    and then renamed or moved, which copies $SI to $FILE_NAME. None of 80,101 files on a Windows 7 system volume
+    (the Data Leakage PC). Times before the volume's own creation are not looked for: there, 78,559 of them were,
+    as Windows setup and copies keep files' times (docs/research-log.md 79)."""
+    from .timestamps import precision
+
+    report = Report()
+    checked = 0
+    keys = ("btime", "mtime", "ctime", "atime", "fn_btime", "fn_mtime", "fn_ctime", "fn_atime")
+    for row in index_db.execute(f"SELECT ref, {', '.join(keys)} FROM entries WHERE deleted = 0 AND kind = 'file' "
+                                f"AND ref IS NOT NULL AND fn_btime IS NOT NULL"):
+        segment = _seg(row[0])
+        if segment < METAFILES or wanted is not None and segment not in wanted and row[0] not in wanted:
+            continue
+        checked += 1
+        times = [int(t) if t is not None else None for t in row[1:]]
+        if None not in times and all(precision(t) == "whole second" for t in times):
+            report.findings.append(Finding(
+                "records", segment, paths.get(row[0], paths.get(segment, f"@{segment}")),
+                f"all eight $SI and $FILE_NAME times are at whole seconds ($SI created {_fmt(times[0])}): NTFS "
+                f"writes $FILE_NAME's from the clock, to 100 ns, so the record was written directly (SetMace-style), "
+                f"or the file was extracted with whole-second times and then renamed or moved", "note"))
+    report.coverage = {"files checked": checked, "all eight times at whole seconds": len(report.findings)}
+    return report
+
+
+def independent(reports: dict) -> bool:
+    """Whether a log was left to compare the times with: change journal records, or $LogFile records that hold a
+    file's creation."""
+    usn, log = reports.get("usn"), reports.get("logfile")
+    return bool(usn and usn.coverage.get("journal records")) or bool(
+        log and log.coverage.get("files whose creation the log still holds"))
+
+
 # -- 2. $UsnJrnl -----------------------------------------------------------------------------------
 
 def journal_id(volume) -> int | None:

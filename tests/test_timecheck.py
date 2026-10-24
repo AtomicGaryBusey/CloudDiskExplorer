@@ -140,15 +140,16 @@ def test_direct_mft_write_is_caught(env, clean, tmp_path, capsys):
         by_file.setdefault(finding["path"], set()).add(finding["check"])
     # normal.txt was created recently enough that the circular $LogFile still holds its creation:
     # all three records contradict the MFT.
-    assert by_file["/normal.txt"] == {"i30", "usn", "logfile"}
+    # And SetMace's whole-second times in all eight $SI and $FILE_NAME times: the records check, with no log.
+    assert by_file["/normal.txt"] == {"i30", "records", "usn", "logfile"}
     # target2.txt was created first, and its creation is still in the log too: in a page that begins with the
     # end of the record before it (an earlier reader skipped such pages).
-    assert by_file["/target2.txt"] == {"i30", "usn", "logfile"}
+    assert by_file["/target2.txt"] == {"i30", "records", "usn", "logfile"}
     # target.txt had a real API time change, which explains a journal/log difference; $I30 still catches it.
-    assert "i30" in by_file["/target.txt"]
+    assert {"i30", "records"} <= by_file["/target.txt"]
     assert set(by_file) == {"/target.txt", "/target2.txt", "/normal.txt"}
     assert {f["ref"] for f in findings} == set(segments.values())
-    assert all(f["severity"] == "inconsistent" for f in findings)
+    assert all(f["severity"] == ("note" if f["check"] == "records" else "inconsistent") for f in findings)
 
 
 def test_scoped_and_single_checks(env, clean, tmp_path, capsys):
@@ -176,3 +177,29 @@ def test_parsers_survive_garbage():
             pass
     with pytest.raises(ValueError):
         timecheck.read_logfile(b"\0" * 8192)
+
+
+
+def test_with_no_log_left_the_records_still_speak(env, clean, tmp_path, monkeypatch, capsys):
+    """The cdexp MCP server's 2026-10-21 list: a record-only timestomp on a volume with no change journal and no
+    $LogFile gave 0 findings, and only the coverage lines said why. Now the result says there was nothing
+    independent to compare with and points at truncated-times, and the records check, which needs no log, still
+    sees SetMace's whole-second times."""
+    forged = tmp_path / "forged.vhd"
+    fixturecopy.copy(clean, forged)
+    setmace(forged, ["normal.txt"], FORGED)
+
+    def unreadable(*_args, **_kwargs):
+        raise ValueError("no LFS restart page")
+    monkeypatch.setattr(timecheck, "read_usn", unreadable)
+    monkeypatch.setattr(timecheck, "read_logfile", unreadable)
+    report = run(forged, capsys)
+    assert {(f["path"], f["check"]) for f in report["findings"]} == {("/normal.txt", "i30"), ("/normal.txt", "records")}
+    cli.main(["check-times", str(forged), "--only", "records", "--only", "usn"])
+    captured = capsys.readouterr()
+    assert "nothing independent to compare the times with" in captured.err + captured.out
+    assert "find --with truncated-times" in captured.err + captured.out
+    monkeypatch.undo()
+    cli.main(["check-times", str(clean)])
+    captured = capsys.readouterr()
+    assert "nothing independent" not in captured.err + captured.out          # the logs were there to compare with
