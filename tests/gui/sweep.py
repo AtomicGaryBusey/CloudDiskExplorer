@@ -655,6 +655,8 @@ class Sweep:
         page.wait_for_timeout(400)
         self.open_analyze(page)
         self.submenu(page, "Windows artifacts")
+        self.record("artifact-forms", "the Windows artifacts submenu has Clock changes",
+                    page.get_by_role("menuitem", name="Clock changes…").count() > 0)
         page.get_by_role("menuitem", name="Google Drive…").first.click()
         page.wait_for_timeout(700)
         self.shot(page, "google-drive-dialog")

@@ -239,7 +239,8 @@ export type AnalysisKind =
   | "google-drive"
   | "free-search"
   | "sqlite"
-  | "packages";
+  | "packages"
+  | "clock-changes";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 

@@ -64,6 +64,7 @@ KINDS = {
     "sticky-notes": (None, {"path": None, "format": "csv", "output": None}),
     "google-drive": (None, {"path": None, "format": "csv", "output": None}),
     "packages": (None, {"format": "csv", "output": None}),
+    "clock-changes": (None, {"format": "csv", "output": None}),
     "sqlite": (None, {"path": None, "table": None, "state": None, "format": "csv", "output": None}),
     "free-search": (None, {"text": None, "hex": None, "ignore_case": False, "max_bytes": None, "format": "csv",
                            "output": None}),
@@ -497,7 +498,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "text-logs": "Text logs", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "sqlite": "SQLite records", "packages": "Linux packages", "clock-changes": "Clock changes", "prefetch": "Prefetch", "execution": "Execution evidence"}[kind] + f" {name} / {label}"
 
         if kind == "diff":
             other_disk, other_label = body.get("other_disk"), body.get("other_volume")
@@ -583,6 +584,8 @@ class Analyses:
                 return ops.run_sqlite(session, opts, log)
             if kind == "packages":
                 return ops.run_packages(session, opts, log)
+            if kind == "clock-changes":
+                return ops.run_clock_changes(session, opts, log)
             if kind == "prefetch":
                 return ops.run_prefetch(session, opts, log)
             if kind == "execution":
