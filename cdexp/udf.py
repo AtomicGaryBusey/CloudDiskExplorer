@@ -33,6 +33,13 @@ from .names import escape_component, escape_lone_surrogates
 
 TAG_AVDP, TAG_PD, TAG_LVD, TAG_TD = 2, 5, 6, 8
 TAG_FSD, TAG_FID, TAG_AED, TAG_FE, TAG_SBD, TAG_EFE = 256, 257, 258, 261, 264, 266
+DESCRIPTOR_NAMES = {1: "the primary volume descriptor", 2: "the anchor volume descriptor pointer",
+                    3: "a volume descriptor pointer", 4: "the implementation use volume descriptor",
+                    5: "the partition descriptor", 6: "the logical volume descriptor",
+                    7: "the unallocated space descriptor", 8: "a terminating descriptor",
+                    9: "a logical volume integrity descriptor", 256: "a file set descriptor",
+                    257: "file identifier descriptors (a directory's entries)", 258: "an allocation extent descriptor",
+                    264: "a space bitmap descriptor"}
 FILE_DIR, FILE_FILE, FILE_SYMLINK, FILE_EA, FILE_STREAM_DIR = 4, 5, 12, 8, 13
 EA_IMPLEMENTATION = 2048     # an implementation use extended attribute (ECMA-167 4/14.10.8)
 RESOURCE_FORK = "rsrc"       # the name a Macintosh resource fork is listed under, as macOS's ..namedfork/rsrc
@@ -502,6 +509,10 @@ class UdfFS:
             return "the system area (the first 32 KiB: not used by UDF)"
         for start, length, what in self.layout:
             if start <= offset < start + length:
+                if "sequence" in what:          # which descriptor of it (the cdexp MCP server's round 32)
+                    named = self._descriptor_at(offset)
+                    if named:
+                        return f"{what}: {named}"
                 return what
         if getattr(self, "vat_sector", None) == offset // self.block:
             return "the Virtual Allocation Table's file entry"
@@ -521,6 +532,9 @@ class UdfFS:
                     return (f"{where}, in the metadata file (UDF 2.50's file entries and directories): no current "
                             f"entry's file entry or directory, so free there or a stream directory")
             if self._vat is not None and any(m[0] == "virtual" and m[1] == number for m in self.maps):
+                named = self._descriptor_at(offset)
+                if named:                       # an earlier session's structure, named by its tag
+                    return f"{where}: {named}, no current entry's (an earlier session's; see udf-history)"
                 return (f"{where}: a write-once partition keeps no space bitmap; recorded but no current entry's, so "
                         f"an earlier version of a file or directory (see udf-history), or not yet written")
             bitmap = self._bitmap(number)
@@ -535,6 +549,27 @@ class UdfFS:
         if offset < min(self.partition_starts.values()) * self.block:
             return "before the partition: space no volume structure uses"
         return "after the partition: a spare area, or space no volume structure uses"
+
+    def _descriptor_at(self, offset: int) -> str | None:
+        """The descriptor in the block holding `offset`, by its tag (its checksum and CRC holding), or None."""
+        from .udfhistory import descriptor_ok
+
+        number = offset // self.block
+        try:
+            self.fh.seek(number * self.block)
+            raw = self.fh.read(self.block)
+        except OSError:
+            return None
+        tag = _tag(raw)
+        if tag is None or not descriptor_ok(raw):
+            return None
+        name = DESCRIPTOR_NAMES.get(tag)
+        if tag in (TAG_FE, TAG_EFE) and len(raw) > 27:
+            kind = raw[27]                      # the ICB tag's file type
+            name = {248: "a Virtual Allocation Table's file entry", 249: "a real-time file's file entry",
+                    250: "a metadata file's file entry", 4: "a directory's file entry",
+                    5: "a file's file entry"}.get(kind, f"a file entry (file type {kind})")
+        return f"{name} (tag {tag}, sector {number})" if name else None
 
     # -- file entries -----------------------------------------------------------------------------
 

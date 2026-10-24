@@ -2679,9 +2679,11 @@ On UDF an entry's own structures are owners too, named in `stream`: `(file entry
 layout: the system area (the first 32 KiB), the volume recognition sequence, the anchor, the main and reserve volume
 descriptor sequences, the integrity sequence, the file set descriptor and its system stream directory, the space
 bitmap, the metadata partition's files (UDF 2.50), a sparing table or a packet the drive moved, or the Virtual
-Allocation Table. A partition block is free or in use by the partition's space bitmap; a write-once disc (a VAT) keeps
-none, so a recorded block no current entry has is said to be an earlier version of a file or directory, which
-[`udf-history`](#udf-history) lists.
+Allocation Table; within a descriptor sequence, the descriptor there is named by its tag (`the volume descriptor
+sequence: the partition descriptor (tag 5, sector 33)`). A partition block is free or in use by the partition's space
+bitmap; a write-once disc (a VAT) keeps none, so a recorded block no current entry has is said to be an earlier
+version of a file or directory, which [`udf-history`](#udf-history) lists, and where it holds a descriptor, that is
+named (an earlier session's Virtual Allocation Table file entry: the Data Leakage CD keeps eight).
 
 Deleted entries are listed too, beside the live file that now has their clusters when there is one. A deleted FAT or
 exFAT file whose clusters are in use again is placed as its directory entry gives it (`claimed`: its first cluster

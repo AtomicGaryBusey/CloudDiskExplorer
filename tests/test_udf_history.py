@@ -148,3 +148,18 @@ def test_ls_of_a_deleted_folder_points_to_udf_history(env, disc, capsys, server)
     assert unquote(response.getheader("X-Cdexp-Note")).endswith("udf-history")
     cli.main(["ls", str(disc), "/"])
     assert "udf-history" not in capsys.readouterr().err                   # a listing with entries: no note
+
+
+def test_owner_names_udfs_descriptors_and_earlier_sessions_vats(disc):
+    """The cdexp MCP server's round 32: owner on UDF names the descriptor at an offset in a descriptor sequence, and on
+    a write-once disc an earlier session's Virtual Allocation Table file entry (the Data Leakage CD keeps eight)."""
+    from cdexp.disk import volumes
+
+    fs = next(v for v in volumes(cli.open_any(str(disc))) if v.fs_type == "udf").fs
+    fs.entries()
+    assert fs.space_at(33 * 2048) == "the volume descriptor sequence: the partition descriptor (tag 5, sector 33)"
+    assert fs.space_at(96 * 2048 + 100).startswith("the logical volume integrity sequence: a logical volume integrity "
+                                                  "descriptor (tag 9")
+    assert fs.space_at(319 * 2048) == ("block 31 of partition 8192: a Virtual Allocation Table's file entry (tag 261, "
+                                       "sector 319), no current entry's (an earlier session's; see udf-history)")
+    assert fs.space_at(52511 * 2048) == "the Virtual Allocation Table's file entry"        # the current one
