@@ -2773,7 +2773,7 @@ def cmd_doc_meta(args):
 
 
 def cmd_burns(args):
-    """Discs burned the mastered way: IMAPI's staging files and the cdrom driver's events (see ops.run_burns)."""
+    """Disc burns that left staging files, with the cdrom driver's events (see ops.run_burns)."""
     from . import ops
 
     session = Session(args)
@@ -5196,9 +5196,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
-    p = disk_command("burns", cmd_burns, "discs burned the mastered way (with a CD/DVD player): the staging files "
-                                         "IMAPI writes and deletes (DAT, FIL and POST#####.tmp) from the change "
-                                         "journal, grouped into burns, with the cdrom driver's events (133, 113)")
+    p = disk_command("burns", cmd_burns, "disc burns that left staging files (DAT, FIL and POST#####.tmp, written "
+                                         "and deleted), from the change journal, grouped into burns, with the cdrom "
+                                         "driver's events (133, 113); the burn type is not inferred")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

@@ -1850,10 +1850,10 @@ of the file itself.
 
 ### burns
 
-Discs burned the mastered way (Windows' "with a CD/DVD player" burns, through IMAPI): the staging files a burn
-writes and then deletes, `DAT#####.tmp` and then `FIL#####.tmp` and `POST#####.tmp` with one number (in the user's
-Temp folder on Windows 7), taken from the change journal and grouped into burns by time, with the cdrom driver's
-events (133, and 113) from System.evtx at the same time. NTFS only (the journal).
+Disc burns that left staging files: the `DAT#####.tmp`, `FIL#####.tmp` and `POST#####.tmp` files a burn writes and
+then deletes (one number for a FIL/POST pair; in the user's Temp folder on Windows 7), taken from the change journal
+and grouped into burns by time, with the cdrom driver's events (133, and 113) from System.evtx at the same time. NTFS
+only (the journal). The burn type is not inferred from them: see below.
 
 ```
 cdexp burns [-v LABEL] [--format csv|json] [-o FILE] DISK
@@ -1861,12 +1861,14 @@ cdexp burns [-v LABEL] [--format csv|json] [-o FILE] DISK
 
 One row per burn: `session`, `started` and `ended` (UTC, from the staging files' first and last journal records),
 `staging_files`, `folder`, `burn_numbers` (the FIL/POST number), `drive_events` (`TIME event 133 (record N)`) and a
-`note` (every staging file deleted when it ended, as a finished burn leaves them; or no FIL/POST pair). A cdrom event
-with no staging files near it gets a row of its own. Event 133 is the drive taken for exclusive use, by "Windows" as
-IMAPI takes it to burn. A disc burned "like a USB flash drive" (a Live File System) leaves no staging files, so it is
-not listed: [`udf-history`](#udf-history) reads such a disc itself. On the CFReDS Data Leakage PC: four burns on
-2015-03-24, with events 133 at 19:47:47, 19:56:11, 20:24:46 and 20:41:21 UTC (NIST's key names the event 113; the
-image logs 133).
+`note` (every staging file deleted by its end; or no FIL/POST pair among them). A cdrom event with no staging files
+near it gets a row of its own. Event 133 is the drive taken for exclusive use; `evtx`'s `decoded` column names the
+caller that asked ("Windows" suggests Windows' own burning, an inference). The burn type is not inferred: these are
+burns that left staging files. On the CFReDS Data Leakage PC they are the four burns of 2015-03-24 that NIST's key
+calls mastered ("with a CD/DVD player"), with events 133 at 19:47:47, 19:56:11, 20:24:46 and 20:41:21 UTC (the key
+names the event 113; the image logs 133). Whether a Live File System ("like a USB flash drive") write leaves such files
+has not been tested (it needs a disc recorder), so this says neither way; [`udf-history`](#udf-history) reads such a
+disc itself.
 
 ### clock-changes
 

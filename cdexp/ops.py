@@ -2108,11 +2108,12 @@ BURN_GAP_SECONDS = 120          # staging files this close together belong to on
 
 
 def run_burns(session, opts, log) -> Result:
-    """Discs burned the mastered way (Windows' "with a CD/DVD player" burns, through IMAPI): the staging files the
-    burn writes and deletes (DAT#####.tmp, then FIL#####.tmp and POST#####.tmp with one number), from the change
-    journal, grouped into burns by time, with the cdrom driver's events (133, and 113) from System.evtx at the same
-    time (the cdexp MCP server's round 17). A "like a USB flash drive" (Live File System) disc leaves no staging
-    files, so it is not listed here; udf-history reads such discs themselves."""
+    """Disc burns that left staging files: the DAT#####.tmp, FIL#####.tmp and POST#####.tmp files (one number for a
+    FIL/POST pair) a burn writes and deletes, from the change journal, grouped into burns by time, with the cdrom
+    driver's events (133, and 113) from System.evtx at the same time (the cdexp MCP server's round 17). The burn type
+    is not inferred from them: on the CFReDS Data Leakage PC they are the four burns NIST's key calls mastered ("with
+    a CD/DVD player"), but whether a Live File System ("like a USB flash drive") write leaves such files has not been
+    tested, so it is said neither way."""
     import datetime as _dt
     import types as _types
 
@@ -2179,9 +2180,9 @@ def run_burns(session, opts, log) -> Result:
             folders = sorted({f["path"].rsplit("/", 1)[0] for f in b["files"]})
             mastered = any(n_.upper().startswith("FIL") for n_ in names) and \
                 any(n_.upper().startswith("POST") for n_ in names)
-            note = [] if mastered else ["no FIL/POST pair: an unfinished or other kind of staging"]
+            note = [] if mastered else ["no FIL/POST pair among its staging files"]
             if b["files"] and all(f["deleted"] for f in b["files"]):
-                note.append("every staging file deleted when it ended, as a finished burn leaves them")
+                note.append("every staging file deleted by its end")
             yield {"session": n, "started": stamp(b["started"]), "ended": stamp(b["ended"]),
                    "staging_files": " ".join(names), "folder": " | ".join(folders),
                    "burn_numbers": " ".join(numbers) or None,
@@ -2198,9 +2199,11 @@ def run_burns(session, opts, log) -> Result:
                               staging_files=len(staged))
         result.notes.append(f"{len(burns)} burn(s) from {len(staged)} staging file(s) in the change journal; "
                             f"{len(events)} cdrom event(s) (133, 113) in System.evtx, {len(loose)} with no staging "
-                            f"files near them. Event 133 is the drive taken for exclusive use (by 'Windows', as "
-                            f"IMAPI takes it to burn). Times are UTC. A disc burned 'like a USB flash drive' leaves "
-                            f"no staging files: see udf-history on the disc")
+                            f"files near them. Event 133 is the drive taken for exclusive use; evtx's decoded column "
+                            f"names the caller that asked (\"Windows\" suggests Windows' own burning: an inference). "
+                            f"Times are UTC. The burn type is not inferred: these are burns that left staging files; "
+                            f"whether a Live File System ('like a USB flash drive') write leaves them is not tested, "
+                            f"and udf-history reads such a disc itself")
         result.notes.extend(notes)
 
     result.rows = rows()

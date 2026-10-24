@@ -38,8 +38,10 @@ def test_staging_files_grouped_into_burns_with_their_drive_events(monkeypatch):
         ("2015-03-24T21:30:00Z", "2015-03-24T21:30:00Z", None)]
     assert burns[0]["drive_events"] == "2015-03-24T19:47:47.6574310Z event 133 (record 1412)"
     assert burns[0]["staging_files"] == "DAT67383.tmp DAT34216.tmp FIL39751.tmp POST39751.tmp"
-    assert "every staging file deleted" in burns[0]["note"]
+    assert burns[0]["note"] == "every staging file deleted by its end"
     assert burns[2]["note"].startswith("no FIL/POST pair")
+    assert "mastered" not in " ".join(str(v) for r in rows for v in r.values())       # the burn type not inferred
+    assert any("The burn type is not inferred" in n for n in result.notes)
     loose = [r for r in rows if not r["session"]]
     assert len(loose) == 1 and "record 1500" in loose[0]["drive_events"]
     assert result.summary == {"burns": 3, "drive_events": 3, "events_without_staging": 1, "staging_files": 7}
