@@ -2772,7 +2772,8 @@ def run_owner(session, opts, log) -> Result:
 # -- udf-history ------------------------------------------------------------------------------------
 
 F2FS_DELETED_COLUMNS = ["path", "name", "kind", "size", "state", "node_id", "parent_inode", "copies", "inode_block",
-                        "modified", "changed", "accessed", "created", "data", "data_runs", "live_overlap",
+                        "modified", "changed", "accessed", "created", "data", "data_runs", "data_map", "runs_complete",
+                        "live_overlap",
                         "file_type", "type_mismatch", "sha256"]
 
 
@@ -2844,7 +2845,30 @@ def _read_pieces(fh, pieces, size: int, chunk: int = 1 << 20):
 
 REISERFS_DELETED_COLUMNS = ["path", "name", "kind", "size", "object", "parent_object", "transaction",
                             "journal_block", "leaf_block", "modified", "changed", "accessed", "data", "data_runs",
-                            "live_overlap", "file_type", "type_mismatch", "sha256"]
+                            "data_map", "runs_complete", "live_overlap", "file_type", "type_mismatch", "sha256"]
+
+
+def _run_columns(pieces, size: int) -> tuple[list[tuple[int, int]], str | None, bool | None]:
+    """From (file offset, length, volume offset or None, inline bytes or None) pieces: the volume runs in file order,
+    adjacent ones merged; `data_map`, each run as FILEOFF@VOLOFF+LEN, so a hole or a part no record names never moves
+    a later run; and whether the runs and inline bytes cover the whole file."""
+    merged: list[list[int]] = []
+    covered = 0
+    for start, length, at, inline in pieces:
+        length = max(0, min(length, size - start))
+        if inline is not None:
+            covered += length
+            continue
+        if at is None or not length:
+            continue
+        covered += length
+        if merged and merged[-1][0] + merged[-1][2] == start and merged[-1][1] + merged[-1][2] == at:
+            merged[-1][2] += length
+        else:
+            merged.append([start, at, length])
+    runs = [(at, n) for _, at, n in merged]
+    data_map = ";".join(f"{f}@{at}+{n}" for f, at, n in merged) or None
+    return runs, data_map, (covered >= size) if size else None
 
 
 def run_reiserfs_deleted(session, opts, log) -> Result:
@@ -2874,7 +2898,7 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                     if statmod.S_ISLNK(mode) else "other") if mode is not None else "other"
             size = info.get("size", 0) if kind in ("file", "symlink") else 0
             pieces = fs._pieces(item["object"], size, item["items"]) if size else []
-            runs = [(at, n) for _, n, at, inline in pieces if at is not None and inline is None]
+            runs, data_map, complete = _run_columns(pieces, size)
             held = sum(n for _, n, at, inline in pieces if at is not None or inline is not None)
             data = None if kind not in ("file", "symlink") else "empty" if not size else (
                 f"{held} of {size} bytes named by the logged items" + ("" if held >= size else
@@ -2901,6 +2925,7 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                    "changed": cli._time_full(_ns_or_none(info.get("ctime"))),
                    "accessed": cli._time_full(_ns_or_none(info.get("atime"))), "data": data,
                    "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
+                   "data_map": data_map, "runs_complete": complete,
                    "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
                    "sha256": digest}
         result.summary.update(found=len(found))
@@ -2909,7 +2934,9 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                             f"leaves; the journal is a ring, so only its latest transactions are there. A direct "
                             f"item's bytes are read from the journal's copy; an indirect item's blocks may have "
                             f"been reused since (live_overlap: a live file holds some now). data_runs are volume "
-                            f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}")
+                            f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}; data_map gives each "
+                            f"run's place in the file (FILEOFF@VOLOFF+LEN), and runs_complete is false when part of "
+                            f"the file has no run")
 
     def as_csv(rows, _summary):
         yield _csv_line(REISERFS_DELETED_COLUMNS)
@@ -2953,7 +2980,7 @@ def run_f2fs_deleted(session, opts, log) -> Result:
                     if statmod.S_ISLNK(mode) else "other")
             pieces, notes = fs.history_pieces(item)
             size = ino["size"] if kind in ("file", "symlink") else 0
-            runs = [(at, n) for _, n, at, inline in pieces if at is not None and inline is None]
+            runs, data_map, complete = _run_columns(pieces, size)
             if kind not in ("file", "symlink"):
                 data = None
             elif pieces and pieces[0][3] is not None:
@@ -2985,6 +3012,7 @@ def run_f2fs_deleted(session, opts, log) -> Result:
                    "modified": cli._time_full(ino["mtime"]), "changed": cli._time_full(ino["ctime"]),
                    "accessed": cli._time_full(ino["atime"]), "created": cli._time_full(ino["btime"]),
                    "data": data, "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
+                   "data_map": data_map, "runs_complete": complete,
                    "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
                    "sha256": digest}
         deleted = sum(1 for f in found if f["state"].startswith("deleted"))
@@ -2995,7 +3023,8 @@ def run_f2fs_deleted(session, opts, log) -> Result:
                             f"what that copy names: inline bytes, the inode's own addresses, and nodes still its "
                             f"own; live_overlap says a live file holds some of those blocks now (its data was "
                             f"written over); data_runs are volume byte OFFSET+LENGTH ranges, read with "
-                            f"{rawread.how_to_read()}")
+                            f"{rawread.how_to_read()}; data_map gives each run's place in the file "
+                            f"(FILEOFF@VOLOFF+LEN), and runs_complete is false when part of the file has no run")
         if unknown:
             result.notes.append(f"{unknown} file(s) have part of their data in nodes since freed or reused")
 

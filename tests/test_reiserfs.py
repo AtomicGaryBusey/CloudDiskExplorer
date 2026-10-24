@@ -131,6 +131,7 @@ def test_a_deleted_file_comes_back_from_the_journals_leaf_copies(env, tmp_path, 
     assert gone["path"] == "/gone.txt" and gone["parent_object"] == "1/2" and gone["size"] == 21
     assert gone["sha256"] == hashlib.sha256(b"this file is deleted\n").hexdigest()
     assert gone["data"] == "21 of 21 bytes named by the logged items" and gone["transaction"] > 0
+    assert gone["data_map"] is None and gone["runs_complete"] is True       # all of it in a direct item
 
 
 def test_reiserfs_deleted_only_on_reiserfs(env, tmp_path):

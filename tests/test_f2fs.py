@@ -210,3 +210,27 @@ def test_an_inode_copy_too_large_to_map_is_a_note_not_an_error(env, capsys):
     gone, = fs.history()
     pieces, notes = fs.history_pieces(gone)
     assert pieces == [] and "more than this reads" in notes[0]
+
+
+def test_runs_carry_their_place_in_the_file(env, capsys):
+    """The cdexp MCP server: data_runs skip holes and unknown parts, so summing their lengths misplaces later runs.
+    data_map gives each run's file offset, adjacent blocks are merged, and runs_complete says when parts are missing."""
+    rows = {r["path"]: r for r in _deleted(env, capsys, "--earlier")}
+    large = rows["/docs/large.bin"]
+    assert large["runs_complete"] is True and len(large["data_map"].split(";")) < 20      # 4096 blocks, merged
+    assert sum(int(r.split("+")[1]) for r in large["data_map"].split(";")) == 16 * 2**20
+    sparse = rows["/docs/sparse.bin"]
+    (place, run), = [r.split("@") for r in sparse["data_map"].split(";")]
+    assert int(place) == 100 * 2**20 and sparse["runs_complete"] is False                # one block after the hole
+    assert sparse["data_runs"] == run
+
+
+def test_run_columns():
+    from cdexp import ops
+
+    pieces = [(0, 4096, 8192, None), (4096, 4096, 12288, None), (8192, 4096, None, None),      # merged, a hole
+              (12288, 4096, 40960, None), (16384, 10, None, b"0123456789")]                    # then inline
+    runs, data_map, complete = ops._run_columns(pieces, 16394)
+    assert runs == [(8192, 8192), (40960, 4096)] and data_map == "0@8192+8192;12288@40960+4096"
+    assert complete is False
+    assert ops._run_columns(pieces[:2], 8192)[2] is True and ops._run_columns([], 0) == ([], None, None)

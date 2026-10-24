@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### f2fs-deleted, reiserfs-deleted: each run's place in the file
+- **Added:** `data_map` (each run as `FILEOFF@VOLOFF+LEN`) and `runs_complete`, so a hole or a part no record names
+  never shifts later runs; adjacent blocks are merged in `data_runs` (reiserfs-deleted listed one per block) (the
+  cdexp MCP server's review).
+
 ### ReFS 3.x: files truncated before their delete are read
 - **Fixed:** ReFS 3.14 (a Windows 11 Dev Drive) truncates a file before deleting it, as 1.x does: the deleted
   record's data stream says 0 bytes but keeps its extents. `cat` read nothing ("short read"); such a file is now read

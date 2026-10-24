@@ -2940,7 +2940,7 @@ its name and folder from a logged directory entry, its times, and the data its l
 bytes from the journal's copy; an indirect item's blocks, which may have been reused: `live_overlap`). The journal
 is a ring (8,193 blocks by default), so only its latest transactions are there. Columns as `f2fs-deleted`'s, with
 `object` and `parent_object` (dir_id/objectid keys), `transaction`, `journal_block` (the copy used) and
-`leaf_block` (the block it was a copy of). On the test image Linux wrote, the deleted `/gone.txt` comes back whole.
+`leaf_block` (the block it was a copy of); `data_map` and `runs_complete` as `f2fs-deleted`'s. On the test image Linux wrote, the deleted `/gone.txt` comes back whole.
 Deleted items left in free blocks outside the journal are not read yet.
 
 ### f2fs-deleted
@@ -2961,7 +2961,8 @@ node ID is free`, or `deleted: its node ID is another file's now` (a different g
 | `state`, `node_id`, `parent_inode`, `copies`, `inode_block` | why it is listed, its node ID, its folder's, how many copies were found, and the block of the copy used |
 | `modified`, `changed`, `accessed`, `created` | the copy's times (`created` with extra attributes, as Android uses) |
 | `data` | `inline: held in the inode copy`, or how many bytes the copy's own addresses and the nodes still its own name |
-| `data_runs` | volume byte OFFSET+LENGTH ranges of those blocks |
+| `data_runs` | volume byte OFFSET+LENGTH ranges of those blocks, in file order, adjacent ones merged |
+| `data_map`, `runs_complete` | each run with its place in the file, `FILEOFF@VOLOFF+LEN` (a hole, or a part no record names, never moves a later run), and whether the runs and inline bytes cover the whole file |
 | `live_overlap` | a live file holds some of those blocks now: the data was written over |
 | `file_type`, `type_mismatch`, `sha256` | from the data as named (no SHA-256 with `--no-hash`) |
 
