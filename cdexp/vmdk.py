@@ -75,6 +75,7 @@ def _header(raw: bytes) -> dict:
 
 EXTENT_LINE = re.compile(r'(RW|RDONLY|NOACCESS)\s+(\d{1,16})\s+([A-Z]+)(?:\s+"([^"]{1,1024})"(?:\s+(\d{1,16}))?)?\s*')
 MAX_EXTENTS = 4096
+MAX_EXTENT_FILES = 2048             # distinct files: a 4 TB twoGbMaxExtent disk has 2048
 
 
 def parse_descriptor(text: str) -> tuple[dict, list[tuple[int, str, str | None, int]]]:
@@ -111,7 +112,8 @@ def _check_parent(settings: dict, parent) -> None:
 
 
 def _find_parent(settings: dict, source: str, opener, search=()):
-    from .vhd import parent_search
+    from .blob import scrub
+    from .vhd import clip, parent_search
 
     hint = settings.get("parentFileNameHint", "")
     if opener is None:
@@ -121,9 +123,9 @@ def _find_parent(settings: dict, source: str, opener, search=()):
         try:
             return opener(candidate)
         except Exception as exc:  # noqa: BLE001 (any reason a candidate fails is reported)
-            errors.append(f"{candidate[-200:]}: {str(exc)[:500]}")
+            errors.append(f"{clip(scrub(candidate), 200)}: {clip(scrub(str(exc)), 500)}")
     raise VmdkError(f"a VMware snapshot (delta) disk whose parent could not be opened ({'; '.join(errors) or 'no '
-                    f'name for it'}); it names {hint[:200]!r}; give a folder to look in as parents:DIR#CHILD")
+                    f'name for it'}); it names {clip(hint, 200)!r}; give a folder to look in as parents:DIR#CHILD")
 
 
 class VmdkDisk(io.RawIOBase):
@@ -131,7 +133,8 @@ class VmdkDisk(io.RawIOBase):
     grains come from `parent` (opened with `opener` when not given), or, for an extent of a composite disk, from
     `below(offset, length)`."""
 
-    def __init__(self, fh, source: str = "", opener=None, parent=None, search=(), below=None):
+    def __init__(self, fh, source: str = "", opener=None, parent=None, search=(), below=None,
+                 table_bytes: int = TABLE_CACHE_BYTES):
         self.fh = fh
         self.source = source
         self.parent, self.below = parent, below
@@ -181,7 +184,7 @@ class VmdkDisk(io.RawIOBase):
             self.below = self._from_parent
         self.gd = self._directory(header["gd"], tables)
         self._tables: OrderedDict[int, array] = OrderedDict()   # by file sector: aliased entries share one copy
-        self._table_limit = max(1, TABLE_CACHE_BYTES // (self.gtes * 4))
+        self._table_limit = max(1, table_bytes // (self.gtes * 4))
         self._decoded: OrderedDict[int, bytes] = OrderedDict()
         self.pos = 0
         self.cache_path = getattr(fh, "cache_path", None)
@@ -395,6 +398,18 @@ class VmdkComposite(io.RawIOBase):
                     self.parent.close()
                 raise
         self.extents: list[tuple[int, int, str, object, int]] = []    # (start, length, type, file or disk, offset)
+        opened: dict[str, object] = {}              # each distinct extent file once, however often it is named
+        sparse = sum(1 for _, kind, _, _ in extents if kind == "SPARSE")
+        table_bytes = max(1 << 20, TABLE_CACHE_BYTES // max(1, sparse))   # one budget shared by the extents
+
+        def open_once(name: str):
+            if name not in opened:
+                if len(opened) >= MAX_EXTENT_FILES:
+                    raise VmdkError(f"more than {MAX_EXTENT_FILES} extent files")
+                opened[name] = open_file(name)
+                self.files.append(opened[name])
+            return opened[name]
+
         start = 0
         try:
             for sectors, kind, name, offset in extents:
@@ -402,14 +417,12 @@ class VmdkComposite(io.RawIOBase):
                 if kind == "ZERO":
                     self.extents.append((start, length, kind, None, 0))
                 elif kind in ("FLAT", "VMFS"):
-                    fh = open_file(name or "")
-                    self.files.append(fh)
+                    fh = open_once(name or "")
                     self.extents.append((start, length, "FLAT", fh, offset * SECTOR))
                 elif kind == "SPARSE":
-                    fh = open_file(name or "")
-                    self.files.append(fh)
+                    fh = open_once(name or "")
                     below = self._below(start) if self.parent is not None else None
-                    disk = VmdkDisk(fh, name or "", below=below)
+                    disk = VmdkDisk(fh, name or "", below=below, table_bytes=table_bytes)
                     if disk.size < length:
                         raise VmdkError(f"the sparse extent {name!r} holds {disk.size} bytes, not {length}")
                     self.extents.append((start, length, kind, disk, 0))

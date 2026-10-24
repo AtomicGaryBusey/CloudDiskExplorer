@@ -187,3 +187,29 @@ def test_an_extent_is_opened_by_its_file_name_beside_the_descriptor(tmp_path, mo
     (tmp_path / "gone.vmdk").write_text(text.replace('"flat-flat.vmdk"', '"missing-flat.vmdk"'))
     with pytest.raises(SystemExit, match="missing-flat.vmdk"):
         cli.open_any(str(tmp_path / "gone.vmdk"))
+
+
+def test_a_parent_search_from_a_signed_url_does_not_show_the_signature():
+    """The commit security review: a failed candidate's error showed the end of its URL, where a SAS query sits."""
+    def opener(candidate):
+        raise OSError(f"cannot open {candidate}")
+    settings = {"parentCID": "1a2b3c4d", "parentFileNameHint": "base.vmdk"}
+    with pytest.raises(vmdk.VmdkError) as raised:
+        vmdk._find_parent(settings, "https://host.example/c/child.vmdk?sv=1&sig=SECRETSIG", opener)
+    assert "SECRETSIG" not in str(raised.value) and "base.vmdk" in str(raised.value)
+
+
+def test_an_extent_named_many_times_is_opened_once():
+    """The commit security review: each extent line opened its file again, with its own caches (up to 4096)."""
+    sparse = vw.monolithic_sparse(_disk())
+    sectors = vmdk.VmdkDisk(io.BytesIO(sparse)).size // 512
+    text = "# Disk DescriptorFile\nCID=12345678\nparentCID=ffffffff\n" + \
+        "".join(f'RW {sectors} SPARSE "s.vmdk"\n' for _ in range(100))
+    calls = []
+
+    def open_file(name):
+        calls.append(name)
+        return io.BytesIO(sparse)
+    disk = vmdk.VmdkComposite(text, "/x/d.vmdk", open_file)
+    assert calls == ["s.vmdk"] and disk.size == 100 * sectors * 512
+    assert disk.extents[0][3]._table_limit < vmdk.VmdkDisk(io.BytesIO(sparse))._table_limit
