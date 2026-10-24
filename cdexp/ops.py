@@ -888,6 +888,8 @@ def run_evtx(session, opts, log) -> Result:
     log(f"reading {len(found)} event log file(s)")
     problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0}
     by_event: Counter = Counter()      # (provider, event ID) -> records read
+    clearings: Counter = Counter()     # (provider, 104 or 1102) -> records, uncapped by by_event's limit
+    counts_over = [0]
 
     def rows():
         records = in_record_order()
@@ -930,9 +932,17 @@ def run_evtx(session, opts, log) -> Result:
             for rec in records:
                 counts["records"] += 1
                 counts["recovered"] += rec.recovered is not None
-                pair = (rec.provider or "", rec.event_id)
+                pair = ((rec.provider or "")[:256], rec.event_id)
                 if pair in by_event or len(by_event) < MAX_EVENT_PAIRS:
                     by_event[pair] += 1
+                else:
+                    counts_over[0] += 1
+                # Log clearings in their own count, never crowded out by the pair cap: a log flooded with other
+                # providers must not hide a clearing (the commit security review)
+                if rec.event_id in (104, 1102):
+                    who = pair[0] if pair[0].lower() in CLEARING_PROVIDERS or pair in clearings or \
+                        len(clearings) < MAX_EVENT_PAIRS else "(other providers past the count)"
+                    clearings[(who, rec.event_id)] += 1
                 ns = None
                 if rec.time_created is not None:
                     delta = rec.time_created - cli._EPOCH
@@ -955,7 +965,10 @@ def run_evtx(session, opts, log) -> Result:
         # was read as a log cleared, which 104 is only from the Eventlog provider)
         result.summary["events"] = [{"provider": p, "event_id": i, "records": n}
                                     for (p, i), n in by_event.most_common(50)]
-        cleared = {pair: n for pair, n in by_event.items() if pair[1] in (104, 1102)}
+        cleared = dict(clearings)
+        if counts_over[0]:
+            result.notes.append(f"more than {MAX_EVENT_PAIRS} (provider, event ID) pairs: {counts_over[0]} records "
+                                f"of later pairs are not in summary.events (log clearings are counted apart)")
         real = sum(n for (p, _), n in cleared.items() if p.lower() in CLEARING_PROVIDERS)
         other = {pair: n for pair, n in cleared.items() if pair[0].lower() not in CLEARING_PROVIDERS}
         if real:

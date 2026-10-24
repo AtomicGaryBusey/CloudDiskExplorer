@@ -353,3 +353,27 @@ def test_a_log_clearing_is_told_by_its_provider(tmp_path, monkeypatch):
     assert "2 log clearing(s) recorded" in " ".join(result.notes)
     assert "which is not a log clearing" in " ".join(result.notes) and \
         "Microsoft-Windows-Diagnosis-Scripted 104 x1" in " ".join(result.notes)
+
+
+def test_a_flood_of_providers_does_not_hide_a_clearing(tmp_path, monkeypatch):
+    """The commit security review (2026-10-24): with the (provider, event ID) pairs capped, a log flooded with other
+    providers first could keep a later clearing out of the count; and providers were kept whole. Clearings are counted
+    apart, providers cut to 256 characters, and the cap said."""
+    import datetime
+
+    from cdexp import ops as _ops
+
+    monkeypatch.setattr(_ops, "MAX_EVENT_PAIRS", 3)
+
+    def record(provider, event_id, n):
+        return evtx.Record(record=n, time_created=datetime.datetime(2015, 3, 24, tzinfo=datetime.timezone.utc),
+                           event_id=event_id, level=4, provider=provider, channel="System", computer=None,
+                           user_sid=None, data={}, chunk=0)
+    records = [record(str(n) + "P" * 5000, 1, n) for n in range(10)] + [record("Microsoft-Windows-Eventlog", 104, 11)]
+    monkeypatch.setattr(evtx, "read", lambda data, told: iter(records))
+    session = _session(tmp_path, monkeypatch, {f"{LOGS}/System.evtx": b"ElfFile\\0"})
+    result = _ops.run_evtx(session, _opts(), lambda m: None)
+    list(result.rows)
+    notes = " ".join(result.notes)
+    assert "1 log clearing(s) recorded" in notes and "more than 3 (provider, event ID) pairs" in notes
+    assert all(len(e["provider"]) <= 256 for e in result.summary["events"])
