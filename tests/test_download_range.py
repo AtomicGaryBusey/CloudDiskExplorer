@@ -56,3 +56,11 @@ def test_download_route_ranges(server, fat_image):
     assert get(tail="5", offset="1")[0] == 400 and get(offset="-1")[0] == 400
     assert get(offset="10", variant="slack")[0] == 400
     assert "download-range" in server.json("GET", "/api/info")["features"]
+
+
+def test_the_features_of_2026_10_23_are_declared(server):
+    """The cdexp MCP server gates its options on these: an older cdexp ignores fractions (whole seconds then look like
+    the answer) and answers a name list with "name must be text"."""
+    assert {"journal-names", "timeline-fractions", "check-times-records", "slack-layout", "ea-values", "evtx-decoded",
+            "evtx-evt", "pcap", "timezone-history", "clock-changes-windows"} <= set(
+        server.json("GET", "/api/info")["features"])
