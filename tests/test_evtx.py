@@ -90,7 +90,7 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
 
     rows, result = run()     # the default folder: every .evtx under it, any case, nothing else
     assert len(rows) == 10 and {r["file"] for r in rows} == {f"{LOGS}/TestLogX.evtx", f"{LOGS}/Sub/Other.EVTX"}
-    assert {k: v for k, v in result.summary.items() if k != "events"} == {
+    assert {k: v for k, v in result.summary.items() if k not in ("events", "clearings_checked")} == {
         "files": 2, "records": 10, "shown": 10, "recovered": 0, "problems": 0, "dirty": 0}
     assert result.summary["events"][0]["provider"] == "TestAppX" and sum(
         e["records"] for e in result.summary["events"]) == 10
@@ -377,3 +377,27 @@ def test_a_flood_of_providers_does_not_hide_a_clearing(tmp_path, monkeypatch):
     notes = " ".join(result.notes)
     assert "1 log clearing(s) recorded" in notes and "more than 3 (provider, event ID) pairs" in notes
     assert all(len(e["provider"]) <= 256 for e in result.summary["events"])
+
+
+def test_the_clearing_check_says_it_saw_every_record_under_a_filter(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 31: with a provider filter, did the log-clearing check see only the records shown?
+    It sees every record read, before the filters, and now says so."""
+    import datetime
+
+    def record(provider, event_id, n):
+        return evtx.Record(record=n, time_created=datetime.datetime(2015, 3, 24, tzinfo=datetime.timezone.utc),
+                           event_id=event_id, level=4, provider=provider, channel="System", computer=None,
+                           user_sid=None, data={}, chunk=0)
+    records = [record("Service Control Manager", 7036, 1), record("Microsoft-Windows-Eventlog", 104, 2)]
+    monkeypatch.setattr(evtx, "read", lambda data, told: iter(records))
+    session = _session(tmp_path, monkeypatch, {f"{LOGS}/System.evtx": b"ElfFile\0"})
+    result = ops.run_evtx(session, _opts(providers=["service control manager"]), lambda m: None)
+    assert [r["provider"] for r in result.rows] == ["Service Control Manager"]       # the clearing is not shown
+    notes = " ".join(result.notes)
+    assert "1 log clearing(s) recorded" in notes and "among all 2 record(s) read, not only those shown" in notes
+    assert result.summary["clearings_checked"] == 2
+    records[1] = record("Service Control Manager", 7040, 2)
+    result = ops.run_evtx(session, _opts(providers=["service control manager"]), lambda m: None)
+    list(result.rows)
+    assert "no log clearing (event 104 or 1102 from the Eventlog provider) among all 2 record(s)" in " ".join(
+        result.notes)

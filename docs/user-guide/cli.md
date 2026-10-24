@@ -2108,7 +2108,9 @@ read, whatever the file header says, and each chunk's header and records are che
 **Event IDs and their providers.** An event ID means something only with its provider: `summary.events` gives the
 50 commonest (provider, event ID) pairs with their counts. Log clearings are counted in a note (event 104 or 1102
 from the Eventlog provider), and the same IDs from other providers are named as not clearings: on the Data Leakage
-PC, the one 104 is Microsoft-Windows-Diagnosis-Scripted's.
+PC, the one 104 is Microsoft-Windows-Diagnosis-Scripted's. The clearing check sees every record read, before
+`--id`, `--provider`, `--after` and `--before`: with any of them, its note says so (and says when there is none), and
+`summary.clearings_checked` is the number of records it saw.
 
 **Chunks in free space (`--free`).** A deleted log's chunks stay in the clusters it used until they are written
 over. `--free` also searches the volume's free space (NTFS's `$Bitmap`, ext's block bitmaps; other file systems are

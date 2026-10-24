@@ -971,8 +971,17 @@ def run_evtx(session, opts, log) -> Result:
                                 f"of later pairs are not in summary.events (log clearings are counted apart)")
         real = sum(n for (p, _), n in cleared.items() if p.lower() in CLEARING_PROVIDERS)
         other = {pair: n for pair, n in cleared.items() if pair[0].lower() not in CLEARING_PROVIDERS}
+        # Which records the check saw (the cdexp MCP server's round 31: with a provider filter, was it only those?)
+        result.summary["clearings_checked"] = counts["records"]
+        filtered = bool(ids or providers or after is not None or before is not None)
+        seen = (f"among all {counts['records']} record(s) read, not only those shown (the clearing check comes before "
+                f"--id, --provider, --after and --before)" if filtered else
+                f"among the {counts['records']} record(s) read")
         if real:
-            result.notes.append(f"{real} log clearing(s) recorded (event 104 or 1102 from the Eventlog provider)")
+            result.notes.append(f"{real} log clearing(s) recorded (event 104 or 1102 from the Eventlog provider), "
+                                f"{seen}")
+        elif filtered and counts["records"]:
+            result.notes.append(f"no log clearing (event 104 or 1102 from the Eventlog provider) {seen}")
         if other:
             result.notes.append("event 104 or 1102 from other providers, which is not a log clearing (that is 104 and "
                                 "1102 from Microsoft-Windows-Eventlog only): " + "; ".join(
