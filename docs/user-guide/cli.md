@@ -4041,7 +4041,10 @@ cdexp ls mac -v 0:apfs1 /
 **An encrypted Apple disk image** (a DMG, sparse image or sparse bundle made with `hdiutil create -encryption`,
 AES-128 or AES-256) is unlocked as a whole, before any volume, with the label `image`. The password is read as an
 archive's is (from `FILE`, standard input, or a prompt; never an argument), checked against the image's passphrase
-key entries, and saved with mode 0600. Every command then decrypts the image as it reads it, and the volumes inside
+key entries, and saved with mode 0600. An image encrypted to a certificate (`hdiutil create -certificate`, with or
+without a password) opens instead with the certificate's private key: `--keyfile KEY.pem` (PEM or DER, RSA, not
+itself encrypted), checked against the image's certificate key entry (the one naming that key: RSA PKCS#1 v1.5 over
+the same data key a password unwraps) and saved the same way. Every command then decrypts the image as it reads it, and the volumes inside
 can be listed, indexed and read like any other (a BitLocker or LUKS volume inside would be unlocked by its own label
 as usual):
 

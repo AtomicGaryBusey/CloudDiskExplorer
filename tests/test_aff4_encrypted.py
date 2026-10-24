@@ -189,7 +189,7 @@ def test_unlock_with_a_key_file(env, made, tmp_path, capsys):  # noqa: F811
     disk.close()
     plain = tmp_path / "plain.img"
     plain.write_bytes(bytes(1 << 20))
-    with pytest.raises(SystemExit, match="--keyfile with -v image is for an encrypted AFF4"):
+    with pytest.raises(SystemExit, match="--keyfile with -v image is for an image encrypted to a certificate"):
         cli.main(["unlock", str(plain), "-v", "image", "--keyfile", str(key_path)])
 
 

@@ -252,19 +252,20 @@ def _image_private_key(keys: dict | None) -> bytes | None:
     return found if isinstance(found, bytes) else None
 
 
-def _decrypted(disk, password: str | None):
-    """An encrypted Apple disk image (DMG or sparse image) as its decrypted data; any other disk unchanged."""
+def _decrypted(disk, password: str | None, private_key: bytes | None = None):
+    """An encrypted Apple disk image (DMG or sparse image) as its decrypted data, opened by its password or (an image
+    encrypted to a certificate) the certificate's private key; any other disk unchanged."""
     from . import applecrypt
 
     header = applecrypt.read_header(disk)
     if not applecrypt.is_encrypted(header):
         return disk
-    if password is None:
+    if password is None and private_key is None:
         disk.close()
         raise applecrypt.ImageLocked(f"an encrypted Apple disk image ({applecrypt.describe_header(header)}): unlock "
                                      f"it with `cdexp unlock DISK -v {applecrypt.IMAGE_LABEL}`", header)
     try:
-        return applecrypt.EncryptedImage(disk, applecrypt.AppleCipher(header, password))
+        return applecrypt.EncryptedImage(disk, applecrypt.AppleCipher(header, password, private_key))
     except applecrypt.AppleCryptError as exc:
         disk.close()
         raise SystemExit(f"encrypted Apple disk image: {exc}")
@@ -276,7 +277,8 @@ def _say_encrypted(inner, disk):
 
     if inner is not disk and isinstance(disk, EncryptedImage):
         plain = inner.describe
-        inner.describe = lambda: f"{plain()}, encrypted (AES-{disk.cipher.bits})"
+        how = ", opened with a certificate's private key" if disk.cipher.opened_by == "certificate" else ""
+        inner.describe = lambda: f"{plain()}, encrypted (AES-{disk.cipher.bits}{how})"
     return inner
 
 
@@ -309,7 +311,7 @@ def open_any(source: str, keys: dict | None = None):
         if inner is None:
             from . import aff, aff4, ewf, udif
 
-            disk = _decrypted(disk, password)
+            disk = _decrypted(disk, password, private_key)
             if ewf.is_ewf(disk):
                 inner = _open_ewf(source, disk, nested=True)
             elif aff.is_aff(disk):
@@ -357,7 +359,8 @@ def open_any(source: str, keys: dict | None = None):
             raise SystemExit(f"Parallels disk: {exc}")
     if applesparse.is_sparse_bundle(source):   # a .sparsebundle folder, or its Info.plist (a path or URL)
         try:
-            return applesparse.SparseBundleDisk(source, _band_opener(source), password=password)
+            return applesparse.SparseBundleDisk(source, _band_opener(source), password=password,
+                                                private_key=private_key)
         except applesparse.SparseError as exc:
             raise SystemExit(f"sparse bundle: {exc}")
     if source.startswith("chain:"):  # a differencing chain given explicitly: chain:CHILD+PARENT[+...]
@@ -416,7 +419,7 @@ def open_any(source: str, keys: dict | None = None):
         raise SystemExit(str(exc))
     if inner is not None:
         return inner
-    disk = _decrypted(disk, password)   # an encrypted DMG or sparse image: what is inside is one of the others
+    disk = _decrypted(disk, password, private_key)   # an encrypted DMG or sparse image: what is inside is one of the others
     reason = udif.encrypted_reason(disk)
     if reason:
         disk.close()
@@ -3216,14 +3219,16 @@ def _unlock_image(args, source: str) -> None:
                 locked_aff4 = not locked_qcow and aff4.is_encrypted(raw)
             finally:
                 raw.close()
-    if getattr(args, "keyfile", None) and not locked_aff4:
-        raise SystemExit("--keyfile with -v image is for an encrypted AFF4 container's certificate private key; this "
-                         "is not one")
+    keyfile = Path(args.keyfile).expanduser().read_bytes() if getattr(args, "keyfile", None) else None
+    if keyfile is not None and locked_qcow:
+        raise SystemExit("--keyfile with -v image is for an image encrypted to a certificate (an encrypted AFF4 "
+                         "container, or an Apple disk image made with hdiutil -certificate): a LUKS qcow2 takes its "
+                         "password")
     if locked_qcow or locked_aff4:
         what = "encrypted qcow2 image" if locked_qcow else "encrypted AFF4 container"
         problem = None
-        if getattr(args, "keyfile", None):
-            tries = [{"keyfile": Path(args.keyfile).expanduser().read_bytes()}]
+        if keyfile is not None:
+            tries = [{"keyfile": keyfile}]
         else:
             tries = [{"password": password} for password in _read_password(args, "image")]
         for key in tries:
@@ -3248,22 +3253,27 @@ def _unlock_image(args, source: str) -> None:
         header = exc.header
     else:
         disk.close()
+        if keyfile is not None:
+            raise SystemExit("--keyfile with -v image is for an image encrypted to a certificate (an encrypted AFF4 "
+                             "container, or an Apple disk image made with hdiutil -certificate); this is not one")
         raise SystemExit(f"{_describe(args.disk)} is not an encrypted Apple disk image; -v {IMAGE_LABEL} is for those")
     problem = None
-    for password in _read_password(args, "image"):
+    tries = [(None, keyfile)] if keyfile is not None else [(p, None) for p in _read_password(args, "image")]
+    for password, private_key in tries:
         try:
-            AppleCipher(header, password)
+            AppleCipher(header, password, private_key)
         except AppleCryptError as exc:
             problem = exc
             continue
-        key = {"password": password}
+        key = {"keyfile": private_key} if private_key is not None else {"password": password}
         disk = open_any(source, {IMAGE_LABEL: key})
         try:
             labels = [v.label for v in volumes(disk, detect=False)]
             log(f"unlocked: {disk.describe()}; volumes {', '.join(map(_printable, labels)) or 'none found'}")
         finally:
             disk.close()
-        log(f"password saved to {save_key(args.disk, IMAGE_LABEL, key)} (mode 0600)")
+        saved = "private key" if "keyfile" in key else "password"
+        log(f"{saved} saved to {save_key(args.disk, IMAGE_LABEL, key)} (mode 0600)")
         return
     raise SystemExit(f"encrypted Apple disk image: {problem}")
 
@@ -5016,8 +5026,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--password-stdin", action="store_true",
                    help="archives, encrypted Apple disk images and encrypted APFS volumes: read the password (or several, one per line) "
                         "from standard input")
-    p.add_argument("--keyfile", help="LUKS key file; with -v image, an encrypted AFF4 container's certificate private "
-                                     "key (PEM or DER, not itself encrypted)")
+    p.add_argument("--keyfile", help="LUKS key file; with -v image, the certificate's private key of an image "
+                                     "encrypted to a certificate (an encrypted AFF4 container, or an Apple disk image "
+                                     "made with hdiutil -certificate; PEM or DER, not itself encrypted)")
     p.add_argument("--keyvault", action="store_true", help="fetch the Azure Disk Encryption key from Key Vault")
     p.add_argument("--snapshot", help="with --keyvault: snapshot name or ID (default: from `azure open`)")
     p.add_argument("--vault", help="try every Azure Disk Encryption key in this Key Vault")

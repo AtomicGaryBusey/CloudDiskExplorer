@@ -508,7 +508,8 @@ multi-FILE cue sheets from real rips. (CD-Extra second-session data: done in ste
 Step 3 done (2026-10-13): DMG with HFS+ and APFS; sparse images, sparse bundles and segmented DMGs on 2026-10-18
 (each disk checked whole against macOS's own reading of the attached image); encrypted DMGs, sparse images and sparse
 bundles on 2026-10-18 (`cdexp unlock DISK -v image`, and the GUI's Image password; checked the same way). Still open
-there: keys wrapped with 3DES or opening by certificate (no sample). Extended attributes and
+there: keys wrapped with 3DES (no sample; done 2026-10-24: opening by certificate, hdiutil -certificate images made
+here, `unlock --keyfile`). Extended attributes and
 resource forks on HFS+ and APFS done 2026-10-18 (with compressed HFS+ files, which were left out of the listing).
 Encrypted APFS volumes (FileVault) done 2026-10-18. An HFS+ catalog continuing in the extents overflow file: checked
 2026-10-19 on a volume macOS wrote (`make-hfs-catalog-overflow.sh`). A bare APFS container (no partition map) read since
@@ -528,7 +529,7 @@ the nanosecond with each name's date added, `check-times` on APFS for forged tim
 within seconds (records recycled, blocks trimmed), so APFS deleted-file recovery is not planned. **2026-10-20, the Mac as it boots** (research log 36): the system and
 Data volumes merged at their firmlinks (`LABEL:apfsS+apfsD`), checked on the macOS 27 virtual Mac. Still open: (done 2026-10-23: a local sparse bundle's bands' names, sizes and times, one stat each, are
 part of its index-cache identity, as Parallels bundles' image files are); a recovery key for a volume encrypted in software (a
-startup volume of an Intel Mac without a T2 chip: no sample here), keys wrapped with 3DES or opening by certificate
+startup volume of an Intel Mac without a T2 chip: no sample here), keys wrapped with 3DES (opening by certificate done 2026-10-24)
 (no sample). LZVN and LZFSE are decoded by Apple's lzfse library since 2026-10-20 (cdexp/applecompress.py,
 research log 37): 15.2 GiB of a system volume's LZVN in 24 s, 61x dissect.util's pure Python; reading compressed
 files end to end went from 9.5 to 101 MB/s. Its LZVN path had refused a raw chunk in a `bvxn` block because macOS's

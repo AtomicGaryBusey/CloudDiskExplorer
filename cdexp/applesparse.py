@@ -212,7 +212,8 @@ class SparseBundleDisk(_BandDisk):
     `open_band(source)` opens a band (a path or URL) as a file object, or returns None when it does not exist.
     `password` decrypts an encrypted bundle; without it one is refused with applecrypt.ImageLocked."""
 
-    def __init__(self, info: str, open_band, max_open: int = 16, password: str | None = None):
+    def __init__(self, info: str, open_band, max_open: int = 16, password: str | None = None,
+                 private_key: bytes | None = None):
         from .parts import sibling
 
         from .blob import Stats
@@ -258,11 +259,11 @@ class SparseBundleDisk(_BandDisk):
             if header and not applecrypt.is_encrypted(header):
                 raise SparseError("a sparse bundle whose token file is not an encryption header (encrcdsa)")
             if header:
-                if password is None:
+                if password is None and private_key is None:
                     raise applecrypt.ImageLocked(f"an encrypted sparse bundle ({applecrypt.describe_header(header)}): "
                                                  f"unlock it with `cdexp unlock DISK -v image`", header)
                 try:
-                    self._cipher = applecrypt.AppleCipher(header, password)
+                    self._cipher = applecrypt.AppleCipher(header, password, private_key)
                 except applecrypt.AppleCryptError as exc:
                     raise SparseError(f"encrypted sparse bundle: {exc}") from None
                 if band % self._cipher.block:

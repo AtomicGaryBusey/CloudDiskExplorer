@@ -499,10 +499,11 @@ Verify the password of an encrypted Apple disk image (a DMG, sparse image or spa
 unlocked as a whole, before any volume; the disk then opens like an unencrypted one. A LUKS-encrypted qcow2 image
 (qemu's `encrypt.format=luks`) takes its password here too, in the same body: it is checked by opening the image with
 it (its LUKS key derivation takes a few seconds), and a wrong one is `422 bad_key`. Such an image answers
-`423 image_locked` until then, as an encrypted Apple image does. An encrypted AFF4 container takes its password the
-same way, or instead its certificate's private key: `{"keyfile_base64": "..."}` (a PEM or DER RSA private key, not
+`423 image_locked` until then, as an encrypted Apple image does. An encrypted AFF4 container, and an Apple disk image
+encrypted to a certificate (`hdiutil create -certificate`), take a password the same way, or instead the
+certificate's private key: `{"keyfile_base64": "..."}` (a PEM or DER RSA private key, not
 itself encrypted, at most 1 MiB), given alone, with `"save": false` as for a password; a key that opens none of its
-certificate key bags is `422 bad_key`, a key file that cannot be used (itself encrypted, not RSA) `422 unsupported`.
+certificate key bags (or the image's certificate key entries) is `422 bad_key`, a key file that cannot be used (itself encrypted, not RSA) `422 unsupported`.
 
 Request body: `{"password": "..."}`, a non-empty string of at most 1024 characters, given alone, and optionally
 `"save": false` (below). Response `{"unlocked": true, "encryption": "image", "saved": true}`. The password is never

@@ -1341,25 +1341,14 @@ class Aff4Decrypted(_Streams, io.RawIOBase):
 
 
 def _private_key(data: bytes):
-    """An RSA private key from PEM or DER bytes (not itself encrypted)."""
-    from cryptography.exceptions import UnsupportedAlgorithm
-    from cryptography.hazmat.primitives.asymmetric import rsa
-    from cryptography.hazmat.primitives.serialization import load_der_private_key, load_pem_private_key
+    """An RSA private key from PEM or DER bytes (not itself encrypted): keyfiles.rsa_private_key's, as Aff4Error."""
+    from .keyfiles import KeyFileError, rsa_private_key
 
-    if len(data) > MAX_KEY_FILE:
-        raise Aff4Error(f"the private key file is {len(data)} bytes, more than a key's")
     try:
-        key = (load_pem_private_key if b"-----BEGIN" in data else load_der_private_key)(data, password=None)
-    except TypeError:
-        raise Aff4Error("the private key file is itself encrypted: give it decrypted (`openssl pkey -in KEY -out "
-                        "PLAIN.pem`)") from None
-    except (ValueError, UnsupportedAlgorithm) as exc:
-        raise Aff4Error(f"not a private key file this reads ({exc})") from None
-    if not isinstance(key, rsa.RSAPrivateKey):
-        raise Aff4Error("the private key is not an RSA key: AFF4's certificate key bags are RSA")
-    if key.key_size > MAX_RSA_BITS:
-        raise Aff4Error(f"a {key.key_size}-bit RSA key: this reads up to {MAX_RSA_BITS}")
-    return key
+        return rsa_private_key(data)
+    except KeyFileError as exc:
+        raise Aff4Error(str(exc).replace("certificates' keys here are RSA", "AFF4's certificate key bags are RSA")) \
+            from None
 
 
 def is_encrypted(fh) -> bool:

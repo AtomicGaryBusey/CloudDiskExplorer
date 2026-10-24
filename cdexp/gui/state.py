@@ -1033,18 +1033,17 @@ class Library:
             else:
                 disk.close()
                 raise ApiError(409, f"disk {name} is not an encrypted Apple disk image", "not_encrypted")
-            if keyfile is not None:
-                raise ApiError(409, f"disk {name} is an encrypted Apple disk image: it takes a password, not "
-                                    f"keyfile_base64", "not_encrypted")
             try:
-                AppleCipher(header, password)
+                AppleCipher(header, password, keyfile)   # keyfile: an image encrypted to a certificate
             except WrongPassword:
                 self._image_failures[name].append(time.monotonic())
-                raise ApiError(422, "the password does not unlock this image", "bad_key") from None
+                raise ApiError(422, "the private key does not unlock this image" if keyfile is not None
+                               else "the password does not unlock this image", "bad_key") from None
             except AppleCryptError as exc:   # the header's own reason (an unseen cipher, too much work): no password
                 raise ApiError(422, f"this image cannot be unlocked: {exc}", "unsupported") from None
             self._image_failures.pop(name, None)
-            saved = self.store_key(name, IMAGE_LABEL, {"password": password}, save)
+            saved = self.store_key(name, IMAGE_LABEL, {"keyfile": keyfile} if keyfile is not None
+                                   else {"password": password}, save)
         self.forget(name)
         return {"unlocked": True, "encryption": "image", "saved": saved}
 

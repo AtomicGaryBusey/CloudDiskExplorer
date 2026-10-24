@@ -13,6 +13,11 @@ against the image as macOS attaches it.
   older images are said to use 3DES, 17, which is refused until one is seen), padding (7: PKCS#7), mode (6: CBC),
   and the wrapped key's length at 100, the key from 104. Unwrapped it is the data key, a 20-byte HMAC-SHA1 key and
   "CKIE" with a NUL, which tells a right passphrase from a wrong one.
+- A certificate entry (type 2, hdiutil create -certificate): at 0 a 4-byte length (20) and the SHA-1 of the
+  certificate's RSA public key (its PKCS#1 DER), at 36 the algorithm (42: CDSA's RSA) and padding (10: PKCS#1), at 48
+  the wrapped key's length, the key from 52: the same data key and "CKIE" a passphrase entry unwraps to, encrypted to
+  the certificate's key (RSA PKCS#1 v1.5). The private key opens it (checked on images hdiutil made with a
+  certificate, tests/fixtures/make-dmg-certificate.sh).
 - The data: AES-CBC per block, block n's IV the first 16 bytes of HMAC-SHA1(HMAC key, n as 32 bits big-endian). In a
   DMG or sparse image the whole image file is encrypted (the decrypted data is the UDIF or sparse image file, or,
   for a read-write image, the disk itself). In a sparse bundle the header is the `token` file and each band file is
@@ -38,6 +43,8 @@ AES = 0x80000001
 DES3 = 17
 PBKDF2 = 103
 PASSPHRASE = 1
+CERTIFICATE = 2
+CSSM_ALGID_RSA, CSSM_PADDING_PKCS1 = 42, 10
 MAX_ENTRIES = 64
 MAX_ITERATIONS = 10_000_000      # hdiutil uses about 300,000 to 500,000; a crafted count must not stall the open
 MAX_TOTAL_ITERATIONS = 20_000_000   # all passphrase entries together, per password tried (about 6 s of PBKDF2)
@@ -78,7 +85,7 @@ def describe_header(head: bytes) -> str:
 class AppleCipher:
     """The data key of an encrypted image, unwrapped with a passphrase; decrypts blocks by number."""
 
-    def __init__(self, head: bytes, password: str):
+    def __init__(self, head: bytes, password: str | None, private_key: bytes | None = None):
         if len(head) < HEADER or not is_encrypted(head):
             raise AppleCryptError("no encrypted image header (encrcdsa)")
         version, = struct.unpack_from(">I", head, 8)
@@ -94,6 +101,12 @@ class AppleCipher:
         if self.block not in BLOCKS or not 0 < count <= MAX_ENTRIES:
             raise AppleCryptError(f"encrypted image with {self.block}-byte blocks and {count} key entries")
         self.bits = bits
+        self.opened_by = "certificate" if private_key is not None else "password"
+        if private_key is not None:
+            keys = self._by_certificate(head, count, private_key, bits)
+            self._key, self._mac = keys
+            self._lock = threading.Lock()
+            return
         entries, spent = [], 0   # each distinct passphrase entry once; their PBKDF2 work bounded together, up front
         for k in range(count):
             if HEADER + 20 * (k + 1) > len(head):
@@ -125,6 +138,52 @@ class AppleCipher:
         if not entries:
             raise AppleCryptError("no passphrase key entry (the image opens with a certificate or key only)")
         raise WrongPassword("the password does not unlock this image")
+
+    @staticmethod
+    def _by_certificate(head: bytes, count: int, private_key: bytes, bits: int) -> tuple[bytes, bytes]:
+        """(data key, HMAC key) from the certificate entry the private key's public key is named in."""
+        import hashlib as _hashlib
+
+        from cryptography.hazmat.primitives.asymmetric import padding as _padding
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+        from .keyfiles import KeyFileError, rsa_private_key
+
+        try:
+            key = rsa_private_key(private_key)
+        except KeyFileError as exc:
+            raise AppleCryptError(str(exc)) from None
+        mine = _hashlib.sha1(key.public_key().public_bytes(Encoding.DER, PublicFormat.PKCS1)).digest()
+        certificates = 0
+        for k in range(count):
+            if HEADER + 20 * (k + 1) > len(head):
+                break
+            kind, offset, length = struct.unpack_from(">IQQ", head, HEADER + 20 * k)
+            if kind != CERTIFICATE:
+                continue
+            certificates += 1
+            entry = head[offset:offset + length] if offset + length <= len(head) else b""
+            if len(entry) < 52:
+                raise AppleCryptError("a certificate key entry shorter than its fields")
+            id_length, = struct.unpack_from(">I", entry, 0)
+            algorithm, pad, _, wrapped_length = struct.unpack_from(">4I", entry, 36)
+            if id_length != 20 or algorithm != CSSM_ALGID_RSA or pad != CSSM_PADDING_PKCS1 \
+                    or not 0 < wrapped_length <= len(entry) - 52:
+                raise AppleCryptError(f"a certificate key entry with algorithm {algorithm}, padding {pad}: not one "
+                                      f"hdiutil writes")
+            if entry[4:24] != mine:
+                continue                    # wrapped to another certificate
+            try:
+                plain = key.decrypt(entry[52:52 + wrapped_length], _padding.PKCS1v15())
+            except ValueError:
+                raise WrongPassword("the private key does not unwrap its certificate key entry") from None
+            size = bits // 8
+            if plain[size + 20:] not in (b"CKIE", b"CKIE\0"):
+                raise WrongPassword("the private key does not unwrap its certificate key entry")
+            return plain[:size], plain[size:size + 20]
+        if not certificates:
+            raise WrongPassword("the image has no certificate key entry: its password opens it")
+        raise WrongPassword("the private key matches none of the image's certificate key entries")
 
     def iv(self, n: int) -> bytes:
         return hmac.new(self._mac, struct.pack(">I", n), hashlib.sha1).digest()[:16]
