@@ -74,13 +74,20 @@ def ext_free_runs(layout, notes: list) -> list[tuple[int, int]]:
     return [(start, count) for start, count in runs]
 
 
+MAX_BITMAP = 1 << 30            # bytes of $Bitmap read when the volume's size is not known (8 Gi clusters)
+
+
 def ntfs_free_runs(volume, notes: list) -> tuple[list[tuple[int, int]], int]:
     """(first cluster, count) of each run of free clusters in NTFS's $Bitmap, and the cluster size."""
     fs = volume.fs
     cluster = fs.cluster_size
-    bitmap = fs.mft.get("$Bitmap").open().read()
     total = getattr(volume, "size", None)
+    # Only the bytes the volume's clusters need: $Bitmap's own size comes from the image and may be anything.
+    want = -(-(total // cluster) // 8) if total else MAX_BITMAP
+    bitmap = fs.mft.get("$Bitmap").open().read(min(want, MAX_BITMAP))
     clusters = min(len(bitmap) * 8, total // cluster) if total else len(bitmap) * 8
+    if not total:
+        notes.append(f"the volume's size is not known: $Bitmap read to {MAX_BITMAP} bytes at most")
     runs: list[list[int]] = []
     bit = 0
     while bit < clusters:

@@ -293,3 +293,21 @@ def test_chunks_are_carved_from_free_space(tmp_path, monkeypatch, capsys):
     assert "1 chunk signature(s) in free space whose header fails its checksum" in captured.err
     cli.main(["evtx", str(image), "--format", "json"])
     assert capsys.readouterr().out == ""                    # without --free, free space is not read
+
+
+def test_free_runs_read_only_the_bitmap_the_volume_needs():
+    """The commit security review (2026-10-23): $Bitmap was read whole, whatever size the image gives it. Now only the
+    bytes the volume's clusters need are asked for."""
+    from cdexp import freesearch
+
+    asked = []
+
+    class Stream:
+        def read(self, n=-1):
+            asked.append(n)
+            return bytes(n if n >= 0 else 1 << 20)
+
+    volume = types.SimpleNamespace(size=64 << 20, fs=types.SimpleNamespace(
+        cluster_size=4096, mft=types.SimpleNamespace(get=lambda name: types.SimpleNamespace(open=lambda: Stream()))))
+    runs, unit = freesearch.ntfs_free_runs(volume, [])
+    assert asked == [(64 << 20) // 4096 // 8] and runs == [(0, (64 << 20) // 4096)] and unit == 4096
