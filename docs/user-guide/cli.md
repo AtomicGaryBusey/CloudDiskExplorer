@@ -3179,7 +3179,14 @@ bytes from the journal's copy; an indirect item's blocks, which may have been re
 is a ring (8,193 blocks by default), so only its latest transactions are there. Columns as `f2fs-deleted`'s, with
 `object` and `parent_object` (dir_id/objectid keys), `transaction`, `journal_block` (the copy used) and
 `leaf_block` (the block it was a copy of); `data_map` and `runs_complete` as `f2fs-deleted`'s. On the test image Linux wrote, the deleted `/gone.txt` comes back whole.
-Deleted items left in free blocks outside the journal are not read yet.
+
+When the tree shrinks (files deleted), the leaves it lets go of stay in their blocks until written over: the blocks
+the bitmaps mark free are read too, and one that still looks like a leaf is read as the journal's copies are
+(`found_in`: `journal` or `free space`; a free-space find has no `transaction`, and where both hold an object the
+journal's newest copy is used). On a volume Linux wrote with 1,200 files deleted with their folder
+(`make-reiserfs-busy.sh`), free space alone gives back all 1,200 objects and 1,127 of their names, every content
+identical; the journal's copies give all 1,200. At most 16,777,216 free blocks are read (a note says when there are
+more).
 
 ### f2fs-deleted
 

@@ -3501,7 +3501,8 @@ def _read_pieces(fh, pieces, size: int, chunk: int = 1 << 20):
 
 REISERFS_DELETED_COLUMNS = ["path", "name", "kind", "size", "object", "parent_object", "transaction",
                             "journal_block", "leaf_block", "modified", "changed", "accessed", "data", "data_runs",
-                            "data_map", "runs_complete", "live_overlap", "file_type", "type_mismatch", "sha256"]
+                            "data_map", "runs_complete", "live_overlap", "file_type", "type_mismatch", "sha256",
+                            "found_in"]
 
 
 def _run_columns(pieces, size: int) -> tuple[list[tuple[int, int]], str | None, bool | None]:
@@ -3583,12 +3584,15 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                    "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
                    "data_map": data_map, "runs_complete": complete,
                    "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
-                   "sha256": digest}
-        result.summary.update(found=len(found))
-        result.notes.append(f"{len(found)} file(s) and folder(s) the journal's copies of leaves hold and the live "
-                            f"tree does not (deleted, or made and removed between commits). ReiserFS logs whole "
-                            f"leaves; the journal is a ring, so only its latest transactions are there. A direct "
-                            f"item's bytes are read from the journal's copy; an indirect item's blocks may have "
+                   "sha256": digest, "found_in": item["found_in"]}
+        result.summary.update(found=len(found), free_space=sum(i["found_in"] == "free space" for i in found))
+        result.notes.append(f"{len(found)} file(s) and folder(s) the journal's copies of leaves, or leaves left in "
+                            f"free space, hold and the live tree does not (deleted, or made and removed between "
+                            f"commits). ReiserFS logs whole leaves; the journal is a ring, so only its latest "
+                            f"transactions are there; a leaf the tree let go when it shrank stays in free space until "
+                            f"written over (found_in says which; a free-space find has no transaction, and the "
+                            f"journal's copy wins where both hold one). A direct "
+                            f"item's bytes are read from that copy; an indirect item's blocks may have "
                             f"been reused since (live_overlap: a live file holds some now). data_runs are volume "
                             f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}; data_map gives each "
                             f"run's place in the file (FILEOFF@VOLOFF+LEN), and runs_complete is false when part of "

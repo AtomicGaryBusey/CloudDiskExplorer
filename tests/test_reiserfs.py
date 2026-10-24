@@ -2,6 +2,8 @@
 internal node over leaves, files in direct items, in indirect blocks with a hole and a direct tail, a symlink, a
 subfolder, through the index and the commands. Images Linux made are the check of the format's reading."""
 
+import gzip
+import hashlib
 import io
 import random
 from pathlib import Path
@@ -12,6 +14,8 @@ import reiserfswriter as rw
 from cdexp import cli, index as indexmod
 from cdexp.disk import volumes
 from cdexp.reiserfs import ReiserError, ReiserFS, superblock
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture
@@ -183,3 +187,55 @@ def test_a_hole_is_read_in_chunks():
     pieces = [(1 << 30, 10, None, b"x" * 10)]
     sizes = [len(c) for c in ops._read_pieces(io.BytesIO(), pieces, (1 << 30) + 10)]
     assert max(sizes) <= 1 << 20 and sum(sizes) == (1 << 30) + 10
+
+
+# tests/fixtures/make-reiserfs-busy.sh: 1,200 small files Linux 6.1 wrote in /drop, then the folder deleted, so the
+# tree shrank and let go of the leaves that held them.
+def _busy():
+    data = gzip.decompress((FIXTURES / "reiserfs-busy.img.gz").read_bytes())
+    dropped = {line.split()[1].rsplit("/", 1)[1]: line.split()[0]
+               for line in (FIXTURES / "reiserfs-busy-dropped.txt").read_text().splitlines()}
+    return ReiserFS(io.BytesIO(data)), dropped
+
+
+def _content(fs, found) -> bytes:
+    size = found["stat"].get("size", 0)
+    pieces = fs._pieces(found["object"], size, found["items"]) if size else []
+    out = b""
+    for _start, length, at, inline in pieces:
+        if inline is not None:
+            out += inline[:length]
+        else:
+            fs.fh.seek(at)
+            out += fs.fh.read(length)
+    return out
+
+
+def test_deleted_files_come_back_from_leaves_left_in_free_space():
+    """With the journal's copies set aside, the leaves the tree let go of (in blocks the bitmap marks free) still give
+    back every deleted file's stat data, and the names and contents of those whose directory leaves survive: 1,127 of
+    1,200, every one identical to what Linux wrote."""
+    fs, dropped = _busy()
+    fs.journal_copies = lambda: iter(())
+    found = fs.history()
+    assert len(found) == 1200 and {f["found_in"] for f in found} == {"free space"}
+    assert all(f["transaction"] is None and f["journal_block"] is None for f in found)
+    named = {f["name"]: f for f in found if f["name"]}
+    assert len(named) == 1127 and set(named) <= set(dropped)
+    assert all(hashlib.sha256(_content(fs, f)).hexdigest() == dropped[n] for n, f in named.items())
+
+
+def test_the_journals_copy_wins_where_both_hold_one():
+    fs, dropped = _busy()
+    found = fs.history()
+    assert {f["name"] for f in found} >= set(dropped) and {f["found_in"] for f in found} == {"journal"}
+
+
+def test_the_free_space_scan_is_bounded(monkeypatch):
+    from cdexp import reiserfs
+
+    monkeypatch.setattr(reiserfs, "MAX_FREE_SCAN", 100)
+    fs, _ = _busy()
+    fs.journal_copies = lambda: iter(())
+    fs.history()
+    assert any("more than 100 free blocks" in p for p in fs.problems)

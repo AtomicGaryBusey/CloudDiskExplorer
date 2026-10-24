@@ -36,6 +36,8 @@ MAX_ITEMS = 20_000_000
 MAX_DEPTH = 64
 MAX_FILE_RUNS = 1_000_000
 MAX_HISTORY_OBJECTS = 1_000_000     # objects and names `history` keeps from the journal's copies
+MAX_FREE_SCAN = 1 << 24             # free blocks `history` reads looking for stale leaves (64 GiB of 4 KiB blocks)
+FREE_RUN = 256                      # free blocks read at once
 TYPE_STAT, TYPE_INDIRECT, TYPE_DIRECT, TYPE_DIRECTORY = 0, 1, 2, 3
 V1_TYPES = {0: TYPE_STAT, 0xFFFFFFFE: TYPE_INDIRECT, 0xFFFFFFFF: TYPE_DIRECT, 500: TYPE_DIRECTORY}
 
@@ -342,6 +344,44 @@ class ReiserFS:
 
     # -- the journal: leaves as they were ---------------------------------------------------------------------
 
+    def free_leaves(self, log=lambda m: None):
+        """(block number, its bytes) of each block the bitmaps mark free that still looks like a leaf (level 1, item
+        heads that fit): a leaf the tree let go when it shrank (files deleted), not yet written over. Read in runs of
+        free blocks, at most MAX_FREE_SCAN of them."""
+        bs, count = self.block_size, self.sb["block_count"]
+        per = bs * 8
+        first_bitmap = 0x10000 // bs + 1
+        scanned = 0
+        for group in range(-(-count // per)):
+            try:
+                bitmap = self.block(first_bitmap if group == 0 else group * per)
+            except ReiserError:
+                self.problems.append(f"bitmap of blocks {group * per} on: not read; its free blocks not scanned")
+                continue
+            run: list[int] = []
+            for bit in range(min(per, count - group * per) + 1):
+                free = bit < min(per, count - group * per) and not bitmap[bit >> 3] >> (bit & 7) & 1
+                if free and (not run or run[-1] == group * per + bit - 1) and len(run) < FREE_RUN:
+                    run.append(group * per + bit)
+                    continue
+                if run:
+                    if scanned + len(run) > MAX_FREE_SCAN:
+                        self.problems.append(f"more than {MAX_FREE_SCAN} free blocks: the rest not scanned for "
+                                             f"stale leaves")
+                        return
+                    scanned += len(run)
+                    self.fh.seek(run[0] * bs)
+                    data = self.fh.read(len(run) * bs)
+                    for i, block in enumerate(run):
+                        raw = data[i * bs:(i + 1) * bs]
+                        if len(raw) < bs:
+                            break
+                        level, nr, free_space = struct.unpack_from("<3H", raw, 0)
+                        if level == 1 and 0 < nr <= (bs - 24) // 24 and free_space <= bs - 24 - 24 * nr:
+                            yield block, raw
+                run = [group * per + bit] if free else []
+        log(f"{scanned} free block(s) scanned for stale leaves")
+
     def journal_copies(self):
         """(transaction ID, the block's real number, its journal block, its bytes) of every block each complete
         transaction in the journal logged (its descriptor and commit blocks agree)."""
@@ -380,9 +420,9 @@ class ReiserFS:
                     continue
 
     def history(self, log=lambda m: None) -> list[dict]:
-        """Objects whose stat data the journal's copies of leaves hold and the live tree does not: deleted files
-        and folders, each from its newest copy, with the name and folder an entry in a logged directory item gave
-        it, and the data its logged items name."""
+        """Objects whose stat data the journal's copies of leaves, or leaves left in free space, hold and the live
+        tree does not: deleted files and folders, each from its newest copy (the journal's before free space's), with
+        the name and folder a directory entry there gave it, and the data its items there name."""
         live = {e.ref: e for e in self.entries()}
         live[self.root_entry.ref] = self.root_entry
         stats, _, _ = self._gather()
@@ -391,12 +431,18 @@ class ReiserFS:
         items: dict = {}            # obj -> {key offset: (trans, type, body, where)}
         leaves = read = 0
         full = False
-        for trans, real, where, raw in self.journal_copies():
+        def sources():                  # the journal's copies first; then leaves left in free space, ranked below
+            for trans, real, where, raw in self.journal_copies():
+                yield trans, real, where, raw
+            for block, raw in self.free_leaves(log):
+                yield -1, block, None, raw
+        for trans, real, where, raw in sources():
             level, nr = struct.unpack_from("<2H", raw, 0)
             if level != 1 or not nr:
                 continue
             leaves += 1
-            for (dir_id, objectid, offset, kind), v2, count, body, _ in self._leaf_items(raw, where, None):
+            here = where if where is not None else real      # the block these bytes were read from
+            for (dir_id, objectid, offset, kind), v2, count, body, _ in self._leaf_items(raw, here, None):
                 read += 1
                 if read > MAX_ITEMS or len(found) + len(named) + len(items) > 3 * MAX_HISTORY_OBJECTS:
                     full = True
@@ -413,13 +459,14 @@ class ReiserFS:
                 elif kind in (TYPE_INDIRECT, TYPE_DIRECT) and obj not in stats:
                     held = items.setdefault(obj, {})
                     if (offset not in held or trans > held[offset][0]) and len(held) < MAX_FILE_RUNS:
-                        held[offset] = (trans, kind, body, where * self.block_size + raw.index(body)
+                        held[offset] = (trans, kind, body, here * self.block_size + raw.index(body)
                                         if kind == TYPE_DIRECT else None)
             if full:
                 self.problems.append(f"the journal's copies hold more than this keeps ({MAX_ITEMS} items, "
                                      f"{MAX_HISTORY_OBJECTS} objects): the rest are not read")
                 break
-        log(f"{leaves} leaf copies in the journal; {len(found)} object(s) not in the live tree")
+        log(f"{leaves} leaves (the journal's copies, and stale ones in free space); {len(found)} object(s) not in the "
+            f"live tree")
         out = []
         for obj, (trans, v2, body, where, real) in found.items():
             info = self._stat(v2, body)
@@ -427,11 +474,12 @@ class ReiserFS:
             text = (escape_component(name.decode("utf-8", "surrogateescape").encode("utf-8", "surrogateescape")
                                      .decode("utf-8", "backslashreplace")) if name else None)
             parent_entry = live.get(parent[0] << 32 | parent[1]) if parent else None
-            out.append({"object": obj, "stat": info, "transaction": trans, "journal_block": where,
-                        "leaf": real, "name": text, "parent": parent,
+            out.append({"object": obj, "stat": info, "transaction": trans if trans >= 0 else None,
+                        "journal_block": where, "leaf": real, "name": text, "parent": parent,
+                        "found_in": "journal" if where is not None else "free space",
                         "parent_path": parent_entry.path if parent_entry is not None else None,
                         "items": [(o, k, b, w) for o, (_, k, b, w) in items.get(obj, {}).items()]})
-        out.sort(key=lambda f: (f["parent_path"] or "~", f["name"] or "", -f["transaction"]))
+        out.sort(key=lambda f: (f["parent_path"] or "~", f["name"] or "", -(f["transaction"] or -1)))
         return out
 
     def open(self, entry: Entry):
