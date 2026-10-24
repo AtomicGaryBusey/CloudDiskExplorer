@@ -450,23 +450,48 @@ def _band_opener(source: str):
     return remote
 
 
+def _inner_segments(source: str) -> list[str]:
+    """The other segment files of an E01 set inside another source (inner:OUTER#[VOLUME:]/folder/X.E01): X.E02, ...
+    in the same folder of the same volume, as inner: sources, up to the first name that is missing."""
+    from . import ewf, inner
+
+    outer, label, path = inner.split(source)
+    folder = path.rsplit("/", 1)[0]
+    names = ewf.segment_names(path) or []
+    if not names:
+        return []
+    session = Session(SimpleNamespace(disk=outer, volume=label, rebuild=False))
+    found = []
+    try:
+        for name in names:
+            candidate = f"{folder}/{name.rsplit('/', 1)[-1]}"
+            rows = session.index.lookup_all(candidate, case_insensitive=session.case_insensitive)
+            if not any(r["kind"] == "file" for r in rows):
+                break
+            found.append(f"inner:{outer}#{'' if label == 'auto' else label + ':'}{candidate}")
+    finally:
+        session.close()
+    return found
+
+
 def _open_ewf(source: str, first, nested: bool = False):
     """The disk inside an EWF-E01 set whose first segment is open as `first`; the other segments are found beside
-    it (X.E02, ...). Inside another source (`nested`), only a set of one segment file can be read."""
+    it (X.E02, ...): files in the same folder, or, inside another source (`nested`: inner:), files in the same folder
+    of the same volume there."""
     from . import ewf
 
     reason = ewf.refusal(first)
     if reason:
         first.close()
         raise SystemExit(f"E01: {reason}")
-    names = [source] + ([] if nested else ewf.discover(source, cache_dir=CACHE))
+    names = [source] + (_inner_segments(source) if nested else ewf.discover(source, cache_dir=CACHE))
     segments = [first]
     try:
         for name in names[1:]:
-            segments.append(open_source(name, cache_dir=CACHE))
+            segments.append(_open_inner(name) if nested else open_source(name, cache_dir=CACHE))
         if len(segments) > 1:
             log(f"EnCase image: {len(segments)} segment files")
-        return ewf.EwfDisk(segments, [redact(n) if n.startswith(("http://", "https://")) else n for n in names])
+        return ewf.EwfDisk(segments, [scrub(n) for n in names])     # a URL anywhere in it (inner:) loses its query
     except (ewf.EwfError, OSError) as exc:
         for segment in segments:
             segment.close()

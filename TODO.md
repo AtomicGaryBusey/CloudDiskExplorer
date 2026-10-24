@@ -361,7 +361,7 @@ the last-mount time and an in-place upgrade (3.4 to 3.14) watched on Azure (`tes
 
 Done 2026-10-15 (`cdexp/ewf.py`). Still open:
 
-- A set of several segment files inside `inner:` (one segment works there).
+- (Done 2026-10-23.) A set of several segment files inside `inner:` (the others found in the same folder there).
 - Logical evidence files (`.L01`) and EWF2 (`.Ex01`, `.Lx01`): refused by name.
 
 ## GUI

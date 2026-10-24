@@ -581,8 +581,9 @@ error for whatever reads it (`cat` stops, `cp` and `collect` report that file an
 bytes. A damaged chunk table is read from its `table2` copy, and `info` says so. Sectors the acquisition
 could not read are zeros in the image; `info` counts them and `check-image` lists them.
 
-An E01 of one segment file can also be opened inside another source with `inner:` (for example
-`inner:evidence.zip#/case.E01`); a set of several segments cannot. Logical evidence files (`.L01`) and EWF2
+An E01 can also be opened inside another source with `inner:` (for example `inner:evidence.zip#/case/case.E01`):
+its other segments are the files `case.E02`, ... in the same folder of the same archive or volume, up to the first
+missing, checked as a set beside it would be. Logical evidence files (`.L01`) and EWF2
 images (`.Ex01`, `.Lx01`) are refused by name (`E01: a logical evidence file (L01): it holds files, not a
 disk; not supported yet`).
 

@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### E01 sets inside other sources
+- **Added:** `inner:ARCHIVE#/folder/X.E01` reads a set of several segments: X.E02, ... in the same folder there
+  (only a one-segment set could be read inside another source before).
+
 ### mlog: logged file sizes (ReFS 3.14)
 - **Added:** `mlog` gives each file's latest logged size on ReFS 3.14 and later (checked against 2,006 of 2,008 live
   files on the 2025 test volume); for a file only in the log, its only size. The log does not hold such a file's

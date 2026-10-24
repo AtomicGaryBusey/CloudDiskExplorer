@@ -360,3 +360,32 @@ def test_an_optical_discs_drive_fields_name_the_drive_that_read_it():
     assert disc["reading drive's serial number"] == "12/06/27 7U01" and "model" not in disc
     assert list(disc)[:2] == ["description", "case number"]               # the order kept
     assert ewf.for_media(details, 0x01) == details                        # a fixed disk's are its own
+
+
+def test_a_set_of_segments_inside_an_archive(env, tmp_path):
+    """inner:ARCHIVE#/folder/X.E01: the other segments are the files X.E02, ... in the same folder of the archive
+    (only a one-segment set could be read inside another source before)."""
+    import hashlib
+    import zipfile
+
+    archive = tmp_path / "evidence.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as z:
+        for name in ALL["encase6-split"]:
+            z.write(EWF / name, f"case/{name}")
+    disk = cli.open_any(f"inner:{archive}#/case/encase6-split.E01")
+    assert disk.evidence.segments == 2
+    h = hashlib.md5()
+    disk.seek(0)
+    while chunk := disk.read(1 << 20):
+        h.update(chunk)
+    assert h.hexdigest() == MD5
+    disk.close()
+    alone = tmp_path / "alone.zip"
+    with zipfile.ZipFile(alone, "w", zipfile.ZIP_STORED) as z:
+        z.write(EWF / "encase6-split.E01", "case/encase6-split.E01")
+    with pytest.raises(SystemExit, match="segment 2 is missing"):                 # refused, never half a disk
+        cli.open_any(f"inner:{alone}#/case/encase6-split.E01")
+
+
+def test_segment_names_from_a_signed_url_lose_their_query():
+    assert cli.scrub("inner:https://h.example/c/e.zip?sv=1&sig=SECRET#/x.E02") .count("SECRET") == 0
