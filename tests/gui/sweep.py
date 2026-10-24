@@ -115,6 +115,8 @@ class Sweep:
         with gzip.open(FIXTURES / "exfat.img.gz") as src, open(img / "exfat.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
         _exfat_offsets(img / "exfat.img", "known.txt", bytes([0x80 | 0x70, 0x00, 0x80 | 0x10]))
+        with gzip.open(FIXTURES / "exfat-windows.vhd.gz") as src, open(img / "exfat-win.vhd", "wb") as dst:
+            shutil.copyfileobj(src, dst)
         with tarfile.open(FIXTURES / "fat-deleted-windows.tar.xz") as tar:
             tar.extractall(img / "fatdel", filter="data")
         with gzip.open(FIXTURES / "udf-history-rm3.img.gz") as src, open(img / "udf-rm3.img", "wb") as dst:
@@ -134,6 +136,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
+                "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
                 "udf-rm3": str(img / "udf-rm3.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
@@ -186,7 +189,7 @@ class Sweep:
         for disk, volume in (("meta", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
-                             ("fat-orphan", "0"), ("udf-rm3", "0"),
+                             ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"),
                              *([("mac-real", MAC_MERGED)] if os.environ.get("CDEXP_SWEEP_MAC") else [])):
             self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
         jobs = self.wait_jobs("index")
@@ -211,7 +214,7 @@ class Sweep:
     # -- navigation helpers ------------------------------------------------------------------------------------
 
     def open_disk(self, page, disk: str):
-        page.get_by_role("treeitem", name=disk).first.click()
+        page.get_by_role("treeitem", name=disk, exact=True).first.click()   # exact: "fat-win" is in "exfat-win"
         page.wait_for_timeout(1200)
 
     def open_volume(self, page, disk: str, nth: int = 0):
@@ -375,8 +378,10 @@ class Sweep:
         # A LUKS-encrypted qcow2 asks for the same image password, in the same place
         self.open_disk(page, "luks-qcow")
         field = page.get_by_label("Image password")
-        self.record("unlocks", "a LUKS qcow2 asks for its image password", field.count() > 0
-                    and page.get_by_text(re.compile("encrypted qcow2 image")).count() > 0)
+        # asked at the first size; the password it saved opens it at the next (the server and its keys are shared)
+        self.record("unlocks", "a LUKS qcow2 asks for its image password (or opens with the one saved earlier in this "
+                               "sweep)", (field.count() > 0 and page.get_by_text(re.compile("encrypted qcow2 image")).count() > 0)
+                    or (self.size_index > 0 and page.get_by_text(re.compile("LUKS-encrypted")).count() > 0))
         if field.count():
             self.shot(page, "qcow-locked")
             field.fill(self.qcow_password)
@@ -565,6 +570,20 @@ class Sweep:
         page.wait_for_timeout(5000)
         self.shot(page, "fat-check-volume-results")
         self.record("fat-check", "Windows' own FAT32 volume checks clean",
+                    page.get_by_text(re.compile(r"\b0 row\(s\)")).count() > 0)
+        self.open_volume(page, "win-exfat")
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Check volume…").first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "exfat-check-volume-dialog")
+        self.record("fat-check", "Check volume on exFAT says what it checks, without NTFS's options",
+                    page.get_by_text(re.compile("Checks the boot region.s checksums")).count() > 0
+                    and page.get_by_text(re.compile(r"\$MFTMirr")).count() == 0)
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(5000)
+        self.shot(page, "exfat-check-volume-results")
+        self.record("fat-check", "Windows' own exFAT volume checks clean",
                     page.get_by_text(re.compile(r"\b0 row\(s\)")).count() > 0)
         self.open_volume(page, "udf-rm3")
         page.get_by_role("button", name="Analyze").click()
@@ -1040,7 +1059,7 @@ class Sweep:
         steps = self.STEPS + (["clouds"] if self.clouds else [])
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            for width, height in sizes:
+            for self.size_index, (width, height) in enumerate(sizes):
                 self.tag, self.width, self.height, self.n = f"{width}x{height}", width, height, 0
                 for name in steps:
                     if only and name not in only:

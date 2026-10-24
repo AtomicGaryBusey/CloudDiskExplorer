@@ -97,7 +97,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
 const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
-  "check-volume": ["ntfs", "refs", "fat", "udf"],
+  "check-volume": ["ntfs", "refs", "fat", "exfat", "udf"],
   "check-archive": ["archive"],
   "check-times": ["ntfs", "apfs"],
   journal: ["ntfs", "refs"],
@@ -115,7 +115,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
 };
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string; group?: string }[] = [
-  { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums; FAT copies, cluster chains and lost chains; UDF anchors, descriptor copies and integrity descriptor" },
+  { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums; FAT copies, cluster chains and lost chains; exFAT boot checksums, entry sets, chains against the bitmap; UDF anchors, descriptor copies and integrity descriptor" },
   { kind: "check-archive", label: "Check archive…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-archive: read every member and check it against its stored CRC-32 (zip, 7z, RAR), its blocks' checksums (cab) or the gzip/bzip2/xz stream's own checks; zip local headers against the central directory" },
   { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: NTFS $SI times against $I30, $UsnJrnl and $LogFile; APFS times against when each file was added to its folder" },
   { kind: "journal", label: "Change journal…", icon: <History16Regular />, hint: "cdexp journal: the $UsnJrnl with reasons and paths" },
@@ -653,6 +653,15 @@ export function AnalysisDialog({
                 </span>
               )}
 
+              {kind === "check-volume" && request.fsType === "exfat" && (
+                <span>
+                  Checks the boot region&apos;s checksums and its backup copy, the volume&apos;s dirty and media-failure flags and
+                  its percent in use, every live entry set&apos;s checksum and name hash, each live file&apos;s and folder&apos;s
+                  clusters (a FAT chain, or a contiguous run) against the allocation bitmap, cross-links, and clusters
+                  the bitmap marks in use that nothing reaches. Nothing is repaired.
+                </span>
+              )}
+
               {kind === "check-volume" && request.fsType === "udf" && (
                 <span>
                   Checks the anchors at sectors 256, N-256 and N, every descriptor&apos;s CRC, the main volume descriptor
@@ -661,7 +670,7 @@ export function AnalysisDialog({
                 </span>
               )}
 
-              {kind === "check-volume" && !["refs", "fat", "udf"].includes(request.fsType ?? "") && (
+              {kind === "check-volume" && !["refs", "fat", "exfat", "udf"].includes(request.fsType ?? "") && (
                 <>
                   <span>
                     Compares <span className="mono">$MFTMirr</span> with <span className="mono">$MFT</span>, the boot sector

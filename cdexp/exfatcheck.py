@@ -1,0 +1,426 @@
+"""check-volume on exFAT: what chkdsk looks at, reported and never repaired.
+
+Written from Microsoft's exFAT file system specification (learn.microsoft.com, "exFAT file system specification"),
+reading the boot region, the FAT, the allocation bitmap and the directories from the volume's bytes here rather than
+through the parser the volume is browsed with (exfat.py), so a fault in one is not hidden by the other.
+
+- the boot region: the main boot checksum (sector 11) over sectors 0 to 10, the backup boot region's the same, and the
+  two regions against each other; VolumeFlags and PercentInUse are left out, as the checksum leaves them out;
+- VolumeFlags: VolumeDirty (not unmounted cleanly) and MediaFailure (the writer met read or write errors), notes;
+- PercentInUse against the allocation bitmap's count (writers keep it lazily: a note);
+- the up-case table's TableChecksum, and the allocation bitmap's size against the cluster count;
+- each live directory entry set: its SetChecksum, its stream extension and file name entries (NameLength, the
+  NameHash against the name up-cased with the volume's own table), ValidDataLength not past DataLength;
+- each live file's and directory's clusters: a contiguous run for NoFatChain (whose FAT entries the specification
+  leaves undefined, so they are never judged), the FAT chain otherwise, which may not loop, run into a free (0) or
+  bad (FFFFFFF7) entry or out of the heap, and must hold the clusters DataLength needs (more is noted);
+- clusters two files share (cross-linked), clusters a file uses that the bitmap marks free, and clusters the bitmap
+  marks in use that no file, directory, bitmap or up-case table reaches (lost, as chkdsk recovers them);
+- with two FATs (TexFAT), the second against the first.
+
+The FAT entries of clusters no chain reaches are not judged either: exFAT's allocation bitmap, not the FAT, says which
+clusters are free, and writers leave old values there.
+"""
+
+from __future__ import annotations
+
+import struct
+from array import array
+
+MAX_CLUSTERS = 1 << 26          # clusters checked at most (4 bytes each in the owner and FAT arrays)
+MAX_ENTRIES = 2_000_000         # directory entry sets walked
+MAX_DIRECTORY = 256 << 20       # the specification's largest directory
+MAX_LISTED = 50                 # findings of one kind listed one by one; the rest counted
+EOC, BAD = 0xFFFFFFFF, 0xFFFFFFF7
+DIRECTORY = 0x10
+
+
+class ExfatCheckError(Exception):
+    pass
+
+
+def boot_checksum(region: bytes) -> int:
+    """The boot checksum over sectors 0-10 (exFAT spec 3.4), leaving out VolumeFlags and PercentInUse."""
+    checksum = 0
+    for i, byte in enumerate(region):
+        if i in (106, 107, 112):
+            continue
+        checksum = ((0x80000000 if checksum & 1 else 0) + (checksum >> 1) + byte) & 0xFFFFFFFF
+    return checksum
+
+
+def table_checksum(data: bytes) -> int:
+    """The up-case table's TableChecksum (exFAT spec 7.2.2)."""
+    checksum = 0
+    for byte in data:
+        checksum = ((0x80000000 if checksum & 1 else 0) + (checksum >> 1) + byte) & 0xFFFFFFFF
+    return checksum
+
+
+def set_checksum(data: bytes) -> int:
+    """A directory entry set's SetChecksum (exFAT spec 6.3.3), over the set but its own two bytes."""
+    checksum = 0
+    for i, byte in enumerate(data):
+        if i in (2, 3):
+            continue
+        checksum = ((0x8000 if checksum & 1 else 0) + (checksum >> 1) + byte) & 0xFFFF
+    return checksum
+
+
+def name_hash(name_units: list[int], upcase: list[int]) -> int:
+    """NameHash (exFAT spec 7.6.4): over the name up-cased with the volume's table, each unit little-endian."""
+    checksum = 0
+    for unit in name_units:
+        unit = upcase[unit] if unit < len(upcase) else unit
+        for byte in (unit & 0xFF, unit >> 8):
+            checksum = ((0x8000 if checksum & 1 else 0) + (checksum >> 1) + byte) & 0xFFFF
+    return checksum
+
+
+def decode_upcase(data: bytes) -> list[int]:
+    """The up-case table as a mapping of the first 65536 units: compressed runs (0xFFFF, count) map to themselves."""
+    out: list[int] = []
+    units = struct.unpack(f"<{len(data) // 2}H", data[:len(data) // 2 * 2])
+    i = 0
+    while i < len(units) and len(out) < 0x10000:
+        if units[i] == 0xFFFF and i + 1 < len(units):
+            start = len(out)
+            out.extend(range(start, min(0x10000, start + units[i + 1])))
+            i += 2
+        else:
+            out.append(units[i])
+            i += 1
+    out.extend(range(len(out), 0x10000))
+    return out
+
+
+class Volume:
+    def __init__(self, fh):
+        self.fh = fh
+        boot = self.read(0, 512)
+        if len(boot) < 512 or boot[3:11] != b"EXFAT   " or boot[510:512] != b"\x55\xaa":
+            raise ExfatCheckError("no exFAT boot sector")
+        self.boot = boot
+        (self.fat_offset, self.fat_length, self.heap_offset, self.clusters, self.root_cluster, self.serial,
+         self.revision, self.flags) = struct.unpack_from("<IIIIIIHH", boot, 80)
+        self.sector_shift, self.cluster_shift, self.fats, _drive, self.percent = struct.unpack_from("<BBBBB", boot, 108)
+        if not 9 <= self.sector_shift <= 12 or self.sector_shift + self.cluster_shift > 25 or self.fats not in (1, 2):
+            raise ExfatCheckError("the boot sector's sector or cluster size, or its number of FATs, is not exFAT's")
+        self.sector = 1 << self.sector_shift
+        self.cluster = 1 << (self.sector_shift + self.cluster_shift)
+        if self.clusters + 2 > MAX_CLUSTERS:
+            raise ExfatCheckError(f"{self.clusters} clusters: more than the {MAX_CLUSTERS} checked")
+        if self.fat_length * self.sector < (self.clusters + 2) * 4:
+            raise ExfatCheckError(f"the FAT ({self.fat_length} sectors) is too small for {self.clusters} clusters")
+        self.end = self.clusters + 2
+
+    def read(self, offset: int, length: int) -> bytes:
+        self.fh.seek(offset)
+        return self.fh.read(length)
+
+    def table(self, number: int) -> array:
+        raw = self.read((self.fat_offset + number * self.fat_length) * self.sector, self.end * 4)
+        raw += bytes(self.end * 4 - len(raw))
+        out = array("I", raw)
+        if out.itemsize != 4:
+            out = array("L", raw)
+        if struct.pack("=I", 1) != struct.pack("<I", 1):
+            out.byteswap()
+        return out
+
+    def offset(self, cluster: int) -> int:
+        return self.heap_offset * self.sector + (cluster - 2) * self.cluster
+
+    def data(self, clusters: list[int]) -> bytes:
+        return b"".join(self.read(self.offset(c), self.cluster) for c in clusters)
+
+
+def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
+    """(findings, coverage) for an exFAT volume read through `fh`. Findings: {check, severity, detail} and, for a
+    file, path; severity "inconsistent" for what chkdsk would repair, "note" for what is common without tampering."""
+    vol = Volume(fh)
+    findings: list[dict] = []
+    coverage: dict = {"type": f"exFAT {vol.revision >> 8}.{vol.revision & 0xFF}", "clusters": vol.clusters,
+                      "cluster size": vol.cluster}
+    listed: dict[str, int] = {}
+
+    def finding(kind, severity, detail, path=None):
+        if kind in ("chain", "entry-set", "bitmap", "cross-link"):
+            listed[kind] = listed.get(kind, 0) + 1
+            if listed[kind] > MAX_LISTED:
+                return
+        findings.append({"check": kind, "severity": severity, "detail": detail, "path": path})
+
+    # -- the boot region and its backup
+    size = 12 * vol.sector
+    main, backup = vol.read(0, size), vol.read(size, size)
+    for name, region in (("main", main), ("backup", backup)):
+        if len(region) < size:
+            finding("boot", "inconsistent", f"the {name} boot region is cut short")
+            continue
+        want = boot_checksum(region[:11 * vol.sector])
+        stored = set(struct.unpack_from(f"<{vol.sector // 4}I", region, 11 * vol.sector))
+        if stored != {want}:
+            finding("boot", "inconsistent", f"the {name} boot region's checksum sector (sector "
+                                            f"{11 if name == 'main' else 23}) does not match sectors "
+                                            f"{'0-10' if name == 'main' else '12-22'}: one was changed after "
+                                            f"formatting, or is damaged")
+    if len(backup) == size:
+        masked = [bytearray(r[:11 * vol.sector]) for r in (main, backup)]
+        for region in masked:
+            region[106:108] = b"\0\0"
+            region[112] = 0
+        if masked[0] != masked[1]:
+            sectors = sorted({i // vol.sector for i in range(len(masked[0])) if masked[0][i] != masked[1][i]})
+            finding("boot", "inconsistent", f"the backup boot region differs from the main one in sector(s) "
+                                            f"{', '.join(map(str, sectors[:10]))} (VolumeFlags and PercentInUse "
+                                            f"aside): one was changed after formatting")
+    coverage["boot region"] = "main and backup checksums checked, compared"
+    # -- VolumeFlags
+    if vol.flags & 0x02:
+        finding("dirty", "note", "VolumeDirty is set: the volume was not unmounted cleanly (in use, or removed "
+                                 "without ejecting)")
+    if vol.flags & 0x04:
+        finding("dirty", "note", "MediaFailure is set: the writer met read or write errors on this volume")
+    fat = vol.table(1 if vol.fats == 2 and vol.flags & 0x01 else 0)     # ActiveFat
+    if vol.fats == 2:
+        first, second = vol.table(0), vol.table(1)
+        differ = sum(1 for c in range(2, vol.end) if first[c] != second[c])
+        coverage["FATs"] = "2 (TexFAT), compared"
+        if differ:
+            finding("fat-copies", "note", f"the two FATs differ for {differ} cluster(s): TexFAT keeps only the "
+                                          f"active one (FAT {1 + (vol.flags & 1)}) current")
+
+    # -- the root directory: the bitmap, the up-case table, the label
+    owner = array("I", bytes(4 * vol.end))
+    owners: list[str] = []
+    cross = 0
+
+    def claim(path: str, clusters) -> None:
+        nonlocal cross
+        owners.append(path)
+        me = len(owners)
+        shared: dict[int, list[int]] = {}
+        for c in clusters:
+            if owner[c] and owner[c] != me:
+                shared.setdefault(owner[c], []).append(c)
+            else:
+                owner[c] = me
+        for other, found in shared.items():
+            cross += len(found)
+            finding("cross-link", "inconsistent", f"{len(found)} of its cluster(s) belong to {owners[other - 1]} too, "
+                                                  f"from cluster {found[0]}", path)
+
+    budget = [4 * vol.end + 1024]
+
+    def chain(first_cluster: int, count: int) -> tuple[list[int], str | None]:
+        """The FAT chain from `first_cluster`, at most `count` + 1 clusters, and what is wrong with it."""
+        out, seen, cluster = [], set(), first_cluster
+        while True:
+            if not 2 <= cluster < vol.end:
+                return out, (f"points outside the cluster heap (cluster {cluster})" if out else
+                             f"its first cluster {cluster} is outside the cluster heap")
+            if cluster in seen:
+                return out, f"loops back to cluster {cluster}"
+            seen.add(cluster)
+            out.append(cluster)
+            budget[0] -= 1
+            if len(out) > count or budget[0] <= 0:
+                return out, None
+            value = fat[cluster]
+            if value == EOC:
+                return out, None
+            if value == BAD:
+                return out, f"runs into a cluster marked bad (after cluster {cluster})"
+            if value < 2:
+                return out, f"runs into a free cluster (cluster {cluster} points to {value})"
+            cluster = value
+
+    def clusters_of(path: str, first_cluster: int, length: int, contiguous: bool, is_dir: bool) -> list[int] | None:
+        count = -(-length // vol.cluster)
+        if contiguous:
+            if first_cluster < 2 or first_cluster + count > vol.end:
+                finding("chain", "inconsistent", f"its {count} contiguous cluster(s) from cluster {first_cluster} "
+                                                 f"run outside the cluster heap", path)
+                return None
+            return list(range(first_cluster, first_cluster + count))
+        found, problem = chain(first_cluster, count)
+        if problem:
+            finding("chain", "inconsistent", f"its FAT chain {problem}, after {len(found)} cluster(s)", path)
+            return found
+        if len(found) < count:
+            finding("chain", "inconsistent", f"{len(found)} cluster(s) in its FAT chain, but its DataLength, {length} "
+                                             f"bytes, needs {count}: its end is lost", path)
+        elif len(found) > count:
+            # the chain goes on past what DataLength needs: kept as its own (chkdsk truncates it)
+            more, _ = chain(found[-1], vol.end) if not is_dir else (found, None)
+            finding("chain", "inconsistent", f"its FAT chain goes on past the {count} cluster(s) its DataLength, "
+                                             f"{length} bytes, needs", path)
+            return found[:count] + more[1:]
+        return found
+
+    root_clusters, problem = chain(vol.root_cluster, MAX_DIRECTORY // vol.cluster)
+    if problem:
+        finding("chain", "inconsistent", f"the root directory's FAT chain {problem}", "/")
+    claim("/", root_clusters)
+    root = vol.data(root_clusters)
+    bitmap = None
+    upcase = None
+    for at in range(0, len(root) - 31, 32):
+        kind = root[at]
+        if kind == 0x00:
+            break
+        if kind == 0x81 and bitmap is None:                    # allocation bitmap (the first: TexFAT has two)
+            first_cluster, length = struct.unpack_from("<IQ", root, at + 20)
+            need = -(-vol.clusters // 8)
+            if length < need:
+                finding("bitmap", "inconsistent", f"the allocation bitmap is {length} bytes; {vol.clusters} clusters "
+                                                  f"need {need}")
+            found = clusters_of("(allocation bitmap)", first_cluster, length, False, False)
+            if found:
+                claim("(allocation bitmap)", found)
+                bitmap = vol.data(found)[:need]
+        elif kind == 0x82 and upcase is None:                  # up-case table
+            stored, = struct.unpack_from("<I", root, at + 4)
+            first_cluster, length = struct.unpack_from("<IQ", root, at + 20)
+            found = clusters_of("(up-case table)", first_cluster, length, False, False)
+            if found and length <= 128 << 10:
+                claim("(up-case table)", found)
+                raw = vol.data(found)[:length]
+                if table_checksum(raw) != stored:
+                    finding("upcase", "inconsistent", "the up-case table fails its TableChecksum: names cannot be "
+                                                      "checked against their NameHash")
+                else:
+                    upcase = decode_upcase(raw)
+    if bitmap is None:
+        finding("bitmap", "inconsistent", "no readable allocation bitmap in the root directory")
+        return findings, coverage
+    if upcase is None:
+        coverage["name hashes"] = "not checked (no usable up-case table)"
+
+    # -- the tree
+    entries = 0
+    walked: set[int] = set()
+
+    def walk(path: str, data: bytes, depth: int):
+        nonlocal entries
+        at = 0
+        while at + 32 <= len(data):
+            kind = data[at]
+            if kind == 0x00:
+                return
+            if kind != 0x85:
+                at += 32
+                continue
+            entries += 1
+            if entries > MAX_ENTRIES:
+                return
+            count = data[at + 1]
+            raw = data[at:at + 32 * (count + 1)]
+            where = f"{path.rstrip('/')}/(entry set at directory byte {at})"
+            if not 2 <= count <= 18 or len(raw) < 32 * (count + 1) or raw[32] != 0xC0:
+                finding("entry-set", "inconsistent", f"a File entry with {count} secondary entries and no stream "
+                                                     f"extension after it", where)
+                at += 32
+                continue
+            stream = raw[32:64]
+            flags, name_length, stored_hash = stream[1], stream[3], struct.unpack_from("<H", stream, 4)[0]
+            valid, = struct.unpack_from("<Q", stream, 8)
+            first_cluster, length = struct.unpack_from("<IQ", stream, 20)
+            names = [raw[k:k + 32] for k in range(64, len(raw), 32)]
+            units = [u for s in names if s[0] == 0xC1 for u in struct.unpack_from("<15H", s, 2)][:name_length]
+            name = "".join(chr(u) if not 0xD800 <= u < 0xE000 else "�" for u in units) or "(no name)"
+            child = f"{path.rstrip('/')}/{name}"
+            is_dir = bool(struct.unpack_from("<H", raw, 4)[0] & DIRECTORY)
+            if set_checksum(raw) != struct.unpack_from("<H", raw, 2)[0]:
+                finding("entry-set", "inconsistent", "its directory entry set fails its SetChecksum", child)
+            if -(-name_length // 15) > len([s for s in names if s[0] == 0xC1]) or not name_length:
+                finding("entry-set", "inconsistent", f"its NameLength ({name_length}) needs more File Name entries "
+                                                     f"than the set holds", child)
+            elif upcase is not None and name_hash(units, upcase) != stored_hash:
+                finding("entry-set", "inconsistent", "its NameHash does not match its name up-cased with the "
+                                                     "volume's table", child)
+            if valid > length:
+                finding("entry-set", "inconsistent", f"its ValidDataLength ({valid}) is past its DataLength "
+                                                     f"({length})", child)
+            at += 32 * (count + 1)
+            if not flags & 0x01:                                # AllocationPossible clear: no clusters
+                if first_cluster or length:
+                    finding("entry-set", "inconsistent", f"AllocationPossible is clear but it names cluster "
+                                                         f"{first_cluster} and {length} bytes", child)
+                continue
+            if not length:
+                continue
+            if is_dir and length > MAX_DIRECTORY:
+                finding("chain", "inconsistent", f"a directory of {length} bytes, more than exFAT's 256 MiB: not "
+                                                 f"walked", child)
+                continue
+            found = clusters_of(child, first_cluster, length, bool(flags & 0x02), is_dir)
+            if not found:
+                continue
+            claim(child, found)
+            if is_dir and depth < 64 and first_cluster not in walked:
+                walked.add(first_cluster)
+                walk(child, vol.data(found)[:length], depth + 1)
+
+    log("check-volume: walking the directory tree")
+    walk("/", root, 0)
+    coverage["entry sets walked"] = entries
+    if entries > MAX_ENTRIES:
+        finding("chain", "note", f"more than {MAX_ENTRIES} entry sets: the rest not walked, so the bitmap is not "
+                                 f"compared")
+        return findings, coverage
+    if budget[0] <= 0:
+        finding("chain", "note", "more chain clusters than the volume holds were followed (entries share chains): "
+                                 "the bitmap is not compared")
+        return findings, coverage
+    if cross:
+        coverage["cross-linked clusters"] = cross
+
+    # -- owners against the allocation bitmap
+    def in_use(c: int) -> bool:
+        i = c - 2
+        return bool(bitmap[i // 8] >> (i % 8) & 1) if i // 8 < len(bitmap) else False
+
+    used = sum(bin(b).count("1") for b in bitmap[:vol.clusters // 8]) + sum(
+        1 for c in range(2 + vol.clusters // 8 * 8, vol.end) if in_use(c))
+    coverage["clusters in use (bitmap)"] = used
+    if vol.percent != 0xFF and vol.clusters:
+        percent = used * 100 // vol.clusters
+        coverage["PercentInUse"] = vol.percent
+        if abs(percent - vol.percent) > 1:
+            finding("percent", "note", f"PercentInUse says {vol.percent}%; the allocation bitmap has {percent}% "
+                                       f"({used} of {vol.clusters} clusters): writers do not always keep it current")
+    marked_free: dict[int, list[int]] = {}
+    lost = []
+    for c in range(2, vol.end):
+        if owner[c] and not in_use(c):
+            marked_free.setdefault(owner[c], []).append(c)
+        elif not owner[c] and in_use(c):
+            lost.append(c)
+    for who, found in marked_free.items():
+        finding("bitmap", "inconsistent", f"{len(found)} of its cluster(s) are marked free in the allocation bitmap, "
+                                          f"from cluster {found[0]} (a later write could take them)", owners[who - 1])
+    coverage["clusters in use that nothing reaches"] = len(lost)
+    if lost:
+        runs = []
+        for c in lost:
+            if runs and runs[-1][1] == c:
+                runs[-1][1] = c + 1
+            else:
+                runs.append([c, c + 1])
+        shown = []
+        for start, stop in runs[:MAX_LISTED]:
+            head = vol.read(vol.offset(start), 16)
+            text = "".join(chr(b) if 32 <= b < 127 else "." for b in head)
+            shown.append(f"clusters {start}-{stop - 1} (volume byte {vol.offset(start)}), starting {text!r}")
+        findings.append({"check": "lost", "severity": "inconsistent", "path": None,
+                         "detail": f"{len(lost)} cluster(s) in {len(runs)} run(s) are marked in use in the allocation "
+                                   f"bitmap but no file, directory, bitmap or up-case table reaches them (what chkdsk "
+                                   f"recovers): " + "; ".join(shown)
+                                   + (f"; and {len(runs) - MAX_LISTED} more runs" if len(runs) > MAX_LISTED else "")})
+    for kind, count in listed.items():
+        if count > MAX_LISTED:
+            findings.append({"check": kind, "severity": "note", "path": None,
+                             "detail": f"{count - MAX_LISTED} more like the above not listed"})
+    return findings, coverage

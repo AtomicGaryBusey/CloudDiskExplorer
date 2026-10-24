@@ -3011,6 +3011,32 @@ Windows' own volumes check clean (the FAT16 and FAT32 test volumes, and FSInfo's
 the CFReDS Data Leakage USB stick: a quick-formatted, empty FAT32 file system whose old folders (`fat-orphans`) are in
 free clusters, which this check does not look at. It read the stick's two FATs and boot sectors over HTTP in 1.6 s.
 
+#### On exFAT
+
+On exFAT (`exfatcheck.py`, written from Microsoft's exFAT specification and reading the volume's bytes itself, not
+through the parser it is browsed with), `check-volume` checks, and never repairs:
+
+- the boot region: the boot checksum in sector 11 against sectors 0 to 10, the backup region's (sectors 12 to 23)
+  the same, and the two regions against each other, VolumeFlags and PercentInUse left out as the checksum leaves them
+  out (`boot`);
+- VolumeDirty (not unmounted cleanly) and MediaFailure (`dirty`, notes), and PercentInUse against the allocation
+  bitmap (`percent`, a note: Linux's mkfs.exfat leaves it 0);
+- the up-case table's checksum (`upcase`) and the allocation bitmap's size (`bitmap`);
+- every live directory entry set: its SetChecksum, its NameLength against its File Name entries, its NameHash against
+  the name up-cased with the volume's own table, ValidDataLength not past DataLength, and AllocationPossible against
+  its cluster (`entry-set`);
+- each live file's and folder's clusters: a contiguous run when NoFatChain is set (whose FAT entries the specification
+  leaves undefined, so they are not judged), the FAT chain otherwise, which may not loop, run into a free or bad
+  entry or out of the heap, and must hold the clusters DataLength needs (`chain`);
+- clusters two files share (`cross-link`), a file's clusters the allocation bitmap marks free (`bitmap`: a later write
+  could take them), and clusters the bitmap marks in use that nothing reaches (`lost`, with each run's first bytes);
+- with two FATs (TexFAT), the second against the first (`fat-copies`, a note).
+
+The FAT entries of clusters no file reaches are not judged: the allocation bitmap, not the FAT, says what is free, and
+writers leave old values there. Volumes three writers made check clean: Linux's `mkfs.exfat`, macOS's `newfs_exfat`
+and Windows 11's Format-Volume (`tests/fixtures/make-exfat-macos.sh`, `make-exfat-windows.ps1`), with files written,
+deleted, and fragmented into a FAT chain.
+
 #### On UDF
 
 On UDF, `check-volume` checks what ECMA-167 keeps in more than one place and what the volume says of itself
