@@ -80,6 +80,12 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 30 (2026-10-24; 6 of 6 succeeded, no hallucinations in rounds 21-30, no
+  leaks; check-image ran for the first time; misses now from agents not running offered analyses or hiding
+  columns).** Ranked: 1. (done 2026-10-24: progress every 5 s and batch prefetch) check-image on a remote E01 stuck at
+  chunk 0 for 9.6 min, cancel late. 2. pcap summary: name the POSTs that carry form bodies. 3. usb: why a volume is left
+  unpaired. 4. evtx summaries: event IDs with their providers (104 is log cleared only for Eventlog). 5. the last user
+  to log on (LogonUI, SAM). 6. diff: a constant time offset between two sides' matching files (FAT local, UDF UTC).
 - **The MCP server's real-world round 29 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 7 of 9
   ready-made calls taken, 0 false positives; "No problem" reported for the first time, from mail's index-only rows; the
   burns' caller kept an inference; the quick format quoted with its hedge; pcap's Windows CE user agent used).** Ranked:

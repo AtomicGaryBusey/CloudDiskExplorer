@@ -12,6 +12,7 @@ import io
 import json
 import shutil
 import struct
+import types
 import zipfile
 import zlib
 from pathlib import Path
@@ -389,3 +390,39 @@ def test_a_set_of_segments_inside_an_archive(env, tmp_path):
 
 def test_segment_names_from_a_signed_url_lose_their_query():
     assert cli.scrub("inner:https://h.example/c/e.zip?sv=1&sig=SECRET#/x.E02") .count("SECRET") == 0
+
+
+def test_check_image_says_where_it_is_and_stops_on_cancel(env, monkeypatch):
+    """The cdexp MCP server's round 30: on a remote E01, check-image said "chunk 0 of 1,638,400" for 9.6 minutes, as it
+    spoke only every 5%, and a cancel (which takes effect where a job logs) waited as long. It now speaks at least
+    every 5 s, fetches the chunks ahead in batches, and stops within a chunk of a cancel."""
+    import time as _time
+
+    from cdexp import ops
+
+    image = cli.open_any(str(EWF / "encase6-best.E01"))
+    try:
+        clock = [0.0]
+
+        def monotonic():
+            clock[0] += 6.0                    # every reading 6 s later: progress due at every chunk
+            return clock[0]
+        monkeypatch.setattr(_time, "monotonic", monotonic)
+        fetched = []
+        monkeypatch.setattr(image, "prefetch_ranges", lambda ranges, progress=None: fetched.append(ranges) or 0,
+                            raising=False)
+        said = []
+
+        class Cancelled(BaseException):
+            pass
+
+        def log(message):
+            said.append(message)
+            if len(said) == 4:
+                raise Cancelled()
+        with pytest.raises(Cancelled):
+            ops.run_check_image(image, types.SimpleNamespace(), log)
+        assert len(said) == 4 and all(m.startswith(f"checking chunk {i} of") for i, m in enumerate(said))
+        assert len(fetched) == 1 and fetched[0][0][0] == 0           # the first batch, fetched ahead
+    finally:
+        image.close()

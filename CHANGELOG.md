@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-image: progress that moves, cancel that takes, chunks fetched ahead
+- **Changed:** progress at least every 5 s (and so a GUI job's cancel), and chunks fetched 1,024 at a time ahead of
+  checking them, in parallel on a remote image (the cdexp MCP server's round 30: no progress for 9.6 min).
+
 ### pcap: HTTP exchanges with their bodies
 - **Added:** `http exchange` rows: each HTTP/1.x request and response reassembled from TCP, with each body's size,
   SHA-256, type and a text preview (feature `pcap-http`). The Hacking Case's Hotmail compose POST gives the message.

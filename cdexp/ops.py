@@ -5637,6 +5637,10 @@ def _check_aff(image, log, volumes=None) -> Result:
                   rows, {"txt": as_text, "json": as_json}, summary)
 
 
+PROGRESS_SECONDS = 5           # check-image's progress (and a GUI job's cancel) at least this often
+CHECK_BATCH = 1024             # chunks fetched ahead at once by check-image
+
+
 def run_check_image(disk, opts, log, volumes=None) -> Result:
     """An EnCase (E01) image checked whole: every chunk against its Adler-32, and the media's MD5 and SHA-1, as
     computed from the chunks, against the ones the acquisition stored (see cdexp/ewf.py). With `volumes` (see
@@ -5658,12 +5662,20 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
     total = len(image.chunks)
     step = max(1, total // 20)
     sector = evidence.media.bytes_per_sector
-    began = time.monotonic()
+    began = last_said = time.monotonic()
+    prefetch = getattr(image, "prefetch_ranges", None)
     for i in range(total):
-        if i % step == 0:
-            elapsed = time.monotonic() - began
+        # Progress every 5% and at least every 5 s, which is also where a GUI job's cancel takes effect: on a remote
+        # image 5% can take many minutes (the cdexp MCP server's round 30: "chunk 0 of 1,638,400" for 9.6 min, and a
+        # cancel that waited for the next 5%)
+        now = time.monotonic()
+        if i % step == 0 or now - last_said >= PROGRESS_SECONDS:
+            elapsed = now - began
             left = f", about {_duration(elapsed * (total - i) / i)} left" if i and elapsed > 1 else ""
             log(f"checking chunk {i} of {total} ({100 * i // total}%{left})")
+            last_said = now
+        if prefetch is not None and i % CHECK_BATCH == 0:     # the next chunks in one batch per segment (remote)
+            prefetch([(i * image.chunk_size, CHECK_BATCH * image.chunk_size)])
         try:
             data = image.chunk_data(i)
         except EwfReadError as exc:
