@@ -297,7 +297,7 @@ class ArchiveFS:
                 out.append(("stored name", repr(member.stored)))
         for key, label in (("method", "compression"), ("packed", "packed size"), ("crc32", "CRC-32"),
                            ("encrypted", "encrypted"), ("solid", "solid"), ("mode", "mode"), ("owner", "owner"),
-                           ("host", "made on"), ("comment", "comment"), ("note", "note"), ("caution", "caution"), ("copies", "copies"),
+                           ("host", "made on"), ("time", "times from"), ("comment", "comment"), ("note", "note"), ("caution", "caution"), ("copies", "copies"),
                            ("offset", "data offset"), ("stream_offset", "data offset in the decompressed tar"),
                            ("volumes", "stored"),
                            ("split", "split")):

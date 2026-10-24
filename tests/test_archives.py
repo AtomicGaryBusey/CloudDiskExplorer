@@ -1080,3 +1080,27 @@ def test_a_nested_image_keeps_its_outer_url_redacted(env, server, tmp_path, rang
     assert any(secret in held for held in held_secrets())          # the inner image still names the URL
     server.json("DELETE", f"/api/disks/{inner}", expect=200)
     assert not any(secret in held for held in held_secrets())
+
+
+def test_zip_member_times_say_where_they_come_from():
+    """The cdexp MCP server's round 32: a zip member's MS-DOS time is the writer's local clock (no zone) and was taken
+    for UTC. Info-ZIP's old Unix field (0x5855) is read too; each member says where its time comes from, and the
+    archive counts the members with only an MS-DOS time."""
+    import io
+    import struct
+    import zipfile
+
+    from cdexp.archive import open_archive
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(zipfile.ZipInfo("dos.txt", (2015, 3, 24, 9, 0, 0)), "dos")
+        ux = zipfile.ZipInfo("ux.txt", (2015, 3, 24, 9, 0, 0))
+        ux.extra = struct.pack("<HHII", 0x5855, 8, 1427200000, 1427190000)        # accessed, modified
+        z.writestr(ux, "ux")
+    fs = open_archive(io.BytesIO(buf.getvalue()))
+    found = {m.name: m for m in fs.entries()}
+    assert found["dos.txt"].info["time"].startswith("MS-DOS time: the writer's local clock")
+    assert (found["ux.txt"].mtime, found["ux.txt"].atime) == (1427190000 * 10 ** 9, 1427200000 * 10 ** 9)
+    assert found["ux.txt"].info["time"] == "UTC (the Info-ZIP Unix extra field, 0x5855)"
+    assert "1 member time(s) MS-DOS only" in fs.describe()

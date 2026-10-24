@@ -82,7 +82,7 @@ maintainer's (the project owner's) decision first.
   take, what to build, in what order; researched, not yet tried).
 - **The MCP server's real-world round 32 (2026-10-24; 6 of 6 succeeded, no hallucinations in twelve rounds, no leaks;
   14 ready-made calls offered, 9 taken, 0 false positives).** Ranked: 1. (done 2026-10-24: the request row left out
-  where its exchange row covers it) pcap: each POST listed twice. 2. zip member times: DOS local shown as UTC; read
+  where its exchange row covers it) pcap: each POST listed twice. 2. (done 2026-10-24: 0x5855 read; each member's basis in stat, DOS-only counted) zip member times: DOS local shown as UTC; read
   the UX (0x5855) and extended timestamp (0x5455) extra fields, else say local. 3. browser-history: Chrome keyword rows
   with a stale URL. 4. a volume label two volumes share. 5. system: LogonUI's last logon against the SAM's. 6.
   recycle-bin `purged` null though the contents are gone. 7. logins: btmp's failed logins per user and host. 8. owner

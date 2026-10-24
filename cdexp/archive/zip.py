@@ -5,7 +5,9 @@ whatever the archive's size. Zip64 sizes and offsets, data before the archive (s
 offsets are corrected by the difference) and archive comments are handled. Names are UTF-8 when flagged
 (bit 11) or when they decode as UTF-8 (macOS Archive Utility does not set the flag), otherwise code page 437.
 Times come from the NTFS extra field (0x000A: modified, accessed, created), the Info-ZIP extended timestamp
-(0x5455: modified) or the MS-DOS time, in that order; the MS-DOS time has no time zone and is shown as UTC.
+(0x5455: modified), Info-ZIP's old Unix field (0x5855: accessed and modified) or the MS-DOS time, in that order, all
+UTC but the last: the MS-DOS time is the writer's local clock with no zone, shown as if UTC, and each member's `time`
+(in `stat`) and the archive's description say which.
 
 Stored members are read straight from their bytes; deflate, bzip2, LZMA (method 14) and xz (95) are
 decompressed here; other methods (Deflate64, Zstandard, PPMd, ...) go through libarchive's bsdtar when it is
@@ -200,8 +202,13 @@ class ZipFS(ArchiveFS):
             self.password = self.passwords[0] if self.passwords else None
             self._central = self._central_directory()
 
+    dos_times = 0           # members whose only time is the MS-DOS one (the writer's local clock)
+
     def summary(self) -> str:
         text = "zip archive" + (" (Zip64)" if self.zip64 else "")
+        if self.dos_times:
+            text += (f", {self.dos_times} member time(s) MS-DOS only: the writer's local clock, no zone, shown as if "
+                     f"UTC")
         if self.cd_encryption is not None:
             from .crypto import STRONG_NAMES
 
@@ -336,12 +343,23 @@ class ZipFS(ArchiveFS):
             elif m.mode and not stat.S_ISREG(m.mode) and stat.S_IFMT(m.mode):
                 m.kind = "other"
             m.mtime = dos_time(date, time)
+            # Where the time comes from, as `stat` shows it (the cdexp MCP server's round 32: an MS-DOS time is the
+            # writer's local clock, with no zone, and was taken for UTC)
+            basis = "MS-DOS time: the writer's local clock, no zone recorded (shown as if UTC)"
+            if 0x5855 in fields and len(fields[0x5855]) >= 8:     # Info-ZIP's old Unix field: access, then modified
+                accessed, modified = struct.unpack_from("<II", fields[0x5855], 0)
+                m.mtime, m.atime = modified * 1_000_000_000, accessed * 1_000_000_000
+                basis = "UTC (the Info-ZIP Unix extra field, 0x5855)"
             if 0x5455 in fields and len(fields[0x5455]) >= 5 and fields[0x5455][0] & 1:
                 m.mtime = struct.unpack_from("<i", fields[0x5455], 1)[0] * 1_000_000_000
+                basis = "UTC (the extended timestamp extra field, 0x5455)"
             if 0x000A in fields:
                 times = _ntfs_times(fields[0x000A])
                 if times:
                     m.mtime, m.atime, m.btime = times
+                    basis = "UTC (the NTFS extra field, 0x000A)"
+            m.info["time"] = basis
+            self.dos_times += basis.startswith("MS-DOS")
             out.append(m)
         if len(out) != self.count and not self.split and not getattr(self, "masked_locals", False):
             self.problems.append(f"the end record counts {self.count} members; the directory holds {len(out)}")

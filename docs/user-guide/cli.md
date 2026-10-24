@@ -505,7 +505,10 @@ leading `/` or drive letter is dropped from the path and shown as a note (`store
 When the archive stores one path several times, the last copy (the one an extraction keeps) has the name
 and earlier copies are `NAME;1`, `NAME;2`, ... Directories that have no entry of their own are made up from
 the paths below them. Times are what the archive records: the MS-DOS time of zip and cab members has no
-time zone and is shown as UTC; zip's NTFS extra field and pax records give full precision.
+time zone and is shown as UTC; zip's NTFS extra field and pax records give full precision. A zip member's time is
+taken from its NTFS extra field (0x000a), its extended timestamp (0x5455) or Info-ZIP's old Unix field (0x5855), all
+UTC, before its MS-DOS time, which is the writer's local clock: `stat` says which (`times from`), and the archive's
+description counts the members with only an MS-DOS time.
 
 An archive is evidence too, so its own numbers are checked before they are used (the limits are in
 [SECURITY.md](../../SECURITY.md#parser-faults)). An archive past a limit (a 7z header that decodes to more than
