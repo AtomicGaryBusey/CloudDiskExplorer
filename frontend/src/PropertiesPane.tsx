@@ -1,4 +1,4 @@
-import { Button, Tooltip } from "@fluentui/react-components";
+import { Button, Checkbox, Input, Radio, RadioGroup, Tooltip } from "@fluentui/react-components";
 import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular } from "@fluentui/react-icons";
 import type React from "react";
 import { useEffect, useState } from "react";
@@ -75,12 +75,64 @@ function secondsApart(a: string | null, b: string | null): number | null {
   return Math.abs(Date.parse(a) - Date.parse(b)) / 1000;
 }
 
+/** The zone of record, with a control to set it as `cdexp zone` does: for this volume or every volume of the disk,
+ *  remembered or for this session only; an empty zone clears the examiner's, leaving what the evidence says. */
+function ZoneEditor({ disk, volume, shown, notify, onChanged }: {
+  disk: string; volume: string; shown: string; notify: Props["notify"]; onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [scope, setScope] = useState<"volume" | "disk">("volume");
+  const [save, setSave] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const apply = async (zone: string | null) => {
+    setBusy(true);
+    try {
+      await api.setZone(disk, scope === "volume" ? volume : null, zone, save);
+      notify(zone ? `Zone of record set to ${zone}${save ? "" : " for this session"}; refresh a folder to see its times on it`
+                  : "The examiner's zone cleared; the evidence's own is used again", "success");
+      setOpen(false);
+      onChanged();
+    } catch (e) {
+      notify(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!open) {
+    return (
+      <>
+        {shown}{" "}
+        <Button size="small" appearance="subtle" onClick={() => setOpen(true)}>Set zone…</Button>
+      </>
+    );
+  }
+  return (
+    <div className="zone-editor">
+      <div>{shown}</div>
+      <Input className="mono" size="small" value={text} placeholder="America/Chicago, UTC-05:00 or UTC"
+             aria-label="Zone (cdexp zone ZONE)" onChange={(_, d) => setText(d.value)} />
+      <RadioGroup layout="horizontal" value={scope} onChange={(_, d) => setScope(d.value as "volume" | "disk")}>
+        <Radio value="volume" label="This volume" />
+        <Radio value="disk" label="Every volume of the disk" />
+      </RadioGroup>
+      <Checkbox checked={save} onChange={(_, d) => setSave(!!d.checked)} label="Remember it (otherwise this session only)" />
+      <div>
+        <Button size="small" appearance="primary" disabled={busy || !text.trim()} onClick={() => apply(text.trim())}>Set</Button>{" "}
+        <Button size="small" disabled={busy} onClick={() => apply(null)}>Clear the examiner's zone</Button>{" "}
+        <Button size="small" appearance="subtle" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
 function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Extract<PropertiesTarget, { kind: "entry" }> & {
   notify: Props["notify"];
 }) {
   // Listings carry the indexed fields; the single-entry endpoint adds details read from the volume
   // (the NTFS valid data length). Show the listed entry at once and merge the details when they come.
   const [details, setDetails] = useState<Entry | null>(null);
+  const [reload, setReload] = useState(0);     // bumped after the zone of record changes: the times are read again
   useEffect(() => {
     let current = true;
     setDetails(null);
@@ -93,7 +145,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
     return () => {
       current = false;
     };
-  }, [disk, volume, listed.path, listed.ref, listed.kind]);
+  }, [disk, volume, listed.path, listed.ref, listed.kind, reload]);
   const entry: Entry = details && details.ref === listed.ref ? { ...listed, ...details } : listed;
   const ntfs = volumeInfo?.fs_type === "ntfs";
   const refs = volumeInfo?.fs_type === "refs";
@@ -346,8 +398,11 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify }: Ex
         <Prop
           name="Zone"
           prose
-          value={entry.zone ? `${entry.zone.name} (${entry.zone.source})` : "None set or found"}
-          warn={!entry.zone && entry.local_times ? "FAT records the writer's local time with no zone: UTC is unknown until a zone is set (cdexp zone)" : undefined}
+          value={
+            <ZoneEditor disk={disk} volume={volume} notify={notify} onChanged={() => setReload((n) => n + 1)}
+                        shown={entry.zone ? `${entry.zone.name} (${entry.zone.source})` : "None set or found"} />
+          }
+          warn={!entry.zone && entry.local_times ? "FAT records the writer's local time with no zone: UTC is unknown until a zone is set" : undefined}
         />
       )}
       <Prop name="Created" value={time(entry.btime, "btime", "btime")}

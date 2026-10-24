@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### GUI: set the zone of record from Properties
+- **Added:** Properties' **Set zone…** sets the examiner's zone for a volume or the whole disk, remembered or for the
+  session only, and clears it, as `cdexp zone` does; the times are read again on the new clock.
+
 ### evtx --free: chunks carved from free space
 - **Added:** `evtx --free` (and `free` in the GUI's API; feature `evtx-free`) also reads event log chunks left in
   NTFS and ext free space, those whose header passes its checksum. 507 records on the Data Leakage PC.

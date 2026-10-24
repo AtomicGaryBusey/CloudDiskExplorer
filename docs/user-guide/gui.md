@@ -72,7 +72,7 @@ the address bar, so reloading the tab keeps working, but a new tab or window nee
 | Address bar | A breadcrumb: `DISK / Volume LABEL (FS, SIZE)` and the folders down to the current one |
 | File grid | The folder's contents, or search results |
 | Status bar | Item count, deleted count, and the number and total size of selected items |
-| Properties | Everything the index knows about the selected item, or about the disk on a disk tab |
+| Properties | Everything the index knows about the selected item, or about the disk on a disk tab. Its **Zone** line names the zone of record the times' local clock uses; **Set zone…** sets the examiner's (a tz database name such as `America/Chicago`, an offset such as `UTC-05:00`, or `UTC`) for this volume or every volume of the disk, remembered or for this session only, as `cdexp zone` does, and **Clear the examiner's zone** goes back to what the evidence says. A FAT time, or an exFAT one recorded without an offset, has no UTC until a zone is set |
 | Activities | Index builds, exports, analyses and Azure, AWS and Google Cloud jobs, with progress |
 
 The panes can be resized by dragging the splitters. The theme follows your operating system's light

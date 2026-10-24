@@ -503,6 +503,33 @@ class Sweep:
                     and page.get_by_role("row", name=re.compile("known.txt")).count() > 0
                     and page.get_by_role("row", name=re.compile("frag-a.bin")).count() == 0)
 
+    def step_zone_control(self, page):
+        """Properties' Set zone…: known.txt has a time recorded with no offset, so its UTC is unknown until a zone is
+        set; setting one for this session gives it, and clearing it takes it away again."""
+        self.open_volume(page, "exfat")
+        page.get_by_text("known.txt", exact=True).first.click()
+        page.wait_for_timeout(800)
+        unknown_before = page.get_by_text(re.compile("UTC unknown")).count()
+        page.get_by_role("button", name="Set zone…").click()
+        page.wait_for_timeout(300)
+        page.get_by_label("Zone (cdexp zone ZONE)").fill("America/New_York")
+        page.get_by_text("Remember it (otherwise this session only)").click()      # this session only
+        self.shot(page, "zone-control-editor")
+        page.get_by_role("button", name="Set", exact=True).click()
+        page.wait_for_timeout(1500)
+        self.shot(page, "zone-control-set")
+        self.record("zone-control", "Set zone… sets the zone of record from Properties, and the Zone line names it",
+                    page.get_by_text(re.compile(r"America/New_York \(")).count() > 0)
+        self.record("zone-control", "a time with no recorded offset gets its UTC once a zone is set",
+                    unknown_before > 0 and page.get_by_text(re.compile("UTC unknown")).count() < unknown_before)
+        page.get_by_role("button", name="Set zone…").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("button", name="Clear the examiner's zone").click()
+        page.wait_for_timeout(1500)
+        self.record("zone-control", "clearing the examiner's zone puts the times back",
+                    page.get_by_text(re.compile("UTC unknown")).count() == unknown_before
+                    and page.get_by_text(re.compile(r"America/New_York \(")).count() == 0)
+
     def step_fat_deleted(self, page):
         self.open_volume(page, "fat-win")
         page.get_by_text("A long deleted name.txt", exact=True).first.click()
@@ -921,7 +948,7 @@ class Sweep:
         self.record("clouds", "the Google Cloud view opens on a project it can list (not one without Compute Engine)",
                     not any("Compute Engine" in b and "next project" not in b for b in bars), f"{chosen}; {bars}")
 
-    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "search", "export_dialog", "analyses", "results", "unlocks", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "about"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

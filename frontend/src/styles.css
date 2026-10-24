@@ -621,6 +621,13 @@ body {
 }
 
 /* exFAT: the UTC offset a time was written at, on its own line and wrapped (it can be a sentence) */
+.zone-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
 .zone-note {
   display: block;
   white-space: normal;

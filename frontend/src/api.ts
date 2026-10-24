@@ -501,6 +501,11 @@ export const api = {
   /** With refresh, the server re-reads the source URL and the volume list (e.g. after a CLI unlock). */
   disk: async (name: string, refresh = false) =>
     (await call<DiskInfo>("GET", `/api/disks/${enc(name)}${refresh ? "?refresh=1" : ""}`)).data,
+  /** The examiner's zone of record for one volume, or with volume null every volume of the disk; zone null clears
+   *  it. save=false keeps it for this session only (`cdexp zone`). */
+  setZone: async (disk: string, volume: string | null, zone: string | null, save = true) =>
+    (await call<{ zone: string | null; saved: boolean }>("POST", `/api/disks/${enc(disk)}/zone`, { volume, zone, save }))
+      .data,
   unlock: async (disk: string, volume: string, body: UnlockRequestBody) =>
     (await call<UnlockResult>("POST", `${volBase(disk, volume)}/unlock`, body)).data,
   /** An encrypted Apple disk image (DMG, sparse image, sparse bundle): checked, then saved like `cdexp unlock -v image`. */
