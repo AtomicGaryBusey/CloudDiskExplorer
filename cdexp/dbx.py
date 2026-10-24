@@ -233,6 +233,9 @@ def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: 
         notes.insert(0, "deleted or moved from this folder: only a freed index record is left")
     if fields["xref"]:
         notes.append(f"Xref {fields['xref'][:200]}")
+        if not row.get("newsgroups"):           # "server group:number group2:number": a news post's groups
+            groups = [part.split(":", 1)[0] for part in fields["xref"].split()[1:] if ":" in part]
+            row["newsgroups"] = ", ".join(groups[:64]) or None
     old = row.get("note")
     row.update(orphan=deleted, delivered=times["received"], submitted=times["created"] or row.get("submitted"),
                created=times["created"], modified=times["saved"],

@@ -80,3 +80,12 @@ def test_a_huge_message_is_parsed_only_up_to_the_cap(monkeypatch):
     monkeypatch.setattr(mbox.mailstore, "MAX_RECIPIENTS", 5)
     crowd = b"From - x\nTo: " + ", ".join(f"r{i}@x.example" for i in range(50)).encode() + b"\n\nhi\n"
     assert len(mbox.read(crowd, "f")[0][0]["recipients"]) == 5
+
+
+def test_a_news_post_names_its_groups():
+    """The cdexp MCP server's round 26: a mail-or-news column. A post has a Newsgroups header; mail has none."""
+    post = b"From - x\nNewsgroups: alt.2600.hackerz, alt.test\nSubject: hi\n\nbody\n"
+    (row,), _ = mbox.read(post, "News/alt.2600", False)
+    assert row["newsgroups"] == "alt.2600.hackerz, alt.test"
+    (mail,), _ = mbox.read(PLAIN, "Inbox", False)
+    assert mail["newsgroups"] is None

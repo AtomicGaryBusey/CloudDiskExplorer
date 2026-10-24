@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: mail or news
+- **Added:** `kind` (`mail` or `news`) and `newsgroups` on every `mail` row: a post's Newsgroups header, or the groups
+  an Outlook Express record's Xref names (the cdexp MCP server's round 26: the Hacking Case's stores mix them).
+
 ### mail: a recovered message's lost fields filled from the index
 - **Added:** where a recovered message lost its To line, attachment table or body, the matched Windows Search item
   fills `to`, `cc`, `attachments` and `body_preview`, and the note names what was filled from the index (the cdexp

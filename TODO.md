@@ -80,7 +80,7 @@ maintainer's (the project owner's) decision first.
   after A"). 2. (done 2026-10-23: filled and named in the note) recovered mail's own
   to/attachments empty where the matched Windows.edb item has them. 3. guest clock-set events (Kernel-General 1 and 22) as clock changes in system or
   timezone. 4. (done 2026-10-23, b085890: google-drive names the shadow copies when its databases are deleted).
-  5. mail: a mail-or-news column (Outlook Express stores mix them). 6. smaller: ext-deleted likely_name gaps,
+  5. (done 2026-10-23: kind and newsgroups) mail: a mail-or-news column. 6. smaller: ext-deleted likely_name gaps,
   signature-search ergonomics (ctime filter done 3bb37a7).
 - **The MCP server's real-world round 25 (2026-10-23; through 74b94c0; 6 of 6 succeeded, no hallucinations, no
   leaks, 2,178 s against round 24's 3,986; `explorer` answered the DL PC's "secret" search and the Live File System

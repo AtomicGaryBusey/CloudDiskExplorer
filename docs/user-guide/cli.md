@@ -2134,6 +2134,9 @@ store,user,deleted,folder,orphan,subject,sender,from,...
 /Users/informant/AppData/Local/Microsoft/Outlook/iaman.informant@nist.gov.ost,informant,False,/Root - Mailbox/IPM_SUBTREE/Deleted Items,False,RE: It's me,spy,spy <spy.conspirator@nist.gov>,...
 ```
 
+`kind` is `news` for a newsgroup post (its `Newsgroups` header, or for Outlook Express the groups its `Xref` names,
+in `newsgroups`), else `mail`: Outlook Express keeps newsgroups and mail in the same kind of folder file.
+
 ### lnk
 
 List what shortcut (`.lnk`) files say about their targets.

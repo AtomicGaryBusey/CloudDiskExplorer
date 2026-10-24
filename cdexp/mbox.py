@@ -130,6 +130,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             "body_preview": " ".join(body[:mailstore.PREVIEW * 4].split())[:mailstore.PREVIEW] or None,
             "body": body[:mailstore.MAX_BODY] if bodies else None,
             "offset": offset, "envelope": head.decode("utf-8", "replace").strip()[5:][:200] or None,
+            # A news post names its groups (RFC 5536); a mail message does not
+            "newsgroups": str(msg.get("Newsgroups") or "").strip()[:MAX_HEADER] or None,
             "note": "; ".join(notes) or None}
 
 

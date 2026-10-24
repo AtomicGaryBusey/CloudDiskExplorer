@@ -84,6 +84,8 @@ def test_live_deleted_headers_only_and_unpointed_messages():
     assert "4 bytes are lost" in gone["note"] and "but here" in gone["body"]
     news = by_subject["headers only"]
     assert news["body_format"] is None and "not downloaded" in news["note"] and "Xref news.example" in news["note"]
+    # The cdexp MCP server's round 26: Outlook Express stores mix news and mail; a news post's Xref names its groups
+    assert news["newsgroups"] == "alt.test" and not live.get("newsgroups")
     assert by_subject["no record"]["orphan"] and by_subject["no record"]["body"] == "still here"
     assert any("1 message(s) deleted" in n for n in notes) and any("1 message text(s)" in n for n in notes)
 

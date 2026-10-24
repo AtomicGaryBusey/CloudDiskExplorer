@@ -1943,7 +1943,7 @@ def _simple_result(kind, columns, rows) -> Result:
     return result
 
 
-MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "subject", "sender", "from", "to", "cc", "date",
+MAIL_COLUMNS = ["store", "user", "deleted", "folder", "orphan", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
                 "attachment_count", "body_format", "body_length", "body_preview", "identifier", "note", "body"]
 
@@ -2129,7 +2129,9 @@ def run_mail(session, opts, log) -> Result:
                 header_from = m.get("header_from") or person(m.get("sender"), m.get("sender_address"))
                 attachments = m.get("attachments") or []
                 yield {"store": path, "user": shortcuts.user_of(path), "deleted": bool(deleted),
-                       "folder": m.get("folder"), "orphan": m.get("orphan"), "subject": m.get("subject"),
+                       "folder": m.get("folder"), "orphan": m.get("orphan"),
+                       "kind": "news" if m.get("newsgroups") else "mail", "newsgroups": m.get("newsgroups"),
+                       "subject": m.get("subject"),
                        "sender": m.get("sender"), "from": header_from,
                        "to": m.get("header_to") or addressed("to"), "cc": m.get("header_cc") or addressed("cc"),
                        "date": m.get("header_date_utc"), "recipients": recipients or None,
