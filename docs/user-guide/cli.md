@@ -2333,7 +2333,9 @@ Windows Search's index", and its fields are the index's (sender, recipients, fol
 times, attachments, and the start of its text in `body_preview`); a note counts them (`summary.indexed_only`). On the
 Data Leakage PC that is one, "RE: Last request" from spy, sent 2015-03-24 13:33:45 UTC, indexed from the Inbox ("No
 problem. U can directly deliver storage devices..."), which the OST no longer holds; `search-index` gives all the index
-holds of it. On the Data
+holds of it. The index's Outlook items of other kinds (appointments, contacts, tasks: not messages, which `mail` does
+not list) are counted by kind in another note and `summary.indexed_other`, not compared; the Data Leakage PC's index
+has none (its other Outlook items are folders). On the Data
 Leakage PC, "RE: Good job, buddy." matches item 393, sent at the same 19:19:22.086 UTC: to spy.conspirator@nist.gov,
 with space_and_earth.mp4 (1,814,110 bytes) attached.
 `body_format` says which form the message keeps

@@ -82,7 +82,7 @@ maintainer's (the project owner's) decision first.
   take, what to build, in what order; researched, not yet tried).
 - **The MCP server's real-world round 31 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 11 ready-made
   calls offered, 8 taken, 0 false positives; the HC agent found the Hotmail message through the POST note).** Ranked:
-  1. (done 2026-10-24: `request` and `status` columns) pcap: METHOD path in a column of its own. 2. mail: the search
+  1. (done 2026-10-24: `request` and `status` columns) pcap: METHOD path in a column of its own. 2. (done 2026-10-24: other Outlook kinds counted, not compared; none on the DL PC) mail: the search
   index's items not in the store, of every kind. 3. evtx with a provider filter: say whether the clearing check saw
   every record. 4. text-logs: continuation lines take the previous line's time. 5. browser-history MSHist: the offset
   applied to local-only times. 6. journal: name_taken_by outside lifecycles; file_now by default. 7. exif: degrees,
