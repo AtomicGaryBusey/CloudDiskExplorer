@@ -162,3 +162,18 @@ def test_an_lzma_page_asking_for_a_huge_dictionary_is_an_error(tmp_path):
     disk, _ = _open(tmp_path, data)
     with pytest.raises(aff.AffReadError, match="LZMA"):
         disk.read()
+
+
+def test_an_aff_inside_an_archive(tmp_path, monkeypatch):
+    """inner:ARCHIVE#NAME.aff: the container check refused AFF by name before the AFF reader saw it."""
+    import zipfile
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    data, media = _image()
+    archive = tmp_path / "evidence.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("disk.aff", data)
+    disk = cli.open_any(f"inner:{archive}#/disk.aff")
+    disk.seek(0)
+    assert disk.read() == media

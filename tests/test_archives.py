@@ -938,8 +938,9 @@ def test_gui_opens_an_image_inside_a_saved_disk_without_saving_it(env, server, t
 
 
 def test_formats_not_read_yet_are_refused_by_name_not_read_as_raw():
-    """A VMDK descriptor file (its extents are separate files), AFF, QCOW and VDI are named, not read as raw disks (the
-    cdexp MCP server opened Tracy's VM.vmdk as an empty raw disk before cdexp read sparse VMDKs)."""
+    """A VMDK descriptor file (its extents are separate files), QCOW and VDI are named, not read as raw disks (the
+    cdexp MCP server opened Tracy's VM.vmdk as an empty raw disk before cdexp read sparse VMDKs). AFF is read now:
+    a bare AFF header, with no page size, is an error naming AFF."""
     import io
 
     def header(head: bytes) -> bytes:

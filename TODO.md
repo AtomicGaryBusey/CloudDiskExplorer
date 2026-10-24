@@ -286,7 +286,7 @@ maintainer's (the project owner's) decision first.
   descriptor files with separate extents (twoGbMaxExtentSparse, monolithicFlat, a descriptor beside its `-s001` or
   `-flat` files, as VHD Sets and split images are opened), VMware snapshots (delta disks with a parent chain, like
   differencing VHDs; refused today, never read as zeros), and `allocated` ranges from the grain tables (so
-  `check-disk` can skip unwritten space). AFF, QCOW and VDI are refused by name.
+  `check-disk` can skip unwritten space). QCOW and VDI are refused by name (AFF is read since 2026-10-23).
 - **AFF (Advanced Forensic Format).** 84 files on NIST CFReDS (NPS's iPod and Seed 1 copies among them); AFF4 too.
   AFF1-3 read since 2026-10-23 (`aff.py`; Digital Corpora's NPS AFFs identical to their E01s). NEXT: encrypted AFF
   (seed1.aff: AES-256 with a passphrase, afflib's affkey segment), AFD/AFM, AFF4; check the CFReDS AFFs.

@@ -257,7 +257,7 @@ VMware VMDK sparse extents (monolithicSparse, as VMware Workstation and Fusion m
 streamOptimized of OVA/OVF exports) are read grain by grain, so a VM's disk inside other evidence can be browsed:
 NGDC 2012 Tracy's 12 GiB `VM.vmdk`, read inside an E01 over HTTPS, opens to its Windows volumes and a shadow copy,
 byte for byte as libvmdk reads it. Descriptor-plus-extent VMDKs and snapshot (delta) disks are not read yet, and are
-refused by name rather than read as raw disks (as AFF, QCOW and VDI files are).
+refused by name rather than read as raw disks (as QCOW and VDI files are).
 
 UDF is read by Cloud Disk Explorer's own reader (UDF 1.02-2.60: embedded, fragmented and sparse files,
 deleted entries, metadata partitions, the virtual partitions of burned CD-R/DVD-R/BD-R discs, and the

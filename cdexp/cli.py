@@ -690,8 +690,6 @@ def _unsupported_format(disk) -> str | None:
         return None
     if head.startswith(b"# Disk DescriptorFile"):
         return "a VMware VMDK descriptor (its extents are separate files, which are not read yet)"
-    if head[:8] == b"AFF10\r\n\x00":
-        return "an AFF (Advanced Forensic Format) image"
     if head[:4] == b"QFI\xfb":
         return "a QEMU QCOW image"
     if len(head) >= 0x44 and int.from_bytes(head[0x40:0x44], "little") == 0xBEDA107F:
@@ -702,8 +700,13 @@ def _unsupported_format(disk) -> str | None:
 def _open_container(disk, source: str, opener=None, parent=None, search=()):
     """The disk inside a VHDX or a dynamic/differencing VHD, or None if `disk` is neither. `search`: folders to look
     for a differencing disk's parent in, besides where its locators point (parents:DIR#CHILD)."""
-    from . import vhd, vhdx, vmdk
+    from . import aff, vhd, vhdx, vmdk
 
+    if aff.is_aff(disk):            # an AFF image, wherever it was found (inside an archive too)
+        try:
+            return aff.AffDisk(disk, redact(source) if source.startswith(("http://", "https://")) else source)
+        except aff.AffError as exc:
+            raise ContainerError(f"AFF: {exc}") from None
     unsupported = _unsupported_format(disk)
     if unsupported:
         raise ContainerError(f"{unsupported}: not supported yet; cdexp would read it as a raw disk and find nothing")
