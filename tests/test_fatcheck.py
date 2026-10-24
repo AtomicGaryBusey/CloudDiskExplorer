@@ -197,3 +197,52 @@ def test_a_chain_that_loops_and_garbage(images, tmp_path):
             fatcheck.check(Window(io.BytesIO(bytes(raw)), start))
         except fatcheck.FatCheckError:
             pass
+
+
+def test_entries_sharing_one_long_chain_cost_one_walk(images, tmp_path, monkeypatch):
+    """The commit security review (2026-10-23): 500 root entries pointing at one chain of 30,000 clusters made the walk
+    follow 15 million. The clusters followed are now budgeted at about four times the volume's."""
+    copy, base, fat = _damaged(images, tmp_path, "windel-FAT.vhd")
+    table = fat.table(0)
+    run = [c for c in range(2, fat.end) if table[c] == 0][:30000]
+    for a, b in zip(run, run[1:]):
+        _set(fat, base, a, b)
+    _set(fat, base, run[-1], 0xFFFF)
+    root_at = base + (fat.reserved + fat.fats * fat.fat_sectors) * fat.sector
+    for i in range(500):
+        entry = f"F{i:07d}BIN".encode() + bytes([0x20]) + bytes(14) + struct.pack("<HI", run[0], 30000 * fat.cluster)
+        fat.fh.fh.seek(root_at + i * 32)
+        fat.fh.fh.write(entry)
+    fat.fh.fh.close()
+    followed = []
+    real = fatcheck._chain
+
+    def counting(*args):
+        chain, problem = real(*args)
+        followed.append(len(chain))
+        return chain, problem
+    monkeypatch.setattr(fatcheck, "_chain", counting)
+    findings, _ = _check(copy)
+    assert sum(followed) <= 4 * fat.end + 1024 + 30000
+    assert any("rest of the walk stopped" in f["detail"] for f in findings)
+
+
+def test_a_huge_declared_fat_is_not_read_whole(images):
+    """The commit security review (2026-10-23): the FAT was read at the size the BPB declares. Now only the bytes the
+    volume's clusters need are read, and a FAT size that puts the data area past the volume's end is refused."""
+    raw = bytearray((images / "windel-FAT32-before.vhd").read_bytes())
+    start = _offset(images / "windel-FAT32-before.vhd")
+    image = bytes(raw)
+    reads = []
+
+    class Spy(Window):
+        def read(self, n=-1):
+            reads.append(n)
+            return super().read(n)
+    fat = fatcheck.Fat(Spy(io.BytesIO(image), start))
+    fat.table(0)
+    assert max(reads) <= -(-(-(-fat.end * 32 // 8)) // fat.sector) * fat.sector
+    bigger = bytearray(raw)
+    struct.pack_into("<I", bigger, start + 36, 0x7FFFFFFF)         # BPB_FATSz32
+    with pytest.raises(fatcheck.FatCheckError, match="past the volume's end"):
+        fatcheck.Fat(Window(io.BytesIO(bytes(bigger)), start))

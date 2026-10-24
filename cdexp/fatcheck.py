@@ -23,6 +23,7 @@ from array import array
 
 MAX_CLUSTERS = 1 << 26          # clusters checked at most (FAT32 allows 2^28; arrays of 4 bytes each)
 MAX_ENTRIES = 2_000_000         # directory entries walked
+MAX_DIRECTORY = 2 << 20         # bytes: 65536 entries of 32, FAT's own limit for one directory
 MAX_LISTED = 50                 # findings of one kind listed one by one; the rest counted
 DIRECTORY = 0x10
 
@@ -48,6 +49,8 @@ class Fat:
         self.total = total16 or total32
         root_sectors = (self.root_entries * 32 + self.sector - 1) // self.sector
         self.first_data = self.reserved + self.fats * self.fat_sectors + root_sectors
+        if not self.fat_sectors or self.first_data >= self.total:
+            raise FatCheckError("the BPB's FAT size puts the data area at or past the volume's end")
         self.clusters = (self.total - self.first_data) // self.per_cluster
         self.bits = 12 if self.clusters < 4085 else 16 if self.clusters < 65525 else 32
         self.cluster = self.sector * self.per_cluster
@@ -68,7 +71,10 @@ class Fat:
 
     def table(self, number: int) -> array:
         """FAT `number`'s entries for clusters 0 .. end-1."""
-        raw = self.read((self.reserved + number * self.fat_sectors) * self.sector, self.fat_sectors * self.sector)
+        # Only the bytes the clusters need, whatever FAT size the BPB declares (it comes from the image)
+        need = -(-self.end * self.bits // 8)
+        raw = self.read((self.reserved + number * self.fat_sectors) * self.sector,
+                        min(self.fat_sectors * self.sector, -(-need // self.sector) * self.sector))
         if self.bits == 12:
             out = array("I", bytes(4 * self.end))
             for c in range(min(self.end, len(raw) * 2 // 3)):
@@ -208,6 +214,22 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
 
     entries = 0
     limit = fat.end
+    # Clusters followed in all chains together: about four times the volume's, so entries crafted to share one long
+    # chain cannot make the walk cost entries x chain length. A directory is walked once, however often reached.
+    budget = [4 * fat.end + 1024]
+    walked_dirs: set[int] = set()
+    stopped = []
+
+    def follow(first_cluster: int):
+        if budget[0] <= 0:
+            if not stopped:
+                stopped.append(True)
+                finding("chain", "note", "more chain clusters than the volume holds were followed (entries share "
+                                         "chains): the rest of the walk stopped, so lost chains are not counted")
+            return None, None
+        chain, problem = _chain(fat, first, first_cluster, min(limit, budget[0]))
+        budget[0] -= len(chain)
+        return chain, problem
 
     def directory(path: str, data: bytes):
         """(name, attributes, first cluster, size) of each live entry in a directory's bytes."""
@@ -250,7 +272,9 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
                 if size and not is_dir and listed_ok("empty"):
                     finding("chain", "inconsistent", f"{size} bytes with no first cluster", child)
                 continue
-            chain, problem = _chain(fat, first, first_cluster, limit)
+            chain, problem = follow(first_cluster)
+            if chain is None:
+                return
             claim(child, chain)
             need = -(-size // fat.cluster) if not is_dir else None
             if problem and listed_ok("chain"):
@@ -263,7 +287,12 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             elif need is not None and len(chain) > need and listed_ok("long"):
                 finding("chain", "inconsistent", f"{len(chain)} cluster(s) in its chain, {len(chain) - need} more "
                                                  f"than its size, {size} bytes, needs", child)
-            if is_dir and not problem and depth < 64:
+            if is_dir and not problem and depth < 64 and first_cluster not in walked_dirs:
+                walked_dirs.add(first_cluster)
+                if len(chain) * fat.cluster > MAX_DIRECTORY:
+                    finding("chain", "inconsistent", f"a directory of {len(chain)} clusters, more than FAT's "
+                                                     f"{MAX_DIRECTORY} bytes for one: not walked", child)
+                    continue
                 walk(child, b"".join(fat.read(fat.offset(c), fat.cluster) for c in chain), depth + 1)
 
     if fat.bits == 32:
@@ -279,6 +308,8 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     coverage["entries walked"] = entries
     if cross:
         coverage["cross-linked clusters"] = cross
+    if stopped:
+        return findings, coverage
     if entries > MAX_ENTRIES:
         finding("chain", "note", f"more than {MAX_ENTRIES} directory entries: the rest not walked, so lost chains "
                                  f"are not counted")
