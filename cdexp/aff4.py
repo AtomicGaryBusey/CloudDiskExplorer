@@ -982,6 +982,20 @@ class Aff4Disk(_Streams, io.RawIOBase):
                 total += c.fh.prefetch_ranges(spans, progress) or 0
         return total
 
+    def unread_sectors(self, offset: int, length: int) -> list[tuple[int, int]]:
+        """(first sector, count) ranges in [offset, offset + length) the map lays over aff4:UnreadableData: what the
+        acquisition could not read."""
+        if not isinstance(self.data, _Map):
+            return []
+        offset, length = max(0, offset), max(0, min(length, self.size - max(0, offset)))
+        out, at = [], offset
+        for stream, _, n in self.data.pieces(offset, length):
+            if isinstance(stream, _Symbolic) and stream.pattern == b"UNREADABLEDATA":
+                first = at // self.sector_size
+                out.append((first, -(-(at + n) // self.sector_size) - first))
+            at += n
+        return out
+
     def readable(self):
         return True
 

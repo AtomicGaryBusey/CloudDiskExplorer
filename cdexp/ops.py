@@ -3463,11 +3463,30 @@ def run_owner(session, opts, log) -> Result:
     table = owner.build(volume, session.index, log)
     result = Result("owner", [(c, c.replace("_", " ")) for c in OWNER_COLUMNS], [], {})
 
+    unread = getattr(session.disk, "unread_sectors", None) if volume.is_contiguous else None
+
+    def unread_note(value: int) -> str | None:
+        """When the disk image says its acquisition could not read the bytes at this offset (EWF's error2, AFF's
+        missing pages, AFF4's aff4:UnreadableData; the cdexp MCP server's round 33)."""
+        try:
+            ranges = unread(volume.offset + value, 1) if unread else []
+        except Exception:
+            return None
+        if not ranges:
+            return None
+        first, count = ranges[0]
+        where = f"sector {first}" if count == 1 else f"sectors {first} to {first + count - 1}"
+        return (f"in a range not read (read error): the acquisition could not read disk {where}, so the image's "
+                f"bytes here are not the disk's")
+
     def rows():
         for value in wanted:
             found = owner.lookup(volume, session.index, table, value)
             base = {"offset": value, "disk_offset": volume.offset + value if volume.is_contiguous else None,
                     "cluster": clusters.get(value)}
+            extra = unread_note(value)
+            if extra:
+                found = {**found, "note": "; ".join(filter(None, [extra, found["note"]]))}
             if not found["owners"]:
                 yield {**{c: None for c in OWNER_COLUMNS[3:-1]}, **base, "note": found["note"]}
             for item in found["owners"]:

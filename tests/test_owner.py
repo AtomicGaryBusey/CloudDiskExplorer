@@ -261,3 +261,37 @@ def test_doc_meta_names_who_holds_a_deleted_documents_clusters_now(env, tmp_path
     cli.main(["doc-meta", str(image), "/staging/stale.bin", "--format", "json"])
     (row,) = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
     assert row["deleted"] and "its clusters held now by /extended.bin" in row["note"]
+
+
+def test_an_offset_the_acquisition_could_not_read_is_said_to_be(env, tmp_path, capsys, monkeypatch):
+    """The cdexp MCP server's round 33: an offset in a range the disk image says was not read (EWF's error2, AFF's
+    missing pages, AFF4's UnreadableData) says so, whether or not a file's data is there."""
+    image = _image(tmp_path, "exfat.img.gz")
+    session = _session(image)
+    _, runs, unit = files.open_entry(session.volume, session.index.lookup("/frag-a.bin"))
+    inside = runs[0][0] * unit + 7
+    kind = type(session.disk)
+    session.close()
+    bad = inside // 512
+    monkeypatch.setattr(kind, "unread_sectors", lambda self, offset, length: [(bad, 4)]
+                        if offset < (bad + 4) * 512 and offset + length > bad * 512 else [], raising=False)
+    rows = _rows(capsys, image, inside, "0x100")
+    assert rows[0]["path"] == "/frag-a.bin"
+    assert rows[0]["note"].startswith(f"in a range not read (read error): the acquisition could not read disk sectors "
+                                      f"{bad} to {bad + 3}")
+    assert not (rows[1]["note"] or "").startswith("in a range not read")
+
+
+def test_aff4_names_its_unreadable_ranges(tmp_path):
+    """make-aff4.py lays aff4:UnreadableData over disk bytes 800000 to 802999: sectors 1562 to 1568."""
+    import tarfile
+
+    from cdexp import aff4
+
+    with tarfile.open(FIXTURES / "aff4-sets.tar.gz") as tar:
+        tar.extract("zlib.aff4", tmp_path, filter="data")
+    disk = aff4.Aff4Disk(open(tmp_path / "zlib.aff4", "rb"), "zlib.aff4")
+    assert disk.unread_sectors(800000 + 100, 1) == [(1562, 1)]
+    assert disk.unread_sectors(799000, 5000) == [(1562, 7)]
+    assert disk.unread_sectors(0, 4096) == [] and disk.unread_sectors(600000, 100) == []    # data, a symbolic 61
+    disk.close()

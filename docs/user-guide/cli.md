@@ -2716,6 +2716,11 @@ bitmap; a write-once disc (a VAT) keeps none, so a recorded block no current ent
 version of a file or directory, which [`udf-history`](#udf-history) lists, and where it holds a descriptor, that is
 named (an earlier session's Virtual Allocation Table file entry: the Data Leakage CD keeps eight).
 
+When the disk image records that its acquisition could not read the bytes at an offset (an E01's error2 ranges, an
+AFF file's missing pages, an AFF4 map's `aff4:UnreadableData`), the note starts by saying so: `in a range not read
+(read error): the acquisition could not read disk sector 321, so the image's bytes here are not the disk's`, whether
+or not a file's data is there. On the Data Leakage case's RM#3 E01, its 16 unread sectors are named this way.
+
 Deleted entries are listed too, beside the live file that now has their clusters when there is one. A deleted FAT or
 exFAT file whose clusters are in use again is placed as its directory entry gives it (`claimed`: its first cluster
 and size, contiguous, since deleting it freed its FAT chain), so such an offset names both the deleted file and the

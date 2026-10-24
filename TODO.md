@@ -90,6 +90,12 @@ maintainer's (the project owner's) decision first.
   with a stale URL. 4. (done 2026-10-24: usb's label_shared_with and a note; DL PC IAMAN $_@) a volume label two volumes share. 5. (done 2026-10-24: last_logon.sam and a note; DL PC 6,012 s apart) system: LogonUI's last logon against the SAM's. 6. (done 2026-10-24: inferred from $R for $I records)
   recycle-bin `purged` null though the contents are gone. 7. (done 2026-10-24: summary.failed_logins and a note; webserver root x1298) logins: btmp's failed logins per user and host. 8. (done 2026-10-24: descriptors by tag, earlier VATs; doc-meta's created_after_last_save) owner
   on UDF: name UDF's structures; doc-meta: created after the last save.
+- **The MCP server's real-world round 33 (2026-10-24; 6 of 6 succeeded, no invented facts, no leaks; every round-32
+  answer it used read correctly).** 1. (done 2026-10-24: EWF, AFF and AFF4 unread ranges; RM#3's) owner: an offset in a
+  range not read says "in a range not read (read error)". 2. journal: took_name_of null on a Windows 10 Chrome
+  .crdownload rename pair; check the 60 s / same-folder rule against it. 3. text-logs: continuation rows take the
+  previous line's time; mark it (time_from: "previous line"). Also asked: ext volume metadata's free block count and
+  block size; and whether an IMAPI2 Live File System write leaves DAT/FIL/POST#####.tmp in Temp (needs a recorder).
 - **The MCP server's real-world round 31 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 11 ready-made
   calls offered, 8 taken, 0 false positives; the HC agent found the Hotmail message through the POST note).** Ranked:
   1. (done 2026-10-24: `request` and `status` columns) pcap: METHOD path in a column of its own. 2. (done 2026-10-24: other Outlook kinds counted, not compared; none on the DL PC; and search-index's on_volume, DL PC 29 gone) mail: the search
