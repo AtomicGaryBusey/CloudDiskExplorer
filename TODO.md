@@ -44,7 +44,8 @@ maintainer's (the project owner's) decision first.
   Each an on-demand route listed in `/api/info` `features`, never run at index time. Done: find filters, time zone,
   registry keys, open-inner, accounts (SAM) and network, per-entry exFAT offsets and a find filter, raw read-only
   reads at a disk or volume offset (`read`, `bytes`, `raw-ticket`) and a file system at an offset (`at:OFFSET`)
-  (2026-10-21; unlocking an encrypted volume found at an offset is not done), volume metadata (`volinfo`, nine
+  (2026-10-21; unlocking an encrypted volume found at an offset done 2026-10-24: `unlock -v at:OFFSET`, CLI and API;
+  the GUI's own unlock dialog is offered only for the partitions it lists), volume metadata (`volinfo`, nine
   file systems; NTFS's serial checked only against the boot sector's bytes, not yet against Windows' own `vol`).
   Deleted FAT entries, orphaned FAT directories (`fat-orphans`) and UDF deleted FIDs (already listed) done
   2026-10-21; lost directories in allocated clusters (chkdsk's FOUND.000) done 2026-10-24 (`check-volume`'s `lost-directory`); directories past their first cluster done 2026-10-24 (the free directory-like clusters after a full first

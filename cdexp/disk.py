@@ -1028,8 +1028,8 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
         vol = volume_at(disk, label)
         kind = probe(vol)
         if kind and kind.endswith(":locked"):
-            raise KeyError(f"volume {label} is {vol.encryption}-encrypted; a volume found at an offset cannot be "
-                           f"unlocked yet (only the partitions `info` lists)")
+            raise KeyError(f"volume {label} is {vol.encryption}-encrypted and locked: unlock it with "
+                           f"`cdexp unlock DISK -v {label}` and its key")
         return vol
 
     if label == "auto":

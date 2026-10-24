@@ -7,6 +7,7 @@ BitLocker is covered by tests/test_fvefix.py and by the Azure integration runs (
 import gzip
 import hashlib
 import io
+import json
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from cdexp import files, index
 from cdexp.blob import RemoteDisk
 from cdexp.disk import UnlockError, get_volume, volumes, detect_encryption, unlock
 import fixturecopy
+from test_gui import env, server  # noqa: F401 (fixtures)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PASSPHRASE = "azvhd-test-passphrase"
@@ -59,3 +61,38 @@ def test_unlock_index_and_extract(luks_image, range_server, tmp_path):
         entry = idx.lookup("/" + name)
         out = io.BytesIO()
         assert files.extract(vol, disk, entry, out)["sha256"] == digest
+
+
+def test_an_encrypted_volume_found_at_an_offset_is_unlocked(luks_image, tmp_path, env, capsysbinary):  # noqa: F811
+    """A LUKS volume with no partition table naming it, read at its offset (at:OFFSET): `unlock -v at:OFFSET` saves
+    its key, and the volume opens with it (TODO: "unlocking an encrypted volume found at an offset is not done")."""
+    from cdexp import cli
+
+    disk = tmp_path / "offset.img"
+    disk.write_bytes(bytes(range(256)) * 256 + luks_image.read_bytes())        # 64 KiB first, no partition table
+    with pytest.raises(KeyError, match="luks-encrypted and locked: unlock it with `cdexp unlock DISK -v at:65536`"):
+        get_volume(cli.open_any(str(disk)), "at:65536")
+    with pytest.raises(SystemExit, match="could not unlock volume at:65536: No valid keyslot found"):
+        cli.main(["unlock", str(disk), "-v", "at:65536", "--passphrase", "wrong"])
+    with pytest.raises(SystemExit, match="does not fit"):
+        cli.main(["unlock", str(disk), "-v", f"at:{disk.stat().st_size}", "--passphrase", PASSPHRASE])
+    cli.main(["unlock", str(disk), "-v", "at:65536", "--passphrase", PASSPHRASE])
+    assert b"unlocked luks volume at:65536: ext inside" in capsysbinary.readouterr().err
+    expected = dict(line.split()[::-1] for line in (FIXTURES / "luks2.sha256").read_text(encoding="utf-8").splitlines())
+    cli.main(["cat", str(disk), "-v", "at:65536", "/luks-known.txt"])
+    assert hashlib.sha256(capsysbinary.readouterr().out).hexdigest() == expected["luks-known.txt"]
+
+
+def test_gui_unlocks_a_volume_at_an_offset(luks_image, tmp_path, env, server):  # noqa: F811
+    from test_gui import vol_url
+
+    disk = tmp_path / "offset.img"
+    disk.write_bytes(bytes(65536) + luks_image.read_bytes())
+    server.json("POST", "/api/disks", {"name": "atluks", "url": str(disk)}, expect=201)
+    route = vol_url("atluks", "at:65536", "unlock")
+    assert server.json("POST", route, {"passphrase": "wrong"}, expect=422)["code"] == "bad_key"
+    server.json("POST", route, {"passphrase": PASSPHRASE}, expect=200)
+    job = server.json("POST", vol_url("atluks", "at:65536", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    listed = server.json("GET", vol_url("atluks", "at:65536", "ls", path="/"))
+    assert "luks-known.txt" in json.dumps(listed)

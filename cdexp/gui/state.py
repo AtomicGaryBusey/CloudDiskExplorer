@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 from .. import cli
 from ..blob import RemoteDisk
-from ..disk import read_detached_header, UnlockError, detect_encryption, detect_filesystem, encryption_of, resolve_key, open_source, read_footer, unlock, volumes
+from ..disk import read_detached_header, UnlockError, detect_encryption, detect_filesystem, encryption_of, resolve_key, open_source, read_footer, unlock, volume_at, volumes
 from ..index import SCHEMA, Index
 from .. import seeking
 
@@ -651,6 +651,11 @@ class DiskState:
             view = DiskView(self.disk)
             all_vols = volumes(view, detect=False)
             vol = next((v for v in all_vols if v.label == label), None)
+            if vol is None and label.startswith("at:"):     # an encrypted volume found at an offset
+                try:
+                    vol = volume_at(view, label)
+                except KeyError as exc:
+                    raise ApiError(404, exc.args[0], "no_volume") from None
             if vol is None:
                 raise ApiError(404, f"no volume {label!r}", "no_volume")
             vol.encryption, extra = encryption_of(vol, all_vols)
@@ -680,7 +685,8 @@ class DiskState:
                 # Several candidates (every ADE key in a vault): try each on a fresh volume object.
                 key = None
                 for candidate in got:
-                    trial = next(v for v in volumes(view, detect=False) if v.label == label)
+                    trial = volume_at(view, label) if label.startswith("at:") else \
+                        next(v for v in volumes(view, detect=False) if v.label == label)
                     trial.encryption = vol.encryption
                     try:
                         unlock(trial, resolve_key(all_vols, {**candidate, **extra}))

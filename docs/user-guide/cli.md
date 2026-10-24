@@ -340,7 +340,8 @@ index. Every command that takes `-v` accepts it, including `@vssN` after it; the
 any volume. Find the offset with [`read`](#read) (a boot sector, a superblock) or another tool.
 
 A label that does not fit the disk, or a place where no file system is recognized, is refused with the reason. An
-encrypted volume found this way cannot be unlocked yet: [`unlock`](#unlock) takes the partitions `info` lists.
+encrypted volume (BitLocker or LUKS) found this way is unlocked like a partition: `cdexp unlock DISK -v at:OFFSET`
+with its key (and the API's volume `unlock` route with `at:OFFSET` as the label); the key is saved under that label.
 
 #### Storage Spaces
 

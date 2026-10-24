@@ -3316,6 +3316,13 @@ def cmd_unlock(args):
                          f"`cdexp unlock {shown} -v {IMAGE_LABEL}`")
     vols = {v.label: v for v in volumes(disk, detect=False)}
     vol = vols.get(args.volume)
+    if vol is None and args.volume.startswith("at:"):     # an encrypted volume found at an offset (at:OFFSET[:SIZE])
+        from .disk import volume_at
+
+        try:
+            vol = vols[args.volume] = volume_at(disk, args.volume)
+        except KeyError as exc:
+            raise SystemExit(exc.args[0])
     if vol is None:
         raise SystemExit(f"no volume {args.volume!r}; available: {', '.join(map(_printable, vols))}")
     if (vol.tree or "").startswith("archive:"):
@@ -3370,7 +3377,12 @@ def cmd_unlock(args):
             from .disk import volumes as list_volumes
 
             for secret, tags, candidate in vault_candidates(args.vault, vol.encryption):
-                trial = {v.label: v for v in list_volumes(disk, detect=False)}[args.volume]
+                if args.volume.startswith("at:"):
+                    from .disk import volume_at
+
+                    trial = volume_at(disk, args.volume)
+                else:
+                    trial = {v.label: v for v in list_volumes(disk, detect=False)}[args.volume]
                 trial.encryption = vol.encryption
                 try:
                     unlock(trial, resolve_key(list(vols.values()), {**candidate, **({"detached_header": header_ref} if header_ref else {})}))
