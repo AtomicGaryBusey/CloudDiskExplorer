@@ -89,7 +89,7 @@ tools.
 | [`read`](#read) | Raw bytes at a byte offset of the disk or of a volume, read-only; a hex dump on a terminal | no |
 | [`cp`](#cp) | Extract files with MD5, SHA-1 and SHA-256 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
-| [`check-image`](#check-image) | EnCase (E01) images: check every chunk, and the MD5 and SHA-1 against the ones stored at acquisition | no |
+| [`check-image`](#check-image) | EnCase (E01) and AFF images: check every chunk or page, and the stored hashes | no |
 | [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation | yes |
 | [`check-archive`](#check-archive) | Read every member of an archive and check it against the archive's CRC-32s and checksums | no |
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
@@ -536,6 +536,22 @@ cdexp tree game-disk.d64
 # /
 # ├── GONE (deleted)
 # └── README
+```
+
+### AFF images
+
+An AFF image (the Advanced Forensic Format of afflib and `aimage`, AFF1 to AFF3: one `.aff` file) is opened as the
+disk inside it, page by page (16 MiB each, usually), so only the pages a read touches are fetched; a page is stored,
+zlib- or LZMA-compressed, or recorded as all zeros. `info` and the GUI show what the acquisition recorded (device,
+serial number, date, command) and the stored MD5, SHA-1 and SHA-256; `check-image` reads every page and compares
+them. A page the file does not hold reads as zeros and is named. Encrypted AFF files (afflib's AES-256: segments
+named `.../aes256`, as in Digital Corpora's `seed1.aff`) are refused by name; AFD folders, AFM and AFF4 are not
+read. Checked on Digital Corpora's NPS images: `ntfs1-gen0.aff`, `ntfs1-gen1.aff` and `ipod_nano_virgin.aff` are
+identical byte for byte to the E01 copies beside them, and match their own stored hashes.
+
+```sh
+cdexp info ipod_nano_virgin.aff          # the device, the acquisition, the stored hashes
+cdexp check-image ipod_nano_virgin.aff   # every page, and MD5, SHA-1, SHA-256 against the stored ones
 ```
 
 ### EnCase images (E01)
@@ -3314,7 +3330,8 @@ an Azure Disk Encryption Linux data disk.
 ### check-image
 
 Check an EnCase (E01) image whole: read every chunk, check its checksum, and compare the MD5 and SHA-1 of
-the media with the ones stored when the image was made.
+the media with the ones stored when the image was made. For an AFF image: every page is decompressed, and the MD5,
+SHA-1 and SHA-256 are compared with the stored ones; a page the file does not hold is a finding.
 
 ```
 cdexp check-image [--json] DISK

@@ -298,11 +298,13 @@ def open_any(source: str, keys: dict | None = None):
             disk.close()
             raise SystemExit(f"inner: {exc}")
         if inner is None:
-            from . import ewf, udif
+            from . import aff, ewf, udif
 
             disk = _decrypted(disk, password)
             if ewf.is_ewf(disk):
                 inner = _open_ewf(source, disk, nested=True)
+            elif aff.is_aff(disk):
+                inner = _open_aff(source, disk)
             elif udif.is_udif(disk):
                 try:
                     inner = udif.UdifDisk(disk)
@@ -360,6 +362,10 @@ def open_any(source: str, keys: dict | None = None):
 
         if not found and ewf.is_ewf(disk):   # an EnCase image: the disk is inside its segment files
             return _open_ewf(source, disk)
+        from . import aff
+
+        if not found and aff.is_aff(disk):   # an AFF image: the disk is in its pages
+            return _open_aff(source, disk)
     from . import udif, vhdset
 
     if vhdset.is_vhd_set(disk):   # a Hyper-V VHD Set: the disk is in the .avhdx it names, beside it
@@ -465,6 +471,17 @@ def _open_ewf(source: str, first, nested: bool = False):
         raise SystemExit(f"E01: {exc}")
 
 
+def _open_aff(source: str, fh):
+    """The disk inside an AFF file open as `fh`."""
+    from . import aff
+
+    try:
+        return aff.AffDisk(fh, redact(source) if source.startswith(("http://", "https://")) else source)
+    except (aff.AffError, OSError) as exc:
+        fh.close()
+        raise SystemExit(f"AFF: {exc}")
+
+
 def _open_floppy(disk):
     """The sectors inside an ImageDisk (.imd) or Teledisk (.td0) floppy image, or `disk` itself."""
     from . import floppy
@@ -546,6 +563,21 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
     if snapshots is not None:
         return [("snapshot", f"{s.id}, {_time(s.created) if s.created is not None else 'time unknown'}, in {s.file}")
                 for s in snapshots]
+    aff = getattr(disk, "aff_evidence", None)
+    if aff is not None:     # an AFF image: what aimage recorded, and the hashes it stored
+        lines = [(label, str(aff[key])) for key, label in (
+            ("device_model", "device"), ("device_manufacturer", "manufacturer"), ("device_sn", "serial number"),
+            ("acquisition_date", "acquired"), ("acquisition_commandline", "command"), ("creator", "made by"),
+            ("afflib_version", "afflib version"), ("case_num", "case number")) if aff.get(key)]
+        lines.append(("pages", f"{aff['pages']} of {disk.page_size} bytes, in {aff['segments']} segments"))
+        if disk.missing:
+            lines.append(("not in the file", f"{len(disk.missing)} page(s), read as zeros: "
+                                             + ", ".join(str(n) for n in disk.missing[:MAX_ERROR_RANGES])))
+        if aff.get("bad_sectors"):
+            lines.append(("bad sectors", f"{aff['bad_sectors']} could not be read when the image was made"))
+        for key, label in (("md5", "stored MD5"), ("sha1", "stored SHA-1"), ("sha256", "stored SHA-256")):
+            lines.append((label, aff.get(key) or "none"))
+        return [(k, _printable(v)) for k, v in lines]
     evidence = getattr(disk, "evidence", None)
     if evidence is None:
         return []

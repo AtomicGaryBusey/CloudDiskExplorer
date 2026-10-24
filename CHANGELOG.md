@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### AFF images
+- **Added:** AFF images (`.aff`, afflib and aimage) open as the disk inside, page by page (stored, zlib, LZMA or all
+  zeros); `info` shows the acquisition and stored hashes, and `check-image` verifies MD5, SHA-1 and SHA-256.
+  Digital Corpora's NPS AFF images read identically to their E01 copies. Encrypted AFF is refused by name.
+
 ### f2fs-deleted: deleted files from F2FS's log
 - **Added:** `f2fs-deleted` (CLI and GUI) reads the segment summary area and every node segment, and lists files
   whose inode copies are no longer live: deleted ones (node ID free, or another file's now) with their own names,

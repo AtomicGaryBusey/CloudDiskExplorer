@@ -243,6 +243,11 @@ and compares the MD5 and SHA-1 with the stored ones. Checked on Nordvik et al.'s
 in all): the MD5 and SHA-1 of each matched the stored ones. Not yet: logical evidence files (L01) and EWF2
 (`.Ex01`), which are refused by name.
 
+AFF images (`.aff`, afflib and `aimage`): the disk is read page by page, each page stored, zlib- or LZMA-compressed
+or all zeros; `info` shows the acquisition and the stored MD5, SHA-1 and SHA-256, and `check-image` compares them.
+Checked on Digital Corpora's NPS AFF images against the E01 copies beside them (identical). Encrypted AFF files are
+refused by name; AFD, AFM and AFF4 are not read.
+
 ```sh
 cdexp info case.E01                                   # the case details, and .E02 ... found beside it
 cdexp check-image case.E01                            # every chunk checked; MD5 and SHA-1 against the stored ones
@@ -514,6 +519,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   `cdexp/vhd.py`), both published by Microsoft for implementers.
 - Apple's UDIF layout (koly trailer, blkx/mish chunk tables) as documented by libyal's libmodi
   ("Mac OS disk image formats") and Apple's `hdiutil(1)`; Apple Data Compression (ADC).
+- AFF images (`cdexp/aff.py`, written from these): **Simson Garfinkel**'s description of the format ("AFF: A New
+  Format for Storing Hard Drive Images", Communications of the ACM 49(2), 2006) and afflib's documentation of its
+  segments. `tests/fixtures/ntfs1-gen0.aff` is Digital Corpora's (NPS's nps-2009-ntfs1 set, made by `aimage`).
 - EnCase images (`cdexp/ewf.py`, written from it): **Joachim Metz**'s "Expert Witness Compression Format (EWF)"
   documentation in [libewf](https://github.com/libyal/libewf) (GFDL 1.3). The test images in `tests/fixtures/ewf/`
   were made with libewf's `ewfacquire` and checked with its `ewfverify` (LGPL-3.0), run only to make and check
@@ -707,7 +715,7 @@ published, thanks to the people who build, curate and share it. Thank you.
 | String Search, V1.1 | NIST | Raw images, read as published |
 | Mobile Device Images | NIST | Android chip-offs: phone time zones, and an HTC partition chain, a ZTE GPT and an F2FS userdata that Cloud Disk Explorer misread or could not name |
 | DCFL; Basic Mac Image; Russian Tea Room; ASB Image, DD, E01 | NIST | In the test pass (raw, E01 and split images) |
-| NPS 2008 iPod0; NPS 2009 iPod160 | Digital Corpora | Apple partition maps with 4,096-byte blocks, an MBR on 4,096-byte sectors that was read as an empty FAT volume, and a TrueCrypt container (backlogged); the AFF copy is not read yet |
+| NPS 2008 iPod0; NPS 2009 iPod160 | Digital Corpora | Apple partition maps with 4,096-byte blocks, an MBR on 4,096-byte sectors that was read as an empty FAT volume, and a TrueCrypt container (backlogged); its AFF copy (`ipod_classic_160gb_reboot1.aff`) opens since 2026-10-23: 60.9 GiB acquired, 163,840 bad sectors, no stored hashes |
 | NPS 2011 Drug Traffic Scenario | Digital Corpora | Eighteen shadow copies that exposed three bugs in dissect's VSS reader (reported upstream) |
 | 2012 National Gallery DC Scenario | Digital Corpora | 57 images of phones, tablets, an exFAT drive and a home PC over two weeks, with the iPhone's and the tablet's time zones; two corrupt tablet images (as the scenario's own FTK Imager reports say), logical `.L01` files (not read yet) and Android tablet volumes still to be understood; the exFAT drive's Windows 7 `$I` Recycle Bin files are test fixtures of the `recycle-bin` parser |
 | NPS 2008 Seed 1 | Digital Corpora | A partition wiped with Gutmann patterns, interrupted part way; the AFF copy is not read yet |

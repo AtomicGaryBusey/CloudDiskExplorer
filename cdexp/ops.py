@@ -4874,6 +4874,68 @@ def _duration(seconds: float) -> str:
     return f"{seconds / 3600:.1f} h"
 
 
+def _check_aff(image, log, volumes=None) -> Result:
+    """An AFF image checked whole: every page decompressed, and the MD5, SHA-1 and SHA-256 of the media against the
+    ones aimage stored (see cdexp/aff.py)."""
+    import hashlib
+
+    from .aff import AffReadError
+
+    hashes = {"md5": hashlib.md5(), "sha1": hashlib.sha1(), "sha256": hashlib.sha256()}
+    rows, damaged = [], 0
+    total = -(-image.size // image.page_size)
+    step = max(1, total // 20)
+    for n in range(total):
+        if n % step == 0:
+            log(f"checking page {n} of {total} ({100 * n // total}%)")
+        try:
+            data = image.page(n)
+        except AffReadError as exc:
+            damaged += 1
+            data = bytes(min(image.page_size, image.size - n * image.page_size))
+            rows.append({"offset": n * image.page_size, "length": len(data), "what": f"damaged page: {exc}",
+                         "finding": True})
+        for h in hashes.values():
+            h.update(data)
+    for n in image.missing:
+        rows.append({"offset": n * image.page_size, "length": min(image.page_size, image.size - n * image.page_size),
+                     "finding": True, "what": f"page {n} is not in the file (read as zeros)"})
+    evidence = image.aff_evidence
+    verdicts, computed = {}, {k: h.hexdigest() for k, h in hashes.items()}
+    for name, value in computed.items():
+        stored = evidence.get(name)
+        verdicts[name] = ("not stored in the image" if not stored else
+                          "matches" if stored == value else f"DIFFERS (stored {stored})")
+        if stored and stored != value:
+            rows.append({"offset": 0, "length": image.size, "finding": True, "whole": True,
+                         "what": f"the {name.upper()} of the media differs from the one stored at acquisition"})
+    rows.sort(key=lambda r: r["offset"])
+    if volumes is not None and any(r["length"] and not r.get("whole") for r in rows):
+        log("naming the files in the damaged ranges")
+        place_findings(rows, volumes, log)
+    summary = {"image": image.describe(), "pages checked": total, "damaged pages": damaged,
+               "pages not in the file": len(image.missing),
+               **{k: v for k, v in computed.items()}, **{f"{k} check": v for k, v in verdicts.items()},
+               "verified": damaged == 0 and not image.missing and "DIFFERS" not in str(verdicts)
+                           and any(evidence.get(k) for k in computed)}
+
+    def as_text(rows, summary):
+        for key, value in summary.items():
+            if value not in (None, ""):
+                yield f"{key}: {cli._printable(str(value))}\n"
+        for r in rows:
+            yield f"! {r['offset']:>16} +{r['length']:<12} {cli._printable(r['what'])}\n"
+            if r.get("files"):
+                yield f"  {'':>16}  {'':<12} files: {cli._printable(r['files'])}\n"
+
+    def as_json(rows, summary):
+        yield json.dumps({**summary, "findings": [{k: v for k, v in r.items() if k != "whole"} for r in rows]},
+                         indent=2) + "\n"
+
+    return Result("check-image", [("offset", "offset"), ("length", "length"), ("what", "what"), ("files", "files")],
+                  rows, {"txt": as_text, "json": as_json}, summary)
+
+
 def run_check_image(disk, opts, log, volumes=None) -> Result:
     """An EnCase (E01) image checked whole: every chunk against its Adler-32, and the media's MD5 and SHA-1, as
     computed from the chunks, against the ones the acquisition stored (see cdexp/ewf.py). With `volumes` (see
@@ -4883,9 +4945,11 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
     from .ewf import EwfReadError
 
     image = getattr(disk, "disk", disk)          # the GUI passes a view of the shared disk
+    if getattr(image, "aff_evidence", None) is not None:
+        return _check_aff(image, log, volumes)
     evidence = getattr(image, "evidence", None)
     if evidence is None or not hasattr(image, "chunk_data"):
-        raise SystemExit("check-image checks EnCase (E01) images; this source is not one")
+        raise SystemExit("check-image checks EnCase (E01) and AFF images; this source is not one")
     import time
 
     md5, sha1 = hashlib.md5(), hashlib.sha1()
