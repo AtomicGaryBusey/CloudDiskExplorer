@@ -249,6 +249,14 @@ def detect_filesystem(fh, tree: str | None = None):
             where = " (its original layout, the superblock at 8 KiB)" if found["offset"] == 0x2000 else ""
             fh.cdexp_unreadable = f"ReiserFS {found['version']}{where}, recognised by its superblock but not read: {exc}"
             return None, None
+    from .f2fs import F2fsError, F2fsFS, is_f2fs
+
+    if is_f2fs(fh):
+        try:
+            return "f2fs", F2fsFS(fh)
+        except (F2fsError, OSError, ValueError, struct.error) as exc:
+            fh.cdexp_unreadable = f"F2FS, recognised by its superblock but not read: {exc}"
+            return None, None
     known = recognize_unread(fh)
     if known:
         fh.cdexp_unreadable = known

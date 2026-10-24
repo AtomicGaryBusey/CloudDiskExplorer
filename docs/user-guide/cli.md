@@ -268,7 +268,13 @@ Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in th
 Disk Explorer's own reader (`reiserfs.py`: the whole tree from its root, stat data, directories, direct and indirect
 items; not yet its journal or deleted items). It is checked on a ReiserFS 3.6 image Linux 6.1 wrote (every one of its
 305 files and links read as Linux read them back: `tests/fixtures/make-reiserfs.sh` makes it); 3.5 only on
-mkreiserfs's own empty volume and the tests' writer, as Linux 6.1 no longer mounts the 3.5 format. Reiser4, F2FS, EROFS, SquashFS and Btrfs are named,
+mkreiserfs's own empty volume and the tests' writer, as Linux 6.1 no longer mounts the 3.5 format. F2FS (Android's
+userdata on many phones) is read by its own reader too (`f2fs.py`: the checkpoint, the node address table with the
+checkpoint's journal over it, inodes with inline data and inline folders, and direct, indirect and double-indirect
+nodes), checked on two images Linux 6.1 wrote (mkfs.f2fs's defaults, and Android's features: extra attributes,
+creation times, flexible inline xattrs, checksums), every file identical. Not read yet: older node copies left in
+its log (deleted files), compressed files, and fscrypt-encrypted names and contents (Android's file-based
+encryption: listed as stored, with a note). Reiser4, EROFS, SquashFS and Btrfs are named,
 "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`, for example
 `(not readable yet: a parity space: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are

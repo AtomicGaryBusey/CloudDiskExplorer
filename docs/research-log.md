@@ -1510,7 +1510,22 @@ Zones), the names ending "fic Standard Time" are Pacific, West Pacific and Centr
 Pacific is 21 characters. Its TZI: UTC-08:00, daylight UTC-07:00, which an April date would be in. The SYSTEM.LOG1
 and .LOG2 files hold the same fragment, in their copies of that cell.
 
-## 73. Open questions
+## 73. ReiserFS and F2FS images Linux wrote (2026-10-23)
+
+No Python reader of either format with a usable licence was found (dissect.f2fs on PyPI is a 0.0 placeholder), so
+both readers were written from the format descriptions, and checked on images Linux itself wrote: a Debian 12
+container (aarch64 on this Mac) boots Debian's 6.1 kernel under QEMU without KVM, with a busybox initramfs that loads
+the file system's module (and, for F2FS, the compressors `modprobe --show-depends` names), mounts the image mkfs
+made, writes the files, prints each file's SHA-256 and link target on the console, and powers off. Building the
+tools into a local image once (`cdexp-reiserfs`, `cdexp-linuxfs`) brought a run from 26 minutes to under one.
+Findings: ReiserFS 3.6 read identically (305 files) at once; Linux 6.1 refuses mkreiserfs 3.6.27's 3.5 format
+("invalid format found in block": the root directory item is 35 bytes for 2 entries, and a later directory check
+seems to want 24 per entry; not confirmed in the kernel's source), so 3.5 needs an older kernel. F2FS read
+identically (306 files, both images) once the checkpoint's checksum offset was taken from offset 164 (it had been read
+from 168, elapsed_time). Damaging the checkpoint, NAT and node blocks a clean read uses (24 seeds, up to 200 bytes)
+lost no entries silently: the two seeds that lost data named it.
+
+## 74. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

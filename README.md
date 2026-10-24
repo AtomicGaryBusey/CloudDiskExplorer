@@ -572,6 +572,15 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   `newfs_exfat`, `newfs_udf` and `hdiutil`, by `mke2fs` from **Theodore Ts'o**'s e2fsprogs (GPL-2.0, as Android's
   platform-tools ship it) and by GNU **xorriso** (Thomas Schmitt, GPL-3.0-or-later), run only to make fixtures; the
   HFS+ and APFS UUIDs were checked against what macOS's `diskutil` reports.
+- ReiserFS (`cdexp/reiserfs.py`, written from these): **Florian Buchholz**'s "The structure of the Reiser file
+  system" and **Gerson Kurz**'s rfstool notes, with Linux's `fs/reiserfs` headers (GPL-2.0) as reference only.
+- F2FS (`cdexp/f2fs.py`, written from these): the Linux kernel's F2FS documentation
+  (`Documentation/filesystems/f2fs.rst`) and its on-disk structures (`include/linux/f2fs_fs.h`, GPL-2.0) as
+  reference only; no code is taken from either.
+- Both readers' test images (`tests/fixtures/make-reiserfs.sh`, `make-f2fs.sh`) are made by `mkreiserfs` from
+  reiserfsprogs (**Hans Reiser** and Namesys, GPL-2.0) and `mkfs.f2fs` from f2fs-tools (**Jaegeuk Kim** and
+  Samsung, GPL-2.0), then written by the Linux kernel (Debian 12's 6.1 build) booted under **QEMU** (GPL-2.0) in a
+  Debian container, all run only to make fixtures: none of their code is in Cloud Disk Explorer.
 - **Microsoft**: the [VHD format](https://learn.microsoft.com/windows/win32/vstor/about-vhd) (fixed
   VHD footer), the Blob service [Get Page Ranges](https://learn.microsoft.com/rest/api/storageservices/get-page-ranges)
   API, Azure Disk Encryption for [Windows](https://learn.microsoft.com/azure/virtual-machines/windows/disk-encryption-overview)

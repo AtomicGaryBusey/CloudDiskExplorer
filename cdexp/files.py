@@ -216,8 +216,9 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         # Prefetch ranges, in bytes from the start of the volume: data stored there unchanged, or a member's
         # compressed bytes when they are contiguous (fh.prefetch_size: stream() fetches them in one go).
         return fh, fs.volume_runs(member), 1
-    if volume.fs_type in ("iso9660", "udf", "hfs", "apfs", "reiserfs"):
+    if volume.fs_type in ("iso9660", "udf", "hfs", "apfs", "reiserfs", "f2fs"):
         from .apple import AppleError
+        from .f2fs import F2fsError
         from .optical import OpticalError, SECTOR
         from .reiserfs import ReiserError
         from .udf import UdfError
@@ -225,7 +226,7 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         try:
             found = fs.entry(entry["ref"])
             fh = fs.open(found)
-        except (OpticalError, UdfError, AppleError, ReiserError) as exc:
+        except (OpticalError, UdfError, AppleError, ReiserError, F2fsError) as exc:
             raise ContentsUnavailable(str(exc)) from None
         # Prefetch ranges: recorded runs only, in 2 KiB units from the start of the volume.
         runs = [(offset // SECTOR, -(-length // SECTOR)) for offset, length in found.runs

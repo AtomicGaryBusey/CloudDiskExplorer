@@ -297,7 +297,7 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
     index._reset()
     builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat,
                 "iso9660": _build_optical, "udf": _build_optical, "hfs": _build_optical, "apfs": _build_optical,
-                "archive": _build_optical, "reiserfs": _build_optical}
+                "archive": _build_optical, "reiserfs": _build_optical, "f2fs": _build_optical}
     if volume.fs_type == "refs":
         from .refs import RefsUnsupported, RefsVolume
 
