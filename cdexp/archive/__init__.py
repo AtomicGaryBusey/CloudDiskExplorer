@@ -1,4 +1,5 @@
-"""Archives as browsable volumes: zip, tar (plain, gzip, bzip2, xz), single gzip/bzip2/xz files, 7z, cab, rar.
+"""Archives as browsable volumes: zip, tar (plain, gzip, bzip2, xz), single gzip/bzip2/xz files, 7z, cab, rar, and
+AFF4 logical images (aff4l.py: a zip whose files are described in its information.turtle).
 
 A Zstandard-compressed tar (.tar.zst) or file is read too, with Python 3.14's compression.zstd or the zstandard
 package. An archive in a blob (or a local file) opens like a disk image: one volume, "0", whose tree is the archive's
@@ -29,7 +30,7 @@ from datetime import datetime, timezone
 from .stream import ArchiveError, Decompressed
 
 FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "zstd": "Zstandard", "7z": "7z",
-                "cab": "cabinet (cab)", "rar": "RAR", "adf": "AmigaDOS volume (ADF, HDF)", "d64": "Commodore disk (D64, D71, D81)"}
+                "cab": "cabinet (cab)", "rar": "RAR", "aff4l": "AFF4 logical image (AFF4-L)", "adf": "AmigaDOS volume (ADF, HDF)", "d64": "Commodore disk (D64, D71, D81)"}
 IMPLIED_MAX = 64 << 20   # characters of path, over all the directories made up from the paths below them
 LINKS_EXTERNAL = 16                 # symlink targets read through bsdtar or 7-Zip for a listing, at most
 LINKS_EXTERNAL_ARCHIVE = 64 << 20   # and only from an archive no larger than this
@@ -349,7 +350,9 @@ def recognize(fh) -> str | None:
     from .zip import find_end
 
     if head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")) or find_end(fh) is not None:
-        return "zip"
+        from ..aff4 import is_logical
+
+        return "aff4l" if is_logical(fh) else "zip"
     from .retro import is_adf, is_d64   # no magic at the start: their exact sizes and structures decide
 
     if is_adf(fh):
@@ -448,6 +451,10 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
         from .zip import ZipFS
 
         return ZipFS(fh, password=password)
+    if kind == "aff4l":
+        from .aff4l import Aff4LogicalFS
+
+        return Aff4LogicalFS(fh)
     if kind == "tar":
         from .tar import TarFS
 

@@ -24,12 +24,19 @@ Member names are the URNs %-escaped (`aff4%3A%2F%2F<uuid>/00000000`). A stream a
 an error, never zeros. AFF4 before the standard (Evimetry 2.x, the afflib.org/2009 namespace) is read as the standard
 is, its names translated (PRESTD_NAMES), the image its own map, its bevy index (`NNNNNNNN/index`) 32-bit offsets
 from the second chunk on, its symbolic streams spelt afflib.org/2009/aff4#FF or afflib.org/2012/SymbolicStream#61.
-Not read: logical images (files, AFF4-L), and encrypted containers; each is refused by name.
+A logical image (AFF4-L, AFF4 Standard v1.1: files, not a disk) is read by Aff4Logical: each aff4:FileImage (and
+aff4:Folder) with its aff4:originalFileName, size and times, its data a zip member (a "zip segment", named by its URN
+with the volume's URN taken off the front), an ImageStream, or a Map; a hash-based one (as Container.createURN writes
+it) a Map over blocks named by their hash (aff4:sha512:...), each block's aff4:dataStream a slice of an ImageStream,
+`<stream[0xOFFSET:0xLENGTH]>`. archive/aff4l.py lists it as a volume. Not read: encrypted containers (refused by
+name).
 """
 
 from __future__ import annotations
 
+import base64
 import bisect
+import hashlib
 import io
 import re
 import struct
@@ -70,6 +77,8 @@ MAX_SIZE = 1 << 63
 CACHE_BYTES = 256 << 20
 TILE = 1 << 20
 MAX_SIBLINGS = 64
+MAX_SEGMENT_HELD = 64 << 20           # a deflated zip segment up to this is decompressed once and kept
+MAX_LOGICAL_ITEMS = 10_000_000
 MAP_ENTRY = struct.Struct("<QQQI")
 INDEX_ENTRY = struct.Struct("<QI")
 
@@ -290,11 +299,23 @@ class _Container:
         try:
             with self.zip.open(self.members[member]) as f:
                 data = f.read(limit + 1)
-        except (zipfile.BadZipFile, OSError, zlib.error, EOFError) as exc:
+        except (zipfile.BadZipFile, OSError, zlib.error, EOFError, RuntimeError, NotImplementedError) as exc:
+            # RuntimeError: an encrypted member; NotImplementedError: a compression zipfile does not read
             raise Aff4ReadError(f"{self.name}: member {member} not read ({exc})") from None
         if len(data) > limit:
             raise Aff4ReadError(f"{self.name}: member {member} is more than {limit} bytes")
         return data
+
+    def member_for(self, urn: str, suffix: str = "") -> str | None:
+        """The member holding `urn` + suffix: named by the whole URN, or (a logical image's, as pyaff4 writes them)
+        by what follows the volume's URN and a "/"."""
+        whole = unquote(urn) + suffix
+        if whole in self.members:
+            return whole
+        volume = unquote(self.urn).rstrip("/") + "/"
+        if self.urn and whole.startswith(volume) and whole[len(volume):] in self.members:
+            return whole[len(volume):]
+        return None
 
     def where(self, member: str) -> tuple[int, int]:
         """(file offset, length) of a stored member's data."""
@@ -382,8 +403,8 @@ class _ImageStream:
         """A bevy's data (file offset, length) and its index, kept as the stored bytes, within INDEX_CACHE in all."""
         found = self.disk._index_get((self.urn, bevy))
         if found is None:
-            name = f"{self.urn}/{bevy:08d}"
-            if name not in self.container.members:
+            name = self.container.member_for(self.urn, f"/{bevy:08d}")
+            if name is None:
                 raise Aff4ReadError(f"stream {self.urn}: bevy {bevy} is not in {self.container.name}")
             prestd = self.disk.prestd
             index_name = name + ("/index" if prestd else ".index")
@@ -487,17 +508,20 @@ class _Map:
     def __init__(self, disk, urn: str, node: dict, container: _Container):
         self.urn = urn
         self.size = _int(node, "size", urn)
-        for member in ("map", "idx"):
-            if f"{urn}/{member}" not in container.members:
+        names = {member: container.member_for(urn, "/" + member) for member in ("map", "idx")}
+        if self.size == 0 and not any(names.values()):   # an empty file's map: pyaff4 writes neither member
+            names = None
+        for member, name in (names or {}).items():
+            if name is None:
                 raise Aff4Error(f"map {urn}: no {member} member in {container.name}")
-        for member, most in (("idx", MAX_IDX), ("map", MAX_MAP_ENTRIES * MAP_ENTRY.size)):
-            size = container.members[f"{urn}/{member}"].file_size
+        for member, most in (("idx", MAX_IDX), ("map", MAX_MAP_ENTRIES * MAP_ENTRY.size)) if names else ():
+            size = container.members[names[member]].file_size
             if size > most:                                 # before reading it (the commit security review)
                 raise Aff4Error(f"map {urn}: its {member} is {size} bytes, more than this reads")
-        targets = container.read(f"{urn}/idx", MAX_IDX).decode("utf-8", "replace").splitlines()
+        targets = container.read(names["idx"], MAX_IDX).decode("utf-8", "replace").splitlines() if names else []
         if len(targets) > MAX_TARGETS:
             raise Aff4Error(f"map {urn}: {len(targets)} targets")
-        raw = container.read(f"{urn}/map", MAX_MAP_ENTRIES * MAP_ENTRY.size)
+        raw = container.read(names["map"], MAX_MAP_ENTRIES * MAP_ENTRY.size) if names else b""
         count = len(raw) // MAP_ENTRY.size
         if count > MAX_MAP_ENTRIES:
             raise Aff4Error(f"map {urn}: {count} entries, more than this reads")
@@ -522,7 +546,8 @@ class _Map:
             kept.append(entry)
         self.entries = kept
         self.starts = [e[0] for e in kept]
-        self.targets = [disk._stream(t.strip()) for t in targets]
+        self.target_urns = [t.strip() for t in targets]
+        self.targets = [disk._stream(t) for t in self.target_urns]
         gap = node.get(AFF4 + "mapGapDefaultStream")
         self.gap = disk._stream(str(gap[0])) if gap else _Symbolic(AFF4 + "Zero")
 
@@ -548,13 +573,95 @@ class _Map:
         return b"".join(stream.read(at, n) for stream, at, n in self.pieces(offset, length))
 
 
+class _Slice:
+    """Part of another stream: a hash-based logical image's block, `<stream[0xOFFSET:0xLENGTH]>`."""
+
+    def __init__(self, base, offset: int, length: int, urn: str):
+        if not isinstance(base, _ImageStream):          # not a map, a symbolic stream or another slice
+            raise Aff4Error(f"block {urn}: a slice of something other than an ImageStream")
+        if length > MAX_CHUNK:                          # a block: checked whole (the commit security review)
+            raise Aff4Error(f"block {urn}: {length} bytes, longer than a block this reads")
+        if offset + length > base.size:
+            raise Aff4Error(f"block {urn}: past the end of its stream ({base.size} bytes)")
+        self.base, self.offset, self.size, self.urn = base, offset, length, urn
+
+    def read(self, offset: int, length: int) -> bytes:
+        if offset + length > self.size:
+            raise Aff4ReadError(f"block {self.urn}: bytes {offset} to {offset + length} asked for, past its "
+                                f"{self.size}")
+        return self.base.read(self.offset + offset, length)
+
+
+class _Segment:
+    """A logical image's file held as one zip member (a "zip segment"), stored or deflated."""
+
+    def __init__(self, streams, urn: str, member: str, container: _Container, declared: int | None):
+        self.streams, self.urn, self.member, self.container = streams, urn, member, container
+        info = container.members[member]
+        self.size = info.file_size
+        self.method = "stored" if info.compress_type == zipfile.ZIP_STORED else \
+            "deflated" if info.compress_type == zipfile.ZIP_DEFLATED else f"zip method {info.compress_type}"
+        self.problem = None
+        self._open = None                   # a large deflated member: open, and where it is
+        if declared is not None and declared != self.size:
+            self.problem = f"aff4:size says {declared} bytes, its zip member holds {self.size}"
+
+    def read(self, offset: int, length: int) -> bytes:
+        if offset + length > self.size:
+            raise Aff4ReadError(f"file {self.urn}: bytes {offset} to {offset + length} asked for, past its "
+                                f"{self.size}")
+        if not length:
+            return b""
+        if self.method == "stored":
+            at, _ = self.container.where(self.member)
+            with self.streams._io_lock:
+                self.container.fh.seek(at + offset)
+                data = self.container.fh.read(length)
+            if len(data) < length:
+                raise Aff4ReadError(f"file {self.urn}: its zip member is cut short")
+            return data
+        if self.size <= MAX_SEGMENT_HELD:   # decompressed once, then kept with the chunks
+            key = (self.urn, "segment")
+            data = self.streams._cache_get(key)
+            if data is None:
+                with self.streams._io_lock:
+                    data = self.container.read(self.member, self.size)
+                if len(data) != self.size:
+                    raise Aff4ReadError(f"file {self.urn}: its zip member holds {len(data)} bytes, not {self.size}")
+                self.streams._cache_put(key, data)
+            return data[offset:offset + length]
+        try:    # a large deflated member: kept open and read forward (the commit security review: reopened for
+            # each read, zipfile decompressed it from the start every time, quadratic over the file)
+            with self.streams._io_lock:
+                if self._open is None or offset < self._open.tell():
+                    if self._open is not None:
+                        self._open.close()
+                    self._open = self.container.zip.open(self.container.members[self.member])
+                self._open.seek(offset)
+                data = self._open.read(length)
+        except (zipfile.BadZipFile, OSError, zlib.error, EOFError, RuntimeError, NotImplementedError) as exc:
+            self._open = None
+            raise Aff4ReadError(f"file {self.urn}: its zip member not read ({exc})") from None
+        if len(data) < length:
+            raise Aff4ReadError(f"file {self.urn}: its zip member is cut short")
+        return data
+
+
+class _Empty:
+    size = 0
+
+    def read(self, offset: int, length: int) -> bytes:
+        if offset or length:
+            raise Aff4ReadError("an empty file: nothing to read")
+        return b""
+
+
 # -- the disk -----------------------------------------------------------------------------------------------------
 
-class Aff4Disk(io.RawIOBase):
-    """The disk inside an AFF4 container (and the other containers of a striped set), as a seekable file object.
-    `fh` is the open container; `more` the other containers' (fh, name) pairs."""
+class _Streams:
+    """The containers of a set, their merged Turtle, and the streams it names (cached chunks and bevy indexes)."""
 
-    def __init__(self, fh, name: str = "", more=()):
+    def _load(self, fh, name: str, more=()):
         self.fh = fh
         self.containers = [_Container(fh, name)]
         for other_fh, other_name in more:
@@ -572,40 +679,19 @@ class Aff4Disk(io.RawIOBase):
                 merged = self.graph.setdefault(subject, {})
                 for predicate, objects in node.items():
                     merged.setdefault(predicate, []).extend(o for o in objects if o not in merged.get(predicate, []))
+            volume = unquote(c.urn).rstrip("/") + "/"
             for member in c.members:
                 if member.endswith(("/00000000", "/map")):
-                    self.where.setdefault(member.rsplit("/", 1)[0], c)
+                    stream = member.rsplit("/", 1)[0]
+                    if c.urn and not stream.startswith("aff4:"):   # named after the volume's URN (AFF4-L)
+                        stream = volume + stream
+                    self.where.setdefault(stream, c)
         # Evimetry 2.x, before the standard: its namespace and names, read as the standard's
         self.prestd = any(PRESTD in p for node in self.graph.values() for p in node)
         if self.prestd:
             self.graph = _from_prestd(self.graph)
-        images = sorted(s for s, node in self.graph.items() if AFF4 + "Image" in _types(node)
-                        and (node.get(AFF4 + "dataStream") or AFF4 + "Map" in _types(node)))
-        if not images:
-            if any(AFF4 + t in _types(node) for node in self.graph.values() for t in ("FileImage", "EncryptedStream")):
-                raise Aff4Error("an AFF4 logical image (files) or an encrypted container: not read")
-            raise Aff4Error("no aff4:Image with a data stream in the container")
-        self.image_urn = images[0]
-        self.image = self.graph[self.image_urn]
-        self.other_images = images[1:]
         self._streams: dict[str, object] = {}
-        stream_urn = str(self.image[AFF4 + "dataStream"][0]) if self.image.get(AFF4 + "dataStream") else \
-            self.image_urn             # Evimetry 2.x: the image is its own map
-        self.data = self._stream(stream_urn)
-        if isinstance(self.data, _Symbolic):
-            raise Aff4Error(f"the image's data stream {stream_urn} is symbolic")
-        declared = _literal(self.image, "size")
-        self.size = int(declared) if declared is not None and str(declared).isdigit() else self.data.size
-        if self.size > MAX_SIZE:
-            raise Aff4Error(f"a disk of {self.size} bytes")
-        self.sector_size = 512
-        block = _literal(self.image, "blockSize")
-        if block is not None and str(block).isdigit() and int(block) in (512, 1024, 2048, 4096):
-            self.sector_size = int(block)
-        self.pos = 0
-        self.cache_path = getattr(fh, "cache_path", None)
-        self.allocated = None
-        self.aff4_evidence = self._evidence()
+
 
     def _stream(self, urn: str):
         if urn in self._streams:
@@ -615,20 +701,47 @@ class Aff4Disk(io.RawIOBase):
             return found
         node = self.graph.get(urn, {})
         types = _types(node)
+        held = self.where.get(unquote(urn))
+        sliced = re.fullmatch(r"(.+)\[0x([0-9a-fA-F]{1,16}):0x([0-9a-fA-F]{1,16})\]", urn)
         if AFF4 + "Map" in types:
-            if urn not in self.where:
+            if held is None and _int(node, "size", urn) != 0:
                 raise Aff4Error(f"map {urn}: in no container of the set (a striped set's other files beside it?)")
             self._streams[urn] = None                       # a map that names itself is refused below
-            found = _Map(self, urn, node, self.where[urn])
+            found = _Map(self, urn, node, held or self.containers[0])
         elif AFF4 + "ImageStream" in types:
-            if urn not in self.where:
+            if held is None:
                 raise Aff4Error(f"stream {urn}: in no container of the set (a striped set's other files beside "
                                 f"it?)")
-            found = _ImageStream(self, urn, node, self.where[urn])
+            found = _ImageStream(self, urn, node, held)
+        elif sliced:                                        # a block of a hash-based image: <stream[0xA:0xB]>
+            self._streams[urn] = None
+            found = _Slice(self._stream(sliced.group(1)), int(sliced.group(2), 16), int(sliced.group(3), 16), urn)
+        elif not types and node.get(AFF4 + "dataStream"):   # a block named by its hash: where its bytes are
+            where = str(node[AFF4 + "dataStream"][0])
+            if not re.fullmatch(r"(.+)\[0x([0-9a-fA-F]{1,16}):0x([0-9a-fA-F]{1,16})\]", where):
+                # only a slice, so hash nodes cannot chain (the commit security review: a chain thousands long
+                # passed Python's recursion limit)
+                raise Aff4Error(f"block {urn}: its aff4:dataStream {where} is not a slice of a stream")
+            self._streams[urn] = None
+            found = self._stream(where)
+        elif AFF4 + "FileImage" in types or AFF4 + "ZipSegment" in types:
+            found = self._segment(urn, node)
         else:
             found = _Symbolic(urn)
         self._streams[urn] = found
         return found
+
+    def _segment(self, urn: str, node: dict):
+        """A logical image's file that is neither a Map nor an ImageStream: its zip member."""
+        declared = _literal(node, "size")
+        declared = int(declared) if declared is not None and str(declared).isdigit() else None
+        for c in self.containers:
+            member = c.member_for(urn)
+            if member is not None:
+                return _Segment(self, urn, member, c, declared)
+        if declared == 0:
+            return _Empty()
+        raise Aff4Error(f"file {urn}: no zip member holds it, and it is not a Map or an ImageStream")
 
     def _index_get(self, key):
         with self._lock:
@@ -661,6 +774,49 @@ class Aff4Disk(io.RawIOBase):
                 while self._cached > CACHE_BYTES and len(self._cache) > 1:
                     _, old = self._cache.popitem(last=False)
                     self._cached -= len(old)
+
+
+class Aff4Logical(Aff4Error):
+    """The container is a logical image (files), not a disk: archive/aff4l.py reads it."""
+
+
+class Aff4Disk(_Streams, io.RawIOBase):
+    """The disk inside an AFF4 container (and the other containers of a striped set), as a seekable file object.
+    `fh` is the open container; `more` the other containers' (fh, name) pairs."""
+
+    def __init__(self, fh, name: str = "", more=()):
+        self._load(fh, name, more)
+        images = sorted(s for s, node in self.graph.items() if AFF4 + "Image" in _types(node)
+                        and AFF4 + "FileImage" not in _types(node)       # a logical image's file (AFF4-L)
+                        and (node.get(AFF4 + "dataStream") or AFF4 + "Map" in _types(node)))
+        if not images:
+            types = {t for node in self.graph.values() for t in _types(node)}
+            if AFF4 + "EncryptedStream" in types:
+                raise Aff4Error("an encrypted AFF4 container: not read")
+            if AFF4 + "FileImage" in types or AFF4 + "Folder" in types:
+                raise Aff4Logical("an AFF4 logical image (files, AFF4-L), not a disk")
+            raise Aff4Error("no aff4:Image with a data stream in the container")
+        self.image_urn = images[0]
+        self.image = self.graph[self.image_urn]
+        self.other_images = images[1:]
+        stream_urn = str(self.image[AFF4 + "dataStream"][0]) if self.image.get(AFF4 + "dataStream") else \
+            self.image_urn             # Evimetry 2.x: the image is its own map
+        self.data = self._stream(stream_urn)
+        if isinstance(self.data, _Symbolic):
+            raise Aff4Error(f"the image's data stream {stream_urn} is symbolic")
+        declared = _literal(self.image, "size")
+        self.size = int(declared) if declared is not None and str(declared).isdigit() else self.data.size
+        if self.size > MAX_SIZE:
+            raise Aff4Error(f"a disk of {self.size} bytes")
+        self.sector_size = 512
+        block = _literal(self.image, "blockSize")
+        if block is not None and str(block).isdigit() and int(block) in (512, 1024, 2048, 4096):
+            self.sector_size = int(block)
+        self.pos = 0
+        self.cache_path = getattr(fh, "cache_path", None)
+        self.allocated = None
+        self.aff4_evidence = self._evidence()
+        self._opened = True
 
     # -- what it records --------------------------------------------------------------------------------------
 
@@ -774,7 +930,9 @@ class Aff4Disk(io.RawIOBase):
         return len(data)
 
     def close(self):
-        for c in self.containers:
+        # Only once opened: one refused half-way (a logical image, opened next as a volume) is collected, and
+        # io.IOBase's finalizer calls close(), which must not close the caller's file under it
+        for c in self.containers if getattr(self, "_opened", False) else ():
             try:
                 c.fh.close()
             except Exception:
@@ -788,3 +946,115 @@ def sibling_names(name: str) -> list[str]:
     if not m:
         return []
     return [f"{m.group(1)}_{n}{m.group(3)}" for n in range(1, MAX_SIBLINGS + 1) if str(n) != m.group(2)]
+
+
+# -- a logical image (AFF4-L) -------------------------------------------------------------------------------------
+
+LOGICAL_TIMES = ("lastWritten", "lastAccessed", "recordChanged", "birthTime")
+HASHES = {"md5": "md5", "sha1": "sha1", "sha256": "sha256", "sha512": "sha512", "blake2b": "blake2b"}
+
+
+class Aff4LogicalImage(_Streams):
+    """The files and folders of an AFF4-L container (and the rest of a striped set): `items` lists them, `open`
+    gives one's data as a stream (`size`, `read(offset, length)`)."""
+
+    def __init__(self, fh, name: str = "", more=()):
+        self._load(fh, name, more)
+        self.items = []
+        for urn, node in self.graph.items():
+            types = _types(node)
+            folder = AFF4 + "Folder" in types
+            if not folder and AFF4 + "FileImage" not in types:
+                continue
+            if len(self.items) >= MAX_LOGICAL_ITEMS:
+                raise Aff4Error(f"more than {MAX_LOGICAL_ITEMS} files in the container")
+            original = _literal(node, "originalFileName")
+            size = _literal(node, "size")
+            kind = "Map" if AFF4 + "Map" in types else "ImageStream" if AFF4 + "ImageStream" in types else \
+                "folder" if folder else "zip segment"
+            self.items.append({
+                "urn": urn, "name": str(original) if original is not None else None, "folder": folder,
+                "size": int(size) if size is not None and str(size).isdigit() else None, "stored_as": kind,
+                "times": {k: str(_literal(node, k)) for k in LOGICAL_TIMES if _literal(node, k) is not None},
+                "hashes": {str(h.datatype or "").rpartition("#")[2].lower(): str(h)
+                           for h in node.get(AFF4 + "hash", []) if isinstance(h, Literal)}})
+        self.items.sort(key=lambda i: (i["name"] or "", i["urn"]))
+        tool = re.search(r"tool=(.*)", self.containers[0].version)
+        self.tool = tool.group(1).strip() if tool else None
+        self.version = " ".join(re.findall(r"(?:major|minor)=(\d+)", self.containers[0].version)).replace(" ", ".")
+
+    def open(self, urn: str):
+        """The data of the file `urn` names: a stream with `size` and `read(offset, length)`."""
+        node = self.graph.get(urn, {})
+        if AFF4 + "Folder" in _types(node) and AFF4 + "FileImage" not in _types(node):
+            return _Empty()
+        found = self._stream(urn)
+        if isinstance(found, _Symbolic):
+            raise Aff4Error(f"file {urn}: its data is not in the container")
+        return found
+
+    def verify(self, urn: str, item: dict):
+        """(ok, text) for a file's data against what the container records: its aff4:hash values, and for a
+        hash-based image each block against the SHA-512 it is named by; None when it records neither."""
+        found = self.open(urn)
+        checks, failed = [], []
+        wanted = {k: v for k, v in item["hashes"].items() if k in HASHES}
+        if wanted:
+            digests = {k: hashlib.new(HASHES[k]) for k in wanted}
+            for at in range(0, found.size, 1 << 20):
+                block = found.read(at, min(1 << 20, found.size - at))
+                for d in digests.values():
+                    d.update(block)
+            bad = [k for k, d in digests.items() if d.hexdigest() != wanted[k].lower()]
+            if bad:
+                failed.append(f"its recorded {', '.join(bad)} does not match")
+            else:
+                checks.append(f"recorded {', '.join(sorted(wanted))} match")
+        if isinstance(found, _Map) and found.entries:
+            blocks = bad = 0
+            for target_urn, target in dict(zip(found.target_urns, found.targets)).items():   # each block once
+                m = re.fullmatch(r"aff4:sha512:([A-Za-z0-9_-]+=*)", target_urn)
+                if not m:
+                    continue
+                blocks += 1
+                try:
+                    named = base64.urlsafe_b64decode(m.group(1))
+                except ValueError:
+                    named = None
+                if hashlib.sha512(target.read(0, target.size)).digest() != named:
+                    bad += 1
+            if blocks:
+                if bad:
+                    failed.append(f"{bad} of {blocks} block(s) do not match the SHA-512 they are named by")
+                else:
+                    checks.append(f"{blocks} block(s) match the SHA-512 they are named by")
+        if failed:
+            return False, "; ".join(failed)
+        return (True, "; ".join(checks)) if checks else None
+
+    def describe(self) -> str:
+        files = sum(1 for i in self.items if not i["folder"])
+        return (f"AFF4 logical image (AFF4-L{', version ' + self.version if self.version else ''}"
+                f"{', by ' + self.tool if self.tool else ''}; {files} file(s)"
+                f"{', ' + str(len(self.containers)) + ' containers of a striped set' if len(self.containers) > 1 else ''})")
+
+    def close(self):
+        for c in self.containers:
+            try:
+                c.fh.close()
+            except Exception:
+                pass
+
+
+def is_logical(fh) -> bool:
+    """An AFF4 container that holds files (AFF4-L), not a disk."""
+    if not is_aff4(fh):
+        return False
+    try:
+        c = _Container(fh, "")
+        types = {t for node in parse_turtle(c.turtle).values() for t in _types(node)}
+    except (Aff4Error, OSError, ValueError):
+        return False
+    finally:
+        fh.seek(0)
+    return (AFF4 + "FileImage" in types or AFF4 + "Folder" in types) and AFF4 + "EncryptedStream" not in types

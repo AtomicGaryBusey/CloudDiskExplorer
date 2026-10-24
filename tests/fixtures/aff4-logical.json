@@ -1,0 +1,146 @@
+{
+ "hashed.aff4": {
+  "/big/log.txt": {
+   "birthTime": "2021-03-14T09:26:53+10:00",
+   "lastAccessed": "2021-03-14T09:36:53+10:00",
+   "lastWritten": "2021-03-13T23:35:53.123456+00:00",
+   "recordChanged": "2021-03-13T23:37:53.123456+00:00",
+   "sha256": "2fe836a1e87e0553dfe1799eadc19ef6240226d671fa82a2757e95cb3cf6ca16",
+   "size": 1218000
+  },
+  "/copies/one.bin": {
+   "birthTime": "2021-03-14T09:32:53+10:00",
+   "lastAccessed": "2021-03-14T09:32:53+10:00",
+   "lastWritten": "2021-03-14T09:32:53+10:00",
+   "recordChanged": "2021-03-14T09:32:53+10:00",
+   "sha256": "472df4ee257a387d2698ad3b2776810cb5ea414036f497b9d9c920f61ed6f6f1",
+   "size": 70000
+  },
+  "/copies/two.bin": {
+   "birthTime": "2021-03-13T23:33:53.123456+00:00",
+   "lastAccessed": "2021-03-13T23:33:53.123456+00:00",
+   "lastWritten": "2021-03-13T23:33:53.123456+00:00",
+   "recordChanged": "2021-03-13T23:33:53.123456+00:00",
+   "sha256": "472df4ee257a387d2698ad3b2776810cb5ea414036f497b9d9c920f61ed6f6f1",
+   "size": 70000
+  },
+  "/docs/notes \u00fcber \u65e5\u672c.txt": {
+   "birthTime": "2021-03-14T09:26:53+10:00",
+   "lastAccessed": "2021-03-13T23:27:53.123456+00:00",
+   "lastWritten": "2021-03-13T23:27:53.123456+00:00",
+   "recordChanged": "2021-03-13T23:27:53.123456+00:00",
+   "sha256": "72fa5875f492088bdb592c5952e62bcaa46778fa95e4656b61731fcd94eedbc5",
+   "size": 60
+  },
+  "/docs/report.txt": {
+   "birthTime": "2021-03-13T09:26:53+10:00",
+   "lastAccessed": "2021-03-14T10:26:53+10:00",
+   "lastWritten": "2021-03-14T09:26:53+10:00",
+   "recordChanged": "2021-03-14T11:26:53+10:00",
+   "sha256": "dd59754d0d49cd5ec0a665aac4c23690b3b5fad60d550c45e9fb9b9d85df4167",
+   "size": 840
+  },
+  "/empty.txt": {
+   "birthTime": "2021-03-13T23:31:53.123456+00:00",
+   "lastAccessed": "2021-03-13T23:31:53.123456+00:00",
+   "lastWritten": "2021-03-13T23:31:53.123456+00:00",
+   "recordChanged": "2021-03-13T23:31:53.123456+00:00",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "C:\\Users\\alice\\Desktop\\plan.docx": {
+   "birthTime": "2021-03-14T08:26:53+10:00",
+   "lastAccessed": "2021-03-13T23:29:53.123456+00:00",
+   "lastWritten": "2021-03-14T09:28:53+10:00",
+   "sha256": "25a87240bf7ac8ba865a5e108f1f615fc72333ba6a6fc755a8b0a89e3937da87",
+   "size": 22
+  },
+  "\\\\fileserver\\share\\list.csv": {
+   "birthTime": "2021-03-14T09:30:53+10:00",
+   "lastAccessed": "2021-03-14T09:30:53+10:00",
+   "lastWritten": "2021-03-14T09:30:53+10:00",
+   "sha256": "9284ed4fd7fe1346904656f329db6cc49c0e7ae5b8279bff37f96bc6eb59baad",
+   "size": 12
+  },
+  "information.turtle": {
+   "birthTime": "2021-03-14T09:34:53+10:00",
+   "lastAccessed": "2021-03-14T09:34:53+10:00",
+   "lastWritten": "2021-03-14T09:34:53+10:00",
+   "recordChanged": "2021-03-14T09:34:53+10:00",
+   "sha256": "df35b58e8fb9bc14bb85ca1355648d10ba122ca7a8bd4cd1acc56243fa10f66b",
+   "size": 31
+  }
+ },
+ "plain.aff4": {
+  "/big/log.txt": {
+   "birthTime": "2021-03-14T09:26:53+10:00",
+   "lastAccessed": "2021-03-14T09:36:53+10:00",
+   "lastWritten": "2021-03-13T23:35:53.123456+00:00",
+   "recordChanged": "2021-03-13T23:37:53.123456+00:00",
+   "sha256": "2fe836a1e87e0553dfe1799eadc19ef6240226d671fa82a2757e95cb3cf6ca16",
+   "size": 1218000
+  },
+  "/copies/one.bin": {
+   "birthTime": "2021-03-14T09:32:53+10:00",
+   "lastAccessed": "2021-03-14T09:32:53+10:00",
+   "lastWritten": "2021-03-14T09:32:53+10:00",
+   "recordChanged": "2021-03-14T09:32:53+10:00",
+   "sha256": "472df4ee257a387d2698ad3b2776810cb5ea414036f497b9d9c920f61ed6f6f1",
+   "size": 70000
+  },
+  "/copies/two.bin": {
+   "birthTime": "2021-03-13T23:33:53.123456+00:00",
+   "lastAccessed": "2021-03-13T23:33:53.123456+00:00",
+   "lastWritten": "2021-03-13T23:33:53.123456+00:00",
+   "recordChanged": "2021-03-13T23:33:53.123456+00:00",
+   "sha256": "472df4ee257a387d2698ad3b2776810cb5ea414036f497b9d9c920f61ed6f6f1",
+   "size": 70000
+  },
+  "/docs/notes \u00fcber \u65e5\u672c.txt": {
+   "birthTime": "2021-03-14T09:26:53+10:00",
+   "lastAccessed": "2021-03-13T23:27:53.123456+00:00",
+   "lastWritten": "2021-03-13T23:27:53.123456+00:00",
+   "recordChanged": "2021-03-13T23:27:53.123456+00:00",
+   "sha256": "72fa5875f492088bdb592c5952e62bcaa46778fa95e4656b61731fcd94eedbc5",
+   "size": 60
+  },
+  "/docs/report.txt": {
+   "birthTime": "2021-03-13T09:26:53+10:00",
+   "lastAccessed": "2021-03-14T10:26:53+10:00",
+   "lastWritten": "2021-03-14T09:26:53+10:00",
+   "recordChanged": "2021-03-14T11:26:53+10:00",
+   "sha256": "dd59754d0d49cd5ec0a665aac4c23690b3b5fad60d550c45e9fb9b9d85df4167",
+   "size": 840
+  },
+  "/empty.txt": {
+   "birthTime": "2021-03-13T23:31:53.123456+00:00",
+   "lastAccessed": "2021-03-13T23:31:53.123456+00:00",
+   "lastWritten": "2021-03-13T23:31:53.123456+00:00",
+   "recordChanged": "2021-03-13T23:31:53.123456+00:00",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "C:\\Users\\alice\\Desktop\\plan.docx": {
+   "birthTime": "2021-03-14T08:26:53+10:00",
+   "lastAccessed": "2021-03-13T23:29:53.123456+00:00",
+   "lastWritten": "2021-03-14T09:28:53+10:00",
+   "sha256": "25a87240bf7ac8ba865a5e108f1f615fc72333ba6a6fc755a8b0a89e3937da87",
+   "size": 22
+  },
+  "\\\\fileserver\\share\\list.csv": {
+   "birthTime": "2021-03-14T09:30:53+10:00",
+   "lastAccessed": "2021-03-14T09:30:53+10:00",
+   "lastWritten": "2021-03-14T09:30:53+10:00",
+   "sha256": "9284ed4fd7fe1346904656f329db6cc49c0e7ae5b8279bff37f96bc6eb59baad",
+   "size": 12
+  },
+  "information.turtle": {
+   "birthTime": "2021-03-14T09:34:53+10:00",
+   "lastAccessed": "2021-03-14T09:34:53+10:00",
+   "lastWritten": "2021-03-14T09:34:53+10:00",
+   "recordChanged": "2021-03-14T09:34:53+10:00",
+   "sha256": "df35b58e8fb9bc14bb85ca1355648d10ba122ca7a8bd4cd1acc56243fa10f66b",
+   "size": 31
+  }
+ }
+}

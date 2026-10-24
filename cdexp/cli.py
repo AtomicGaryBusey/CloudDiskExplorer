@@ -575,6 +575,8 @@ def _open_aff4(source: str, fh, siblings: bool = True):
     try:
         try:
             return aff4.Aff4Disk(fh, shown)
+        except aff4.Aff4Logical:
+            return fh                       # files, not a disk: its volume is the file list (archive/aff4l.py)
         except aff4.Aff4Error as exc:
             if not siblings or "in no container of the set" not in str(exc):
                 raise

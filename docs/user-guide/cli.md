@@ -590,7 +590,19 @@ hashes; `check-image` reads every chunk of every stream, compares each stream's 
 SHA-512, BLAKE2b) and names the ranges the map marks unreadable. The image's block-map hash is not checked. AFF4
 written before the standard (Evimetry 2.x, the `afflib.org/2009` namespace, usually `.af4`) is read too: its names
 taken as the standard's, the image being its own map, its bevy index of 32-bit offsets, and its symbolic streams'
-spellings. Not read: logical images (AFF4-L), encrypted containers.
+spellings. Not read: encrypted containers.
+
+An AFF4 logical image (AFF4-L: files, not a disk) opens as one volume, its tree the files and folders by their
+recorded names (`aff4:originalFileName`; a Windows path split at its backslashes, its drive letter and a UNC path's
+`\\server\share` kept as notes). Each file's times are its `aff4:lastWritten` (modified), `aff4:lastAccessed`,
+`aff4:recordChanged` (metadata change) and `aff4:birthTime` (created), shown in UTC, with the UTC offsets as recorded
+in `stat` ("times from"). A file's data is a zip member, an image stream, or (a hash-based image, as pyaff4's
+`Container.createURN` writes) a map over blocks each named by its SHA-512 and stored once. `check-archive` compares
+each file with the hashes recorded for it (`aff4:hash`: MD5, SHA-1, SHA-256, SHA-512, BLAKE2b) and each block of a
+hash-based image with the SHA-512 it is named by; a file with neither is `unchecked`. Checked on containers pyaff4
+0.34 wrote (`tests/fixtures/make-aff4-logical.py`), every file identical to pyaff4's reading of it; no logical image
+from Evimetry or another tool has been tried, and a logical image split over several containers is read from the one
+opened only.
 
 Checked on the AFF4 Canonical Reference Images (Evimetry; github.com/aff4/ReferenceImages): `Base-Linear`,
 `Base-Allocated`, `Base-Linear-AllHashes`, `Base-Linear-ReadError`, the striped `Base-Linear_1`/`_2` and the
