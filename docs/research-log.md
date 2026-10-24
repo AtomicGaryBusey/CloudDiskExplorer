@@ -1012,7 +1012,7 @@ The owner asked for the time zone of every device, phones and tablets included. 
 | Samsung Galaxy S2 (CFReDS) | America/New_York | 2000-01-01 02:55 | clock not set (the other default) |
 | HTC Desire S, One XL, One Mini (CFReDS) | America/New_York | 2018-02-22, 2018-02-14, 2019-02-12 | One Mini's userdata found only after the EBR fix |
 | ZTE Z970 (CFReDS) | America/New_York | 2014-12-30 08:00 UTC | found only after the GPT fix |
-| Moto E (CFReDS) | - | - | userdata is F2FS, not read |
+| Moto E (CFReDS) | America/New_York | 2015-08-19 06:56 UTC | userdata is F2FS, read since 2026-10-23 (section 73): persist.sys.timezone; settings.db: auto_time_zone 1, auto_time 1 |
 | NGDC 2012 carry tablet (Android) | America/New_York | 2012-07-06 14:53 UTC | |
 | NGDC 2012 Tracy's iPhone (iOS 5) | America/New_York | 2012-06-06 19:04 UTC | Settings: "New York", timezoneset true |
 | NGDC 2012 carry phone | - | - | the image is its FAT SD card only: local times, no zone |
@@ -1523,7 +1523,10 @@ Findings: ReiserFS 3.6 read identically (305 files) at once; Linux 6.1 refuses m
 seems to want 24 per entry; not confirmed in the kernel's source), so 3.5 needs an older kernel. F2FS read
 identically (306 files, both images) once the checkpoint's checksum offset was taken from offset 164 (it had been read
 from 168, elapsed_time). Damaging the checkpoint, NAT and node blocks a clean read uses (24 seeds, up to 200 bytes)
-lost no entries silently: the two seeds that lost data named it.
+lost no entries silently: the two seeds that lost data named it. On a real phone, the CFReDS Moto E chip-off's 5 GiB
+userdata (read from NIST's bucket by range requests, GET only): its /data folders list, and `timezone` reads
+America/New_York, written 2015-08-19 06:56:25 UTC, with settings.db's auto_time_zone and auto_time both 1 (the
+network). Indexing it over the network took 7 minutes.
 
 ## 74. Open questions
 

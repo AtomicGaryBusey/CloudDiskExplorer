@@ -258,7 +258,7 @@ maintainer's (the project owner's) decision first.
   clock drift in a VM). It repeats round 5's order: file type, owner of an offset, unreadable ranges, system summary.
 - **F2FS (requested by the CFReDS pass, 2026-10-21).** Moto-E's userdata (NIST CFReDS chip-off) is F2FS, and many
   Android phones use it. Read since 2026-10-23 (`f2fs.py`: checkpoint, NAT and its journal, inodes, inline data and
-  folders, node trees; two Linux-written fixtures identical). NEXT: check on Moto-E's userdata (read-only, GET only);
+  folders, node trees; two Linux-written fixtures identical). Moto-E's userdata read 2026-10-23 (America/New_York, 2015-08-19). NEXT:
   deleted and earlier files from older node blocks left in the log (as udf-history does for UDF); compressed
   clusters; name fscrypt-encrypted folders plainly. Also EROFS (Android 10+ system partitions).
 - **ReiserFS (requested by the owner, 2026-10-22).** ReiserFS 3.x was a common Linux root file system in the

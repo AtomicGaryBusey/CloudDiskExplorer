@@ -9,7 +9,8 @@ measured and validated.
 - **Added:** F2FS volumes (Android's userdata on many phones) are read: files, folders, times (creation times with
   extra attributes), owners and contents, through the index and every command. Checked on two images Linux 6.1
   wrote (`tests/fixtures/make-f2fs.sh`): mkfs.f2fs's defaults and Android's features, all 306 files identical.
-  Deleted files, compression and fscrypt encryption are not read yet.
+  Deleted files, compression and fscrypt encryption are not read yet. On the CFReDS Moto E chip-off's userdata,
+  `timezone` now reads America/New_York (written 2015-08-19), which was blank before.
 
 ### ReiserFS: checked on an image Linux wrote
 - **Changed:** the ReiserFS reader is checked on a 3.6 image Linux 6.1 wrote (`tests/fixtures/reiserfs-3.6.img.gz`,
