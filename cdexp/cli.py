@@ -2200,7 +2200,10 @@ def timezone_lines(finding: dict) -> list[str]:
         for run in finding.get("history") or []:
             lines.append(f"history:         {_printable(run['zone'])} ({offset(run['offset'])}): {run['events']} daily "
                          f"uptime event(s) (6013), records {run['first_record']}-{run['last_record']}, logged "
-                         f"{_time(run['first'])} to {_time(run['last'])}")
+                         f"{_time(run['first'])} to {_time(run['last'])}"
+                         + (f"; out of time order: logged later than record {run['out_of_order']}, which was written "
+                            f"after it, so the clock was set back between them and these times are not when it was "
+                            f"in force" if run.get("out_of_order") else ""))
         if finding.get("dynamic_daylight_disabled"):
             lines.append("note:            automatic daylight-saving adjustment was turned off")
         if finding.get("real_time_is_universal") is not None:

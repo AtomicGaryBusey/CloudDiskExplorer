@@ -83,7 +83,7 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's real-world round 28 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 6 of 8 ready-made
   calls taken; doc-meta's recovered titles 17 of 17; sticky-notes found the note; W10 16.3 min, slowed by a 302 s
   search_bytes and slow remote reads).** Ranked: 1. (done 2026-10-24: rows) mail: list the indexed-only messages, not
-  just their count. 2. timezone history: flag records out of time order (the DL PC's single Pacific record, stamped
+  just their count. 2. (done 2026-10-24: out_of_order) timezone history: flag records out of time order (the DL PC's single Pacific record, stamped
   by the pre-setup clock). 3. cdrom 133 decoded: say "Windows' own disc burning" for the caller "Windows", if that holds.
   4. pcap: MAC addresses and HTTP user agents per conversation; find extensionless captures by default (cost). 5.
   fat-orphans: "reformatted (quick format)" when orphans are intact, if that inference holds.

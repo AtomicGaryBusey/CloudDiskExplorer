@@ -268,6 +268,12 @@ def zone_history(volume, disk, index, system_path: str) -> list[dict] | None:
         else:
             runs.append({"zone": zone, "offset": offset, "first": ns, "last": ns, "first_record": record,
                          "last_record": record, "events": 1})
+    # A run logged later than the next one began, though written before it (record numbers only grow): the clock was
+    # set back between them, so its times are not where it falls in time (the cdexp MCP server's round 28: the Data
+    # Leakage PC's one Pacific record, stamped by the clock before setup set it back, read as a brief change on 03-25)
+    for run, after in zip(runs, runs[1:]):
+        if run["last"] is not None and after["first"] is not None and run["last"] > after["first"]:
+            run["out_of_order"] = after["first_record"]
     return runs
 
 

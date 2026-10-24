@@ -1269,7 +1269,10 @@ nothing about earlier zones: an equal or longer new name writes over the old one
 in the order the events were logged (their record numbers: the clock that stamped them may have jumped), and an
 `earlier` zone gets a `changed` line: between the last event naming it and the first naming another. On the Data
 Leakage PC, record 521 names Pacific (stamped 2015-03-25 10:33 by the clock before setup set it back) and records
-646-1464 Eastern. Only `timezone` reads the log (a download on a remote disk); the zone of record does not.
+646-1464 Eastern. A run logged later than the next run's first record, though written before it, is marked out of
+time order (`out_of_order`: that record's number): the clock was set back between them, so its times are not when the
+zone was in force. Record 521 is: it is the earliest zone, not a brief change on 03-25. Only `timezone` reads the log
+(a download on a remote disk); the zone of record does not.
 
 ### accounts
 

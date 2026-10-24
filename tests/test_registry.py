@@ -426,6 +426,8 @@ def test_the_system_logs_uptime_events_date_the_change(monkeypatch, tmp_path):
     found, = _windows(hives, monkeypatch, tmp_path, history=True)
     assert [(r["zone"], r["offset"], r["events"]) for r in found["history"]] == [
         ("Pacific Standard Time", -480, 2), ("UTC", 0, 2)]
+    # Round 28: the Pacific run was logged on 04-21, later than the UTC run's first record (04-19) written after it
+    assert found["history"][0]["out_of_order"] == 12 and "out_of_order" not in found["history"][1]
     change = found["earlier"][0]["changed"]
     assert (change["from"], change["to"], change["last_record"], change["first_record_after"]) == (
         "Pacific Standard Time", "UTC", 11, 12)

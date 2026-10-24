@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### timezone: history runs out of time order
+- **Changed:** a zone history run logged later than the next one's first record is marked out of time order (the
+  clock was set back between them): the Data Leakage PC's Pacific record is the earliest zone, not a brief change.
+
 ### mail: messages only Windows Search's index holds, listed
 - **Changed:** `mail` lists the Outlook messages only Windows Search's index holds as rows (store: the index; note:
   "only in Windows Search's index"), not just their count (the cdexp MCP server's round 28). On the Data Leakage PC:
