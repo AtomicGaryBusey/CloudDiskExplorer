@@ -2193,6 +2193,16 @@ def timezone_lines(finding: dict) -> list[str]:
                 "; this installation's zone list (SOFTWARE) could not be read")
             lines.append(f"earlier:         {old['value']} once held a longer value: its data cell still ends "
                          f"\"...{_printable(old['remains'])}\" ({old['covered']} characters written over){said}")
+            change = old.get("changed")
+            if change:
+                lines.append(f"changed:         between {_time(change['last_seen'])} (record {change['last_record']}, "
+                             f"the last daily uptime event naming {_printable(change['from'])}) and "
+                             f"{_time(change['first_after'])} (record {change['first_record_after']}, the first naming "
+                             f"{_printable(change['to'])}); times as that clock showed them")
+        for run in finding.get("history") or []:
+            lines.append(f"history:         {_printable(run['zone'])} ({offset(run['offset'])}): {run['events']} daily "
+                         f"uptime event(s) (6013), records {run['first_record']}-{run['last_record']}, logged "
+                         f"{_time(run['first'])} to {_time(run['last'])}")
         if finding.get("dynamic_daylight_disabled"):
             lines.append("note:            automatic daylight-saving adjustment was turned off")
         if finding.get("real_time_is_universal") is not None:
@@ -2253,7 +2263,7 @@ def cmd_timezone(args):
 
     session = Session(args)
     try:
-        found = timezone.find(session.volume, session.disk, session.index)
+        found = timezone.find(session.volume, session.disk, session.index, history=True)
     except (timezone.TimezoneError, registry.HiveError) as exc:
         raise SystemExit(f"volume {session.volume.label}: {exc}")
     if args.json:

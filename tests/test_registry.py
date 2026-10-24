@@ -72,7 +72,7 @@ def test_utc_offsets():
         ["UTC", "UTC-06:00", "UTC+05:30", "UTC-03:30", "UTC+12:45"]
 
 
-def _windows(files, monkeypatch, tmp_path, fs_type="ntfs"):
+def _windows(files, monkeypatch, tmp_path, fs_type="ntfs", history=False):
     """timezone.find over a real index of `files` ({path: contents}) on a volume of `fs_type`."""
     from types import SimpleNamespace
 
@@ -95,7 +95,7 @@ def _windows(files, monkeypatch, tmp_path, fs_type="ntfs"):
     index._finish({"fs_type": fs_type})
     index.db.row_factory = __import__("sqlite3").Row
     monkeypatch.setattr(timezone.files, "stream", lambda vol, disk, row: iter([files[row["path"]]]))
-    return timezone.find(SimpleNamespace(fs_type=fs_type), None, index)
+    return timezone.find(SimpleNamespace(fs_type=fs_type), None, index, history=history)
 
 
 def test_windows_time_zone_from_the_system_hive(monkeypatch, tmp_path):
@@ -309,10 +309,10 @@ def test_a_hive_that_breaks_the_parser_mid_walk_is_one_error(monkeypatch, tmp_pa
              "/x/System32/config/SYSTEM": hw.hive(_system(XP_CENTRAL))}
     original = timezone.windows
 
-    def windows(volume, disk, index, row):
+    def windows(volume, disk, index, row, **options):
         if row["path"].startswith("/x/"):
             raise _struct.error("unpack requires a buffer of 4 bytes")
-        return original(volume, disk, index, row)
+        return original(volume, disk, index, row, **options)
 
     monkeypatch.setattr(timezone, "windows", windows)
     found = _windows(files, monkeypatch, tmp_path)
@@ -398,3 +398,36 @@ def test_an_earlier_zone_left_in_the_value_s_cell(monkeypatch, tmp_path):
     assert alone["earlier"][0]["candidates"] == [] and not alone["earlier"][0]["zones_read"]
     plain, = _windows({"/WINDOWS/system32/config/system": hw.hive(_system(XP_CENTRAL))}, monkeypatch, tmp_path)
     assert plain["earlier"] == []                                       # a value that fills its cell: nothing earlier
+
+
+
+def test_the_system_logs_uptime_events_date_the_change(monkeypatch, tmp_path):
+    """The cdexp MCP server's round 27, item 4: `earlier` said what the zone had been, not when it changed. The System
+    log's daily uptime events (EventLog 6013) name the zone in force: the last naming Pacific and the first naming
+    UTC bound the change. Runs follow record numbers, not the logged times, as the clock may have jumped."""
+    import datetime
+
+    from cdexp import evtx
+
+    def uptime(record, day, text):
+        return evtx.Record(record=record, time_created=datetime.datetime(2021, 4, day, 12, tzinfo=datetime.timezone.utc),
+                           event_id=6013, level=4, provider="EventLog", channel="System", computer=None, user_sid=None,
+                           data={"Data": ["", "", "", "", "866", "60", text]}, chunk=0)
+    records = [uptime(10, 20, "480 Pacific Standard Time"), uptime(11, 21, "480 Pacific Standard Time"),
+               uptime(12, 19, "0 UTC"),                     # logged "earlier", by a clock set back: order by record
+               uptime(13, 25, "0 UTC")]
+    monkeypatch.setattr(evtx, "read", lambda data, problems: iter(records))
+    system = _rewritten(hw.hive(_system({**XP_CENTRAL, "Bias": (hw.REG_DWORD, 0),
+                                          "TimeZoneKeyName": (hw.REG_SZ, "Pacific Standard Time")})),
+                        "TimeZoneKeyName", "UTC")
+    software = _zones(("Pacific Standard Time", 480, True), ("UTC", 0, False))
+    hives = {"/Windows/System32/config/SYSTEM": system, "/Windows/System32/config/SOFTWARE": software,
+             "/Windows/System32/winevt/Logs/System.evtx": b"(the System log)"}
+    found, = _windows(hives, monkeypatch, tmp_path, history=True)
+    assert [(r["zone"], r["offset"], r["events"]) for r in found["history"]] == [
+        ("Pacific Standard Time", -480, 2), ("UTC", 0, 2)]
+    change = found["earlier"][0]["changed"]
+    assert (change["from"], change["to"], change["last_record"], change["first_record_after"]) == (
+        "Pacific Standard Time", "UTC", 11, 12)
+    plain, = _windows(hives, monkeypatch, tmp_path)                 # the zone of record does not read the log
+    assert "history" not in plain and "changed" not in plain["earlier"][0]

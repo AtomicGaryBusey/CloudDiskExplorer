@@ -161,8 +161,9 @@ def replay_json(replayed) -> dict:
     return {"dirty": replayed.dirty, "format": replayed.format, "applied": replayed.applied, "notes": replayed.notes}
 
 
-def windows(volume, disk, index, row) -> dict:
-    """The Windows time zone from one SYSTEM hive (`row`, its index entry) and its transaction logs."""
+def windows(volume, disk, index, row, history: bool = False) -> dict:
+    """The Windows time zone from one SYSTEM hive (`row`, its index entry) and its transaction logs; with `history`,
+    also the zones the System log's daily uptime events name (zone_history: a download on a remote disk)."""
     hive_path = row["path"]
     hive, replayed, log_paths = load_hive(volume, disk, index, row)
     finding = {"source": "Windows registry", "artifact": hive_path, "location": location(hive_path), "logs": log_paths,
@@ -220,7 +221,73 @@ def windows(volume, disk, index, row) -> dict:
     except Exception as exc:                    # never at the cost of the zone itself
         finding["earlier"] = []
         finding["notes"].append(f"earlier values not looked for: {type(exc).__name__}")
+    if history:
+        try:
+            finding["history"] = zone_history(volume, disk, index, hive_path)
+        except Exception as exc:                # never at the cost of the zone itself
+            finding["history"] = None
+            finding["notes"].append(f"the System log's zone history not read: {type(exc).__name__}")
+        for old in finding["earlier"]:
+            old["changed"] = _changeover(finding.get("history"), old.get("candidates") or [], old.get("remains"))
     return finding
+
+
+MAX_HISTORY_EVENTS = 200_000
+UPTIME_ZONE = re.compile(r"^(-?\d{1,5}) (.{1,128})$")
+
+
+def zone_history(volume, disk, index, system_path: str) -> list[dict] | None:
+    """The zones the System log's daily uptime events (EventLog 6013) name, in the order they were logged (record
+    numbers: the clock that stamped them may have jumped), as runs: [{"zone", "offset" (minutes east), "first",
+    "last" (logged, UTC ns), "first_record", "last_record", "events"}], or None when there is no System log."""
+    from . import evtx
+
+    windows_dir = system_path.rsplit("/System32/", 1)[0] if "/System32/" in system_path else None
+    row = _lookup(index, f"{windows_dir}/System32/winevt/Logs/System.evtx") if windows_dir is not None else None
+    if row is None or row["kind"] != "file":
+        return None
+    data = _read(volume, disk, row, evtx.MAX_EVTX)
+    seen = []
+    for rec in evtx.read(data, []):
+        if rec.event_id != 6013 or (rec.provider or "").lower() != "eventlog" or rec.record is None:
+            continue
+        values = rec.data.get("Data") if isinstance(rec.data, dict) else None
+        text = values[-1] if isinstance(values, list) and values and isinstance(values[-1], str) else ""
+        found = UPTIME_ZONE.match(text.strip())
+        if not found:
+            continue
+        when = rec.time_created
+        ns = int(when.timestamp()) * 1_000_000_000 + when.microsecond * 1000 if when is not None else None
+        seen.append((rec.record, ns, found.group(2), -int(found.group(1))))
+        if len(seen) >= MAX_HISTORY_EVENTS:
+            break
+    runs: list[dict] = []
+    for record, ns, zone, offset in sorted(seen):
+        if runs and runs[-1]["zone"] == zone and runs[-1]["offset"] == offset:
+            runs[-1].update(last=ns, last_record=record, events=runs[-1]["events"] + 1)
+        else:
+            runs.append({"zone": zone, "offset": offset, "first": ns, "last": ns, "first_record": record,
+                         "last_record": record, "events": 1})
+    return runs
+
+
+def _changeover(history, candidates: list, remains) -> dict | None:
+    """When an earlier zone gave way, from the zone history: the last uptime event naming one of the zones the
+    earlier value may have been (or one ending as its remains do), and the first naming another after it."""
+    if not history:
+        return None
+    names = {z["name"].casefold() for z in candidates if z.get("name")}
+    tail = (remains or "").casefold()
+
+    def was(zone: str) -> bool:
+        folded = zone.casefold()
+        return folded in names or bool(tail) and folded.endswith(tail)
+    for i, run in enumerate(history[:-1]):
+        if was(run["zone"]) and not was(history[i + 1]["zone"]):
+            after = history[i + 1]
+            return {"from": run["zone"], "to": after["zone"], "last_seen": run["last"], "last_record": run["last_record"],
+                    "first_after": after["first"], "first_record_after": after["first_record"]}
+    return None
 
 
 EARLIER_VALUES = ("TimeZoneKeyName", "StandardName", "DaylightName")
@@ -703,14 +770,15 @@ def exfat(volume, index) -> dict | None:
     return finding
 
 
-def find(volume, disk, index) -> list[dict]:
+def find(volume, disk, index, history: bool = False) -> list[dict]:
     """Every time zone setting found on one volume, whatever its file system: each Windows installation's SYSTEM hive
-    (a collection or an archive can hold one too), a Unix /etc, and exFAT's per-timestamp offsets."""
+    (a collection or an archive can hold one too), a Unix /etc, and exFAT's per-timestamp offsets. `history`: also
+    each Windows installation's zone history from its System log (the timezone command; not the zone of record)."""
     hives, more = system_hives(index)
     found = []
     for row in hives:
         try:
-            found.append(windows(volume, disk, index, row))
+            found.append(windows(volume, disk, index, row, history=history))
         except Exception as exc:   # a crafted hive can fail anywhere in the parser (struct.error, IndexError, ...)
             # One unreadable or planted file must not hide the others: report it and go on.
             message = str(exc) if isinstance(exc, (TimezoneError, registry.HiveError, files.ContentsUnavailable)) \

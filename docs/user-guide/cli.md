@@ -1264,6 +1264,13 @@ image, set to UTC, `TimeZoneKeyName`'s cell still ends "fic Standard Time": "UTC
 Time" (UTC-08:00, daylight UTC-07:00), the only one of its zones that fits. A shorter remainder, or none, says
 nothing about earlier zones: an equal or longer new name writes over the old one, or takes a new cell.
 
+**The zone's history.** The System log's daily uptime events (EventLog 6013) name the zone in force each time
+("480 Pacific Standard Time": its bias and standard name). `timezone` lists them as `history` lines, runs of one zone
+in the order the events were logged (their record numbers: the clock that stamped them may have jumped), and an
+`earlier` zone gets a `changed` line: between the last event naming it and the first naming another. On the Data
+Leakage PC, record 521 names Pacific (stamped 2015-03-25 10:33 by the clock before setup set it back) and records
+646-1464 Eastern. Only `timezone` reads the log (a download on a remote disk); the zone of record does not.
+
 ### accounts
 
 The local user accounts and groups of each Windows installation on a volume, decoded from its SAM hive.

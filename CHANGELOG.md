@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### timezone: the zone's history from the System log
+- **Added:** `timezone` lists the zones the System log's daily uptime events (6013) name, in record order, and dates
+  an `earlier` zone's change between the last event naming it and the first naming another (the cdexp MCP server's
+  round 27). On the Data Leakage PC: Pacific, then Eastern.
+
 ### clock-changes: events inside a jump's window
 - **Added:** `events_in_window` lists the logons, logoffs, startups and shutdowns logged with times between a large
   jump's old and new time (the cdexp MCP server's round 27; 182 on the Data Leakage PC's setup).

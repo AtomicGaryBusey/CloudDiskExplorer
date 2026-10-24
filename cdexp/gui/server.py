@@ -841,7 +841,7 @@ class App:
             volume = state.open_volume()
             index = state.require_index()
             try:
-                found = timezone.find(volume, state.disk_state.disk, index)
+                found = timezone.find(volume, state.disk_state.disk, index, history=True)
             except (timezone.TimezoneError, registry.HiveError, files.ContentsUnavailable) as exc:
                 raise ApiError(422, scrub(str(exc)), "unreadable") from None
         return {"volume": label, "fs_type": volume.fs_type, "found": found}
