@@ -1926,11 +1926,12 @@ def cmd_stat(args):
         if "eas" in info:
             fields.append(("extended attributes", f"{len(info['eas'])} in {info['ea_size']} bytes"
                            + (f"; {info['ea_problem']}" if "ea_problem" in info else "")
-                           + "  (export with cp; raw: cat PATH::$EA)"))
+                           + "  (export with cp; raw: cat PATH::$EA; one value: cat --ea NAME PATH)"))
             for ea in info["eas"]:
                 need = " NEED_EA" if ea["flags"] & ntfsmeta.FILE_NEED_EA else ""
                 known = f" ({ea['known']})" if ea["known"] else ""
-                fields.append((f"  EA {ea['name']}", f"{ea['size']} bytes{need}{known}: {ea['preview']}"))
+                fields.append((f"  EA {_printable(ea['name'])}", f"{ea['size']} bytes{need}{known}: {ea['preview']}  "
+                                                                 f"(SHA-256 {ea['sha256']})"))
         if info.get("txf"):
             fields.append(("TxF", "$TXF_DATA present: changed in an NTFS transaction (TxF)"))
         if "dir_data" in info:
@@ -2785,6 +2786,27 @@ def cmd_reg(args):
 def cmd_cat(args):
     session = Session(args)
     entry, ads, attr_type = session.entry_and_stream(args.path)
+    if args.ea is not None:
+        if (args.record_slack or args.slack or args.raw or args.before_recall or ads or attr_type is not None
+                or any(getattr(args, k, None) is not None for k in ("offset", "length", "tail"))):
+            raise SystemExit("--ea reads one extended attribute of a file, on its own")
+        if session.volume.fs_type != "ntfs" or entry["ref"] is None:
+            raise SystemExit("--ea reads NTFS extended attributes only (macOS's are streams: cat PATH:NAME)")
+        from .ntfsmeta import read_eas
+
+        eas, problem, _ = read_eas(session.volume.fs, entry["ref"]) if '"ea"' in (entry["ntfs"] or "") else ([], None, b"")
+        found = [ea for ea in eas if ea["name"] == args.ea] or [ea for ea in eas if ea["name"].upper() == args.ea.upper()]
+        if not found:
+            names = ", ".join(_printable(ea["name"]) for ea in eas) or "none"
+            raise SystemExit(f"{_printable(args.path)} has no extended attribute {_printable(args.ea)!r} "
+                             f"(it has: {names}{'; ' + problem if problem else ''})")
+        value = found[0]["value"]
+        sys.stdout.buffer.write(value)
+        sys.stdout.buffer.flush()
+        log(f"extended attribute {_printable(found[0]['name'])}: {len(value)} bytes, SHA-256 "
+            f"{hashlib.sha256(value).hexdigest()}")
+        session.close()
+        return
     if args.record_slack:
         if session.volume.fs_type != "ntfs" or entry["ref"] is None:
             raise SystemExit("--record-slack reads NTFS MFT records only")
@@ -4723,6 +4745,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = disk_command("cat", cmd_cat, "write a file (or NTFS PATH:STREAM) to stdout")
     p.add_argument("path")
+    p.add_argument("--ea", metavar="NAME",
+                   help="NTFS: the value of this one extended attribute (names are matched as NTFS does, ignoring "
+                        "case); `stat` lists them")
     p.add_argument("--record-slack", action="store_true",
                    help="NTFS: the bytes after the end of the file's MFT record (often earlier file names)")
     p.add_argument("--slack", action="store_true",

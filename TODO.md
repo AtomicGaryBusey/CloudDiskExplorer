@@ -43,9 +43,9 @@ maintainer's (the project owner's) decision first.
   file systems; NTFS's serial checked only against the boot sector's bytes, not yet against Windows' own `vol`).
   Deleted FAT entries, orphaned FAT directories (`fat-orphans`) and UDF deleted FIDs (already listed) done
   2026-10-21; not done: lost directories in allocated clusters (chkdsk's FOUND.000), and directories past their
-  first cluster. Diff's moves, deleted entries, hashes, under/exclude and labels done 2026-10-21. Queued, in order: the small items (`$LogFile` plain reason, full
-  EA values, `cat --slack` wording, bodyfile fractions and deleted marker, index-slack legend, check-times on a
-  record-only timestomp; check-image ETA done 2026-10-22). Then artifact parsers: (Recycle Bin `$I` and INFO2 done: `recycle-bin`), (EVTX done 2026-10-22:
+  first cluster. Diff's moves, deleted entries, hashes, under/exclude and labels done 2026-10-21. The small items are done (2026-10-23: `$LogFile`'s plain
+  reason and second restart page, `cat --ea` and EA hashes, the slack account, `timeline --fractions`, check-times'
+  `records` check and no-log note; check-image ETA 2026-10-22; the index-slack legend dropped, its ask lost). Then artifact parsers: (Recycle Bin `$I` and INFO2 done: `recycle-bin`), (EVTX done 2026-10-22:
   `evtx`; still to do: the Windows 11 fixture from make-evtx-windows.ps1, carving chunks from free space), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,
   RecentDocs, RunMRU, browser history (Chrome/Edge, Firefox, Safari; freelist and WAL), `.evt`, pcap. Then an
   unallocated-space view, keyword search (UTF-8, UTF-16LE) as a job, and signature carving as a job (offsets only,

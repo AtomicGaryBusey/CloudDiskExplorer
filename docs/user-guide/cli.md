@@ -1607,6 +1607,10 @@ read-ahead) is fetched. Not with `--slack` or `--record-slack`.
 
 `--record-slack` writes the slack of the file's MFT record instead (see `stat`).
 
+`--ea NAME` writes the value of one NTFS extended attribute, matched as NTFS matches names (ignoring case), and
+puts its size and SHA-256 on stderr; `cat PATH::$EA` writes the whole raw list. `stat` lists each one with a preview
+and its SHA-256, and the GUI's API gives the value whole, as hex (`value_hex`), up to 4 KiB.
+
 `cat 'DIR::$DATA'` writes a directory's unnamed `$DATA` attribute. NTFS never gives a directory one and
 Windows never shows it, so anything there was hidden by editing the MFT; `stat`, `find --with dir-data`
 and `check-volume` point it out, and `cp`, `collect` and GUI exports copy it as `DIR[$DATA]`.

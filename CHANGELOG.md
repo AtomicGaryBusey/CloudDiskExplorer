@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### NTFS extended attributes: one value by name
+- **Added:** `cat --ea NAME` writes one extended attribute's value; `stat` gives each one's SHA-256, and the GUI's API
+  its value as hex up to 4 KiB (the cdexp MCP server's 2026-10-21 list).
+
 ### cat --slack: where the slack lies
 - **Changed:** `cat --slack` says where the file ends, where its last sector and cluster end, and how many bytes in
   each part are not zero; the GUI's API gives the same in an `X-Cdexp-Slack` header. `check-volume`'s RAM slack

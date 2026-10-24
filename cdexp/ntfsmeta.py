@@ -10,6 +10,7 @@ every length is checked and a malformed structure stops parsing instead of raisi
 from __future__ import annotations
 
 import re
+import hashlib
 import struct
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -204,6 +205,9 @@ def preview(value: bytes, limit: int = 48) -> str:
     return text + ("…" if len(value) > limit else "")
 
 
+EA_VALUE_SHOWN = 4096     # stat gives a value this long whole (hex); a longer one by its hash (cat --ea for the bytes)
+
+
 def read_eas(fs, segment: int) -> tuple[list[dict], str | None, bytes]:
     """(EAs, problem, raw $EA bytes) of an MFT record."""
     raw = fs.mft.get(segment).open("", EA_ATTRIBUTE).read(MAX_EA_BYTES)
@@ -239,7 +243,9 @@ def details(fs, row) -> dict:
         except Exception as exc:
             eas, problem = [], f"could not read $EA: {type(exc).__name__}"
         result["eas"] = [{"name": ea["name"], "flags": ea["flags"], "size": len(ea["value"]),
-                          "preview": preview(ea["value"]), "known": known_ea(ea["name"])}
+                          "preview": preview(ea["value"]), "known": known_ea(ea["name"]),
+                          "sha256": hashlib.sha256(ea["value"]).hexdigest(),
+                          **({"value_hex": ea["value"].hex()} if len(ea["value"]) <= EA_VALUE_SHOWN else {})}
                          for ea in eas]
         result["ea_size"] = extra["ea"]
         if problem:

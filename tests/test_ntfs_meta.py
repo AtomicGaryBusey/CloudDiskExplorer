@@ -9,6 +9,7 @@ TxF, which ntfs-3g can't create, is checked on a synthetic MFT record.
 
 import csv
 import gzip
+import hashlib
 import json
 import random
 import re
@@ -211,6 +212,9 @@ def test_gui_properties_show_ntfs_metadata(env, image):
         assert client.wait_job(job["id"])["status"] == "done"
         ea = client.json("GET", f"{base}/entry?path=/ea.txt")["ntfs"]
         assert [e["name"] for e in ea["eas"]] == list(TRUTH["ea"]["/ea.txt"])
+        # The cdexp MCP server's 2026-10-21 list: the 160-byte payload could be previewed, not hashed or read
+        assert {e["name"]: e["value_hex"] for e in ea["eas"]} == TRUTH["ea"]["/ea.txt"]
+        assert all(e["sha256"] == hashlib.sha256(bytes.fromhex(e["value_hex"])).hexdigest() for e in ea["eas"])
         assert client.json("GET", f"{base}/entry?path=/invoice.pdf")["ntfs"]["short_name_generated"] is False
         objid = client.json("GET", f"{base}/entry?path=/objid.txt")["ntfs"]["object_id"]
         assert objid["birth_volume_id"]["guid"] == TRUTH["object_id"]["/objid.txt"]["birth_volume_id"]
@@ -266,3 +270,23 @@ def test_differing_8_3_file_name_times_are_kept():
     record = mftfast.parse_record(41, raw)
     dos = record.ntfs_extra()["fn_dos"]
     assert dos == [mftfast.filetime_ns(short_t)] * 4
+
+
+
+def test_one_extended_attribute_is_read_by_name(env, image, capfdbinary):
+    """cat --ea NAME: the value alone, for hashing or identifying (the MCP server's 2026-10-21 list)."""
+    for path, eas in TRUTH["ea"].items():
+        for name, value in eas.items():
+            cli.main(["cat", str(image), path, "--ea", name.lower()])       # NTFS's names ignore case
+            out = capfdbinary.readouterr()
+            assert out.out == bytes.fromhex(value), name
+            assert f"{len(value) // 2} bytes, SHA-256 {hashlib.sha256(bytes.fromhex(value)).hexdigest()}" in out.err.decode()
+    cli.main(["stat", str(image), "/ea.txt"])
+    payload = bytes.fromhex(TRUTH["ea"]["/ea.txt"]["PAYLOAD.BIN"])
+    assert f"(SHA-256 {hashlib.sha256(payload).hexdigest()})" in capfdbinary.readouterr().out.decode()
+    with pytest.raises(SystemExit, match=r"no extended attribute 'NOPE' \(it has: PAYLOAD.BIN, \$LXUID\)"):
+        cli.main(["cat", str(image), "/ea.txt", "--ea", "NOPE"])
+    with pytest.raises(SystemExit, match="on its own"):
+        cli.main(["cat", str(image), "/ea.txt", "--ea", "PAYLOAD.BIN", "--tail", "4"])
+    with pytest.raises(SystemExit, match="no extended attribute"):
+        cli.main(["cat", str(image), "/objid.txt", "--ea", "PAYLOAD.BIN"])
