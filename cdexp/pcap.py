@@ -23,6 +23,10 @@ PROTOCOLS = {1: "ICMP", 6: "TCP", 17: "UDP", 58: "ICMPv6"}
 SIGNATURES = {b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d", b"\x0a\x0d\x0d\x0a"}
 
 
+_DECIMAL = __import__("re").compile(r"[0-9]{1,15}")          # ASCII digits only: str.isdigit takes others
+_HEX = __import__("re").compile(rb"[0-9A-Fa-f]{1,15}")      # a chunk size: no sign, no other characters
+
+
 class PcapError(Exception):
     pass
 
@@ -244,6 +248,7 @@ MAX_NAME = 255                  # a DNS name's longest (RFC 1035); longer is dam
 MAX_HOPS = 127                  # compression pointers followed in one name
 MAX_STREAM = 4 << 20            # bytes of one direction of an HTTP conversation kept for its bodies
 MAX_STORED = 64 << 20           # and of all of a capture's
+MAX_CHUNKS = 100_000            # chunks of one chunked body
 MAX_MESSAGES = 1000             # HTTP messages parsed from one direction
 MAX_HEADER = 64 << 10
 PREVIEW = 300                   # characters of a text body shown
@@ -485,35 +490,33 @@ def _messages(data: bytes, requests: bool, methods: list | None = None) -> list[
             name, _, value = raw.partition(b":")
             headers[name.strip().lower().decode("latin-1", "replace")] = value.strip().decode("latin-1", "replace")
         start, body_at = at, end + 4
-        status = int(line.split(" ")[1]) if not requests and len(line.split(" ")) > 1 and \
-            line.split(" ")[1].isdigit() else 0
+        code = line.split(" ")[1] if len(line.split(" ")) > 1 else ""
+        status = int(code) if not requests and _DECIMAL.fullmatch(code) else 0
         # the request a response answers: interim ones (1xx: 100 Continue) come before the final one, for the same
         method = (methods[final] if methods and final < len(methods) else "") if not requests else ""
         final += requests or not 100 <= status < 200
         body, complete = b"", True
         if "chunked" in headers.get("transfer-encoding", "").lower():
-            pos, pieces = body_at, []
+            pos, pieces, kept = body_at, [], 0
             while True:
                 eol = data.find(b"\r\n", pos, pos + 64)
-                if eol < 0:
+                digits = data[pos:eol].split(b";")[0].strip() if eol >= 0 else b""
+                if eol < 0 or not _HEX.fullmatch(digits) or len(pieces) >= MAX_CHUNKS or kept >= MAX_STREAM:
                     complete = False
                     break
-                try:
-                    size = int(data[pos:eol].split(b";")[0], 16)
-                except ValueError:
-                    complete = False
-                    break
+                size = int(digits, 16)
                 if size == 0:
                     trailer = data.find(b"\r\n\r\n", eol, eol + MAX_HEADER)
                     pos = trailer + 4 if trailer >= 0 else eol + 4
                     break
                 pieces.append(data[eol + 2:eol + 2 + size])
+                kept += len(pieces[-1])
                 if eol + 2 + size > len(data):
                     complete = False
                     break
-                pos = eol + 2 + size + 2
+                pos = eol + 2 + size + 2         # always past this chunk's size line: the loop moves forward
             body, next_at = b"".join(pieces), min(pos, len(data))
-        elif "content-length" in headers and headers["content-length"].isdigit():
+        elif "content-length" in headers and _DECIMAL.fullmatch(headers["content-length"]):
             n = int(headers["content-length"])
             body, next_at = data[body_at:body_at + n], body_at + n
             complete = body_at + n <= len(data)

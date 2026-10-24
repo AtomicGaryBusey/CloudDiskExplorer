@@ -1059,7 +1059,11 @@ def run_pcap(session, opts, log) -> Result:
                        "source_port": int(sport), "destination": dst, "destination_port": int(dport),
                        "packets": None, "bytes": None, "name": name, "detail": detail, "source_mac": None,
                        "destination_mac": None, "user_agents": agent, "http": None}
-            exchanges = pcap.http_exchanges(capture)
+            try:
+                exchanges = pcap.http_exchanges(capture)
+            except Exception as exc:          # never at the cost of the capture's other rows
+                exchanges = []
+                problems.append(f"{cli._printable(path)}: HTTP exchanges not read: {type(exc).__name__}")
             counts["http_exchanges"] = counts.get("http_exchanges", 0) + len(exchanges)
             for when, client, server, host, line, agent, bodies in exchanges:
                 (src, _, sport), (dst, _, dport) = client.rpartition(":"), server.rpartition(":")

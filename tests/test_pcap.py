@@ -186,3 +186,14 @@ def test_out_of_order_continue_chunked_and_gaps():
     # 32-bit wrap: sequence numbers past 2**32 continue the stream
     data, _, gap = pcap._stream([((1 << 32) - 2, 1, b"ab"), (0, 2, b"cd")])
     assert data == b"abcd" and not gap
+
+
+def test_hostile_http_numbers_neither_raise_nor_loop():
+    """The commit security review (2026-10-24): a status or Content-Length of Unicode digits ("²") passed isdigit and
+    then failed int(); a chunk size of "-5" sent the parser backwards for ever. Now each is taken as not a number."""
+    told = b"HTTP/1.1 2\xc2\xb2 OK\r\nContent-Length: \xc2\xb2\r\n\r\nbody"
+    (message,) = pcap._messages(told, False, ["GET"])
+    assert message["body"] == b"body"                       # no length it can read: to the end of the stream
+    chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-5\r\nabc\r\n0\r\n\r\n"
+    (message,) = pcap._messages(chunked, False, ["GET"])
+    assert message["complete"] is False and message["body"] == b""
