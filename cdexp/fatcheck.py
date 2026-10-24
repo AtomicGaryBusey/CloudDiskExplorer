@@ -12,6 +12,8 @@ so a fault in one is not hidden by the other.
   in the data area that are in use; a chain that loops, runs into a free or bad cluster or out of the data area, is
   shorter than the file's size needs (its end is lost) or longer (clusters past its size), and clusters two chains
   share (cross-linked);
+- lost directories: a lost chain that starts with a directory's "." entry, walked like the root, its entries named (and
+  its files' chains checked and claimed under it), as chkdsk recovers them into FOUND.000\DIR0000;
 - lost chains: clusters the FAT marks in use that no file or directory reaches, as chkdsk gathers into FOUND.000;
   each chain's first cluster, length and first bytes are listed, to be read with `cat`'s raw route or exported.
 """
@@ -319,9 +321,45 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             findings.append({"check": "chain" if kind != "cross" else "cross-link", "severity": "note",
                              "detail": f"{count - MAX_LISTED} more like the above not listed", "path": None})
     # Lost chains: in use, reached by nothing. A chain's head is a lost cluster no other lost cluster points to.
-    lost = [c for c in range(2, fat.end) if first[c] and first[c] != fat.bad and not owner[c]]
-    pointed = {first[c] for c in lost if 2 <= first[c] < fat.end}
-    heads = [c for c in lost if c not in pointed]
+    def lost_heads():
+        lost = [c for c in range(2, fat.end) if first[c] and first[c] != fat.bad and not owner[c]]
+        pointed = {first[c] for c in lost if 2 <= first[c] < fat.end}
+        return lost, [c for c in lost if c not in pointed]
+    lost, heads = lost_heads()
+    # Lost directories first (a chain that starts with a directory's "." entry, as chkdsk turns into FOUND.000\DIR0000):
+    # walked like the root, so their files are named under them and not listed again as chains of their own
+    found_dirs = 0
+    for head in heads:
+        if found_dirs >= MAX_LISTED or owner[head]:
+            continue
+        dot = fat.read(fat.offset(head), 32)
+        if dot[:11] != b".          " or not dot[11] & DIRECTORY or head in walked_dirs:
+            continue
+        chain, problem = follow(head)
+        if chain is None:
+            break
+        found_dirs += 1
+        where = f"(lost directory at cluster {head})"
+        claim(where, chain)
+        walked_dirs.add(head)
+        data = b"".join(fat.read(fat.offset(c), fat.cluster) for c in chain) if len(chain) * fat.cluster <= \
+            MAX_DIRECTORY else b""
+        names = [name + ("/" if attributes & DIRECTORY else f" ({size} bytes)")
+                 for name, attributes, _first, size in directory(where, data)]
+        parent = struct.unpack_from("<H", data, 32 + 26)[0] | (
+            struct.unpack_from("<H", data, 32 + 20)[0] << 16 if fat.bits == 32 else 0) if len(data) >= 64 else None
+        finding("lost-directory", "inconsistent",
+                f"a directory no other reaches, at cluster {head} (volume byte {fat.offset(head)}; its \"..\" names "
+                f"cluster {parent}, {'the root' if parent == 0 else 'its old parent'}): {len(names)} entr"
+                f"{'y' if len(names) == 1 else 'ies'}" + (": " + ", ".join(names[:20]) if names else "")
+                + (f" and {len(names) - 20} more" if len(names) > 20 else "")
+                + (f"; its chain {problem}" if problem else ""), where)
+        walk(where, data, 1)
+    if found_dirs:
+        coverage["lost directories"] = found_dirs
+        lost, heads = lost_heads()
+    if stopped:
+        return findings, coverage
     coverage["clusters in use that no file reaches"] = len(lost)
     if lost:
         shown = []

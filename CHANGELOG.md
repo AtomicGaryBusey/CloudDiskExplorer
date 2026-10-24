@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-volume on FAT: lost directories
+- **Added:** a lost chain that starts with a directory's `.` entry is named as a lost directory with its files, as
+  chkdsk recovers it into FOUND.000; its files are not listed again as lost chains.
+
 ### open-inner on an image it opened
 - **Added:** the GUI's API opens an image inside an image it opened (a zip inside an opened VMDK), up to four levels
   of `inner:`, nothing saved; feature `open-inner-nested`. The CLI's nested `inner:` sources already worked.

@@ -2838,6 +2838,7 @@ volume is browsed with). None of the NTFS and ReFS options apply.
 | `bad` | Clusters marked bad (`note`) |
 | `chain` | A live file's or folder's cluster chain loops, runs into a free or bad cluster or out of the data area, or is shorter than its size needs (its end is lost) or longer |
 | `cross-link` | Two chains share clusters: once per pair, with the count and the first shared cluster |
+| `lost-directory` | A lost chain that starts with a directory's `.` entry (what chkdsk recovers as FOUND.000\DIR0000): its cluster, the cluster its `..` names (0: it was in the root), and its entries with their sizes; it is walked like the root, so its files' chains are checked under it and not listed again |
 | `lost` | Clusters in use that no file or folder reaches, as chains: each one's first cluster, volume byte offset, length and first bytes (what chkdsk gathers into FOUND.000) |
 
 Windows' own volumes check clean (the FAT16 and FAT32 test volumes, and FSInfo's count is the FAT's), and so does

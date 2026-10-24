@@ -52,7 +52,11 @@ class Window(io.RawIOBase):
 
 
 def _offset(image: Path) -> int:
-    return next(v.offset for v in volumes(cli.open_any(str(image))) if v.fs_type == "fat")
+    disk = cli.open_any(str(image))
+    try:
+        return next(v.offset for v in volumes(disk) if v.fs_type == "fat")
+    finally:
+        disk.close()
 
 
 def _damaged(images, tmp_path, name: str) -> tuple[Path, int, fatcheck.Fat]:
@@ -101,7 +105,8 @@ def _entries(fat, root):
 
 
 def _check(path: Path) -> tuple[list[dict], dict]:
-    return fatcheck.check(Window(open(path, "rb"), _offset(path)))
+    with open(path, "rb") as fh:
+        return fatcheck.check(Window(fh, _offset(path)))
 
 
 @pytest.mark.parametrize("name", ["windel-FAT32-before.vhd", "windel-FAT32.vhd", "windel-FAT.vhd", "winorph.vhd"])
@@ -246,3 +251,37 @@ def test_a_huge_declared_fat_is_not_read_whole(images):
     struct.pack_into("<I", bigger, start + 36, 0x7FFFFFFF)         # BPB_FATSz32
     with pytest.raises(fatcheck.FatCheckError, match="past the volume's end"):
         fatcheck.Fat(Window(io.BytesIO(bytes(bigger)), start))
+
+
+def test_a_lost_directory_is_named_with_its_files(images, tmp_path):
+    """TODO's lost directories in allocated clusters (chkdsk's FOUND.000): "Gone dir"'s entries in the root marked deleted
+    while its clusters stay in use, as a crash mid-delete or a damaged directory leaves them. check-volume names the
+    directory by its cluster, lists its files, and does not list their chains again as lost ones."""
+    copy, base, fat = _damaged(images, tmp_path, "windel-FAT32-before.vhd")
+    table = fat.table(0)
+    root_chain = fatcheck._chain(fat, table, fat.root_cluster, fat.end)[0]
+    root = b"".join(fat.read(fat.offset(c), fat.cluster) for c in root_chain)
+    gone = None
+    for at in range(0, len(root), 32):
+        slot = root[at:at + 32]
+        if slot[0] not in (0, 0xE5) and slot[11] & 0x3F == 0x0F:       # its long name's entries
+            continue
+        if slot[0] not in (0, 0xE5) and slot[11] & 0x10 and slot[:4] == b"GONE":
+            gone = (at, (struct.unpack_from("<H", slot, 20)[0] << 16) | struct.unpack_from("<H", slot, 26)[0])
+    assert gone is not None
+    at = gone[0]
+    while True:                                   # the 8.3 entry and the long-name entries before it: deleted
+        cluster, inside = root_chain[at // fat.cluster], at % fat.cluster
+        fat.fh.fh.seek(base + fat.offset(cluster) + inside)
+        fat.fh.fh.write(b"\xe5")
+        at -= 32
+        if at < 0 or root[at + 11] & 0x3F != 0x0F:
+            break
+    fat.fh.fh.close()
+    findings, coverage = _check(copy)
+    (lost_dir,) = [f for f in findings if f["check"] == "lost-directory"]
+    assert f"at cluster {gone[1]}" in lost_dir["detail"] and 'its ".." names cluster 0, the root' in lost_dir["detail"]
+    assert "B.TXT (1 bytes)" in lost_dir["detail"] and "inner file.txt (6 bytes)" in lost_dir["detail"]
+    assert coverage["lost directories"] == 1
+    assert not [f for f in findings if f["check"] == "lost"]           # its files are named under it, not again
+    assert coverage["clusters in use that no file reaches"] == 0
