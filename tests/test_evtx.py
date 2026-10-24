@@ -249,6 +249,8 @@ def test_a_drivers_packet_is_decoded():
                            channel="System", computer=None, user_sid=None, data=data, chunk=0)
     said = evtx.io_packet(record(133, {"Data": ["\\\\Device\\\\CdRom0"], "Binary": binary}))
     assert said.startswith("exclusive access to the drive asked for by the caller named 'Windows'")
+    # Round 28: what the name may mean, said as an inference (the documentation names no Explorer caller)
+    assert "as Windows' own disc burning through IMAPI2 would: an inference" in said
     assert "IRP_MJ_DEVICE_CONTROL, IOCTL_CDROM_EXCLUSIVE_ACCESS (0x2c05c), final status 0x0" in said
     assert evtx.io_packet(record(134, {"Binary": binary})) is None              # the error code is another event's
     assert evtx.io_packet(record(133, {"Binary": binary[:40]})) is None         # too short for a packet

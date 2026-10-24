@@ -264,7 +264,14 @@ def io_packet(record: Record) -> str | None:
     parts.append(f"final status {status:#x}")
     said = "I/O error log packet: " + ", ".join(parts)
     if ioctl == 0x2C05C and caller is not None:
-        said = (f"exclusive access to the drive asked for by the caller named {caller!r} "
+        # The caller name is the friendly name the locking program gives (CDROM_EXCLUSIVE_LOCK; IMAPI2 takes the lock
+        # for its writes under the name set with put_ClientName). "Windows" names no other program, as Windows' own
+        # burning would, but the documentation does not say which name Explorer gives, and any program can give any
+        # name: an inference, said as one (the cdexp MCP server's round 28 asked for "Windows' own disc burning").
+        whose = (" (a name the locking program chooses; \"Windows\" names no other program, as Windows' own disc "
+                 "burning through IMAPI2 would: an inference)" if caller.strip().lower() == "windows" else
+                 " (the friendly name the locking program gives)")
+        said = (f"exclusive access to the drive asked for by the caller named {caller!r}{whose} "
                 f"(IOCTL_CDROM_EXCLUSIVE_ACCESS; burning programs take it while they write); " + said)
     elif caller is not None:
         said += f"; dump data {caller!r}"
