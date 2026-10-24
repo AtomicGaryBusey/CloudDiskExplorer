@@ -3,7 +3,8 @@
 tests/fixtures/evtx-dissect-testlogx.evtx is TestLogX.evtx from dissect.eventlog's own tests (Fox-IT, AGPL-3.0): five
 events Windows wrote with Write-EventLog to a log of their own (source TestAppX), as its test file records.
 tests/fixtures/evtx-windows.evtx, when present, is the log make-evtx-windows.ps1 makes in a Windows 11 VM: 20 known
-events in a log of their own, exported with wevtutil."""
+events in a log of their own, exported with wevtutil; evtx-windows.json is the script's own account of when it wrote
+each. The log names the VM's computer, so it is kept out of the repository until its owner says otherwise."""
 
 import json
 import struct
@@ -201,6 +202,18 @@ def test_the_log_windows_11_wrote():
     assert records[6].data["Data"] == ["cdexp test event 7: Données privées, esc \x1b[31m red"]
     assert cli._printable(records[6].data["Data"][0]).endswith("esc \\x1b[31m red")
     assert bytes.fromhex(records[10].data["Binary"]).decode("utf-16-le") == "cdexp raw data"
+    # Each event's time lies between the clock the script read just before writing it and the one it read before
+    # the next (evtx-windows.json, from the script's own output)
+    import datetime
+
+    told = json.loads((FIXTURES / "evtx-windows.json").read_text(encoding="utf-8"))["events"]
+    before = [datetime.datetime.fromisoformat(e["written_after"].replace("Z", "+00:00")[:26] + "+00:00")
+              for e in told]
+    assert [e["event_id"] for e in told] == [r.event_id for r in records]
+    for i, record in enumerate(records):
+        assert before[i] - datetime.timedelta(milliseconds=1) <= record.time_created, i
+        if i + 1 < len(before):
+            assert record.time_created <= before[i + 1], i
 
 
 def test_sort_by_time_merges_the_files(tmp_path, monkeypatch):
