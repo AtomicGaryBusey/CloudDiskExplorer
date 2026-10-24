@@ -85,7 +85,8 @@ maintainer's (the project owner's) decision first.
   leaks, 2,178 s against round 24's 3,986; `explorer` answered the DL PC's "secret" search and the Live File System
   burn setting; the agent ran neither sticky-notes nor search-index, nor found the cdrom burns of rounds 21-24).**
   Ranked: 1. (answered 2026-10-23: search-index on the DL PC gives "No problem" as item 388, Inbox, spy, sent
-  2015-03-24 13:33:45 UTC; mail has it nowhere, live or recovered). 2. recovered "RE: Good job, buddy." has null
+  2015-03-24 13:33:45 UTC; mail has it nowhere, live or recovered). 2. (done 2026-10-23, b79b1d0: filled from the index and named in the note)
+  recovered "RE: Good job, buddy." has null
   body and attachments in its own columns (the note carries Windows.edb's). 3. (done 2026-10-23: the earlier zone's tail left
   in TimeZoneKeyName's cell; Pacific on the Africa DFIR image) timezone: an earlier zone (W10's change from UTC-7)
   only inferred without evtx. 4. (done 2026-10-23: likely_name from an

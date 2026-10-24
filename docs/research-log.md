@@ -1534,7 +1534,24 @@ app's shared preferences XML among them); 31 name blocks a live file holds now, 
 nodes since freed or reused. The newest are dated 2018-02-21, so the phone was in use until then, though its zone
 setting was written in 2015.
 
-## 74. Open questions
+## 74. AFF images and their E01 twins (2026-10-23)
+
+Digital Corpora holds eight AFF files among its drive images (listing its public bucket); NPS made several of them
+alongside an E01 of the same disk, which makes a byte-for-byte check possible. `ntfs1-gen0.aff` and
+`ntfs1-gen1.aff` (aimage, afflib 3.2.4, a 492.6 MiB USB drive in 1,024-byte sectors) and `ipod_nano_virgin.aff`
+(aimage, afflib 3.0.6, 7.4 GiB in 4,096-byte sectors, 474 pages) read identically to their E01s, and match their own
+stored MD5 and SHA-256 (and SHA-1). Pages seen: zlib-compressed (argument 0x1) and all-zero (0x33: compressed, the
+"maximum" bit, method 3; the data is the page's length). `ubnist1.gen0.aff` was made by afconvert from three raw
+images (afflib 3.3.4: MD5 and SHA-1, no SHA-256) and opens over HTTPS. `ipod_classic_160gb_reboot1.aff` holds 60.9
+GiB of a 160 GB iPod, records 163,840 bad sectors and stores no hashes. `seed1.aff` is encrypted (every segment
+named `.../aes256`): refused by name, as no passphrase is published beside it.
+
+The commit security review found two ways a small file could cost much: a missing-page list built one entry per
+page of a declared size (a 2 ** 33-byte declaration in 512-byte pages took 555 MiB) and an LZMA page whose header
+asks for a 1.5 GiB dictionary (a 2 GiB peak). Missing pages are ranges now, and the decoder's memory is held to the
+page size plus 64 MiB.
+
+## 75. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
