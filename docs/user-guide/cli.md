@@ -2923,6 +2923,7 @@ the current tree does not reach, with:
 | `earlier_names` | Names it had before (a rename: `design` before `de`) |
 | `unique_id`, `versions` | Its UDF Unique ID, and how many File Entries for it are on the disc |
 | `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded`, or `directory`; with a note when a live file's data is in the same place |
+| `inside` | for a folder: how many files (and how many with data recorded) and folders were found under it, and the path prefix of their rows; `nothing under it found` when none |
 | `data_runs` | Where its data is: `OFFSET+LENGTH` volume byte ranges, `;` between extents, to read with [`read`](#read) |
 | times, `size` | From its latest File Entry that has recorded extents |
 

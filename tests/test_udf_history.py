@@ -39,6 +39,13 @@ def test_deleted_and_renamed_folders_come_back(env, disc, capsys):
     assert len([r for r in rows if r["kind"] == "file"]) == 17
     folder = next(r for r in rows if r["path"] == "/de")
     assert folder["earlier_names"] == "design" and folder["unique_id"] == 16 and folder["versions"] == 3
+    # The cdexp MCP server's round 20: a folder's row points to what was found under it
+    below = [r for r in rows if r["path"].startswith("/de/")]
+    files = [r for r in below if r["kind"] == "file"]
+    assert files and folder["inside"] == (
+        f"{len(files)} file(s) ({sum(r['contents'].startswith('recorded') for r in files)} with data recorded) and "
+        f"{len(below) - len(files)} folder(s) under it: the rows whose path starts with /de/")
+    assert all(r["inside"] is None for r in files)
     storm = next(r for r in rows if r["path"] == "/de/winter_storm.amr")
     assert storm["data_runs"] == "669696+14547968" and storm["contents"] == "recorded"   # sector 327
     gift = next(r for r in rows if r["path"] == "/prop/a_gift_from_you.gif")

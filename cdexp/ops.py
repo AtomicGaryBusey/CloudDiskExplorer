@@ -2772,7 +2772,7 @@ def run_owner(session, opts, log) -> Result:
 # -- udf-history ------------------------------------------------------------------------------------
 
 UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "unique_id", "versions",
-                       "contents", "data_runs", "modified", "created", "changed", "accessed", "sha256", "extracted"]
+                       "contents", "inside", "data_runs", "modified", "created", "changed", "accessed", "sha256", "extracted"]
 
 
 def run_udf_history(session, opts, log) -> Result:
@@ -2803,6 +2803,24 @@ def run_udf_history(session, opts, log) -> Result:
     from . import filetype
 
     hashing = not getattr(opts, "no_hash", False)
+
+    # A deleted folder's row says what of it was found, the rows under its path (round 20: a pointer per folder)
+    under: dict = {}
+    for item in found:
+        parts = item.path.rstrip("/").split("/")
+        for i in range(1, len(parts)):
+            counts = under.setdefault("/".join(parts[:i]) or "/", [0, 0, 0])
+            counts[0 if item.version.is_dir else 1] += 1
+            counts[2] += not item.version.is_dir and item.contents.startswith("recorded")
+
+    def inside(item):
+        if not item.version.is_dir:
+            return None
+        folders, files, recorded = under.get(item.path.rstrip("/") or "/", (0, 0, 0))
+        if not folders and not files:
+            return "nothing under it found"
+        return (f"{files} file(s) ({recorded} with data recorded) and {folders} folder(s) under it: the rows whose "
+                f"path starts with {item.path.rstrip('/')}/")
 
     def rows():
         for item in found:
@@ -2841,7 +2859,7 @@ def run_udf_history(session, opts, log) -> Result:
             yield {"path": item.path, "kind": "dir" if version.is_dir else "file",
                    "size": None if version.is_dir else version.size, **kind,
                    "earlier_names": " | ".join(item.names[:-1]) or None, "unique_id": item.unique_id,
-                   "versions": item.versions, "contents": item.contents,
+                   "versions": item.versions, "contents": item.contents, "inside": inside(item),
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
                    "modified": cli._time_full(times.get("mtime")), "created": cli._time_full(times.get("btime")),
                    "changed": cli._time_full(times.get("ctime")), "accessed": cli._time_full(times.get("atime")),

@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### udf-history: a folder's row points to what is under it
+- **Added:** `inside` on folder rows: the files (with data recorded) and folders found under it, and their rows' path
+  prefix (the cdexp MCP server's round 20).
+
 ### ext-deleted: when each name was seen
 - **Added:** each name in `names` gives the commit times of the journal copies holding it (the first and last), not
   only their sequences (the cdexp MCP server's round 20).
