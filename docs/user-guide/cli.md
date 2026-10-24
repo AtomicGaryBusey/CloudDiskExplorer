@@ -1756,7 +1756,8 @@ It reads every record file the index has, live or deleted: Windows XP and earlie
 `$Recycle.Bin\<SID>\$I...`, or `$RECYCLE.BIN\$I...` on a removable drive). Each row: `original_path`, `deleted`,
 `size`, `format` (`INFO2 v5`, `$I v1` to Windows 8.1, `$I v2` from Windows 10), `user` (the SID folder; none on a
 removable drive), `record` and `drive` (INFO2), `purged` (INFO2: restored or emptied since, its path's first byte
-zeroed; the UTF-16 copy of the path still names it), `contents` (where the item itself is: `Dc1.exe` beside an
+zeroed; the UTF-16 copy of the path still names it; a `$I` record keeps no such flag, so for it `purged` is whether
+its `$R` contents are no longer a live file or folder on the volume, and its note says so), `contents` (where the item itself is: `Dc1.exe` beside an
 INFO2, `$R...` beside a `$I`) and `contents_kind` (`file`, `dir`, `file (deleted)`, or `not on the volume`),
 `record_file` and whether it is deleted. On NTFS, an item not on the volume is looked for in the volume's shadow
 copies (up to 16), and `contents_kind` names those that hold it and what it is there: `not on the volume; in shadow

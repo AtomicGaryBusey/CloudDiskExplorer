@@ -713,6 +713,16 @@ def run_recycle_bin(session, opts, log) -> Result:
             found.append(f"{label}:{path} ({'a folder' if record.is_dir() else 'a file'})")
         return found
 
+    def purged_of(item, is_info2: bool, kind: str):
+        """INFO2's purged flag as recorded; for a $I record (which keeps none), whether its $R contents are gone from
+        the volume (the cdexp MCP server's round 32: null while they were gone), with a note saying it is inferred."""
+        if is_info2:
+            return item.purged, None
+        live = kind in ("file", "dir")
+        return (not live, "purged inferred from the $R contents (a $I record keeps no purged flag): "
+                          + ("still on the volume" if live else "not on the volume as a live file (emptied, "
+                                                                 "restored, or deleted since)"))
+
     def kind_of(contents) -> str:
         here = present(contents) if contents else None
         if here:
@@ -797,12 +807,14 @@ def run_recycle_bin(session, opts, log) -> Result:
             for item in items:
                 contents = recyclebin.contents_name(item, path)
                 note = f"the record is only in shadow copy {', '.join(labels)}, not on the volume"
+                kind = kind_of(contents)
+                purged, how = purged_of(item, is_info2, kind)
                 yield {"original_path": item.original_path,
                        "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
                        "size": item.size, "format": item.format, "user": user, "record": item.record,
-                       "drive": item.drive, "purged": item.purged if is_info2 else None, "contents": contents,
-                       "contents_kind": kind_of(contents), "record_file": f"{labels[0]}:{path}",
-                       "record_file_deleted": False, "note": "; ".join(filter(None, [note, item.note]))}
+                       "drive": item.drive, "purged": purged, "contents": contents,
+                       "contents_kind": kind, "record_file": f"{labels[0]}:{path}",
+                       "record_file_deleted": False, "note": "; ".join(filter(None, [note, item.note, how]))}
 
     def live_rows():
         for row in sorted(candidates, key=lambda r: (r["path"], r["deleted"])):
@@ -818,12 +830,14 @@ def run_recycle_bin(session, opts, log) -> Result:
             user = None if user.lower() in ("$recycle.bin", "recycled", "recycler") else user
             for item in items:
                 contents = recyclebin.contents_name(item, row["path"])
+                kind = kind_of(contents)
+                purged, how = purged_of(item, is_info2, kind)
                 yield {"original_path": item.original_path,
                        "deleted": cli._time_full(item.deleted_ns) if item.deleted_ns is not None else None,
                        "size": item.size, "format": item.format, "user": user, "record": item.record,
-                       "drive": item.drive, "purged": item.purged if is_info2 else None, "contents": contents,
-                       "contents_kind": kind_of(contents),
-                       "record_file": row["path"], "record_file_deleted": bool(row["deleted"]), "note": item.note}
+                       "drive": item.drive, "purged": purged, "contents": contents,
+                       "contents_kind": kind, "record_file": row["path"], "record_file_deleted": bool(row["deleted"]),
+                       "note": "; ".join(filter(None, [item.note, how])) or None}
 
     def all_rows():
         yield from rows()

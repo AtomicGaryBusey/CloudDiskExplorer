@@ -111,7 +111,9 @@ def test_the_command_over_an_index(tmp_path, monkeypatch):
     assert first["user"] == sid and first["contents_kind"] == "file" and first["purged"] is False
     assert next(r for r in found if r["record"] == 2)["contents_kind"] == "not on the volume"
     doc = next(r for r in found if r["format"] == "$I v1")
-    assert doc["user"] is None and doc["contents_kind"] == "file (deleted)" and doc["purged"] is None
+    assert doc["user"] is None and doc["contents_kind"] == "file (deleted)"
+    # A $I record keeps no purged flag: inferred from its $R (the cdexp MCP server's round 32: null though gone)
+    assert doc["purged"] is True and "purged inferred from the $R contents" in doc["note"]
     assert any("not read: /$Recycle.Bin/x/$Inot-a-record" in n for n in result.notes)
     assert json.loads("".join(result.renderers["json"]([doc], {})))["original_path"] == r"F:\NGDCblank.doc"
 
