@@ -182,3 +182,5 @@ def test_a_continuation_line_takes_the_time_of_the_line_before(tmp_path, monkeyp
     assert found[3]["kind"] == "continuation" and found[3]["year_from"] == "line 2's time (this line has none of its own)"
     assert found[4]["message"] == "#0 /var/www/html/index.php(3): f()"
     assert result.summary["continued"] == 2 and result.summary["without_time"] == 3
+    # The cdexp MCP server's round 33: whose time each row has, said in a column of its own
+    assert [found[n]["time_from"] for n in (1, 2, 3, 4)] == [None, "this line", "previous line", "previous line"]

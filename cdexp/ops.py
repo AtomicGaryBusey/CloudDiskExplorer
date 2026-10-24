@@ -1941,7 +1941,7 @@ def run_search_index(session, opts, log) -> Result:
     return _simple_result("search-index", SEARCH_INDEX_COLUMNS, rows)
 
 
-TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "year_from", "kind", "host", "program", "pid", "address",
+TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "time_from", "year_from", "kind", "host", "program", "pid", "address",
                     "user", "request", "status", "size", "referrer", "agent", "message"]
 TEXT_LOG_NAMES = __import__("re").compile(r"(?i)^(?:auth\.log|syslog|messages|secure|kern\.log|mail\.log|mail\.err|"
                                           r"daemon\.log|cron|user\.log|.*access\.log|.*error\.log|access_log|"
@@ -2051,7 +2051,11 @@ def run_text_logs(session, opts, log) -> Result:
                 f = ln.fields
                 yield {"file": path, "line": ln.number,
                        "time": cli._time_full(ln.time_ns) if ln.time_ns is not None else None,
-                       "time_local": ln.time_local, "year_from": ln.year_from, "kind": ln.kind,
+                       "time_local": ln.time_local,
+                       # whose time it is: a continuation's is the line before's (the cdexp MCP server's round 33)
+                       "time_from": None if ln.time_ns is None else "previous line" if ln.kind == "continuation"
+                       else "this line",
+                       "year_from": ln.year_from, "kind": ln.kind,
                        "host": f.get("host"), "program": f.get("program"), "pid": f.get("pid"),
                        "address": f.get("address"), "user": f.get("user"), "request": f.get("request"),
                        "status": f.get("status"), "size": f.get("size"), "referrer": f.get("referrer"),
