@@ -262,9 +262,9 @@ maintainer's (the project owner's) decision first.
   2000s (Gentoo, SUSE), so old Linux disks and their images hold it; it has since been dropped from the Linux
   kernel. First step (done 2026-10-23): name it like F2FS (superblock magic `ReIsErFs`, `ReIsEr2Fs` or `ReIsEr3Fs`
   at 64 KiB + 52), so a volume is not shown as blank. Then a reader (spike done 2026-10-23, 7519c5d: `reiserfs.py`,
-  the tree, stat data, directories, direct and indirect items; checked on test-written images only; NEXT: images
-  Linux made (mkreiserfs and a loop mount: Docker or a Linux VM, asked of the owner), then the journal and deleted
-  items): the S+tree (internal and leaf nodes, item heads, stat data,
+  the tree, stat data, directories, direct and indirect items; checked 2026-10-23 on a 3.6 image Linux 6.1 wrote, 305 files
+  identical (tests/fixtures/make-reiserfs.sh: Docker, QEMU, Debian 12's kernel); a 3.5 image Linux wrote needs an
+  older kernel (6.1 refuses mkreiserfs's 3.5 format); NEXT: the journal and deleted items): the S+tree (internal and leaf nodes, item heads, stat data,
   directory items, indirect and direct items, tails packed into leaves), and its journal. No permissively or
   AGPL-compatibly licensed Python reader is known yet; check dissect and libyal before writing one, and use
   reiserfsprogs (GPL-2) as reference only. Test images need a Linux VM with an older kernel (or a reiserfsprogs

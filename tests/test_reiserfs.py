@@ -4,6 +4,7 @@ subfolder, through the index and the commands. Images Linux made are the check o
 
 import io
 import random
+from pathlib import Path
 
 import pytest
 
@@ -81,3 +82,30 @@ def test_a_tree_that_loops_ends():
     nodes = {100: rw.internal(2, [rw.key(1, 2, 0, 0)], [100, 100])}           # its own child, twice
     fs = ReiserFS(io.BytesIO(rw.image(nodes, 100, 2)))
     assert fs.entries() == []
+
+
+def test_an_image_linux_wrote():
+    """tests/fixtures/reiserfs-3.6.img.gz: made by tests/fixtures/make-reiserfs.sh (mkreiserfs, then Linux 6.1's
+    reiserfs module writing the files under QEMU); reiserfs-3.6-files.txt is what Linux read back: every file's
+    SHA-256 and every link's target. All of them are read the same here."""
+    import gzip
+    import hashlib
+
+    fixtures = Path(__file__).parent / "fixtures"
+    fs = ReiserFS(io.BytesIO(gzip.open(fixtures / "reiserfs-3.6.img.gz").read()))
+    got = {e.path: e for e in fs.entries()}
+    want = {}
+    for line in (fixtures / "reiserfs-3.6-files.txt").read_text().splitlines():
+        if line.startswith("link "):
+            path, target = line[5:].split(" -> ")
+            want[path[1:]] = ("symlink", target)
+        else:
+            digest, path = line.split(" ", 1)
+            want[path[1:]] = ("file", digest)
+    assert len(want) == 305 and not fs.problems
+    for path, (kind, value) in want.items():
+        entry = got[path]
+        assert entry.kind == kind
+        assert (entry.link if kind == "symlink" else hashlib.sha256(fs.open(entry).read()).hexdigest()) == value, path
+    assert {p for p, e in got.items() if e.kind != "dir"} == set(want)          # gone.txt, deleted, is not listed
+    assert got["/a.txt"].mtime == 1462383899 * 10**9                             # touch -d '2016-05-04 17:44:59'

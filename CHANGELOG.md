@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### ReiserFS: checked on an image Linux wrote
+- **Changed:** the ReiserFS reader is checked on a 3.6 image Linux 6.1 wrote (`tests/fixtures/reiserfs-3.6.img.gz`,
+  made by `tests/fixtures/make-reiserfs.sh` with Docker and QEMU): all 305 files and links read as Linux read them,
+  so the docs no longer call it provisional. 3.5 is still checked only on mkreiserfs's empty volume.
+
 ### udf-history: a folder's row points to what is under it
 - **Added:** `inside` on folder rows: the files (with data recorded) and folders found under it, and their rows' path
   prefix (the cdexp MCP server's round 20).
