@@ -660,21 +660,23 @@ class F2fsFS:
 
 
 class _Cluster:
-    """A compressed cluster's bytes, decompressed when first sliced (the last one kept): read through _Contents and
-    read_pieces as inline bytes are."""
+    """A compressed cluster's bytes, decompressed when sliced: read through _Contents and read_pieces as inline bytes
+    are. Only the cluster read last is kept, one per volume, so a large file's clusters are not all held at once
+    (the commit security review)."""
 
     def __init__(self, fs, nid: int, start: int, blocks: list[int], size: int, compression: dict):
         self.fs, self.nid, self.start, self.blocks, self.size = fs, nid, start, blocks, size
         self.compression = compression
-        self._data: bytes | None = None
 
     def __len__(self):
         return self.size
 
     def __getitem__(self, key):
-        if self._data is None:
-            self._data = self._decompress()
-        return self._data[key]
+        kept = getattr(self.fs, "_cluster_kept", None)
+        if kept is None or kept[0] is not self:
+            kept = (self, self._decompress())
+            self.fs._cluster_kept = kept
+        return kept[1][key]
 
     def _decompress(self) -> bytes:
         where = f"inode {self.nid}, the cluster at byte {self.start}"

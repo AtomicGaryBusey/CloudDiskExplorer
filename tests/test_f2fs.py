@@ -314,3 +314,19 @@ def test_a_zstandard_cluster_is_not_expanded_past_its_size(monkeypatch):
     monkeypatch.setattr(zstandard.ZstdDecompressor, "decompressobj",
                         lambda self, *a, **k: read.append(1) or real(self, *a, **k))
     assert cluster[:] == bytes(16 * 4096) and not read and fs.problems == []
+
+
+def test_one_decompressed_cluster_is_kept_at_a_time():
+    """The commit security review: each cluster kept its own decompressed bytes, so reading a large compressed file
+    held all of them. Only the cluster read last is kept now, one per volume."""
+    from cdexp import f2fs
+
+    fs = F2fsFS(io.BytesIO(_image("compressed-lz4")))
+    entry = next(e for e in fs.entries() if e.path == "/c/text.txt")
+    handle = fs.open(entry)
+    handle.read()
+    clusters = [p[3] for p in handle.pieces if isinstance(p[3], f2fs._Cluster)]
+    assert len(clusters) > 10
+    held = [c for c in clusters if c.__dict__.get("_data") is not None]
+    held += [kept[0] for kept in [getattr(fs, "_cluster_kept", None)] if kept]
+    assert len(held) == 1 and held[0] is clusters[-1]
