@@ -175,3 +175,10 @@ def test_volumes_pair_with_devices_by_name_label_or_time_and_say_which():
             mount["mounted_by"]) == ("{g}", "E:", "e221034c", 65536, "informant")
     assert mount["device_serial"] is None                                             # an MBR disk names no device
     assert far["device_serial"] is None and far["volume_guid"] is None and far["candidates"] == []
+    # The cdexp MCP server's round 30: why a volume is left without its device
+    assert named["unpaired"] is None and timed["unpaired"] is None
+    assert "label: 2 devices' Windows Portable Devices entries have this label" in twice["unpaired"]
+    assert far["unpaired"] == ("label: no Windows Portable Devices entry has this label; time: no device was installed "
+                               "or arrived within 5 s of its EMDMgmt write (the nearest 2000 s away); mount: no "
+                               "user's MountPoints2 key was written within 5 s")
+    assert mount["unpaired"].endswith("mount: MountedDevices names no device for the volume mounted then")

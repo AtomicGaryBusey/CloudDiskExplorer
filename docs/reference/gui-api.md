@@ -848,7 +848,7 @@ them (feature `usb`). Response `200`: `{"volume", "fs_type", "found": [FINDING, 
 - `mounted`: `{"name", "drive_letter", "volume_guid", "kind": "mbr" | "gpt" | "device" | "unknown", "disk_signature",
   "partition_offset", "partition_guid", "device", "serial", "device_key"}` (fields as the kind gives them).
 - `volume_names`: `{"key", "label", "volume_serial", "device_serial", "written", "paired_by", "candidates",
-  "volume_guid", "drive_letter", "disk_signature", "partition_offset", "mounted_by"}`: `paired_by` says how
+  "volume_guid", "drive_letter", "disk_signature", "partition_offset", "mounted_by", "unpaired"}`: `paired_by` says how
   `device_serial` was found (`EMDMgmt's key names the device`, `label: ...`, or `time, not proven: ...`), or is
   `null`; `candidates` the devices it may be when more than one fits; the mount fields come from a MountPoints2 key
   written within 5 s (feature `usb-pairing`).

@@ -83,7 +83,7 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's real-world round 30 (2026-10-24; 6 of 6 succeeded, no hallucinations in rounds 21-30, no
   leaks; check-image ran for the first time; misses now from agents not running offered analyses or hiding
   columns).** Ranked: 1. (done 2026-10-24: progress every 5 s and batch prefetch) check-image on a remote E01 stuck at
-  chunk 0 for 9.6 min, cancel late. 2. (done 2026-10-24: a note) pcap summary: name the POSTs that carry form bodies. 3. usb: why a volume is left
+  chunk 0 for 9.6 min, cancel late. 2. (done 2026-10-24: a note) pcap summary: name the POSTs that carry form bodies. 3. (done 2026-10-24: unpaired) usb: why a volume is left
   unpaired. 4. (done 2026-10-24: summary.events and a clearing note) evtx summaries: event IDs with their providers (104 is log cleared only for Eventlog). 5. (done 2026-10-24: system's last logon) the last user
   to log on (LogonUI, SAM). 6. diff: a constant time offset between two sides' matching files (FAT local, UDF UTC).
 - **The MCP server's real-world round 29 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 7 of 9

@@ -259,7 +259,8 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
     by_guid = {m["volume_guid"]: m for m in mounted if m["volume_guid"]}
     for v in names:
         v.update(paired_by=None, candidates=[], volume_guid=None, drive_letter=None, disk_signature=None,
-                 partition_offset=None, mounted_by=None)
+                 partition_offset=None, mounted_by=None, unpaired=None)
+        why: list[str] = []          # the cdexp MCP server's round 30: say why a volume is left without its device
         if v["device_serial"]:
             v["paired_by"] = "EMDMgmt's key names the device"
         elif v["label"]:
@@ -270,6 +271,11 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
                 v["paired_by"] = "label: the one device whose Windows Portable Devices entry has this volume label"
             elif labelled:
                 v["candidates"] = labelled
+                why.append(f"label: {len(labelled)} devices' Windows Portable Devices entries have this label")
+            else:
+                why.append("label: no Windows Portable Devices entry has this label")
+        elif not v["device_serial"]:
+            why.append("label: EMDMgmt gives none")
         if v["device_serial"] is None and v["written"] is not None:
             near = []
             for d in devices:
@@ -277,6 +283,13 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
                     if d.get(field) is not None and abs(v["written"] - d[field]) <= window:
                         near.append((abs(v["written"] - d[field]), d["serial"], field))
             serials = sorted({serial for _, serial, _ in near})
+            if not serials:
+                gaps = [abs(v["written"] - d[f]) for d in devices for f in ("first_installed", "installed",
+                                                                              "last_arrival") if d.get(f) is not None]
+                why.append(f"time: no device was installed or arrived within {PAIR_SECONDS} s of its EMDMgmt write"
+                           + (f" (the nearest {min(gaps) / 1e9:.0f} s away)" if gaps else " (no device times)"))
+            elif len(serials) > 1:
+                why.append(f"time: {len(serials)} devices were installed or arrived within {PAIR_SECONDS} s")
             if len(serials) == 1:
                 gap, serial, field = min(near)
                 v["device_serial"] = serial
@@ -285,9 +298,17 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
             elif serials:
                 v["candidates"] = sorted(set(v["candidates"]) | set(serials))
         if v["written"] is None:
+            if v["device_serial"] is None:
+                why.append("time: EMDMgmt's key has no write time")
+                v["unpaired"] = "; ".join(why)
             continue
         guids = {(p["volume_guid"], p["user"]) for p in points
                  if p.get("volume_guid") and p["written"] is not None and abs(v["written"] - p["written"]) <= window}
+        if not guids:
+            why.append(f"mount: no user's MountPoints2 key was written within {PAIR_SECONDS} s")
+        elif len({g for g, _ in guids}) > 1:
+            why.append(f"mount: {len({g for g, _ in guids})} volumes' MountPoints2 keys were written within "
+                       f"{PAIR_SECONDS} s")
         if len({g for g, _ in guids}) == 1:
             guid = next(iter(guids))[0]
             v.update(volume_guid=guid, mounted_by=", ".join(sorted(u for _, u in guids)))
@@ -303,6 +324,12 @@ def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], p
                     v["device_serial"] = entry["serial"]
                     v["paired_by"] = ("time, not proven: mounted (MountPoints2) within the window, and MountedDevices "
                                       "names that volume's device")
+                elif v["device_serial"] is None:
+                    why.append("mount: MountedDevices names no device for the volume mounted then")
+            elif v["device_serial"] is None:
+                why.append("mount: MountedDevices has no entry for the volume mounted then")
+        if v["device_serial"] is None:
+            v["unpaired"] = "; ".join(why) or None
 
 
 def mount_points(hive) -> list[dict]:

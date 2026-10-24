@@ -1377,7 +1377,9 @@ EMDMgmt key names the device, or exactly one device's portable-device entry has 
 volume's key was written within 5 seconds of one device's install or arrival. Two devices with the label are listed
 as `candidates`. A MountPoints2 key written within 5 seconds of the volume gives its volume GUID, the user, and from
 MountedDevices its drive letter and disk (an MBR disk's signature and partition offset), which the device's own first
-sector confirms.
+sector confirms. A volume left without a device says why (`unpaired`, and `not paired:` in the text): no label or no
+portable-device entry with it (or several), no device installed or arriving within 5 seconds (with the nearest gap),
+no MountPoints2 key within 5 seconds (or several), or MountedDevices naming no device for the volume mounted then.
 
 A volume recorded by MBR disk signature is tied to its device by the signature in the device's own first sector
 (bytes 440 to 443). On CFReDS's Data Leakage PC: two SanDisk Cruzer Fit sticks (4C530012450531101593 and
