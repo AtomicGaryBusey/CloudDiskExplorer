@@ -274,7 +274,11 @@ checkpoint's journal over it, inodes with inline data and inline folders, and di
 nodes), checked on two images Linux 6.1 wrote (mkfs.f2fs's defaults, and Android's features: extra attributes,
 creation times, flexible inline xattrs, checksums), every file identical. Not read yet: older node copies left in
 its log (deleted files), compressed files, and fscrypt-encrypted names and contents (Android's file-based
-encryption: listed as stored, with a note). Reiser4, EROFS, SquashFS and Btrfs are named,
+encryption: listed as stored, with a note). EROFS (Android 10 and later system partitions) is read too (`erofs.py`:
+compact and extended inodes; flat, inline-tail and chunk-based data; LZ4 with compact or full indexes), checked on
+four images mkfs.erofs built and Linux 6.1 read back, every file identical; not read: LZMA, big physical clusters,
+inline compressed tails, fragments and extra devices (a file using them says so). Reiser4, SquashFS and Btrfs are
+named,
 "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`, for example
 `(not readable yet: a parity space: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are

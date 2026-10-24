@@ -1551,7 +1551,17 @@ page of a declared size (a 2 ** 33-byte declaration in 512-byte pages took 555 M
 asks for a 1.5 GiB dictionary (a 2 GiB peak). Missing pages are ranges now, and the decoder's memory is held to the
 page size plus 64 MiB.
 
-## 75. Open questions
+## 75. EROFS images Linux read back (2026-10-23)
+
+No Python reader of EROFS exists (none on PyPI). `erofs.py` was written from the format's description and checked
+on four images mkfs.erofs 1.5 built from one folder (uncompressed with inline tails, LZ4HC with compact indexes,
+chunk-based, and LZ4 with full indexes), each mounted read-only by Linux 6.1's erofs module under QEMU, which listed
+every file's SHA-256: the four listings are identical, and so is what `erofs.py` reads. The flat and chunk-based
+images read correctly at once; the compressed one did once a compact index pack's base address was read as the
+block before its first head (the first head is at base + 1), which the data showed: big.bin's LZ4 stream starts at
+block 1 while its pack's base is 0.
+
+## 76. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

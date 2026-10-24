@@ -585,10 +585,14 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - F2FS (`cdexp/f2fs.py`, written from these): the Linux kernel's F2FS documentation
   (`Documentation/filesystems/f2fs.rst`) and its on-disk structures (`include/linux/f2fs_fs.h`, GPL-2.0) as
   reference only; no code is taken from either.
-- Both readers' test images (`tests/fixtures/make-reiserfs.sh`, `make-f2fs.sh`) are made by `mkreiserfs` from
-  reiserfsprogs (**Hans Reiser** and Namesys, GPL-2.0) and `mkfs.f2fs` from f2fs-tools (**Jaegeuk Kim** and
-  Samsung, GPL-2.0), then written by the Linux kernel (Debian 12's 6.1 build) booted under **QEMU** (GPL-2.0) in a
-  Debian container, all run only to make fixtures: none of their code is in Cloud Disk Explorer.
+- EROFS (`cdexp/erofs.py`, written from these): the Linux kernel's EROFS documentation
+  (`Documentation/filesystems/erofs.rst`) and its on-disk structures (`fs/erofs/erofs_fs.h`, GPL-2.0) as reference
+  only, and the LZ4 block format's published description (**Yann Collet**); no code is taken from them.
+- These readers' test images (`tests/fixtures/make-reiserfs.sh`, `make-f2fs.sh`, `make-erofs.sh`) are made by
+  `mkreiserfs` from reiserfsprogs (**Hans Reiser** and Namesys, GPL-2.0), `mkfs.f2fs` from f2fs-tools (**Jaegeuk
+  Kim** and Samsung, GPL-2.0) and `mkfs.erofs` from erofs-utils (**Gao Xiang** and others, GPL-2.0), then written or
+  read back by the Linux kernel (Debian 12's 6.1 build) booted under **QEMU** (GPL-2.0) in a Debian container, all
+  run only to make fixtures: none of their code is in Cloud Disk Explorer.
 - **Microsoft**: the [VHD format](https://learn.microsoft.com/windows/win32/vstor/about-vhd) (fixed
   VHD footer), the Blob service [Get Page Ranges](https://learn.microsoft.com/rest/api/storageservices/get-page-ranges)
   API, Azure Disk Encryption for [Windows](https://learn.microsoft.com/azure/virtual-machines/windows/disk-encryption-overview)

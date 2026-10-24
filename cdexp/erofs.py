@@ -1,0 +1,483 @@
+"""EROFS (the Enhanced Read-Only File System: Android 10 and later system partitions), read: its files and folders,
+their times, owners and contents. Written for this project from the format's descriptions (Linux's
+Documentation/filesystems/erofs.rst and the on-disk structures in fs/erofs/erofs_fs.h, GPL-2.0, as reference only:
+no code is taken from them), and checked on images mkfs.erofs made that Linux itself read back.
+
+The superblock is at 1 KiB. An inode's number (nid) is its place in 32-byte slots from meta_blkaddr; it is compact
+(32 bytes: 32-bit size, no times of its own, the volume's build time stands for them) or extended (64 bytes: 64-bit
+size, mtime, 32-bit owner). Its data is laid out one of five ways: flat (contiguous blocks from raw_blkaddr), flat
+with the last block's bytes inline after the inode and its extended attributes, chunk-based (an array of chunk
+addresses after the inode), or compressed (LZ4) with full or compact indexes after a map header. A compressed file
+is cut into logical clusters (4 KiB and up); a head cluster starts an extent whose compressed bytes fill one physical
+block (aligned to its end when the volume says "zero padding"); non-head clusters continue it. A folder's data is
+blocks of 12-byte entries (nid, name offset, type), the names after them.
+
+Not read: LZMA and DEFLATE compression, big physical clusters, compressed tails inline in the inode (ztailpacking),
+fragments and deduplicated extents (newer mkfs.erofs options), extra devices, and extended attributes: a file using
+one is listed with a note and its contents are not given.
+"""
+
+from __future__ import annotations
+
+import io
+import stat as statmod
+import struct
+from dataclasses import dataclass, field
+
+from .names import escape_component
+
+MAGIC = 0xE0F5E1E2
+SB_AT = 1024
+SLOT = 32
+FLAT_PLAIN, COMPRESSED_FULL, FLAT_INLINE, COMPRESSED_COMPACT, CHUNK_BASED = range(5)
+NULL_ADDR = 0xFFFFFFFF
+INCOMPAT_ZERO_PADDING, INCOMPAT_COMPR_CFGS, INCOMPAT_CHUNKED, INCOMPAT_DEVICES = 0x1, 0x2, 0x4, 0x8
+INCOMPAT_ZTAILPACKING, INCOMPAT_FRAGMENTS = 0x10, 0x20
+ADVISE_COMPACTED_2B, ADVISE_BIG_PCLUSTER_1, ADVISE_BIG_PCLUSTER_2 = 0x1, 0x2, 0x4
+ADVISE_INLINE_PCLUSTER, ADVISE_INTERLACED, ADVISE_FRAGMENT = 0x8, 0x10, 0x20
+PLAIN, HEAD1, NONHEAD, HEAD2 = range(4)
+MAX_ENTRIES = 10_000_000
+MAX_FILE = 1 << 40
+MAX_DIR = 1 << 30
+MAX_RATIO = 256                     # logical clusters per compressed block: LZ4's own limit is near 255 to 1
+
+
+class ErofsError(Exception):
+    pass
+
+
+@dataclass
+class Entry:
+    path: str
+    name: str
+    kind: str                     # file | dir | symlink | other
+    size: int
+    ref: int = 0                  # the inode's nid
+    runs: list = field(default_factory=list)   # (byte offset in the volume, length): flat and chunked data only
+    btime: int | None = None
+    mtime: int | None = None
+    ctime: int | None = None
+    atime: int | None = None
+    link: str | None = None
+    attributes: int | None = None  # the POSIX mode
+    uid: int | None = None
+    gid: int | None = None
+    links: int | None = None
+
+
+def superblock(fh) -> dict | None:
+    try:
+        fh.seek(SB_AT)
+        raw = fh.read(128)
+    except (OSError, ValueError):
+        return None
+    if len(raw) < 128 or struct.unpack_from("<I", raw, 0)[0] != MAGIC:
+        return None
+    compat, bits, _ext, root = struct.unpack_from("<IBBH", raw, 8)
+    inos, build, build_ns, blocks, meta, xattr = struct.unpack_from("<QQIIII", raw, 16)
+    incompat, u1 = struct.unpack_from("<IH", raw, 80)
+    return {"block_bits": bits, "root": root, "inodes": inos, "build_ns": build * 1_000_000_000 + build_ns,
+            "blocks": blocks, "meta": meta, "xattr": xattr, "uuid": raw[48:64].hex(),
+            "label": raw[64:80].split(b"\0", 1)[0].decode("utf-8", "replace"), "incompat": incompat,
+            "compat": compat, "algorithms": u1}
+
+
+def is_erofs(fh) -> bool:
+    return superblock(fh) is not None
+
+
+def lz4_block(src: bytes, size: int) -> bytes:
+    """An LZ4 block decompressed up to `size` bytes (EROFS stops a cluster's stream where its extent ends)."""
+    out = bytearray()
+    i, n = 0, len(src)
+    while i < n and len(out) < size:
+        token = src[i]
+        i += 1
+        literal = token >> 4
+        if literal == 15:
+            while i < n:
+                b = src[i]
+                i += 1
+                literal += b
+                if b != 255:
+                    break
+        if i + literal > n:
+            raise ErofsError("an LZ4 block's literals run past it")
+        out += src[i:i + literal]
+        i += literal
+        if i >= n or len(out) >= size:
+            break
+        if i + 2 > n:
+            raise ErofsError("an LZ4 block is cut short")
+        offset = src[i] | src[i + 1] << 8
+        i += 2
+        match = token & 15
+        if match == 15:
+            while i < n:
+                b = src[i]
+                i += 1
+                match += b
+                if b != 255:
+                    break
+        match = min(match + 4, size - len(out))     # never past what was asked for
+        if not 0 < offset <= len(out):
+            raise ErofsError("an LZ4 match points before the start of its block")
+        start = len(out) - offset
+        if offset >= match:
+            out += out[start:start + match]
+        else:                               # an overlapping match repeats its last `offset` bytes
+            for k in range(match):
+                out.append(out[start + k])
+    return bytes(out[:size])
+
+
+class ErofsFS:
+    def __init__(self, fh):
+        self.fh = fh
+        sb = superblock(fh)
+        if sb is None:
+            raise ErofsError("no EROFS superblock")
+        if not 9 <= sb["block_bits"] <= 16:
+            raise ErofsError(f"blocks of 2 ** {sb['block_bits']} bytes are not EROFS's")
+        self.sb, self.block_size = sb, 1 << sb["block_bits"]
+        fh.seek(0, io.SEEK_END)
+        self.volume_size = fh.tell()
+        self.problems: list[str] = []
+        self.unreadable: dict[str, str] = {}
+        self._entries: list[Entry] | None = None
+        self._by_ref: dict[int, Entry] = {}
+        self.root_entry = Entry("/", "", "dir", 0, sb["root"])
+        unsupported = sb["incompat"] & (INCOMPAT_DEVICES | INCOMPAT_ZTAILPACKING | INCOMPAT_FRAGMENTS)
+        if unsupported:
+            self.problems.append(f"the volume uses features this does not read (incompat {unsupported:#x}: extra "
+                                 f"devices, compressed tails inline, or fragments): files using them are not given")
+
+    def describe(self) -> str:
+        label = f", label {self.sb['label']!r}" if self.sb["label"] else ""
+        return f"EROFS, {self.block_size}-byte blocks, {self.sb['blocks']} blocks, {self.sb['inodes']} inodes{label}"
+
+    def _read(self, offset: int, length: int) -> bytes:
+        if offset < 0 or offset + length > self.volume_size:
+            raise ErofsError(f"{length} bytes at {offset} lie outside the volume")
+        self.fh.seek(offset)
+        data = self.fh.read(length)
+        if len(data) < length:
+            raise ErofsError(f"bytes at {offset} are cut short")
+        return data
+
+    # -- inodes --------------------------------------------------------------------------------------------------
+
+    def inode(self, nid: int) -> dict:
+        at = self.sb["meta"] * self.block_size + nid * SLOT
+        raw = self._read(at, 64) if at + 64 <= self.volume_size else self._read(at, 32)
+        form, xattr_count, mode = struct.unpack_from("<HHH", raw, 0)
+        extended, layout = form & 1, (form >> 1) & 7
+        if extended:
+            if len(raw) < 64:
+                raise ErofsError(f"inode {nid} is cut short")
+            _, size, u, ino, uid, gid, mtime, mtime_ns, links = struct.unpack_from("<HQIIIIQII", raw, 6)
+            isize, when = 64, mtime * 1_000_000_000 + mtime_ns
+        else:
+            links, size, _, u, ino, uid, gid = struct.unpack_from("<HIIIIHH", raw, 6)
+            isize, when = 32, self.sb["build_ns"]
+        if layout > CHUNK_BASED:
+            raise ErofsError(f"inode {nid}: data layout {layout} is not one EROFS defines")
+        xattr_size = 12 + 4 * (xattr_count - 1) if xattr_count else 0
+        return {"nid": nid, "at": at, "mode": mode, "size": size, "layout": layout, "u": u, "uid": uid, "gid": gid,
+                "links": links, "mtime": when, "tail_at": at + isize + xattr_size}
+
+    # -- data ------------------------------------------------------------------------------------------------------
+
+    def _pieces(self, ino: dict) -> list[tuple[int, int, int | None, bytes | None]]:
+        """(file offset, length, volume offset or None for a hole, inline bytes) for flat and chunk-based data."""
+        bs, size, layout = self.block_size, ino["size"], ino["layout"]
+        if size > MAX_FILE:
+            raise ErofsError(f"inode {ino['nid']}: {size} bytes is more than this reads")
+        if layout in (FLAT_PLAIN, FLAT_INLINE):
+            blocks = -(-size // bs)
+            flat = blocks - 1 if layout == FLAT_INLINE and blocks else blocks
+            out = []
+            if flat:
+                out.append((0, min(flat * bs, size), ino["u"] * bs, None))
+            if layout == FLAT_INLINE and blocks:
+                tail = size - flat * bs
+                out.append((flat * bs, tail, None, self._read(ino["tail_at"], tail)))
+            return out
+        if layout == CHUNK_BASED:
+            chunk_format = ino["u"] & 0xFFFF
+            chunk = bs << (chunk_format & 0x1F)
+            indexed = bool(chunk_format & 0x20)
+            unit = 8 if indexed else 4
+            start = -(-ino["tail_at"] // unit) * unit
+            count = -(-size // chunk)
+            table = self._read(start, count * unit)
+            out = []
+            for i in range(count):
+                address = struct.unpack_from("<I", table, i * unit + (4 if indexed else 0))[0]
+                if indexed and struct.unpack_from("<H", table, i * unit + 2)[0]:
+                    raise ErofsError(f"inode {ino['nid']}: chunk {i} is on an extra device")
+                length = min(chunk, size - i * chunk)
+                at = None if address == NULL_ADDR else address * bs
+                if out and at is not None and out[-1][2] is not None and out[-1][2] + out[-1][1] == at:
+                    out[-1] = (out[-1][0], out[-1][1] + length, out[-1][2], None)
+                else:
+                    out.append((i * chunk, length, at, None))
+            return out
+        raise ErofsError(f"inode {ino['nid']} is compressed")
+
+    def _extents(self, ino: dict) -> list[tuple[int, int, int, bool]]:
+        """(file offset, length, physical block, compressed?) of each extent of a compressed file."""
+        bs, size, nid = self.block_size, ino["size"], ino["nid"]
+        if size > MAX_FILE:
+            raise ErofsError(f"inode {nid}: {size} bytes is more than this reads")
+        header_at = -(-ino["tail_at"] // 8) * 8
+        header = self._read(header_at, 8)
+        _, advise, algorithms, cluster_bits = struct.unpack_from("<IHBB", header, 0)
+        if advise & (ADVISE_BIG_PCLUSTER_1 | ADVISE_BIG_PCLUSTER_2 | ADVISE_INLINE_PCLUSTER | ADVISE_FRAGMENT
+                     | ADVISE_INTERLACED) or algorithms & 0x0F:
+            raise ErofsError(f"inode {nid}: compression this does not read (advise {advise:#x}, algorithm "
+                             f"{algorithms:#x}: LZ4 with 1-block physical clusters only)")
+        lbits = 12 + (cluster_bits & 7)
+        lsize = 1 << lbits
+        total = -(-size // lsize)
+        if total > max(ino["u"], 1) * MAX_RATIO * (bs // 512):
+            raise ErofsError(f"inode {nid}: {size} bytes from {ino['u']} compressed blocks: more than LZ4 can give")
+        clusters = self._full(header_at, total) if ino["layout"] == COMPRESSED_FULL else \
+            self._compact(header_at + 8, total, lbits, advise)
+        heads = [(i * lsize + ofs, block, kind) for i, (kind, ofs, block) in enumerate(clusters)
+                 if kind in (PLAIN, HEAD1, HEAD2)]
+        out = []
+        for j, (start, block, kind) in enumerate(heads):
+            end = heads[j + 1][0] if j + 1 < len(heads) else size
+            if end > start:
+                out.append((start, min(end, size) - start, block, kind != PLAIN))
+        if heads and heads[0][0] != 0:
+            raise ErofsError(f"inode {nid}: its first extent starts at {heads[0][0]}, not 0")
+        return out
+
+    def _full(self, header_at: int, total: int) -> list[tuple[int, int, int | None]]:
+        raw = self._read(header_at + 16, 8 * total)
+        out = []
+        for i in range(total):
+            advise, ofs, value = struct.unpack_from("<HHI", raw, 8 * i)
+            kind = advise & 3
+            out.append((kind, ofs, value if kind != NONHEAD else None))
+        return out
+
+    def _compact(self, start: int, total: int, lbits: int, advise: int) -> list[tuple[int, int, int | None]]:
+        """Compact indexes: packs of 2 clusters in 8 bytes (4B) or 16 in 32 bytes (2B), each cluster's type and
+        offset in bits, a base block address in the pack's last 4 bytes; head clusters take one block each, the
+        first at the base plus one."""
+        initial = ((32 - start % 32) // 4) & 7
+        if initial > total:
+            initial = total
+        two_byte = (total - initial) // 16 * 16 if advise & ADVISE_COMPACTED_2B else 0
+        rest = total - initial - two_byte
+        area = self._read(start, -(-initial // 2) * 8 + two_byte * 2 + -(-rest // 2) * 8)    # read once
+        out: list = []
+        at = 0
+        for count, vcnt, shift in ((initial, 2, 2), (two_byte, 16, 1), (rest, 2, 2)):
+            done = 0
+            while done < count:
+                pack_size = vcnt << shift
+                pack = area[at:at + pack_size]
+                base, = struct.unpack_from("<I", pack, pack_size - 4)
+                bits = ((pack_size - 4) * 8) // vcnt
+                value = int.from_bytes(pack, "little")
+                heads = 0
+                for i in range(vcnt):
+                    word = (value >> (bits * i)) & ((1 << bits) - 1)
+                    lo, kind = word & ((1 << lbits) - 1), (word >> lbits) & 3
+                    if done + i < count:      # a head's block: the pack's base, plus one, plus the heads before it
+                        out.append((kind, lo, base + 1 + heads if kind != NONHEAD else None))
+                    if kind != NONHEAD:
+                        heads += 1
+                at += pack_size
+                done += vcnt
+        return out[:total]
+
+    def read_compressed(self, ino: dict, extents, offset: int, length: int, cache: dict | None = None) -> bytes:
+        import bisect
+
+        bs, out = self.block_size, bytearray()
+        end = min(offset + length, ino["size"])
+        i = max(0, bisect.bisect_right([e[0] for e in extents], offset) - 1) if extents else 0
+        for start, n, block, compressed in extents[i:]:
+            if start >= end:
+                break
+            if start + n <= offset:
+                continue
+            data = cache.get(start) if cache is not None else None
+            if data is None:
+                raw = self._read(block * bs, bs)
+                if compressed:
+                    if self.sb["incompat"] & INCOMPAT_ZERO_PADDING:
+                        raw = raw.lstrip(b"\0")
+                    data = lz4_block(raw, n)
+                else:
+                    data = raw[:n]
+                if cache is not None:
+                    cache.clear()
+                    cache[start] = data
+            if len(data) < n:
+                raise ErofsError(f"inode {ino['nid']}: an extent at {start} gives {len(data)} bytes, not {n}")
+            lo, hi = max(offset, start), min(end, start + n)
+            out += data[lo - start:hi - start]
+        return bytes(out)
+
+    def read_all(self, ino: dict, limit: int | None = None) -> bytes:
+        want = ino["size"] if limit is None else min(ino["size"], limit)
+        if ino["layout"] in (COMPRESSED_FULL, COMPRESSED_COMPACT):
+            return self.read_compressed(ino, self._extents(ino), 0, want)
+        out = bytearray(want)
+        for start, n, at, inline in self._pieces(ino):
+            if start >= want:
+                break
+            n = min(n, want - start)
+            if inline is not None:
+                out[start:start + n] = inline[:n]
+            elif at is not None:
+                out[start:start + n] = self._read(at, n)
+        return bytes(out)
+
+    # -- folders -----------------------------------------------------------------------------------------------
+
+    def children(self, ino: dict) -> list[tuple[bytes, int]]:
+        if ino["size"] > MAX_DIR:
+            raise ErofsError(f"a folder of {ino['size']} bytes is more than this reads")
+        data, bs, out = self.read_all(ino), self.block_size, []
+        for block_start in range(0, len(data), bs):
+            block = data[block_start:block_start + bs]
+            if len(block) < 12:
+                break
+            first_name = struct.unpack_from("<H", block, 8)[0]
+            count = first_name // 12
+            if not 0 < count <= len(block) // 12:
+                raise ErofsError(f"a folder block's first name is at {first_name}")
+            for i in range(count):
+                nid, name_at, _kind = struct.unpack_from("<QHB", block, 12 * i)
+                name_end = struct.unpack_from("<H", block, 12 * (i + 1) + 8)[0] if i + 1 < count else len(block)
+                if not name_at <= name_end <= len(block):
+                    raise ErofsError(f"a folder entry's name runs past its block ({name_at} to {name_end})")
+                out.append((block[name_at:name_end].split(b"\0", 1)[0], nid))
+        return out
+
+    def entries(self) -> list[Entry]:
+        if self._entries is not None:
+            return self._entries
+        out: list[Entry] = []
+        root = self.sb["root"]
+        try:
+            info = self.inode(root)
+        except ErofsError as exc:
+            raise ErofsError(f"the root folder (nid {root}) not read: {exc}") from None
+        self.root_entry.mtime, self.root_entry.attributes = info["mtime"], info["mode"]
+        stack, walked = [("/", root, info)], {root}
+        while stack:
+            path, nid, folder = stack.pop()
+            try:
+                found = self.children(folder)
+            except ErofsError as exc:
+                self.unreadable[path] = str(exc)
+                self.problems.append(f"{path}: not read ({exc})")
+                continue
+            for name, child in found:
+                if name in (b".", b".."):
+                    continue
+                if len(out) >= MAX_ENTRIES:
+                    self.problems.append(f"more than {MAX_ENTRIES} entries: the rest not listed")
+                    self._entries = out
+                    return out
+                text = escape_component(name.decode("utf-8", "surrogateescape").encode("utf-8", "surrogateescape")
+                                        .decode("utf-8", "backslashreplace"))
+                child_path = f"/{text}" if path == "/" else f"{path}/{text}"
+                try:
+                    info = self.inode(child)
+                except ErofsError as exc:
+                    self.problems.append(f"{child_path}: its inode not read ({exc})")
+                    out.append(Entry(child_path, text, "other", 0, child))
+                    continue
+                mode = info["mode"]
+                kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
+                        if statmod.S_ISLNK(mode) else "other")
+                entry = Entry(child_path, text, kind, 0 if kind == "dir" else info["size"], child,
+                              mtime=info["mtime"], ctime=info["mtime"], attributes=mode, uid=info["uid"],
+                              gid=info["gid"], links=info["links"])
+                try:
+                    if kind in ("file", "symlink") and info["layout"] not in (COMPRESSED_FULL, COMPRESSED_COMPACT):
+                        entry.runs = [(at, n) for _, n, at, inline in self._pieces(info)
+                                      if at is not None and inline is None]
+                    if kind == "symlink":
+                        entry.link = self.read_all(info, 4096).decode("utf-8", "replace")
+                except ErofsError as exc:
+                    self.problems.append(f"{child_path}: {exc}")
+                out.append(entry)
+                self._by_ref[entry.ref] = entry
+                if kind == "dir" and child not in walked:
+                    walked.add(child)
+                    stack.append((child_path, child, info))
+        self._entries = out
+        return out
+
+    def entry(self, ref: int) -> Entry:
+        self.entries()
+        if ref == self.root_entry.ref:
+            return self.root_entry
+        found = self._by_ref.get(ref)
+        if found is None:
+            raise ErofsError(f"no inode {ref} in the tree")
+        return found
+
+    def open(self, entry: Entry):
+        if entry.kind == "dir":
+            return io.BytesIO(b"")
+        ino = self.inode(entry.ref)
+        return _Contents(self, ino)
+
+
+class _Contents(io.RawIOBase):
+    """A file's bytes, read as asked: flat and chunked data from their blocks, compressed data an extent at a time."""
+
+    def __init__(self, fs: ErofsFS, ino: dict):
+        self.fs, self.ino, self.size, self.pos = fs, ino, ino["size"], 0
+        self.compressed = ino["layout"] in (COMPRESSED_FULL, COMPRESSED_COMPACT)
+        self.extents = fs._extents(ino) if self.compressed else None
+        self.cache: dict = {}                       # the last extent decompressed
+        self.pieces = None if self.compressed else fs._pieces(ino)
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        from . import seeking
+
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), self.size - self.pos)
+        if want <= 0:
+            return 0
+        if self.compressed:
+            data = self.fs.read_compressed(self.ino, self.extents, self.pos, want, self.cache)
+        else:
+            out = bytearray(want)
+            end = self.pos + want
+            for start, n, at, inline in self.pieces:
+                lo, hi = max(start, self.pos), min(start + n, end)
+                if lo >= hi:
+                    continue
+                if inline is not None:
+                    out[lo - self.pos:hi - self.pos] = inline[lo - start:hi - start]
+                elif at is not None:
+                    out[lo - self.pos:hi - self.pos] = self.fs._read(at + lo - start, hi - lo)
+            data = bytes(out)
+        buffer[:len(data)] = data
+        self.pos += len(data)
+        return len(data)

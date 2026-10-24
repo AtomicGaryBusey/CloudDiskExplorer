@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### EROFS: read
+- **Added:** EROFS volumes (Android 10 and later system partitions) are read: flat, inline-tail, chunk-based and
+  LZ4-compressed files (compact and full indexes), through the index and every command. Checked on four images
+  mkfs.erofs built that Linux 6.1 read back (`tests/fixtures/make-erofs.sh`), all 410 files identical.
+
 ### ext-deleted: names by the inode's creation time, and why none
 - **Changed:** when no name was live before the deletion, the one name first seen after the inode's file was made is
   its own (names seen earlier are earlier files' of the same inode number); when every name is older, `likely_from`
