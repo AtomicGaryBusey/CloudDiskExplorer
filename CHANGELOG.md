@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Sparse bundles: a rewritten band makes a new index
+- **Fixed:** a local sparse bundle's index was keyed on its folder's size and time, which a band rewritten in place
+  does not change, so an index built before could be reused after the image changed. Every band's name, size and
+  time (one stat each, no band opened) is part of the identity now.
+
 ### E01 sets inside other sources
 - **Added:** `inner:ARCHIVE#/folder/X.E01` reads a set of several segments: X.E02, ... in the same folder there
   (only a one-segment set could be read inside another source before).

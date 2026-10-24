@@ -1157,3 +1157,31 @@ def test_hfs_special_file_reads_bisect_their_extents():
     assert data == want[100:100 + 2 * block] and Looked.looked <= 4
     with pytest.raises(AppleError, match="the catalog ends at"):
         read(len(extents) * block - 10, 20)
+
+
+def test_a_band_rewritten_in_place_changes_the_bundles_cache_identity(sparse_dir, tmp_path, env):  # noqa: F811
+    """A band written in place (same size) changes neither the bundle folder's size nor its time, so an index built
+    before was reused after the image changed. The bands' names, sizes and times are part of the identity now."""
+    import os
+
+    bundle = tmp_path / "b.sparsebundle"
+    shutil.copytree(sparse_dir / "bundle-apfs.sparsebundle", bundle)
+
+    def key():
+        disk = cli.open_any(str(bundle))
+        try:
+            return cli._local_identity(str(bundle)) + cli._chain_identity(disk)
+        finally:
+            disk.close()
+
+    before = key()
+    assert key() == before                                                    # stable while nothing changes
+    band = sorted((bundle / "bands").iterdir())[0]
+    times = {p: os.stat(p) for p in (bundle, bundle / "bands")}
+    data = bytearray(band.read_bytes())
+    data[0] ^= 0xFF
+    band.write_bytes(bytes(data))
+    for p, st in times.items():                                               # the folders look untouched
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+    os.utime(band, ns=(os.stat(band).st_atime_ns, os.stat(band).st_mtime_ns + 1_000_000))
+    assert key() != before

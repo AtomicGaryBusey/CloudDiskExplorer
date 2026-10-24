@@ -739,6 +739,10 @@ def _chain_identity(disk) -> str:
     # A Parallels bundle's image files: writing to one changes neither the folder's size nor its time
     out = [_local_identity(path) for path in getattr(disk, "identity_files", None) or []
            if isinstance(path, str) and not path.startswith(("http://", "https://"))]
+    # A sparse bundle's bands, the same way: a band rewritten in place changes neither the folder's size nor time
+    bands = disk.band_identity() if hasattr(disk, "band_identity") else None
+    if bands:
+        out.append(bands)
     layer = getattr(disk, "parent", None)
     while layer is not None and len(out) < MAX_CHAIN:
         source = getattr(layer, "source", "")

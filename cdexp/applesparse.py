@@ -38,7 +38,8 @@ from .blob import RemoteError
 SECTOR = 512
 HEADER = 4096
 FIRST, CONTINUATION = (0x40, 0x14), (0x38, 0x0C)   # (where the entries start, where the next header's place is)
-MAX_HEADERS = 1 << 16            # a header per 1,008 bands: a 64 TiB image of 1 MiB bands has 66,000
+MAX_HEADERS = 1 << 16
+MAX_IDENTITY_BANDS = 4_000_000   # band files taken into a bundle's cache identity (an 8 MiB-band 30 TiB bundle)            # a header per 1,008 bands: a 64 TiB image of 1 MiB bands has 66,000
 MAX_BAND = 1 << 30               # a band's size; hdiutil's default is 1 MiB (sparse image), 8 MiB (bundle)
 MAX_SIZE = 1 << 50               # a disk's size (1 PiB): bounds what the band numbers may name
 
@@ -273,6 +274,28 @@ class SparseBundleDisk(_BandDisk):
         self._open: OrderedDict[int, object] = OrderedDict()   # band number -> file object, or None if missing
         self._max_open = max_open
         self.missing = 0
+
+    def band_identity(self) -> str | None:
+        """For a local bundle: a digest of every band file's name, size and modification time (one stat each, no
+        file opened), so an index built on the bundle is not reused once a band is written, added or removed: a band
+        rewritten in place changes neither the bundle folder's size nor its time. None for a URL (no listing)."""
+        import hashlib
+
+        folder = os.path.join(os.path.dirname(self.info), "bands")
+        if self.info.startswith(("http://", "https://")) or not os.path.isdir(folder):
+            return None
+        digest, count = hashlib.sha256(), 0
+        with os.scandir(folder) as entries:
+            for entry in sorted(entries, key=lambda e: e.name):
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                digest.update(f"{entry.name}|{st.st_size}|{st.st_mtime_ns}\n".encode("utf-8", "surrogateescape"))
+                count += 1
+                if count > MAX_IDENTITY_BANDS:
+                    break
+        return f"bands:{count}:{digest.hexdigest()[:32]}"
 
     def describe(self) -> str:
         encrypted = f", encrypted (AES-{self._cipher.bits})" if self._cipher else ""
