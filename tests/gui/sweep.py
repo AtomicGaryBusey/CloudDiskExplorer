@@ -119,6 +119,9 @@ class Sweep:
             tar.extractall(img / "fatdel", filter="data")
         with gzip.open(FIXTURES / "udf-history-rm3.img.gz") as src, open(img / "udf-rm3.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
+        with gzip.open(FIXTURES / "qcow-luks.qcow2.gz") as src, open(img / "luks.qcow2", "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        self.qcow_password = json.loads((FIXTURES / "qcow-luks.json").read_text())["password"]
         with tarfile.open(FIXTURES / "aff4-sets.tar.gz") as tar:
             tar.extract("zlib.aff4", img, filter="data")
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n")
@@ -132,7 +135,7 @@ class Sweep:
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
-                "udf-rm3": str(img / "udf-rm3.img"), "aff4": str(img / "zlib.aff4"),
+                "udf-rm3": str(img / "udf-rm3.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
@@ -369,6 +372,21 @@ class Sweep:
             page.wait_for_timeout(3000)
         self.shot(page, "image-unlocked")
         self.record("unlocks", "the encrypted DMG unlocks", page.get_by_text("encrypted (AES-256)").count() > 0)
+        # A LUKS-encrypted qcow2 asks for the same image password, in the same place
+        self.open_disk(page, "luks-qcow")
+        field = page.get_by_label("Image password")
+        self.record("unlocks", "a LUKS qcow2 asks for its image password", field.count() > 0
+                    and page.get_by_text(re.compile("encrypted qcow2 image")).count() > 0)
+        if field.count():
+            self.shot(page, "qcow-locked")
+            field.fill(self.qcow_password)
+            page.get_by_role("button", name="Unlock").click()
+            try:            # the LUKS key derivation takes seconds, by design
+                page.get_by_text(re.compile("LUKS-encrypted")).first.wait_for(timeout=60000)
+            except Exception:
+                pass
+        self.shot(page, "qcow-unlocked")
+        self.record("unlocks", "the LUKS qcow2 unlocks", page.get_by_text(re.compile("LUKS-encrypted")).count() > 0)
 
     def step_apfs_unlock(self, page):
         self.open_disk(page, "mac")

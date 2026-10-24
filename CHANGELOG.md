@@ -12,6 +12,11 @@ measured and validated.
   names the ranges the acquisition could not read. Identical to pyaff4 on the AFF4 Canonical Reference Images, every
   stored hash matching; the tests use containers pyaff4 wrote.
 
+### qcow2: LUKS-encrypted images
+- **Added:** qcow2 images qemu encrypted with LUKS (aes-xts-plain64) are read with their password: `cdexp unlock DISK
+  -v image` checks and saves it, and the GUI asks for it as for an encrypted Apple image. Identical to qemu-img's own
+  decryption on an image it made; a missing or wrong password is refused by name, never ciphertext read as the disk.
+
 ### qcow2: zstd-compressed clusters
 - **Added:** qcow2 images with zstd-compressed clusters (compression type 1) are read, identical to `qemu-img convert`
   on the test image qemu-img 7.2 made; they were refused by name. Zstandard is now read the same way everywhere

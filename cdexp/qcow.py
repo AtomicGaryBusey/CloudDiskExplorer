@@ -11,8 +11,10 @@ current state is what is read.
 
 The backing file is found as a differencing VHD's parent is (beside the image, or in a folder given with parents:),
 a raw one by its file name only, never a path the image names, and must be there: an image whose backing file is missing is refused, never read as zeros. Zstandard-compressed
-clusters are read as one frame each (zstdframe.py). Not read: encrypted images (AES or LUKS), external data files and
-extended L2 entries (subclusters); each is refused by name.
+clusters are read as one frame each (zstdframe.py). LUKS-encrypted images
+(qemu's encrypt.format=luks: the header in the image, named by the full disk encryption header extension) are read
+with their password, each data cluster decrypted with AES-XTS by 512-byte sector numbered from its place in the file.
+Not read: the old AES encryption, external data files and extended L2 entries (subclusters); each is refused by name.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ INCOMPAT_DIRTY, INCOMPAT_CORRUPT, INCOMPAT_DATA_FILE, INCOMPAT_COMPRESSION, INCO
 EXT_END, EXT_BACKING_FORMAT, EXT_FEATURES, EXT_DATA_FILE, EXT_CRYPTO = 0, 0xE2792ACA, 0x6803F857, 0x44415441, 0x0537BE77
 MAX_L1 = 1 << 24
 MAX_SIZE = 1 << 56
+MAX_LUKS_HEADER = 256 << 20     # a LUKS header in the image: LUKS1's, or LUKS2's metadata and key slots
 MAX_BACKING_NAME = 1023
 MAX_SNAPSHOTS = 65536
 TABLE_CACHE = 256
@@ -40,6 +43,11 @@ CLUSTER_CACHE = 64
 
 class QcowError(Exception):
     pass
+
+
+class QcowLocked(QcowError, SystemExit):
+    """A LUKS-encrypted image with no password, or a wrong one: a SystemExit too, so the command line says why as
+    open_any says any refusal, and a caller that asks for the password (the GUI) can tell it apart."""
 
 
 class QcowReadError(QcowError, OSError):
@@ -54,12 +62,24 @@ def is_qcow(fh) -> bool:
         return False
 
 
+def is_luks(fh) -> bool:
+    """A qcow2 header that says its data is LUKS-encrypted (crypt_method 2)."""
+    try:
+        fh.seek(32)
+        raw = fh.read(4)
+        return len(raw) == 4 and struct.unpack(">I", raw)[0] == 2
+    except OSError:
+        return False
+
+
 class QcowDisk(io.RawIOBase):
     """The disk inside a qcow2 image. A backing file is opened with `opener` (another image) or `open_raw` (a raw
     file), unless given as `parent`."""
 
-    def __init__(self, fh, source: str = "", opener=None, open_raw=None, parent=None, search=()):
+    def __init__(self, fh, source: str = "", opener=None, open_raw=None, parent=None, search=(), password=None):
         self.fh, self.source = fh, source
+        self.password = password
+        self.crypto = None              # the LUKS volume key once unlocked (see _unlock)
         self.lock = threading.Lock()
         fh.seek(0, io.SEEK_END)
         self.file_size = fh.tell()
@@ -72,8 +92,11 @@ class QcowDisk(io.RawIOBase):
             raise QcowError(f"qcow version {version}: only 2 and 3 are read (version 1 is the old qcow format)")
         if not 9 <= cluster_bits <= 21:
             raise QcowError(f"clusters of 2 ** {cluster_bits} bytes: qcow2's are 512 bytes to 2 MiB")
-        if crypt:
-            raise QcowError(f"an encrypted qcow2 image ({'AES' if crypt == 1 else 'LUKS'}): not read")
+        if crypt == 1:
+            raise QcowError("an encrypted qcow2 image (qcow's old AES): not read")
+        if crypt not in (0, 2):
+            raise QcowError(f"encryption method {crypt}: not one qcow2 defines")
+        self.encrypted = crypt == 2
         if size > MAX_SIZE:
             raise QcowError(f"a virtual size of {size} bytes is past what this reads")
         self.version, self.cluster_bits, self.cluster = version, cluster_bits, 1 << cluster_bits
@@ -95,6 +118,8 @@ class QcowDisk(io.RawIOBase):
         self.dirty = bool(incompatible & INCOMPAT_DIRTY)
         self.backing_format = None
         self._extensions(header_length, backing_at)
+        if self.encrypted and self.crypto is None:      # never ciphertext read as the disk
+            raise QcowError("an encrypted qcow2 image (LUKS) with no encryption header extension: not read")
         # L1 table
         entries = -(-size // (self.cluster * (self.cluster // 8))) if size else 0
         if l1_size < entries or l1_size > MAX_L1 or l1_at + 8 * l1_size > self.file_size:
@@ -135,11 +160,62 @@ class QcowDisk(io.RawIOBase):
                 raise QcowError("a header extension runs past the image")
             if kind == EXT_BACKING_FORMAT and length <= 64:
                 self.backing_format = self._read(at + 8, length).decode("ascii", "replace")
-            elif kind == EXT_CRYPTO:
-                raise QcowError("an encrypted qcow2 image (LUKS): not read")
+            elif kind == EXT_CRYPTO and length >= 16:
+                self._unlock(*struct.unpack(">QQ", self._read(at + 8, 16)))
             elif kind == EXT_DATA_FILE:
                 raise QcowError("its data is in an external data file: not read")
             at += 8 + -(-length // 8) * 8
+
+    def _unlock(self, at: int, length: int) -> None:
+        """The LUKS header qemu keeps in the image (the full disk encryption header extension names where), unlocked
+        with the image's password: its volume key decrypts each data cluster, AES-XTS by 512-byte sector, the sector
+        number from the cluster's place in the image file (qemu's crypt_physical_offset for LUKS)."""
+        from .disk import UnlockError, check_luks_costs, check_luks_header
+
+        if not self.encrypted:
+            raise QcowError("an encryption header in an image that is not encrypted")
+        if length > MAX_LUKS_HEADER or at + length > self.file_size:
+            raise QcowError(f"its LUKS header ({length} bytes at {at}) is past what this reads")
+        region = self._read(at, length)
+        if region[:6] != b"LUKS\xba\xbe":
+            raise QcowError("its encryption header is not a LUKS header")
+        cipher, mode = (region[a:b].split(b"\0", 1)[0].decode("ascii", "replace") for a, b in ((8, 40), (40, 72)))
+        if (cipher, mode) != ("aes", "xts-plain64"):
+            raise QcowError(f"a LUKS image with {cipher}-{mode}: not read (qemu's default, aes-xts-plain64, is)")
+        if not self.password:
+            raise QcowLocked("an encrypted qcow2 image (LUKS): its password is needed (`cdexp unlock DISK -v image` "
+                            "asks for it, or the GUI's Image password)")
+        try:
+            from dissect.fve.luks import LUKS
+
+            header = io.BytesIO(region)
+            check_luks_header(header)
+            luks = LUKS(header)
+            check_luks_costs(luks.metadata)
+            luks.unlock_with_passphrase(self.password)
+        except UnlockError as exc:
+            raise QcowError(f"its LUKS header: {exc}") from None
+        except Exception as exc:
+            raise QcowLocked(f"the password did not unlock its LUKS header ({exc})") from None
+        if not luks.unlocked:
+            raise QcowLocked("the password did not unlock its LUKS header")
+        key = luks._active_volume_key
+        if len(key) not in (32, 64):
+            raise QcowError(f"a {len(key) * 8}-bit XTS key: not read")
+        self.crypto = key
+
+    def _decrypted(self, at: int, n: int) -> bytes:
+        """`n` bytes of the image file from `at`, decrypted: whole 512-byte sectors, each its own XTS tweak."""
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+        first, end = at // 512 * 512, -(-(at + n) // 512) * 512
+        raw = self._read(first, end - first).ljust(end - first, b"\0")
+        out = bytearray()
+        for i in range(0, len(raw), 512):
+            decryptor = Cipher(algorithms.AES(self.crypto),
+                               modes.XTS(((first + i) // 512).to_bytes(16, "little"))).decryptor()
+            out += decryptor.update(raw[i:i + 512]) + decryptor.finalize()
+        return bytes(out[at - first:at - first + n])
 
     def _snapshot_names(self, count: int, at: int) -> list[str]:
         names = []
@@ -302,6 +378,8 @@ class QcowDisk(io.RawIOBase):
             elif isinstance(what, tuple):
                 _, number, entry, inside = what
                 buffer[at:at + n] = self._compressed(number, entry)[inside:inside + n]
+            elif self.crypto is not None:
+                buffer[at:at + n] = self._decrypted(what, n)
             else:
                 buffer[at:at + n] = self._read(what, n)
             done = at + n
@@ -349,6 +427,8 @@ class QcowDisk(io.RawIOBase):
 
     def describe(self) -> str:
         notes = [f"{self.cluster >> 10} KiB clusters"]
+        if self.crypto is not None:
+            notes.append("LUKS-encrypted (aes-xts-plain64), unlocked with its password")
         if self.snapshots:
             shown = ", ".join(repr(n[:60]) for n in self.snapshots[:8])
             notes.append(f"{len(self.snapshots)} internal snapshot(s) ({shown}{', ...' if len(self.snapshots) > 8 else ''}"
@@ -365,7 +445,7 @@ class QcowDisk(io.RawIOBase):
     def close(self):
         try:
             self.fh.close()
-            if self.parent is not None:
+            if getattr(self, "parent", None) is not None:      # (not set when the image was refused)
                 self.parent.close()
         finally:
             super().close()

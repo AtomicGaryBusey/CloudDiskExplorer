@@ -3914,6 +3914,12 @@ cdexp unlock -v image [--password-file FILE | --password-stdin] DISK
 cdexp unlock -v LABEL [--password-file FILE | --password-stdin | --passphrase PASSWORD] DISK   # an APFS volume
 ```
 
+**A LUKS-encrypted qcow2 image** (qemu's `encrypt.format=luks`) takes its password with `-v image`, as an encrypted
+Apple image does: it is checked by unlocking the LUKS header qemu keeps in the image (the key derivation takes a few
+seconds), saved with mode 0600, and every command then reads the disk, each data cluster decrypted on your machine.
+Without it, or with a wrong one, the image is refused with the reason, never read as ciphertext. The GUI asks for it on
+the disk's page. Checked against qemu-img's own decryption (`tests/fixtures/make-qcow-luks.sh`).
+
 **An encrypted APFS volume** (FileVault: `info` shows `apfs (locked)` and the volume's password hint) opens with its
 password, or its recovery key, read as an archive's is (one per line, tried in order, or at a prompt). It is checked
 against the volume's keybag and saved with mode 0600; every command then reads the volume, decrypting on your machine

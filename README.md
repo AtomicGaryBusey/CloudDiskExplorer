@@ -272,7 +272,9 @@ QEMU images (qcow2, versions 2 and 3): clusters stored, zero, and zlib- or zstd-
 or the `zstandard` package), read through backing chains (a
 qcow2 or raw backing file, found as a differencing VHD's parent is; a missing one is refused, never read as zeros);
 internal snapshots are listed and the current state read. Checked against qemu-img on images it and qemu-io made.
-Encrypted images, external data files and subclusters are refused by name, as is qcow
+LUKS-encrypted images (qemu's `encrypt.format=luks`, aes-xts-plain64) are read with their password (`cdexp unlock
+DISK -v image`, or the GUI's Image password, as for encrypted Apple images), checked against qemu-img's own
+decryption; the old AES encryption, external data files and subclusters are refused by name, as is qcow
 version 1. VirtualBox VDI images (dynamic and fixed) are read too, checked against qemu-img; a VDI differencing
 image is refused by name (its parent is named only by UUID, in VirtualBox's media registry).
 

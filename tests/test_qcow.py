@@ -2,8 +2,10 @@
 for byte as qemu-img convert reads it: versions 2 and 3, clusters of 4 KiB to 2 MiB, compressed and zero clusters,
 a backing chain over qcow2 and over a raw file, an internal snapshot; zstd-compressed clusters are refused."""
 
+import gzip
 import hashlib
 import io
+import json
 import random
 import struct
 import tarfile
@@ -12,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, qcow
+from test_gui import env, server  # noqa: F401 (fixtures)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 READ = ["v3", "v2", "packed", "base", "child", "grandchild", "onraw", "snap"]
@@ -191,3 +194,65 @@ def test_an_image_inside_an_archive_follows_no_backing_file(sets):
     for name in ("child.qcow2", "onraw.qcow2"):
         with pytest.raises(SystemExit, match="is needed"):
             cli.open_any(f"inner:{archive}#/{name}")
+
+
+# tests/fixtures/make-qcow-luks.sh: a LUKS-encrypted qcow2 qemu-img made (LUKS1, aes-xts-plain64), with its test
+# password and the SHA-256 of the disk as qemu-img decrypts it
+LUKS = json.loads((FIXTURES / "qcow-luks.json").read_text())
+
+
+def _luks_image(tmp_path) -> Path:
+    path = tmp_path / "luks.qcow2"
+    path.write_bytes(gzip.decompress((FIXTURES / "qcow-luks.qcow2.gz").read_bytes()))
+    return path
+
+
+def test_a_luks_encrypted_image_reads_as_qemu_img_decrypts_it(tmp_path):
+    path = _luks_image(tmp_path)
+    disk = qcow.QcowDisk(open(path, "rb"), str(path), password=LUKS["password"])
+    data = disk.read()
+    assert (hashlib.sha256(data).hexdigest(), len(data)) == (LUKS["sha256"], LUKS["size"])
+    assert data.startswith(b"the first sectors of the encrypted disk") and "LUKS-encrypted" in disk.describe()
+    disk.close()
+    for password in (None, "not it"):           # refused by name, never ciphertext read as the disk
+        with pytest.raises(qcow.QcowLocked):
+            qcow.QcowDisk(open(path, "rb"), str(path), password=password)
+
+
+def test_an_encrypted_image_without_its_header_extension_is_refused(tmp_path):
+    path = _luks_image(tmp_path)
+    data = bytearray(path.read_bytes())
+    at = data.find(struct.pack(">I", 0x0537BE77))
+    data[at:at + 4] = struct.pack(">I", 0x12345678)        # an extension this does not know, in its place
+    path.write_bytes(bytes(data))
+    with pytest.raises(qcow.QcowError, match="no encryption header extension"):
+        qcow.QcowDisk(open(path, "rb"), str(path), password=LUKS["password"])
+
+
+def test_unlock_saves_the_password_and_the_disk_opens(env, tmp_path, capsys, monkeypatch):  # noqa: F811
+    path = _luks_image(tmp_path)
+    with pytest.raises(SystemExit, match="its password is needed"):
+        cli.open_any(str(path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(LUKS["password"] + "\n"))
+    cli.main(["unlock", str(path), "-v", "image", "--password-stdin"])
+    disk = cli.open_any(str(path), cli.load_keys(str(path)))
+    assert hashlib.sha256(disk.read()).hexdigest() == LUKS["sha256"]
+    disk.close()
+
+
+
+def test_gui_unlocks_an_encrypted_qcow2(tmp_path, env, server):  # noqa: F811
+    """The GUI asks for a LUKS qcow2's password as for an encrypted Apple image (423 image_locked), checks it by opening
+    the image, and saves it as `cdexp unlock -v image` does; a wrong one counts against the disk."""
+    path = _luks_image(tmp_path)
+    server.json("POST", "/api/disks", {"name": "gui-luks", "url": str(path)}, expect=201)
+    body = server.json("GET", "/api/disks/gui-luks", expect=423)
+    assert body["code"] == "image_locked" and "qcow2" in body["error"]
+    assert body["unlock"] == "cdexp unlock gui-luks -v image"
+    wrong = server.json("POST", "/api/disks/gui-luks/unlock-image", {"password": "wrong-guess"}, expect=422)
+    assert wrong["code"] == "bad_key"
+    server.json("POST", "/api/disks/gui-luks/unlock-image", {"password": LUKS["password"]}, expect=200)
+    assert server.json("GET", "/api/disks/gui-luks")["size"] == LUKS["size"]
+    assert cli.load_keys("gui-luks")["image"] == {"password": LUKS["password"]}
+    bodies = b"".join(server.bodies)
+    assert LUKS["password"].encode() not in bodies and b"wrong-guess" not in bodies

@@ -293,7 +293,7 @@ def open_any(source: str, keys: dict | None = None):
     if source.startswith("inner:"):
         disk = _open_inner(source)
         try:
-            inner = _open_container(disk, source)
+            inner = _open_container(disk, source, password=password)
         except ContainerError as exc:
             disk.close()
             raise SystemExit(f"inner: {exc}")
@@ -400,7 +400,8 @@ def open_any(source: str, keys: dict | None = None):
         inner.vhd_set_snapshots = snapshots
         return inner
     try:  # a VHDX or a dynamic/differencing VHD: the disk is inside, in blocks (partly in parents, if differencing)
-        inner = _open_container(disk, source, opener=_parent_opener(source, search=search), search=search)
+        inner = _open_container(disk, source, opener=_parent_opener(source, search=search), search=search,
+                                password=password)
     except ContainerError as exc:
         disk.close()
         raise SystemExit(str(exc))
@@ -831,7 +832,7 @@ def _unsupported_format(disk) -> str | None:
     return None
 
 
-def _open_container(disk, source: str, opener=None, parent=None, search=()):
+def _open_container(disk, source: str, opener=None, parent=None, search=(), password=None):
     """The disk inside a VHDX or a dynamic/differencing VHD, or None if `disk` is neither. `search`: folders to look
     for a differencing disk's parent in, besides where its locators point (parents:DIR#CHILD)."""
     from . import aff, qcow, vdi, vhd, vhdx, vmdk
@@ -852,7 +853,9 @@ def _open_container(disk, source: str, opener=None, parent=None, search=()):
     if qcow.is_qcow(disk) and _unsupported_format(disk) is None:      # qcow2 (version 1 is refused above)
         try:
             return qcow.QcowDisk(disk, source, opener=opener, parent=parent, search=search,
-                                 open_raw=_raw_backing_opener if opener is not None else None)
+                                 open_raw=_raw_backing_opener if opener is not None else None, password=password)
+        except qcow.QcowLocked:
+            raise                           # its password is wanted: said as it is, for a caller to ask
         except qcow.QcowError as exc:
             raise ContainerError(f"qcow2: {exc}") from None
     if vdi.is_vdi(disk):
@@ -3162,8 +3165,40 @@ def _unlock_apfs(args, disk, vol) -> None:
 
 
 def _unlock_image(args, source: str) -> None:
-    """Check and save the password of an encrypted Apple disk image (DMG, sparse image, sparse bundle)."""
+    """Check and save the password of an encrypted Apple disk image (DMG, sparse image, sparse bundle), or of a
+    LUKS-encrypted qcow2 image."""
+    from . import qcow
     from .applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked
+
+    locked_qcow = False
+    if not source.startswith(("inner:", "chain:", "parts:", "parents:", "spaces:", "optical:")) and not (
+            "://" not in source and os.path.isdir(source)):     # a sparse bundle or other folder: not a qcow2
+        try:
+            raw = open_source(source, cache_dir=CACHE)
+        except (OSError, SystemExit, RemoteError):
+            raw = None                  # whatever it is, the Apple image path below says
+        if raw is not None:
+            try:
+                locked_qcow = qcow.is_qcow(raw) and qcow.is_luks(raw)
+            finally:
+                raw.close()
+    if locked_qcow:
+        problem = None
+        for password in _read_password(args, "image"):
+            key = {"password": password}
+            try:
+                disk = open_any(source, {IMAGE_LABEL: key})
+            except qcow.QcowLocked as exc:  # a wrong password among them
+                problem = exc
+                continue
+            try:
+                labels = [v.label for v in volumes(disk, detect=False)]
+                log(f"unlocked: {disk.describe()}; volumes {', '.join(map(_printable, labels)) or 'none found'}")
+            finally:
+                disk.close()
+            log(f"password saved to {save_key(args.disk, IMAGE_LABEL, key)} (mode 0600)")
+            return
+        raise SystemExit(f"encrypted qcow2 image: {problem}")
 
     try:
         disk = open_any(source)   # without keys: an encrypted image is refused, with its header
