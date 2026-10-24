@@ -2314,7 +2314,7 @@ def _indexed_messages(session, log) -> dict:
     if row is None:
         return {"path": None, "messages": []}
     log("reading Windows Search's index to cross-reference recovered messages")
-    messages, attached = [], {}
+    messages, attached, other = [], {}, Counter()
     try:
         fh, _, _ = files.open_entry(session.volume, row)
         for item in winsearch.read(fh, []):
@@ -2325,12 +2325,16 @@ def _indexed_messages(session, log) -> dict:
                 attached.setdefault(url.split("/at=", 1)[0], []).append(item)
             elif item["sent"] is not None or item["received"] is not None:
                 messages.append(item)
+            elif (item["item_type"] or "") != "Outlook Folder":
+                # Outlook items of other kinds (appointments, contacts, tasks, notes): counted, as `mail` lists
+                # messages only (the cdexp MCP server's round 31)
+                other[cli._printable(item["item_type"] or "(no type)")[:80]] += 1
     except Exception as exc:
         log(f"Windows Search's index could not be read: {cli._printable(str(exc))[:200]}")
-        return {"path": row["path"], "messages": []}
+        return {"path": row["path"], "messages": [], "other": {}}
     for item in messages:
         item["attached"] = attached.get(item["url"] or "", [])
-    return {"path": row["path"], "messages": messages}
+    return {"path": row["path"], "messages": messages, "other": dict(other.most_common(20))}
 
 
 def _indexed_only(session, outlook: dict, indexed: dict, log) -> list | None:
@@ -2551,6 +2555,14 @@ def run_mail(session, opts, log) -> Result:
                         f"message(s) that match none in the stores (by subject and sent or received time, within "
                         f"{MATCH_SECONDS} s): listed last, their store the index and their note \"only in Windows "
                         f"Search's index\". `cdexp search-index` gives all the index holds of them")
+                other = indexed.get("other") or {}
+                result.summary["indexed_other"] = other
+                if other:
+                    result.notes.append(
+                        f"Windows Search's index also holds {sum(other.values())} Outlook item(s) of other kinds, "
+                        f"which mail does not list and so cannot compare with the stores: "
+                        + ", ".join(f"{kind} {n}" for kind, n in other.items())
+                        + ". `cdexp search-index --store mapi15` lists them")
         result.notes.append(f"{len(found)} mail store(s), {messages} message(s); times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "
                             f"from, to and cc are the transport headers' where a message has them (received mail), "

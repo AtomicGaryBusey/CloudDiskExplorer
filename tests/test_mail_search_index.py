@@ -118,3 +118,17 @@ def test_messages_only_the_index_holds_are_counted(monkeypatch):
     listed["re: good job, buddy."].append((SENT + 79 * SEC, None))
     assert ops._indexed_only(_session(monkeypatch), listed, {}, lambda m: None) == []
     assert ops._indexed_only(_session(monkeypatch, present=False), listed, {}, lambda m: None) is None   # no index
+
+
+def test_outlook_items_of_other_kinds_are_counted(monkeypatch):
+    """The cdexp MCP server's round 31: the index's Outlook items that are not messages (appointments, contacts,
+    tasks) are counted by kind, as mail lists messages only; folders and attachments are not."""
+    more = INDEXED + [_item(doc_id=500, store="mapi15", url="mapi15://x/Calendar/a", item_type="Appointment"),
+                      _item(doc_id=501, store="mapi15", url="mapi15://x/Calendar/b", item_type="Appointment"),
+                      _item(doc_id=502, store="mapi15", url="mapi15://x/Contacts/c", item_type="Contact"),
+                      _item(doc_id=503, store="mapi15", url="mapi15://x/Inbox", item_type="Outlook Folder")]
+    session = _session(monkeypatch)
+    monkeypatch.setattr(winsearch, "read", lambda fh, notes, with_text=True: iter(more))
+    found = ops._indexed_messages(session, lambda m: None)
+    assert found["other"] == {"Appointment": 2, "Contact": 1}
+    assert [m["doc_id"] for m in found["messages"]] == [393, 395]
