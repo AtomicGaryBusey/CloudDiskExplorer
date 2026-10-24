@@ -425,7 +425,12 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
 - Logical evidence files (`.L01`) and EWF2 (`.Ex01`, `.Lx01`): refused by name. No reference to build against yet
   (2026-10-23): Debian 12's ewf-tools (libewf 20140813) cannot write L01, and its `ewfacquire -f encase7-v2` silently
   writes an EnCase 6 E01 (magic EVF, ewfinfo "EnCase 6"), not EWF2. Needs real L01/Ex01 files, or a newer libewf
-  built from source (the owner's OK first: it is downloaded and built code).
+  built from source (the owner's OK first: it is downloaded and built code). Owner approved 2026-10-24: libewf
+  experimental 20260924 (github.com/libyal/libewf, its tarball's SHA-256 as GitHub lists it, signature good from
+  Joachim Metz's key 0ED9020DA90D3F6E70BD3945D9625E5D7AD0177E), built in Docker only (image cdexp-libewf, nothing
+  installed on the host). Its `ewfacquire -f encase7-v2` writes real EWF2 (magic EVF2, segment file version 2.1,
+  ewfverify passes): NEXT, an Ex01 reader against it. No libewf tool writes L01 or Lx01 (ewfexport `-f files` only
+  reads them), so logical evidence files still need real ones from EnCase or FTK.
 
 ## GUI
 
