@@ -32,13 +32,13 @@ maintainer's (the project owner's) decision first.
 - **Full runs on the Mac: part 1 fails when the disk fills** (2026-10-21, five times). Shown on the fifth: `OSError:
   [Errno 28] No space left on device`, with 13 GiB free before the run; each failing part passed when rerun, and
   split in two. Free more space before full runs, or split part 1 (the runner now keeps each part's whole log).
-- **GUI sweep: the Shift+F10 menu check fails in full sweeps at 1100x750** (2026-10-20 and -21), and passes when the
-  `menus` step runs alone: a timing dependence in the step or the focus handling, not yet understood.
-  2026-10-24: reproduced by `--steps add_forms,menus` (the menu opens; after Escape the focus is on the page's body,
-  not the grid), 5 of 5 runs. The context menu now gives the focus back once it has unmounted (Fluent's popover gives
-  it to the body as it goes) and checks a frame later: 3 of 3 of those runs pass, and full sweeps fail less (one of
-  two sizes, once in two runs), so the cause is not fully found. Logging in the menu hides it (timing). The check's
-  detail now says whether the menu opened, where the focus went, and where each `ea.txt` element is.
+- (Fixed 2026-10-24.) **GUI sweep: the Shift+F10 menu check failed now and then** (from 2026-10-20). Found with the
+  sweep's focus log (`CDEXP_SWEEP_FOCUS_LOG=1`): the menu opened with the focus on its first item, and then the
+  items were rendered again under it (an item's state changing as the chosen file's details arrived), so the
+  focused element left the page and the focus fell to the body, with the menu still open: out of the keyboard's
+  reach, Escape included. The menu now keeps the focus while it is open (a focus found on the body goes to its first
+  item), and gives it back to where it was opened from when it closes. 8 of 8 runs of `--steps add_forms,menus`
+  pass at both sizes, which failed one run in three and, the day the cause was looked for, 7 of 8.
 
 - **Requested through the cdexp MCP server** (its agents' runs, and on 2026-10-21 a list it relayed from the owner).
   Each an on-demand route listed in `/api/info` `features`, never run at index time. Done: find filters, time zone,

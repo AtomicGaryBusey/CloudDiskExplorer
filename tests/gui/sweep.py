@@ -1000,11 +1000,28 @@ class Sweep:
                     path.read_bytes() == self.cli("cat", "--slack", "meta", "/slack.bin"))
         for key in ("Shift+F10", "ContextMenu"):
             page.get_by_text("ea.txt", exact=True).first.click()
+            if os.environ.get("CDEXP_SWEEP_FOCUS_LOG"):
+                print(f"FOCUSBEFORE {self.tag} {key}:", page.evaluate(
+                    "(() => { const e = document.activeElement; return e ? e.tagName + '.' + e.className : 'null'; })()"))
             page.keyboard.press(key)
             page.wait_for_timeout(400)
             opened = bool(self.menu_items(page))
+            if os.environ.get("CDEXP_SWEEP_FOCUS_LOG"):
+                print(f"FOCUSOPEN {self.tag} {key}:", page.evaluate(
+                    "(() => { const e = document.activeElement; return e ? e.tagName + '[' + (e.getAttribute('role') || '') + '] ' + (e.textContent || '').slice(0, 30) : 'null'; })()"))
+            if os.environ.get("CDEXP_SWEEP_FOCUS_LOG"):     # where the focus goes after Escape, frame by frame
+                page.evaluate("""(() => { window.__focusLog = []; const t0 = performance.now();
+                    const d = e => e ? e.tagName + (e.className && typeof e.className === 'string' ? '.' + e.className.split(' ')[0] : '')
+                        + (e.getAttribute && e.getAttribute('role') ? '[' + e.getAttribute('role') + ']' : '') : 'null';
+                    const tick = () => { const n = d(document.activeElement); const L = window.__focusLog;
+                        if (!L.length || L[L.length - 1][1] !== n) L.push([Math.round(performance.now() - t0), n]);
+                        if (performance.now() - t0 < 1200) requestAnimationFrame(tick); };
+                    requestAnimationFrame(tick); })()""")
             page.keyboard.press("Escape")
             page.wait_for_timeout(300)
+            if os.environ.get("CDEXP_SWEEP_FOCUS_LOG"):
+                page.wait_for_timeout(1000)
+                print(f"FOCUSLOG {self.tag} {key}:", page.evaluate("window.__focusLog"))
             focus = page.evaluate("document.activeElement.className")
             where = page.evaluate("(() => { const e = document.activeElement; return e ? e.tagName + "
                                   "(e.getAttribute('role') ? '[' + e.getAttribute('role') + ']' : '') : 'none'; })()")

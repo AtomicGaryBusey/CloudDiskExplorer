@@ -2,6 +2,8 @@ import { Menu, MenuList, MenuPopover } from "@fluentui/react-components";
 import { useEffect, useRef } from "react";
 import type React from "react";
 
+const RESTORE_WATCH_MS = 500;   // how long after a menu closes a focus lost to the page's body is put back
+
 /** Where a right-click menu opens: the pointer, or (Shift+F10, the Menu key) under the element it was opened on. */
 export interface MenuPoint {
   x: number;
@@ -47,19 +49,44 @@ export function ContextMenuAt({ at, onClose, label, children }: {
   const wasOpen = useRef(false);
   if (at && !wasOpen.current) opener.current = document.activeElement as HTMLElement | null;
   wasOpen.current = !!at;
-  // The focus is given back once the menu has left the page, not on a timer: Fluent's popover gives it back too as it
-  // unmounts (to the page's body, a menu at a point having no trigger), and a timer could run before that and lose
-  // (a full GUI sweep lost it every time after Add disk's dialogs). A frame later it is checked once more.
+  // The focus is given back once the menu has left the page: Fluent's popover gives it back too as it unmounts (to
+  // the page's body, a menu at a point having no trigger), at a moment of its own that can come after ours (a full
+  // GUI sweep lost it after Add disk's dialogs, and still one run in three with a single re-check a frame later). So
+  // for RESTORE_WATCH_MS, every frame, the focus found on the body is put back; once it is anywhere else (the user
+  // moved it), it is left alone.
   useEffect(() => {
     const back = restore.current;
     if (at || !back) return;
     restore.current = null;
     if (!document.contains(back)) return;
     back.focus();
-    const again = requestAnimationFrame(() => {
-      if (document.activeElement === document.body && back.isConnected) back.focus();
-    });
-    return () => cancelAnimationFrame(again);
+    const until = performance.now() + RESTORE_WATCH_MS;
+    let frame = 0;
+    const watch = () => {
+      const now = document.activeElement;
+      if (!back.isConnected || (now && now !== document.body && now !== back)) return;   // moved on: leave it
+      if (now === document.body || now === null) back.focus();
+      if (performance.now() < until) frame = requestAnimationFrame(watch);
+    };
+    frame = requestAnimationFrame(watch);
+    return () => cancelAnimationFrame(frame);
+  }, [at]);
+  // The focus stays in the menu while it is open. Fluent moves it to the first item; but the items can be rendered
+  // again under it (an item's state changing when the chosen file's details arrive), and a focused element taken
+  // off the page leaves the focus on the page's body: the menu open and out of the keyboard's reach, Escape included
+  // (the GUI sweep's Shift+F10 check, a third of runs and more). So each frame while it is open, a focus found on the
+  // body is put on the first item; anywhere else (in the menu, or the user's), it is left alone.
+  const list = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!at) return;
+    let frame = 0;
+    const watch = () => {
+      if (document.activeElement === document.body || document.activeElement === null)
+        list.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+      frame = requestAnimationFrame(watch);
+    };
+    frame = requestAnimationFrame(watch);
+    return () => cancelAnimationFrame(frame);
   }, [at]);
   const close = () => {
     restore.current = opener.current;
@@ -73,7 +100,7 @@ export function ContextMenuAt({ at, onClose, label, children }: {
   return (
     <Menu open onOpenChange={(_, data) => !data.open && close()} positioning={{ target, position: "below", align: "start" }}>
       <MenuPopover>
-        <MenuList aria-label={label}>{children}</MenuList>
+        <MenuList ref={list} aria-label={label}>{children}</MenuList>
       </MenuPopover>
     </Menu>
   );
