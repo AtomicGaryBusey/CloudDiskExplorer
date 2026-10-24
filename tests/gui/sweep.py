@@ -942,7 +942,14 @@ class Sweep:
             page.keyboard.press("Escape")
             page.wait_for_timeout(300)
             focus = page.evaluate("document.activeElement.className")
-            self.record("menus", f"{key} opens the menu, Escape returns the focus to the grid", opened and focus == "grid", focus)
+            where = page.evaluate("(() => { const e = document.activeElement; return e ? e.tagName + "
+                                  "(e.getAttribute('role') ? '[' + e.getAttribute('role') + ']' : '') : 'none'; })()")
+            self.record("menus", f"{key} opens the menu, Escape returns the focus to the grid", opened and focus == "grid",
+                        f"menu opened: {opened}; focus after Escape: {where} class {focus!r}; ea.txt elements: "
+                        + page.evaluate("""(() => [...document.querySelectorAll('*')].filter(e => e.childElementCount === 0
+                            && e.textContent === 'ea.txt').map(e => { const g = e.closest('.grid, [role=tree], [role=tabpanel]');
+                            return (g ? g.className.split(' ')[0] || g.getAttribute('role') : 'outside') + ':' +
+                            (e.offsetParent ? 'visible' : 'hidden'); }).join(', '))()"""))
         page.locator(".activity").first.click(button="right")
         page.wait_for_timeout(400)
         self.record("menus", "a job's right-click menu", "Copy message" in self.menu_items(page))

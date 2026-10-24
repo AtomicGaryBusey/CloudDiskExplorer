@@ -1,5 +1,5 @@
 import { Menu, MenuList, MenuPopover } from "@fluentui/react-components";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type React from "react";
 
 /** Where a right-click menu opens: the pointer, or (Shift+F10, the Menu key) under the element it was opened on. */
@@ -43,13 +43,27 @@ export function ContextMenuAt({ at, onClose, label, children }: {
   // Taken while rendering the opening: by the time an effect of ours ran, the menu's own (a child's, run first)
   // would already have moved the focus into it.
   const opener = useRef<HTMLElement | null>(null);
+  const restore = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
   if (at && !wasOpen.current) opener.current = document.activeElement as HTMLElement | null;
   wasOpen.current = !!at;
+  // The focus is given back once the menu has left the page, not on a timer: Fluent's popover gives it back too as it
+  // unmounts (to the page's body, a menu at a point having no trigger), and a timer could run before that and lose
+  // (a full GUI sweep lost it every time after Add disk's dialogs). A frame later it is checked once more.
+  useEffect(() => {
+    const back = restore.current;
+    if (at || !back) return;
+    restore.current = null;
+    if (!document.contains(back)) return;
+    back.focus();
+    const again = requestAnimationFrame(() => {
+      if (document.activeElement === document.body && back.isConnected) back.focus();
+    });
+    return () => cancelAnimationFrame(again);
+  }, [at]);
   const close = () => {
+    restore.current = opener.current;
     onClose();
-    const back = opener.current;
-    if (back && document.contains(back)) setTimeout(() => back.focus(), 0);
   };
   if (!at) return null;
   const target = {

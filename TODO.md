@@ -34,6 +34,11 @@ maintainer's (the project owner's) decision first.
   split in two. Free more space before full runs, or split part 1 (the runner now keeps each part's whole log).
 - **GUI sweep: the Shift+F10 menu check fails in full sweeps at 1100x750** (2026-10-20 and -21), and passes when the
   `menus` step runs alone: a timing dependence in the step or the focus handling, not yet understood.
+  2026-10-24: reproduced by `--steps add_forms,menus` (the menu opens; after Escape the focus is on the page's body,
+  not the grid), 5 of 5 runs. The context menu now gives the focus back once it has unmounted (Fluent's popover gives
+  it to the body as it goes) and checks a frame later: 3 of 3 of those runs pass, and full sweeps fail less (one of
+  two sizes, once in two runs), so the cause is not fully found. Logging in the menu hides it (timing). The check's
+  detail now says whether the menu opened, where the focus went, and where each `ea.txt` element is.
 
 - **Requested through the cdexp MCP server** (its agents' runs, and on 2026-10-21 a list it relayed from the owner).
   Each an on-demand route listed in `/api/info` `features`, never run at index time. Done: find filters, time zone,
