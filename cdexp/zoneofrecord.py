@@ -103,10 +103,20 @@ def from_finding(finding: dict, source: str) -> Zone | None:
         rules = finding.get("rules") or {}
         usable = rules.get("daylight") and rules.get("standard") and isinstance(finding.get("daylight_offset"), int) \
             and abs(finding["daylight_offset"]) <= MAX_OFFSET
+        dynamic = finding.get("dynamic")
+        if dynamic and isinstance(dynamic.get("years"), dict):    # JSON (the index's cache) keys years as text
+            try:
+                dynamic = {**dynamic, "years": {int(y): v for y, v in dynamic["years"].items()}}
+            except (TypeError, ValueError):
+                dynamic = None
+        if dynamic and not all(abs(y["standard_offset"]) <= MAX_OFFSET and (y["daylight_offset"] is None or
+                                                                         abs(y["daylight_offset"]) <= MAX_OFFSET)
+                               for y in dynamic.get("years", {}).values()):
+            dynamic = None
         return Zone(str(finding.get("name") or "Windows zone"), source, _windows={
             "standard_offset": finding["standard_offset"],
             "daylight_offset": finding["daylight_offset"] if usable else None,
-            "rules": rules if usable else None})
+            "rules": rules if usable else None, "dynamic": dynamic})
     name = finding.get("name")
     if isinstance(name, str) and name:
         try:
@@ -146,9 +156,22 @@ def _windows_bounds(zone: dict, year: int):
     return (start, end) if start and end else None
 
 
+def _for_year(zone: dict, year: int) -> dict:
+    """The rules Windows applies in `year`: the zone's own, or its per-year (Dynamic DST) rules, the first year's
+    before them and the last year's after."""
+    dynamic = zone.get("dynamic")
+    if not dynamic or not dynamic.get("years"):
+        return zone
+    years = dynamic["years"]
+    wanted = min(max(year, dynamic["first"]), dynamic["last"])
+    earlier = [y for y in years if y <= wanted]       # a year with no entry of its own keeps the one before it
+    return years[max(earlier)] if earlier else years[min(years)]
+
+
 def _windows_offset_utc(zone: dict, ns: int) -> int:
-    standard, daylight = zone["standard_offset"], zone.get("daylight_offset")
     moment = EPOCH + timedelta(microseconds=ns // 1000)
+    zone = _for_year(zone, (moment + timedelta(minutes=zone["standard_offset"])).year)
+    standard, daylight = zone["standard_offset"], zone.get("daylight_offset")
     bounds = _windows_bounds(zone, (moment + timedelta(minutes=standard)).year)
     if not bounds or daylight is None:
         return standard
@@ -160,8 +183,9 @@ def _windows_offset_utc(zone: dict, ns: int) -> int:
 
 
 def _windows_offsets_wall(zone: dict, ns: int) -> list[int]:
-    standard, daylight = zone["standard_offset"], zone.get("daylight_offset")
-    if zone.get("rules") is None or daylight is None:
+    year_zone = _for_year(zone, (EPOCH + timedelta(microseconds=ns // 1000)).year)
+    standard, daylight = year_zone["standard_offset"], year_zone.get("daylight_offset")
+    if year_zone.get("rules") is None or daylight is None:
         return [standard]
     found = []
     for offset in (daylight, standard):
@@ -445,7 +469,8 @@ def examiner_zone(config, disk: str, label: str) -> Zone | None:
         return None
 
 
-ZONE_META = "zone_finding"      # the volume's own system zone, cached in its index's meta once found
+ZONE_META = "zone_finding-2"    # the volume's own system zone, cached in its index's meta once found (-2: with
+                                # its per-year rules, Dynamic DST; an index cached without them finds it again)
 
 
 def system_finding(volume, disk, index) -> dict | None:
@@ -470,7 +495,7 @@ def system_finding(volume, disk, index) -> dict | None:
     for finding in findings:
         if from_finding(finding, "") is not None:
             chosen = {k: finding.get(k) for k in ("source", "name", "artifact", "location", "standard_offset",
-                                                  "daylight_offset", "rules")}
+                                                  "daylight_offset", "rules", "dynamic")}
             break
     try:
         index.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (ZONE_META, json.dumps(chosen or {})))

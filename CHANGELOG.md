@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Local times: Windows' per-year daylight-saving rules (Dynamic DST)
+- **Fixed:** a Windows zone was applied with its current rules in every year; Windows applies each year's own from
+  `Time Zones\<zone>\Dynamic DST`. US Eastern times in late March and late October 2006 (before the 2007 change) were
+  an hour off; they now agree with the tz database. Indexes cached without the rules find them again.
+
 ### Sparse bundles: a rewritten band makes a new index
 - **Fixed:** a local sparse bundle's index was keyed on its folder's size and time, which a band rewritten in place
   does not change, so an index built before could be reused after the image changed. Every band's name, size and

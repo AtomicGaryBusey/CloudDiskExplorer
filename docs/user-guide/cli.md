@@ -1205,7 +1205,12 @@ the device or computer that wrote it.
 Android 12 and later write `settings_global.xml` as Android Binary XML, which is not read yet: the zone itself
 (`persist.sys.timezone`) is still found.
 `TimeZoneInformation` stores its daylight-saving dates as the kernel's `TIME_FIELDS` (the weekday last), not as a
-`SYSTEMTIME` like the `TZI` value under `Time Zones` in the SOFTWARE hive; both are read correctly.
+`SYSTEMTIME` like the `TZI` value under `Time Zones` in the SOFTWARE hive; both are read correctly. Windows also keeps
+per-year rules for zones whose rules changed (`Time Zones\<zone>\Dynamic DST`: `FirstEntry`, `LastEntry`, a `TZI`
+per year) and applies each year's own, the first year's before them and the last year's after, unless
+`DynamicDaylightTimeDisabled` is set; local times do the same. US Eastern, for one, ran daylight time from the first
+Sunday of April to the last of October until 2006: with only the current rules, a time in late March or the last
+days of October 2006 would be an hour off.
 
 **exFAT and macOS.** macOS writes the exFAT offset with its sign inverted, and shifts the stored local time to match,
 so cdexp's UTC times for such files are right, but a Mac at UTC-04:00 records `+04:00`. A positive offset on an exFAT

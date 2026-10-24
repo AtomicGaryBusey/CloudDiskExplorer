@@ -280,3 +280,56 @@ def test_mirrored_offsets_read_as_macos(tmp_path):
     assert alone and alone.mirrored == frozenset()
     assert z.times(row, "exfat", None, alone)["atime"]["local"].endswith("+04:00")       # only a note, as before
     assert z.mac_traces(index(("a.pdf", [-240, 240, 240]))) is False                      # no sign of macOS
+
+
+def _systemtime(month, day, weekday, hour) -> bytes:
+    return struct.pack("<8H", 0, month, weekday, day, hour, 0, 0, 0)       # Year, Month, DayOfWeek, Day, ...
+
+
+def _tzi(standard: tuple, daylight: tuple) -> bytes:
+    return struct.pack("<iii", 300, 0, -60) + _systemtime(*standard) + _systemtime(*daylight)
+
+
+def test_dynamic_dst_applies_each_years_own_rules(tmp_path, monkeypatch):
+    """Windows' per-year rules (SOFTWARE ...\\Time Zones\\<zone>\\Dynamic DST): US Eastern's daylight time ran from
+    the first Sunday of April to the last of October until 2006, and from the second Sunday of March to the first
+    of November since 2007. With only the zone's current rules, March 20 and October 30, 2006 came out an hour off."""
+    from cdexp.index import Index, open_index
+
+    eastern = {"Bias": (hw.REG_DWORD, 300), "StandardName": (hw.REG_SZ, "Eastern Standard Time"),
+               "StandardBias": (hw.REG_DWORD, 0), "DaylightBias": (hw.REG_DWORD, -60),
+               "StandardStart": (hw.REG_BINARY, struct.pack("<8H", 0, 11, 1, 2, 0, 0, 0, 0)),   # TIME_FIELDS
+               "DaylightStart": (hw.REG_BINARY, struct.pack("<8H", 0, 3, 2, 2, 0, 0, 0, 0)),
+               "TimeZoneKeyName": (hw.REG_SZ, "Eastern Standard Time")}
+    system = hw.hive(_system(eastern))
+    root = hw.Key("CMI-CreateHive{199DAFC2-6F16-4946-BF90-5A3FC3A60902}")
+    zones = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Time Zones")
+    dynamic = zones.key("Eastern Standard Time").key("Dynamic DST")
+    dynamic.value("FirstEntry", hw.REG_DWORD, 2006).value("LastEntry", hw.REG_DWORD, 2007)
+    # The values Windows 11 (build 26200) holds there, as `reg query` shows them
+    windows_2006 = bytes.fromhex("2C01000000000000C4FFFFFF00000A0000000500020000000000000000000400000001000200000000000000")
+    windows_2007 = bytes.fromhex("2C01000000000000C4FFFFFF00000B0000000100020000000000000000000300000002000200000000000000")
+    assert (windows_2006, windows_2007) == (_tzi((10, 5, 0, 2), (4, 1, 0, 2)), _tzi((11, 1, 0, 2), (3, 2, 0, 2)))
+    dynamic.value("2006", hw.REG_BINARY, windows_2006)
+    dynamic.value("2007", hw.REG_BINARY, windows_2007)
+    software = hw.hive(root)
+    index = Index(tmp_path / "i.sqlite")
+    blank = (None,) * 7
+    index._insert([("/", None, "", "dir", 0, 5, 0, *blank),
+                   ("/Windows/System32/config/SYSTEM", "/Windows/System32/config", "SYSTEM", "file", len(system), 40,
+                    0, *blank),
+                   ("/Windows/System32/config/SOFTWARE", "/Windows/System32/config", "SOFTWARE", "file",
+                    len(software), 41, 0, *blank)])
+    index._finish({"fs_type": "ntfs"})
+    index = open_index(tmp_path / "i.sqlite")
+    hives = {"/Windows/System32/config/SYSTEM": system, "/Windows/System32/config/SOFTWARE": software}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([hives[row["path"]]]))
+    zone = z.resolve(tmp_path / "config", "case", "0", SimpleNamespace(fs_type="ntfs", label="0"), None, index)
+    assert zone._windows["dynamic"]["first"] == 2006
+    new_york = z.parse("America/New_York", "test")
+    for moment in (_ns(2006, 3, 20, 15, 0), _ns(2006, 4, 2, 6, 59), _ns(2006, 4, 2, 7, 1), _ns(2006, 10, 30, 15, 0),
+                   _ns(2005, 3, 20, 15, 0), _ns(2008, 3, 20, 15, 0), _ns(2008, 11, 1, 15, 0), _ns(2012, 7, 1)):
+        assert zone.offset_at_utc(moment) == new_york.offset_at_utc(moment), moment
+    plain = z.Zone("Eastern", "test", _windows={**zone._windows, "dynamic": None})
+    assert plain.offset_at_utc(_ns(2006, 3, 20, 15, 0)) == -240                  # what the current rules alone said
+    assert zone.offset_at_utc(_ns(2006, 3, 20, 15, 0)) == -300

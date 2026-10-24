@@ -209,6 +209,12 @@ def windows(volume, disk, index, row) -> dict:
     )
     if isinstance(finding["name"], str) and finding["name"].startswith("@"):
         finding["notes"].append("the zone's names are resource references (@tzres.dll,-N); TimeZoneKeyName is its name")
+    key_name = values.get("TimeZoneKeyName")
+    if isinstance(key_name, str) and key_name and not finding["dynamic_daylight_disabled"]:
+        try:
+            finding["dynamic"] = dynamic_rules(volume, disk, index, hive_path, key_name)
+        except Exception as exc:                # never at the cost of the zone itself
+            finding["notes"].append(f"the zone's per-year rules (Dynamic DST) not read: {type(exc).__name__}")
     try:
         finding["earlier"] = earlier_values(volume, disk, index, hive_path, key)
     except Exception as exc:                    # never at the cost of the zone itself
@@ -280,6 +286,55 @@ def _zone_list(volume, disk, index, system_path: str) -> dict | None:
             if isinstance(alias, str) and alias:
                 found.setdefault(alias, (key.name, *offsets))
     return found
+
+
+MAX_DYNAMIC_YEARS = 400
+
+
+def tzi_rules(tzi) -> dict | None:
+    """A TZI value (Bias, StandardBias, DaylightBias, StandardDate, DaylightDate: SYSTEMTIMEs) as the offsets and
+    rules zoneofrecord.py applies, or None when it is not one."""
+    if not isinstance(tzi, (bytes, bytearray)) or len(tzi) < 44:
+        return None
+    bias, standard, daylight = (_signed(x) for x in struct.unpack_from("<III", tzi, 0))
+    rules = {"daylight": transition_fields(tzi[28:44], "systemtime"),
+             "standard": transition_fields(tzi[12:28], "systemtime")}
+    usable = bool(rules["daylight"] and rules["standard"])
+    return {"standard_offset": -(bias + standard), "daylight_offset": -(bias + daylight) if usable else None,
+            "rules": rules if usable else None}
+
+
+def dynamic_rules(volume, disk, index, system_path: str, key_name: str) -> dict | None:
+    """The zone's per-year rules ("Dynamic DST" under its key in the same installation's SOFTWARE hive): {"first",
+    "last", "years": {year: tzi_rules}}, or None. Windows applies a year's own rules where it has them, the first
+    year's before them and the last year's after (US Eastern: before 2007 daylight time ran from April to October)."""
+    folder = system_path.rpartition("/")[0]
+    row = _lookup(index, f"{folder}/SOFTWARE")
+    if row is None or row["kind"] != "file":
+        return None
+    hive, _, _ = load_hive(volume, disk, index, row)
+    try:
+        key = hive.open(f"{ZONES_KEY}\\{key_name}\\Dynamic DST")
+    except Exception:
+        return None
+    values = {}
+    for n, value in enumerate(key.values()):
+        if n > MAX_DYNAMIC_YEARS + 2:
+            break
+        try:
+            values[value.name] = value.value
+        except Exception:
+            continue
+    first, last = values.get("FirstEntry"), values.get("LastEntry")
+    if not isinstance(first, int) or not isinstance(last, int) or not 1600 <= first <= last <= 3000:
+        return None
+    years = {}
+    for name, data in values.items():
+        if isinstance(name, str) and name.isdigit() and first <= int(name) <= last:
+            rules = tzi_rules(data)
+            if rules is not None:
+                years[int(name)] = rules
+    return {"first": first, "last": last, "years": years} if years else None
 
 
 def earlier_values(volume, disk, index, system_path: str, key) -> list[dict]:

@@ -69,8 +69,8 @@ maintainer's (the project owner's) decision first.
   MAC addresses and fixed IPs from the adapters' class keys and NetworkCards, or a plain "not stored" (Hacking Case);
   9. (done: `cdexp system`); 10. (done: diff warns when A was acquired after B).
   The owner chose instead (2026-10-21): every time on two clocks, UTC and local, with the zone of record (done).
-  Not done: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\<zone>\
-  Dynamic DST), which Windows applies for years whose rules changed; a GUI control to set the zone (the API and CLI
+  Done 2026-10-23: Windows' Dynamic DST (per-year rules in SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\
+  <zone>\Dynamic DST), applied per year as Windows does. Not done: a GUI control to set the zone (the API and CLI
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
