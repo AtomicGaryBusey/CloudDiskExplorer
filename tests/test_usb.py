@@ -182,3 +182,15 @@ def test_volumes_pair_with_devices_by_name_label_or_time_and_say_which():
                                "or arrived within 5 s of its EMDMgmt write (the nearest 2000 s away); mount: no "
                                "user's MountPoints2 key was written within 5 s")
     assert mount["unpaired"].endswith("mount: MountedDevices names no device for the volume mounted then")
+
+
+def test_a_label_two_volume_serials_share_is_flagged():
+    """The cdexp MCP server's round 32: on the Data Leakage PC, "IAMAN $_@" is two serial numbers (9E6A-5B82, then
+    B4D8-5399): two volumes, or one formatted again with its label."""
+    names = [{"label": "IAMAN $_@", "volume_serial": "9E6A-5B82"}, {"label": "IAMAN $_@", "volume_serial": "B4D8-5399"},
+             {"label": "Authorized USB", "volume_serial": "5C75-4D3E"}, {"label": None, "volume_serial": "CA0C-7A48"}]
+    notes = []
+    usb.mark_shared_labels(names, notes)
+    assert [v["label_shared_with"] for v in names] == [["B4D8-5399"], ["9E6A-5B82"], None, None]
+    assert notes == ["a volume label more than one volume serial number has (EMDMgmt): two volumes, or one formatted "
+                     "again with the same label (a new serial number): 'IAMAN $_@': 9E6A-5B82, B4D8-5399"]

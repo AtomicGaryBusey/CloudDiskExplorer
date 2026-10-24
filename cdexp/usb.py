@@ -251,6 +251,23 @@ def portable_devices(software, system=None, control_set: str | None = None) -> l
     return found
 
 
+def mark_shared_labels(names: list[dict], notes: list) -> None:
+    """A label more than one volume serial number has (the cdexp MCP server's round 32): two volumes, or one formatted
+    again with its label. Each volume's label_shared_with lists the other serial numbers; a note names them."""
+    serials: dict = {}
+    for v in names:
+        if v["label"]:
+            serials.setdefault(v["label"], set()).add(v["volume_serial"] or "?")
+    for v in names:
+        others = sorted(serials.get(v["label"], set()) - {v["volume_serial"] or "?"}) if v["label"] else []
+        v["label_shared_with"] = others or None
+    shared = {label: found for label, found in serials.items() if len(found) > 1}
+    if shared:
+        notes.append("a volume label more than one volume serial number has (EMDMgmt): two volumes, or one formatted "
+                     "again with the same label (a new serial number): " + "; ".join(
+                         f"{label!r}: {', '.join(sorted(found))}" for label, found in sorted(shared.items())))
+
+
 def pair_volumes(names: list[dict], devices: list[dict], portable: list[dict], points: list[dict],
                  mounted: list[dict]) -> None:
     """Give each EMDMgmt volume its device (device_serial, paired_by, candidates) and its mount (volume_guid,
@@ -410,6 +427,7 @@ def summary(system, software, users, setupapi: str | None) -> dict:
                                 and d["serial"].upper() == p["device_serial"].upper()), None)
     names = volume_names(software)
     pair_volumes(names, found_devices, portable, mounts, mounted)
+    mark_shared_labels(names, notes)
     if any(v["paired_by"] and v["paired_by"].startswith("time") for v in names):
         notes.append(f"a volume paired by time was written within {PAIR_SECONDS} s of the device's install or arrival, "
                      f"or of a mount: likely, not proven; the device's own first sector (its disk signature) or the "

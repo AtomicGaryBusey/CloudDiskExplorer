@@ -1430,6 +1430,8 @@ MountedDevices its drive letter and disk (an MBR disk's signature and partition 
 sector confirms. A volume left without a device says why (`unpaired`, and `not paired:` in the text): no label or no
 portable-device entry with it (or several), no device installed or arriving within 5 seconds (with the nearest gap),
 no MountPoints2 key within 5 seconds (or several), or MountedDevices naming no device for the volume mounted then.
+A label more than one volume serial number has is flagged (`label_shared_with`, and a note): two volumes, or one
+formatted again with its label (a new serial); on the Data Leakage PC, "IAMAN $_@" is 9E6A-5B82, then B4D8-5399.
 
 A volume recorded by MBR disk signature is tied to its device by the signature in the device's own first sector
 (bytes 440 to 443). On CFReDS's Data Leakage PC: two SanDisk Cruzer Fit sticks (4C530012450531101593 and
