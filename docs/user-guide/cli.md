@@ -2061,6 +2061,11 @@ read, whatever the file header says, and each chunk's header and records are che
   is named in the notes, by chunk number and file offset, and reading carries on;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
 
+**Event IDs and their providers.** An event ID means something only with its provider: `summary.events` gives the
+50 commonest (provider, event ID) pairs with their counts. Log clearings are counted in a note (event 104 or 1102
+from the Eventlog provider), and the same IDs from other providers are named as not clearings: on the Data Leakage
+PC, the one 104 is Microsoft-Windows-Diagnosis-Scripted's.
+
 **Chunks in free space (`--free`).** A deleted log's chunks stay in the clusters it used until they are written
 over. `--free` also searches the volume's free space (NTFS's `$Bitmap`, ext's block bitmaps; other file systems are
 said to be not searched) for chunk headers on a 4 KiB boundary, where a chunk of a log file always starts, and reads

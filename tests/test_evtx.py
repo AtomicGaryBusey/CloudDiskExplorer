@@ -90,8 +90,10 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
 
     rows, result = run()     # the default folder: every .evtx under it, any case, nothing else
     assert len(rows) == 10 and {r["file"] for r in rows} == {f"{LOGS}/TestLogX.evtx", f"{LOGS}/Sub/Other.EVTX"}
-    assert result.summary == {"files": 2, "records": 10, "shown": 10, "recovered": 0, "problems": 0,
-                              "dirty": 0}
+    assert {k: v for k, v in result.summary.items() if k != "events"} == {
+        "files": 2, "records": 10, "shown": 10, "recovered": 0, "problems": 0, "dirty": 0}
+    assert result.summary["events"][0]["provider"] == "TestAppX" and sum(
+        e["records"] for e in result.summary["events"]) == 10
     first = rows[0]
     assert first["time_created"] == "2021-07-22T15:44:21.4167180Z" and first["provider"] == "TestAppX"
     assert first["data"] == '{"Data":["Test log message, information"]}'      # compact JSON
@@ -326,3 +328,28 @@ def test_free_runs_read_only_the_bitmap_the_volume_needs():
         cluster_size=4096, mft=types.SimpleNamespace(get=lambda name: types.SimpleNamespace(open=lambda: Stream()))))
     runs, unit = freesearch.ntfs_free_runs(volume, [])
     assert asked == [(64 << 20) // 4096 // 8] and runs == [(0, (64 << 20) // 4096)] and unit == 4096
+
+
+
+def test_a_log_clearing_is_told_by_its_provider(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 30: a Diagnosis-Scripted 104 (on the Data Leakage PC) was read as a log cleared,
+    which 104 is only from the Eventlog provider. The summary pairs IDs with providers; a note counts real clearings
+    and names the look-alikes."""
+    import datetime
+
+    def record(provider, event_id, n):
+        return evtx.Record(record=n, time_created=datetime.datetime(2015, 3, 24, 15, n, tzinfo=datetime.timezone.utc),
+                           event_id=event_id, level=4, provider=provider, channel="System", computer=None,
+                           user_sid=None, data={}, chunk=0)
+    records = [record("Microsoft-Windows-Eventlog", 104, 1), record("Microsoft-Windows-Diagnosis-Scripted", 104, 2),
+               record("Microsoft-Windows-Eventlog", 1102, 3), record("Service Control Manager", 7036, 4)]
+    monkeypatch.setattr(evtx, "read", lambda data, told: iter(records))
+    session = _session(tmp_path, monkeypatch, {f"{LOGS}/System.evtx": b"ElfFile\0"})
+    result = ops.run_evtx(session, _opts(), lambda m: None)
+    list(result.rows)
+    assert {(e["provider"], e["event_id"]) for e in result.summary["events"]} == {
+        ("Microsoft-Windows-Eventlog", 104), ("Microsoft-Windows-Diagnosis-Scripted", 104),
+        ("Microsoft-Windows-Eventlog", 1102), ("Service Control Manager", 7036)}
+    assert "2 log clearing(s) recorded" in " ".join(result.notes)
+    assert "which is not a log clearing" in " ".join(result.notes) and \
+        "Microsoft-Windows-Diagnosis-Scripted 104 x1" in " ".join(result.notes)

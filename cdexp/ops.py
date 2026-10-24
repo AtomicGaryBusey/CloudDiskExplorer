@@ -817,6 +817,8 @@ EVTX_DEFAULT = "/Windows/System32/winevt/Logs"
 EVT_DEFAULT = "/Windows/System32/config"        # Windows NT to XP and Server 2003 keep .evt logs with the hives
 
 
+MAX_EVENT_PAIRS = 100_000       # (provider, event ID) pairs counted for evtx's summary
+CLEARING_PROVIDERS = {"microsoft-windows-eventlog", "eventlog"}   # the providers whose 104 and 1102 are log clearings
 MAX_SORTED_EVENTS = 1_000_000   # records held to sort by time; past it they are given in record order
 MAX_SORTED_BYTES = 512 << 20     # and bytes of them (a record's data can be 64 KiB)
 
@@ -885,6 +887,7 @@ def run_evtx(session, opts, log) -> Result:
             found.setdefault(entry["path"], entry)
     log(f"reading {len(found)} event log file(s)")
     problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0}
+    by_event: Counter = Counter()      # (provider, event ID) -> records read
 
     def rows():
         records = in_record_order()
@@ -927,6 +930,9 @@ def run_evtx(session, opts, log) -> Result:
             for rec in records:
                 counts["records"] += 1
                 counts["recovered"] += rec.recovered is not None
+                pair = (rec.provider or "", rec.event_id)
+                if pair in by_event or len(by_event) < MAX_EVENT_PAIRS:
+                    by_event[pair] += 1
                 ns = None
                 if rec.time_created is not None:
                     delta = rec.time_created - cli._EPOCH
@@ -945,6 +951,20 @@ def run_evtx(session, opts, log) -> Result:
             dirty.extend(path for t in told if t == evtx.DIRTY_NOTE)
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told if t != evtx.DIRTY_NOTE)
         result.summary.update(counts, problems=len(problems), dirty=len(dirty))
+        # Event IDs mean something only with their provider (the cdexp MCP server's round 30: a Diagnosis-Scripted 104
+        # was read as a log cleared, which 104 is only from the Eventlog provider)
+        result.summary["events"] = [{"provider": p, "event_id": i, "records": n}
+                                    for (p, i), n in by_event.most_common(50)]
+        cleared = {pair: n for pair, n in by_event.items() if pair[1] in (104, 1102)}
+        real = sum(n for (p, _), n in cleared.items() if p.lower() in CLEARING_PROVIDERS)
+        other = {pair: n for pair, n in cleared.items() if pair[0].lower() not in CLEARING_PROVIDERS}
+        if real:
+            result.notes.append(f"{real} log clearing(s) recorded (event 104 or 1102 from the Eventlog provider)")
+        if other:
+            result.notes.append("event 104 or 1102 from other providers, which is not a log clearing (that is 104 and "
+                                "1102 from Microsoft-Windows-Eventlog only): " + "; ".join(
+                                    f"{cli._printable(p) or '(no provider)'} {i} x{n}" for (p, i), n in
+                                    sorted(other.items())))
         if dirty:       # one note, not one per file: a live system's logs are all open (141 on one Windows 10 image)
             shown = ", ".join(cli._printable(p.rsplit("/", 1)[-1]) for p in dirty[:5])
             result.notes.append(f"{len(dirty)} file header(s) marked dirty: the logs were not closed cleanly (as a "
