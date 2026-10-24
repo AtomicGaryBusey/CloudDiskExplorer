@@ -74,6 +74,14 @@ maintainer's (the project owner's) decision first.
   have it).
 - **Parser sources for round 13:** see [docs/forensics/parser-sources.md](docs/forensics/parser-sources.md) (what to
   take, what to build, in what order; researched, not yet tried).
+- **The MCP server's real-world round 26 (2026-10-23; 6 of 6 succeeded, no hallucinations, no leaks; DL PC in 216 s;
+  agents took 1 of 6 ready-made next calls, the cdrom evtx one; google-drive run unprompted; timezone's `earlier`
+  gave W10 Pacific).** Ranked: 1. (done 2026-10-23, e14c879: a move's side A is A's live copy; "not on side A: made
+  after A"). 2. recovered mail's own to/attachments empty where the matched Windows.edb item has them: fill them,
+  marked as from the index. 3. guest clock-set events (Kernel-General 1 and 22) as clock changes in system or
+  timezone. 4. (done 2026-10-23, b085890: google-drive names the shadow copies when its databases are deleted).
+  5. mail: a mail-or-news column (Outlook Express stores mix them). 6. smaller: ext-deleted likely_name gaps,
+  signature-search ergonomics (ctime filter done 3bb37a7).
 - **The MCP server's real-world round 25 (2026-10-23; through 74b94c0; 6 of 6 succeeded, no hallucinations, no
   leaks, 2,178 s against round 24's 3,986; `explorer` answered the DL PC's "secret" search and the Live File System
   burn setting; the agent ran neither sticky-notes nor search-index, nor found the cdrom burns of rounds 21-24).**
