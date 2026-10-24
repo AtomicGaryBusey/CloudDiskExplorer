@@ -2844,6 +2844,22 @@ Windows' own volumes check clean (the FAT16 and FAT32 test volumes, and FSInfo's
 the CFReDS Data Leakage USB stick: a quick-formatted, empty FAT32 file system whose old folders (`fat-orphans`) are in
 free clusters, which this check does not look at. It read the stick's two FATs and boot sectors over HTTP in 1.6 s.
 
+#### On UDF
+
+On UDF, `check-volume` checks what ECMA-167 keeps in more than one place and what the volume says of itself
+(`cdexp/udfcheck.py`; the anchors and sequences read from the volume's bytes, the tree and space bitmaps through the
+UDF reader). Nothing is repaired, and none of the NTFS and ReFS options apply.
+
+| Check | Reported when |
+|---|---|
+| `anchor` | Fewer than two of the anchors at sectors 256, N-256 and N (`note`: an unfinalized disc, or an image shorter than the volume), anchors naming different sequences, or one failing its CRC |
+| `descriptor` | A descriptor in the main or reserve volume descriptor sequence fails its tag checksum or CRC, the reserve sequence is missing (`note`), or a descriptor's two copies differ (the byte where they first do) |
+| `integrity` | The logical volume integrity descriptor is open (`note`: not closed after the last write; not said of write-once discs, whose VAT keeps the counts); when closed: its free blocks are not the space bitmap's, a file's unique ID is at or past its next unique ID, or its file and directory counts are not the tree's (`note`) |
+
+Windows 11's own UDF 2.01 and 2.50 volumes check clean, their counts and free blocks the tree's and bitmap's, and so
+does another writer's UDF image. The CFReDS Data Leakage CD-R gives one note: only the anchor at 256, as an
+unfinalized write-once disc has (1.4 s over HTTP).
+
 #### On ReFS
 
 On a ReFS volume `check-volume` checks the structures that would show damage or editing after Windows wrote

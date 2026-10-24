@@ -57,7 +57,7 @@ maintainer's (the project owner's) decision first.
   Entry an older VAT points at is found by the scan, but the scan does not use those VATs). volinfo: flag a
   UDF partition longer than the image (done 2026-10-22). The usb-0716 exFAT `@ref` bug is fixed (2026-10-21). Also asked: journal
   `under` (done 2026-10-22); find time ranges (done 2026-10-22); open-inner on an inner disk (a
-  zip inside an opened VMDK); check-volume for FAT chains (done 2026-10-23: FAT copies, boot backup, FSInfo, dirty flags, chains, cross-links, lost chains) and UDF integrity. (Diff's moves, deleted entries and
+  zip inside an opened VMDK); check-volume for FAT chains (done 2026-10-23: FAT copies, boot backup, FSInfo, dirty flags, chains, cross-links, lost chains) and UDF integrity (done 2026-10-23: anchors, both descriptor sequences, the integrity descriptor). (Diff's moves, deleted entries and
   filters were already queued.)
 - **The MCP server's eval round 5 (2026-10-21), most useful first** (1, FAT times read as UTC, is fixed; 2-5, 7 and 8
   are done too, found 2026-10-23 in commits a21ac27, 1c76709, b0a7a5b, 31f0179, 7c35fa8 and the `network` command):

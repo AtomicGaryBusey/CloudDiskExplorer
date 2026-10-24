@@ -546,6 +546,20 @@ class Sweep:
         self.shot(page, "fat-check-volume-results")
         self.record("fat-check", "Windows' own FAT32 volume checks clean",
                     page.get_by_text(re.compile(r"\b0 row\(s\)")).count() > 0)
+        self.open_volume(page, "udf-rm3")
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Check volume…").first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "udf-check-volume-dialog")
+        self.record("fat-check", "Check volume on UDF says what it checks",
+                    page.get_by_text(re.compile("Checks the anchors at sectors 256, N-256 and N")).count() > 0)
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(5000)
+        self.shot(page, "udf-check-volume-results")
+        self.record("fat-check", "an unfinalized write-once disc gets its one-anchor note",
+                    page.get_by_text(re.compile(r"\b1 row\(s\)")).count() > 0
+                    and page.get_by_text(re.compile("only 1 anchor volume descriptor pointer")).count() > 0)
 
     def step_fat_deleted(self, page):
         self.open_volume(page, "fat-win")

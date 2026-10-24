@@ -5284,7 +5284,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                      "check the volume's structures. NTFS: $MFTMirr against $MFT, the boot sector against its "
                      "backup, clusters $BadClus marks bad, and $Extend/$Reparse and $ObjId against the files. ReFS: "
                      "its copies and checksums. FAT: the FAT copies, the boot sector backup, FSInfo, the dirty "
-                     "flags, every live file's cluster chain, and lost chains")
+                     "flags, every live file's cluster chain, and lost chains. UDF: the anchors, the main and "
+                     "reserve descriptor sequences and the integrity descriptor")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
     p.add_argument("--extract-bad", metavar="DIR", help="write the clusters marked bad to DIR, with hashes")
     p.add_argument("--extract-slack", metavar="DIR",

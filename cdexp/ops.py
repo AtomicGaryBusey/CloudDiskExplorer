@@ -4365,15 +4365,21 @@ def _check_refs_volume(session, opts, log) -> Result:
 
 def _check_fat_volume(session, opts, log) -> Result:
     """check-volume on FAT12, FAT16 and FAT32 (fatcheck.py): the FAT copies, the boot sector's backup, FSInfo, the dirty
-    flags, each live file's cluster chain, and lost chains."""
-    from . import fatcheck
+    flags, each live file's cluster chain, and lost chains; on UDF (udfcheck.py): the anchors, the main and reserve
+    volume descriptor sequences, every descriptor's CRC, and the logical volume integrity descriptor."""
+    from . import fatcheck, udfcheck
+    from .udf import UdfError
 
+    kind = "FAT" if session.volume.fs_type == "fat" else "UDF"
     if any(getattr(opts, k, None) for k in ("extract_bad", "extract_slack", "extract_unowned", "ram_slack",
                                              "integrity")):
-        raise SystemExit("check-volume on FAT takes none of the NTFS and ReFS options")
+        raise SystemExit(f"check-volume on {kind} takes none of the NTFS and ReFS options")
     try:
-        findings, coverage = fatcheck.check(session.volume.fh, log)
-    except fatcheck.FatCheckError as exc:
+        if kind == "FAT":
+            findings, coverage = fatcheck.check(session.volume.fh, log)
+        else:
+            findings, coverage = udfcheck.check(session.volume.fh, session.volume.size, log)
+    except (fatcheck.FatCheckError, UdfError) as exc:
         raise SystemExit(f"check-volume: {exc}")
     for f in findings:
         f.setdefault("ref", None)
@@ -4400,7 +4406,7 @@ def run_check_volume(session, opts, log) -> Result:
 
     if session.volume.fs_type == "refs":
         return _check_refs_volume(session, opts, log)
-    if session.volume.fs_type == "fat":
+    if session.volume.fs_type in ("fat", "udf"):
         return _check_fat_volume(session, opts, log)
     _require_ntfs(session, "check-volume")
     volume = session.volume

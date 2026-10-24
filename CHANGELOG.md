@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### check-volume on UDF
+- **Added:** `check-volume` on UDF: the three anchors, every descriptor's CRC, the main volume descriptor sequence
+  against its reserve copy, and the logical volume integrity descriptor (open or closed; free blocks, counts and next
+  unique ID against the volume's). Feature `check-volume-udf`.
+
 ### check-volume on FAT
 - **Added:** `check-volume` on FAT12, FAT16 and FAT32 (CLI and GUI): the FAT copies, FAT32's backup boot sector,
   FSInfo, the dirty flags, every live file's cluster chain (loops, bad links, short and long chains), cross-links,
