@@ -19,6 +19,7 @@ Read from the evidence as bytes; nothing here writes.
 from __future__ import annotations
 
 import datetime
+import re
 import struct
 import zlib
 from dataclasses import dataclass, field
@@ -237,6 +238,37 @@ MAJOR_FUNCTIONS = {0x00: "IRP_MJ_CREATE", 0x02: "IRP_MJ_CLOSE", 0x03: "IRP_MJ_RE
                    0x0E: "IRP_MJ_DEVICE_CONTROL", 0x0F: "IRP_MJ_INTERNAL_DEVICE_CONTROL", 0x16: "IRP_MJ_POWER",
                    0x1B: "IRP_MJ_PNP"}
 IOCTLS = {0x2C05C: "IOCTL_CDROM_EXCLUSIVE_ACCESS"}
+
+
+def decode(record: Record) -> str | None:
+    """What an event's data says, in words, where its layout is known: a driver's I/O error log packet (io_packet), or
+    an event whose strings are known (_DECODERS)."""
+    said = io_packet(record)
+    if said is not None:
+        return said
+    found = _DECODERS.get(((record.provider or "").lower(), record.event_id))
+    strings = record.data.get("Data") if isinstance(record.data, dict) else None
+    if found is None or not isinstance(strings, list):
+        return None
+    try:
+        return found([str(s) for s in strings])
+    except (IndexError, ValueError):
+        return None
+
+
+def _dhcp_1007(strings: list[str]) -> str | None:
+    """Windows 2000 to XP's Dhcp 1007: "Your computer has automatically configured the IP address for the Network Card
+    with network address %1. The IP address being used is %2." (the cdexp MCP server's round 37)."""
+    mac, address = strings[0].strip(), strings[1].strip()
+    if not re.fullmatch(r"[0-9A-Fa-f]{12}", mac):
+        return None
+    shown = ":".join(mac[i:i + 2] for i in range(0, 12, 2)).upper()
+    apipa = " (169.254.0.0/16: an address the card gave itself, as Windows does when no DHCP server answers; " \
+            "APIPA)" if address.startswith("169.254.") else ""
+    return (f"the network card with MAC address {shown} configured its IP address itself: {address}{apipa}")
+
+
+_DECODERS = {("dhcp", 1007): _dhcp_1007}
 
 
 def io_packet(record: Record) -> str | None:

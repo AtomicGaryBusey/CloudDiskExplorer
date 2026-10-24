@@ -94,7 +94,8 @@ maintainer's (the project owner's) decision first.
   answer it used read correctly).** Round 37 (96% of asked findings, 0 invented): 1. (done 2026-10-24: a `note` column)
   text-logs continuations say "time of the previous line" in words; 2. (done 2026-10-24: every record of a file that
   had a matching name; feature journal-name-lifecycles) journal: a name filter to keep every record of a matched file's
-  lifecycle; 3. (done 2026-10-24: hard_links) lifecycles: mark hard links; 4. evtx: decode XP's Dhcp 1007 binary data (the MAC).
+  lifecycle; 3. (done 2026-10-24: hard_links) lifecycles: mark hard links; 4. (done 2026-10-24: from its strings; the binary data is
+  a zero status) evtx: decode XP's Dhcp 1007 binary data (the MAC).
   Round 33: 1. (done 2026-10-24: EWF, AFF and AFF4 unread ranges; RM#3's) owner: an offset in a
   range not read says "in a range not read (read error)". 2. (checked 2026-10-24: the rule holds on all 24 downloads of
   the DFIR CTF 2021 Windows 10 image; a plain rename takes no other file's name, so null is right; tests and docs say

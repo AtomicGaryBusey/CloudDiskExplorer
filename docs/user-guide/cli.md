@@ -2189,7 +2189,9 @@ control code by name where known, the final status and its dump data; CD-ROM eve
 write: "Windows" on the Data Leakage PC, four times on 2015-03-24. The name is the one the locking program chooses
 (IMAPI2, Windows' burning interface, locks under the client name the program gives it); "Windows" names no other
 program, as Windows' own burning would, which the text says is an inference: Microsoft does not document the name
-Explorer gives), `chunk` (the 64 KiB chunk it was read from) and
+Explorer gives; and Windows 2000 to XP's Dhcp 1007, from its strings: the network card's MAC address and the address
+it configured itself, a 169.254 one named as APIPA, which Windows gives when no DHCP server answers: on the CFReDS
+Hacking Case, `00:10:A4:93:3E:09` with `169.254.242.213`), `chunk` (the 64 KiB chunk it was read from) and
 `recovered`.
 
 Records are decoded by [dissect.eventlog](https://github.com/fox-it/dissect.eventlog). Every chunk in the file is
