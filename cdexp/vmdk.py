@@ -9,8 +9,13 @@ numbers. A grain table entry of 0 is a grain never written (zeros); 1 is a grain
   compressed size); the header at the start may say the grain directory is at the end (GD_AT_END), and the real
   header is then the footer, 1024 bytes before the end of the file.
 
-Disks made of a descriptor file and separate extent files (monolithicFlat, twoGbMaxExtent*) and snapshot (delta)
-disks, whose unwritten grains are their parent's, are not read: a delta disk is refused, never read as zeros.
+A disk can also be a descriptor file ("# Disk DescriptorFile") naming separate extent files beside it, in order:
+FLAT (raw bytes from a sector offset in the file), SPARSE (a sparse extent as above) or ZERO (no file). A snapshot
+(delta) disk names its parent (parentFileNameHint, and parentCID, which must be the parent's CID): a grain it never
+wrote (table entry 0) is the parent's, one written as zeros (1) is zeros. The parent is found as a differencing
+VHD's is (beside the child, or in a folder given with parents:), and checked, never assumed: a delta disk whose
+parent is missing or not the one it names is refused, never read as zeros. VMFS extents (ESXi's -flat files are
+FLAT; its -delta and -sesparse snapshot formats are not), and RDM disks are not read.
 """
 
 from __future__ import annotations
@@ -68,12 +73,68 @@ def _header(raw: bytes) -> dict:
             "unclean": bool(unclean), "compression": compression}
 
 
-class VmdkDisk(io.RawIOBase):
-    """The virtual disk inside a sparse VMDK extent (monolithicSparse or streamOptimized)."""
+EXTENT_LINE = re.compile(r'(RW|RDONLY|NOACCESS)\s+(\d{1,16})\s+([A-Z]+)(?:\s+"([^"]{1,1024})"(?:\s+(\d{1,16}))?)?\s*')
+MAX_EXTENTS = 4096
 
-    def __init__(self, fh, source: str = ""):
+
+def parse_descriptor(text: str) -> tuple[dict, list[tuple[int, str, str | None, int]]]:
+    """A descriptor's settings (CID, parentCID, createType, parentFileNameHint, ...) and its extents, each (sectors,
+    type, file name or None, sector offset in that file)."""
+    settings, extents = {}, []
+    for line in text.splitlines():
+        if len(line) > MAX_DESCRIPTOR_LINE:
+            continue
+        line = line.strip()
+        m = EXTENT_LINE.fullmatch(line)
+        if m:
+            if len(extents) >= MAX_EXTENTS:
+                raise VmdkError(f"more than {MAX_EXTENTS} extents")
+            extents.append((int(m[2]), m[3], m[4], int(m[5] or 0)))
+            continue
+        key, equals, value = line.partition("=")
+        key = key.strip()
+        if equals and re.fullmatch(r"[A-Za-z0-9_.]+", key):
+            settings[key] = value.strip().strip('"')
+    return settings, extents
+
+
+def _cid(settings: dict) -> str:
+    return settings.get("CID", "").lower()
+
+
+def _check_parent(settings: dict, parent) -> None:
+    """A delta disk's parent must be the one it names: its CID is the child's parentCID."""
+    wanted, theirs = settings.get("parentCID", "ffffffff").lower(), getattr(parent, "cid", "")
+    if theirs != wanted:
+        raise VmdkError(f"the parent's CID {theirs or 'none'} is not the {wanted} this snapshot names: not its parent "
+                        f"(or the parent was changed after the snapshot was taken)")
+
+
+def _find_parent(settings: dict, source: str, opener, search=()):
+    from .vhd import parent_search
+
+    hint = settings.get("parentFileNameHint", "")
+    if opener is None:
+        raise VmdkError("a VMware snapshot (delta) disk: its parent is needed")
+    errors = []
+    for candidate in parent_search(source, hint, [hint], search):
+        try:
+            return opener(candidate)
+        except Exception as exc:  # noqa: BLE001 (any reason a candidate fails is reported)
+            errors.append(f"{candidate[-200:]}: {str(exc)[:500]}")
+    raise VmdkError(f"a VMware snapshot (delta) disk whose parent could not be opened ({'; '.join(errors) or 'no '
+                    f'name for it'}); it names {hint[:200]!r}; give a folder to look in as parents:DIR#CHILD")
+
+
+class VmdkDisk(io.RawIOBase):
+    """The virtual disk inside a sparse VMDK extent (monolithicSparse or streamOptimized). A snapshot's unwritten
+    grains come from `parent` (opened with `opener` when not given), or, for an extent of a composite disk, from
+    `below(offset, length)`."""
+
+    def __init__(self, fh, source: str = "", opener=None, parent=None, search=(), below=None):
         self.fh = fh
         self.source = source
+        self.parent, self.below = parent, below
         self.lock = threading.Lock()
         fh.seek(0, io.SEEK_END)
         self.file_size = fh.tell()
@@ -104,7 +165,20 @@ class VmdkDisk(io.RawIOBase):
             raise VmdkError(f"a disk of {self.size} bytes needs {tables} grain tables: impossible")
         self.grains = grains
         self.descriptor = self._descriptor(header)
-        self._check_not_delta()
+        self.cid = _cid(self.descriptor)
+        if self.descriptor.get("parentCID", "ffffffff").lower() != "ffffffff" and below is None:
+            opened = self.parent is None
+            if opened:
+                self.parent = _find_parent(self.descriptor, source, opener, search)
+            try:
+                _check_parent(self.descriptor, self.parent)
+                if self.parent.size < self.size:
+                    raise VmdkError("the parent is smaller than the snapshot")
+            except VmdkError:
+                if opened:
+                    self.parent.close()
+                raise
+            self.below = self._from_parent
         self.gd = self._directory(header["gd"], tables)
         self._tables: OrderedDict[int, array] = OrderedDict()   # by file sector: aliased entries share one copy
         self._table_limit = max(1, TABLE_CACHE_BYTES // (self.gtes * 4))
@@ -139,12 +213,11 @@ class VmdkDisk(io.RawIOBase):
                 settings[key] = value.strip().strip('"')
         return settings
 
-    def _check_not_delta(self) -> None:
-        parent = self.descriptor.get("parentCID", "ffffffff").lower()
-        if parent != "ffffffff":
-            hint = self.descriptor.get("parentFileNameHint", "")
-            raise VmdkError(f"a VMware snapshot (delta) disk: its unwritten grains are its parent's"
-                            f"{f' ({hint[:200]})' if hint else ''}, and parent chains are not read yet")
+    def _from_parent(self, offset: int, length: int) -> bytes:
+        with self.lock:
+            self.parent.seek(offset)
+            data = self.parent.read(length)
+        return data.ljust(length, b"\0")
 
     def _directory(self, sector: int, tables: int) -> array:
         if sector * SECTOR + tables * 4 > self.file_size:
@@ -215,7 +288,9 @@ class VmdkDisk(io.RawIOBase):
             inside = offset - number * self.grain
             n = min(end - offset, self.grain - inside)
             sector = self.grain_sector(number)
-            if sector in (0, 1):
+            if sector == 0 and self.below is not None:
+                yield offset, n, "below"                # never written here: the parent's
+            elif sector in (0, 1):
                 yield offset, n, None
             elif self.compressed:
                 yield offset, n, ("grain", number, inside)
@@ -248,6 +323,8 @@ class VmdkDisk(io.RawIOBase):
             at = voff - self.pos
             if where is None:
                 buffer[at:at + n] = bytes(n)
+            elif where == "below":
+                buffer[at:at + n] = self.below(voff, n)
             elif isinstance(where, tuple):
                 _, number, inside = where
                 buffer[at:at + n] = self._grain(number)[inside:inside + n]
@@ -277,6 +354,9 @@ class VmdkDisk(io.RawIOBase):
     def describe(self) -> str:
         kind = self.descriptor.get("createType") or ("streamOptimized" if self.compressed else "sparse")
         notes = []
+        if self.parent is not None:
+            notes.append(f"a snapshot of {self.descriptor.get('parentFileNameHint', 'its parent')[:200]!r} "
+                         f"({self.parent.describe()})")
         if self.compressed:
             notes.append("deflate-compressed grains")
         if self.header["unclean"]:
@@ -287,5 +367,137 @@ class VmdkDisk(io.RawIOBase):
     def close(self):
         try:
             self.fh.close()
+            if self.parent is not None:
+                self.parent.close()
         finally:
             super().close()
+
+
+class VmdkComposite(io.RawIOBase):
+    """A disk a descriptor file assembles from extent files beside it (monolithicFlat, twoGbMaxExtent*, and their
+    snapshots). `open_file(name)` opens an extent named in the descriptor (by file name only, beside the descriptor);
+    `opener` opens a snapshot's parent disk."""
+
+    def __init__(self, text: str, source: str, open_file, opener=None, parent=None, search=()):
+        self.source = source
+        self.settings, extents = parse_descriptor(text)
+        if not extents:
+            raise VmdkError("a descriptor that names no extents")
+        self.cid = _cid(self.settings)
+        self.parent = None
+        self.files = []
+        if self.settings.get("parentCID", "ffffffff").lower() != "ffffffff":
+            self.parent = parent if parent is not None else _find_parent(self.settings, source, opener, search)
+            try:
+                _check_parent(self.settings, self.parent)
+            except VmdkError:
+                if parent is None:
+                    self.parent.close()
+                raise
+        self.extents: list[tuple[int, int, str, object, int]] = []    # (start, length, type, file or disk, offset)
+        start = 0
+        try:
+            for sectors, kind, name, offset in extents:
+                length = sectors * SECTOR
+                if kind == "ZERO":
+                    self.extents.append((start, length, kind, None, 0))
+                elif kind in ("FLAT", "VMFS"):
+                    fh = open_file(name or "")
+                    self.files.append(fh)
+                    self.extents.append((start, length, "FLAT", fh, offset * SECTOR))
+                elif kind == "SPARSE":
+                    fh = open_file(name or "")
+                    self.files.append(fh)
+                    below = self._below(start) if self.parent is not None else None
+                    disk = VmdkDisk(fh, name or "", below=below)
+                    if disk.size < length:
+                        raise VmdkError(f"the sparse extent {name!r} holds {disk.size} bytes, not {length}")
+                    self.extents.append((start, length, kind, disk, 0))
+                else:
+                    raise VmdkError(f"{kind} extents ({name!r}) are not read")
+                start += length
+        except Exception:
+            self.close()
+            raise
+        self.size = start
+        if self.parent is not None and self.parent.size < self.size:
+            raise VmdkError("the parent is smaller than the snapshot")
+        self.lock = threading.Lock()
+        self.pos = 0
+        self.cache_path = None
+        self.allocated = None
+
+    def _below(self, start: int):
+        def read(offset: int, length: int) -> bytes:
+            self.parent.seek(start + offset)
+            return self.parent.read(length).ljust(length, b"\0")
+        return read
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        pos = offset if whence == io.SEEK_SET else self.pos + offset if whence == io.SEEK_CUR else self.size + offset
+        if pos < 0:
+            raise OSError(errno.EINVAL, f"negative seek position {pos}")
+        self.pos = pos
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), max(0, self.size - self.pos))
+        done = 0
+        while done < want:
+            here = self.pos + done
+            for start, length, kind, target, offset in self.extents:
+                if start <= here < start + length:
+                    break
+            else:
+                break
+            n = min(want - done, start + length - here)
+            if kind == "ZERO":
+                data = bytes(n)
+            elif kind == "FLAT":
+                with self.lock:
+                    target.seek(offset + here - start)
+                    data = target.read(n)
+                if len(data) < n:
+                    raise VmdkReadError(f"the flat extent ends before byte {offset + here - start + n}")
+            else:
+                target.seek(here - start)
+                data = target.read(n)
+            buffer[done:done + n] = data
+            done += n
+        self.pos += done
+        return done
+
+    @property
+    def stats(self):
+        return getattr(self.files[0], "stats", None) if self.files else None
+
+    def describe(self) -> str:
+        kinds = sorted({k for _, _, k, _, _ in self.extents})
+        text = (f"VMDK, {self.settings.get('createType', 'descriptor')}, {self.size / 2**30:.2f} GiB, "
+                f"{len(self.extents)} extent(s) ({', '.join(kinds)})")
+        if self.parent is not None:
+            text += (f"; a snapshot of {self.settings.get('parentFileNameHint', 'its parent')[:200]!r} "
+                     f"({self.parent.describe()})")
+        return text
+
+    def close(self):
+        for fh in self.files:
+            try:
+                fh.close()
+            except Exception:
+                pass
+        if self.parent is not None:
+            try:
+                self.parent.close()
+            except Exception:
+                pass
+        super().close()

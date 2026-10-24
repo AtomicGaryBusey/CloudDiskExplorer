@@ -256,8 +256,12 @@ cdexp check-image case.E01                            # every chunk checked; MD5
 VMware VMDK sparse extents (monolithicSparse, as VMware Workstation and Fusion make them, and the compressed
 streamOptimized of OVA/OVF exports) are read grain by grain, so a VM's disk inside other evidence can be browsed:
 NGDC 2012 Tracy's 12 GiB `VM.vmdk`, read inside an E01 over HTTPS, opens to its Windows volumes and a shadow copy,
-byte for byte as libvmdk reads it. Descriptor-plus-extent VMDKs and snapshot (delta) disks are not read yet, and are
-refused by name rather than read as raw disks (as QCOW and VDI files are).
+byte for byte as libvmdk reads it. A descriptor file whose extents are files beside it (monolithicFlat,
+twoGbMaxExtentSparse and Flat) is read, extents opened by their file names beside it; a snapshot (delta) disk is
+read over its parent chain, each parent found as a differencing VHD's is and checked by its CID: a missing or
+different parent is refused, never read as zeros. Checked against qemu-img on disks it and qemu-io made (a 4.2 GiB
+disk in three extents, a two-level snapshot chain). QCOW and VDI files are refused by name rather than read as raw
+disks.
 
 UDF is read by Cloud Disk Explorer's own reader (UDF 1.02-2.60: embedded, fragmented and sparse files,
 deleted entries, metadata partitions, the virtual partitions of burned CD-R/DVD-R/BD-R discs, and the
@@ -513,7 +517,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
 - VMware's "Virtual Disk Format 5.0" (the sparse extent header, grain directories and tables, and
   streamOptimized's markers and footer; `cdexp/vmdk.py`, written from it). **Joachim Metz**'s
   [libvmdk](https://github.com/libyal/libvmdk) (LGPL-3.0) was the reference reader the VMDK reader was checked
-  against, used only in testing.
+  against, used only in testing; **QEMU**'s `qemu-img` and `qemu-io` (GPL-2.0) made and read back the descriptor,
+  extent and snapshot fixtures (`tests/fixtures/make-vmdk.sh`), run only to make them.
 - Microsoft's [MS-VHDX] Virtual Hard Disk v2 (VHDX) File Format, revision 8.0 (`cdexp/vhdx.py`, written
   from it) and the Virtual Hard Disk Image Format Specification 1.0 (dynamic and differencing VHDs,
   `cdexp/vhd.py`), both published by Microsoft for implementers.

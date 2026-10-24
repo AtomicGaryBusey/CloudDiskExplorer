@@ -5,6 +5,13 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### VMDK: descriptors with separate extents, and snapshot chains
+- **Added:** a VMDK descriptor file opens the disk its extents assemble (FLAT, SPARSE, ZERO; monolithicFlat,
+  twoGbMaxExtentSparse/Flat), extents found by file name beside it; snapshot (delta) disks read over their parent
+  chain, each parent checked by CID (a missing or different parent is refused, never zeros). Checked against
+  qemu-img on disks it made.
+- **Fixed:** an AFF inside an archive (`inner:`) was refused by name before the AFF reader saw it.
+
 ### EROFS: read
 - **Added:** EROFS volumes (Android 10 and later system partitions) are read: flat, inline-tail, chunk-based and
   LZ4-compressed files (compact and full indexes), through the index and every command. Checked on four images

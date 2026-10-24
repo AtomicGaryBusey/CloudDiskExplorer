@@ -283,9 +283,8 @@ maintainer's (the project owner's) decision first.
 - **iPod classic (non-iOS) settings**: /iPod_Control/Device/Preferences and clock are undocumented binary files; the
   NPS 2008 iPod0 images hold the same bytes in both (virgin and reboot2), so there is nothing to decode against.
 - **VMware VMDK, the rest.** Sparse extents (monolithicSparse, streamOptimized) are read (2026-10-21). Still to do:
-  descriptor files with separate extents (twoGbMaxExtentSparse, monolithicFlat, a descriptor beside its `-s001` or
-  `-flat` files, as VHD Sets and split images are opened), VMware snapshots (delta disks with a parent chain, like
-  differencing VHDs; refused today, never read as zeros), and `allocated` ranges from the grain tables (so
+  (done 2026-10-23: descriptor files with separate extents, and snapshot chains checked by CID; checked against
+  qemu-img; ESXi's -delta/-sesparse snapshot formats not yet), and `allocated` ranges from the grain tables (so
   `check-disk` can skip unwritten space). QCOW and VDI are refused by name (AFF is read since 2026-10-23).
 - **AFF (Advanced Forensic Format).** 84 files on NIST CFReDS (NPS's iPod and Seed 1 copies among them); AFF4 too.
   AFF1-3 read since 2026-10-23 (`aff.py`; Digital Corpora's NPS AFFs identical to their E01s). NEXT: encrypted AFF

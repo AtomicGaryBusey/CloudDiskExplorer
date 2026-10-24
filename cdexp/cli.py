@@ -688,8 +688,6 @@ def _unsupported_format(disk) -> str | None:
         raise                 # the source did not answer: not a "no" (an E01 was opened as a raw disk)
     except OSError:
         return None
-    if head.startswith(b"# Disk DescriptorFile"):
-        return "a VMware VMDK descriptor (its extents are separate files, which are not read yet)"
     if head[:4] == b"QFI\xfb":
         return "a QEMU QCOW image"
     if len(head) >= 0x44 and int.from_bytes(head[0x40:0x44], "little") == 0xBEDA107F:
@@ -711,12 +709,27 @@ def _open_container(disk, source: str, opener=None, parent=None, search=()):
     if unsupported:
         raise ContainerError(f"{unsupported}: not supported yet; cdexp would read it as a raw disk and find nothing")
     try:
+        disk.seek(0)
+        head = disk.read(len(b"# Disk DescriptorFile"))
+    except OSError:
+        head = b""
+    if head == b"# Disk DescriptorFile":       # a VMDK descriptor: its extents are files beside it
+        try:
+            disk.seek(0)
+            text = disk.read(vmdk.MAX_DESCRIPTOR).split(b"\0", 1)[0].decode("utf-8", "replace")
+            composite = vmdk.VmdkComposite(text, source, _extent_opener(source), opener=opener, parent=parent,
+                                           search=search)
+            disk.close()                        # the descriptor is read; the extents are the composite's own
+            return composite
+        except vmdk.VmdkError as exc:
+            raise ContainerError(f"VMDK: {exc}") from None
+    try:
         if vhdx.is_vhdx(disk):
             return vhdx.VhdxDisk(disk, source, opener=opener, parent=parent, search=search)
         if vhd.sparse_type(disk):
             return vhd.VhdDisk(disk, source, opener=opener, parent=parent, search=search)
         if vmdk.is_sparse(disk):
-            return vmdk.VmdkDisk(disk, source)
+            return vmdk.VmdkDisk(disk, source, opener=opener, parent=parent, search=search)
     except vmdk.VmdkError as exc:
         raise ContainerError(f"VMDK: {exc}") from None
     except vhdx.VhdxError as exc:
@@ -750,6 +763,30 @@ def _chain_key(source: str):
         return st.st_dev, st.st_ino
     except OSError:
         return os.path.realpath(source)
+
+
+def _extent_opener(descriptor: str):
+    """Opens a VMDK extent a descriptor names: by its file name only, beside the descriptor (a local file or the same
+    URL's folder); a local one must be a regular file."""
+    from .parts import sibling
+    from .vhd import file_name
+
+    def open_extent(name: str):
+        plain = file_name(name)
+        if not plain:
+            raise ContainerError(f"an extent named {name[:200]!r}: not a file name")
+        if "://" in descriptor and not descriptor.startswith(("http://", "https://")):
+            raise ContainerError(f"the extent {plain!r}: this source has no folder of files beside it")
+        path = sibling(descriptor, plain)
+        if "://" not in path:
+            try:
+                mode = os.stat(path).st_mode
+            except OSError as exc:
+                raise ContainerError(f"the extent {plain!r}: {exc.strerror or exc}") from None
+            if not S_ISREG(mode):
+                raise ContainerError(f"the extent {plain!r}: not a regular file")
+        return open_source(path, cache_dir=CACHE)
+    return open_extent
 
 
 def _parent_opener(child: str, seen: tuple = (), search=()):

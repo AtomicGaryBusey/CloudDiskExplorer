@@ -119,3 +119,71 @@ def test_crafted_descriptors_and_directories_stay_cheap():
 def test_descriptor_settings_are_read():
     image = vmdk.VmdkDisk(io.BytesIO(vw.monolithic_sparse(_disk())))
     assert image.descriptor["createType"] == "monolithicSparse" and image.descriptor["parentCID"] == "ffffffff"
+
+
+
+def _sets(tmp_path) -> dict:
+    """tests/fixtures/vmdk-sets.tar.gz (make-vmdk.sh: qemu-img and qemu-io 7.2) unpacked, and each disk's SHA-256 and
+    size as qemu-img convert -O raw read them."""
+    import tarfile
+
+    with tarfile.open(Path(__file__).parent / "fixtures" / "vmdk-sets.tar.gz") as t:
+        t.extractall(tmp_path, filter="data")
+    want = {}
+    for line in (Path(__file__).parent / "fixtures" / "vmdk-sets.txt").read_text().splitlines():
+        digest, size, name = line.split()
+        want[name] = (digest, int(size))
+    return want
+
+
+def _sha(disk) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    disk.seek(0)
+    while chunk := disk.read(1 << 24):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+@pytest.mark.parametrize("name", ["flat.vmdk", "split.vmdk", "base.vmdk", "child.vmdk", "grandchild.vmdk"])
+def test_descriptors_extents_and_snapshot_chains_read_as_qemu_reads_them(tmp_path, monkeypatch, name):
+    """A descriptor with a flat extent, one with three sparse extents (4.2 GiB), and a two-level snapshot chain whose
+    children wrote patterns and zeros over their parents: each read byte for byte as qemu-img reads it."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    digest, size = _sets(tmp_path)[name]
+    disk = cli.open_any(str(tmp_path / name))
+    assert disk.size == size and _sha(disk) == digest
+    disk.close()
+
+
+def test_a_snapshot_chain_is_checked_not_assumed(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    _sets(tmp_path)
+    child = (tmp_path / "child.vmdk").read_bytes()
+    (tmp_path / "base.vmdk").rename(tmp_path / "moved.vmdk")
+    with pytest.raises(SystemExit, match="parent could not be opened"):           # missing: refused, not zeros
+        cli.open_any(str(tmp_path / "child.vmdk"))
+    (tmp_path / "moved.vmdk").rename(tmp_path / "base.vmdk")
+    at = child.index(b"parentCID=") + len(b"parentCID=")
+    (tmp_path / "wrong.vmdk").write_bytes(child[:at] + b"00000000" + child[at + 8:])   # names another parent
+    with pytest.raises(SystemExit, match="not the 00000000 this snapshot names"):
+        cli.open_any(str(tmp_path / "wrong.vmdk"))
+    at = child.index(b'parentFileNameHint="') + len(b'parentFileNameHint="')
+    (tmp_path / "loop.vmdk").write_bytes(child[:at] + b"loop.vmdk\"" + child[at + len(b'base.vmdk"'):])
+    with pytest.raises(SystemExit):                                                # its own parent: a loop
+        cli.open_any(str(tmp_path / "loop.vmdk"))
+
+
+def test_an_extent_is_opened_by_its_file_name_beside_the_descriptor(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    want = _sets(tmp_path)
+    text = (tmp_path / "flat.vmdk").read_text()
+    (tmp_path / "far.vmdk").write_text(text.replace('"flat-flat.vmdk"', '"/somewhere/else/../../flat-flat.vmdk"'))
+    assert _sha(cli.open_any(str(tmp_path / "far.vmdk"))) == want["flat.vmdk"][0]     # only the name is used
+    (tmp_path / "gone.vmdk").write_text(text.replace('"flat-flat.vmdk"', '"missing-flat.vmdk"'))
+    with pytest.raises(SystemExit, match="missing-flat.vmdk"):
+        cli.open_any(str(tmp_path / "gone.vmdk"))
