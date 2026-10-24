@@ -393,15 +393,18 @@ def test_a_secret_two_disks_share_stays_redacted_until_both_are_gone(monkeypatch
     assert "shared-pass-77" in scrub("shared-pass-77") and "newer-pass-99" in scrub("newer-pass-99")
 
 
-def test_a_transient_url_is_described_by_its_host_alone():
+def test_a_transient_url_is_described_by_neither_host_nor_path():
     """A disk opened for the session holds its whole URL as a secret, and a path can carry a token (a Dropbox /s/
-    link, a SharePoint "anyone" link): its description names the host only. A saved disk keeps its path, never its
-    user:password@ (the MCP server's security scan)."""
+    link, a SharePoint "anyone" link): its description names no path (the MCP server's security scan), and no host
+    either, which can name a storage account or bucket (the MCP server's review, 2026-10-24: an image open-inner opened
+    on it showed the host). A saved disk keeps its path, never its user:password@."""
     from cdexp import cli
 
-    url = "https://user:pass@www.dropbox.com/s/t0k3nSECRET/disk.vhd?dl=1"
+    url = "https://user:pass@acct1234.blob.core.windows.net/s/t0k3nSECRET/disk.vhd?dl=1"
     shown = cli._describe(url, hide_paths=True)
-    assert shown == "URL on www.dropbox.com (its path is not shown)"
-    assert "t0k3nSECRET" not in cli._describe(f"inner:{url}#/a.vhd", hide_paths=True)
-    assert cli._describe(url) == "https://www.dropbox.com/s/t0k3nSECRET/disk.vhd"     # saved: no user:password
+    assert shown == "URL (its host and path are not shown)"
+    nested = cli._describe(f"inner:inner:{url}#/a.zip#/b.vhd", hide_paths=True)
+    assert nested == "inner:inner:URL (its host and path are not shown)#/a.zip#/b.vhd"
+    assert "acct1234" not in nested and "t0k3nSECRET" not in nested
+    assert cli._describe(url) == "https://acct1234.blob.core.windows.net/s/t0k3nSECRET/disk.vhd"   # saved: no user:pass
     assert "pass" not in cli._describe(url)

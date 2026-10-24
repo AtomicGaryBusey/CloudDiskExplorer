@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### A secret source's host is not shown
+- **Changed:** a disk opened for the session from a URL, and any image open-inner opens on it, is described as `URL
+  (its host and path are not shown)`: a host can name a storage account or bucket (the cdexp MCP server's review).
+
 ### Separator-safe name lists
 - **Added:** `names_json` (`ext-deleted`), `changes_json` and `entries_json` (`ext-journal`) and `earlier_names_json`
   (`udf-history`): JSON lists beside the ` | `-joined columns, which a file name holding ` | ` could imitate (the cdexp

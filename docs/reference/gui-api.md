@@ -354,8 +354,9 @@ Response `200`:
 
 `description` is the URL without its query string or any `user:password@`, `URL in FILE` for a URL file, or the
 source as saved for other kinds (an image path, `ebs://...`, `gcp://...`, `optical:...`). A transient disk's URL is
-described by its host alone (`URL on HOST (its path is not shown)`): its whole URL is held as a secret, and a path can
-carry a token (a share link). Each disk also has a
+described by neither host nor path (`URL (its host and path are not shown)`), and so is an image open-inner opens on
+it: its whole URL is held as a secret, a path can carry a token (a share link), and a host can name a storage account
+or bucket. Each disk also has a
 `placement` (where it lives, for the Explorer tree): see
 [The Explorer tree](#the-explorer-tree-where-each-disk-lives).
 

@@ -1337,8 +1337,8 @@ def cmd_add(args):
 
 def _describe(value: str, hide_paths: bool = False) -> str:
     """A disk source as it may be shown: URLs without their query or user:password@; with `hide_paths` (a disk
-    opened for the session, whose whole URL is held as a secret), a URL as its host alone, since a path can carry
-    a token too (a share link)."""
+    opened for the session, whose whole URL is held as a secret), a URL as neither host nor path: a path can carry a
+    token (a share link), and a host can name an account or bucket (Azure storage, S3)."""
     def again(part: str) -> str:
         return _describe(part, hide_paths)
     if value.startswith("@"):
@@ -1357,10 +1357,7 @@ def _describe(value: str, hide_paths: bool = False) -> str:
     if not value.startswith(("http://", "https://")):
         return value
     if hide_paths:
-        from urllib.parse import urlsplit
-
-        host = urlsplit(value).netloc.rpartition("@")[2]
-        return f"URL on {host} (its path is not shown)"
+        return "URL (its host and path are not shown)"
     return redact(value)
 
 
