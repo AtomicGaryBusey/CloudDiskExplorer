@@ -197,3 +197,20 @@ def test_hostile_http_numbers_neither_raise_nor_loop():
     chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-5\r\nabc\r\n0\r\n\r\n"
     (message,) = pcap._messages(chunked, False, ["GET"])
     assert message["complete"] is False and message["body"] == b""
+
+
+
+def test_requests_with_bodies_are_named_in_a_note(env, disk, capsys, monkeypatch):
+    """The cdexp MCP server's round 30: an agent that hid the http column missed the Hotmail compose POST. A note now
+    names every request that carries a body. The test capture has none, so one is given its body here."""
+    real = pcap.http_exchanges
+
+    def with_a_post(capture):
+        out = real(capture)
+        return [(w, c, s, h, "POST /send -> HTTP/1.1 200 OK", a, dict(b, request={"size": 11, "type":
+                 "application/x-www-form-urlencoded"})) for w, c, s, h, _, a, b in out]
+    monkeypatch.setattr(pcap, "http_exchanges", with_a_post)
+    cli.main(["pcap", str(disk), "/captures/lo.pcap", "--format", "json"])
+    err = capsys.readouterr().err
+    assert "1 request(s) carry a body" in err and "web.example.test POST /send (11 bytes, " \
+        "application/x-www-form-urlencoded)" in err

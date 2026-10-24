@@ -2124,7 +2124,8 @@ its first packet, usually the one that opened it; `first`, `last`, `packets`, `b
 in sequence order (a segment can arrive before the one it follows), each byte once, stopping at a gap. `http` is JSON:
 for the request and the response, the body's `size`, `sha256` (the entity: chunked encoding and gzip or deflate
 undone), `type`, and for text its first 300 characters (`preview`); `complete` false where the capture lacks part of
-it. Interim responses (100 Continue) are skipped. On the CFReDS Hacking Case all 40 requests are paired, the Hotmail
+it. Interim responses (100 Continue) are skipped. A note names every request that carries a body (host, method, path, size and type), so a
+form POST is seen whatever columns are shown. On the CFReDS Hacking Case all 40 requests are paired, the Hotmail
 compose POST's body names the recipient, subject and text, and every body tshark exports whole is one of these, by
 SHA-256; for three responses tshark exported pieces of a segment each, where these are the whole body its
 Content-Length gives. At most 4 MiB of each direction and 64 MiB of a capture are kept for this.

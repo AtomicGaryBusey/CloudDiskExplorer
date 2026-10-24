@@ -1025,7 +1025,9 @@ def run_pcap(session, opts, log) -> Result:
             sniffed.append(None)
     named = set(found) if opts.path else set()
     log(f"reading {len(found)} capture file(s)")
-    problems, counts = [], {"files": 0, "packets": 0, "flows": 0, "names": 0, "not_captures": 0, "http_exchanges": 0}
+    problems, counts = [], {"files": 0, "packets": 0, "flows": 0, "names": 0, "not_captures": 0, "http_exchanges": 0,
+                            "requests_with_bodies": 0}
+    posted: list = []           # requests that carry a body (a form POST): named in a note
 
     def ns_text(ns):
         return cli._time_full(ns) if ns is not None else None
@@ -1066,6 +1068,12 @@ def run_pcap(session, opts, log) -> Result:
                 problems.append(f"{cli._printable(path)}: HTTP exchanges not read: {type(exc).__name__}")
             counts["http_exchanges"] = counts.get("http_exchanges", 0) + len(exchanges)
             for when, client, server, host, line, agent, bodies in exchanges:
+                if bodies["request"].get("size") and len(posted) < 50:
+                    posted.append(f"{cli._printable(host) or server} {cli._printable(line.split(' -> ')[0])} "
+                                  f"({bodies['request']['size']} bytes"
+                                  + (f", {bodies['request']['type']}" if bodies["request"].get("type") else "") + ")")
+                counts["requests_with_bodies"] = counts.get("requests_with_bodies", 0) + bool(
+                    bodies["request"].get("size"))
                 (src, _, sport), (dst, _, dport) = client.rpartition(":"), server.rpartition(":")
                 yield {"file": path, "kind": "http exchange", "first": ns_text(when), "last": None,
                        "protocol": "TCP", "source": src, "source_port": int(sport), "destination": dst,
@@ -1093,6 +1101,12 @@ def run_pcap(session, opts, log) -> Result:
                             f"gap): `http` gives each body's size, SHA-256 (gzip and deflate undone), type and, for "
                             f"text, its first {pcap.PREVIEW} characters; complete false where the capture lacks part "
                             f"of it")
+        if posted:
+            # The cdexp MCP server's round 30: an agent that left out the http column never saw the Hotmail compose
+            # POST; a note names the requests that carry a body, so it is seen whatever columns are shown
+            result.notes.append(f"{counts['requests_with_bodies']} request(s) carry a body, which their http "
+                                f"exchange row's `http` column gives (request preview): " + "; ".join(posted)
+                                + (" ..." if counts["requests_with_bodies"] > len(posted) else ""))
         if sniffed and sniffed[-1] is None:
             result.notes.append(f"more than {MAX_SNIFFED} files with no extension: the first {MAX_SNIFFED} by path "
                                 f"were checked for a capture's signature")
