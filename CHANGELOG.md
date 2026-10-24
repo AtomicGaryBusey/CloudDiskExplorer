@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### EROFS: Zstandard
+- **Added:** EROFS files compressed with Zstandard are read (with the `zstandard` module), each extent read no further
+  than its size. Checked on two images erofs-utils 1.8 built and Linux 6.12 read back
+  (`tests/fixtures/make-erofs-zstd.sh`): 410 of 410 files identical in each.
+
 ### F2FS: encrypted names as Linux shows them without the key
 - **Changed:** names in an fscrypt-encrypted F2FS folder (Android's file-based encryption), and encrypted symlinks'
   targets, are shown as Linux's no-key names instead of escaped ciphertext bytes, so they match what a live system

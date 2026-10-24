@@ -301,7 +301,8 @@ maintainer's (the project owner's) decision first.
   clusters; (done 2026-10-24: Linux's no-key names, 9/9 against Linux 6.1) name fscrypt-encrypted folders
   plainly. Still: f2fs-deleted gives an encrypted inode's own stored name (i_name) as bytes, not its no-key form
   (that needs the folder's dentry hash, computed over the encrypted name). Also EROFS (Android 10+ system partitions): read since 2026-10-23
-  (`erofs.py`, LZ4; LZMA, DEFLATE, big pclusters, ztailpacking, fragments and interlaced clusters done 2026-10-24, checked against Linux 6.12; Zstandard not yet: Python 3.14's compression.zstd).
+  (`erofs.py`, LZ4; LZMA, DEFLATE, big pclusters, ztailpacking, fragments and interlaced clusters done 2026-10-24, checked against Linux 6.12; Zstandard done 2026-10-24 with the zstandard module, 410/410 on two images Linux 6.12 read; Python 3.14's
+  compression.zstd could replace the module later).
 - **ReiserFS (requested by the owner, 2026-10-22).** ReiserFS 3.x was a common Linux root file system in the
   2000s (Gentoo, SUSE), so old Linux disks and their images hold it; it has since been dropped from the Linux
   kernel. First step (done 2026-10-23): name it like F2FS (superblock magic `ReIsErFs`, `ReIsEr2Fs` or `ReIsEr3Fs`

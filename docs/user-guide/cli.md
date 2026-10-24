@@ -281,11 +281,13 @@ come from older node copies left in its log ([`f2fs-deleted`](#f2fs-deleted)). I
 of the entry's hash and the encrypted name, or of the name's first 149 bytes and a SHA-256 of the rest), and so are
 encrypted symlinks' targets; checked against Linux 6.1's own listing without the key (`make-f2fs-encrypted.sh`), 9 of
 9 names identical. Contents are not decrypted: they are listed as stored, with a note. EROFS (Android 10 and later system partitions) is read too (`erofs.py`:
-compact and extended inodes; flat, inline-tail and chunk-based data; LZ4, LZMA (MicroLZMA) and DEFLATE with compact or
+compact and extended inodes; flat, inline-tail and chunk-based data; LZ4, LZMA (MicroLZMA), DEFLATE and Zstandard
+(with the `zstandard` module) with compact or
 full indexes; big physical clusters, compressed tails inline in the inode (ztailpacking), fragments in the packed
 inode, and interlaced uncompressed clusters), checked on four images mkfs.erofs 1.5 built and Linux 6.1 read back and
 six that mkfs.erofs 1.8 built (LZMA, DEFLATE, `-C 65536`, ztailpacking, fragments, and all at once) and Linux 6.12 read
-back, every file identical; not read: Zstandard and extra devices (a file using them says so). Reiser4, SquashFS and Btrfs are
+back, and two Zstandard images (mkfs.erofs 1.8's defaults, and `-C 65536` with ztailpacking and fragments) that Linux
+6.12 read back, every file identical; not read: extra devices (a file using one says so). Reiser4, SquashFS and Btrfs are
 named,
 "recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`, for example

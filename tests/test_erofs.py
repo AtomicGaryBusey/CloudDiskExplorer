@@ -131,9 +131,9 @@ def test_damaged_images_do_not_raise(seed):
 NEWER = ["lzma", "deflate", "bigpcluster", "ztailpacking", "fragments", "all"]
 
 
-def _newer_listing() -> dict:
+def _newer_listing(name: str = "erofs-newer") -> dict:
     want = {}
-    for line in (FIXTURES / "erofs-newer-files.txt").read_text().splitlines():
+    for line in (FIXTURES / f"{name}-files.txt").read_text().splitlines():
         if line.startswith("link "):
             path, target = line[5:].split(" -> ")
             want[path[1:]] = ("symlink", target)
@@ -158,10 +158,10 @@ def test_newer_images_linux_6_12_read_back(name):
         assert (entry.link if kind == "symlink" else hashlib.sha256(fs.open(entry).read()).hexdigest()) == value, path
 
 
-def test_zstandard_is_refused_by_name_and_extents_are_bounded(monkeypatch):
+def test_an_unknown_algorithm_is_refused_by_number_and_extents_are_bounded(monkeypatch):
     fs = ErofsFS(io.BytesIO(gzip.open(FIXTURES / "erofs-newer-lzma.img.gz").read()))
-    with pytest.raises(ErofsError, match="Zstandard compression is not read"):
-        fs._decompress(3, b"\x28\xb5\x2f\xfd", 10, 1)
+    with pytest.raises(ErofsError, match="compression algorithm 7 is not read"):
+        fs._decompress(7, b"\x28\xb5\x2f\xfd", 10, 1)
     from cdexp import erofs
 
     monkeypatch.setattr(erofs, "MAX_EXTENT", 1024)
@@ -192,3 +192,28 @@ def test_a_packed_inode_cannot_read_itself_or_be_read_from_its_start(monkeypatch
     monkeypatch.setattr(flat, "_read", lambda at, n: reads.append(n) or real_read(at, n))
     flat._fragment(4000, 16, 1)
     assert reads == [16]                                   # only the 16 bytes asked for
+
+
+@pytest.mark.parametrize("name", ["zstd", "zstd-all"])
+def test_zstandard_images_linux_6_12_read_back(name):
+    """make-erofs-zstd.sh: erofs-utils 1.8 with Zstandard, by default and with -C 65536, ztailpacking and fragments;
+    every file as Linux 6.12 read it (Zstandard is read since Linux 6.10)."""
+    pytest.importorskip("zstandard")
+    fs = ErofsFS(io.BytesIO(gzip.open(FIXTURES / f"erofs-{name}.img.gz").read()))
+    got = {e.path: e for e in fs.entries()}
+    want = _newer_listing("erofs-zstd")
+    assert len(want) == 410 and not fs.problems
+    for path, (kind, value) in want.items():
+        entry = got[path]
+        assert entry.kind == kind
+        assert (entry.link if kind == "symlink" else hashlib.sha256(fs.open(entry).read()).hexdigest()) == value, path
+
+
+def test_a_zstandard_extent_is_not_expanded_past_its_size():
+    """A frame that decompresses to far more than its extent is read only as far as the extent."""
+    zstandard = pytest.importorskip("zstandard")
+    fs = ErofsFS(io.BytesIO(gzip.open(FIXTURES / "erofs-zstd.img.gz").read()))
+    bomb = zstandard.ZstdCompressor().compress(bytes(64 << 20))
+    assert fs._decompress(3, bomb, 8192, 1) == bytes(8192)
+    with pytest.raises(ErofsError, match="a Zstandard extent does not decode"):
+        fs._decompress(3, b"\x28\xb5\x2f\xfd" + b"not a frame", 4096, 1)
