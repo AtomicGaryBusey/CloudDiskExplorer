@@ -5,6 +5,12 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### ReiserFS 3.5 and 3.6 read (spike)
+- **Added:** `reiserfs.py`, ReiserFS's tree walked from its root (internal nodes and leaves, 3.5 and 3.6 keys), stat
+  data, directories, files in direct and indirect items (holes, tails), symlinks; through the index, `ls`, `cat`, `cp`
+  and the GUI. Bounded in nodes, items and depth; a damaged node is skipped with a note. Checked only on images the
+  tests write so far: images Linux made are the next step. Not read yet: the journal and deleted items.
+
 ### ReiserFS and Reiser4 volumes named
 - **Added:** a ReiserFS 3.5 or 3.6 volume (superblock magic at 64 KiB + 52, or 8 KiB + 52 in 3.5's original layout)
   and a Reiser4 volume are named, "recognised by its superblock", instead of shown blank; the first step of the

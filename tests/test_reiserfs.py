@@ -1,0 +1,83 @@
+"""ReiserFS 3.6 (cdexp/reiserfs.py), on images tests/reiserfswriter.py writes: the tree as one leaf and as an
+internal node over leaves, files in direct items, in indirect blocks with a hole and a direct tail, a symlink, a
+subfolder, through the index and the commands. Images Linux made are the check of the format's reading."""
+
+import io
+import random
+
+import pytest
+
+import reiserfswriter as rw
+from cdexp import cli, index as indexmod
+from cdexp.disk import volumes
+from cdexp.reiserfs import ReiserError, ReiserFS, superblock
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    return tmp_path
+
+
+@pytest.mark.parametrize("two_levels", [False, True])
+def test_the_tree_its_folders_and_files(two_levels):
+    data, facts = rw.sample(two_levels)
+    fs = ReiserFS(io.BytesIO(data))
+    assert fs.describe() == "ReiserFS 3.6, 4096-byte blocks, 512 blocks, label 'tests'"
+    found = {e.path: e for e in fs.entries()}
+    assert set(found) == {"/a.txt", "/docs", "/docs/big.bin", "/link"}
+    assert (found["/docs"].kind, found["/a.txt"].size, found["/link"].link) == ("dir", len(rw.SMALL), "a.txt")
+    assert found["/a.txt"].mtime == 1_600_000_200 * 10**9 and found["/a.txt"].attributes == 0o100644
+    assert fs.open(found["/a.txt"]).read() == rw.SMALL
+    big = fs.open(found["/docs/big.bin"])
+    assert big.read() == facts["big"]
+    big.seek(2 * rw.BS - 3)
+    assert big.read(6) == b"\0\0\0CCC"                           # across the hole into the third block
+    assert found["/docs/big.bin"].runs == [(200 * rw.BS, rw.BS), (202 * rw.BS, rw.BS)]
+    assert fs.problems == []
+
+
+def test_through_the_index_and_the_commands(env, tmp_path, capsys):
+    data, facts = rw.sample(two_levels=True)
+    path = tmp_path / "reiser.img"
+    path.write_bytes(data)
+    vol, = volumes(cli.open_any(str(path)))
+    assert vol.fs_type == "reiserfs" and "ReiserFS 3.6" in vol.fs.describe()
+    cli.main(["ls", str(path), "/docs"])
+    assert capsys.readouterr().out.split() == ["big.bin"]
+    cli.main(["cat", str(path), "/docs/big.bin"])
+    assert capsys.readouterr().out.encode("latin-1", "replace")[-len(rw.TAIL):] == rw.TAIL
+
+
+def test_a_bad_superblock_is_named_not_read(tmp_path):
+    data = bytearray(rw.sample()[0])
+    import struct
+
+    struct.pack_into("<I", data, 16 * rw.BS + 8, 10**6)              # the root block outside the volume
+    path = tmp_path / "bad.img"
+    path.write_bytes(bytes(data))
+    vol, = volumes(cli.open_any(str(path)))
+    assert vol.fs_type is None and "ReiserFS 3.6, recognised by its superblock but not read" in vol.description
+    with pytest.raises(ReiserError):
+        ReiserFS(io.BytesIO(bytes(data)))
+    assert superblock(io.BytesIO(bytes(data)))["version"] == "3.6"
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_damaged_trees_do_not_raise(seed):
+    rnd = random.Random(seed)
+    data = bytearray(rw.sample(two_levels=bool(seed % 2))[0])
+    for _ in range(rnd.randrange(1, 80)):
+        at = rnd.choice([100, 101, 102]) * rw.BS + rnd.randrange(rw.BS)
+        data[at] = rnd.randrange(256)
+    fs = ReiserFS(io.BytesIO(bytes(data)))
+    for entry in fs.entries():
+        if entry.kind == "file":
+            fs.open(entry).read(1 << 16)
+
+
+def test_a_tree_that_loops_ends():
+    nodes = {100: rw.internal(2, [rw.key(1, 2, 0, 0)], [100, 100])}           # its own child, twice
+    fs = ReiserFS(io.BytesIO(rw.image(nodes, 100, 2)))
+    assert fs.entries() == []

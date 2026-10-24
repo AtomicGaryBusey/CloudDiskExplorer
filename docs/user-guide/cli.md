@@ -264,7 +264,11 @@ detached-header LUKS volume (see below) is not a candidate until [`unlock`](#unl
 key for it.
 
 Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in that order), plus ISO
-9660 (with Joliet and Rock Ridge), UDF and APFS on the volumes described above. A volume that is
+9660 (with Joliet and Rock Ridge), UDF and APFS on the volumes described above. ReiserFS 3.5 and 3.6 are read by Cloud
+Disk Explorer's own reader (`reiserfs.py`: the whole tree from its root, stat data, directories, direct and indirect
+items; not yet its journal or deleted items); it is checked so far on images written by the tests' own writer, not
+yet on images Linux made, so treat what it lists as provisional. Reiser4, F2FS, EROFS, SquashFS and Btrfs are named,
+"recognised by its superblock", but not read. A volume that is
 recognized but cannot be read says why in `info`, for example
 `(not readable yet: a parity space: not supported yet)`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
 browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change

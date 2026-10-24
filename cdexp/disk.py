@@ -239,6 +239,16 @@ def detect_filesystem(fh, tree: str | None = None):
     refs = open_refs(fh)  # a RefsFS, or the boot record's facts with why the metadata cannot be read
     if refs is not None:
         return "refs", refs
+    from .reiserfs import ReiserError, ReiserFS, superblock
+
+    found = superblock(fh)
+    if found is not None:
+        try:
+            return "reiserfs", ReiserFS(fh)
+        except (ReiserError, OSError, ValueError, struct.error) as exc:
+            where = " (its original layout, the superblock at 8 KiB)" if found["offset"] == 0x2000 else ""
+            fh.cdexp_unreadable = f"ReiserFS {found['version']}{where}, recognised by its superblock but not read: {exc}"
+            return None, None
     known = recognize_unread(fh)
     if known:
         fh.cdexp_unreadable = known

@@ -1,0 +1,374 @@
+"""ReiserFS 3.5 and 3.6, read: its tree's files and folders, their times, owners and contents. Written from the
+format's descriptions (Florian Buchholz's "The structure of the Reiser file system"; Gerson Kurz's rfstool notes),
+with Linux's fs/reiserfs headers (GPL-2) as reference only: no code is taken from them.
+
+The superblock is at 64 KiB (at 8 KiB in 3.5's original layout). Everything else is one balanced tree from
+s_root_block: internal nodes (level 2 and up: keys, then a block pointer more than keys) and leaves (level 1: item
+heads from the front, item bodies from the back). Every object's items share a key prefix (dir_id, objectid): its
+stat data (mode, owner, size, times), a directory's entries, a file's direct items (bytes held in the leaf: a small
+file, or a large one's tail) and indirect items (the block numbers of its data). A key's offset and type are a 3.5
+key's two 32-bit fields (type 0 stat data, 0xFFFFFFFE indirect, 0xFFFFFFFF direct, 500 directory) or a 3.6 key's
+64-bit field (type in its top 4 bits: 0, 1 indirect, 2 direct, 3 directory); the item head's version says which.
+File offsets in keys start at 1. The root directory's key is (1, 2).
+
+The whole tree is walked from the root, bounded (MAX_NODES nodes, MAX_ITEMS items): no key comparisons are needed,
+and a damaged node is skipped with a note rather than ending the walk. Not read yet: the journal (earlier copies of
+nodes, and deleted names in them), deleted items left in free space, and 3.6's extended attributes (kept as files
+under a hidden .reiserfs_priv folder, which is listed as it is).
+"""
+
+from __future__ import annotations
+
+import io
+import stat as statmod
+import struct
+from dataclasses import dataclass, field
+
+from .names import escape_component
+
+SUPERBLOCK_AT = (0x10000, 0x2000)
+MAGICS = {b"ReIsErFs": "3.5", b"ReIsEr2Fs": "3.6", b"ReIsEr3Fs": "3.6 (journal on another device)"}
+ROOT = (1, 2)
+MAX_NODES = 2_000_000
+MAX_ITEMS = 20_000_000
+MAX_DEPTH = 64
+MAX_FILE_RUNS = 1_000_000
+TYPE_STAT, TYPE_INDIRECT, TYPE_DIRECT, TYPE_DIRECTORY = 0, 1, 2, 3
+V1_TYPES = {0: TYPE_STAT, 0xFFFFFFFE: TYPE_INDIRECT, 0xFFFFFFFF: TYPE_DIRECT, 500: TYPE_DIRECTORY}
+
+
+class ReiserError(Exception):
+    pass
+
+
+@dataclass
+class Entry:
+    path: str
+    name: str
+    kind: str                     # file | dir | symlink | other
+    size: int
+    ref: int = 0                  # dir_id << 32 | objectid
+    runs: list = field(default_factory=list)   # (byte offset in the volume, length)
+    btime: int | None = None
+    mtime: int | None = None
+    ctime: int | None = None
+    atime: int | None = None
+    link: str | None = None
+    attributes: int | None = None  # the POSIX mode
+    uid: int | None = None
+    gid: int | None = None
+    links: int | None = None
+    deleted: bool = False
+
+
+def _ns(seconds: int | None) -> int | None:
+    return seconds * 1_000_000_000 if seconds else None
+
+
+def superblock(fh) -> dict | None:
+    """The superblock's fields, or None when the volume holds none."""
+    for at in SUPERBLOCK_AT:
+        try:
+            fh.seek(at)
+            raw = fh.read(204)
+        except (OSError, ValueError):
+            continue
+        if len(raw) < 204:
+            continue
+        magic = raw[52:64].split(b"\0", 1)[0]
+        if magic not in MAGICS:
+            continue
+        (blocks, free, root, journal, _dev, journal_size, *_rest) = struct.unpack_from("<11I", raw, 0)
+        block_size, oid_max, oid_cur, state = struct.unpack_from("<4H", raw, 44)
+        hash_code, = struct.unpack_from("<I", raw, 64)
+        height, bitmaps, version = struct.unpack_from("<3H", raw, 68)
+        label = raw[100:116].split(b"\0", 1)[0].decode("utf-8", "replace") if len(raw) >= 116 else ""
+        return {"offset": at, "magic": magic.decode(), "version": MAGICS[magic], "block_count": blocks,
+                "free_blocks": free, "root_block": root, "journal_block": journal, "journal_size": journal_size,
+                "block_size": block_size, "state": state, "hash": {1: "tea", 2: "yura (rupasov)", 3: "r5"}.get(
+                    hash_code, f"unknown ({hash_code})"), "tree_height": height, "bitmaps": bitmaps,
+                "fs_version": version, "label": label if at == 0x10000 else ""}
+    return None
+
+
+def is_reiserfs(fh) -> bool:
+    return superblock(fh) is not None
+
+
+def _key(raw: bytes, at: int, v2: bool) -> tuple[int, int, int, int]:
+    """(dir_id, objectid, offset, type) of the 16-byte key at `at`."""
+    dir_id, objectid = struct.unpack_from("<II", raw, at)
+    if v2:
+        packed, = struct.unpack_from("<Q", raw, at + 8)
+        return dir_id, objectid, packed & ((1 << 60) - 1), packed >> 60
+    offset, uniqueness = struct.unpack_from("<II", raw, at + 8)
+    return dir_id, objectid, offset, V1_TYPES.get(uniqueness, -1)
+
+
+class ReiserFS:
+    def __init__(self, fh):
+        self.fh = fh
+        sb = superblock(fh)
+        if sb is None:
+            raise ReiserError("no ReiserFS superblock")
+        if sb["block_size"] not in (512, 1024, 2048, 4096, 8192, 16384, 32768, 65536):
+            raise ReiserError(f"block size {sb['block_size']} is not a power of 2 a ReiserFS volume uses")
+        if not 0 < sb["root_block"] < sb["block_count"]:
+            raise ReiserError(f"the root block {sb['root_block']} is outside the volume ({sb['block_count']} blocks)")
+        self.sb, self.block_size = sb, sb["block_size"]
+        self.problems: list[str] = []
+        self.unreadable: dict[str, str] = {}
+        self._entries: list[Entry] | None = None
+        self._by_ref: dict[int, Entry] = {}
+        self.root_entry = Entry("/", "", "dir", 0, ROOT[0] << 32 | ROOT[1])
+
+    def describe(self) -> str:
+        label = f", label {self.sb['label']!r}" if self.sb["label"] else ""
+        return (f"ReiserFS {self.sb['version']}, {self.block_size}-byte blocks, {self.sb['block_count']} blocks"
+                f"{label}")
+
+    def block(self, number: int) -> bytes:
+        if not 0 <= number < self.sb["block_count"]:
+            raise ReiserError(f"block {number} is outside the volume")
+        self.fh.seek(number * self.block_size)
+        data = self.fh.read(self.block_size)
+        if len(data) < self.block_size:
+            raise ReiserError(f"block {number} is cut short")
+        return data
+
+    # -- the tree ----------------------------------------------------------------------------------------------
+
+    def items(self):
+        """(key, item version, entry count, body) of every item in every leaf the tree reaches."""
+        stack, seen, nodes, count = [(self.sb["root_block"], 0)], set(), 0, 0
+        bs = self.block_size
+        while stack:
+            number, depth = stack.pop()
+            if number in seen or depth > MAX_DEPTH:
+                continue
+            seen.add(number)
+            nodes += 1
+            if nodes > MAX_NODES:
+                self.problems.append(f"more than {MAX_NODES} tree nodes: the rest are not read")
+                return
+            try:
+                node = self.block(number)
+            except ReiserError as exc:
+                self.problems.append(f"tree node {number}: {exc}")
+                continue
+            level, nr, free = struct.unpack_from("<3H", node, 0)
+            if level > 1:                       # internal: nr keys, then nr + 1 children
+                if 24 + 16 * nr + 8 * (nr + 1) > bs:
+                    self.problems.append(f"internal node {number}: {nr} keys do not fit its block")
+                    continue
+                at = 24 + 16 * nr
+                children = [struct.unpack_from("<I", node, at + 8 * i)[0] for i in range(nr + 1)]
+                stack.extend((child, depth + 1) for child in reversed(children))
+                continue
+            if level != 1:
+                self.problems.append(f"tree node {number}: level {level} is not a node's")
+                continue
+            if 24 + 24 * nr > bs:
+                self.problems.append(f"leaf {number}: {nr} item heads do not fit its block")
+                continue
+            for i in range(nr):
+                head = 24 + 24 * i
+                count_or_free, length, location, version = struct.unpack_from("<4H", node, head + 16)
+                if location + length > bs or location < 24 + 24 * nr:
+                    self.problems.append(f"leaf {number}: item {i} lies outside its block")
+                    continue
+                count += 1
+                if count > MAX_ITEMS:
+                    self.problems.append(f"more than {MAX_ITEMS} items: the rest are not read")
+                    return
+                v2 = (version & 0x7FFF) == 1
+                yield _key(node, head, v2), v2, count_or_free, node[location:location + length], \
+                    number * bs + location
+
+    # -- objects -----------------------------------------------------------------------------------------------
+
+    def _gather(self):
+        stats, dirs, data = {}, {}, {}
+        for (dir_id, objectid, offset, kind), v2, count, body, where in self.items():
+            obj = (dir_id, objectid)
+            if kind == TYPE_STAT:
+                stats.setdefault(obj, (v2, body))
+            elif kind == TYPE_DIRECTORY:
+                dirs.setdefault(obj, []).extend(self._entries_of(body, count))
+            elif kind in (TYPE_INDIRECT, TYPE_DIRECT):
+                pieces = data.setdefault(obj, [])
+                if len(pieces) < MAX_FILE_RUNS:
+                    pieces.append((offset, kind, body, where))
+        return stats, dirs, data
+
+    @staticmethod
+    def _entries_of(body: bytes, count: int) -> list[tuple[bytes, tuple[int, int]]]:
+        """(name, the key (dir_id, objectid) it names) of each entry of a directory item."""
+        out, end = [], len(body)
+        count = min(count, len(body) // 16)
+        for i in range(count):
+            _hash, dir_id, objectid, location, state = struct.unpack_from("<IIIHH", body, 16 * i)
+            if not 16 * count <= location < end:
+                break
+            name = body[location:end].split(b"\0", 1)[0]
+            end = location
+            if state & 0x4 and name:            # DEH_Visible (bit 2): a live entry
+                out.append((name, (dir_id, objectid)))
+        return out
+
+    @staticmethod
+    def _stat(v2: bool, body: bytes) -> dict:
+        if v2 and len(body) >= 44:
+            mode, _, nlink, size, uid, gid, atime, mtime, ctime = struct.unpack_from("<HHIQIIIII", body, 0)
+        elif len(body) >= 32:
+            mode, nlink, uid, gid, size, atime, mtime, ctime = struct.unpack_from("<HHHHIIII", body, 0)
+        else:
+            return {}
+        return {"mode": mode, "links": nlink, "size": size, "uid": uid, "gid": gid, "atime": atime,
+                "mtime": mtime, "ctime": ctime}
+
+    def entries(self) -> list[Entry]:
+        if self._entries is not None:
+            return self._entries
+        stats, dirs, data = self._gather()
+        self._data = data
+        out: list[Entry] = []
+        root = self._stat(*stats[ROOT]) if ROOT in stats else {}
+        self.root_entry.mtime, self.root_entry.ctime = _ns(root.get("mtime")), _ns(root.get("ctime"))
+        self.root_entry.atime, self.root_entry.attributes = _ns(root.get("atime")), root.get("mode")
+        stack, walked = [("/", ROOT)], {ROOT}
+        while stack:
+            path, obj = stack.pop()
+            if obj not in dirs and obj != ROOT:
+                continue
+            for name, child in dirs.get(obj, []):
+                if name in (b".", b".."):
+                    continue
+                text = escape_component(name.decode("utf-8", "surrogateescape").encode("utf-8", "surrogateescape")
+                                        .decode("utf-8", "backslashreplace"))
+                child_path = f"/{text}" if path == "/" else f"{path}/{text}"
+                info = self._stat(*stats[child]) if child in stats else {}
+                mode = info.get("mode")
+                kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
+                        if statmod.S_ISLNK(mode) else "other") if mode is not None else "other"
+                entry = Entry(child_path, text, kind, 0 if kind == "dir" else info.get("size", 0),
+                              child[0] << 32 | child[1], mtime=_ns(info.get("mtime")), ctime=_ns(info.get("ctime")),
+                              atime=_ns(info.get("atime")), attributes=mode, uid=info.get("uid"),
+                              gid=info.get("gid"), links=info.get("links"))
+                if child not in stats:
+                    self.problems.append(f"{child_path}: its stat data was not found in the tree")
+                if kind in ("file", "symlink"):
+                    entry.runs = self._runs(child, entry.size)
+                if kind == "symlink":
+                    try:
+                        entry.link = self._read(child, entry.size, 4096).decode("utf-8", "replace")
+                    except ReiserError as exc:
+                        self.problems.append(f"{child_path}: link target not read: {exc}")
+                out.append(entry)
+                self._by_ref[entry.ref] = entry
+                if kind == "dir" and child not in walked:
+                    walked.add(child)
+                    stack.append((child_path, child))
+        self._entries = out
+        return out
+
+    def entry(self, ref: int) -> Entry:
+        self.entries()
+        if ref == self.root_entry.ref:
+            return self.root_entry
+        found = self._by_ref.get(ref)
+        if found is None:
+            raise ReiserError(f"no object {ref >> 32}/{ref & 0xFFFFFFFF} in the tree")
+        return found
+
+    # -- contents ----------------------------------------------------------------------------------------------
+
+    def _pieces(self, obj, size: int):
+        """(file offset, length, volume offset or None for a hole, bytes for a direct item) in file order."""
+        out = []
+        bs = self.block_size
+        for offset, kind, body, where in sorted(self._data.get(obj, []), key=lambda p: p[0]):
+            start = offset - 1                  # key offsets start at 1
+            if kind == TYPE_DIRECT:
+                out.append((start, min(len(body), max(0, size - start)), None, body))
+                continue
+            for i in range(len(body) // 4):
+                number, = struct.unpack_from("<I", body, 4 * i)
+                here = start + i * bs
+                if here >= size:
+                    break
+                out.append((here, min(bs, size - here), number * bs if number else None, None))
+        return out
+
+    def _runs(self, obj, size: int) -> list[tuple[int, int]]:
+        runs: list[list[int]] = []
+        for _, length, at, inline in self._pieces(obj, size):
+            if at is None or inline is not None:
+                continue
+            if runs and runs[-1][0] + runs[-1][1] == at:
+                runs[-1][1] += length
+            else:
+                runs.append([at, length])
+        return [(a, n) for a, n in runs]
+
+    def _read(self, obj, size: int, limit: int | None = None) -> bytes:
+        want = size if limit is None else min(size, limit)
+        out = bytearray(want)
+        for start, length, at, inline in self._pieces(obj, want):
+            if start >= want:
+                break
+            length = min(length, want - start)
+            if inline is not None:
+                out[start:start + length] = inline[:length]
+            elif at is not None:
+                self.fh.seek(at)
+                out[start:start + length] = self.fh.read(length).ljust(length, b"\0")
+        return bytes(out)
+
+    def open(self, entry: Entry):
+        if entry.kind == "dir":
+            return io.BytesIO(b"")
+        obj = (entry.ref >> 32, entry.ref & 0xFFFFFFFF)
+        return _Contents(self, obj, entry.size)
+
+
+class _Contents(io.RawIOBase):
+    """A file's bytes, read piece by piece as asked (direct items, the blocks indirect items name, holes as zeros)."""
+
+    def __init__(self, fs: ReiserFS, obj, size: int):
+        self.fs, self.size, self.pos = fs, size, 0
+        self.pieces = fs._pieces(obj, size)
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        from . import seeking
+
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), self.size - self.pos)
+        if want <= 0:
+            return 0
+        out = bytearray(want)
+        end = self.pos + want
+        for start, length, at, inline in self.pieces:
+            lo, hi = max(start, self.pos), min(start + length, end)
+            if lo >= hi:
+                continue
+            if inline is not None:
+                out[lo - self.pos:hi - self.pos] = inline[lo - start:hi - start]
+            elif at is not None:
+                self.fs.fh.seek(at + lo - start)
+                out[lo - self.pos:hi - self.pos] = self.fs.fh.read(hi - lo).ljust(hi - lo, b"\0")
+        buffer[:want] = out
+        self.pos += want
+        return want
