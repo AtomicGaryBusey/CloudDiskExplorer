@@ -3582,6 +3582,11 @@ file was written, browsed as an empty volume while `mlog` listed the file's crea
 are in no logged entry, nor in any cluster the entries name, so a log-only file's contents cannot be recovered
 from the log.
 
+The index lists those names too, under `/$LogOnly`, at the paths the log gives them once its creates, renames,
+moves and deletes are applied in order, with the times and (3.14) size it logs: `ls`, `find`, `timeline` and the
+GUI show them; reading one says it is only in the metadata log and the log holds no data. On the Dev Drive above:
+`/$LogOnly/dev.txt` (22 bytes) and `/$LogOnly/System Volume Information/WPSettings.dat`.
+
 On the three ReFS 3.x test volumes (Windows Server 2019, 2022 and 2025), every create the change journal recorded,
 every delete, rename and move Windows made, and the hard link are in the timeline; it also has the creations
 from before the journal was turned on (`System Volume Information`, ReFS's metadata files).

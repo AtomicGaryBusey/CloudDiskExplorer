@@ -20,6 +20,9 @@ WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
 
 
+LOG_ONLY_PREFIX = "/$LogOnly/"     # index.LOG_ONLY_DIR's entries
+
+
 class ContentsUnavailable(Exception):
     """The file's real contents are not readable (stored elsewhere, or in a format not supported)."""
 
@@ -134,6 +137,10 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
     `before_recall` reads a partly recalled deduplicated file as it was before it was last written to.
     """
     fs = volume.fs
+    if volume.fs_type == "refs" and str(entry["path"] or "").startswith(LOG_ONLY_PREFIX):
+        raise ContentsUnavailable("only in ReFS's metadata log (logged after the checkpoint the volume is read from; "
+                                  "Windows would replay it at its next mount): the log holds its name, times and size, "
+                                  "not its data")
     if before_recall and (volume.fs_type != "ntfs" or stream or attr_type is not None):
         raise ContentsUnavailable("earlier contents are kept only for deduplicated NTFS files")
     if volume.fs_type == "ntfs":

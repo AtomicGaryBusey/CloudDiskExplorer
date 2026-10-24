@@ -13,6 +13,7 @@ import re
 import sqlite3
 import stat
 import struct
+from dataclasses import replace
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,7 +49,8 @@ CREATE INDEX IF NOT EXISTS entries_path_nocase ON entries(path COLLATE NOCASE);
 """
 
 ORPHAN_DIR = "/$Orphan"
-SCHEMA_VERSION = "17"  # 17: APFS date_added (added), and APFS times to the nanosecond; 16: APFS inodes with a DIR_STATS_KEY field indexed (apfsfix); 15: HFS+ and APFS extended attributes (and compressed HFS+ files) indexed; 14: UDF named streams indexed; 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
+LOG_ONLY_DIR = "/$LogOnly"   # ReFS: names only in the metadata log, not yet in the checkpoint the tree is read from
+SCHEMA_VERSION = "18"  # 18: ReFS names only in the metadata log, under /$LogOnly; 17: APFS date_added (added), and APFS times to the nanosecond; 16: APFS inodes with a DIR_STATS_KEY field indexed (apfsfix); 15: HFS+ and APFS extended attributes (and compressed HFS+ files) indexed; 14: UDF named streams indexed; 13: partly recalled deduplicated files marked (dedup_recalled); 12: non-resident reparse points read (Data Deduplication's); 11: XFS directories with blocks larger than a file system block read whole (xfsfix); 10: FAT 8.3 names keep their DIR_NTRes lower case (fatfix); 9: '/' and NUL in names escaped (names.escape_component), FAT refs; 8: ReFS (links, streams)
 # Shadow copies (LABEL@vssN) read by this version of vssfix. 2: libvshadow's zero-fill rule, block lists with gaps,
 # and forwarded blocks filed as libvshadow files them (CFReDS's NPS 2011 Drug Traffic image, 2026-10-21).
 VSS_READER = "2"
@@ -1098,6 +1100,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                      RefsFS.pack_id(e.file_id), 1, ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed),
                      None, None, None, None, e.attributes))
         deleted += 1
+    log_only = 0 if v1 else _refs_log_only(fs, dir_paths, rows, ns, log)
     if clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
@@ -1108,8 +1111,57 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
         f"{len(stats.checksums_bad)} failed their checksum")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return unreadable.report(clean.report(log, {"names": count, "deleted": deleted, "directory_loops": loops,
+    return unreadable.report(clean.report(log, {"names": count, "deleted": deleted, "log_only": log_only,
+                                                "directory_loops": loops,
                                                 "refs_version": fs.version, "checksums_bad": len(stats.checksums_bad)}))
+
+
+def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
+    """ReFS: names only in the metadata log (logged after the checkpoint the tree is read from: Windows would replay
+    them at its next mount), listed under LOG_ONLY_DIR at the paths the log gives, with the times and (3.14) size it
+    logs. The log holds no file's data (refs/mlog.py), so they open to nothing: files.open_entry says so."""
+    from .refs.minstore import RefsError
+    from .refs.mlog import timeline
+
+    try:
+        events = [e for e in timeline(fs, {oid: "" if path == "/" else path for oid, path in dir_paths.items()})
+                  if not e.in_checkpoint]
+    except (RefsError, ValueError, IndexError, struct.error) as exc:
+        log(f"  the metadata log is unreadable, so names only in it are not listed: {exc}")
+        return 0
+    present: dict[str, object] = {}           # path -> its latest event, after the log's creates, moves and deletes
+    for e in events:
+        if e.action in ("create", "hard link"):
+            present[e.path] = e
+        elif e.action in ("rename", "move") and e.old_path is not None:
+            before = present.pop(e.old_path, None)
+            present[e.path] = e if before is None else replace(before, path=e.path, action=e.action)
+        elif e.action in ("delete", "name removed"):
+            present.pop(e.path, None)
+    if not present:
+        return 0
+    rows.append((LOG_ONLY_DIR, "/", LOG_ONLY_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
+    made = {LOG_ONLY_DIR}
+    for path, e in sorted(present.items()):
+        here = LOG_ONLY_DIR + (path if path.startswith("/") else "/" + path)
+        parent = here.rsplit("/", 1)[0]
+        stack = []
+        while parent not in made:               # the folders above it, as the log names them
+            stack.append(parent)
+            parent = parent.rsplit("/", 1)[0]
+        for folder in reversed(stack):
+            rows.append((folder, folder.rsplit("/", 1)[0], folder.rsplit("/", 1)[1], "dir", 0, None, 0, None, None,
+                         None, None, None, None, None))
+            made.add(folder)
+        if here in made:
+            continue
+        times = [ns(t) for t in (e.times or (None, None, None, None))]
+        rows.append((here, here.rsplit("/", 1)[0], here.rsplit("/", 1)[1], "dir" if e.is_dir else "file",
+                     0 if e.is_dir else (e.size or 0), None, 0, times[0], times[1], times[2], times[3], None, None,
+                     None))
+        made.add(here)
+    log(f"  {len(present)} name(s) only in the metadata log (logged after the checkpoint), under {LOG_ONLY_DIR}")
+    return len(present)
 
 
 def _build_optical(volume: Volume, disk, index: Index, log) -> dict:

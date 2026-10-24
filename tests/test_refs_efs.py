@@ -6,6 +6,7 @@ Windows' file hashes, the EFS files' plaintext hashes, and the hashes of the EFS
 in Windows' own raw EFS backup (OpenEncryptedFileRaw) of the same files.
 """
 
+import argparse
 import csv
 import hashlib
 import json
@@ -131,3 +132,22 @@ def test_gui_mlog_and_efs_entry(images, env, server):  # noqa: F811
     label = _indexed(server, "efs", images["efs"])
     entry = server.json("GET", vol_url("efs", label, "entry", path="/efs/secret-small.txt"))
     assert "encrypted (EFS)" in entry["attributes"]
+
+
+def test_names_only_in_the_log_are_listed_under_logonly(images, env, capsys):
+    """The Dev Drive's three log-only names (created after its checkpoint) are in the index under /$LogOnly at the
+    paths the log gives, /dev.txt with its logged size; opening one says the log holds no data."""
+    from cdexp import files
+
+    path = str(images["devdrive"])
+    cli.main(["ls", "-l", path, "/$LogOnly"])
+    out = capsys.readouterr().out
+    assert "dev.txt" in out and "System Volume Information" in out
+    session = cli.Session(argparse.Namespace(disk=path, volume="auto"))
+    row = session.index.lookup("/$LogOnly/dev.txt")
+    assert row["size"] == MANIFEST["devdrive"]["files_windows_saw"][0]["size"] and row["kind"] == "file"
+    assert session.index.lookup("/$LogOnly/System Volume Information/WPSettings.dat") is not None
+    assert session.index.lookup("/dev.txt") is None                        # not in the checkpoint's tree
+    with pytest.raises(files.ContentsUnavailable, match="only in ReFS's metadata log"):
+        files.open_entry(session.volume, row)
+    session.close()

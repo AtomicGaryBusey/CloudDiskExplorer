@@ -424,8 +424,9 @@ the last-mount time and an in-place upgrade (3.4 to 3.14) watched on Azure (`tes
   recovered deleted files without this because their records were copies from before the truncation.
 - Replaying changes that are only in the metadata log (`mlog` lists them, and since 2026-10-23 their sizes on 3.14).
   Measured on the Dev Drive fixture: a log-only file's data is not in the log (its bytes are in no logged entry nor
-  in any cluster the entries name), so replay can restore names, times and sizes but not contents. Still open: showing
-  log-only entries in the tree (marked, with no contents), and the "update data with root" layout.
+  in any cluster the entries name), so replay can restore names, times and sizes but not contents. (Done 2026-10-24:
+  log-only entries in the index under /$LogOnly, with the logged times and size; opening one says the log holds no
+  data.) Still open: the "update data with root" layout.
 
 ## EnCase images (E01)
 

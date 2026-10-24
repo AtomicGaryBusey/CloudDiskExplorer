@@ -436,8 +436,9 @@ def run_mlog(session, opts, log) -> Result:
         result.summary["not_in_checkpoint"] = pending
         if pending:
             result.notes.append(f"{pending} of them were logged after the checkpoint this volume is read from "
-                                "(in_checkpoint = no): they are in the log only, so the browsed tree does not show them; "
-                                "Windows would replay them on the next mount. The log holds their names, times and "
+                                "(in_checkpoint = no): they are in the log only, so the browsed tree does not show them "
+                                "(the index lists the names they leave under /$LogOnly); Windows would replay them "
+                                "on the next mount. The log holds their names, times and "
                                 "(ReFS 3.14) sizes, not their data: a small file's bytes are not in it")
 
     def as_csv(rows, _summary):
