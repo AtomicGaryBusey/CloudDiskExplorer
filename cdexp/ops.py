@@ -99,6 +99,7 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
                    "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by"]
+MAX_NAMED_FILES = 1_000_000     # files a journal name filter follows through their other names
 MAX_PENDING_RENAMES = 100_000   # RENAME_OLD_NAME records held until their RENAME_NEW_NAME
 MAX_REPLACEMENTS = 100_000      # names given up, and replacements found, held by journal's first pass
 
@@ -180,10 +181,12 @@ def run_journal(session, opts, log) -> Result:
     # A name filter also keeps a RENAME_NEW_NAME row whose old name it matches: the file's new name, by its old one.
     unnamed = dataclasses.replace(wanted, name=None) if wanted.name else None
     if unnamed is not None:
-        result.notes.append(f"names matching {cli._printable(' or '.join(wanted.names()))}, and the new names of files renamed from "
-                            f"one (RENAME_NEW_NAME rows whose renamed_from matches)")
+        result.notes.append(f"names matching {cli._printable(' or '.join(wanted.names()))}, and every record of a file that had "
+                            f"such a name at any time, under its other names too (renamed to or from one, then "
+                            f"written or deleted under the other)")
 
     replacements: dict = {}         # see _replacement
+    named_files: set = set()        # with a name filter: every file that had a matching name, by (segment, sequence)
 
     def rows():
         listed = 0
@@ -192,6 +195,12 @@ def run_journal(session, opts, log) -> Result:
             for record in reader(session.volume, session.disk, log, Counter()):
                 paths.learn_ahead(record)
                 _replacement(record, left, replacements, show)
+                # A name filter keeps a matched file's whole lifecycle: every record of a file that had a matching
+                # name at any time, under its other names too, before and after (the cdexp MCP server's round 37:
+                # a file renamed to another name and deleted under it lost its delete record)
+                if unnamed is not None and record.name and wanted.name_matches(record.name) and \
+                        len(named_files) < MAX_NAMED_FILES:
+                    named_files.add(tuple(record.ref))
             left.clear()
             for record in reader(session.volume, session.disk, lambda *_: None, versions):
                 paths.learn(record)
@@ -203,8 +212,9 @@ def run_journal(session, opts, log) -> Result:
                     renamed_from = pending_renames.pop(tuple(record.ref), None) if record.reason & 0x80000000 \
                         else pending_renames.get(tuple(record.ref))
                 if not wanted.match(record) and not (
-                        renamed_from and unnamed is not None and unnamed.match(record)
-                        and wanted.name_matches(renamed_from.rsplit("/", 1)[-1])):
+                        unnamed is not None and unnamed.match(record) and (
+                            tuple(record.ref) in named_files
+                            or (renamed_from and wanted.name_matches(renamed_from.rsplit("/", 1)[-1])))):
                     continue
                 if closes_only and not record.reason & 0x80000000:
                     continue

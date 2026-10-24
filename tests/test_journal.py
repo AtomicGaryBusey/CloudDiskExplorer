@@ -86,11 +86,16 @@ def test_filters_and_formats(env, image, capsys):
     assert 0 < len(later) < len(created) and all(r["time"] >= first for r in later)
     cli.main(["journal", str(image), "--name", "g1000.txt", "--format", "json"])
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert {tuple(x["reasons"]) for x in lines} == {("RENAME_NEW_NAME",), ("RENAME_NEW_NAME", "CLOSE"),
-                                                    ("FILE_DELETE", "CLOSE")}  # g files get their name by rename
+    # g files get their name by rename: a name filter keeps each matched file's whole lifecycle (the cdexp MCP
+    # server's round 37), its create and writes under its earlier name, the rename, and the delete under this one
+    reasons = {tuple(x["reasons"]) for x in lines}
+    assert {("RENAME_NEW_NAME",), ("RENAME_NEW_NAME", "CLOSE"), ("FILE_DELETE", "CLOSE"),
+            ("FILE_CREATE",), ("RENAME_OLD_NAME",)} <= reasons
+    files = {x["file"] for x in lines}
+    assert all(any(y["file"] == f and y["name"] == "g1000.txt" for y in lines) for f in files)   # each one a g1000
     cli.main(["journal", str(image), "--name", "g1000.txt", "--format", "bodyfile"])
     body = capsys.readouterr().out.splitlines()
-    assert body and all(line.split("|")[1].split(" (")[0] in ("/churn1/g1000.txt", "/churn2/g1000.txt")
+    assert body and all(line.split("|")[1].split(" (")[0].rsplit("/", 1)[-1] in ("g1000.txt", "f1000.txt")
                         and " ($UsnJrnl: " in line for line in body)
 
 
@@ -130,7 +135,8 @@ def test_under_keeps_records_in_a_folder(env, image, capsys):
     """--under keeps records whose reconstructed path is inside a folder, ignoring case (asked in the MCP server's
     round on rm#2, rm#3 and usb-0716)."""
     rows = _csv(capsys, str(image), "--name", "g1000.txt", "--under", "/CHURN2")
-    assert rows and {r["path"] for r in rows} == {"/churn2/g1000.txt"}
+    assert rows and "/churn2/g1000.txt" in {r["path"] for r in rows}
+    assert all(r["path"].startswith("/churn2/") for r in rows)       # its earlier name's records too, same folder
     assert not _csv(capsys, str(image), "--under", "/no such folder")
 
 
@@ -244,7 +250,8 @@ def test_several_names_in_one_call(env, image, capsys, server):
     both = _csv(capsys, str(image), "--name", "g1000.txt", "--name", other[0]["name"])
     names = {r["name"].lower() for r in both}
     assert {"g1000.txt", other[0]["name"].lower()} <= names
-    assert names <= {"g1000.txt", other[0]["name"].lower()} | {r["name"].lower() for r in both if r["renamed_from"]}
+    matched = {r["file"] for r in both if r["name"].lower() in ("g1000.txt", other[0]["name"].lower())}
+    assert all(r["file"] in matched for r in both)          # every row a record of a file that had one of the names
     server.json("POST", "/api/disks", {"name": "j2", "url": str(image)}, expect=201)
     label = server.json("GET", "/api/disks/j2")["volumes"][0]["label"]
     job = server.json("POST", vol_url("j2", label, "index"), {}, expect=202)["job"]
