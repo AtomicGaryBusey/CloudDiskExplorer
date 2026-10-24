@@ -351,7 +351,8 @@ identical; the old AES encryption not); VDI read since 2026-10-23
   identical to pyaff4 on the canonical reference images) AFF4. Still: AFF4 LZ4 on a real container; (done 2026-10-24: pre-standard AFF4, the reference .af4 images) pre-standard AFF4
   (Evimetry 2.x); (done 2026-10-24: pyaff4's plain and hash-based containers, identical; check-archive checks recorded
   hashes and SHA-512-named blocks) AFF4-L logical images. Still: an Evimetry AFF4-L, a logical image striped over
-  several containers; encrypted AFF4; the block-map hash.
+  several containers; (done 2026-10-24: pyaff4's, by password; one past pyaff4's own first bevy) encrypted AFF4.
+  Still: a certificate key bag (needs the private key: a key-file unlock); the block-map hash.
 
 - **Live response: flush registry hives before imaging (requested 2026-10-21; done 2026-10-23:
   `tools/live/cdexp-flush-hives.ps1`, docs/user-guide/live-response.md; all 10 hives flushed on Windows 11).** On a running Windows 8.1 or later

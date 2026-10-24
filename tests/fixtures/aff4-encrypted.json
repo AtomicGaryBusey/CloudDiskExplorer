@@ -1,0 +1,23 @@
+{
+ "one-bevy.aff4": {
+  "/empty.txt": {
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "size": 0
+  },
+  "/evidence/note.txt": {
+   "sha256": "ba48b2a5676c579013dcf11e2aea7bfa64678778148d9176e5ee5de1686386bb",
+   "size": 1080
+  },
+  "/evidence/random.bin": {
+   "sha256": "251ed2a7739f37f4b212dc8cf1e695ebf225a92d4f14ea68bf3bba18a8d8f32f",
+   "size": 600000
+  }
+ },
+ "password": "cdexp-test-aff4-encrypted",
+ "two-bevies.aff4": {
+  "/evidence/large.bin": {
+   "sha256": "b42b4f3ded745f3a8407adbdfe6c281a5681bdbc16fe9bd440ea219e7447ec4a",
+   "size": 1200000
+  }
+ }
+}

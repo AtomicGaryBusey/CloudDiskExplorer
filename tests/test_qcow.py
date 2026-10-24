@@ -233,6 +233,9 @@ def test_unlock_saves_the_password_and_the_disk_opens(env, tmp_path, capsys, mon
     path = _luks_image(tmp_path)
     with pytest.raises(SystemExit, match="its password is needed"):
         cli.open_any(str(path))
+    with pytest.raises(SystemExit) as refused:      # on the command line: said, and a failing exit (it exited 0, silent)
+        cli.main(["info", str(path)])
+    assert "its password is needed" in str(refused.value.code)
     monkeypatch.setattr("sys.stdin", io.StringIO(LUKS["password"] + "\n"))
     cli.main(["unlock", str(path), "-v", "image", "--password-stdin"])
     disk = cli.open_any(str(path), cli.load_keys(str(path)))

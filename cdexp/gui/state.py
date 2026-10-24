@@ -934,6 +934,7 @@ class Library:
                     return state
             source = self._source(name)
             from ..applecrypt import IMAGE_LABEL, ImageLocked, describe_header
+            from ..aff4 import Aff4Locked
             from ..qcow import QcowLocked
 
             try:
@@ -944,6 +945,10 @@ class Library:
                                unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
             except QcowLocked:              # a LUKS-encrypted qcow2: the same image password
                 raise ApiError(423, f"{name} is an encrypted qcow2 image (LUKS): enter its password to open it",
+                               "image_locked",
+                               unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
+            except Aff4Locked:              # an encrypted AFF4 container: the same image password
+                raise ApiError(423, f"{name} is an encrypted AFF4 container: enter its password to open it",
                                "image_locked",
                                unlock=f"cdexp unlock {name} -v {IMAGE_LABEL}") from None
             except SystemExit as exc:
@@ -977,8 +982,10 @@ class Library:
         return source
 
     def unlock_image(self, name: str, password: str, save: bool = True) -> dict:
-        """Check an encrypted Apple disk image's password as `cdexp unlock DISK -v image` does, then save it (0600).
+        """Check an encrypted Apple disk image's, a LUKS qcow2 image's or an encrypted AFF4 container's password as
+        `cdexp unlock DISK -v image` does, then save it (0600).
         Failures count against the disk as volume unlocks do; messages never hold the password."""
+        from ..aff4 import Aff4Locked
         from ..applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked, WrongPassword
         from ..qcow import QcowLocked
 
@@ -996,10 +1003,10 @@ class Library:
                 disk = cli.open_any(source)   # without keys: an encrypted image is refused, with its header
             except ImageLocked as exc:
                 header = exc.header
-            except QcowLocked:                # a LUKS-encrypted qcow2: the password is checked by opening it
+            except (QcowLocked, Aff4Locked):  # a LUKS qcow2 or an AFF4: the password is checked by opening it
                 try:
                     cli.open_any(source, {IMAGE_LABEL: {"password": password}}).close()
-                except QcowLocked:
+                except (QcowLocked, Aff4Locked):
                     self._image_failures[name].append(time.monotonic())
                     raise ApiError(422, "the password does not unlock this image", "bad_key") from None
                 except (SystemExit, Exception):

@@ -254,7 +254,8 @@ shows the device, the acquisition and each stream's stored hashes, and `check-im
 AFF4 Canonical Reference Images against pyaff4's reading of them (identical) and their stored hashes, pre-standard
 (Evimetry 2.x) ones included. A logical AFF4 (AFF4-L: files) opens as a volume of its files and folders, with their
 recorded times, and `check-archive` compares their recorded hashes and a hash-based image's SHA-512-named blocks;
-checked on containers pyaff4 wrote. Encrypted AFF4 is refused by name.
+checked on containers pyaff4 wrote. An encrypted AFF4 (AES-XTS, its key in a password key bag) opens with its
+password (`cdexp unlock -v image`, or the GUI), the container inside read as any; a certificate's key bag is not read.
 
 ```sh
 cdexp info case.E01                                   # the case details, and .E02 ... found beside it
@@ -567,7 +568,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   project, after **Michael Cohen**, **Simson Garfinkel** and **Bradley Schatz**'s papers), with **pyaff4**
   (Apache-2.0) as a reference only, run in a container to read the reference images and to write the tests'
   containers (`tests/fixtures/make-aff4.py`, and the logical images of `tests/fixtures/make-aff4-logical.py`, whose
-  layout, AFF4 Standard v1.1's FileImage, Folder and hash-based maps, was read from pyaff4's writer); no code is taken
+  layout, AFF4 Standard v1.1's FileImage, Folder and hash-based maps, was read from pyaff4's writer; and the encrypted
+  ones of `tests/fixtures/make-aff4-encrypted.py`, v1.2's EncryptedStream and key bags, likewise); no code is taken
   from it.
 - EnCase images (`cdexp/ewf.py`, written from it): **Joachim Metz**'s "Expert Witness Compression Format (EWF)"
   documentation in [libewf](https://github.com/libyal/libewf) (GFDL 1.3). The test images in `tests/fixtures/ewf/`

@@ -49,6 +49,12 @@ class QcowLocked(QcowError, SystemExit):
     """A LUKS-encrypted image with no password, or a wrong one: a SystemExit too, so the command line says why as
     open_any says any refusal, and a caller that asks for the password (the GUI) can tell it apart."""
 
+    def __init__(self, *args):
+        super().__init__(*args)
+        # Exception.__init__ comes first in the MRO, so SystemExit's would never set `code`: without this the
+        # command line exited 0 and said nothing
+        self.code = args[0] if args else None
+
 
 class QcowReadError(QcowError, OSError):
     pass

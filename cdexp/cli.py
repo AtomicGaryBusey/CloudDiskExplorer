@@ -306,7 +306,7 @@ def open_any(source: str, keys: dict | None = None):
             elif aff.is_aff(disk):
                 inner = _open_aff(source, disk)
             elif aff4.is_aff4(disk):
-                inner = _open_aff4(source, disk, siblings=False)
+                inner = _open_aff4(source, disk, siblings=False, password=password)
             elif udif.is_udif(disk):
                 try:
                     inner = udif.UdifDisk(disk)
@@ -373,7 +373,7 @@ def open_any(source: str, keys: dict | None = None):
         from . import aff4
 
         if not found and aff4.is_aff4(disk):   # an AFF4 container (with the rest of a striped set beside it)
-            return _open_aff4(source, disk)
+            return _open_aff4(source, disk, password=password)
     from . import udif, vhdset
 
     if vhdset.is_vhd_set(disk):   # a Hyper-V VHD Set: the disk is in the .avhdx it names, beside it
@@ -563,10 +563,11 @@ def _open_aff(source: str, fh):
         raise SystemExit(f"AFF: {exc}")
 
 
-def _open_aff4(source: str, fh, siblings: bool = True):
+def _open_aff4(source: str, fh, siblings: bool = True, password: str | None = None):
     """The disk inside an AFF4 container open as `fh`, with the other files of a striped set (NAME_1.aff4,
     NAME_2.aff4, ...) beside it when its map names streams it does not hold: looked for in its folder, or for a URL
-    tried in turn up to the first missing."""
+    tried in turn up to the first missing. A logical image (files) is `fh` itself, its volume the file list; an
+    encrypted container is the one inside it, decrypted with `password` (aff4.Aff4Locked without the right one)."""
     from . import aff4
     from .parts import sibling
 
@@ -577,6 +578,14 @@ def _open_aff4(source: str, fh, siblings: bool = True):
             return aff4.Aff4Disk(fh, shown)
         except aff4.Aff4Logical:
             return fh                       # files, not a disk: its volume is the file list (archive/aff4l.py)
+        except aff4.Aff4Encrypted:
+            if isinstance(fh, aff4.Aff4Decrypted):
+                raise aff4.Aff4Error("an encrypted container inside an encrypted container: not read") from None
+            inner = aff4.Aff4Decrypted(fh, shown, password)
+            if not aff4.is_aff4(inner):
+                inner.close()
+                raise aff4.Aff4Error("the decrypted stream is not an AFF4 container") from None
+            return _open_aff4(source, inner, siblings=False)   # once: a container encrypted inside is refused
         except aff4.Aff4Error as exc:
             if not siblings or "in no container of the set" not in str(exc):
                 raise
@@ -596,6 +605,9 @@ def _open_aff4(source: str, fh, siblings: bool = True):
             if not opened:
                 raise
             return aff4.Aff4Disk(fh, shown, more=opened)
+    except aff4.Aff4Locked:
+        fh.close()
+        raise                               # its password is wanted: said as it is, for a caller to ask
     except (aff4.Aff4Error, OSError) as exc:
         fh.close()
         for other, _ in opened:
@@ -3171,12 +3183,12 @@ def _unlock_apfs(args, disk, vol) -> None:
 
 
 def _unlock_image(args, source: str) -> None:
-    """Check and save the password of an encrypted Apple disk image (DMG, sparse image, sparse bundle), or of a
-    LUKS-encrypted qcow2 image."""
-    from . import qcow
+    """Check and save the password of an encrypted Apple disk image (DMG, sparse image, sparse bundle), of a
+    LUKS-encrypted qcow2 image, or of an encrypted AFF4 container."""
+    from . import aff4, qcow
     from .applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked
 
-    locked_qcow = False
+    locked_qcow = locked_aff4 = False
     if not source.startswith(("inner:", "chain:", "parts:", "parents:", "spaces:", "optical:")) and not (
             "://" not in source and os.path.isdir(source)):     # a sparse bundle or other folder: not a qcow2
         try:
@@ -3186,15 +3198,17 @@ def _unlock_image(args, source: str) -> None:
         if raw is not None:
             try:
                 locked_qcow = qcow.is_qcow(raw) and qcow.is_luks(raw)
+                locked_aff4 = not locked_qcow and aff4.is_encrypted(raw)
             finally:
                 raw.close()
-    if locked_qcow:
+    if locked_qcow or locked_aff4:
+        what = "encrypted qcow2 image" if locked_qcow else "encrypted AFF4 container"
         problem = None
         for password in _read_password(args, "image"):
             key = {"password": password}
             try:
                 disk = open_any(source, {IMAGE_LABEL: key})
-            except qcow.QcowLocked as exc:  # a wrong password among them
+            except (qcow.QcowLocked, aff4.Aff4Locked) as exc:  # a wrong password among them
                 problem = exc
                 continue
             try:
@@ -3204,7 +3218,7 @@ def _unlock_image(args, source: str) -> None:
                 disk.close()
             log(f"password saved to {save_key(args.disk, IMAGE_LABEL, key)} (mode 0600)")
             return
-        raise SystemExit(f"encrypted qcow2 image: {problem}")
+        raise SystemExit(f"{what}: {problem}")
 
     try:
         disk = open_any(source)   # without keys: an encrypted image is refused, with its header

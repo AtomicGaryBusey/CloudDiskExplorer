@@ -590,7 +590,17 @@ hashes; `check-image` reads every chunk of every stream, compares each stream's 
 SHA-512, BLAKE2b) and names the ranges the map marks unreadable. The image's block-map hash is not checked. AFF4
 written before the standard (Evimetry 2.x, the `afflib.org/2009` namespace, usually `.af4`) is read too: its names
 taken as the standard's, the image being its own map, its bevy index of 32-bit offsets, and its symbolic streams'
-spellings. Not read: encrypted containers.
+spellings.
+
+An encrypted AFF4 container (AFF4 Standard v1.2, as pyaff4 writes it) holds another container, encrypted: its
+`aff4:EncryptedStream` is 512-byte chunks, each AES-XTS encrypted with its number as the tweak. Its password opens it
+as an encrypted Apple disk image's does: `cdexp unlock DISK -v image` (or the GUI's Image password) checks it against
+the container's password key bag (PBKDF2-HMAC-SHA256, then RFC 3394 AES key unwrap) and saves it; without it the
+container is refused, saying so. The container inside opens as any does (a disk, or a logical image's files). A
+certificate's key bag (RSA, needing its private key) is not read, nor more than 10,000,000 PBKDF2 iterations or 8
+password key bags. Checked on containers pyaff4 0.34 wrote (`tests/fixtures/make-aff4-encrypted.py`): one within
+the encrypted stream's first bevy, identical to pyaff4's reading of it, and one past it, identical to what was
+written; pyaff4 0.34 does not read its own stream past the first bevy back.
 
 An AFF4 logical image (AFF4-L: files, not a disk) opens as one volume, its tree the files and folders by their
 recorded names (`aff4:originalFileName`; a Windows path split at its backslashes, its drive letter and a UNC path's

@@ -28,8 +28,13 @@ A logical image (AFF4-L, AFF4 Standard v1.1: files, not a disk) is read by Aff4L
 aff4:Folder) with its aff4:originalFileName, size and times, its data a zip member (a "zip segment", named by its URN
 with the volume's URN taken off the front), an ImageStream, or a Map; a hash-based one (as Container.createURN writes
 it) a Map over blocks named by their hash (aff4:sha512:...), each block's aff4:dataStream a slice of an ImageStream,
-`<stream[0xOFFSET:0xLENGTH]>`. archive/aff4l.py lists it as a volume. Not read: encrypted containers (refused by
-name).
+`<stream[0xOFFSET:0xLENGTH]>`. archive/aff4l.py lists it as a volume.
+
+An encrypted container (AFF4 Standard v1.2, as pyaff4 writes it) holds an aff4:EncryptedStream: 512-byte chunks in
+bevies as an ImageStream's, each AES-XTS encrypted with its chunk number as the tweak, under a 256-bit key (two AES-128
+keys) its key bags hold. An aff4:PasswordWrappedKeyBag wraps it (RFC 3394 AES key wrap) under PBKDF2-HMAC-SHA256 of
+the password, its salt and iterations; an aff4:PublicKeyEncryptedKeyBag under a certificate's RSA key, which needs
+the private key and is not read. Aff4Decrypted is the decrypted stream: another AFF4 container, opened as any is.
 """
 
 from __future__ import annotations
@@ -78,7 +83,12 @@ CACHE_BYTES = 256 << 20
 TILE = 1 << 20
 MAX_SIBLINGS = 64
 SLICE = re.compile(r"([^\[\]]+)\[0x([0-9a-fA-F]{1,16}):0x([0-9a-fA-F]{1,16})\]")   # <stream[0xOFFSET:0xLENGTH]>
-MAX_SEGMENT_HELD = 64 << 20           # a deflated zip segment up to this is decompressed once and kept
+MAX_SEGMENT_HELD = 64 << 20
+ENCRYPTED_CHUNK = 512
+MAX_KDF_ITERATIONS = 10_000_000       # pyaff4 writes 147,256
+MAX_PASSWORD_BAGS = 8                 # password key bags tried, each up to MAX_KDF_ITERATIONS of PBKDF2
+KEY_BAG_PASSWORD = AFF4 + "PasswordWrappedKeyBag"
+KEY_BAG_CERTIFICATE = AFF4 + "PublicKeyEncryptedKeyBag"           # a deflated zip segment up to this is decompressed once and kept
 MAX_LOGICAL_ITEMS = 10_000_000
 MAP_ENTRY = struct.Struct("<QQQI")
 INDEX_ENTRY = struct.Struct("<QI")
@@ -574,6 +584,39 @@ class _Map:
         return b"".join(stream.read(at, n) for stream, at, n in self.pieces(offset, length))
 
 
+class _EncryptedStream(_ImageStream):
+    """An aff4:EncryptedStream: an ImageStream's bevies of 512-byte chunks, each AES-XTS encrypted with its number as
+    the tweak (the last one padded to 512 bytes)."""
+
+    def __init__(self, disk, urn: str, node: dict, container: _Container, key: bytes):
+        super().__init__(disk, urn, node, container)
+        if self.chunk != ENCRYPTED_CHUNK or self.compression != "stored":
+            raise Aff4Error(f"encrypted stream {urn}: chunks of {self.chunk} bytes, {self.compression}; this reads "
+                            f"{ENCRYPTED_CHUNK}-byte ones, stored")
+        self.key = key
+
+    def chunk_data(self, number: int) -> bytes:
+        key = (self.urn, number)
+        cached = self.disk._cache_get(key)
+        if cached is not None:
+            return cached
+        at, length = self.stored(number)
+        if length != ENCRYPTED_CHUNK:
+            raise Aff4ReadError(f"encrypted stream {self.urn}: chunk {number} is {length} bytes, not "
+                                f"{ENCRYPTED_CHUNK}")
+        with self.disk._io_lock:
+            self.container.fh.seek(at)
+            raw = self.container.fh.read(length)
+        if len(raw) < length:
+            raise Aff4ReadError(f"encrypted stream {self.urn}: chunk {number} is cut short")
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+        decryptor = Cipher(algorithms.AES(self.key), modes.XTS(number.to_bytes(16, "little"))).decryptor()
+        data = (decryptor.update(raw) + decryptor.finalize())[:min(self.chunk, self.size - number * self.chunk)]
+        self.disk._cache_put(key, data)
+        return data
+
+
 class _Slice:
     """Part of another stream: a hash-based logical image's block, `<stream[0xOFFSET:0xLENGTH]>`."""
 
@@ -709,6 +752,12 @@ class _Streams:
                 raise Aff4Error(f"map {urn}: in no container of the set (a striped set's other files beside it?)")
             self._streams[urn] = None                       # a map that names itself is refused below
             found = _Map(self, urn, node, held or self.containers[0])
+        elif AFF4 + "EncryptedStream" in types:
+            if held is None:
+                raise Aff4Error(f"encrypted stream {urn}: in no container of the set")
+            if getattr(self, "_xts_key", None) is None:
+                raise Aff4Error(f"encrypted stream {urn}: no key")
+            found = _EncryptedStream(self, urn, node, held, self._xts_key)
         elif AFF4 + "ImageStream" in types:
             if held is None:
                 raise Aff4Error(f"stream {urn}: in no container of the set (a striped set's other files beside "
@@ -781,6 +830,21 @@ class _Streams:
                     self._cached -= len(old)
 
 
+class Aff4Encrypted(Aff4Error):
+    """The container is encrypted: Aff4Decrypted, with its password, gives the container inside."""
+
+
+class Aff4Locked(Aff4Error, SystemExit):
+    """An encrypted container with no password, or a wrong one: a SystemExit too, so the command line says why as
+    open_any says any refusal, and a caller that asks for the password (the GUI) can tell it apart."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        # Exception.__init__ comes first in the MRO, so SystemExit's would never set `code`: without this the
+        # command line exited 0 and said nothing
+        self.code = args[0] if args else None
+
+
 class Aff4Logical(Aff4Error):
     """The container is a logical image (files), not a disk: archive/aff4l.py reads it."""
 
@@ -797,7 +861,7 @@ class Aff4Disk(_Streams, io.RawIOBase):
         if not images:
             types = {t for node in self.graph.values() for t in _types(node)}
             if AFF4 + "EncryptedStream" in types:
-                raise Aff4Error("an encrypted AFF4 container: not read")
+                raise Aff4Encrypted("an encrypted AFF4 container")
             if AFF4 + "FileImage" in types or AFF4 + "Folder" in types:
                 raise Aff4Logical("an AFF4 logical image (files, AFF4-L), not a disk")
             raise Aff4Error("no aff4:Image with a data stream in the container")
@@ -1065,3 +1129,118 @@ def is_logical(fh) -> bool:
     finally:
         fh.seek(0)
     return (AFF4 + "FileImage" in types or AFF4 + "Folder" in types) and AFF4 + "EncryptedStream" not in types
+
+
+# -- an encrypted container ---------------------------------------------------------------------------------------
+
+def _hex(node: dict, predicate: str, what: str) -> bytes:
+    value = _literal(node, predicate)
+    try:
+        return bytes.fromhex(str(value))
+    except (TypeError, ValueError):
+        raise Aff4Error(f"{what}: aff4:{predicate} is not hex") from None
+
+
+class Aff4Decrypted(_Streams, io.RawIOBase):
+    """The container inside an encrypted AFF4 container, decrypted with `password`, as a seekable file. Aff4Locked
+    without a password, or when it unwraps none of the password key bags."""
+
+    def __init__(self, fh, name: str = "", password: str | None = None):
+        self._load(fh, name)
+        streams = sorted(s for s, node in self.graph.items() if AFF4 + "EncryptedStream" in _types(node))
+        if len(streams) != 1:
+            raise Aff4Error(f"{len(streams)} encrypted streams in the container: this reads one")
+        node = self.graph[streams[0]]
+        bags = [str(b) for b in node.get(AFF4 + "keyBag", []) if not isinstance(b, Literal)]
+        kinds = {b: _types(self.graph.get(b, {})) for b in bags}
+        by_password = [b for b in bags if KEY_BAG_PASSWORD in kinds[b]]
+        self.key_bags = ["password" if KEY_BAG_PASSWORD in kinds[b] else "certificate" if KEY_BAG_CERTIFICATE in kinds[b]
+                         else "unknown" for b in bags]
+        if not by_password:
+            raise Aff4Error("an encrypted AFF4 container with no password key bag (" +
+                            (", ".join(self.key_bags) or "none") + "): a certificate's needs its private key, not read")
+        if len(by_password) > MAX_PASSWORD_BAGS:
+            raise Aff4Error(f"{len(by_password)} password key bags: this tries at most {MAX_PASSWORD_BAGS} (each "
+                            f"costs a key derivation)")
+        if password is None:
+            raise Aff4Locked("an encrypted AFF4 container: its password is needed (`cdexp unlock DISK -v image` asks "
+                             "for it, or the GUI's Image password)")
+        self._xts_key = None
+        for bag in by_password:
+            self._xts_key = self._unwrap(self.graph[bag], bag, password)
+            if self._xts_key is not None:
+                break
+        if self._xts_key is None:
+            raise Aff4Locked("the password unwraps none of the encrypted AFF4 container's password key bags")
+        self.data = self._stream(streams[0])
+        self.size = self.data.size
+        self.pos = 0
+        self.cache_path = getattr(fh, "cache_path", None)
+        self.sector_size = 512
+        self.allocated = None
+        self._opened = True
+
+    @property
+    def stats(self):
+        return getattr(self.fh, "stats", None)
+
+    @staticmethod
+    def _unwrap(node: dict, bag: str, password: str) -> bytes | None:
+        from cryptography.hazmat.primitives.keywrap import InvalidUnwrap, aes_key_unwrap
+
+        salt = _hex(node, "salt", bag)
+        wrapped = _hex(node, "wrappedKey", bag)
+        iterations = _int(node, "iterations", bag, 1, MAX_KDF_ITERATIONS)
+        size = _int(node, "keySizeInBytes", bag, 1, 64)
+        if size != 32 or len(wrapped) != 40:
+            raise Aff4Error(f"key bag {bag}: a {size}-byte key ({len(wrapped)} wrapped): this reads 32 (AES-128-XTS)")
+        kek = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations, size)
+        try:
+            return aes_key_unwrap(kek, wrapped)
+        except InvalidUnwrap:
+            return None
+
+    def describe(self) -> str:
+        return (f"encrypted AFF4 container (AES-128-XTS; key bags: {', '.join(self.key_bags)}; unlocked with its "
+                f"password)")
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), max(0, self.size - self.pos))
+        data = self.data.read(self.pos, want) if want else b""
+        buffer[:len(data)] = data
+        self.pos += len(data)
+        return len(data)
+
+    def close(self):
+        for c in self.containers if getattr(self, "_opened", False) else ():
+            try:
+                c.fh.close()
+            except Exception:
+                pass
+        super().close()
+
+
+def is_encrypted(fh) -> bool:
+    """An encrypted AFF4 container (an aff4:EncryptedStream)."""
+    if not is_aff4(fh):
+        return False
+    try:
+        c = _Container(fh, "")
+        return any(AFF4 + "EncryptedStream" in _types(node) for node in parse_turtle(c.turtle).values())
+    except (Aff4Error, OSError, ValueError):
+        return False
+    finally:
+        fh.seek(0)
