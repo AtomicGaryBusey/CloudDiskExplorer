@@ -147,19 +147,32 @@ def read(data: bytes, problems: list[str], channel: str = ""):
     if count >= MAX_RECORDS:
         problems.append(f"more than {MAX_RECORDS} records: the rest not read")
         return
-    # Whole records outside the live range: each begins with its length and "LfLe" and ends with its length.
+    # Whole records outside the live range: each begins with its length and "LfLe" and ends with its length. A
+    # candidate is copied and decoded only when its two lengths agree, never when it starts inside a record already
+    # taken, and the bytes decoded are capped at twice the file's size, so crafted overlaps cannot multiply the work.
+    budget = 2 * size + MAX_RECORD
+    covered = HEADER                  # the end of the last record taken here
     at = data.find(SIGNATURE, HEADER + 4)
     while at >= 0 and count < MAX_RECORDS:
         begin = at - 4
-        if begin >= HEADER and begin not in starts:
+        if begin >= covered and begin not in starts:
             length = struct.unpack_from("<I", data, begin)[0]
-            if RECORD.size + 4 <= length <= MAX_RECORD and begin + length <= size:
+            if RECORD.size + 4 <= length <= MAX_RECORD and begin + length <= size \
+                    and struct.unpack_from("<I", data, begin + length - 4)[0] == length:
+                if budget < length:
+                    problems.append("more overlapping record candidates than a log holds: the search for recovered "
+                                    "records stopped")
+                    return
+                budget -= length
                 record = decode(data[begin:begin + length], channel, begin,
                                 "outside the log's live records: dropped as it wrapped, or not yet counted")
-                if record is not None and (record.record, int(record.time_created.timestamp())) not in live:
-                    live.add((record.record, int(record.time_created.timestamp())))
-                    count += 1
-                    yield record
-                    at = data.find(SIGNATURE, begin + length + 4)
+                if record is not None:
+                    covered = begin + length
+                    key = (record.record, int(record.time_created.timestamp()))
+                    if key not in live:
+                        live.add(key)
+                        count += 1
+                        yield record
+                    at = data.find(SIGNATURE, covered + 4)
                     continue
         at = data.find(SIGNATURE, at + 4)

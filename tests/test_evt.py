@@ -100,3 +100,25 @@ def test_garbage_is_survived():
         problems = []
         list(evt.read(bytes(data), problems))
     assert list(evt.read(b"", [])) == [] and list(evt.read(b"MZ" * 40, [])) == []
+
+
+def test_overlapping_candidates_are_not_decoded_over_and_over(monkeypatch):
+    """The commit security review (2026-10-23): a copy of one record every 8 bytes, each a whole record by its two
+    lengths, made the recovery scan decode (and copy) every one: work far past the file's size. Now a candidate inside
+    a record already taken is skipped, and the bytes decoded are capped."""
+    one = record(9, T, 1, "Svc", ["x" * 200])
+    size = 0x30 + 64 * 1024
+    buf = bytearray(header(0x30, 0x30, 1, 0, size) + bytes(size - 0x30))
+    for at in range(0x30, size - len(one), 8):
+        buf[at:at + len(one)] = one
+    calls = []
+    real = evt.decode
+
+    def counting(raw, *args, **kwargs):
+        calls.append(len(raw))
+        return real(raw, *args, **kwargs)
+    monkeypatch.setattr(evt, "decode", counting)
+    problems = []
+    list(evt.read(bytes(buf), problems))
+    assert sum(calls) <= 2 * size + evt.MAX_RECORD
+    assert len(calls) <= size // len(one) + 1
