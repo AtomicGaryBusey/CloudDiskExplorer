@@ -540,3 +540,26 @@ def test_a_name_first_seen_after_the_file_was_made_is_its_own():
     assert own["likely_name"] == "notes.bak" and own["likely_from"].startswith("the only name first seen after")
     none = with_crtime(DTIME + 65)                                  # made after both: neither name is its own
     assert none["likely_name"] is None and none["likely_from"].startswith("none: every name heard")
+
+
+def test_names_with_separators_are_one_entry_in_the_json_lists():
+    """The cdexp MCP server's review (2026-10-24): names, entries and changes are joined with " | ", and a name can hold
+    " | " and parentheses, so it can pass for another entry. notes.txt renamed n | (x).t throughout the image (the same
+    nine bytes): the joined text splits in two, the JSON lists hold one name."""
+    data, facts = _deleted_image()
+    data = bytes(data).replace(b"notes.txt", b"n | (x).t")
+    rows, _ = _run(data, "ext-deleted")
+    (row,) = [r for r in rows if r["inode"] == facts["inode"]]
+    assert len(row["names"].split(" | ")) == 2                          # the ambiguity the joined text has
+    (name,) = json.loads(row["names_json"])
+    assert name["name"] == "n | (x).t" and name["likely"] is True and name["state"] == "live"
+    assert name["sequences"] == [5] and isinstance(name["dir_block"], int)
+    rows, _ = _run(data, "ext-journal")
+    kinds = {r["block_type"]: r for r in rows}
+    entries = json.loads(kinds["directory"]["entries_json"])
+    assert {"name": "n | (x).t", "inode": facts["inode"], "state": "live then, gone now"} in entries
+    assert [e["name"] for e in entries].count("n | (x).t") == 1
+    assert len(kinds["directory"]["entries"].split(" | ")) == len(entries) + 1     # the joined text: one piece too many
+    changes = json.loads(kinds["inode table"]["changes_json"])
+    (mine,) = [c for c in changes if c["inode"] == facts["inode"]]
+    assert any("links 1 -> 0" in c for c in mine["changes"])

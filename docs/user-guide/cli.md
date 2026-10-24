@@ -3122,7 +3122,8 @@ the current tree does not reach, with:
 | Column | Meaning |
 |---|---|
 | `path` | The latest name and folder an earlier version gives |
-| `earlier_names` | Names it had before (a rename: `design` before `de`) |
+| `earlier_names` | Names it had before (a rename: `design` before `de`), joined with ` \| ` |
+| `earlier_names_json` | The same as a JSON list, one item per name whatever it holds |
 | `unique_id`, `versions` | Its UDF Unique ID, and how many File Entries for it are on the disc |
 | `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded`, or `directory`; with a note when a live file's data is in the same place |
 | `inside` | for a folder: how many files (and how many with data recorded) and folders were found under it, and the path prefix of their rows; `nothing under it found` when none |
@@ -3234,7 +3235,9 @@ next orphan's inode instead of a time.
 ext4 zeroes a deleted file's extent tree and its size, so the inode alone does not say where the data was. The
 journal may: `ext-deleted` then reads the journal (see [`ext-journal`](#ext-journal)) for copies of the inode's
 inode-table block and for directory blocks naming it. `journal_copies` counts the copies, `names` gives every name a
-logged directory block holds for the inode (with the directory block, `live` or `slack`, the sequences, and when those copies were committed: the first and last). An inode
+logged directory block holds for the inode (with the directory block, `live` or `slack`, the sequences, and when those copies were committed: the first and last), joined with ` | `. A name can hold ` | ` and parentheses, so
+it could pass for another entry there: `names_json` gives the same names as a JSON list of objects (`name`,
+`dir_block`, `state`, `sequences`, `likely`), one per name whatever it holds. An inode
 number is reused, so a busy one (in `/tmp`) collects the names of several files that held it in turn: they are
 listed in journal order. The name live in the last directory copy committed before the inode's deletion time is
 marked `[likely its name when deleted]` and given in `likely_name`. A file made and removed between two commits is
@@ -3296,6 +3299,8 @@ contents: `superblock`, `group descriptors`, `block bitmap`, `inode bitmap`, `in
 - A `directory` row lists its `entries` as `name -> inode (state)`: `live, still` (in the block now too),
   `live then, gone now`, or `deleted (in slack)` (an entry left in the slack of the entry before it, where a deleted
   name stays until it is overwritten).
+- `changes` and `entries` are joined with ` | `, which a name can hold; `changes_json` (`[{"inode", "changes": [...]}]`)
+  and `entries_json` (`[{"name", "inode", "state"}]`) give the same as JSON lists, one item each whatever a name holds.
 - Revoke records (`revoked`: earlier copies of that block are not replayed) are parsed too, which dissect.extfs skips.
 
 `state` is `intact` when the commit block was found and no other transaction's block lies between the descriptor and

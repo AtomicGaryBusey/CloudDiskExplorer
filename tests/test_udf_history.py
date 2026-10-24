@@ -39,6 +39,7 @@ def test_deleted_and_renamed_folders_come_back(env, disc, capsys):
     assert len([r for r in rows if r["kind"] == "file"]) == 17
     folder = next(r for r in rows if r["path"] == "/de")
     assert folder["earlier_names"] == "design" and folder["unique_id"] == 16 and folder["versions"] == 3
+    assert json.loads(folder["earlier_names_json"]) == ["design"]       # separator-safe beside the joined text
     # The cdexp MCP server's round 20: a folder's row points to what was found under it
     below = [r for r in rows if r["path"].startswith("/de/")]
     files = [r for r in below if r["kind"] == "file"]

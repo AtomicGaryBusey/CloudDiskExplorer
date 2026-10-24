@@ -3283,7 +3283,8 @@ def run_f2fs_deleted(session, opts, log) -> Result:
     return result
 
 
-UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "unique_id", "versions",
+UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "earlier_names_json",
+                       "unique_id", "versions",
                        "contents", "inside", "data_runs", "modified", "created", "changed", "accessed", "sha256", "extracted"]
 
 
@@ -3370,7 +3371,9 @@ def run_udf_history(session, opts, log) -> Result:
             times = version.times
             yield {"path": item.path, "kind": "dir" if version.is_dir else "file",
                    "size": None if version.is_dir else version.size, **kind,
-                   "earlier_names": " | ".join(item.names[:-1]) or None, "unique_id": item.unique_id,
+                   "earlier_names": " | ".join(item.names[:-1]) or None,
+                   "earlier_names_json": json.dumps(item.names[:-1], ensure_ascii=False) if item.names[:-1] else None,
+                   "unique_id": item.unique_id,
                    "versions": item.versions, "contents": item.contents, "inside": inside(item),
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
                    "modified": cli._time_full(times.get("mtime")), "created": cli._time_full(times.get("btime")),
@@ -3407,10 +3410,11 @@ MAX_PARENT_RUNS = 4096           # and runs of each
 MAX_PARENT_RANGES = 1_000_000    # and runs in all
 EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "links", "deleted", "modified",
                        "changed", "accessed", "created", "inode_in_use", "extents_zeroed", "inline_data", "names",
+                       "names_json",
                        "likely_name", "likely_from", "parent_dir", "journal_copies", "earlier_size", "earlier_extents",
                        "earlier_from", "recovery", "data_runs", "file_type", "type_mismatch", "sha256"]
 EXT_JOURNAL_COLUMNS = ["sequence", "committed", "state", "journal_block", "block", "block_type", "group", "inodes",
-                       "changes", "entries"]
+                       "changes", "entries", "changes_json", "entries_json"]
 MAX_NAMES_PER_INODE = 16
 MAX_COPIES_PER_INODE = 256
 MAX_BITMAP_CHECKS = 1 << 20
@@ -3691,6 +3695,12 @@ def run_ext_deleted(session, opts, log) -> Result:
                     f" to {_ext_time(max(times))}" if max(times) != min(times) else "")
                 return ("sequence " + (f"{txs[0].sequence}" if len(txs) == 1 else
                                        f"{txs[0].sequence} to {txs[-1].sequence} in {len(txs)} copies") + when)
+            # The same names as a JSON list of objects: a name can hold " | " and "(...)", which in the joined text
+            # could pass for another entry or its detail (the cdexp MCP server's review)
+            names_json = json.dumps([{"name": extdeleted.name_text(name), "dir_block": block, "state": how,
+                                      "sequences": [t.sequence for t in txs], "likely": name == likely}
+                                     for (name, block, how), txs in heard.items()],
+                                    separators=(",", ":"), ensure_ascii=False) if heard else None
             heard = [f"{extdeleted.name_text(name)}{' [likely its name when deleted]' if name == likely else ''} "
                      f"(dir block {block}, {how}, {seen_in(txs)})"
                      for (name, block, how), txs in heard.items()]
@@ -3740,7 +3750,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "extents_zeroed": not current and inline is None,
                    "inline_data": (extdeleted.name_text(data) if data.isascii() else "hex:" + data.hex())
                    if data else None,
-                   "names": " | ".join(heard) or None,
+                   "names": " | ".join(heard) or None, "names_json": names_json,
                    "likely_name": extdeleted.name_text(likely) if likely is not None else None,
                    "likely_from": likely_from,
                    "parent_dir": parent, "journal_copies": len(copies.get(number, [])),
@@ -3801,24 +3811,27 @@ def run_ext_journal(session, opts, log) -> Result:
             counts[kind] += 1
             row = {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
                    "journal_block": tag.journal_block, "block": tag.fs_block, "block_type": kind, "group": group,
-                   "inodes": None, "changes": None, "entries": None}
+                   "inodes": None, "changes": None, "entries": None, "changes_json": None, "entries_json": None}
             if kind == "inode table" and decoded is not None:
                 per = layout.per_block
                 first = layout.classify(tag.fs_block)[2]
                 row["inodes"] = f"{first}-{first + per - 1}"
-                changes = []
+                changes, listed_changes = [], []
                 for number, then in decoded:
                     if then is None:
                         continue
                     diff = jbd2.inode_diff(then, layout.read_inode(number), _ext_time)
                     if diff:
                         changes.append(f"inode {number}: " + "; ".join(diff))
+                        listed_changes.append({"inode": number, "changes": diff})
                 row["changes"] = " | ".join(changes) or None
+                row["changes_json"] = json.dumps(listed_changes, separators=(",", ":"),
+                                                 ensure_ascii=False) if listed_changes else None
             elif kind == "directory":
                 now = extdeleted.dir_entries(layout.read_block(tag.fs_block), layout.inodes_count,
                                              layout.filetype) or []
                 live_now = {(e["inode"], e["name"]) for e in now if e["state"] == "live"}
-                parts = []
+                parts, named = [], []
                 for e in decoded:
                     if e["state"] == "slack":
                         how = "deleted (in slack)"
@@ -3827,7 +3840,9 @@ def run_ext_journal(session, opts, log) -> Result:
                     else:
                         how = "live then, gone now"
                     parts.append(f"{extdeleted.name_text(e['name'])} -> {e['inode']} ({how})")
+                    named.append({"name": extdeleted.name_text(e["name"]), "inode": e["inode"], "state": how})
                 row["entries"] = " | ".join(parts) or None
+                row["entries_json"] = json.dumps(named, separators=(",", ":"), ensure_ascii=False) if named else None
             if tag.flags & jbd2.FLAG_ESCAPE:
                 row["changes"] = "; ".join(filter(None, [row["changes"], "escaped (starts with the jbd2 magic)"]))
             yield row
@@ -3836,11 +3851,13 @@ def run_ext_journal(session, opts, log) -> Result:
                 counts["revoked"] += 1
                 yield {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
                        "journal_block": None, "block": block, "block_type": "revoked", "group": None, "inodes": None,
-                       "changes": "earlier copies of this block are not replayed", "entries": None}
+                       "changes": "earlier copies of this block are not replayed", "entries": None,
+                       "changes_json": None, "entries_json": None}
             if tx.sequence not in listed and not tx.revoked:
                 yield {"sequence": tx.sequence, "committed": _ext_time(tx.commit_ns), "state": state(tx),
                        "journal_block": tx.commit_block, "block": None, "block_type": "(no blocks logged)",
-                       "group": None, "inodes": None, "changes": None, "entries": None}
+                       "group": None, "inodes": None, "changes": None, "entries": None, "changes_json": None,
+                       "entries_json": None}
         result.summary.update(transactions=len(txs), intact=sum(t.intact for t in txs), **{
             k.replace(" ", "_"): v for k, v in counts.items() if k in ("inode table", "directory", "revoked")})
         result.notes.extend(dict.fromkeys(layout.notes + notes))

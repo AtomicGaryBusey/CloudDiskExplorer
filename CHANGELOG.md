@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### Separator-safe name lists
+- **Added:** `names_json` (`ext-deleted`), `changes_json` and `entries_json` (`ext-journal`) and `earlier_names_json`
+  (`udf-history`): JSON lists beside the ` | `-joined columns, which a file name holding ` | ` could imitate (the cdexp
+  MCP server's review). Feature `separator-safe-lists`.
+
 ### check-volume on FAT: lost directories
 - **Added:** a lost chain that starts with a directory's `.` entry is named as a lost directory with its files, as
   chkdsk recovers it into FOUND.000; its files are not listed again as lost chains.
