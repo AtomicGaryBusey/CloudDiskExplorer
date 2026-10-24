@@ -2008,8 +2008,9 @@ copies. A PATH is a log file, or a folder for the logs in it. `--grep` keeps the
 (any case); `--after` (inclusive) and `--before` (exclusive) keep lines by their UTC time.
 
 One row per line: `file`, `line` (its number), `time` (UTC), `time_local` (as the line has it, with the year worked
-out for a syslog line), `year_from`, `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, or empty for a line in
-none of these forms), `host`, `program`, `pid`, `message`, and for an access log `address`, `user`, `request`,
+out for a syslog line), `year_from`, `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, `continuation` for a line in none
+of these forms after one with a time: the rest of that entry, such as a stack trace, with that line's time and a
+`year_from` naming it; or empty for a line in none of them with nothing timed before it), `host`, `program`, `pid`, `message`, and for an access log `address`, `user`, `request`,
 `status`, `size`, `referrer` and `agent`.
 
 For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd

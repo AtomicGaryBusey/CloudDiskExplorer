@@ -1855,7 +1855,7 @@ def run_text_logs(session, opts, log) -> Result:
                     utc = datetime.datetime.fromtimestamp(rec.time_ns / 1e9, datetime.timezone.utc)
                     boots.append((utc.astimezone(zone).replace(tzinfo=None), cli._time_full(rec.time_ns)))
     log(f"reading {len(found)} text log(s); time zone {zone_name or 'unknown'}; {len(boots)} boot(s) in wtmp")
-    counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0}
+    counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0, "continued": 0}
     problems = []
 
     def rows(result):
@@ -1876,10 +1876,19 @@ def run_text_logs(session, opts, log) -> Result:
                     zone).replace(tzinfo=None)
             textlogs.assign_years(lines, boots, mtime_local, notes_set)
             textlogs.resolve(lines, zone, notes_set)
+            last = None                 # the last line with a time of its own, in this file
             for ln in lines:
                 counts["lines"] += 1
                 if ln.time_ns is None:
                     counts["without_time"] += 1
+                    if ln.kind is None and last is not None:
+                        # A line of no known form after one with a time: the rest of that entry (a stack trace,
+                        # a wrapped message), so it takes that line's time (the cdexp MCP server's round 31)
+                        ln.kind, ln.time_ns, ln.time_local = "continuation", last.time_ns, last.time_local
+                        ln.year_from = f"line {last.number}'s time (this line has none of its own)"
+                        counts["continued"] = counts.get("continued", 0) + 1
+                else:
+                    last = ln
                 if grep is not None and not grep.search(ln.text):
                     continue
                 if (after is not None or before is not None) and ln.time_ns is None:
@@ -1895,8 +1904,8 @@ def run_text_logs(session, opts, log) -> Result:
                        "address": f.get("address"), "user": f.get("user"), "request": f.get("request"),
                        "status": f.get("status"), "size": f.get("size"), "referrer": f.get("referrer"),
                        "agent": f.get("agent"),
-                       "message": f.get("message") if ln.kind not in (None, "apache-access") else
-                       (ln.text if ln.kind is None else None)}
+                       "message": f.get("message") if ln.kind not in (None, "apache-access", "continuation") else
+                       (ln.text if ln.kind in (None, "continuation") else None)}
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['files']} text log(s), {counts['lines']} line(s), {counts['shown']} shown; "
                             f"time is UTC, time_local as the line has it (syslog lines: with the year worked out, "

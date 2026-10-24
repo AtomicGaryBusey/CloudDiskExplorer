@@ -151,3 +151,34 @@ LOGIN_LINES = [
 def test_login_lines_give_their_address_and_user(program, message, address, user):
     (line,) = textlogs.parse(f"Oct  5 11:05:47 web {program}[1521]: {message}\n")
     assert (line.fields.get("address"), line.fields.get("user")) == (address, user)
+
+
+def test_a_continuation_line_takes_the_time_of_the_line_before(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 31: a line of no known form after a timed one (a stack trace, a wrapped message)
+    takes that line's time, marked as such; one with nothing timed before it stays without a time."""
+    text = (b"stray first line\n"
+            b"[Sat Oct 05 13:17:48.123456 2019] [php7:error] [pid 7] PHP Fatal error: Uncaught Exception\n"
+            b"Stack trace:\n"
+            b"#0 /var/www/html/index.php(3): f()\n"
+            b"[Sat Oct 05 13:17:50.000000 2019] [core:notice] [pid 1] next\n")
+    contents = {"/var/log/apache2/error.log": text, "/etc/timezone": b"UTC\n"}
+    rows = [("/", None, "", "dir", 0, 1, 0)]
+    for folder in ("/etc", "/var", "/var/log", "/var/log/apache2"):
+        rows.append((folder, folder.rsplit("/", 1)[0] or "/", folder.rsplit("/", 1)[1], "dir", 0, 2 + len(rows), 0))
+    for path, data in contents.items():
+        parent, name = path.rsplit("/", 1)
+        rows.append((path, parent, name, "file", len(data), 20 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+    result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
+    found = {r["line"]: r for r in result.rows}
+    assert found[1]["time"] is None and found[1]["kind"] is None               # nothing timed before it
+    assert found[3]["time"] == found[4]["time"] == found[2]["time"] == "2019-10-05T13:17:48.1234560Z"
+    assert found[3]["kind"] == "continuation" and found[3]["year_from"] == "line 2's time (this line has none of its own)"
+    assert found[4]["message"] == "#0 /var/www/html/index.php(3): f()"
+    assert result.summary["continued"] == 2 and result.summary["without_time"] == 3
