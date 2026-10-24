@@ -267,3 +267,22 @@ def test_fat_label_entry_time(images, tmp_path):
     edited = tmp_path / "fat32.img"
     edited.write_bytes(bytes(data))
     assert _meta(edited)["fields"]["label_written_local"] == "2015-03-24 17:02:36"
+
+
+def test_a_udf_time_is_given_on_both_clocks_and_says_which():
+    """The cdexp MCP server's round 31: `recorded` in UTC (Z) beside `recorded_utc_offset` read as "UTC or local?".
+    KEY_local now gives the recorder's own clock with that offset (the Data Leakage CD: stamped at -04:00)."""
+    import struct as _struct
+
+    from cdexp import volmeta
+
+    def stamp(kind, tz):
+        return _struct.pack("<HhBBBBBBBB", kind << 12 | (tz & 0x0FFF), 2015, 3, 24, 16, 53, 17, 0, 0, 0)
+    fields = {}
+    volmeta._put_time(fields, "recorded", stamp(1, -240))
+    assert fields == {"recorded": "2015-03-24T20:53:17Z", "recorded_utc_offset": "-04:00",
+                      "recorded_local": "2015-03-24T16:53:17-04:00"}
+    fields = {}
+    volmeta._put_time(fields, "recorded", stamp(1, -2047))       # no offset recorded: the recorder's clock alone
+    assert fields == {"recorded": "2015-03-24T16:53:17", "recorded_utc_offset": None,
+                      "recorded_local": "2015-03-24T16:53:17"}

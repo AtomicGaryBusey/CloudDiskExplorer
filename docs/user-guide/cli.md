@@ -1072,7 +1072,9 @@ cdexp volinfo [-v LABEL] [--json] DISK
 
 Times are UTC (`...Z`) unless the volume records a local time without its offset, which is shown as recorded; a
 `..._utc_offset` field gives the offset where one was recorded. UDF and ISO 9660 record the writer's offset, which
-can show the time zone of the machine that made the volume.
+can show the time zone of the machine that made the volume; for those, a `..._local` field gives the writer's own clock
+with that offset (RFC 3339), beside the UTC time: on the Data Leakage CD, `recorded` 2015-03-24T20:53:17Z,
+`recorded_utc_offset` -04:00, `recorded_local` 2015-03-24T16:53:17-04:00.
 
 Below the fields, notes say what disagrees or needs care:
 

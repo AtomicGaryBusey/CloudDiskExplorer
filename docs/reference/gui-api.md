@@ -675,7 +675,9 @@ What the volume records about itself: `cdexp volinfo --json`. No index is needed
 
 `fields` keys depend on `fs_type` (see [`volinfo`](../user-guide/cli.md#volinfo) for each file system); keys whose value
 was not recorded are present with `null` or absent. Times are ISO 8601: UTC with `Z`, or as recorded (no `Z`) when the
-volume keeps a local time without its offset; `KEY_utc_offset` holds a recorded offset (`"-07:00"`) or `null`. Values
+volume keeps a local time without its offset; `KEY_utc_offset` holds a recorded offset (`"-07:00"`) or `null`; for
+UDF and ISO 9660, `KEY_local` is the writer's own clock with that offset (`"2015-03-24T16:53:17-04:00"` beside
+`"2015-03-24T20:53:17Z"`), or the time as recorded when no offset was. Values
 are the volume's own text, unescaped: escape them before showing them on a terminal. `notes` say what disagrees (hidden
 sectors, a differing backup boot sector, a bad checksum, a dirty flag, ...). A volume with no recognized file system,
 or one with no reader yet, returns empty `fields` and a note. Errors: the common volume errors (`423 locked` for an

@@ -411,10 +411,30 @@ def _udf_time(raw: bytes) -> tuple[str | None, str | None]:
 
 
 def _put_time(fields: dict, key: str, raw: bytes) -> None:
-    when, offset = _udf_time(raw)
-    if when:
-        fields[key] = when
-        fields[f"{key}_utc_offset"] = offset
+    """KEY: the time in UTC (Z), or with no offset recorded the recorder's local time (no Z, no offset); KEY_local:
+    the recorder's clock as it stamped it, with that offset (RFC 3339), so neither reads as the other (the cdexp MCP
+    server's round 31: "with both a Z and an offset, I could not tell whether the time is UTC or local");
+    KEY_utc_offset: the offset the recorder stamped."""
+    _both_clocks(fields, key, *_udf_time(raw))
+
+
+def _both_clocks(fields: dict, key: str, when: str | None, offset: str | None) -> None:
+    """KEY (UTC with Z, or the recorder's clock alone when no offset is recorded), KEY_utc_offset (the offset the
+    recorder stamped) and KEY_local (the recorder's clock with that offset): see _put_time."""
+    if not when:
+        return
+    fields[key] = when
+    fields[f"{key}_utc_offset"] = offset
+    try:
+        stamped = datetime.strptime(when, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) if offset else None
+    except ValueError:
+        stamped = None
+    if stamped is not None:
+        sign, hours, minutes = offset[0], int(offset[1:3]), int(offset[4:6])
+        shift = timedelta(hours=hours, minutes=minutes) * (-1 if sign == "-" else 1)
+        fields[f"{key}_local"] = (stamped + shift).replace(tzinfo=None).isoformat() + offset
+    else:
+        fields[f"{key}_local"] = when if not offset else None
 
 
 def _udf(volume, fields: dict, notes: list) -> None:
@@ -539,10 +559,7 @@ def _iso9660(volume, fields: dict, notes: list, prefix: str = "") -> None:
         if kind == 1:
             fields[prefix + "volume_blocks"] = struct.unpack_from("<I", raw, 80)[0]
             for name, start in (("created", 813), ("modified", 830), ("expires", 847), ("effective", 864)):
-                when, offset = _dec_time(raw[start:start + 17])
-                if when:
-                    fields[prefix + name] = when
-                    fields[prefix + name + "_utc_offset"] = offset
+                _both_clocks(fields, prefix + name, *_dec_time(raw[start:start + 17]))
     if "label" not in fields and fields.get(prefix + "volume_identifier"):
         fields["label"] = fields.get(prefix + "joliet_volume_identifier") or fields[prefix + "volume_identifier"]
 
