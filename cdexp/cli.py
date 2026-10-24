@@ -5269,6 +5269,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("timeline", cmd_timeline, "write a bodyfile timeline (for mactime, Timesketch, etc.)")
     p.add_argument("-o", "--output")
     p.add_argument("--no-deleted", action="store_true")
+    p.add_argument("--fractions", action="store_true",
+                   help="write fractions of a second (1234567890.1234567) where a time has them; the bodyfile's "
+                        "own form, as the Sleuth Kit's fls writes it, is whole seconds")
 
     azure = sub.add_parser("azure", help="list Azure disks/snapshots and open them (uses your `az login`)")
     azure_sub = azure.add_subparsers(dest="azure_command", required=True)

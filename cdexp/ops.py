@@ -4957,6 +4957,7 @@ def run_timeline(session, opts) -> Result:
     # none, left as that clock (and said so), as a bodyfile has no field for a zone.
     zone = session.zone() if fs_type in ("fat", "exfat") else None
     wall_seen = [0]
+    fractions = bool(getattr(opts, "fractions", False))
 
     def seconds(ns, wall=False):
         if ns is None:
@@ -4967,6 +4968,9 @@ def run_timeline(session, opts) -> Result:
                 ns = zoneofrecord.wall_to_utc_ns(ns, zone)
                 if ns is None:
                     return 0
+        if fractions:       # whole seconds and a decimal part, to the 100 ns NTFS and FAT's 10 ms keep (no float error)
+            whole, part = divmod(int(ns), 1_000_000_000)
+            return f"{whole}.{part:09d}".rstrip("0").rstrip(".") if part else whole
         return int(ns) // 1_000_000_000
 
     def rows():

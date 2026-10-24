@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### timeline: fractions of a second
+- **Added:** `timeline --fractions` (and `fractions` in the GUI's API) writes the sub-second part of each time; whole
+  seconds stay the default, as the Sleuth Kit writes them (the cdexp MCP server's 2026-10-21 list).
+
 ### logfile: the second restart page, and why there is none
 - **Changed:** a $LogFile whose first restart page is gone is read from the second (NTFS keeps two); with neither,
   the error says what is there instead (all zeros: wiped or never initialised; all 0xFF: an empty log without its

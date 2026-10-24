@@ -3523,13 +3523,14 @@ Write a [Sleuth Kit bodyfile](https://wiki.sleuthkit.org/Body-file/) of every in
 entry, for `mactime`, Timesketch, or similar tools.
 
 ```
-cdexp timeline [-v LABEL] [-o OUTPUT] [--no-deleted] DISK
+cdexp timeline [-v LABEL] [-o OUTPUT] [--no-deleted] [--fractions] DISK
 ```
 
 | Option | Meaning |
 |---|---|
 | `-o`, `--output OUTPUT` | Write to this file instead of stdout |
 | `--no-deleted` | Leave out deleted entries |
+| `--fractions` | Write fractions of a second where a time has them (`1427213267.657431`): NTFS keeps 100 ns, FAT's creation times 10 ms. Without it, whole seconds, as the Sleuth Kit's `fls` writes them; `mactime` 4.x reads both. |
 
 Each line is `MD5|NAME|INODE|MODE|UID|GID|SIZE|ATIME|MTIME|CTIME|CRTIME`:
 
@@ -3541,7 +3542,7 @@ Each line is `MD5|NAME|INODE|MODE|UID|GID|SIZE|ATIME|MTIME|CTIME|CRTIME`:
 | `MODE` | `d/drwxr-xr-x` (directory), `r/rrwxr-xr-x` (file), `l/lrwxrwxrwx` (symbolic link), `-/----------` (other). These are fixed values, not the real permissions. |
 | `UID`, `GID` | Always `0` |
 | `SIZE` | Indexed size |
-| `ATIME`, `MTIME`, `CTIME`, `CRTIME` | Unix seconds, `0` if absent |
+| `ATIME`, `MTIME`, `CTIME`, `CRTIME` | Unix seconds (with `--fractions`, and a decimal part where there is one), `0` if absent |
 
 For NTFS entries that have `$FILE_NAME` times, a second line follows with ` ($FILE_NAME)` added to
 the name and all four times from `$FILE_NAME`. Indexes built before schema 6 lack `$FILE_NAME`

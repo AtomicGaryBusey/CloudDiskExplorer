@@ -333,3 +333,20 @@ def test_dynamic_dst_applies_each_years_own_rules(tmp_path, monkeypatch):
     plain = z.Zone("Eastern", "test", _windows={**zone._windows, "dynamic": None})
     assert plain.offset_at_utc(_ns(2006, 3, 20, 15, 0)) == -240                  # what the current rules alone said
     assert zone.offset_at_utc(_ns(2006, 3, 20, 15, 0)) == -300
+
+
+def test_timeline_fractions_and_the_deleted_marker(env, fat16, tmp_path):
+    """The cdexp MCP server's 2026-10-21 list (real-world round 3): the bodyfile lost the fractions of a second find
+    shows. --fractions writes them (FAT keeps creation times to 10 ms); whole seconds stay the default, as the Sleuth
+    Kit's fls writes them. Deleted entries carry " (deleted)", and the mode is the Sleuth Kit's (r/rrwxr-xr-x)."""
+    whole, parts = tmp_path / "whole.body", tmp_path / "parts.body"
+    cli.main(["timeline", str(fat16), "-o", str(whole)])
+    cli.main(["timeline", str(fat16), "--fractions", "-o", str(parts)])
+    plain = whole.read_text().splitlines()
+    fine = parts.read_text().splitlines()
+    assert len(plain) == len(fine) and not any("." in field for line in plain for field in line.split("|")[7:])
+    crtimes = [line.split("|")[10] for line in fine]
+    assert any("." in t for t in crtimes)                                         # 10 ms creation times
+    assert all(int(float(t)) == int(p.split("|")[10]) for t, p in zip(crtimes, plain))
+    assert any(line.split("|")[1].endswith(" (deleted)") for line in plain)
+    assert {line.split("|")[3] for line in plain} <= {"r/rrwxr-xr-x", "d/drwxr-xr-x", "l/lrwxrwxrwx"}

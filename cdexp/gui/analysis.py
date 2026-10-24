@@ -78,7 +78,7 @@ KINDS = {
     "execution": (None, {"sources": None, "format": "csv", "output": None}),
     "index-slack": (("ntfs", "refs"), {"path": "/", "all": False, "old_pages": False, "extract": None, "format": "csv",
                                        "output": None}),
-    "timeline": (None, {"no_deleted": False, "output": None}),
+    "timeline": (None, {"no_deleted": False, "fractions": False, "output": None}),
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
                     "label_a": None,
@@ -429,7 +429,7 @@ class Analyses:
             opts.update(path=text("path") or "/", all=bool(body.get("all")), old_pages=bool(body.get("old_pages")),
                         extract=folder("extract"))
         elif kind == "timeline":
-            opts["no_deleted"] = not body.get("deleted", True)
+            opts.update(no_deleted=not body.get("deleted", True), fractions=body.get("fractions") is True)
         elif kind == "collect":
             opts.update(target=strings("targets"), deleted=bool(body.get("deleted")),
                         no_streams=not body.get("streams", True), dry_run=bool(body.get("dry_run")),
