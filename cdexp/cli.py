@@ -312,6 +312,7 @@ def open_any(source: str, keys: dict | None = None):
             from . import aff, aff4, ewf, udif
 
             disk = _decrypted(disk, password, private_key)
+            _refuse_ad1(disk)
             if ewf.is_ewf(disk):
                 inner = _open_ewf(source, disk, nested=True)
             elif aff.is_aff(disk):
@@ -386,6 +387,8 @@ def open_any(source: str, keys: dict | None = None):
 
         if not found and aff4.is_aff4(disk):   # an AFF4 container (with the rest of a striped set beside it)
             return _open_aff4(source, disk, password=password, private_key=private_key)
+        if not found:
+            _refuse_ad1(disk)
     from . import udif, vhdset
 
     if vhdset.is_vhd_set(disk):   # a Hyper-V VHD Set: the disk is in the .avhdx it names, beside it
@@ -491,6 +494,16 @@ def _inner_segments(source: str) -> list[str]:
     finally:
         session.close()
     return found
+
+
+def _refuse_ad1(disk) -> None:
+    """An AD1 (FTK Imager's logical image) is refused by name, not opened as a raw disk (see ad1.py)."""
+    from . import ad1
+
+    reason = ad1.refusal(disk)
+    if reason:
+        disk.close()
+        raise SystemExit(f"AD1: {reason}")
 
 
 def _open_ewf(source: str, first, nested: bool = False):

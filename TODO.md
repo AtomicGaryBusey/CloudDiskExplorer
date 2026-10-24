@@ -451,7 +451,9 @@ Done 2026-10-15 (`cdexp/ewf.py`). Still open:
   reads them), and FTK Imager writes logical images as AD1, not L01, so logical evidence files still need real ones
   from EnCase.
 - AD1 (AccessData/Exterro "custom content image": FTK Imager's logical image of chosen files and folders; requested by
-  the owner 2026-10-24). Not read at all yet. Common because FTK Imager is free and widely used for file
+  the owner 2026-10-24). (Done 2026-10-24: recognized and refused by name, encrypted and later segments too,
+  `cdexp/ad1.py`; dissect.evidence's reader judged in docs/forensics/parser-sources.md, "AD1": hashes unchecked, no
+  cycle guards, times assumed UTC.) Not read yet. Common because FTK Imager is free and widely used for file
   collections. A logical format like AFF4-L: open it as one volume of its files, folders and recorded times, and check
   the hashes it records. Needs: a reader or a format description. dissect.evidence (AGPL-3.0, a dev dependency since 2026-10-24) has
   one, `dissect.evidence.ad1`, and AD1 decryption, `dissect.evidence.adcrypt`: judge them as its EWF reader was

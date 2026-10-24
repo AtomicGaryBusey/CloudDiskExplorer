@@ -80,3 +80,29 @@ EWF2 would each be worth offering to dissect.evidence; any pull request is the o
 dissect.evidence also has an **AD1** reader (`dissect.evidence.ad1`) and AD1 decryption (`dissect.evidence.adcrypt`):
 the first candidate for the AD1 backlog item, to be judged the same way (checksums, bounds, on real FTK Imager files)
 before it is taken.
+
+## AD1 (FTK Imager's logical images): refused by name; dissect.evidence's reader not taken yet (2026-10-24)
+
+cdexp recognizes an AD1 segment file (`ADSEGMENTEDFILE`) and an AD1 that FTK Imager encrypted (`ADCRYPT`), and
+refuses them by name with what the header says (segment N of M, version, the image's name): `cdexp/ad1.py`. Without
+it, an AD1 was opened as a raw disk with no file system found.
+
+dissect.evidence 3.13's `ad1` and `adcrypt` modules, judged as its EWF reader was:
+
+- **Reverse engineered, with unknown fields.** Its sources are FTK Imager itself and three community write-ups (pyad1,
+  AD1-tools, tmairi's post); several header fields are `unk`. AD1 version 3 is parsed with version 4's header layout
+  apart from the name's offset.
+- **Hashes recorded, never checked.** Each file's MD5 and SHA-1 are read (meta 0x5001, 0x5002) but nothing compares
+  them with the data read. cdexp would check them, as it checks AFF4-L's.
+- **No cycle or bounds guards.** The `next` and `child` chains of entries and metadata are followed until they reach
+  0, with no visited set: a loop in a damaged or hostile file never ends. `name_len` and `len` are taken as given.
+  Zlib chunks are decompressed with no output limit.
+- **Times.** `convert_ts` assumes AD1 times are UTC ("Assuming this is UTC"). Not established; it matters to every
+  timeline built on them. And `ctime` falls back to the modification time when the MFT change time is missing, so a
+  file shows a change time it does not record.
+- **ADCRYPT.** Passphrase (PBKDF2 over a hash of it, the key's HMAC checked) or certificate (RSA PKCS#1 v1.5). Not
+  checked against a real encrypted AD1.
+
+So, as for EWF: a reader of our own (or dissect's, with fixes sent upstream) checked against real FTK Imager
+output, with dissect as a cross-check. Blocked on test files: FTK Imager's download needs the owner to fill in
+Exterro's registration form.
