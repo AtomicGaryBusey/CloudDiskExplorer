@@ -1140,10 +1140,18 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
             present.pop(e.path, None)
     if not present:
         return 0
-    rows.append((LOG_ONLY_DIR, "/", LOG_ONLY_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
-    made = {LOG_ONLY_DIR}
+    # A real folder of that name at the root keeps it (the commit security review); the log's names go beside it
+    taken = {r[0] for r in rows if r[1] == "/"}
+    top, n = LOG_ONLY_DIR, 1
+    while top in taken:
+        n += 1
+        top = f"{LOG_ONLY_DIR} ({n})"
+    if top != LOG_ONLY_DIR:
+        log(f"  the volume has a folder {LOG_ONLY_DIR} of its own: the names only in the log are under {top}")
+    rows.append((top, "/", top[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
+    made = {top}
     for path, e in sorted(present.items()):
-        here = LOG_ONLY_DIR + (path if path.startswith("/") else "/" + path)
+        here = top + (path if path.startswith("/") else "/" + path)
         parent = here.rsplit("/", 1)[0]
         stack = []
         while parent not in made:               # the folders above it, as the log names them
@@ -1160,7 +1168,7 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
                      0 if e.is_dir else (e.size or 0), None, 0, times[0], times[1], times[2], times[3], None, None,
                      None))
         made.add(here)
-    log(f"  {len(present)} name(s) only in the metadata log (logged after the checkpoint), under {LOG_ONLY_DIR}")
+    log(f"  {len(present)} name(s) only in the metadata log (logged after the checkpoint), under {top}")
     return len(present)
 
 

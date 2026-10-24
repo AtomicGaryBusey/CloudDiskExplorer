@@ -20,9 +20,6 @@ WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
 
 
-LOG_ONLY_PREFIX = "/$LogOnly/"     # index.LOG_ONLY_DIR's entries
-
-
 class ContentsUnavailable(Exception):
     """The file's real contents are not readable (stored elsewhere, or in a format not supported)."""
 
@@ -137,7 +134,9 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
     `before_recall` reads a partly recalled deduplicated file as it was before it was last written to.
     """
     fs = volume.fs
-    if volume.fs_type == "refs" and str(entry["path"] or "").startswith(LOG_ONLY_PREFIX):
+    # A name only in the metadata log: the one kind of ReFS file the index has with no file ID (the commit security
+    # review: a path prefix alone would also refuse a real folder of that name)
+    if volume.fs_type == "refs" and entry["ref"] is None and entry["kind"] != "dir":
         raise ContentsUnavailable("only in ReFS's metadata log (logged after the checkpoint the volume is read from; "
                                   "Windows would replay it at its next mount): the log holds its name, times and size, "
                                   "not its data")

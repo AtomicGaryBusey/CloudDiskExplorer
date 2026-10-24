@@ -151,3 +151,24 @@ def test_names_only_in_the_log_are_listed_under_logonly(images, env, capsys):
     with pytest.raises(files.ContentsUnavailable, match="only in ReFS's metadata log"):
         files.open_entry(session.volume, row)
     session.close()
+
+
+def test_a_real_logonly_folder_keeps_its_name_and_its_files_open(monkeypatch):
+    """The commit security review: a volume's own /$LogOnly folder is not taken for the log's names (they go
+    beside it), and its files open as any do: only an entry with no file ID is a log-only one."""
+    import types as _types
+
+    from cdexp import files, index as index_mod
+
+    rows = [("/", None, "", "dir"), ("/$LogOnly", "/", "$LogOnly", "dir")]
+    event = _types.SimpleNamespace(action="create", path="/new.txt", old_path=None, is_dir=False, size=3,
+                                   times=None, in_checkpoint=False)
+    monkeypatch.setattr("cdexp.refs.mlog.timeline", lambda fs, paths: [event])
+    assert index_mod._refs_log_only(object(), {}, rows, lambda t: None, lambda m: None) == 1
+    assert ("/$LogOnly (2)", "/") == rows[2][:2] and rows[3][0] == "/$LogOnly (2)/new.txt"
+    volume = _types.SimpleNamespace(fs_type="refs", fs=None)
+    with pytest.raises(files.ContentsUnavailable, match="only in ReFS's metadata log"):
+        files.open_entry(volume, {"path": "/$LogOnly (2)/new.txt", "ref": None, "kind": "file"})
+    with pytest.raises(Exception) as other:                  # a real file under a real /$LogOnly: not refused so
+        files.open_entry(volume, {"path": "/$LogOnly/real.txt", "ref": 123, "kind": "file"})
+    assert "metadata log" not in str(other.value)
