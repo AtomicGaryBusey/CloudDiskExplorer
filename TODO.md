@@ -46,7 +46,7 @@ maintainer's (the project owner's) decision first.
   first cluster. Diff's moves, deleted entries, hashes, under/exclude and labels done 2026-10-21. The small items are done (2026-10-23: `$LogFile`'s plain
   reason and second restart page, `cat --ea` and EA hashes, the slack account, `timeline --fractions`, check-times'
   `records` check and no-log note; check-image ETA 2026-10-22; the index-slack legend dropped, its ask lost). Then artifact parsers: (Recycle Bin `$I` and INFO2 done: `recycle-bin`), (EVTX done 2026-10-22:
-  `evtx`; still to do: the Windows 11 fixture from make-evtx-windows.ps1, carving chunks from free space), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,
+  `evtx`; still to do: the Windows 11 fixture from make-evtx-windows.ps1; carving chunks from free space done 2026-10-23: `evtx --free`), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,
   RecentDocs, RunMRU, browser history (Chrome/Edge, Firefox, Safari; freelist and WAL), (`.evt` done 2026-10-23: read by `evtx`), (pcap done 2026-10-23: `pcap`, conversations and DNS, HTTP and TLS names; no reassembly, no file carving from streams). Then an
   unallocated-space view, keyword search (UTF-8, UTF-16LE) as a job, and signature carving as a job (offsets only,
   read through the raw route; kept backlogged by the owner on 2026-10-21 when the MCP server relayed it; see the carving item below).

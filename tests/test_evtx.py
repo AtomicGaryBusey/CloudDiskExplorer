@@ -253,3 +253,43 @@ def test_a_drivers_packet_is_decoded():
     assert evtx.io_packet(record(134, {"Binary": binary})) is None              # the error code is another event's
     assert evtx.io_packet(record(133, {"Binary": binary[:40]})) is None         # too short for a packet
     assert evtx.io_packet(record(133, {"Binary": "zz"})) is None and evtx.io_packet(record(133, {})) is None
+
+
+def test_chunks_are_carved_from_free_space(tmp_path, monkeypatch, capsys):
+    """evtx --free: TestLogX's chunk written into free clusters of an NTFS volume (as a deleted log's would be), with a
+    signature whose header is broken and one off a 4 KiB boundary beside it. Only the whole chunk's five records come
+    back, each saying where it was carved from."""
+    import gzip
+
+    from dissect.ntfs import NTFS
+
+    import fixturecopy
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    image = tmp_path / "ntfs.img"
+    with gzip.open(FIXTURES / "ntfs-meta.img.gz") as src, open(image, "wb") as dst:
+        fixturecopy.copyfileobj(src, dst)
+    chunk = DISSECT_LOG.read_bytes()[4096:4096 + evtx.CHUNK_SIZE]
+    with open(image, "r+b") as fh:
+        fs = NTFS(fh)
+        bitmap, cluster = fs.mft.get("$Bitmap").open().read(), fs.cluster_size
+        need = -(-evtx.CHUNK_SIZE // cluster) + 2
+        free = [c for c in range(len(bitmap) * 8 - need) if all(not bitmap[(c + i) >> 3] >> ((c + i) & 7) & 1
+                                                                 for i in range(need))]
+        start = free[len(free) // 2] * cluster
+        fh.seek(start)
+        fh.write(chunk)
+        fh.seek(start + evtx.CHUNK_SIZE)
+        fh.write(chunk[:200] + b"\xff" * 100)              # a chunk's start whose header fails its checksum
+        fh.seek(start + evtx.CHUNK_SIZE + 1000)
+        fh.write(chunk[:128])                              # a signature off a 4 KiB boundary: not a chunk's start
+    cli.main(["evtx", str(image), "--free", "--format", "json"])
+    captured = capsys.readouterr()
+    rows = [json.loads(line) for line in captured.out.splitlines()]
+    assert len(rows) == 5 and {r["file"] for r in rows} == {"(free space)"}
+    assert {r["recovered"] for r in rows} == {f"carved from free space: a chunk at volume byte {start}"}
+    assert {r["chunk"] for r in rows} == {start} and {r["provider"] for r in rows} == {"TestAppX"}
+    assert "1 chunk signature(s) in free space whose header fails its checksum" in captured.err
+    cli.main(["evtx", str(image), "--format", "json"])
+    assert capsys.readouterr().out == ""                    # without --free, free space is not read

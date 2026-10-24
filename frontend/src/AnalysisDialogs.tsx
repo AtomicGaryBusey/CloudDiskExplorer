@@ -326,6 +326,7 @@ export function AnalysisDialog({
   const [eventIds, setEventIds] = useState("");
   const [providers, setProviders] = useState("");
   const [byTime, setByTime] = useState(false);
+  const [carveFree, setCarveFree] = useState(false);
   const [historyKinds, setHistoryKinds] = useState<string[]>([]);
   const [bodies, setBodies] = useState(false);
   const [byContent, setByContent] = useState(false);
@@ -545,7 +546,7 @@ export function AnalysisDialog({
         if (ids.some((x) => !/^\d+$/.test(x) || Number(x) > 65535)) return "Event IDs are whole numbers from 0 to 65535.";
         return { ...withPaths(), ...(ids.length ? { ids: ids.map(Number) } : {}),
                  ...(lines(providers).length ? { providers: lines(providers) } : {}), ...times(),
-                 ...(byTime ? { sort: "time" } : {}) };
+                 ...(byTime ? { sort: "time" } : {}), ...(carveFree ? { free: true } : {}) };
       }
       case "browser-history":
         return { ...withPaths(), ...(historyKinds.length ? { kinds: historyKinds } : {}), ...times() };
@@ -880,6 +881,7 @@ export function AnalysisDialog({
                     </Field>
                   </div>
                   <Checkbox checked={byTime} onChange={(_, d) => setByTime(!!d.checked)} label="All rows by time, not each file in record order (--sort time)" />
+                  <Checkbox checked={carveFree} onChange={(_, d) => setCarveFree(!!d.checked)} label="Also carve chunks from free space, NTFS and ext (--free: reads all of it)" />
                 </>
               )}
               {kind === "browser-history" && (

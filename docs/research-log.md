@@ -1622,7 +1622,15 @@ UDP conversations, 40 HTTP requests, and 456 IP frames of 459. `pcap`'s default 
 not find this one; `find --type-mismatch` did, in 5 min 21 s over HTTP, by reading every file's first bytes, which
 is why the default does not.
 
-## 82. Open questions
+## 82. Event log chunks in free space (2026-10-23)
+
+`evtx --free` on the Data Leakage PC (a local EnCase image): 3,384 MiB of free space in 868 runs, searched in 174 s,
+gave 11 chunks whose headers pass their checksum, holding 507 records from 2015-03-22 14:35 to 03-25 14:47 UTC:
+System 181, WindowsSystemAssessmentTool/Operational 126, Bits-Client 65, Setup 36, WindowsUpdateClient 35, ReadyBoost
+24, Windows Firewall 17, Security 13. Several chunks fail their records' checksum and decode one record fewer than
+their record headers: written over in part. Which deleted or moved logs they came from is not worked out here.
+
+## 83. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key

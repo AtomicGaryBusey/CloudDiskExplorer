@@ -74,6 +74,36 @@ def ext_free_runs(layout, notes: list) -> list[tuple[int, int]]:
     return [(start, count) for start, count in runs]
 
 
+def ntfs_free_runs(volume, notes: list) -> tuple[list[tuple[int, int]], int]:
+    """(first cluster, count) of each run of free clusters in NTFS's $Bitmap, and the cluster size."""
+    fs = volume.fs
+    cluster = fs.cluster_size
+    bitmap = fs.mft.get("$Bitmap").open().read()
+    total = getattr(volume, "size", None)
+    clusters = min(len(bitmap) * 8, total // cluster) if total else len(bitmap) * 8
+    runs: list[list[int]] = []
+    bit = 0
+    while bit < clusters:
+        byte = bitmap[bit >> 3]
+        if bit & 7 == 0 and bit + 8 <= clusters and byte in (0x00, 0xFF):
+            if byte == 0:
+                if runs and runs[-1][0] + runs[-1][1] == bit:
+                    runs[-1][1] += 8
+                else:
+                    runs.append([bit, 8])
+            bit += 8
+            continue
+        if not byte >> (bit & 7) & 1:
+            if runs and runs[-1][0] + runs[-1][1] == bit:
+                runs[-1][1] += 1
+            else:
+                runs.append([bit, 1])
+        bit += 1
+    if len(bitmap) * 8 < clusters:
+        notes.append("$Bitmap is shorter than the volume: the clusters past it are not searched")
+    return [(start, count) for start, count in runs], cluster
+
+
 def compile_patterns(texts: list[str], hexes: list[str], ignore_case: bool) -> tuple[re.Pattern, dict, int]:
     """One regex for every pattern (a named group each), {group: (pattern, encoding)}, the longest pattern's length."""
     parts, names, longest = [], {}, 1

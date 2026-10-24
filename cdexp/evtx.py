@@ -153,33 +153,67 @@ def read(data: bytes, problems: list[str]):
             problems.append(f"chunk {number} (offset {start}): only {len(chunk)} of {CHUNK_SIZE} bytes (the file is "
                             f"cut short); its records are read as far as they go")
             chunk = chunk + bytes(CHUNK_SIZE - len(chunk))
-        free, records_crc = struct.unpack_from("<II", chunk, 48)
-        header_crc = struct.unpack_from("<I", chunk, 124)[0]
-        if zlib.crc32(chunk[:120] + chunk[128:CHUNK_HEADER]) != header_crc:
-            problems.append(f"chunk {number} (offset {start}): its header fails its checksum")
-        if not short and CHUNK_HEADER <= free <= CHUNK_SIZE and zlib.crc32(chunk[CHUNK_HEADER:free]) != records_crc:
-            problems.append(f"chunk {number} (offset {start}): its records fail their checksum")
-        seen = _record_headers(chunk, free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE)
-        decoded = 0
-        try:
-            for raw in ElfChnk(chunk).read():
-                rec = _record(raw, number)
-                if number >= header.chunks:
-                    rec.recovered = f"chunk {number}: past the {header.chunks} chunk(s) the file header counts"
-                elif rec.record is not None and header.next_record and rec.record >= header.next_record:
-                    rec.recovered = f"record number at or past the file header's next ({header.next_record})"
-                if rec.recovered:
-                    beyond_records += 1
-                decoded += 1
-                yield rec
-        except Exception as exc:   # dissect.eventlog stops a chunk at the first record it cannot decode
-            problems.append(f"chunk {number} (offset {start}): a record could not be decoded "
-                            f"({type(exc).__name__}); the chunk's later records are not read")
-        if decoded < seen:
-            problems.append(f"chunk {number} (offset {start}): {seen} record header(s), {decoded} record(s) decoded")
+        for rec in chunk_records(chunk, number, f"chunk {number} (offset {start})", problems, short):
+            if number >= header.chunks:
+                rec.recovered = f"chunk {number}: past the {header.chunks} chunk(s) the file header counts"
+            elif rec.record is not None and header.next_record and rec.record >= header.next_record:
+                rec.recovered = f"record number at or past the file header's next ({header.next_record})"
+            beyond_records += bool(rec.recovered)
+            yield rec
     if beyond_records:
         problems.append(f"{beyond_records} record(s) the file header does not account for (recovered from chunks "
                         f"written after it was last flushed); each says why in `recovered`")
+
+
+def header_sound(chunk: bytes) -> bool:
+    """Whether a 64 KiB chunk's header passes its checksum."""
+    return chunk[:8] == CHUNK_MAGIC and len(chunk) >= CHUNK_HEADER and \
+        zlib.crc32(chunk[:120] + chunk[128:CHUNK_HEADER]) == struct.unpack_from("<I", chunk, 124)[0]
+
+
+def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], short: bool = False):
+    """The records of one 64 KiB chunk, checked against its two checksums; what fails goes in `problems`."""
+    from dissect.eventlog.evtx import ElfChnk
+
+    free, records_crc = struct.unpack_from("<II", chunk, 48)
+    if not header_sound(chunk):
+        problems.append(f"{where}: its header fails its checksum")
+    if not short and CHUNK_HEADER <= free <= CHUNK_SIZE and zlib.crc32(chunk[CHUNK_HEADER:free]) != records_crc:
+        problems.append(f"{where}: its records fail their checksum")
+    seen = _record_headers(chunk, free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE)
+    decoded = 0
+    try:
+        for raw in ElfChnk(chunk).read():
+            decoded += 1
+            yield _record(raw, number)
+    except Exception as exc:   # dissect.eventlog stops a chunk at the first record it cannot decode
+        problems.append(f"{where}: a record could not be decoded ({type(exc).__name__}); the chunk's later records "
+                        f"are not read")
+    if decoded < seen:
+        problems.append(f"{where}: {seen} record header(s), {decoded} record(s) decoded")
+
+
+def carve(read_at, offsets, problems: list[str], max_chunks: int = 100_000):
+    """Records of the chunks at volume `offsets` (where a chunk header was found in free space), read with
+    `read_at(offset, length)`. A chunk counts only when its header passes its checksum: the signature alone is often
+    a fragment. Each record's `chunk` is the volume offset and `recovered` says where it was carved from."""
+    taken = bad = 0
+    for offset in offsets:
+        if taken >= max_chunks:
+            problems.append(f"more than {max_chunks} chunks carved: the rest not read")
+            return
+        chunk = read_at(offset, CHUNK_SIZE)
+        if not header_sound(chunk):
+            bad += 1
+            continue
+        taken += 1
+        short = len(chunk) < CHUNK_SIZE
+        chunk = chunk + bytes(CHUNK_SIZE - len(chunk))
+        for rec in chunk_records(chunk, offset, f"the chunk carved at volume byte {offset}", problems, short):
+            rec.recovered = f"carved from free space: a chunk at volume byte {offset}"
+            yield rec
+    if bad:
+        problems.append(f"{bad} chunk signature(s) in free space whose header fails its checksum: fragments, not read")
 
 
 def _record(raw, chunk: int) -> Record:

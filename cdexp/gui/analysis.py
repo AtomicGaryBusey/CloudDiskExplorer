@@ -55,7 +55,7 @@ KINDS = {
     "doc-meta": (None, {"path": None, "by_content": False, "recovered": False, "format": "csv", "output": None}),
     "text-logs": (None, {"path": None, "grep": None, "after": None, "before": None, "format": "csv", "output": None}),
     "evtx": (None, {"path": None, "ids": None, "providers": None, "after": None, "before": None, "sort": "record",
-                    "format": "csv", "output": None}),
+                    "free": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "format": "csv",
                                "output": None}),
     "mail": (None, {"path": None, "bodies": False, "format": "csv", "output": None}),
@@ -309,6 +309,7 @@ class Analyses:
             if body.get("sort", "record") not in ("record", "time"):
                 raise ApiError(400, 'sort must be "record" or "time"', "bad_request")
             opts["sort"] = body.get("sort", "record")
+            opts["free"] = body.get("free") is True
             for key in ("after", "before"):
                 try:
                     cli._when(text(key))

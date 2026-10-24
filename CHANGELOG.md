@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### evtx --free: chunks carved from free space
+- **Added:** `evtx --free` (and `free` in the GUI's API; feature `evtx-free`) also reads event log chunks left in
+  NTFS and ext free space, those whose header passes its checksum. 507 records on the Data Leakage PC.
+
 ### pcap: packet captures
 - **Added:** `pcap` reads pcap and pcapng captures (every one on the volume by default): one row per conversation,
   then the DNS questions and answers, HTTP requests' hosts and TLS server names in them. Checked against tshark on

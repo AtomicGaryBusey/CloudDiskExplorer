@@ -726,6 +726,44 @@ MAX_SORTED_EVENTS = 1_000_000   # records held to sort by time; past it they are
 MAX_SORTED_BYTES = 512 << 20     # and bytes of them (a record's data can be 64 KiB)
 
 
+EVTX_CHUNK_SIGNATURE = "456c6643686e6b00"      # "ElfChnk\0", in hex for freesearch
+
+
+def _carved_evtx(session, told: list, log):
+    """evtx --free: the records of event log chunks in the volume's free space (NTFS's $Bitmap, ext's block bitmaps).
+    A chunk is 64 KiB at a 4 KiB boundary of its file (after the 4 KiB file header), so on the volume it starts at a
+    multiple of 4 KiB, or of the cluster where clusters are smaller: a signature elsewhere is not a chunk's start."""
+    from . import evtx, freesearch
+
+    volume = session.volume
+    if volume.fs_type == "ntfs":
+        runs, unit = freesearch.ntfs_free_runs(volume, told)
+        fh = volume.fh
+    elif volume.fs_type == "ext":
+        fs, layout, notes = _ext_layout(session, "evtx --free")
+        runs, unit, fh = freesearch.ext_free_runs(layout, notes), layout.block_size, fs.fh
+        told.extend(notes)
+    else:
+        told.append(f"--free reads NTFS and ext free space; this volume is {volume.fs_type}")
+        return
+    step = min(unit, 4096)
+    regex, names, longest = freesearch.compile_patterns([], [EVTX_CHUNK_SIGNATURE], False)
+    place = getattr(volume, "offset", None) if getattr(volume, "is_contiguous", False) else None
+
+    def prefetch(pieces):
+        if place is not None and hasattr(session.disk, "prefetch_ranges"):
+            session.disk.prefetch_ranges([(place + offset, length) for offset, length in pieces])
+
+    log(f"--free: {sum(c for _, c in runs) * unit >> 20} MiB of free space to search for event log chunks")
+    offsets = (hit["offset"] for hit in freesearch.search(fh, runs, unit, regex, names, longest, prefetch, log,
+                                                          notes=told) if hit["offset"] % step == 0)
+
+    def read_at(offset, length):
+        fh.seek(offset)
+        return fh.read(length)
+    yield from evtx.carve(read_at, offsets, told)
+
+
 def run_evtx(session, opts, log) -> Result:
     """Windows event log records (evtx.py; evt.py for Windows NT to XP and Server 2003's .evt): each file named, or
     under each folder named, record by record, filtered by event ID, provider and time as it is read; damaged chunks
@@ -771,8 +809,8 @@ def run_evtx(session, opts, log) -> Result:
         held.sort(key=lambda pair: (pair[0] is None, pair[0] or 0))
         yield from (r for _, r in held)
 
-    def in_record_order():
-        """(time in ns, row) of each record shown, file by file in record order; the notes at the end."""
+    def sources():
+        """(name, records, problems told) of each log file, then of free space with --free."""
         for path, row in sorted(found.items()):
             if (row["size"] or 0) > evtx.MAX_EVTX:
                 problems.append(f"{cli._printable(path)}: {row['size']} bytes, larger than {evtx.MAX_EVTX}; not read")
@@ -783,7 +821,14 @@ def run_evtx(session, opts, log) -> Result:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
                 continue
             told = []
-            records = evt.read(data, told, evt.channel_of(path)) if evt.is_evt(data) else evtx.read(data, told)
+            yield path, (evt.read(data, told, evt.channel_of(path)) if evt.is_evt(data) else evtx.read(data, told)), told
+        if getattr(opts, "free", False):
+            told = []
+            yield "(free space)", _carved_evtx(session, told, log), told
+
+    def in_record_order():
+        """(time in ns, row) of each record shown, file by file in record order; the notes at the end."""
+        for path, records, told in sources():
             for rec in records:
                 counts["records"] += 1
                 counts["recovered"] += rec.recovered is not None

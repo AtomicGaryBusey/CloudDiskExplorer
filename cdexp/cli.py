@@ -5103,6 +5103,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--before", metavar="TIME", help="only records created before this ISO 8601 time")
     p.add_argument("--sort", choices=["record", "time"], default="record",
                    help="record: each file in record order (the default); time: all rows by time_created")
+    p.add_argument("--free", action="store_true",
+                   help="also carve event log chunks from the volume's free space (NTFS, ext): reads all of it")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

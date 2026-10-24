@@ -2016,7 +2016,7 @@ record on the same `line`.
 List the records of Windows event logs (`.evtx`, Windows Vista and later), filtered as they are read.
 
 ```
-cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--after TIME] [--before TIME] [--sort record|time] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--after TIME] [--before TIME] [--sort record|time] [--free] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 Each PATH is an `.evtx` file on the volume, or a folder for every `.evtx` file under it (any case, live files only);
@@ -2044,6 +2044,15 @@ read, whatever the file header says, and each chunk's header and records are che
   lost too: dissect.eventlog stops there), or fewer records decoded than the chunk's record headers chain through,
   is named in the notes, by chunk number and file offset, and reading carries on;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
+
+**Chunks in free space (`--free`).** A deleted log's chunks stay in the clusters it used until they are written
+over. `--free` also searches the volume's free space (NTFS's `$Bitmap`, ext's block bitmaps; other file systems are
+said to be not searched) for chunk headers on a 4 KiB boundary, where a chunk of a log file always starts, and reads
+each 64 KiB chunk whose header passes its checksum: a signature with a broken header is counted in a note as a
+fragment. The records are rows with `file` `(free space)`, `chunk` the chunk's volume offset, and `recovered` saying
+where it was carved from; a chunk partly written over fails its records' checksum and loses its later records, and
+the notes say so. It reads all of the free space: on the Data Leakage PC, 3,384 MiB in 174 s from a local image,
+giving 507 records in 11 chunks (System, Security, Setup and others, 2015-03-22 to 03-25).
 
 **Windows NT to XP and Server 2003 (`.evt`).** Those versions keep `AppEvent.Evt`, `SecEvent.Evt` and
 `SysEvent.Evt` with the hives, in `/Windows/System32/config`, which is read by default too (a note names only a
