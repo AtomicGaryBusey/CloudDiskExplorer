@@ -34,7 +34,7 @@ KINDS = {
                                         "ram_slack": False, "integrity": False, "json": False}),
     "check-disk": (None, {"extract": None, "extract_all": False, "json": False}),
     "check-image": (None, {"json": False}),
-    "check-archive": (("archive",), {"all": True, "json": False, "csv": False}),
+    "check-archive": (("archive",), {"all": True, "json": False, "csv": False, "path": None}),
     "check-times": (("ntfs", "apfs"), {"path": "/", "only": None, "history": False, "also": [], "json": False}),
     "journal": (("ntfs", "refs"), {"reason": None, "since": None, "until": None, "name": None, "ref": None, "rules": None,
                                    "under": None, "exclude": None, "keep_unresolved": False, "closes_only": False, "lifecycles": False,
@@ -221,6 +221,8 @@ class Analyses:
             opts["integrity"] = bool(body.get("integrity"))
         elif kind == "check-disk":
             opts.update(extract=folder("extract"), extract_all=bool(body.get("extract_all")))
+        elif kind == "check-archive":
+            opts.update(path=text("path"), all=bool(body.get("all", True)))   # path: an archive file in the volume
         elif kind == "check-times":
             also = strings("also") or []
             saved = cli._load_sources()
@@ -498,7 +500,8 @@ class Analyses:
         else:   # a volume the partition table does not list (at:OFFSET): its file system as opened
             with state.fs_lock:
                 fs_type = state.open_volume().fs_type
-        if allowed and fs_type not in allowed:
+        if allowed and fs_type not in allowed and not (kind == "check-archive" and isinstance(body, dict)
+                                                       and body.get("path")):   # an archive file in any volume
             names = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS", "fat": "FAT", "udf": "UDF"}
             raise ApiError(400, f"{kind} works on {' and '.join(names[f] for f in allowed)} volumes only", "bad_request")
         if not state.is_indexed() or self.app.index_running(state):

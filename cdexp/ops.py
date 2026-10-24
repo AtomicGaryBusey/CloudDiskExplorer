@@ -4827,10 +4827,34 @@ def run_check_archive(session, opts, log) -> Result:
     """Every member read and checked against what the archive recorded (see cdexp/archive/check.py)."""
     from .archive.check import check
 
-    if session.volume.fs_type != "archive":
-        raise SystemExit("check-archive works on archives only (a zip, tar, 7z, cab, RAR, .gz, ... opened as a disk)")
-    fs = session.volume.fs
-    summary = {"archive": fs.describe(), "counts": {}}
+    path = getattr(opts, "path", None)
+    if path:
+        # An archive stored as a file inside the volume (a zip in a user's Downloads): opened through the index and
+        # read where it lies, its members checked as an archive opened as a disk is (the cdexp MCP server's round 19)
+        from . import files
+        from .archive import ArchiveError, open_archive
+
+        found = [r for r in session.index.lookup_all(path, case_insensitive=session.case_insensitive)
+                 if not r["deleted"]] or session.index.lookup_all(path, case_insensitive=session.case_insensitive)
+        row = found[0] if found else None
+        if row is None:
+            raise SystemExit(f"not found: {cli._printable(path)}")
+        if row["kind"] != "file":
+            raise SystemExit(f"{cli._printable(path)} is a {row['kind']}, not an archive file")
+        try:
+            fh, _, _ = files.open_entry(session.volume, row)
+            fs = open_archive(fh, name_hint=row["name"])
+        except ArchiveError as exc:
+            raise SystemExit(f"{cli._printable(path)}: not an archive this reads ({exc})")
+        except (files.ContentsUnavailable, OSError, ValueError) as exc:
+            raise SystemExit(f"{cli._printable(path)}: not read ({exc})")
+        where = f"{cli._printable(path)} in volume {session.volume.label}: "
+    elif session.volume.fs_type != "archive":
+        raise SystemExit("check-archive works on archives only (a zip, tar, 7z, cab, RAR, .gz, ... opened as a disk), "
+                         "or on an archive file inside a volume named with --path")
+    else:
+        fs, where = session.volume.fs, ""
+    summary = {"archive": where + fs.describe(), "counts": {}}
     show_all = bool(getattr(opts, "all", False))
 
     def rows():

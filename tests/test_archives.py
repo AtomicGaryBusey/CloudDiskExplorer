@@ -1104,3 +1104,50 @@ def test_zip_member_times_say_where_they_come_from():
     assert (found["ux.txt"].mtime, found["ux.txt"].atime) == (1427190000 * 10 ** 9, 1427200000 * 10 ** 9)
     assert found["ux.txt"].info["time"] == "UTC (the Info-ZIP Unix extra field, 0x5855)"
     assert "1 member time(s) MS-DOS only" in fs.describe()
+
+
+def test_check_archive_on_an_archive_file_inside_a_volume(env, tmp_path, capsys):  # noqa: F811
+    """The cdexp MCP server's round 19: check-archive --path checks a zip stored as a file in a volume (here the
+    volume of an archive opened as the disk: a zip inside a zip), read where it lies; a damaged member is found."""
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as z:
+        z.writestr("a.txt", "hello\n" * 100)
+        z.writestr("b.bin", bytes(range(256)) * 40)
+    good = inner.getvalue()
+    bad = bytearray(good)
+    at = good.find(bytes(range(256)))
+    bad[at + 10] ^= 0xFF                                   # b.bin's stored bytes, its CRC-32 now wrong
+    outer = tmp_path / "outer.zip"
+    with zipfile.ZipFile(outer, "w", compression=zipfile.ZIP_STORED) as z:
+        z.writestr("docs/good.zip", good)
+        z.writestr("docs/bad.zip", bytes(bad))
+        z.writestr("docs/readme.txt", "not an archive")
+    cli.main(["check-archive", str(outer), "--path", "/docs/good.zip", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["counts"] == {"ok": 2} and report["archive"].startswith("/docs/good.zip in volume 0: zip archive")
+    with pytest.raises(SystemExit, match="1 member"):
+        cli.main(["check-archive", str(outer), "--path", "/docs/bad.zip"])
+    assert "[bad] /b.bin" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="not an archive this reads"):
+        cli.main(["check-archive", str(outer), "--path", "/docs/readme.txt"])
+    with pytest.raises(SystemExit, match="not found"):
+        cli.main(["check-archive", str(outer), "--path", "/docs/none.zip"])
+
+
+def test_gui_check_archive_with_a_path(env, server, tmp_path):  # noqa: F811
+    """The analysis route takes `path` too (an archive file in the volume), and says which file it checked."""
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as z:
+        z.writestr("a.txt", "hello\n")
+    outer = tmp_path / "outer.zip"
+    with zipfile.ZipFile(outer, "w") as z:
+        z.writestr("in/inner.zip", inner.getvalue())
+    server.json("POST", "/api/disks", {"name": "nest", "url": str(outer)}, expect=201)
+    job = server.json("POST", "/api/disks/nest/volumes/0/index", {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    job = server.json("POST", "/api/disks/nest/volumes/0/analysis/check-archive", {"path": "/in/inner.zip"},
+                      expect=202)["job"]
+    done = server.wait_job(job["id"])
+    assert done["status"] == "done" and done["message"].startswith("1 row(s)")
+    result = server.json("GET", f"/api/jobs/{job['id']}/result?offset=0&limit=5")
+    assert result["summary"]["archive"].startswith("/in/inner.zip in volume 0:")

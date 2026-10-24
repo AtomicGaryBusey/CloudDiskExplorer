@@ -209,7 +209,7 @@ maintainer's (the project owner's) decision first.
   drive_type is the LNK's own VolumeID value (DRIVE_FIXED for all four "Authorized USB" shortcuts, one checked by hand in its
   bytes; a note says so); browser-history's 43 rows were a weekly MSHist file's, `database` already named it, and they now get UTC
   times from the zone of record; an optical disc's E01 drive fields are labelled the reading drive's. Also seen: RM#2's
-  E01 media type is 0x11, which MEDIA_TYPES does not name (shown "media type 0x11"; libewf's list to check). 6. check-archive takes no path, and zips inside an inner disk can't be listed (a member listing by path,
+  E01 media type is 0x11, which MEDIA_TYPES does not name (shown "media type 0x11"; libewf's list to check). 6. (done 2026-10-24: check-archive --path, API `path`) check-archive takes no path, and zips inside an inner disk can't be listed (a member listing by path,
   without inflating, would do; see open-inner on an inner disk); 7. small: (done 2026-10-23: `packages`) a Linux installed-package
   list (dpkg status, rpm database), doc-meta for PDFs (done 2026-10-23), stat's UDF extents.
 - **The MCP server's real-world round 18 (2026-10-23; the first with full transcripts, every claim checked against

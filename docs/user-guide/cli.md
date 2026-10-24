@@ -2915,8 +2915,12 @@ Read every member of an archive and check it against what the archive recorded a
 in full (and, from a remote source, downloaded).
 
 ```
-cdexp check-archive [-v LABEL] [--json | --csv] [--all] DISK
+cdexp check-archive [-v LABEL] [--json | --csv] [--all] [--path PATH] DISK
 ```
+
+The archive is the disk itself (a zip, 7z, ... opened as a source), or, with `--path`, an archive file inside the
+volume (`-v`): a zip in a user's Downloads, read where it lies through the index, without copying it out. The
+report names it (`/Users/x/Downloads/a.zip in volume 2: zip archive, ...`).
 
 | Format | Checked against | When it cannot be checked |
 |---|---|---|
