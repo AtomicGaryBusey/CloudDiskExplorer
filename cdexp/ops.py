@@ -453,7 +453,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "data_offset": fatdeleted.cluster_offset(fs, entry.cluster) if entry.cluster else None,
                        "contents": f"directory: its entries are the rows of orphan@{entry.cluster}"
                        if entry.is_directory() and entry.cluster in orphans else recovery["contents"],
-                       "name_from": recovery["name_from"],
+                       "name_from": recovery["name_from"] + (f"; in {recovery['read_in']}" if entry.continued else ""),
                        # FAT's local times, no zone recorded: no Z, so no timeline reads them as UTC
                        "created": cli._time_local(_time(entry, "ctime")),
                        "modified": cli._time_local(_time(entry, "mtime")),
@@ -477,6 +477,11 @@ def run_fat_orphans(session, opts, log) -> Result:
                 f"entries: what a quick format leaves (new FATs and an empty root over the old data). Deleting the "
                 f"files would have left their entries in the root, marked deleted. Consistent with the volume "
                 f"reformatted, not proof (a root and FATs rewritten some other way would look alike)")
+        if stats.get("continued"):
+            result.notes.append(f"{stats['continued']} orphaned directories fill their first cluster: the free clusters "
+                                f"after each that look like a directory's middle (past at most "
+                                f"{fatdeleted.MAX_GAP} of something else) were read as its next; its FAT chain was "
+                                f"freed, so that is an assumption, and their rows say so in name_from")
         result.summary.update(orphaned_directories=len(found), free_clusters=stats.get("free"),
                               free_clusters_read=stats.get("checked"), directories_found=len(scanned),
                               directories_reachable=len(scanned) - len(found), fsinfo_free_clusters=fsinfo,
@@ -510,7 +515,7 @@ def run_fat_orphans(session, opts, log) -> Result:
             result.notes.append(f"the second FAT differs from the first in {stats['copies_differ']} entries (the "
                                 f"search goes by the first)")
         result.notes.append(f"{len(found)} orphaned directories (deleted, and named by no directory still on the "
-                            f"volume); each is read from its first cluster only, as its FAT chain was freed. An "
+                            f"volume); each is read from its first cluster, and on from it when that is full (its FAT chain was freed: see the note on that). An "
                             f"orphan's own name and times were in its parent's entry for it: another orphan that "
                             f"lists it gives them, in its entry's row there (whose contents names the orphan@CLUSTER its "
                             f"own entries are under; it has no row of its own), else they are lost and `path` says "

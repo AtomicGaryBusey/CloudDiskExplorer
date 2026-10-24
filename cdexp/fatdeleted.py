@@ -138,6 +138,8 @@ class Deleted:
 
         self.fs, self.offset = fs, offset
         self.attributes = slot[11]
+        self.continued = None          # the cluster it was read in, when past its directory's first
+        self.skipped = 0               # clusters of something else passed over to reach it
         lead = (name["first_char"] or "?").encode("cp437", "replace")[:1]     # "?" when the first character is lost
         self.short_name = _short_text(lead + slot[1:11], slot[12])
         self.filename = self.name = name["long_name"] or self.short_name
@@ -188,6 +190,11 @@ class Deleted:
         found = {"name_from": NAME_FROM_LONG if self._name["long_name"] else NAME_FROM_SHORT,
                  "long_name": self._name["long_name_status"], "first_char": self._name["first_char_status"],
                  "cluster": self.cluster, "contents": self.contents()}
+        if self.continued:
+            found["read_in"] = (f"cluster {self.continued}, read as its directory's next: the directory's chain was "
+                                f"freed, so this is an assumption"
+                                + (f" (past {self.skipped} cluster(s) of something else)" if self.skipped else
+                                   " (contiguous)"))
         if len(self.candidates) > 1:
             found["cluster_candidates"] = self.candidates[:16]
             found["cluster_from"] = self.cluster_from or ("unknown: its high 16 bits are 0, as Windows leaves them "
@@ -202,10 +209,7 @@ class Deleted:
         cluster is free and still begins with "." naming it (anything else there now belongs to something else)."""
         if not self.is_directory() or self.cluster is None or not _dot_names(self.fs, self.cluster):
             return
-        start = cluster_offset(self.fs, self.cluster)
-        self.fs.fh.seek(start)
-        data = self.fs.fh.read(self.fs.cluster_size)
-        yield from scan(self.fs, data, lambda position: start + position, everything=True)
+        yield from directory_entries(self.fs, self.cluster)
 
 
 def contents_state(fs, candidates: list[int], size: int) -> str:
@@ -379,6 +383,93 @@ def fsinfo_free(fs) -> int | None:
     return None if free == 0xFFFFFFFF else free
 
 
+MAX_CONTINUATION = MAX_DIRECTORY        # bytes of a deleted directory read past its first cluster
+
+
+def _plausible(slot: bytes) -> bool:
+    """Whether 32 bytes could be a directory entry: a deleted, long-name or 8.3 one with sane attributes."""
+    first, attributes = slot[0], slot[11]
+    if attributes == ATTR_LONG_NAME:
+        return first == DELETED or 1 <= first & 0x3F <= 20
+    if attributes & 0xC0:
+        return False
+    return (first in (DELETED, 0x05) or first in VALID_FIRST) and all(b >= 0x20 for b in slot[1:11])
+
+
+MAX_GAP = 8          # clusters of something else skipped between a deleted directory's clusters
+CONTINUATION_BUDGET = 1 << 16   # clusters looked at past first clusters, per volume: crafted orphans cannot multiply it
+
+
+def _directory_like(fs, at: int) -> tuple[bool, bool]:
+    """(whether free cluster `at` looks like the middle of a directory, whether it ends one): its slots are directory
+    entries up to an end mark, and it does not begin a directory of its own."""
+    size = fs.cluster_size
+    if not cluster_is_free(fs, at):
+        return False, False
+    fs.fh.seek(cluster_offset(fs, at))
+    data = fs.fh.read(size)
+    if len(data) < size or data[:2] == b". ":
+        return False, False
+    used = []
+    for i in range(0, size, 32):
+        if data[i] == 0:
+            break
+        used.append(data[i:i + 32])
+    if not used or sum(map(_plausible, used)) < 0.9 * len(used):
+        return False, False
+    return True, len(used) * 32 < size
+
+
+def continuation(fs, cluster: int, first: bytes):
+    """(cluster, clusters skipped before it) of each cluster after a deleted directory's first one that seems to
+    continue it, while the one before is full of entries (no end mark). Its FAT chain was freed, so the next free
+    cluster that looks like a directory's middle (directory_like) is taken, past at most MAX_GAP clusters of
+    something else: Windows writes a file's data between a growing directory's clusters (winorph-long.vhd: 6, then
+    8 to 12, with a file's data in 7). An assumption, said so where its entries are given."""
+    size, at = fs.cluster_size, cluster
+    if len(first) < size or any(first[i] == 0 for i in range(0, size, 32)):
+        return
+    if not hasattr(fs, "cdexp_continuation_left"):
+        fs.cdexp_continuation_left = CONTINUATION_BUDGET
+    while (at - cluster + 1) * size < MAX_CONTINUATION:
+        for gap in range(MAX_GAP + 1):
+            if fs.cdexp_continuation_left <= 0:
+                return
+            fs.cdexp_continuation_left -= 1
+            like, ends = _directory_like(fs, at + 1 + gap)
+            if like:
+                break
+        else:
+            return
+        at += 1 + gap
+        yield at, gap
+        if ends:
+            return
+
+
+def directory_entries(fs, cluster: int):
+    """(entry, volume offset) of a deleted directory's entries, from its first cluster and the clusters that seem to
+    continue it (continuation): an entry past the first cluster has `continued`, the cluster it was read in."""
+    size = fs.cluster_size
+    start = cluster_offset(fs, cluster)
+    fs.fh.seek(start)
+    data = fs.fh.read(size)
+    clusters, skipped = [cluster], {}
+    for more, gap in continuation(fs, cluster, data):
+        clusters.append(more)
+        skipped[more] = gap
+        fs.fh.seek(cluster_offset(fs, more))
+        data += fs.fh.read(size)
+
+    def offset_of(position):
+        return cluster_offset(fs, clusters[position // size]) + position % size
+    for entry, offset in scan(fs, data, offset_of, everything=True):
+        if not cluster_offset(fs, cluster) <= offset < cluster_offset(fs, cluster) + size:
+            entry.continued = next(c for c in clusters if cluster_offset(fs, c) <= offset < cluster_offset(fs, c) + size)
+            entry.skipped = sum(skipped.get(c, 0) for c in clusters if c <= entry.continued)
+        yield entry, offset
+
+
 def orphan_scan(fs, volume_offset: int | None, prefetch, log, stats: dict | None = None):
     """(cluster, ".." cluster, entries) of every free cluster that begins with a directory's "." entry naming it:
     the first cluster of a deleted directory. `entries` are (Deleted, offset) as `scan` gives them. `prefetch`
@@ -404,10 +495,10 @@ def orphan_scan(fs, volume_offset: int | None, prefetch, log, stats: dict | None
                     (struct.unpack_from("<H", head, 20)[0] << 16 | struct.unpack_from("<H", head, 26)[0]) != c:
                 continue
             parent = struct.unpack_from("<H", head, 52)[0] << 16 | struct.unpack_from("<H", head, 58)[0]
-            fs.fh.seek(start)
-            data = fs.fh.read(fs.cluster_size)
             found += 1
-            yield c, parent, list(scan(fs, data, lambda position, start=start: start + position, everything=True))
+            entries = list(directory_entries(fs, c))
+            stats["continued"] = stats.get("continued", 0) + any(e.continued for e, _ in entries)
+            yield c, parent, entries
         checked += len(pending)
         stats["checked"] = checked
         log(f"checked {checked} of {total} free clusters, {found} directories found")

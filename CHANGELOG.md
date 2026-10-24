@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### FAT: deleted directories past their first cluster
+- **Added:** a deleted or orphaned directory whose first cluster is full is read on into the free clusters that look
+  like its middle, past short gaps of other data, as Windows lays a growing directory out; each entry read so says it
+  rests on that assumption. A Windows 11 folder of 21 files is read whole (3 were listed).
+
 ### pcap: Ethernet addresses, user agents, captures with no extension
 - **Added:** `source_mac`, `destination_mac` and `user_agents` columns; with no path, files with no extension are
   checked for a capture's signature too (the Hacking Case's `interception` is found by default). Feature

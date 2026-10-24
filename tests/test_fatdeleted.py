@@ -370,3 +370,77 @@ def test_a_quick_format_is_said_where_the_root_holds_nothing(env, windows, tmp_p
         fh.write(bytes(root_entries * 32))               # an empty root
     said = err(copy)
     assert "what a quick format leaves" in said and "Consistent with the volume reformatted, not proof" in said
+
+
+@pytest.fixture(scope="module")
+def long_folder(tmp_path_factory):
+    """winorph-long.vhd (make-fat-orphan-long-windows.ps1): Windows 11 deleted "Parent folder", whose "Child folder"
+    held 20 empty files with long names and one with contents: 64 entries in clusters 6 and 8 to 12 of 512 bytes,
+    with p.txt's data in cluster 7 between them."""
+    import lzma
+
+    path = tmp_path_factory.mktemp("fatlong") / "winorph-long.vhd"
+    path.write_bytes(lzma.decompress((FIXTURES / "fat-orphan-long-windows.vhd.xz").read_bytes()))
+    return path
+
+
+def test_a_deleted_directory_past_its_first_cluster(env, long_folder, capsysbinary):
+    """TODO: directories past their first cluster. The child's later clusters are found as the free clusters that
+    look like a directory's middle, past cluster 7 (a file's data), and each entry from them says so."""
+    cli.main(["find", str(long_folder), "*"])
+    listed = [line for line in _out(capsysbinary).splitlines() if "/Parent folder/Child folder/" in line]
+    assert len(listed) == 21 and any("a long file name number 20.txt" in line for line in listed)
+    cli.main(["stat", str(long_folder), "/Parent folder/Child folder/the last one, with contents.txt"])
+    said = _out(capsysbinary)
+    assert "cluster 12, read as its directory's next" in said and "past 1 cluster(s) of something else" in said
+    cli.main(["cat", str(long_folder), "/Parent folder/Child folder/the last one, with contents.txt"])
+    assert capsysbinary.readouterr().out == b"the last secret"
+    cli.main(["stat", str(long_folder), "/Parent folder/Child folder/a long file name number 01.txt"])
+    assert "entry read in" not in _out(capsysbinary)                       # in the first cluster: nothing assumed
+
+
+def test_an_orphan_past_its_first_cluster(env, long_folder, tmp_path, capsysbinary):
+    """The same folder as an orphan: the parent's cluster (5) no longer begins with "." (written over), so nothing
+    names the child; fat-orphans reads its 21 entries through the same continuation."""
+    import shutil
+
+    from cdexp.disk import volumes
+
+    copy = tmp_path / "orphaned.vhd"
+    shutil.copyfile(long_folder, copy)
+    disk = cli.open_any(str(copy))
+    try:
+        volume = next(v for v in volumes(disk) if v.fs_type == "fat")
+        base, parent = volume.offset, fatdeleted.cluster_offset(volume.fs, 5)
+    finally:
+        disk.close()
+    with open(copy, "r+b") as fh:
+        fh.seek(base + parent)
+        fh.write(b"X" * 64)
+    cli.main(["fat-orphans", "--format", "json", str(copy)])
+    captured = capsysbinary.readouterr()
+    rows = [json.loads(line) for line in captured.out.decode().splitlines()]
+    files = [r for r in rows if r["name"]]
+    assert len(files) == 21 and {r["directory"] for r in files} == {"orphan@6"}
+    later = [r for r in files if "read as its directory's next" in r["name_from"]]
+    assert len(later) == 18 and all("past 1 cluster(s) of something else" in r["name_from"] for r in later)
+    assert "orphaned directories fill their first cluster" in captured.err.decode()
+
+
+def test_the_continuation_is_budgeted_for_the_volume(long_folder, monkeypatch):
+    """Clusters looked at past directories' first clusters are capped per volume, so a crafted volume of many full
+    first clusters cannot make the scan read MAX_GAP clusters for each of them without end."""
+    from cdexp.disk import volumes
+
+    disk = cli.open_any(str(long_folder))
+    try:
+        fs = next(v for v in volumes(disk) if v.fs_type == "fat").fs
+        monkeypatch.setattr(fatdeleted, "CONTINUATION_BUDGET", 3)
+        looked = []
+        real = fatdeleted._directory_like
+        monkeypatch.setattr(fatdeleted, "_directory_like", lambda fs, at: looked.append(at) or real(fs, at))
+        for _ in range(4):
+            list(fatdeleted.directory_entries(fs, 6))
+        assert len(looked) == 3
+    finally:
+        disk.close()

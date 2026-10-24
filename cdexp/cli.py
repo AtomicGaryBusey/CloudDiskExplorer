@@ -1834,6 +1834,8 @@ def cmd_stat(args):
         fields.append(("8.3 name", f"{_ntfs_extra(row).get('fat_short')} (first character "
                                    f"{recovered.get('first_char', '?')})"))
         fields.append(("name from", f"{recovered['name_from']}; long name entries: {recovered.get('long_name', '?')}"))
+        if recovered.get("read_in"):
+            fields.append(("entry read in", recovered["read_in"]))
         if "cluster_candidates" in recovered:
             shown = ", ".join(map(str, recovered["cluster_candidates"]))
             fields.append(("first cluster", f"{recovered['cluster'] if recovered['cluster'] is not None else '?'} "

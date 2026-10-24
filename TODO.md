@@ -47,8 +47,8 @@ maintainer's (the project owner's) decision first.
   (2026-10-21; unlocking an encrypted volume found at an offset is not done), volume metadata (`volinfo`, nine
   file systems; NTFS's serial checked only against the boot sector's bytes, not yet against Windows' own `vol`).
   Deleted FAT entries, orphaned FAT directories (`fat-orphans`) and UDF deleted FIDs (already listed) done
-  2026-10-21; lost directories in allocated clusters (chkdsk's FOUND.000) done 2026-10-24 (`check-volume`'s `lost-directory`); not done: directories past their
-  first cluster. Diff's moves, deleted entries, hashes, under/exclude and labels done 2026-10-21. The small items are done (2026-10-23: `$LogFile`'s plain
+  2026-10-21; lost directories in allocated clusters (chkdsk's FOUND.000) done 2026-10-24 (`check-volume`'s `lost-directory`); directories past their first cluster done 2026-10-24 (the free directory-like clusters after a full first
+  one, past short gaps; an assumption, said per entry). Diff's moves, deleted entries, hashes, under/exclude and labels done 2026-10-21. The small items are done (2026-10-23: `$LogFile`'s plain
   reason and second restart page, `cat --ea` and EA hashes, the slack account, `timeline --fractions`, check-times'
   `records` check and no-log note; check-image ETA 2026-10-22; the index-slack legend dropped, its ask lost). Then artifact parsers: (Recycle Bin `$I` and INFO2 done: `recycle-bin`), (EVTX done 2026-10-22:
   `evtx`; the Windows 11 fixture from make-evtx-windows.ps1 made 2026-10-24 (19 tests pass with it; each event's time checked against the clock the script read, evtx-windows.json) but **not committed: its events name the VM's computer, ALEXHARMONFF99; the owner to say whether it may go in the repository** (kept in tests/fixtures/ on the Mac, untracked); carving chunks from free space done 2026-10-23: `evtx --free`), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,

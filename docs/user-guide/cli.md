@@ -3194,7 +3194,12 @@ directory `..` names when the volume still knows it (the root, a live directory,
 another orphan (`orphan@N`), or the bare cluster number.
 
 It reads the first 64 bytes of every free cluster (in batches, with progress), which on a large remote volume means
-reading across all of its free space; only the first cluster of each directory is read. In the GUI it is
+reading across all of its free space. A deleted directory's FAT chain was freed, so where its first cluster is full of
+entries, the free clusters after it that look like a directory's middle (entries up to an end mark, not a new
+directory's `.`) are read as its next, past at most 8 clusters of something else: Windows writes files' data between
+a growing directory's clusters (a Windows 11 test folder sat in clusters 6, then 8 to 12, with a file's data in 7).
+That is an assumption, and every entry read that way says so (`name_from` here; `entry read in` in `stat`, for the
+deleted entries the index lists too); clusters looked at that way are capped at 65,536 per volume. In the GUI it is
 **Analyze > Orphaned directories…**. Lost directories whose clusters are still allocated (what chkdsk turns into
 `FOUND.000`) are `check-volume`'s `lost-directory` findings.
 
