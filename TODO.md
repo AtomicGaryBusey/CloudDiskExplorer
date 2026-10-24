@@ -80,7 +80,7 @@ maintainer's (the project owner's) decision first.
   Outlook items only Windows Search's index holds, so agents run search-index (Q42-46 unreached). 2. clock-changes: flag
   logons and shutdowns within a large jump's window. 3. (the MCP server's own cell cut: its agent saw only an earlier occupant's name; likely_from and the later
   names were cut; nothing here) ext-deleted likely_name still wrong in some cases. 4. timezone `earlier`: bound when the change happened (the key's write time, events 6013
-  or Kernel-General 1). 5. decode cdrom event 133's data. Also: journal `--name` to take several names.
+  or Kernel-General 1). 5. decode cdrom event 133's data. Also: (done 2026-10-23) journal `--name` to take several names.
 - **The MCP server's real-world round 26 (2026-10-23; 6 of 6 succeeded, no hallucinations, no leaks; DL PC in 216 s;
   agents took 1 of 6 ready-made next calls, the cdrom evtx one; google-drive run unprompted; timezone's `earlier`
   gave W10 Pacific).** Ranked: 1. (done 2026-10-23, e14c879: a move's side A is A's live copy; "not on side A: made

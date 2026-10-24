@@ -2780,7 +2780,7 @@ in a deleted directory.
 
 ```
 cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,NAME] ...]
-              [--since TIME] [--until TIME] [--name GLOB] [--ref SEGMENT[-SEQUENCE]] [--under PATH]
+              [--since TIME] [--until TIME] [--name GLOB ...] [--ref SEGMENT[-SEQUENCE]] [--under PATH]
               [--keep-unresolved] [--exclude PATTERN ...] [--closes-only]
               [--rules FILE|default] [--summary] DISK
 ```
@@ -2791,7 +2791,7 @@ cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,
 | `-o FILE` | Write to FILE instead of stdout |
 | `--reason NAME` | Only records with any of these reasons: `FILE_CREATE`, `FILE_DELETE`, `RENAME_OLD_NAME`, `RENAME_NEW_NAME`, `DATA_OVERWRITE`, `DATA_EXTEND`, `DATA_TRUNCATION`, `BASIC_INFO_CHANGE`, `SECURITY_CHANGE`, `STREAM_CHANGE`, `CLOSE`, ... (the `USN_REASON_` prefix is optional). Repeatable, or comma-separated |
 | `--since`, `--until` | Only records in this time range (ISO 8601; UTC unless the time says otherwise) |
-| `--name GLOB` | Only records whose name matches (`*` and `?`; any case) |
+| `--name GLOB` | Only records whose name matches (`*` and `?`; any case); repeatable, any of them (the API's `name` takes a string or a list) |
 | `--ref SEGMENT[-SEQUENCE]` | Only records of this MFT segment, or of files in it; `SEGMENT-SEQUENCE` as the `file` column shows it (`223154-6`) for that one file, not every file that reused the segment |
 | `--under PATH` | Only records whose reconstructed path is inside this folder (any case); a record the journal and the volume can no longer place (its path starts with `<parent N-S>`) is left out, and a note says so |
 | `--keep-unresolved` | With `--under`: keep those records too, as they may be inside the folder (a deleted folder's files often are) |

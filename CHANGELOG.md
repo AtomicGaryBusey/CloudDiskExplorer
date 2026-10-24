@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### journal: several names in one call
+- **Added:** `--name` is repeatable (any of the globs), and the API's `name` takes a list (the cdexp MCP server's
+  round 27).
+
 ### mail: messages only Windows Search's index holds
 - **Added:** where the volume holds Outlook stores and Windows Search's index, a note counts the indexed Outlook
   messages that match none listed (`summary.indexed_only`), pointing to `search-index` (the cdexp MCP server's
