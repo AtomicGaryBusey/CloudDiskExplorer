@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### find: --changed-after/--changed-before
+- **Added:** `find` filters on the change time (the inode change time, the MFT entry's modified time: what a
+  timestamp forger who sets the other times often leaves), in the CLI and the API (`changed_after`,
+  `changed_before`; feature `find-changed`) (the cdexp MCP server's round 21).
+
 ### exif: signs that a GPS position was edited
 - **Added:** `gps_edit_signs` in `exif` (and `GPS edit sign` in `stat`): a position in whole degrees, no GPS time, a
   file changed more than a minute after it was taken and by what software. The Africa DFIR 2021 Windows 10 image's two

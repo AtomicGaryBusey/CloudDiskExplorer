@@ -125,8 +125,9 @@ maintainer's (the project owner's) decision first.
   for a UDF deleted folder's contents. 8. (done 2026-10-23: doc-meta for PDFs).
 - **The MCP server's real-world round 21 (2026-10-23; 6 of 6 succeeded, no hallucinations; it caught an eval
   leak).** 1. (done: `lnk`'s note named a case's volume label; no string outside docstrings and comments names a
-  case now, and a test keeps it so; the MCP server stripped its own). 2. (done 2026-10-23: doc-meta --recovered; rm#3's 17 read). 3. a
-  ctime filter on `find` (inode change / MFT entry modified: `changed_after`). 4. a warning when a guest's clock jumps
+  case now, and a test keeps it so; the MCP server stripped its own). 2. (done 2026-10-23: doc-meta --recovered; rm#3's 17 read). 3. (done
+  2026-10-23: --changed-after/--changed-before) a ctime filter on `find` (inode change / MFT entry modified:
+  `changed_after`). 4. a warning when a guest's clock jumps
   at boot (the usb-drive-diff agent found the VM's clock about 3 h fast by itself). 5. (done: MTP/WPD devices in
   `usb`). 6. udf-history detail per file version. Also (done): evtx's dirty-header note once, not per file.
 - **The MCP server's real-world round 19 (2026-10-23; six of six succeeded, nothing invented, checked against the

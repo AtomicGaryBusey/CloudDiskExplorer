@@ -1930,7 +1930,10 @@ def find_filter(under: str | None = None, kinds=None, exclude=(), case_insensiti
     return lambda row: all(test(row) for test in tests)
 
 
-FIND_TIMES = {"created": "btime", "modified": "mtime"}
+# "changed": the inode change time (ext, XFS, HFS+, APFS) or the MFT entry's modified time (NTFS): when the entry's
+# metadata last changed, which a timestamp forger who sets the other times often leaves (FAT has none)
+FIND_TIMES = {"created": "btime", "modified": "mtime", "changed": "ctime"}
+FIND_TIME_KEYS = tuple(f"{word}_{side}" for word in FIND_TIMES for side in ("after", "before"))
 
 
 def find_times(after_before: dict) -> dict:
@@ -1945,8 +1948,7 @@ def find_times(after_before: dict) -> dict:
 
 def cmd_find(args):
     session = Session(args)
-    times = find_times({k: getattr(args, k, None) for k in ("created_after", "created_before", "modified_after",
-                                                            "modified_before")})
+    times = find_times({k: getattr(args, k, None) for k in FIND_TIME_KEYS})
     if times and session.volume.fs_type in ("fat", "exfat"):
         log("note: FAT times (and exFAT times recorded without an offset) are the writer's local time, compared here "
             "as if UTC")

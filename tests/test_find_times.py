@@ -38,3 +38,23 @@ def test_cli_and_api(env, server, tmp_path, capsys):
     assert server.json("GET", vol_url("t", "0", "find", pattern="*", created_after="2100-01-01T00:00:00Z")) == []
     server.json("GET", vol_url("t", "0", "find", pattern="*", modified_before="soon"), expect=400)
     assert {"find-times", "journal-under"} <= set(server.json("GET", "/api/info")["features"])
+
+
+def test_changed_times(env, server, tmp_path):
+    """The cdexp MCP server's round 21: a ctime filter (the inode change time, the MFT entry's modified time), the
+    time a timestamp forger who sets the others often leaves."""
+    times = cli.find_times({"changed_after": "2012-07-10T16:00:00Z"})
+    assert list(times) == ["ctime"]
+    keep = cli.find_filter(times=times)
+    row = {"path": "/a", "kind": "file", "ctime": times["ctime"][0], "mtime": 0, "btime": 0}
+    assert keep(row) and not keep({**row, "ctime": times["ctime"][0] - 1}) and not keep({**row, "ctime": None})
+    args = cli.build_parser().parse_args(["find", "d", "*", "--changed-after", "2012-07-10", "--changed-before",
+                                          "2012-07-11"])
+    assert (args.changed_after, args.changed_before) == ("2012-07-10", "2012-07-11")
+    image = _image(tmp_path, "exfat.img.gz")
+    server.json("POST", "/api/disks", {"name": "t", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("t", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    assert server.json("GET", vol_url("t", "0", "find", pattern="*", changed_after="2000-01-01T00:00:00Z")) == []
+    server.json("GET", vol_url("t", "0", "find", pattern="*", changed_before="soon"), expect=400)
+    assert "find-changed" in server.json("GET", "/api/info")["features"]
