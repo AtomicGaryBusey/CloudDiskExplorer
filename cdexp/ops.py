@@ -2374,7 +2374,10 @@ def run_clock_changes(session, opts, log) -> Result:
             return None
 
     def rows(result):
+        import bisect
+
         found = large = 0
+        capped = False
         changes: list = []
         events: list = []               # (UTC ns, what, event ID) of logons, logoffs, startups and shutdowns
         for row in logs:
@@ -2386,8 +2389,11 @@ def run_clock_changes(session, opts, log) -> Result:
                 continue
             for rec in records:
                 key = ((rec.provider or "").lower(), rec.event_id)
-                if key in WINDOW_EVENTS and rec.time_created is not None and len(events) < MAX_WINDOW_EVENTS:
-                    events.append((ns(rec.time_created), WINDOW_EVENTS[key], rec.event_id))
+                if key in WINDOW_EVENTS and rec.time_created is not None:
+                    if len(events) < MAX_WINDOW_EVENTS:
+                        events.append((ns(rec.time_created), WINDOW_EVENTS[key], rec.event_id))
+                    else:
+                        capped = True
                 source = wanted.get(key)
                 if source is None:
                     continue
@@ -2404,21 +2410,30 @@ def run_clock_changes(session, opts, log) -> Result:
                                  "user": d.get("SubjectUserName"), "log": row["path"], "record": rec.record},
                                 old, new))
         events.sort()
-        flagged: set = set()            # each event once, though a jump is logged twice (System and Security)
+        times = [e[0] for e in events]
+        spans: list = []                # (first, last) index ranges of events in some window, to count each once
         for change, old, new in changes:
             if change["large"] and old is not None and new is not None:
-                lo, hi = min(old, new), max(old, new)
-                inside = [e for e in events if lo <= e[0] <= hi]
-                if inside:
-                    flagged.update(inside)
+                start = bisect.bisect_left(times, min(old, new))      # the window found by bisection: no scan
+                end = bisect.bisect_right(times, max(old, new))
+                if end > start:
+                    spans.append((start, end))
                     shown = "; ".join(f"{what} ({event_id}) at {_ns_text(at)}" for at, what, event_id in
-                                      inside[:MAX_EVENTS_SHOWN])
-                    change["events_in_window"] = f"{len(inside)}: {shown}" + (
-                        "; ..." if len(inside) > MAX_EVENTS_SHOWN else "")
+                                      events[start:min(end, start + MAX_EVENTS_SHOWN)])
+                    change["events_in_window"] = f"{end - start}: {shown}" + (
+                        "; ..." if end - start > MAX_EVENTS_SHOWN else "")
             yield change
-        result.summary.update(changes=found, large=large, logs=len(logs), events_in_windows=len(flagged))
+        flagged, reach = 0, 0
+        for start, end in sorted(spans):  # the union of the windows' index ranges
+            if end > reach:
+                flagged += end - max(start, reach)
+                reach = end
+        result.summary.update(changes=found, large=large, logs=len(logs), events_in_windows=flagged)
+        if capped:
+            result.notes.append(f"more than {MAX_WINDOW_EVENTS} logon, logoff, startup and shutdown events: only the "
+                                f"first {MAX_WINDOW_EVENTS} read are checked against the clock changes' windows")
         if flagged:
-            result.notes.append(f"{len(flagged)} logon, logoff, startup or shutdown event(s) were logged with times inside a "
+            result.notes.append(f"{flagged} logon, logoff, startup or shutdown event(s) were logged with times inside a "
                                 f"large jump's window (events_in_window): set back, the clock ran those times twice, so "
                                 f"such an event may come from before or after the change; set forward, it never "
                                 f"showed them, so the event was logged on the clock before the change")

@@ -67,3 +67,28 @@ def test_logons_and_shutdowns_inside_a_jumps_window_are_flagged(monkeypatch):
     assert "logon (4624) at 2015-03-23T10:00" in rows[0]["events_in_window"]
     assert "13:00" not in rows[0]["events_in_window"] and "10:05" not in rows[0]["events_in_window"]
     assert result.summary["events_in_windows"] == 2                            # each event once
+
+
+def test_windows_are_found_by_bisection_and_the_cap_is_said(monkeypatch):
+    """The commit security review: each jump scanned every event (changes x events), and events past the cap were
+    dropped silently. 3,000 jumps over 50,000 events finish at once now, and a cap reached is a note."""
+    import time
+
+    base = datetime.datetime(2015, 3, 23, tzinfo=UTC)
+    jumps = [_rec(i, "Microsoft-Windows-Kernel-General", 1,
+                  {"OldTime": base + datetime.timedelta(hours=2), "NewTime": base}) for i in range(3000)]
+    logons = [evtx.Record(record=i, time_created=base + datetime.timedelta(seconds=i % 7000), event_id=4624, level=4,
+                          provider="Microsoft-Windows-Security-Auditing", channel=None, computer=None, user_sid=None,
+                          data={}, chunk=0) for i in range(50_000)]
+    logs = {"/Windows/System32/winevt/Logs/System.evtx": jumps,
+            "/Windows/System32/winevt/Logs/Security.evtx": logons}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    monkeypatch.setattr(ops, "MAX_WINDOW_EVENTS", 40_000)
+    began = time.perf_counter()
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    rows = list(result.rows)
+    assert time.perf_counter() - began < 10 and len(rows) == 3000
+    assert any("only the first 40000 read are checked" in n for n in result.notes)
+    assert result.summary["events_in_windows"] <= 40_000
