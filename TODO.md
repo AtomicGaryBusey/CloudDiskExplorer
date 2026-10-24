@@ -77,8 +77,8 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's real-world round 26 (2026-10-23; 6 of 6 succeeded, no hallucinations, no leaks; DL PC in 216 s;
   agents took 1 of 6 ready-made next calls, the cdrom evtx one; google-drive run unprompted; timezone's `earlier`
   gave W10 Pacific).** Ranked: 1. (done 2026-10-23, e14c879: a move's side A is A's live copy; "not on side A: made
-  after A"). 2. recovered mail's own to/attachments empty where the matched Windows.edb item has them: fill them,
-  marked as from the index. 3. guest clock-set events (Kernel-General 1 and 22) as clock changes in system or
+  after A"). 2. (done 2026-10-23: filled and named in the note) recovered mail's own
+  to/attachments empty where the matched Windows.edb item has them. 3. guest clock-set events (Kernel-General 1 and 22) as clock changes in system or
   timezone. 4. (done 2026-10-23, b085890: google-drive names the shadow copies when its databases are deleted).
   5. mail: a mail-or-news column (Outlook Express stores mix them). 6. smaller: ext-deleted likely_name gaps,
   signature-search ergonomics (ctime filter done 3bb37a7).

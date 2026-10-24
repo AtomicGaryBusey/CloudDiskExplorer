@@ -55,7 +55,11 @@ def test_a_recovered_message_names_what_the_index_holds(monkeypatch):
     assert "item 393" in note and "item 395" not in note and "same sent time" in note
     assert "in /iaman@x/Sent Items when indexed" in note and "to spy <spy.conspirator@nist.gov>" in note
     assert "attachments space_and_earth.mp4 (1814110 bytes)" in note and 'its indexed text: "This is a sample.' in note
-    assert m["recipients"] == []                                             # the recovered columns stay its own
+    # Round 26: what the store lost is filled from the item, and named as filled
+    assert m["display_to"] == "spy <spy.conspirator@nist.gov>" and m["recipients"] == []
+    assert m["attachments"] == [{"name": "space_and_earth.mp4", "size": 1814110}] and not m["attachments_unknown"]
+    assert m["body_format"] == "text (Windows Search's index)" and m["body_preview"].startswith("This is a sample.")
+    assert note.endswith("to, attachments, body_preview filled from that item, not from the store")
 
 
 def test_no_match_without_the_same_time_or_subject(monkeypatch):

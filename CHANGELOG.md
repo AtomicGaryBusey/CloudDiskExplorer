@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### mail: a recovered message's lost fields filled from the index
+- **Added:** where a recovered message lost its To line, attachment table or body, the matched Windows Search item
+  fills `to`, `cc`, `attachments` and `body_preview`, and the note names what was filled from the index (the cdexp
+  MCP server's round 26: "RE: Good job, buddy." now has spy.conspirator@nist.gov and space_and_earth.mp4 in its row).
+
 ### google-drive: deleted databases point to the shadow copies
 - **Added:** when the databases are deleted on an NTFS volume, the note names its shadow copies with their dates
   (`1@vss1`, made before the sign-out on the Data Leakage PC, where they are live) (the cdexp MCP server's round 26).

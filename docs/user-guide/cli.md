@@ -2110,8 +2110,11 @@ When a message is recovered, `mail` also reads Windows Search's index on the sam
 (`/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`, as `search-index` does) and looks for an
 Outlook message with the same subject and the same sent time (or received time), within 1 s. The note then names
 that item and what the index says of it: its folder when indexed, sender, recipients, attachments with their sizes,
-and its indexed text where the recovered body is gone. The recovered columns stay what the store itself holds; a
-recovered message whose attachment table was lost has an empty `attachment_count` (unknown), not 0. On the Data
+and its indexed text where the recovered body is gone. What the recovered message lost is filled from that item: `to`
+(when the store kept none, or only a bare name), `cc`, `attachments` (when its attachment table was lost) and
+`body_preview` (its `body_format` then `text (Windows Search's index)`), and the note says which were filled from
+the index, not the store. A recovered message whose attachment table was lost and that no indexed item matches has
+an empty `attachment_count` (unknown), not 0. On the Data
 Leakage PC, "RE: Good job, buddy." matches item 393, sent at the same 19:19:22.086 UTC: to spy.conspirator@nist.gov,
 with space_and_earth.mp4 (1,814,110 bytes) attached.
 `body_format` says which form the message keeps

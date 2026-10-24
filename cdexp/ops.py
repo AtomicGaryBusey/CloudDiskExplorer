@@ -2025,11 +2025,34 @@ def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> 
                 said.append("attachments " + "; ".join(files_named))
             if m.get("body") is None and m.get("body_preview") is None and item["text"]:
                 said.append(f'its indexed text: "{" ".join(item["text"][:480].split())[:200]}"')
+            # Fields the recovered message lost, filled from the item, and named as filled (round 26: rows with
+            # null to and attachments though the note had them)
+            filled = []
+            to = _search_person(item["to_name"], item["to_address"]) if item["to_name"] or item["to_address"] else None
+            current = (m.get("display_to") or "").strip("; ")
+            # with no recipient rows: when the store kept no To line, or only a bare name the index gives an address for
+            if to and not m.get("recipients") and "@" not in current and ("@" in to or not current):
+                m["display_to"] = to
+                filled.append("to")
+            if item["cc_address"] and not m.get("display_cc"):
+                m["display_cc"] = item["cc_address"]
+                filled.append("cc")
+            if m.get("attachments_unknown") and item["attached"]:
+                m["attachments"] = [{"name": a["path"].rsplit(" : ", 1)[-1] if " : " in (a["path"] or "")
+                                     else a["subject"], "size": a["size"]} for a in item["attached"]]
+                m["attachments_unknown"] = False
+                filled.append("attachments")
+            if m.get("body") is None and m.get("body_preview") is None and item["text"]:
+                text = item["text"]
+                m.update(body_format="text (Windows Search's index)", body_length=len(text),
+                         body_preview=" ".join(text[:480].split())[:120] or None)
+                filled.append("body_preview")
             m["note"] = (m.get("note") or "") + (
                 f"; Windows Search's index ({indexed['path']}, item {item['doc_id']}, indexed "
                 f"{_ns_text(item['indexed'])}) holds a message with this subject and the same "
                 f"{'sent' if sent else 'received'} time (within {MATCH_SECONDS} s): "
-                + ", ".join(filter(None, said)))
+                + ", ".join(filter(None, said))
+                + (f"; {', '.join(filled)} filled from that item, not from the store" if filled else ""))
 
 
 def run_mail(session, opts, log) -> Result:
