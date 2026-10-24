@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### F2FS: compressed files read decompressed
+- **Added:** F2FS's compressed files (LZO, LZO-RLE, LZ4, Zstandard) are read decompressed, cluster by cluster, with
+  their cluster checksums checked. Before, their stored (compressed) bytes were given as the file's. Checked on four
+  images Linux 6.1 wrote (`tests/fixtures/make-f2fs-compressed.sh`), 28 of 28 files identical.
+
 ### check-image: progress that moves, cancel that takes, chunks fetched ahead
 - **Changed:** progress at least every 5 s (and so a GUI job's cancel), and chunks fetched 1,024 at a time ahead of
   checking them, in parallel on a remote image (the cdexp MCP server's round 30: no progress for 9.6 min).

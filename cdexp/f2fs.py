@@ -13,9 +13,15 @@ indirect nodes and one double-indirect node. A small file's data, and a small fo
 inode itself (inline). A folder's data blocks are dentry blocks: a bitmap of 214 slots, then 11-byte entries (hash,
 ino, name length, type), then 8-byte name slots; a long name takes several slots.
 
-Not read yet: older copies of node blocks left in the log (deleted and earlier versions of files), compressed files
-(their clusters are named, not decompressed), and fscrypt-encrypted names and contents (Android's file-based
-encryption): those are listed as they are stored, with a note.
+A compressed file (F2FS_COMPR_FL, on a volume with the compression feature) is kept in clusters of 2^n blocks (n from
+its extra attributes, with the algorithm and a checksum flag). A cluster that compressed starts with COMPRESS_ADDR in
+the file's addresses, then the blocks holding it, then NEW_ADDR for the blocks it saved; those blocks start with a
+24-byte header (the compressed length and a CRC, then the data), and decompress to the whole cluster. A cluster that
+did not compress is stored as it is. LZO (and its run-length variant, LZO-RLE: Linux's lib/lzo bitstream version 1,
+written here from Documentation/staging/lzo.rst), LZ4 and Zstandard (the zstandard module) are read.
+
+Not read yet: fscrypt-encrypted names and contents (Android's file-based encryption): those are listed as they are
+stored, with a note. Older copies of node blocks left in the log are read by f2fs-deleted.
 """
 
 from __future__ import annotations
@@ -38,6 +44,11 @@ DEFAULT_INLINE_XATTR_ADDRS = 50
 I_ADDR = 360                                # the inode's address array (or extra attributes, then addresses)
 I_NID = 4052                                # its five node IDs
 NULL_ADDR, NEW_ADDR, COMPRESS_ADDR = 0, 0xFFFFFFFF, 0xFFFFFFFE
+COMPR_FL = 0x04                             # i_flags: the file is compressed
+COMPRESS_HEADER = 24                        # a compressed cluster's clen, chksum and four reserved words
+COMPRESS_CHKSUM = 0x1                       # i_compress_flag: each cluster's CRC is kept
+ALGORITHMS = {0: "LZO", 1: "LZ4", 2: "Zstandard", 3: "LZO-RLE"}
+MAX_LOG_CLUSTER = 8                         # Linux's MAX_COMPRESS_LOG_SIZE: 256 blocks, 1 MiB
 INLINE_XATTR, INLINE_DATA, INLINE_DENTRY, EXTRA_ATTR = 0x01, 0x02, 0x04, 0x20
 FEATURE_ENCRYPT, FEATURE_EXTRA_ATTR, FEATURE_FLEXIBLE_INLINE_XATTR = 0x1, 0x8, 0x40
 FEATURE_CASEFOLD, FEATURE_COMPRESSION = 0x1000, 0x2000
@@ -134,7 +145,7 @@ class F2fsFS:
         features = sb["feature"]
         for bit, what in ((FEATURE_ENCRYPT, "encryption (fscrypt: encrypted folders' names and files' contents are "
                                             "listed as stored)"),
-                          (FEATURE_COMPRESSION, "compression (compressed files' clusters are not decompressed)"),
+                          (FEATURE_COMPRESSION, "compression (compressed files are read decompressed)"),
                           (FEATURE_CASEFOLD, "case-folded names")):
             if features & bit:
                 self.problems.append(f"the volume uses {what}")
@@ -237,7 +248,7 @@ class F2fsFS:
          mtime_ns) = struct.unpack_from("<HBBIIIQQQQQIII", raw, 0)
         generation, = struct.unpack_from("<I", raw, 68)
         flags, parent, name_length = struct.unpack_from("<3I", raw, 80)
-        extra = btime = None
+        extra = btime = compression = None
         extra_words = 0
         if inline & EXTRA_ATTR:
             extra, xattr_size = struct.unpack_from("<HH", raw, I_ADDR)
@@ -245,6 +256,10 @@ class F2fsFS:
             if extra >= 24:
                 seconds, nsec = struct.unpack_from("<QI", raw, I_ADDR + 12)
                 btime = _ns(seconds, nsec)
+            if extra >= 36 and flags & COMPR_FL and self.sb["feature"] & FEATURE_COMPRESSION:
+                algorithm, log_cluster, compress_flag = struct.unpack_from("<BBH", raw, I_ADDR + 32)
+                compression = {"algorithm": algorithm, "log_cluster": log_cluster,
+                               "chksum": bool(compress_flag & COMPRESS_CHKSUM)}
         if inline & EXTRA_ATTR and self.sb["feature"] & FEATURE_FLEXIBLE_INLINE_XATTR:
             xattr_words = struct.unpack_from("<H", raw, I_ADDR + 2)[0]
         elif inline & (INLINE_XATTR | INLINE_DENTRY):
@@ -260,7 +275,7 @@ class F2fsFS:
                 "btime": btime, "inline": inline, "flags": flags, "encrypted": bool(advise & FADVISE_ENCRYPT),
                 "first": I_ADDR + 4 * extra_words, "addrs": addrs, "generation": generation, "parent": parent,
                 "name": raw[92:92 + min(name_length, 255)],
-                "inline_size": 4 * (addrs - 1)}
+                "inline_size": 4 * (addrs - 1), "compression": compression}
 
     def _inline(self, ino: dict) -> bytes:
         start = ino["first"] + 4                # the first address slot is reserved
@@ -311,7 +326,8 @@ class F2fsFS:
 
     def _pieces(self, nid: int, size: int, ino: dict | None = None):
         """(file offset, length, volume offset or None for a hole, bytes for inline data) in file order, contiguous
-        blocks and holes merged. `ino`: an inode already parsed (an older copy found in the log)."""
+        blocks and holes merged; a compressed cluster's piece has a _Cluster for its bytes, decompressed when read.
+        `ino`: an inode already parsed (an older copy found in the log)."""
         ino = ino if ino is not None else self.inode(nid)
         if ino["inline"] & INLINE_DATA:
             return [(0, min(size, ino["inline_size"]), None, self._inline(ino)[:size])]
@@ -319,22 +335,67 @@ class F2fsFS:
         if blocks > MAX_FILE_BLOCKS:
             raise F2fsError(f"inode {nid}: {size} bytes is more than this reads")
         out: list[list] = []
-        compressed = False
-        block = 0
-        for address, count in self._addresses(ino, blocks):
-            compressed |= address == COMPRESS_ADDR
-            usable = address not in (NULL_ADDR, NEW_ADDR, COMPRESS_ADDR) and address < self.sb["block_count"]
-            at = address * BLOCK if usable else None
-            start, length = block * BLOCK, min(count * BLOCK, size - block * BLOCK)
+
+        def add(block: int, count: int, at, data=None):
+            start = block * BLOCK
+            length = min(count * BLOCK, size - start)
+            if length <= 0:
+                return
             last = out[-1] if out else None
-            if last and ((at is None and last[2] is None) or (at is not None and last[2] is not None
-                                                                and last[2] + last[1] == at)):
+            if data is None and last and last[3] is None and ((at is None and last[2] is None) or (
+                    at is not None and last[2] is not None and last[2] + last[1] == at)):
                 last[1] += length
             else:
-                out.append([start, length, at, None])
-            block += count
-        if compressed:
-            self.problems.append(f"inode {nid}: compressed clusters, read as stored (not decompressed)")
+                out.append([start, length, at, data])
+
+        def usable(address: int) -> int | None:
+            ok = address not in (NULL_ADDR, NEW_ADDR, COMPRESS_ADDR) and address < self.sb["block_count"]
+            return address * BLOCK if ok else None
+
+        compression = ino.get("compression")
+        if compression is None:
+            block = 0
+            found_compressed = False
+            for address, count in self._addresses(ino, blocks):
+                found_compressed |= address == COMPRESS_ADDR
+                add(block, count, usable(address))
+                block += count
+            if found_compressed:
+                self.problems.append(f"inode {nid}: COMPRESS_ADDR in a file not marked compressed: those clusters "
+                                     f"read as holes")
+            return [tuple(p) for p in out]
+        if compression["log_cluster"] > MAX_LOG_CLUSTER or compression["log_cluster"] < 2:
+            raise F2fsError(f"inode {nid}: clusters of 2^{compression['log_cluster']} blocks (F2FS has 4 to 256)")
+        per = 1 << compression["log_cluster"]
+        clusters = -(-blocks // per)
+        pending: list[int] = []
+        block = 0                   # the first block of the cluster pending
+
+        def flush():
+            nonlocal block
+            if pending and pending[0] == COMPRESS_ADDR:
+                held = [a for a in pending[1:] if usable(a) is not None]
+                add(block, per, None, _Cluster(self, nid, block * BLOCK, held, per * BLOCK, compression))
+            else:
+                for i, address in enumerate(pending):
+                    add(block + i, 1, usable(address))
+            block += per
+            pending.clear()
+
+        for address, count in self._addresses(ino, clusters * per):
+            while count:
+                if not pending and address == NULL_ADDR and count >= per:
+                    whole = count // per * per          # a missing node: whole clusters of hole at once
+                    add(block, whole, None)
+                    block += whole
+                    count -= whole
+                    continue
+                pending.append(address)
+                count -= 1
+                if len(pending) == per:
+                    flush()
+        if pending:
+            flush()
         return [tuple(p) for p in out]
 
     def _read(self, nid: int, size: int, limit: int | None = None) -> bytes:
@@ -354,6 +415,13 @@ class F2fsFS:
     def _runs(self, nid: int, size: int) -> list[tuple[int, int]]:
         runs: list[list[int]] = []
         for _, length, at, inline in self._pieces(nid, size):
+            if isinstance(inline, _Cluster):        # the blocks holding a compressed cluster
+                for held in inline.blocks:
+                    if runs and runs[-1][0] + runs[-1][1] == held * BLOCK:
+                        runs[-1][1] += BLOCK
+                    else:
+                        runs.append([held * BLOCK, BLOCK])
+                continue
             if at is None or inline is not None:
                 continue
             if runs and runs[-1][0] + runs[-1][1] == at:
@@ -589,3 +657,152 @@ class F2fsFS:
         from .reiserfs import _Contents
 
         return _Contents(self, entry.ref, entry.size)
+
+
+class _Cluster:
+    """A compressed cluster's bytes, decompressed when first sliced (the last one kept): read through _Contents and
+    read_pieces as inline bytes are."""
+
+    def __init__(self, fs, nid: int, start: int, blocks: list[int], size: int, compression: dict):
+        self.fs, self.nid, self.start, self.blocks, self.size = fs, nid, start, blocks, size
+        self.compression = compression
+        self._data: bytes | None = None
+
+    def __len__(self):
+        return self.size
+
+    def __getitem__(self, key):
+        if self._data is None:
+            self._data = self._decompress()
+        return self._data[key]
+
+    def _decompress(self) -> bytes:
+        where = f"inode {self.nid}, the cluster at byte {self.start}"
+        raw = bytearray()
+        for address in self.blocks:
+            self.fs.fh.seek(address * BLOCK)
+            raw += self.fs.fh.read(BLOCK).ljust(BLOCK, b"\0")
+        if len(raw) < COMPRESS_HEADER:
+            raise F2fsError(f"{where}: no blocks hold it")
+        clen, chksum = struct.unpack_from("<II", raw, 0)
+        if clen > len(raw) - COMPRESS_HEADER:
+            raise F2fsError(f"{where}: {clen} compressed bytes, more than its {len(self.blocks)} block(s) hold")
+        data = bytes(raw[COMPRESS_HEADER:COMPRESS_HEADER + clen])
+        if self.compression["chksum"] and _crc(data) != chksum:
+            # Linux reads such a cluster all the same, and marks the volume for fsck
+            self.fs.problems.append(f"{where}: fails its checksum (read all the same, as Linux does)")
+        algorithm = self.compression["algorithm"]
+        try:
+            if algorithm in (0, 3):
+                out = lzo1x(data, self.size)
+            elif algorithm == 1:
+                from .erofs import ErofsError, lz4_block
+
+                try:
+                    out = lz4_block(data, self.size)
+                except ErofsError as exc:
+                    raise ValueError(str(exc)) from None
+            elif algorithm == 2:
+                try:
+                    import zstandard
+                except ImportError:
+                    raise F2fsError(f"{where}: Zstandard, and the zstandard module is not installed "
+                                    f"(pip install zstandard)") from None
+                try:
+                    # Read at most the cluster: a frame that says (or makes) more is not expanded past it
+                    with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)) as reader:
+                        out = reader.read(self.size)
+                except zstandard.ZstdError as exc:
+                    raise ValueError(str(exc)) from None
+            else:
+                raise F2fsError(f"{where}: compression algorithm {algorithm} is not one F2FS has")
+        except (ValueError, IndexError) as exc:
+            raise F2fsError(f"{where}: {ALGORITHMS.get(algorithm)} data not decompressed ({exc})") from None
+        return out.ljust(self.size, b"\0")
+
+
+def lzo1x(src: bytes, size: int) -> bytes:
+    """LZO1X decompressed, at most `size` bytes; with Linux's bitstream version 1 (LZO-RLE: the stream starts 17,
+    version), a run of zeros is the 16..31 instruction with distance 0xbfff and a fourth byte. Written from Linux's
+    Documentation/staging/lzo.rst (no code taken). Raises ValueError (IndexError) on a damaged stream."""
+    out = bytearray()
+    n, i, version = len(src), 0, 0
+
+    def extra() -> int:            # a length's extension: zero bytes (255 each), then a nonzero byte
+        nonlocal i
+        zeros = 0
+        while src[i] == 0:
+            zeros += 1
+            i += 1
+        i += 1
+        return zeros * 255 + src[i - 1]
+
+    def literals(count: int):
+        nonlocal i
+        if i + count > n or len(out) + count > size:
+            raise ValueError("literals run past the stream or the cluster")
+        out.extend(src[i:i + count])
+        i += count
+
+    def copy(distance: int, length: int):
+        if distance > len(out) or len(out) + length > size:
+            raise ValueError("a match reaches before the start or past the cluster")
+        for _ in range(length):
+            out.append(out[-distance])
+
+    if n >= 5 and src[0] == 17:
+        version, i = src[1], 2
+    state = 0
+    if i < n and src[i] > 17:
+        count = src[i] - 17
+        i += 1
+        literals(count)
+        state = 4 if count >= 4 else count
+    while True:
+        t = src[i]
+        i += 1
+        if t < 16:
+            if state == 0:                       # a run of literals
+                literals(3 + (t or 15 + extra()))
+                state = 4
+                continue
+            h = src[i]
+            i += 1
+            if state < 4:                        # 2 bytes within 1 KiB
+                copy((h << 2) + (t >> 2) + 1, 2)
+            else:                                # 3 bytes 2 to 3 KiB back
+                copy((h << 2) + (t >> 2) + 2049, 3)
+            state = t & 3
+        elif t < 32:
+            word = src[i] | src[i + 1] << 8
+            if version and (t & 0xF8) == 0x18 and (word & 0xFFFC) == 0xFFFC:     # LZO-RLE: a run of zeros
+                run = ((t & 7) | src[i + 2] << 3) + 4
+                i += 3
+                if len(out) + run > size:
+                    raise ValueError("a run of zeros past the cluster")
+                out.extend(bytes(run))
+                state = word & 3
+            else:
+                length = 2 + ((t & 7) or 7 + extra())
+                word = src[i] | src[i + 1] << 8
+                i += 2
+                distance = 16384 + ((t & 8) << 11) + (word >> 2)
+                if distance == 16384:
+                    break                        # the end of the stream
+                copy(distance, length)
+                state = word & 3
+        elif t < 64:
+            length = 2 + ((t & 31) or 31 + extra())
+            word = src[i] | src[i + 1] << 8
+            i += 2
+            copy((word >> 2) + 1, length)
+            state = word & 3
+        else:
+            length = (3 + ((t >> 5) & 1)) if t < 128 else (5 + ((t >> 5) & 3))
+            h = src[i]
+            i += 1
+            copy((h << 3) + ((t >> 2) & 7) + 1, length)
+            state = t & 3
+        if state:
+            literals(state)
+    return bytes(out)

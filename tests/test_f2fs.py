@@ -234,3 +234,83 @@ def test_run_columns():
     assert runs == [(8192, 8192), (40960, 4096)] and data_map == "0@8192+8192;12288@40960+4096"
     assert complete is False
     assert ops._run_columns(pieces[:2], 8192)[2] is True and ops._run_columns([], 0) == ([], None, None)
+
+
+# Compressed files (tests/fixtures/make-f2fs-compressed.sh): Linux 6.1 wrote one image per algorithm F2FS has, with
+# text that compresses, random bytes that do not (stored as they are), a file mixing both, zeros, a size that ends
+# inside a cluster, a 6-byte file and an uncompressed copy. The lz4 image keeps cluster checksums; zstd's clusters
+# are 16 blocks.
+@pytest.mark.parametrize("algorithm", ["lzo", "lz4", "zstd", "lzorle"])
+def test_compressed_files_linux_wrote(algorithm):
+    fs = F2fsFS(io.BytesIO(_image(f"compressed-{algorithm}")))
+    got = {e.path: e for e in fs.entries()}
+    want = _listing(f"compressed-{algorithm}")
+    assert len(want) == 7
+    for path, (_, digest) in want.items():
+        assert hashlib.sha256(fs.open(got[path]).read()).hexdigest() == digest, path
+    text = fs.inode(got["/c/text.txt"].ref)
+    assert text["compression"]["algorithm"] == {"lzo": 0, "lz4": 1, "zstd": 2, "lzorle": 3}[algorithm]
+    assert text["compression"]["chksum"] == (algorithm == "lz4")
+    assert fs.problems == ["the volume uses compression (compressed files are read decompressed)"]
+    # Reads that start inside a cluster, and the blocks holding compressed clusters in the runs
+    whole = fs.open(got["/c/mixed.bin"]).read()
+    part = fs.open(got["/c/mixed.bin"])
+    part.seek(70_001)
+    assert part.read(9_000) == whole[70_001:79_001]
+    held = sum(n for _, n in got["/c/text.txt"].runs)
+    assert 0 < held < got["/c/text.txt"].size                    # fewer blocks than the file: it compressed
+
+
+def _compressed_copy():
+    """The lz4 image, and where text.txt's first compressed cluster's block is."""
+    data = bytearray(_image("compressed-lz4"))
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    entry = next(e for e in fs.entries() if e.path == "/c/text.txt")
+    return data, entry, entry.runs[0][0]
+
+
+def test_a_cluster_that_fails_its_checksum_is_named():
+    data, entry, at = _compressed_copy()
+    data[at + 4] ^= 0xFF                                      # the stored CRC, not the data
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    fs.entries()
+    body = fs.open(fs.entry(entry.ref)).read()
+    assert hashlib.sha256(body).hexdigest() == _listing("compressed-lz4")["/c/text.txt"][1]   # read all the same
+    assert any(f"inode {entry.ref}, the cluster at byte 0: fails its checksum" in p for p in fs.problems)
+
+
+def test_a_damaged_cluster_is_an_error_not_wrong_bytes():
+    data, entry, at = _compressed_copy()
+    struct.pack_into("<I", data, at, 999_999)                 # clen: more than the cluster's blocks hold
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    fs.entries()
+    with pytest.raises(F2fsError, match="999999 compressed bytes, more than its 1 block"):
+        fs.open(fs.entry(entry.ref)).read()
+
+
+def test_lzo_streams_cannot_reach_outside_or_grow_past_the_cluster():
+    from cdexp.f2fs import lzo1x
+
+    with pytest.raises(ValueError, match="before the start"):
+        lzo1x(bytes([18, 0x41, 0x40, 0xFF, 0x11, 0, 0]), 64)          # one literal, then a match 2 KiB back
+    with pytest.raises(ValueError, match="past"):
+        lzo1x(bytes([0, 255, 255, 1]) + b"x" * 600, 64)               # a literal run longer than the cluster
+    assert lzo1x(bytes([17 + 3]) + b"abc" + bytes([0x11, 0, 0]), 8) == b"abc"   # three literals, then the end
+
+
+def test_a_zstandard_cluster_is_not_expanded_past_its_size(monkeypatch):
+    """A frame that decompresses to far more than its cluster is read only as far as the cluster."""
+    zstandard = pytest.importorskip("zstandard")
+    from cdexp import f2fs
+
+    bomb = zstandard.ZstdCompressor().compress(bytes(64 << 20))           # 64 MiB of zeros, a few KiB stored
+    data = struct.pack("<II16x", len(bomb), 0) + bomb
+    fh = io.BytesIO(data.ljust(-(-len(data) // 4096) * 4096, b"\0"))
+    fs = type("FS", (), {"fh": fh, "problems": []})()
+    cluster = f2fs._Cluster(fs, 5, 0, list(range(len(fh.getvalue()) // 4096)), 16 * 4096,
+                            {"algorithm": 2, "log_cluster": 4, "chksum": False})
+    read = []
+    real = zstandard.ZstdDecompressor.decompressobj
+    monkeypatch.setattr(zstandard.ZstdDecompressor, "decompressobj",
+                        lambda self, *a, **k: read.append(1) or real(self, *a, **k))
+    assert cluster[:] == bytes(16 * 4096) and not read and fs.problems == []

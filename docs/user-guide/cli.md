@@ -272,9 +272,12 @@ mkreiserfs's own empty volume and the tests' writer, as Linux 6.1 no longer moun
 userdata on many phones) is read by its own reader too (`f2fs.py`: the checkpoint, the node address table with the
 checkpoint's journal over it, inodes with inline data and inline folders, and direct, indirect and double-indirect
 nodes), checked on two images Linux 6.1 wrote (mkfs.f2fs's defaults, and Android's features: extra attributes,
-creation times, flexible inline xattrs, checksums), every file identical. Not read yet: older node copies left in
-its log (deleted files), compressed files, and fscrypt-encrypted names and contents (Android's file-based
-encryption: listed as stored, with a note). EROFS (Android 10 and later system partitions) is read too (`erofs.py`:
+creation times, flexible inline xattrs, checksums), every file identical. Compressed files are read decompressed:
+LZO, LZO-RLE, LZ4 and Zstandard (Zstandard needs the `zstandard` module), with each cluster's checksum checked where
+the file keeps one (a mismatch is a note, and the cluster is read all the same, as Linux does); checked on four
+images Linux 6.1 wrote, one per algorithm (`make-f2fs-compressed.sh`), 28 of 28 files identical. Deleted files
+come from older node copies left in its log ([`f2fs-deleted`](#f2fs-deleted)). Not read yet: fscrypt-encrypted
+names and contents (Android's file-based encryption: listed as stored, with a note). EROFS (Android 10 and later system partitions) is read too (`erofs.py`:
 compact and extended inodes; flat, inline-tail and chunk-based data; LZ4, LZMA (MicroLZMA) and DEFLATE with compact or
 full indexes; big physical clusters, compressed tails inline in the inode (ztailpacking), fragments in the packed
 inode, and interlaced uncompressed clusters), checked on four images mkfs.erofs 1.5 built and Linux 6.1 read back and
