@@ -86,7 +86,7 @@ maintainer's (the project owner's) decision first.
   the UX (0x5855) and extended timestamp (0x5455) extra fields, else say local. 3. (done 2026-10-24: not stale: Google Instant's fragment holds the search, now read first; a really foreign
   URL row is flagged) browser-history: Chrome keyword rows
   with a stale URL. 4. (done 2026-10-24: usb's label_shared_with and a note; DL PC IAMAN $_@) a volume label two volumes share. 5. (done 2026-10-24: last_logon.sam and a note; DL PC 6,012 s apart) system: LogonUI's last logon against the SAM's. 6. (done 2026-10-24: inferred from $R for $I records)
-  recycle-bin `purged` null though the contents are gone. 7. logins: btmp's failed logins per user and host. 8. owner
+  recycle-bin `purged` null though the contents are gone. 7. (done 2026-10-24: summary.failed_logins and a note; webserver root x1298) logins: btmp's failed logins per user and host. 8. owner
   on UDF: name UDF's structures; doc-meta: created after the last save.
 - **The MCP server's real-world round 31 (2026-10-24; 6 of 6 succeeded, no hallucinations, no leaks; 11 ready-made
   calls offered, 8 taken, 0 false positives; the HC agent found the Hotmail message through the POST note).** Ranked:

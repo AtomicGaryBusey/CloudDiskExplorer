@@ -2075,7 +2075,10 @@ cdexp logins [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 
 Each PATH is a login record file, or a folder for the ones in it (by name: `wtmp*`, `btmp*`, `utmp*`, `lastlog*`;
 a `.gz` rotation is decompressed). The default is `/var/log/wtmp*` and `/var/log/btmp*` (with their rotations),
-`/var/run/utmp`, `/run/utmp`, `/var/log/lastlog` and `/var/lib/lastlog/lastlog2.db`. Live files only.
+`/var/run/utmp`, `/run/utmp`, `/var/log/lastlog` and `/var/lib/lastlog/lastlog2.db`. Live files only. btmp's failed
+logins are also counted per user and host (a console's by its line, `tty1 (local)`), with the first and last of
+each: a note gives the ten with the most, `summary.failed_logins` the first fifty. On the OSDFCon 2019 webserver:
+root from 192.168.210.131, 1,298 times.
 
 | File | What it holds | Format |
 |---|---|---|

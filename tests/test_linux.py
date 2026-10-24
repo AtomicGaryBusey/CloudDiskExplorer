@@ -148,7 +148,8 @@ def test_the_logins_command_over_an_index(tmp_path, monkeypatch):
         ("/var/log/btmp", "LOGIN_PROCESS", "admin"), ("/var/log/lastlog", "LASTLOG", 3),
         ("/var/log/wtmp", "USER_PROCESS", "alice"), ("/var/log/wtmp.1.gz", "BOOT_TIME", "reboot")]
     assert found[2]["address"] == "203.0.113.9" and found[2]["time"] == "2020-09-13T12:26:40.0000000Z"
-    assert result.summary == {"files": 5, "records": 4, "uid_from_passwd": 0, "user_from_passwd": 0, "problems": 2}
+    assert {k: v for k, v in result.summary.items() if k != "failed_logins"} == {
+        "files": 5, "records": 4, "uid_from_passwd": 0, "user_from_passwd": 0, "problems": 2}
     assert any("/var/log/wtmp: the last 2 bytes" in n for n in result.notes)
     assert any("/var/log/btmp.1.gz: not read" in n for n in result.notes)
     csv_text = "".join(result.renderers["csv"](found, {}))
@@ -435,3 +436,23 @@ def test_a_huge_alias_first_cannot_hide_a_later_name(tmp_path, monkeypatch):
         ("ALL=(ALL) NOPASSWD: ALL", True, True)]
     assert any("User_Alias HUGE_ALIAS expands to more than 50 names" in n for n in finding["notes"])
     assert any("membership incomplete" in line for line in cli.accounts_lines(finding))
+
+
+
+def test_btmps_failed_logins_are_summarised_per_user_and_host(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 32: btmp's failed logins counted per user and host (a console's by its line),
+    with the first and last of each; on the OSDFCon 2019 webserver, root from 192.168.210.131 1,298 times."""
+    btmp = (_utmp(6, "root", "ssh:notty", "198.51.100.66", sec=1_600_000_000)
+            + _utmp(6, "root", "ssh:notty", "198.51.100.66", sec=1_600_000_060)
+            + _utmp(6, "UNKNOWN", "tty1", "", sec=1_600_000_120))
+    contents = {"/var/log/btmp": btmp}
+    ix = _index(tmp_path, contents, dirs=("/var", "/var/log"))
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    result = ops.run_logins(_session(ix), types.SimpleNamespace(path=None), lambda m: None)
+    list(result.rows)
+    assert result.summary["failed_logins"] == [
+        {"user": "root", "from": "198.51.100.66", "attempts": 2, "first": "2020-09-13T12:26:40.0000000Z",
+         "last": "2020-09-13T12:27:40.0000000Z"},
+        {"user": "UNKNOWN", "from": "tty1 (local)", "attempts": 1, "first": "2020-09-13T12:28:40.0000000Z",
+         "last": "2020-09-13T12:28:40.0000000Z"}]
+    assert any(n.startswith("btmp: 3 failed login(s), 2 user and host pair(s)") for n in result.notes)

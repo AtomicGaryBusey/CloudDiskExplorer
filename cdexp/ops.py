@@ -1580,6 +1580,7 @@ def run_zipscan(session, opts, log) -> Result:
 
 # -- logins ----------------------------------------------------------------------------------------------
 
+MAX_FAILED_PAIRS = 100_000      # (user, host) pairs `logins` counts btmp's failed logins for
 LOGIN_COLUMNS = ["file", "record", "type", "time", "user", "uid", "line", "host", "address", "id", "pid", "session",
                  "exit", "service", "note"]
 DOC_META_COLUMNS = ["file", "deleted", "format", "title", "subject", "author", "last_saved_by", "created", "last_saved",
@@ -2128,6 +2129,8 @@ def run_logins(session, opts, log) -> Result:
         passwd()
         return names.get(uid)
 
+    failed: dict = {}       # (user, host) -> [attempts, first ns, last ns], from btmp
+
     def rows():
         for path, (row, kind) in sorted(found.items()):
             if (row["size"] or 0) > linuxlogs.MAX_LOGIN_FILE:
@@ -2145,8 +2148,18 @@ def run_logins(session, opts, log) -> Result:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
                 continue
             told = []
+            failing = kind == "btmp" or path.lower().rsplit("/", 1)[-1].startswith("btmp")
             for rec in linuxlogs.read(kind, data, told):
                 counts["records"] += 1
+                where = rec.host or rec.address or (f"{rec.line} (local)" if rec.line else None)
+                if failing and (len(failed) < MAX_FAILED_PAIRS or (rec.user, where) in failed):
+                    if failing:
+                        key = (rec.user, where)
+                        got = failed.setdefault(key, [0, rec.time_ns, rec.time_ns])
+                        got[0] += 1
+                        if rec.time_ns is not None:
+                            got[1] = min(t for t in (got[1], rec.time_ns) if t is not None)
+                            got[2] = max(t for t in (got[2], rec.time_ns) if t is not None)
                 uid = rec.uid
                 if uid is None and rec.user and rec.type in ("USER_PROCESS", "LOGIN_PROCESS", "DEAD_PROCESS"):
                     uid = uid_of(rec.user)
@@ -2162,6 +2175,17 @@ def run_logins(session, opts, log) -> Result:
                        "note": rec.note}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         result.summary.update(counts, problems=len(problems))
+        if failed:
+            # btmp's failed logins per user and host (the cdexp MCP server's round 32)
+            ranked = sorted(failed.items(), key=lambda kv: -kv[1][0])
+            result.summary["failed_logins"] = [
+                {"user": u, "from": h, "attempts": n, "first": cli._time_full(a) if a is not None else None,
+                 "last": cli._time_full(b) if b is not None else None} for (u, h), (n, a, b) in ranked[:50]]
+            result.notes.append(f"btmp: {sum(v[0] for v in failed.values())} failed login(s), {len(failed)} user and "
+                                f"host pair(s); the most: " + "; ".join(
+                                    f"{cli._printable(u or '?')} from {cli._printable(h or '?')} x{n}"
+                                    for (u, h), (n, _, _) in ranked[:10])
+                                + " (summary.failed_logins: the first 50, with their first and last times)")
         result.notes.append(f"{counts['files']} login record file(s), {counts['records']} record(s); times are UTC; "
                             f"btmp holds failed logins; lastlog's record number is the uid, and its user the name "
                             f"/etc/passwd gives that uid now; for utmp, wtmp and btmp records, which hold no uid, uid "
