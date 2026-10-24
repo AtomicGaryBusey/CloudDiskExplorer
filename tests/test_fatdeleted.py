@@ -333,3 +333,40 @@ def test_an_overwritten_fat_is_named_and_searched(env, windows, tmp_path, capsys
     assert f"FSInfo says {fsinfo} clusters are free, the first FAT {fsinfo - 8}: the FAT has 8 fewer; the 8 " \
            f"overwritten entries account for 8 of them\n" in err
     assert "the second FAT differs from the first in 8 entries" in err
+
+
+def test_a_quick_format_is_said_where_the_root_holds_nothing(env, windows, tmp_path, capsysbinary):
+    """The cdexp MCP server's round 28: say "reformatted" where that holds. Windows deleted winorph.vhd's folders, and
+    its root still holds their entries, marked deleted: no such note. A quick format of it (both FATs and the root
+    rewritten empty, the data area left alone, as Format /Q does) leaves the same orphan with nothing in the tree: the
+    note says what a quick format leaves, as consistent with it, not proof."""
+    import shutil
+
+    from cdexp.disk import volumes
+
+    def err(image):
+        cli.main(["fat-orphans", "--format", "json", str(image)])
+        return capsysbinary.readouterr().err.decode()
+    assert "quick format" not in err(windows / "winorph.vhd")
+    copy = tmp_path / "formatted.vhd"
+    shutil.copyfile(windows / "winorph.vhd", copy)
+    disk = cli.open_any(str(copy))
+    try:
+        base = next(v.offset for v in volumes(disk) if v.fs_type == "fat")
+    finally:
+        disk.close()
+    with open(copy, "r+b") as fh:
+        fh.seek(base)
+        boot = fh.read(512)
+        sector, = struct.unpack_from("<H", boot, 11)
+        reserved, fats, root_entries, _total16, _media, fat_sectors = struct.unpack_from("<HBHHBH", boot, 14)
+        for number in range(fats):                      # each FAT: the two reserved entries kept, the rest free
+            at = base + (reserved + number * fat_sectors) * sector
+            fh.seek(at)
+            head = fh.read(4)
+            fh.seek(at)
+            fh.write(head + bytes(fat_sectors * sector - 4))
+        fh.seek(base + (reserved + fats * fat_sectors) * sector)
+        fh.write(bytes(root_entries * 32))               # an empty root
+    said = err(copy)
+    assert "what a quick format leaves" in said and "Consistent with the volume reformatted, not proof" in said

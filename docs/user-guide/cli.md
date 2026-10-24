@@ -3191,7 +3191,14 @@ another orphan (`orphan@N`), or the bare cluster number.
 It reads the first 64 bytes of every free cluster (in batches, with progress), which on a large remote volume means
 reading across all of its free space; only the first cluster of each directory is read. In the GUI it is
 **Analyze > Orphaned directories…**. Lost directories whose clusters are still allocated (what chkdsk turns into
-`FOUND.000`) are not looked for yet.
+`FOUND.000`) are `check-volume`'s `lost-directory` findings.
+
+When orphaned directories are found while the live file system is all but empty and holds no deleted entries, a note
+says that is what a quick format leaves (new FATs and an empty root over the old data): deleting the files would
+have left their entries in the root, marked deleted. It is said as consistent with a reformat, not proof. Whether an
+orphan's own entries are marked deleted is no sign either way: Windows 11 left a deleted folder's file entry unmarked
+(`winorph.vhd`). On the CFReDS Data Leakage USB stick: 7 directories of earlier files, 0 live entries, 1 of 261,120
+clusters in use.
 
 ```sh
 cdexp fat-orphans usb01

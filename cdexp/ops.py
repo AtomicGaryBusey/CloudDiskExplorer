@@ -459,6 +459,24 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "modified": cli._time_local(_time(entry, "mtime")),
                        "accessed": cli._time_local(_time(entry, "atime")), "entry_offset": offset}
         fsinfo = fatdeleted.fsinfo_free(fs)
+        # A quick format writes new FATs and a new, empty root over the old data area: the old directories stay in
+        # free clusters, and the root names nothing, not even deleted entries. Deleting the files instead leaves
+        # their entries in the root, marked deleted. (Whether an orphan's own entries are marked deleted tells
+        # nothing: Windows 11 left a deleted folder's file entry unmarked, winorph.vhd.) Said where it holds (the
+        # cdexp MCP server's round 28), as consistent with a reformat, not proof.
+        total_clusters = fatdeleted.data_clusters(fs) - 2
+        used = total_clusters - (stats.get("free") or 0) - (stats.get("impossible") or 0)
+        live, deleted_names = session.index.db.execute(
+            "SELECT SUM(deleted = 0), SUM(deleted != 0) FROM entries WHERE path != '/' AND path NOT LIKE "
+            "'/System Volume Information%'").fetchone()
+        live, deleted_names = live or 0, deleted_names or 0
+        if found and live <= 2 and not deleted_names and used <= max(16, total_clusters // 1000):
+            result.notes.append(
+                f"{len(found)} directories of earlier files remain in free clusters, while the live file system is "
+                f"all but empty ({live} entries, {used} of {total_clusters} clusters in use) and holds no deleted "
+                f"entries: what a quick format leaves (new FATs and an empty root over the old data). Deleting the "
+                f"files would have left their entries in the root, marked deleted. Consistent with the volume "
+                f"reformatted, not proof (a root and FATs rewritten some other way would look alike)")
         result.summary.update(orphaned_directories=len(found), free_clusters=stats.get("free"),
                               free_clusters_read=stats.get("checked"), directories_found=len(scanned),
                               directories_reachable=len(scanned) - len(found), fsinfo_free_clusters=fsinfo,
