@@ -670,8 +670,10 @@ class Sweep:
         self.record("artifact-forms", "the Linux submenu has Search free space (enabled on ext volumes only) and "
                     "Packages", page.get_by_role("menuitem", name="Search free space…").count() > 0
                     and page.get_by_role("menuitem", name="Packages…").count() > 0)
-        self.record("artifact-forms", "the Linux submenu has Deleted F2FS files (enabled on F2FS volumes only)",
-                    page.get_by_role("menuitem", name="Deleted F2FS files…").count() > 0)
+        self.record("artifact-forms", "the Linux submenu has Deleted F2FS files and Deleted ReiserFS files (each "
+                    "enabled on its own file system only)",
+                    page.get_by_role("menuitem", name="Deleted F2FS files…").count() > 0
+                    and page.get_by_role("menuitem", name="Deleted ReiserFS files…").count() > 0)
         page.keyboard.press("Escape")
         page.keyboard.press("Escape")
         page.wait_for_timeout(400)

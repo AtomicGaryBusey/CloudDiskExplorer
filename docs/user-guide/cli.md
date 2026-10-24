@@ -266,7 +266,7 @@ key for it.
 Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in that order), plus ISO
 9660 (with Joliet and Rock Ridge), UDF and APFS on the volumes described above. ReiserFS 3.5 and 3.6 are read by Cloud
 Disk Explorer's own reader (`reiserfs.py`: the whole tree from its root, stat data, directories, direct and indirect
-items; not yet its journal or deleted items). It is checked on a ReiserFS 3.6 image Linux 6.1 wrote (every one of its
+items; deleted files from the journal's copies of leaves with `reiserfs-deleted`). It is checked on a ReiserFS 3.6 image Linux 6.1 wrote (every one of its
 305 files and links read as Linux read them back: `tests/fixtures/make-reiserfs.sh` makes it); 3.5 only on
 mkreiserfs's own empty volume and the tests' writer, as Linux 6.1 no longer mounts the 3.5 format. F2FS (Android's
 userdata on many phones) is read by its own reader too (`f2fs.py`: the checkpoint, the node address table with the
@@ -2921,6 +2921,22 @@ could describe terabytes.
 On test volumes from Windows Server 2012 R2, 2016, 2019, 2022 and 2025 with garbage collection turned off, three deleted
 files and a file overwritten and optimized again were all rebuilt, each matching the hash Windows gave it before
 (`tests/test_dedup.py`; [findings](../findings/data-deduplication.md#what-the-chunk-store-keeps-after-a-delete)).
+
+### reiserfs-deleted
+
+```
+cdexp reiserfs-deleted [-v VOLUME] [--no-hash] [--format csv|json] [-o FILE] DISK
+```
+
+ReiserFS's journal logs whole blocks, leaves of the tree among them, so a leaf as it was before a file's deletion is
+often still there. This reads the journal's committed transactions (a descriptor and a commit block that agree) and
+lists every file and folder whose stat data a logged leaf holds and the live tree does not, from its newest copy:
+its name and folder from a logged directory entry, its times, and the data its logged items name (a direct item's
+bytes from the journal's copy; an indirect item's blocks, which may have been reused: `live_overlap`). The journal
+is a ring (8,193 blocks by default), so only its latest transactions are there. Columns as `f2fs-deleted`'s, with
+`object` and `parent_object` (dir_id/objectid keys), `transaction`, `journal_block` (the copy used) and
+`leaf_block` (the block it was a copy of). On the test image Linux wrote, the deleted `/gone.txt` comes back whole.
+Deleted items left in free blocks outside the journal are not read yet.
 
 ### f2fs-deleted
 

@@ -268,7 +268,8 @@ maintainer's (the project owner's) decision first.
   at 64 KiB + 52), so a volume is not shown as blank. Then a reader (spike done 2026-10-23, 7519c5d: `reiserfs.py`,
   the tree, stat data, directories, direct and indirect items; checked 2026-10-23 on a 3.6 image Linux 6.1 wrote, 305 files
   identical (tests/fixtures/make-reiserfs.sh: Docker, QEMU, Debian 12's kernel); a 3.5 image Linux wrote needs an
-  older kernel (6.1 refuses mkreiserfs's 3.5 format); NEXT: the journal and deleted items): the S+tree (internal and leaf nodes, item heads, stat data,
+  older kernel (6.1 refuses mkreiserfs's 3.5 format); deleted items from the journal's leaf copies done
+  2026-10-23, `reiserfs-deleted`; NEXT: stale leaves in free blocks outside the journal): the S+tree (internal and leaf nodes, item heads, stat data,
   directory items, indirect and direct items, tails packed into leaves), and its journal. No permissively or
   AGPL-compatibly licensed Python reader is known yet; check dissect and libyal before writing one, and use
   reiserfsprogs (GPL-2) as reference only. Test images need a Linux VM with an older kernel (or a reiserfsprogs

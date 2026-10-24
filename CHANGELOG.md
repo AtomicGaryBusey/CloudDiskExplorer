@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### reiserfs-deleted: deleted files from ReiserFS's journal
+- **Added:** `reiserfs-deleted` (CLI and GUI) reads the journal's committed transactions and lists files and folders
+  whose stat data a logged leaf holds and the live tree does not, with their names, folders, times and data. The
+  Linux-written fixture's deleted `/gone.txt` comes back whole.
+
 ### AFF images
 - **Added:** AFF images (`.aff`, afflib and aimage) open as the disk inside, page by page (stored, zlib, LZMA or all
   zeros); `info` shows the acquisition and stored hashes, and `check-image` verifies MD5, SHA-1 and SHA-256.

@@ -109,3 +109,47 @@ def test_an_image_linux_wrote():
         assert (entry.link if kind == "symlink" else hashlib.sha256(fs.open(entry).read()).hexdigest()) == value, path
     assert {p for p, e in got.items() if e.kind != "dir"} == set(want)          # gone.txt, deleted, is not listed
     assert got["/a.txt"].mtime == 1462383899 * 10**9                             # touch -d '2016-05-04 17:44:59'
+
+
+def _linux_image() -> bytes:
+    import gzip
+
+    return gzip.open(Path(__file__).parent / "fixtures" / "reiserfs-3.6.img.gz").read()
+
+
+def test_a_deleted_file_comes_back_from_the_journals_leaf_copies(env, tmp_path, capsys):
+    """make-reiserfs.sh writes /gone.txt, syncs, and deletes it: the journal still holds a copy of the leaf with
+    its stat data, its directory entry and its direct item."""
+    import hashlib
+    import json
+
+    path = tmp_path / "r.img"
+    path.write_bytes(_linux_image())
+    cli.main(["reiserfs-deleted", str(path), "--format", "json"])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    gone, = rows
+    assert gone["path"] == "/gone.txt" and gone["parent_object"] == "1/2" and gone["size"] == 21
+    assert gone["sha256"] == hashlib.sha256(b"this file is deleted\n").hexdigest()
+    assert gone["data"] == "21 of 21 bytes named by the logged items" and gone["transaction"] > 0
+
+
+def test_reiserfs_deleted_only_on_reiserfs(env, tmp_path):
+    path = tmp_path / "zero.img"
+    path.write_bytes(bytes(1 << 20))
+    with pytest.raises(SystemExit):
+        cli.main(["reiserfs-deleted", str(path)])
+
+
+@pytest.mark.parametrize("seed", range(16))
+def test_a_damaged_journal_does_not_stop_the_scan(seed):
+    rnd = random.Random(seed)
+    data = bytearray(_linux_image())
+    fs = ReiserFS(io.BytesIO(bytes(data)))
+    start, size, bs = fs.sb["journal_block"], fs.sb["journal_size"], fs.block_size
+    for _ in range(rnd.randrange(50, 2000)):
+        data[(start + rnd.randrange(64)) * bs + rnd.randrange(bs)] = rnd.randrange(256)   # its first transactions
+    fs = ReiserFS(io.BytesIO(bytes(data)))
+    for found in fs.history():
+        size = found["stat"].get("size", 0)
+        if size < 1 << 24:
+            fs._pieces(found["object"], size, found["items"])

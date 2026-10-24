@@ -12,9 +12,11 @@ key's two 32-bit fields (type 0 stat data, 0xFFFFFFFE indirect, 0xFFFFFFFF direc
 File offsets in keys start at 1. The root directory's key is (1, 2).
 
 The whole tree is walked from the root, bounded (MAX_NODES nodes, MAX_ITEMS items): no key comparisons are needed,
-and a damaged node is skipped with a note rather than ending the walk. Not read yet: the journal (earlier copies of
-nodes, and deleted names in them), deleted items left in free space, and 3.6's extended attributes (kept as files
-under a hidden .reiserfs_priv folder, which is listed as it is).
+and a damaged node is skipped with a note rather than ending the walk. The journal's committed transactions (a
+descriptor block ending "ReIsErLB", the logged blocks, a commit block with the same transaction ID and length) give
+earlier copies of leaves: `history` lists the objects whose stat data they hold and the live tree does not (deleted
+files). Not read yet: deleted items left in free blocks outside the journal, and 3.6's extended attributes (kept as
+files under a hidden .reiserfs_priv folder, which is listed as it is).
 """
 
 from __future__ import annotations
@@ -168,22 +170,32 @@ class ReiserFS:
             if level != 1:
                 self.problems.append(f"tree node {number}: level {level} is not a node's")
                 continue
-            if 24 + 24 * nr > bs:
-                self.problems.append(f"leaf {number}: {nr} item heads do not fit its block")
-                continue
-            for i in range(nr):
-                head = 24 + 24 * i
-                count_or_free, length, location, version = struct.unpack_from("<4H", node, head + 16)
-                if location + length > bs or location < 24 + 24 * nr:
-                    self.problems.append(f"leaf {number}: item {i} lies outside its block")
-                    continue
+            for item in self._leaf_items(node, number, self.problems):
                 count += 1
                 if count > MAX_ITEMS:
                     self.problems.append(f"more than {MAX_ITEMS} items: the rest are not read")
                     return
-                v2 = (version & 0x7FFF) == 1
-                yield _key(node, head, v2), v2, count_or_free, node[location:location + length], \
-                    number * bs + location
+                yield item
+
+    def _leaf_items(self, node: bytes, number: int, problems: list | None):
+        """(key, v2, entry count or free space, body, volume offset of the body) of each item of leaf `node`, which
+        was read from block `number` (a journal copy's real block, for those)."""
+        bs = self.block_size
+        nr, = struct.unpack_from("<H", node, 2)
+        if 24 + 24 * nr > bs:
+            if problems is not None:
+                problems.append(f"leaf {number}: {nr} item heads do not fit its block")
+            return
+        for i in range(nr):
+            head = 24 + 24 * i
+            count_or_free, length, location, version = struct.unpack_from("<4H", node, head + 16)
+            if location + length > bs or location < 24 + 24 * nr:
+                if problems is not None:
+                    problems.append(f"leaf {number}: item {i} lies outside its block")
+                continue
+            v2 = (version & 0x7FFF) == 1
+            yield _key(node, head, v2), v2, count_or_free, node[location:location + length], \
+                number * bs + location
 
     # -- objects -----------------------------------------------------------------------------------------------
 
@@ -283,11 +295,13 @@ class ReiserFS:
 
     # -- contents ----------------------------------------------------------------------------------------------
 
-    def _pieces(self, obj, size: int):
-        """(file offset, length, volume offset or None for a hole, bytes for a direct item) in file order."""
+    def _pieces(self, obj, size: int, items=None):
+        """(file offset, length, volume offset or None for a hole, bytes for a direct item) in file order; `items`:
+        (key offset, type, body, where) of the object's data items, when not the live tree's."""
         out = []
         bs = self.block_size
-        for offset, kind, body, where in sorted(self._data.get(obj, []), key=lambda p: p[0]):
+        for offset, kind, body, where in sorted(self._data.get(obj, []) if items is None else items,
+                                                key=lambda p: p[0]):
             start = offset - 1                  # key offsets start at 1
             if kind == TYPE_DIRECT:
                 out.append((start, min(len(body), max(0, size - start)), None, body))
@@ -324,6 +338,87 @@ class ReiserFS:
                 self.fh.seek(at)
                 out[start:start + length] = self.fh.read(length).ljust(length, b"\0")
         return bytes(out)
+
+    # -- the journal: leaves as they were ---------------------------------------------------------------------
+
+    def journal_copies(self):
+        """(transaction ID, the block's real number, its journal block, its bytes) of every block each complete
+        transaction in the journal logged (its descriptor and commit blocks agree)."""
+        bs, start, size = self.block_size, self.sb["journal_block"], self.sb["journal_size"]
+        if not 0 < size <= self.sb["block_count"] - start:
+            self.problems.append(f"journal of {size} blocks at {start}: outside the volume, not read")
+            return
+        half = (bs - 24) // 4
+        for offset in range(size):
+            try:
+                desc = self.block(start + offset)
+            except ReiserError:
+                continue
+            if desc[bs - 12:bs - 4] != b"ReIsErLB":
+                continue
+            trans, length = struct.unpack_from("<II", desc, 0)
+            if not 0 < length <= min(2 * half, size - 2):
+                continue
+            try:
+                commit = self.block(start + (offset + 1 + length) % size)
+            except ReiserError:
+                continue
+            if struct.unpack_from("<II", commit, 0) != (trans, length):
+                continue                        # not committed (or written over since): not used
+            reals = [struct.unpack_from("<I", desc, 12 + 4 * i)[0] if i < half else
+                     struct.unpack_from("<I", commit, 8 + 4 * (i - half))[0] for i in range(length)]
+            for i, real in enumerate(reals):
+                where = start + (offset + 1 + i) % size
+                try:
+                    yield trans, real, where, self.block(where)
+                except ReiserError:
+                    continue
+
+    def history(self, log=lambda m: None) -> list[dict]:
+        """Objects whose stat data the journal's copies of leaves hold and the live tree does not: deleted files
+        and folders, each from its newest copy, with the name and folder an entry in a logged directory item gave
+        it, and the data its logged items name."""
+        live = {e.ref: e for e in self.entries()}
+        live[self.root_entry.ref] = self.root_entry
+        stats, _, _ = self._gather()
+        found: dict = {}            # obj -> (trans, v2, body, journal block, real block)
+        named: dict = {}            # obj -> (trans, parent obj, name)
+        items: dict = {}            # obj -> {key offset: (trans, type, body, where)}
+        leaves = 0
+        for trans, real, where, raw in self.journal_copies():
+            level, nr = struct.unpack_from("<2H", raw, 0)
+            if level != 1 or not nr:
+                continue
+            leaves += 1
+            for (dir_id, objectid, offset, kind), v2, count, body, _ in self._leaf_items(raw, where, None):
+                obj = (dir_id, objectid)
+                if kind == TYPE_STAT and obj not in stats:
+                    if obj not in found or trans > found[obj][0]:
+                        found[obj] = (trans, v2, body, where, real)
+                elif kind == TYPE_DIRECTORY:
+                    for name, child in self._entries_of(body, count):
+                        if child not in stats and name not in (b".", b"..") and (
+                                child not in named or trans > named[child][0]):
+                            named[child] = (trans, obj, name)
+                elif kind in (TYPE_INDIRECT, TYPE_DIRECT) and obj not in stats:
+                    held = items.setdefault(obj, {})
+                    if (offset not in held or trans > held[offset][0]) and len(held) < MAX_FILE_RUNS:
+                        held[offset] = (trans, kind, body, where * self.block_size + raw.index(body)
+                                        if kind == TYPE_DIRECT else None)
+        log(f"{leaves} leaf copies in the journal; {len(found)} object(s) not in the live tree")
+        out = []
+        for obj, (trans, v2, body, where, real) in found.items():
+            info = self._stat(v2, body)
+            name_trans, parent, name = named.get(obj, (None, None, None))
+            text = (escape_component(name.decode("utf-8", "surrogateescape").encode("utf-8", "surrogateescape")
+                                     .decode("utf-8", "backslashreplace")) if name else None)
+            parent_entry = live.get(parent[0] << 32 | parent[1]) if parent else None
+            out.append({"object": obj, "stat": info, "transaction": trans, "journal_block": where,
+                        "leaf": real, "name": text, "parent": parent,
+                        "parent_path": parent_entry.path if parent_entry is not None else None,
+                        "items": [(o, k, b, w) for o, (_, k, b, w) in items.get(obj, {}).items()]})
+        out.sort(key=lambda f: (f["parent_path"] or "~", f["name"] or "", -f["transaction"]))
+        return out
 
     def open(self, entry: Entry):
         if entry.kind == "dir":

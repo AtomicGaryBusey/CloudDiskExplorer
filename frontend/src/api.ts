@@ -211,6 +211,7 @@ export type AnalysisKind =
   | "fat-orphans"
   | "udf-history"
   | "f2fs-deleted"
+  | "reiserfs-deleted"
   | "owner"
   | "recycle-bin"
   | "timeline"

@@ -3235,6 +3235,15 @@ def cmd_udf_history(args):
     session.close()
 
 
+def cmd_reiserfs_deleted(args):
+    """ReiserFS: deleted files from the journal's copies of leaves (see ops.run_reiserfs_deleted)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_reiserfs_deleted(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_f2fs_deleted(args):
     """F2FS: deleted files from older inode copies in the log (see ops.run_f2fs_deleted)."""
     from . import ops
@@ -4710,6 +4719,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--label-b", metavar="NAME", help="what to call B in the output")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_diff)
+
+    p = disk_command("reiserfs-deleted", cmd_reiserfs_deleted, "ReiserFS: deleted files and folders the journal's "
+                                                               "copies of leaves still hold, with their names, "
+                                                               "folders, times and data")
+    p.add_argument("--no-hash", action="store_true", help="do not read the files' data for SHA-256")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
     p = disk_command("f2fs-deleted", cmd_f2fs_deleted, "F2FS: deleted files whose inodes' older copies are left in "
                                                        "the log, with their own names, folders, times and data "

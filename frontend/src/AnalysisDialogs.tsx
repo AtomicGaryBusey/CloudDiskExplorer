@@ -60,6 +60,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "fat-orphans": "Orphaned FAT directories",
   "udf-history": "Earlier UDF directories",
   "f2fs-deleted": "Deleted F2FS files",
+  "reiserfs-deleted": "Deleted ReiserFS files",
   owner: "Owner of offsets",
   "recycle-bin": "Recycle Bin",
   timeline: "Timeline",
@@ -106,6 +107,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "fat-orphans": ["fat"],
   "udf-history": ["udf"],
   "f2fs-deleted": ["f2fs"],
+  "reiserfs-deleted": ["reiserfs"],
   "ext-deleted": ["ext"],
   "ext-journal": ["ext"],
   "free-search": ["ext"],
@@ -145,6 +147,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Any volume", kind: "sqlite", label: "SQLite records…", icon: <DocumentSearch16Regular />, hint: "cdexp sqlite: any SQLite database's records without SQLite, live, older copies in its -wal, and deleted ones, the file read even when deleted or written over" },
   { group: "Linux", kind: "packages", label: "Packages…", icon: <History16Regular />, hint: "cdexp packages: what is installed (dpkg, rpm) and when each was installed, upgraded or removed (dpkg.log, apt's history: the command and who asked)" },
   { group: "Linux", kind: "free-search", label: "Search free space…", icon: <DocumentSearch16Regular />, hint: "cdexp free-search: search only the blocks ext's bitmaps mark free, where deleted files' data stays, for text (UTF-8 and UTF-16LE) or bytes" },
+  { group: "Linux", kind: "reiserfs-deleted", label: "Deleted ReiserFS files…", icon: <DocumentSearch16Regular />, hint: "cdexp reiserfs-deleted: deleted files and folders the ReiserFS journal's copies of leaves still hold, with their names, folders, times and data" },
   { group: "Linux", kind: "f2fs-deleted", label: "Deleted F2FS files…", icon: <DocumentSearch16Regular />, hint: "cdexp f2fs-deleted: deleted files whose inodes' older copies F2FS's log still holds (Android's userdata), with their names, folders, times and data" },
   { group: "Linux", kind: "ext-deleted", label: "Deleted inodes…", icon: <DocumentSearch16Regular />, hint: "cdexp ext-deleted: ext's deleted inodes, their names and folders from the journal, and their data where an earlier copy still gives it" },
   { group: "Linux", kind: "ext-journal", label: "ext journal…", icon: <History16Regular />, hint: "cdexp ext-journal: the jbd2 journal's transactions and the blocks they logged" },
@@ -517,6 +520,8 @@ export function AnalysisDialog({
         return { ...(hashing ? {} : { hash: false }), ...times() };
       case "f2fs-deleted":
         return { ...(hashing ? {} : { hash: false }), ...(f2fsEarlier ? { earlier: true } : {}) };
+      case "reiserfs-deleted":
+        return hashing ? {} : { hash: false };
       case "sqlite": {
         const list = lines(paths);
         if (!list.length) return "Enter the database file to read.";
@@ -948,6 +953,17 @@ export function AnalysisDialog({
                             label="Read each file's data for its SHA-256 (off: --no-hash, faster)" />
                   <Checkbox checked={f2fsEarlier} onChange={(_, d) => setF2fsEarlier(!!d.checked)}
                             label="Also earlier versions of live files (--earlier)" />
+                </>
+              )}
+              {kind === "reiserfs-deleted" && (
+                <>
+                  <span>
+                    ReiserFS logs whole leaves of its tree: this reads the journal's committed transactions and lists
+                    the files and folders their copies of leaves still hold and the live tree does not, with their
+                    names, folders, times and data. The journal is a ring: only its latest transactions are there.
+                  </span>
+                  <Checkbox checked={hashing} onChange={(_, d) => setHashing(!!d.checked)}
+                            label="Read each file's data for its SHA-256 (off: --no-hash, faster)" />
                 </>
               )}
               {kind === "sqlite" && (

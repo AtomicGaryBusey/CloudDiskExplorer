@@ -2796,11 +2796,135 @@ def _pieces_reader(fs, pieces, size: int):
     return read
 
 
+def _live_overlap(entries):
+    """overlaps(offset, length): whether a live file's data runs hold any of those volume bytes now."""
+    import bisect
+
+    spans = sorted((at, at + n) for e in entries for at, n in (e.runs or []) if at is not None)
+    starts = [a for a, _ in spans]
+    widest = max((b - a for a, b in spans), default=0)
+
+    def overlaps(at: int, n: int) -> bool:
+        i = bisect.bisect_left(starts, at - widest)
+        while i < len(spans) and spans[i][0] < at + n:
+            if spans[i][1] > at:
+                return True
+            i += 1
+        return False
+    return overlaps
+
+
+def _read_pieces(fh, pieces, size: int, chunk: int = 1 << 20):
+    """The bytes of (file offset, length, volume offset or None, inline bytes or None) pieces, holes as zeros."""
+    position = 0
+    for start, length, at, inline in pieces:
+        if start >= size:
+            break
+        if start > position:
+            yield bytes(start - position)
+        length = min(length, size - start)
+        if inline is not None:
+            yield inline[:length].ljust(length, b"\0")
+        else:
+            for here in range(0, length, chunk):
+                n = min(chunk, length - here)
+                if at is None:
+                    yield bytes(n)
+                else:
+                    fh.seek(at + here)
+                    yield fh.read(n).ljust(n, b"\0")
+        position = start + length
+    if position < size:
+        yield bytes(size - position)
+
+
+REISERFS_DELETED_COLUMNS = ["path", "name", "kind", "size", "object", "parent_object", "transaction",
+                            "journal_block", "leaf_block", "modified", "changed", "accessed", "data", "data_runs",
+                            "live_overlap", "file_type", "type_mismatch", "sha256"]
+
+
+def run_reiserfs_deleted(session, opts, log) -> Result:
+    """ReiserFS: files and folders the journal's copies of leaves still hold and the live tree does not (cdexp/
+    reiserfs.py history): their stat data, the name a logged directory entry gave them, and the data their logged
+    items name."""
+    import hashlib
+    import stat as statmod
+
+    from . import filetype
+    from .reiserfs import ReiserFS
+
+    if session.volume.fs_type != "reiserfs" or not isinstance(session.volume.fs, ReiserFS):
+        raise SystemExit("reiserfs-deleted works on ReiserFS volumes only")
+    fs = session.volume.fs
+    found = fs.history(log)
+    hashing = not getattr(opts, "no_hash", False)
+    overlaps = _live_overlap(fs.entries())
+    result = Result("reiserfs-deleted", [(c, c.replace("_", " ")) for c in REISERFS_DELETED_COLUMNS], [], {})
+    budget = {"bytes": MAX_TOTAL_HASHED}
+
+    def rows():
+        for item in found:
+            info = item["stat"]
+            mode = info.get("mode")
+            kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
+                    if statmod.S_ISLNK(mode) else "other") if mode is not None else "other"
+            size = info.get("size", 0) if kind in ("file", "symlink") else 0
+            pieces = fs._pieces(item["object"], size, item["items"]) if size else []
+            runs = [(at, n) for _, n, at, inline in pieces if at is not None and inline is None]
+            held = sum(n for _, n, at, inline in pieces if at is not None or inline is not None)
+            data = None if kind not in ("file", "symlink") else "empty" if not size else (
+                f"{held} of {size} bytes named by the logged items" + ("" if held >= size else
+                                                                      " (the rest: no logged item names it)"))
+            kinds, digest = {"file_type": None, "type_mismatch": None}, None
+            name = item["name"] or f"(object {item['object'][0]}/{item['object'][1]})"
+            if kind == "file" and size and held:
+                kinds = filetype.describe(name, _pieces_reader(fs, pieces, size), size)
+                if hashing and size <= budget["bytes"]:
+                    budget["bytes"] -= size
+                    sha = hashlib.sha256()
+                    for chunk in _read_pieces(fs.fh, pieces, size):
+                        sha.update(chunk)
+                    digest = sha.hexdigest()
+            parent = item["parent_path"]
+            path = (f"{parent.rstrip('/')}/{name}" if parent is not None else
+                    f"(folder {item['parent'][0]}/{item['parent'][1]})/{name}" if item["parent"] else f"?/{name}")
+            yield {"path": path, "name": item["name"], "kind": kind, "size": size if kind != "dir" else None,
+                   "object": f"{item['object'][0]}/{item['object'][1]}",
+                   "parent_object": f"{item['parent'][0]}/{item['parent'][1]}" if item["parent"] else None,
+                   "transaction": item["transaction"], "journal_block": item["journal_block"],
+                   "leaf_block": item["leaf"],
+                   "modified": cli._time_full(_ns_or_none(info.get("mtime"))),
+                   "changed": cli._time_full(_ns_or_none(info.get("ctime"))),
+                   "accessed": cli._time_full(_ns_or_none(info.get("atime"))), "data": data,
+                   "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
+                   "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, **kinds,
+                   "sha256": digest}
+        result.summary.update(found=len(found))
+        result.notes.append(f"{len(found)} file(s) and folder(s) the journal's copies of leaves hold and the live "
+                            f"tree does not (deleted, or made and removed between commits). ReiserFS logs whole "
+                            f"leaves; the journal is a ring, so only its latest transactions are there. A direct "
+                            f"item's bytes are read from the journal's copy; an indirect item's blocks may have "
+                            f"been reused since (live_overlap: a live file holds some now). data_runs are volume "
+                            f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}")
+
+    def as_csv(rows, _summary):
+        yield _csv_line(REISERFS_DELETED_COLUMNS)
+        for r in rows:
+            yield _csv_line([r[c] if r[c] is not None else "" for c in REISERFS_DELETED_COLUMNS])
+
+    result.rows = rows()
+    result.renderers = {"csv": as_csv, "json": _jsonl}
+    return result
+
+
+def _ns_or_none(seconds):
+    return seconds * 1_000_000_000 if seconds else None
+
+
 def run_f2fs_deleted(session, opts, log) -> Result:
     """F2FS: files whose inodes' older copies are left in the log's node segments (cdexp/f2fs.py history): deleted
     files, with their own name, folder, times and data where it is still named; --earlier adds earlier versions of
     live files. Reads the segment summary area and every node segment."""
-    import bisect
     import hashlib
     import stat as statmod
 
@@ -2812,19 +2936,7 @@ def run_f2fs_deleted(session, opts, log) -> Result:
     fs = session.volume.fs
     found = fs.history(log, earlier=bool(getattr(opts, "earlier", False)))
     hashing = not getattr(opts, "no_hash", False)
-    # Live files' blocks, to say when a found file's blocks are someone else's now
-    spans = sorted((at, at + n) for e in fs.entries() for at, n in (e.runs or []) if at is not None)
-    starts = [a for a, _ in spans]
-    widest = max((b - a for a, b in spans), default=0)
-
-    def overlaps(at: int, n: int) -> bool:
-        i = bisect.bisect_left(starts, at - widest)
-        while i < len(spans) and spans[i][0] < at + n:
-            if spans[i][1] > at:
-                return True
-            i += 1
-        return False
-
+    overlaps = _live_overlap(fs.entries())
     result = Result("f2fs-deleted", [(c, c.replace("_", " ")) for c in F2FS_DELETED_COLUMNS], [], {})
     budget = {"bytes": MAX_TOTAL_HASHED}
 
