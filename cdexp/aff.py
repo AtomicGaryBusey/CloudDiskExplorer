@@ -66,18 +66,28 @@ def _quad(data: bytes) -> int | None:
 class AffDisk(io.RawIOBase):
     """The disk inside an AFF file, as a seekable file object; `fh` is the open file (local or remote)."""
 
-    def __init__(self, fh, name: str = ""):
+    def __init__(self, fh, name: str = "", more=()):
+        """`more`: the other files of an AFD folder, (file, name) in order: their pages and segments join the
+        first's, as one image."""
         self.fh, self.name = fh, name
+        self.files = [fh] + [f for f, _ in more]
+        pages: dict[int, tuple[int, int, int, int]] = {}
+        meta: dict[str, bytes] = {}
+        args: dict[str, int] = {}
+        encrypted = count = 0
+        for index, (fh, name) in enumerate([(fh, name)] + list(more)):
+            count, encrypted = self._scan(index, fh, name, pages, meta, args, count, encrypted)
+        if encrypted:
+            raise AffError(f"an encrypted AFF ({encrypted} segments with afflib's AES-256 encryption): not read")
+        self._finish(pages, meta, args, count, len(self.files))
+
+    def _scan(self, index: int, fh, name: str, pages: dict, meta: dict, args: dict, count: int, encrypted: int):
         fh.seek(0, io.SEEK_END)
         total = fh.tell()
         fh.seek(0)
         if fh.read(8) != MAGIC:
             raise AffError(f"{name or 'the file'} is not an AFF file (AFF10 header)")
-        pages: dict[int, tuple[int, int, int]] = {}
-        meta: dict[str, bytes] = {}
-        args: dict[str, int] = {}
-        encrypted = 0
-        at, count = 8, 0
+        at = 8
         while at + 16 <= total:
             fh.seek(at)
             head = fh.read(16)
@@ -102,16 +112,18 @@ class AffDisk(io.RawIOBase):
             elif segment.startswith(("page", "seg")) and segment[4 if segment[0] == "p" else 3:].isdigit():
                 number = segment[4 if segment[0] == "p" else 3:]
                 if len(number) <= 15:           # page numbers past 10 ** 15 lie beyond MAX_IMAGE: not read
-                    pages[int(number)] = (data_at, data_length, arg)
+                    pages[int(number)] = (index, data_at, data_length, arg)
             else:
-                args[segment] = arg
+                args.setdefault(segment, arg)
                 if data_length <= MAX_METADATA and segment in TEXT + ("imagesize", "md5", "sha1", "sha256",
-                                                                     "badsectors", "devicesectors"):
+                                                                     "badsectors", "devicesectors") \
+                        and segment not in meta:
                     fh.seek(data_at)
                     meta[segment] = fh.read(data_length)
             at = end
-        if encrypted:
-            raise AffError(f"an encrypted AFF ({encrypted} segments with afflib's AES-256 encryption): not read")
+        return count, encrypted
+
+    def _finish(self, pages: dict, meta: dict, args: dict, count: int, file_count: int) -> None:
         page_size = args.get("pagesize", args.get("segsize"))
         if not page_size or not MIN_PAGE <= page_size <= MAX_PAGE:
             raise AffError(f"no usable page size ({page_size!r}; AFF pages are {MIN_PAGE} bytes to 1 GiB)")
@@ -136,7 +148,7 @@ class AffDisk(io.RawIOBase):
         self.missing_pages = sum(count for _, count in self.missing)
         self.sector_size = args.get("sectorsize") or 512
         text = {k: meta[k].decode("utf-8", "replace").strip().strip('"') for k in TEXT if k in meta and k != "image_gid"}
-        self.aff_evidence = {"segments": count, "pages": len(pages), **text,
+        self.aff_evidence = {"segments": count, "pages": len(pages), "files": file_count, **text,
                          "md5": meta["md5"].hex() if len(meta.get("md5", b"")) == 16 else None,
                          "sha1": meta["sha1"].hex() if len(meta.get("sha1", b"")) == 20 else None,
                          "sha256": meta["sha256"].hex() if len(meta.get("sha256", b"")) == 32 else None,
@@ -145,14 +157,14 @@ class AffDisk(io.RawIOBase):
         self._cached = 0
         self._lock, self._io_lock = threading.Lock(), threading.Lock()
         self.pos = 0
-        self.cache_path = getattr(fh, "cache_path", None)
+        self.cache_path = getattr(self.fh, "cache_path", None)
         self.allocated = None
 
     def _stored_length(self, page, page_size: int) -> int:
-        data_at, length, arg = page
+        index, data_at, length, arg = page
         if arg & COMPRESSED and arg & ALGORITHM == ALG_ZERO and length == 4:
-            self.fh.seek(data_at)
-            return struct.unpack(">I", self.fh.read(4))[0]
+            self.files[index].seek(data_at)
+            return struct.unpack(">I", self.files[index].read(4))[0]
         if not arg & COMPRESSED:
             return length
         return page_size
@@ -163,7 +175,8 @@ class AffDisk(io.RawIOBase):
 
     def describe(self) -> str:
         e = self.aff_evidence
-        parts = [f"AFF image ({e['pages']} pages of {self.page_size >> 20} MiB"]
+        parts = [f"AFF image ({e['pages']} pages of {self.page_size >> 20} MiB"
+                 + (f", in an AFD folder of {e['files']} files" if e.get("files", 1) > 1 else "")]
         for key, label in (("device_model", "device"), ("device_sn", "serial"), ("acquisition_date", "acquired"),
                            ("acquisition_commandline", "command")):
             if e.get(key):
@@ -187,12 +200,12 @@ class AffDisk(io.RawIOBase):
         if found is None:
             data = bytes(want)
         else:
-            data_at, length, arg = found
+            index, data_at, length, arg = found
             if length > self.page_size + (1 << 20):
                 raise AffReadError(f"{where}: {length} stored bytes for a {self.page_size}-byte page")
             with self._io_lock:
-                self.fh.seek(data_at)
-                raw = self.fh.read(length)
+                self.files[index].seek(data_at)
+                raw = self.files[index].read(length)
             if len(raw) < length:
                 raise AffReadError(f"{where} is cut short")
             if not arg & COMPRESSED:
@@ -232,10 +245,13 @@ class AffDisk(io.RawIOBase):
             first = max(0, offset) // self.page_size
             last = min(self.size - 1, offset + max(length, 1) - 1) // self.page_size
             wanted.update(range(first, last + 1))
-        raw = [(self.pages[n][0], self.pages[n][1]) for n in sorted(wanted) if n in self.pages]
-        if raw and hasattr(self.fh, "prefetch_ranges"):
-            return self.fh.prefetch_ranges(raw, progress) or 0
-        return 0
+        total = 0
+        for index, fh in enumerate(self.files):
+            raw = [(self.pages[n][1], self.pages[n][2]) for n in sorted(wanted)
+                   if n in self.pages and self.pages[n][0] == index]
+            if raw and hasattr(fh, "prefetch_ranges"):
+                total += fh.prefetch_ranges(raw, progress) or 0
+        return total
 
     def readable(self):
         return True
@@ -275,8 +291,9 @@ class AffDisk(io.RawIOBase):
         return out
 
     def close(self):
-        try:
-            self.fh.close()
-        except Exception:
-            pass
+        for fh in self.files:
+            try:
+                fh.close()
+            except Exception:
+                pass
         super().close()

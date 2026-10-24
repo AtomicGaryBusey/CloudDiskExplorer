@@ -287,9 +287,12 @@ maintainer's (the project owner's) decision first.
   qemu-img; ESXi's -delta/-sesparse snapshot formats not yet), and (done 2026-10-23, also qcow2 and VDI)
   allocated ranges from the grain tables, so `check-disk` skips unwritten space. qcow2 read since 2026-10-23 (`qcow.py`; zstd and encryption not); VDI read since 2026-10-23
   (dynamic, fixed; differencing refused); qcow version 1 is refused by name (AFF is read since 2026-10-23).
-- **AFF (Advanced Forensic Format).** 84 files on NIST CFReDS (NPS's iPod and Seed 1 copies among them); AFF4 too.
-  AFF1-3 read since 2026-10-23 (`aff.py`; Digital Corpora's NPS AFFs identical to their E01s). NEXT: encrypted AFF
-  (seed1.aff: AES-256 with a passphrase, afflib's affkey segment), AFD/AFM, AFF4; check the CFReDS AFFs.
+- **AFF (Advanced Forensic Format).** AFF1-3 read since 2026-10-23 (`aff.py`; Digital Corpora's NPS AFFs identical
+  to their E01s), AFD folders too. Correction 2026-10-23: CFReDS's bucket (cftt.cfreds.nist.gov, listed in full, about
+  30,000 keys) holds no AFF image, only PDF font metrics named .afm; the NPS iPod and Seed 1 AFFs are Digital
+  Corpora's (eight files, all checked). NEXT: encrypted AFF (seed1.aff: AES-256, afflib's affkey segment) and AFM:
+  afflib-tools 3.7.20 (Debian 12) could not make a readable encrypted test file (affcat refused it with the
+  passphrase) nor an AFM, so there is no reference to check against yet; AFF4.
 
 - **Live response: flush registry hives before imaging (requested 2026-10-21).** On a running Windows 8.1 or later
   system, the newest registry data is often only in the hives' transaction logs, and part of it can still be in

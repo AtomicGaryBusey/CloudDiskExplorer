@@ -177,3 +177,46 @@ def test_an_aff_inside_an_archive(tmp_path, monkeypatch):
     disk = cli.open_any(f"inner:{archive}#/disk.aff")
     disk.seek(0)
     assert disk.read() == media
+
+
+def _afd(folder: Path, drop: int | None = None) -> bytes:
+    """An AFD folder: the pages of _image() spread over three AFF files, the metadata in the first."""
+    data, media = _image()
+    pages = [bytes([i]) * PAGE for i in range(1, 6)] + [b"tail" * 100]
+    head = aff.MAGIC + _segment("pagesize", arg=PAGE) + _segment("imagesize", _quad(len(media)), 2) + \
+        _segment("device_model", b"AFD DISK") + _segment("md5", hashlib.md5(media).digest())
+    files = [head + _segment("page0", pages[0]) + _segment("page1", zlib.compress(pages[1]), aff.COMPRESSED),
+             aff.MAGIC + _segment("page2", struct.pack(">I", PAGE), aff.COMPRESSED | 0x2 | aff.ALG_ZERO)
+             + _segment("page3", _lzma(pages[3]), aff.COMPRESSED | aff.ALG_LZMA),
+             aff.MAGIC + _segment("page4", pages[4]) + _segment("page5", zlib.compress(pages[5]), aff.COMPRESSED)]
+    folder.mkdir()
+    for i, raw in enumerate(files):
+        if i != drop:
+            (folder / f"file_{i:03d}.aff").write_bytes(raw)
+    return media
+
+
+def test_an_afd_folder_is_one_image(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    media = _afd(tmp_path / "disk.afd")
+    disk = cli.open_any(str(tmp_path / "disk.afd"))
+    assert disk.read() == media and "an AFD folder of 3 files" in disk.describe()
+    assert disk.aff_evidence["device_model"] == "AFD DISK" and not disk.missing
+    result = ops.run_check_image(disk, None, lambda m: None)
+    assert result.summary["md5 check"] == "matches"
+    disk.close()
+
+
+def test_an_afd_folder_missing_a_file_reads_what_it_has_and_says_so(tmp_path, monkeypatch):
+    """file_001.aff missing: the folder ends at file_000.aff (names are taken in turn), and the pages the others
+    hold are missing: zeros, named."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    _afd(tmp_path / "gap.afd", drop=1)
+    disk = cli.open_any(str(tmp_path / "gap.afd"))
+    assert disk.missing == [(2, 4)] and "4 page(s) not in the file" in disk.describe()
+    disk.close()
+    (tmp_path / "empty.afd").mkdir()
+    with pytest.raises(SystemExit, match="no file_000.aff"):
+        cli.open_any(str(tmp_path / "empty.afd"))

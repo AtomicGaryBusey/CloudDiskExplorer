@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### AFF: AFD folders
+- **Added:** an AFD folder (`file_000.aff`, `file_001.aff`, ...) opens as one image, locally or at a URL;
+  affconvert's AFD reads identically to its source.
+
 ### check-disk: written ranges from VMDK, qcow2 and VDI allocation tables
 - **Added:** in a VMDK, qcow2 or VDI image, `check-disk` takes the written ranges from the image's own tables
   (and its parents' through snapshot chains) instead of scanning; every fixture's non-zero bytes lie inside them.

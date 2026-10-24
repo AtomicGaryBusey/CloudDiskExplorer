@@ -353,6 +353,8 @@ def open_any(source: str, keys: dict | None = None):
         return _open_chain([resolve_source(part) for part in source[6:].split("+")])
     if source.startswith("parts:"):  # a split set given explicitly: parts:FIRST+SECOND[+...]
         disk = _open_parts([resolve_source(part) for part in source[6:].split("+")])
+    elif _is_afd(source):           # an AFD: a folder of AFF files, file_000.aff, file_001.aff, ...
+        return _open_afd(source)
     else:
         from .parts import discover
 
@@ -469,6 +471,53 @@ def _open_ewf(source: str, first, nested: bool = False):
         for segment in segments:
             segment.close()
         raise SystemExit(f"E01: {exc}")
+
+
+MAX_AFD_FILES = 10_000
+
+
+def _is_afd(source: str) -> bool:
+    if source.startswith(("http://", "https://")):
+        from urllib.parse import urlsplit
+
+        return urlsplit(source).path.rstrip("/").lower().endswith(".afd")
+    return "://" not in source and os.path.isdir(source) and source.rstrip("/").lower().endswith(".afd")
+
+
+def _open_afd(source: str):
+    """The disk in an AFD folder: its AFF files in order, from file_000.aff to the first number missing (a URL's
+    folder cannot be listed, so the names are tried in turn), read as one image."""
+    from . import aff
+    from .parts import sibling
+
+    folder = source if source.startswith(("http://", "https://")) else source.rstrip("/")
+    if folder.startswith(("http://", "https://")):
+        from urllib.parse import urlsplit, urlunsplit
+
+        parts = urlsplit(folder)
+        folder = urlunsplit(parts._replace(path=parts.path.rstrip("/") + "/"))
+    opened = []
+    try:
+        for number in range(MAX_AFD_FILES):
+            name = f"file_{number:03d}.aff"
+            path = sibling(folder, name) if folder.startswith(("http://", "https://")) else os.path.join(folder, name)
+            if "://" not in path and not os.path.isfile(path):
+                break
+            try:
+                fh = open_source(path, cache_dir=CACHE)
+            except (OSError, RemoteError):
+                if number and path.startswith(("http://", "https://")):
+                    break                       # past the last file of a remote folder
+                raise
+            opened.append((fh, redact(path) if path.startswith(("http://", "https://")) else path))
+        if not opened:
+            raise SystemExit(f"AFD: no file_000.aff in {redact(source) if '://' in source else source}")
+        first, *rest = opened
+        return aff.AffDisk(first[0], first[1], more=rest)
+    except (aff.AffError, OSError) as exc:
+        for fh, _ in opened:
+            fh.close()
+        raise SystemExit(f"AFD: {exc}")
 
 
 def _open_aff(source: str, fh):

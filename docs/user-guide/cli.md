@@ -549,8 +549,9 @@ disk inside it, page by page (16 MiB each, usually), so only the pages a read to
 zlib- or LZMA-compressed, or recorded as all zeros. `info` and the GUI show what the acquisition recorded (device,
 serial number, date, command) and the stored MD5, SHA-1 and SHA-256; `check-image` reads every page and compares
 them. A page the file does not hold reads as zeros and is named. Encrypted AFF files (afflib's AES-256: segments
-named `.../aes256`, as in Digital Corpora's `seed1.aff`) are refused by name; AFD folders, AFM and AFF4 are not
-read. Checked on Digital Corpora's NPS images: `ntfs1-gen0.aff`, `ntfs1-gen1.aff` and `ipod_nano_virgin.aff` are
+named `.../aes256`, as in Digital Corpora's `seed1.aff`) are refused by name. An AFD folder (`disk.afd/`, holding
+`file_000.aff`, `file_001.aff`, ... with the image's pages spread over them) opens as one image, locally or at a URL
+(its files are tried in turn, to the first missing). AFM and AFF4 are not read. Checked on Digital Corpora's NPS images: `ntfs1-gen0.aff`, `ntfs1-gen1.aff` and `ipod_nano_virgin.aff` are
 identical byte for byte to the E01 copies beside them, and match their own stored hashes.
 
 ```sh
