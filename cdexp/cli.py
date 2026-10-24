@@ -1548,6 +1548,8 @@ def _exif_fields(session, row, file_type: str | None = None, opened=None) -> lis
         if photo.gps_time:
             extra.append(f"GPS time {photo.gps_time}")
         fields.append(("GPS position", f"{photo.latitude}, {photo.longitude} ({_printable('; '.join(extra))})"))
+        for sign in photo.gps_edit_signs:
+            fields.append(("GPS edit sign", _printable(sign)))
     if photo.datetime_original:
         local = "DateTimeOriginal" in photo.local_times
         fields.append(("taken (EXIF DateTimeOriginal)", photo.datetime_original +

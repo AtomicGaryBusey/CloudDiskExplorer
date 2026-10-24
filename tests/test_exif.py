@@ -277,3 +277,19 @@ def test_a_long_walk_reports_progress_and_can_be_cancelled(tmp_path, monkeypatch
             raise Cancelled
     with pytest.raises(Cancelled):
         ops.run_exif(session, types.SimpleNamespace(path=["/DCIM"]), cancel)
+
+
+def test_gps_edit_signs():
+    """The cdexp MCP server's round 23, item 8. The Africa DFIR 2021 Windows 10 image's two GPS photos, from an LG
+    phone, were saved by GIMP 2.10.18 13 minutes after they were taken, at whole-degree positions, with no GPS time."""
+    assert _read(PHOTO).gps_edit_signs == []                 # a camera's own: DateTime 2 s after, minutes and seconds
+    ifd0 = [(0x010F, ASCII, "LG Electronics"), (0x0110, ASCII, "LM-Q725K"), (0x0131, ASCII, "GIMP 2.10.18"),
+            (0x0132, ASCII, "2021:04:29 15:33:32")]
+    exif_ifd = [(0x9003, ASCII, "2021:04:29 15:20:43")]
+    gps = [(0x0001, ASCII, "S"), (0x0002, RATIONAL, [(16, 1), (0, 1), (0, 1)]), (0x0003, ASCII, "E"),
+           (0x0004, RATIONAL, [(23, 1), (0, 1), (0, 1)])]
+    signs = _read(jpeg(tiff(ifd0, exif_ifd, gps))).gps_edit_signs
+    assert signs[0].startswith("the position is in whole degrees (-16, 23)")
+    assert signs[1] == "no GPS time: a receiver's fix records one"
+    assert signs[2] == ("changed after it was taken: DateTime 2021-04-29T15:33:32 is 12 min 49 s after "
+                        "DateTimeOriginal 2021-04-29T15:20:43, saved by GIMP 2.10.18")

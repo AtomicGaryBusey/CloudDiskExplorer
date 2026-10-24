@@ -29,6 +29,7 @@ import logging
 import re
 import threading
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from . import seeking
 
@@ -90,12 +91,41 @@ class Photo:
     notes: list[str] = field(default_factory=list)
 
     @property
+    def gps_edit_signs(self) -> list[str]:
+        """What says a GPS position may have been put in by hand or by software rather than by the receiver: each a
+        sign, not a finding (the Africa DFIR 2021 Windows 10 image's two phone photos show all three)."""
+        if self.latitude is None or self.longitude is None:
+            return []
+        signs = []
+        if (self.latitude, self.longitude) != (0, 0) and all(abs(v - round(v)) < 1e-9
+                                                              for v in (self.latitude, self.longitude)):
+            signs.append(f"the position is in whole degrees ({self.latitude:g}, {self.longitude:g}): as if typed in, not "
+                         f"a receiver's fix, which has minutes and seconds")
+        if not self.gps_time:
+            signs.append("no GPS time: a receiver's fix records one")
+        later = _seconds_between(self.datetime_original, self.datetime)
+        if later is not None and later > 60:        # a camera's own processing takes seconds, not minutes
+            signs.append(f"changed after it was taken: DateTime {self.datetime[:19]} is {later // 60} min {later % 60} "
+                         f"s after DateTimeOriginal {self.datetime_original[:19]}"
+                         + (f", saved by {self.software}" if self.software else ""))
+        return signs
+
+    @property
     def local_times(self) -> list[str]:
         """The EXIF names of the times that carry no offset (the camera's local clock)."""
         return [name for name, value in (("DateTimeOriginal", self.datetime_original),
                                          ("DateTimeDigitized", self.datetime_digitized),
                                          ("DateTime", self.datetime))
                 if value is not None and not re.search(r"[+-]\d{2}:\d{2}$", value)]
+
+
+def _seconds_between(first: str | None, second: str | None) -> int | None:
+    """Whole seconds from one EXIF time to another, on their clocks as written (their first 19 characters)."""
+    try:
+        a, b = (datetime.strptime(t[:19], "%Y-%m-%dT%H:%M:%S") for t in (first, second))
+    except (TypeError, ValueError):
+        return None
+    return int((b - a).total_seconds())
 
 
 class _Window(io.RawIOBase):

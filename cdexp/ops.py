@@ -978,7 +978,8 @@ def run_browser_history(session, opts, log) -> Result:
 # -- exif ------------------------------------------------------------------------------------------------
 
 EXIF_COLUMNS = ["file", "deleted", "make", "model", "software", "datetime_original", "datetime_digitized", "datetime",
-                "latitude", "longitude", "altitude", "gps_time", "map_datum", "orientation", "width", "height", "note"]
+                "latitude", "longitude", "altitude", "gps_time", "map_datum", "gps_edit_signs", "orientation", "width",
+                "height", "note"]
 
 
 def run_exif(session, opts, log) -> Result:
@@ -1047,7 +1048,8 @@ def run_exif(session, opts, log) -> Result:
                    "software": photo.software, "datetime_original": photo.datetime_original,
                    "datetime_digitized": photo.datetime_digitized, "datetime": photo.datetime,
                    "latitude": photo.latitude, "longitude": photo.longitude, "altitude": photo.altitude,
-                   "gps_time": photo.gps_time, "map_datum": photo.map_datum, "orientation": photo.orientation,
+                   "gps_time": photo.gps_time, "map_datum": photo.map_datum,
+                   "gps_edit_signs": "; ".join(photo.gps_edit_signs) or None, "orientation": photo.orientation,
                    "width": photo.width, "height": photo.height,
                    "note": "; ".join((["found by its contents: its name is not an image's"] if key in sniffed else [])
                                      + photo.notes) or None}

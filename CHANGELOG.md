@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### exif: signs that a GPS position was edited
+- **Added:** `gps_edit_signs` in `exif` (and `GPS edit sign` in `stat`): a position in whole degrees, no GPS time, a
+  file changed more than a minute after it was taken and by what software. The Africa DFIR 2021 Windows 10 image's two
+  GPS photos show all three (the cdexp MCP server's round 23).
+
 ### ReiserFS 3.5 and 3.6 read (spike)
 - **Added:** `reiserfs.py`, ReiserFS's tree walked from its root (internal nodes and leaves, 3.5 and 3.6 keys), stat
   data, directories, files in direct and indirect items (holes, tails), symlinks; through the index, `ls`, `cat`, `cp`

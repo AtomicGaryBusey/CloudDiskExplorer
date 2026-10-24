@@ -2246,6 +2246,13 @@ JPEG, TIFF, HEIC, PNG, WebP and raw files. At most the first 16 MiB of a file ar
 offsets cannot make it read a whole large file; damaged EXIF (truncated, offsets out of range, huge counts, IFD
 loops) becomes a note on the row, never an error. MakerNotes and thumbnails are not read.
 
+`gps_edit_signs` lists what says a GPS position may have been put in by hand or by software rather than by the
+camera's receiver, each a sign and not a finding: a position in whole degrees (a receiver's fix has minutes and
+seconds), no GPS time (a fix records one), and a file changed more than a minute after it was taken (DateTime after
+DateTimeOriginal), with the software that saved it. `stat` shows them as `GPS edit sign`. On the Africa DFIR 2021
+Windows 10 image, the two photos with GPS, from an LG phone, show all three: GIMP 2.10.18 saved them 13 minutes after
+they were taken, at (-16, 23) and (10, 11).
+
 ### zipscan
 
 List the ZIP records in a file, or in bytes of the disk, found by their signatures rather than from the archive's
