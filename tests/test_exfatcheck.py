@@ -214,3 +214,54 @@ def test_checksums_follow_the_specification():
     raw = bytearray(96)
     raw[2:4] = b"\xff\xff"
     assert exfatcheck.set_checksum(bytes(raw)) == exfatcheck.set_checksum(bytes(96))
+
+
+class _Counting:
+    """A file that counts the bytes read through it."""
+
+    def __init__(self, fh):
+        self.fh, self.read_bytes = fh, 0
+
+    def seek(self, *args):
+        return self.fh.seek(*args)
+
+    def tell(self):
+        return self.fh.tell()
+
+    def read(self, n=-1):
+        data = self.fh.read(n)
+        self.read_bytes += len(data)
+        return data
+
+
+def test_a_bitmap_that_claims_far_more_than_its_clusters_is_read_only_as_far_as_they_need(image):
+    """The commit security review: the bitmap's DataLength was not capped, so one far past what the cluster count needs,
+    with a FAT chain through the heap, was read whole into memory. Only the clusters the count needs are read, and
+    the length is a finding."""
+    path, fs = image
+    first, length = fs._bitmap_at
+    root = fs.cluster_offset(fs.root_cluster)
+    with open(path, "rb") as fh:
+        fh.seek(root)
+        raw = fh.read(fs.cluster_size)
+    at = next(i for i in range(0, len(raw), 32) if raw[i] == 0x81)
+    _patch(path, root + at + 24, struct.pack("<Q", 1 << 40))           # DataLength: a terabyte
+    free = [c for c in range(2, fs.cluster_count + 2) if fs.is_free(c)][:2000]
+    chain = [first] + free
+    for here, there in zip(chain, chain[1:]):                          # the FAT runs on through free clusters
+        _patch(path, fs.fat + 4 * here, struct.pack("<I", there))
+    _patch(path, fs.fat + 4 * chain[-1], struct.pack("<I", 0xFFFFFFFF))
+    with open(path, "rb") as fh:
+        counting = _Counting(fh)
+        findings, _ = exfatcheck.check(counting)
+    assert any(f["check"] == "bitmap" and "only those are read" in f["detail"] for f in findings)
+    assert counting.read_bytes < 2 << 20          # the volume's metadata and directories, not 2000 clusters more
+
+
+def test_directories_read_in_one_walk_are_capped(image, monkeypatch):
+    """The commit security review: each directory was capped, their total was not."""
+    path, _ = image
+    monkeypatch.setattr(exfatcheck, "MAX_DIRECTORY_BYTES", 4096)
+    findings, coverage = _check(path)
+    assert any("of directories: the rest not walked" in f["detail"] for f in findings)
+    assert "clusters in use that nothing reaches" not in coverage

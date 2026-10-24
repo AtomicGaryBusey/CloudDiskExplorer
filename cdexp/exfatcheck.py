@@ -30,6 +30,7 @@ from array import array
 MAX_CLUSTERS = 1 << 26          # clusters checked at most (4 bytes each in the owner and FAT arrays)
 MAX_ENTRIES = 2_000_000         # directory entry sets walked
 MAX_DIRECTORY = 256 << 20       # the specification's largest directory
+MAX_DIRECTORY_BYTES = 1 << 30   # directory bytes read in one walk, all directories together
 MAX_LISTED = 50                 # findings of one kind listed one by one; the rest counted
 EOC, BAD = 0xFFFFFFFF, 0xFFFFFFF7
 DIRECTORY = 0x10
@@ -276,10 +277,15 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             if length < need:
                 finding("bitmap", "inconsistent", f"the allocation bitmap is {length} bytes; {vol.clusters} clusters "
                                                   f"need {need}")
-            found = clusters_of("(allocation bitmap)", first_cluster, length, False, False)
+            elif -(-length // vol.cluster) > -(-need // vol.cluster):
+                finding("bitmap", "inconsistent", f"the allocation bitmap's DataLength is {length} bytes; "
+                                                  f"{vol.clusters} clusters need {need}: only those are read")
+            # only the clusters the bitmap needs are read (the commit security review: a DataLength far past them, with
+            # a FAT chain through the whole heap, read the volume into memory)
+            found = clusters_of("(allocation bitmap)", first_cluster, min(length, max(need, 1)), False, False)
             if found:
                 claim("(allocation bitmap)", found)
-                bitmap = vol.data(found)[:need]
+                bitmap = vol.data(found[:-(-need // vol.cluster)])[:need]
         elif kind == 0x82 and upcase is None:                  # up-case table
             stored, = struct.unpack_from("<I", root, at + 4)
             first_cluster, length = struct.unpack_from("<IQ", root, at + 20)
@@ -301,6 +307,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     # -- the tree
     entries = 0
     walked: set[int] = set()
+    read_bytes = [0]
 
     def walk(path: str, data: bytes, depth: int):
         nonlocal entries
@@ -361,6 +368,12 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             claim(child, found)
             if is_dir and depth < 64 and first_cluster not in walked:
                 walked.add(first_cluster)
+                read_bytes[0] += len(found) * vol.cluster
+                if read_bytes[0] > MAX_DIRECTORY_BYTES:     # the commit security review: directories held level by
+                    if read_bytes[0] - len(found) * vol.cluster <= MAX_DIRECTORY_BYTES:   # level had no total cap
+                        finding("chain", "note", f"more than {MAX_DIRECTORY_BYTES >> 20} MiB of directories: the "
+                                                 f"rest not walked, so the bitmap is not compared")
+                    return
                 walk(child, vol.data(found)[:length], depth + 1)
 
     log("check-volume: walking the directory tree")
@@ -373,6 +386,8 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     if budget[0] <= 0:
         finding("chain", "note", "more chain clusters than the volume holds were followed (entries share chains): "
                                  "the bitmap is not compared")
+        return findings, coverage
+    if read_bytes[0] > MAX_DIRECTORY_BYTES:
         return findings, coverage
     if cross:
         coverage["cross-linked clusters"] = cross
