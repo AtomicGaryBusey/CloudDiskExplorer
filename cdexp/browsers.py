@@ -356,7 +356,9 @@ def search_terms(url: str | None) -> str | None:
     for pattern, paths, names in SEARCH_ENGINES:
         if not pattern.search(host) or (parts.path or "/") not in paths:
             continue
-        for query in (parts.query, parts.fragment):
+        # The fragment first: Google Instant keeps the search actually run there and the one before it in the
+        # query string (search?q=earlier...#q=latest, the cdexp MCP server's round 32 on the Data Leakage PC)
+        for query in (parts.fragment, parts.query):
             try:
                 values = parse_qs(query, max_num_fields=200)
             except ValueError:            # more fields than that: not a search page's query
@@ -402,13 +404,24 @@ def _chromium(db, notes, kinds):
             times.setdefault(v.get("url"), []).append(v)
         for term in _rows(db, "keyword_search_terms", notes):
             u = urls.get(term.get("url_id"), {})
+            # The URL row the term names may not be its own (the cdexp MCP server's round 32): gone, or, its id
+            # reused since (Chrome before AUTOINCREMENT on urls), another search whose own terms differ
+            state = None
+            if not u:
+                state = f"its URL row ({term.get('url_id')}) is gone: the search's URL and visits are not kept"
+            else:
+                decoded = search_terms(u.get("url"))
+                said = {str(term.get(k) or "").casefold().strip() for k in ("term", "normalized_term")} - {""}
+                if decoded and decoded.casefold().strip() not in said:
+                    state = (f"its URL row ({term.get('url_id')}) holds another search now ({decoded!r}): the "
+                             f"URL, title and times given are that row's, not this search's")
             seen = times.get(term.get("url_id")) or [None]     # one row per visit of the search's URL
             for v in seen:
                 yield Event("search", webkit_ns(v.get("visit_time") if v else u.get("last_visit_time")),
                             url=u.get("url"), title=u.get("title"), search_terms=term.get("term"),
                             visit_count=u.get("visit_count"), typed=u.get("typed_count"),
                             transition=transition_name(v.get("transition")) if v else None,
-                            visit_id=v.get("id") if v else None)
+                            visit_id=v.get("id") if v else None, state=state)
     if "download" in kinds:
         chains = {}
         for link in _rows(db, "downloads_url_chains", notes):

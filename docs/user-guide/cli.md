@@ -2247,7 +2247,11 @@ One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `
 - **search**: Chromium's `keyword_search_terms`, the text typed into a search engine, one row per visit of the
   search's URL, at that visit's time. The others keep no search table, so a visit to a search engine's results page
   (Bing, Google, Yahoo, DuckDuckGo, MSN and Live Search, Ask, Baidu, Yandex) gives a search row too, with the terms
-  decoded from its URL (`q=`, or `p=`, `wd=`, `text=`), the visit's time, and its `transition` and `state`.
+  decoded from its URL (`q=`, or `p=`, `wd=`, `text=`), the visit's time, and its `transition` and `state`. A
+  URL's fragment is read before its query string: Google Instant keeps the search actually run there
+  (`search?q=earlier...#q=latest`), so a Chromium search row's URL can show an earlier search in its query string
+  and still be its own. A Chromium search whose URL row is gone, or is a search engine's page for other terms (its
+  id reused), says so in `state`.
 - **download**: Chromium's `downloads` with the last URL of its `downloads_url_chains` (older History files keep
   the URL and Unix times in `downloads` itself); Firefox's download annotations (`downloads/destinationFileURI` and
   `downloads/metaData` in `moz_annos`, Firefox 26 on), at the time the download was added.

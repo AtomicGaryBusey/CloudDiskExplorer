@@ -83,7 +83,8 @@ maintainer's (the project owner's) decision first.
 - **The MCP server's real-world round 32 (2026-10-24; 6 of 6 succeeded, no hallucinations in twelve rounds, no leaks;
   14 ready-made calls offered, 9 taken, 0 false positives).** Ranked: 1. (done 2026-10-24: the request row left out
   where its exchange row covers it) pcap: each POST listed twice. 2. (done 2026-10-24: 0x5855 read; each member's basis in stat, DOS-only counted) zip member times: DOS local shown as UTC; read
-  the UX (0x5855) and extended timestamp (0x5455) extra fields, else say local. 3. browser-history: Chrome keyword rows
+  the UX (0x5855) and extended timestamp (0x5455) extra fields, else say local. 3. (done 2026-10-24: not stale: Google Instant's fragment holds the search, now read first; a really foreign
+  URL row is flagged) browser-history: Chrome keyword rows
   with a stale URL. 4. a volume label two volumes share. 5. system: LogonUI's last logon against the SAM's. 6.
   recycle-bin `purged` null though the contents are gone. 7. logins: btmp's failed logins per user and host. 8. owner
   on UDF: name UDF's structures; doc-meta: created after the last save.

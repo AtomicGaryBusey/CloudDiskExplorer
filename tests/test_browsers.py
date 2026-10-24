@@ -654,3 +654,32 @@ def test_a_weekly_files_local_times_go_on_utc_with_the_zone_of_record(tmp_path, 
     result = ops.run_browser_history(session, _opts(), lambda m: None)
     assert [r["time"] for r in result.rows] == [None, None]
     assert any("no zone of record is known" in n for n in result.notes)
+
+
+def test_a_keyword_whose_url_row_is_another_search_is_flagged(tmp_path):
+    """The cdexp MCP server's round 32: a Chrome keyword row carried a stale URL. Its url_id's row can be gone, or
+    (the id reused) hold another search: the row says so; a matching one is left alone."""
+    path = tmp_path / "History"
+    make_chrome(path)
+    con = sqlite3.connect(path)
+    con.execute("INSERT INTO keyword_search_terms VALUES (2,1,'old search','old search')")    # url 1: not a search
+    con.execute("INSERT INTO urls VALUES (3,'https://www.google.com/search?q=something+else','x',1,0,?,0)", (WEBKIT,))
+    con.execute("INSERT INTO keyword_search_terms VALUES (2,3,'what was typed','what was typed')")
+    con.execute("INSERT INTO keyword_search_terms VALUES (2,9,'gone','gone')")
+    con.commit()
+    con.close()
+    _, events, _ = _read(path, kinds={"search"})
+    found = {e.search_terms: e for e in events}
+    assert found["cdexp forensics"].state is None
+    assert found["old search"].state is None            # a URL that is no search engine's: cannot be judged
+    assert "holds another search now ('something else')" in found["what was typed"].state
+    assert "is gone" in found["gone"].state and found["gone"].url is None
+
+
+def test_a_google_instant_url_gives_the_search_in_its_fragment():
+    """Google Instant keeps the search actually run in the fragment and the one before in the query string: the
+    fragment's is the search (the Data Leakage PC's keyword rows read as stale before)."""
+    url = ("https://www.google.com/search?q=information+leakage+cases&hl=en&tbm=vid#hl=en&q=intellectual+property"
+           "+theft")
+    assert browsers.search_terms(url) == "intellectual property theft"
+    assert browsers.search_terms("https://www.google.com/search?q=only+here") == "only here"
