@@ -1756,7 +1756,9 @@ On the Data Leakage PC: informant signed in as iaman.informant.personal@gmail.co
 uploaded at 20:32:45 UTC, shared from the context menu at 20:34, and deleted at 20:42:16 (from Drive at 20:42:20);
 `do_u_wanna_build_a_snow_man.mp3` is Drive item 0Bz0ye6gXtiZaVl8yVU5mWHlGbWc, the ID in the "It's me" message's
 link. The client signed out on 2015-03-25 at 15:22:47 and deleted its databases; both were written over since, and
-their `-wal` files still hold the deleted rows (the MD5s and sizes).
+their `-wal` files still hold the deleted rows (the MD5s and sizes). When the databases are deleted on an NTFS volume
+with shadow copies, a note names them (`1@vss1`, made 2015-03-25 14:57:27, before the sign-out): run `google-drive`
+there, where they are live (on the Data Leakage PC, `sync_config.db` with the account's address).
 
 ### sticky-notes
 

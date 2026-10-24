@@ -5,6 +5,10 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### google-drive: deleted databases point to the shadow copies
+- **Added:** when the databases are deleted on an NTFS volume, the note names its shadow copies with their dates
+  (`1@vss1`, made before the sign-out on the Data Leakage PC, where they are live) (the cdexp MCP server's round 26).
+
 ### diff: a moved file's side A is the copy A had
 - **Fixed:** with `--hash --deleted`, a file moved and left deleted in B was hashed from B's deleted entry, often
   unreadable, and reported `unreadable on side A` though A's copy was live; A's live entry is read now, and a file

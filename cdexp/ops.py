@@ -2466,6 +2466,23 @@ def run_google_drive(session, opts, log) -> Result:
     def read(row):
         return _read_capped(session, row, MAX_GDRIVE_FILE) if row is not None else None
 
+    def shadows_hint() -> str:
+        """Where the databases may still be live: this volume's shadow copies (NTFS), by label and date."""
+        label = str(getattr(session.volume, "label", ""))
+        if not ntfs or "@vss" in label or not hasattr(session.volume, "fh"):
+            return ""
+        try:
+            from .disk import shadow_copies
+
+            found = shadow_copies(session.volume.fh)
+        except Exception:
+            return ""
+        if not found:
+            return ""
+        named = ", ".join(f"{label}@vss{index} (made {cli._time(created)})" for index, created, _ in found[:8])
+        return (f"; the volume's shadow copies may hold them live: run google-drive on {named}"
+                + (f" and {len(found) - 8} more" if len(found) > 8 else ""))
+
     def rows(result):
         listed = 0
         for folder, files in sorted(folders.items()):
@@ -2501,7 +2518,7 @@ def run_google_drive(session, opts, log) -> Result:
                        "where": event.get("where"), "line": event.get("line"), "note": event.get("note")}
             if gone:
                 problems.append(f"{cli._printable(folder)}: deleted, read where their data still is: "
-                                + ", ".join(sorted(gone)))
+                                + ", ".join(sorted(gone)) + shadows_hint())
             problems.extend(f"{cli._printable(folder)}: {cli._printable(n)}" for n in notes)
         result.summary.update(folders=len(folders), rows=listed, problems=len(problems))
         result.notes.append(f"{len(folders)} Google Drive account folder(s), {listed} row(s); times UTC (the log's "

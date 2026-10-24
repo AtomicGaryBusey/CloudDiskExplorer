@@ -137,3 +137,30 @@ def test_the_api_and_cli_take_it():
     assert analysis.Analyses._options("google-drive", {"path": "/x"}).path == ["/x"]
     assert "google-drive" in server.FEATURES
     assert cli.build_parser().parse_args(["google-drive", "d"]).func is cli.cmd_google_drive
+
+
+def test_deleted_databases_point_to_the_shadow_copies(tmp_path, monkeypatch):
+    """The cdexp MCP server's round 26: its agent did not run google-drive on the shadow copy, where the Data Leakage
+    PC's databases are live (1@vss1, made before the sign-out); the note now names it."""
+    from cdexp import disk
+
+    monkeypatch.setattr(disk, "shadow_copies", lambda fh: [(1, 1427295447 * 10**9, None)])
+    data, wal = _snapshot(tmp_path / "s.db", True)
+    folder = "/Users/u/AppData/Local/Google/Drive/user_default"
+    contents = {folder + "/snapshot.db-wal": wal}
+    rows = [("/", None, "", "dir", 0, 1, 0)]
+    parts = folder.strip("/").split("/")
+    for i in range(1, len(parts) + 1):
+        rows.append(("/" + "/".join(parts[:i]), "/" + "/".join(parts[:i - 1]) if i > 1 else "/", parts[i - 1], "dir",
+                     0, 10 + i, 0))
+    rows.append((folder + "/snapshot.db-wal", folder, "snapshot.db-wal", "file", len(wal), 40, 1))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="1", fs=None, fh=object()))
+    result = ops.run_google_drive(session, types.SimpleNamespace(path=None), lambda m: None)
+    list(result.rows)
+    assert any("run google-drive on 1@vss1 (made 2015-03-25T14:57:27" in n for n in result.notes)
