@@ -177,7 +177,48 @@ def test_reference_images(env, name):
     assert h.hexdigest() == PYAFF4[name] and disk.size == 268435456
     result = ops.run_check_image(disk, None, lambda m: None)
     assert result.summary["verified"] is True                       # every stream's stored hashes
+    # and the hash-based imaging every reference image carries: each chunk, each stream's block hashes hash, the
+    # map's hashes and the block-map hash (and the image's, built from it), as pyaff4's validator builds them
+    checks = {k: v for k, v in result.summary.items() if k.endswith(" check")}
+    assert any(k.endswith("block-map hash check") for k in checks) and any("block hashes check" in k for k in checks)
+    assert all(v.startswith("matches") for v in checks.values())
+    if not name.startswith("PreStd"):
+        assert checks["image hash (block-map) check"] == "matches"
     disk.close()
+
+
+@pytest.mark.skipif(not REFERENCE, reason="CDEXP_AFF4_REFERENCE: the AFF4 reference images' folder")
+def test_a_changed_chunk_or_map_fails_the_block_hashes(env, tmp_path):
+    """Base-Linear-AllHashes with one stored chunk's byte changed: that chunk's block hashes and the stream's hashes
+    differ; with the map's mapPath changed (a member the reading does not use): its mapPathHash and mapHash differ."""
+    src = Path(REFERENCE) / "Base-Linear-AllHashes.aff4"
+    container = zipfile.ZipFile(src)
+    disk = aff4.Aff4Disk(open(src, "rb"), "ref")
+    stream = next(s for s in disk._all_streams() if isinstance(s, aff4._ImageStream))
+    chunk = next(n for n in range(200) if stream.stored(n)[1] == stream.chunk)    # a chunk stored as it is
+    at, _ = stream.stored(chunk)
+    disk.close()
+    changed = tmp_path / "chunk.aff4"
+    data = bytearray(src.read_bytes())
+    data[at + 100] ^= 0xFF
+    changed.write_bytes(bytes(data))
+    summary = ops.run_check_image(cli.open_any(str(changed)), None, lambda m: None).summary
+    assert summary["verified"] is False
+    assert any(k.endswith("block hashes check") and v.startswith("1 of 121 chunk(s)") for k, v in summary.items())
+    path = next(i for i in container.infolist() if i.filename.endswith("/mapPath"))
+    other = tmp_path / "map.aff4"
+    with zipfile.ZipFile(other, "w") as out:
+        for info in container.infolist():
+            raw = container.read(info)
+            out.writestr(info, raw[:-1] + bytes([raw[-1] ^ 1]) if info is path else raw)
+        out.comment = container.comment
+    summary = ops.run_check_image(cli.open_any(str(other)), None, lambda m: None).summary
+    differs = {k for k, v in summary.items() if k.endswith(" check") and v.startswith("DIFFERS")}
+    assert any(k.endswith("mapPathHash check") for k in differs) and any(k.endswith("mapHash check") for k in differs)
+    # the block-map hash is built from the map hashes as stored (pyaff4's validator does the same), so a changed map
+    # member shows in its own hash, not there
+    assert not any(k.endswith("block-map hash check") for k in differs)
+    assert summary["verified"] is False
 
 
 def test_prefetch_names_the_stored_chunks_a_range_needs(sets):
@@ -272,3 +313,55 @@ def test_pre_standard_names_index_and_symbolic_streams():
     assert aff4._Symbolic(pre + "FF").read(0, 3) == b"\xff" * 3
     assert aff4._Symbolic("http://afflib.org/2012/SymbolicStream#61").read(0, 2) == b"aa"
     assert aff4._Symbolic(pre + "UnreadableData").read(0, 14) == b"UNREADABLEDATA"
+
+
+def test_block_hashes_on_a_committed_container(sets, tmp_path):
+    """Without the reference images, hash-based imaging on zlib.aff4: MD5 block hashes added as the standard stores
+    them (each bevy's `NNNNNNNN.blockHash.md5`, the stream's `blockhash.md5` with a SHA-512 over them, the map's
+    point, idx and path hashes and its block-map hash), checked; then a stored block hash changed, found."""
+    src = zipfile.ZipFile(sets / "zlib.aff4")
+    disk = aff4.Aff4Disk(open(sets / "zlib.aff4", "rb"), "zlib")
+    stream = next(s for s in disk._all_streams() if isinstance(s, aff4._ImageStream))
+    map_urn = next(u for u, n in disk.graph.items() if aff4.AFF4 + "Map" in aff4._types(n))
+    total = -(-stream.size // stream.chunk)
+    digests = [hashlib.md5(stream.chunk_data(n)).digest() for n in range(total)]
+    disk.close()
+    quoted = lambda urn: urn.replace(":", "%3A").replace("/", "%2F")      # noqa: E731
+    members = {}
+    for bevy in range(-(-total // stream.per_bevy)):
+        members[f"{quoted(stream.urn)}/{bevy:08d}.blockHash.md5"] = b"".join(
+            digests[bevy * stream.per_bevy:(bevy + 1) * stream.per_bevy])
+    point = hashlib.sha512(src.read(f"{quoted(map_urn)}/map")).hexdigest()
+    idx = hashlib.sha512(src.read(f"{quoted(map_urn)}/idx")).hexdigest()
+    outer = hashlib.sha512(b"".join(digests))
+    block_map = hashlib.sha512(outer.digest() + bytes.fromhex(point) + bytes.fromhex(idx)).hexdigest()
+    extra = (f"\n<{stream.urn}/blockhash.md5> a aff4:BlockHashes ;\n"
+             f'    aff4:hash "{outer.hexdigest()}"^^aff4:SHA512 .\n'
+             f"<{map_urn}> aff4:mapPointHash \"{point}\"^^aff4:SHA512 ;\n"
+             f'    aff4:mapIdxHash "{idx}"^^aff4:SHA512 ;\n'
+             f'    aff4:blockMapHash "{block_map}"^^aff4:SHA512 ;\n'
+             f"    aff4:dependentStream <{stream.urn}> .\n")
+
+    def write(path, change=None):
+        with zipfile.ZipFile(path, "w") as out:
+            for info in src.infolist():
+                raw = src.read(info)
+                if info.filename == "information.turtle":
+                    raw += extra.encode()
+                out.writestr(info.filename, raw, compress_type=info.compress_type)
+            for name, raw in members.items():
+                out.writestr(name, change(name, raw) if change else raw)
+            out.comment = src.comment
+        return path
+
+    good = write(tmp_path / "hashed.aff4")
+    summary = ops.run_check_image(aff4.Aff4Disk(open(good, "rb"), "hashed"), None, lambda m: None).summary
+    assert summary[f"{stream.urn} block hashes check"] == f"matches ({total} chunk(s) x 1 algorithm(s))"
+    assert summary[f"{stream.urn} md5 block hashes hash check"] == "matches"
+    assert summary[f"{map_urn} block-map hash check"] == "matches"
+    assert summary[f"{map_urn} mapPointHash check"] == summary[f"{map_urn} mapIdxHash check"] == "matches"
+    bad = write(tmp_path / "bad.aff4", lambda name, raw: raw[:16 * 3] + bytes(16) + raw[16 * 4:]
+                if name.endswith("00000000.blockHash.md5") else raw)
+    summary = ops.run_check_image(aff4.Aff4Disk(open(bad, "rb"), "bad"), None, lambda m: None).summary
+    assert summary[f"{stream.urn} block hashes check"].startswith(f"1 of {total} chunk(s) differ")
+    assert summary[f"{map_urn} block-map hash check"] == "matches"        # built from the data's digests, not stored

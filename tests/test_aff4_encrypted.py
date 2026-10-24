@@ -149,13 +149,14 @@ def _keys():
 @pytest.mark.parametrize("name", ["one-bevy.aff4", "two-bevies.aff4"])
 def test_the_certificates_private_key_opens_it(made, name):
     der, pem, sealed, other, curve = _keys()
+    for key in (der, pem):                 # a decrypted container owns its file: one each
+        inner = aff4.Aff4Decrypted(open(made / name, "rb"), name, private_key=key)
+        assert inner.describe().endswith("unlocked with a certificate's private key)")
+        fs = open_archive(inner)
+        assert {m.stored: hashlib.sha256(fs.open(m).read()).hexdigest() for m in fs.members()} == \
+            {k: v["sha256"] for k, v in EXPECTED[name].items()}
+        inner.close()
     with open(made / name, "rb") as fh:
-        for key in (der, pem):
-            inner = aff4.Aff4Decrypted(fh, name, private_key=key)
-            assert inner.describe().endswith("unlocked with a certificate's private key)")
-            fs = open_archive(inner)
-            assert {m.stored: hashlib.sha256(fs.open(m).read()).hexdigest() for m in fs.members()} == \
-                {k: v["sha256"] for k, v in EXPECTED[name].items()}
         with pytest.raises(aff4.Aff4Locked, match="opens none of"):
             aff4.Aff4Decrypted(fh, name, private_key=other)
         with pytest.raises(aff4.Aff4Error, match="itself encrypted"):

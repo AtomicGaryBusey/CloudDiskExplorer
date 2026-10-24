@@ -361,7 +361,8 @@ identical; the old AES encryption not); VDI read since 2026-10-23
   (Evimetry 2.x); (done 2026-10-24: pyaff4's plain and hash-based containers, identical; check-archive checks recorded
   hashes and SHA-512-named blocks) AFF4-L logical images. Still: an Evimetry AFF4-L, a logical image striped over
   several containers; (done 2026-10-24: pyaff4's, by password; one past pyaff4's own first bevy) encrypted AFF4.
-  (done 2026-10-24: unlock -v image --keyfile, GUI keyfile_base64) a certificate key bag. Still: the block-map hash.
+  (done 2026-10-24: unlock -v image --keyfile, GUI keyfile_base64) a certificate key bag. (done 2026-10-24: check-image, all seven reference images
+  match, the striped set's image hash too) the block-map hash.
 
 - **Live response: flush registry hives before imaging (requested 2026-10-21; done 2026-10-23:
   `tools/live/cdexp-flush-hives.ps1`, docs/user-guide/live-response.md; all 10 hives flushed on Windows 11).** On a running Windows 8.1 or later

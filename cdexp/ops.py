@@ -5958,18 +5958,41 @@ def _check_aff(image, log, volumes=None) -> Result:
 def _check_aff4(image, log, volumes) -> Result:
     """An AFF4 image checked whole: every chunk of every image stream read (a damaged one is a finding), and each
     stream's hashes (aff4:hash: MD5, SHA-1, SHA-256, SHA-512, BLAKE2b, whichever it stores) computed from them; and
-    the map's ranges of aff4:UnreadableData, which the acquisition could not read, named. The image's block-map hash
-    (aff4:blockMapHash) is not checked: it is a hash of the map and the streams' block hashes, not of the data."""
+    the map's ranges of aff4:UnreadableData, which the acquisition could not read, named. Where the image was made
+    with AFF4's hash-based imaging, each chunk against the hashes stored for it, each stream's hash of those block
+    hashes, the map's own hashes, the block-map hash built from them, and the image's hash (one container's block-map
+    hash, or over a striped set's, ordered by map), as pyaff4's validator builds them."""
     import hashlib
     import time
 
-    from .aff4 import AFF4, Aff4ReadError, _ImageStream, _Map
+    from .aff4 import AFF4, BLOCK_HASH_ORDER, Aff4ReadError, Literal, _ImageStream, _Map, _types
 
     rows, verdicts, computed, damaged, chunks = [], {}, {}, 0, 0
     names = {"md5": "md5", "sha1": "sha1", "sha256": "sha256", "sha512": "sha512", "blake2b": "blake2b"}
+
+    def kind(value) -> str | None:
+        """A stored hash's algorithm, from its datatype (aff4:SHA512, aff4:blockMapHashSHA512, aff4:Blake2b, ...)."""
+        name = str(getattr(value, "datatype", "") or "").rpartition("#")[2].lower().replace("blockmaphash", "")
+        return name if name in names else None
+
+    def stored_values(node, predicate):
+        return [v for v in node.get(AFF4 + predicate, []) if isinstance(v, Literal) and kind(v)]
+
+    block_hashes_hash: dict = {}        # stream URN -> {algo: hashlib object over that algo's chunk digests}
+    bad_blocks: dict = {}               # stream URN -> chunks whose stored block hash differs
     began = last_said = time.monotonic()
     for stream in [s for s in image._all_streams() if isinstance(s, _ImageStream)]:
         hashes = {k: hashlib.new(names[k]) for k in stream.hashes if k in names}
+        algos = stream.block_hash_algos()
+        stream_node = image.graph.get(stream.urn, {})
+        outer = {}
+        for algo in algos:              # the hash each algorithm's chunk digests are hashed with, from what is stored
+            node = image.graph.get(f"{stream.urn}/blockhash.{algo}", {})
+            stored = stored_values(node, "hash") or [v for v in stored_values(stream_node, "blockHashesHash")
+                                                     if kind(v) == algo]
+            if stored:
+                outer[algo] = (hashlib.new(names[kind(stored[0])]), str(stored[0]).lower())
+        block_hashes_hash[stream.urn] = outer
         total = -(-stream.size // stream.chunk)
         for n in range(total):
             now = time.monotonic()
@@ -5985,6 +6008,19 @@ def _check_aff4(image, log, volumes) -> Result:
                              "whole": True})
             for h in hashes.values():
                 h.update(data)
+            for algo, pattern in algos.items():
+                digest = hashlib.new(names[algo], data).digest()
+                if algo in outer:
+                    outer[algo][0].update(digest)
+                stored = stream.stored_block_hash(n, algo, pattern)
+                if stored is not None and stored != digest:
+                    bad = bad_blocks.setdefault(stream.urn, [])
+                    if not bad or bad[-1] != n:             # one chunk, whichever of its algorithms differ
+                        bad.append(n)
+                        if len(bad) <= 20:
+                            rows.append({"offset": None, "length": len(data), "finding": True, "whole": True,
+                                         "what": f"chunk {n} of stream {stream.urn}: its stored {algo.upper()} "
+                                                 f"block hash differs from its data"})
             chunks += 1
         for name, h in hashes.items():
             value, stored = h.hexdigest(), stream.hashes[name].lower()
@@ -5995,6 +6031,68 @@ def _check_aff4(image, log, volumes) -> Result:
                              "what": f"the {name.upper()} of stream {stream.urn} differs from the one stored"})
         for name in sorted(set(stream.hashes) - set(names)):
             verdicts[f"{stream.urn} {name}"] = "not checked (a hash this does not compute)"
+        if algos:
+            verdicts[f"{stream.urn} block hashes"] = (
+                f"{len(bad_blocks.get(stream.urn, []))} of {total} chunk(s) differ from their stored hashes"
+                if bad_blocks.get(stream.urn) else f"matches ({total} chunk(s) x {len(algos)} algorithm(s))")
+        for algo, (h, stored) in outer.items():
+            verdicts[f"{stream.urn} {algo} block hashes hash"] = "matches" if h.hexdigest() == stored else \
+                f"DIFFERS (stored {stored})"
+    # The maps' hashes and the block-map hash (AFF4's hash-based imaging; pyaff4's block_hasher): mapPointHash over the
+    # map member, mapIdxHash over idx, mapPathHash over mapPath, mapHash over the three together; the block-map hash
+    # over each block hashes hash (MD5, SHA-1, SHA-256, SHA-512, BLAKE2b, in that order) and the point, idx and path
+    # hashes as stored. Evimetry 2.x stores the block-map hash as the map's blockHashesHash.
+    block_maps = {}
+    for urn, node in sorted(image.graph.items()):
+        if AFF4 + "Map" not in _types(node) or urn not in image.where:
+            continue
+        wanted = stored_values(node, "blockMapHash") or (stored_values(node, "blockHashesHash") if image.prestd
+                                                         else [])
+        container = image.where[urn]
+        parts = {}
+        for part in ("map", "idx", "mapPath"):
+            member = container.member_for(urn, "/" + part)
+            parts[part] = container.read(member, 1 << 30) if member else None
+        for predicate, which in (("mapPointHash", ("map",)), ("mapIdxHash", ("idx",)), ("mapPathHash", ("mapPath",)),
+                                 ("mapHash", ("map", "idx", "mapPath"))):
+            for value in stored_values(node, predicate):
+                if any(parts[w] is None for w in which if w != "mapPath"):
+                    continue
+                h = hashlib.new(names[kind(value)])
+                for w in which:
+                    h.update(parts[w] or b"")
+                verdicts[f"{urn} {predicate}"] = "matches" if h.hexdigest() == str(value).lower() else \
+                    f"DIFFERS (stored {str(value).lower()})"
+        if not wanted:
+            continue
+        streams = [str(t) for t in node.get(AFF4 + "dependentStream", []) + node.get(AFF4 + "contains", [])]
+        local = next((t for t in streams if image.where.get(t) is container and t in block_hashes_hash), None)
+        if local is None:
+            verdicts[f"{urn} block-map hash"] = "not checked (no image stream of its own with block hashes)"
+            continue
+        h = hashlib.new(names[kind(wanted[0])])
+        for algo in BLOCK_HASH_ORDER:
+            if algo in block_hashes_hash[local]:
+                h.update(block_hashes_hash[local][algo][0].digest())
+        for predicate in ("mapPointHash", "mapIdxHash", "mapPathHash"):
+            for value in stored_values(node, predicate):
+                h.update(bytes.fromhex(str(value)))
+        block_maps[urn] = h
+        verdicts[f"{urn} block-map hash"] = "matches" if h.hexdigest() == str(wanted[0]).lower() else \
+            f"DIFFERS (stored {str(wanted[0]).lower()})"
+    for value in [v for v in image.image.get(AFF4 + "hash", []) if isinstance(v, Literal)
+                  and "blockmaphash" in str(v.datatype or "").lower()]:
+        if not block_maps:
+            continue
+        if len(block_maps) == 1:
+            got = next(iter(block_maps.values())).hexdigest()
+        else:                           # a striped set: over each container's, ordered by map URN (as pyaff4)
+            top = hashlib.new(names[kind(value)])
+            for urn in sorted(block_maps):
+                top.update(block_maps[urn].digest())
+            got = top.hexdigest()
+        verdicts["image hash (block-map)"] = "matches" if got == str(value).lower() else \
+            f"DIFFERS (stored {str(value).lower()})"
     unreadable = 0
     if isinstance(image.data, _Map):
         for start, n, _, target in image.data.entries:
@@ -6015,7 +6113,7 @@ def _check_aff4(image, log, volumes) -> Result:
                **{f"{k} check": v for k, v in verdicts.items()},
                "stored hashes": len(verdicts) or "none (nothing to verify against)",
                "seconds": round(time.monotonic() - began, 1),
-               "verified": damaged == 0 and bool(verdicts) and all(v == "matches" for v in verdicts.values())}
+               "verified": damaged == 0 and bool(verdicts) and all(v.startswith("matches") for v in verdicts.values())}
 
     def as_text(rows, summary):
         for key, value in summary.items():

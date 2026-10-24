@@ -84,6 +84,8 @@ CACHE_BYTES = 256 << 20
 TILE = 1 << 20
 MAX_SIBLINGS = 64
 SLICE = re.compile(r"([^\[\]]+)\[0x([0-9a-fA-F]{1,16}):0x([0-9a-fA-F]{1,16})\]")   # <stream[0xOFFSET:0xLENGTH]>
+BLOCK_HASH_ORDER = ("md5", "sha1", "sha256", "sha512", "blake2b")      # in the block-map hash, pyaff4's order
+BLOCK_HASH_SIZES = {"md5": 16, "sha1": 20, "sha256": 32, "sha512": 64, "blake2b": 64}
 MAX_SEGMENT_HELD = 64 << 20
 ENCRYPTED_CHUNK = 512
 MAX_KDF_ITERATIONS = 10_000_000       # pyaff4 writes 147,256
@@ -437,6 +439,33 @@ class _ImageStream:
             found = (data_at, data_len, raw)
             self.disk._index_put((self.urn, bevy), found)
         return found
+
+    def block_hash_algos(self) -> dict[str, str]:
+        """The algorithms this stream stores a hash of each chunk with (AFF4's hash-based imaging): name -> the member
+        name pattern, `<stream>/NNNNNNNN.blockHash.<algo>` (the standard) or `.../NNNNNNNN/blockHash.<algo>`
+        (Evimetry 2.x)."""
+        found = {}
+        for algo in BLOCK_HASH_ORDER:
+            for pattern in ("{bevy:08d}.blockHash.{algo}", "{bevy:08d}/blockHash.{algo}"):
+                if self.container.member_for(self.urn, "/" + pattern.format(bevy=0, algo=algo)) is not None:
+                    found[algo] = pattern
+                    break
+        return found
+
+    def stored_block_hash(self, number: int, algo: str, pattern: str) -> bytes | None:
+        """The digest stored for chunk `number` with `algo`, or None when its bevy holds none."""
+        bevy, k = divmod(number, self.per_bevy)
+        key = (self.urn, "blockhash", algo, bevy)
+        raw = self.disk._cache_get(key)
+        if raw is None:
+            member = self.container.member_for(self.urn, "/" + pattern.format(bevy=bevy, algo=algo))
+            if member is None:
+                return None
+            size = BLOCK_HASH_SIZES[algo]
+            raw = self.container.read(member, self.per_bevy * size)
+            self.disk._cache_put(key, raw)
+        size = BLOCK_HASH_SIZES[algo]
+        return raw[k * size:(k + 1) * size] if (k + 1) * size <= len(raw) else None
 
     def stored(self, number: int) -> tuple[int, int]:
         """(file offset, length) of chunk `number` in its container."""

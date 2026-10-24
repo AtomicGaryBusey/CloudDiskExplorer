@@ -587,7 +587,13 @@ one container, streams in others) opens from any of its files, the others found 
 to the first missing); a stream no container holds is an error, never zeros. `info` and the GUI show the device
 (make, model, serial, firmware, interface), the acquisition's times, the case details and each stream's stored
 hashes; `check-image` reads every chunk of every stream, compares each stream's stored hashes (MD5, SHA-1, SHA-256,
-SHA-512, BLAKE2b) and names the ranges the map marks unreadable. The image's block-map hash is not checked. AFF4
+SHA-512, BLAKE2b) and names the ranges the map marks unreadable. Where the image was made with AFF4's hash-based
+imaging (every reference image, and Evimetry's), it also checks each chunk against the hashes stored for it (a
+damaged one named), each stream's hash of those block hashes, the map's `mapPointHash`, `mapIdxHash`, `mapPathHash`
+and `mapHash`, the block-map hash built from them (as pyaff4's validator builds it: the block hashes hashes in the
+order MD5, SHA-1, SHA-256, SHA-512, BLAKE2b, then the map's stored point, idx and path hashes), and the image's own
+hash (one container's block-map hash, or over a striped set's in map order; Evimetry 2.x's `blockHashesHash`). All
+of these match on the seven reference images. AFF4
 written before the standard (Evimetry 2.x, the `afflib.org/2009` namespace, usually `.af4`) is read too: its names
 taken as the standard's, the image being its own map, its bevy index of 32-bit offsets, and its symbolic streams'
 spellings.
