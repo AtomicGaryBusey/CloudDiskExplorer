@@ -47,7 +47,7 @@ maintainer's (the project owner's) decision first.
   reason and second restart page, `cat --ea` and EA hashes, the slack account, `timeline --fractions`, check-times'
   `records` check and no-log note; check-image ETA 2026-10-22; the index-slack legend dropped, its ask lost). Then artifact parsers: (Recycle Bin `$I` and INFO2 done: `recycle-bin`), (EVTX done 2026-10-22:
   `evtx`; still to do: the Windows 11 fixture from make-evtx-windows.ps1, carving chunks from free space), prefetch (MAM-compressed too), LNK and jump lists, shellbags, UserAssist,
-  RecentDocs, RunMRU, browser history (Chrome/Edge, Firefox, Safari; freelist and WAL), `.evt`, pcap. Then an
+  RecentDocs, RunMRU, browser history (Chrome/Edge, Firefox, Safari; freelist and WAL), (`.evt` done 2026-10-23: read by `evtx`), pcap. Then an
   unallocated-space view, keyword search (UTF-8, UTF-16LE) as a job, and signature carving as a job (offsets only,
   read through the raw route; kept backlogged by the owner on 2026-10-21 when the MCP server relayed it; see the carving item below).
   Backlog, no urgency: hash-set lookup (NSRL RDS, known-bad lists; MD5, SHA-1, SHA-256) and case notes and bookmarks

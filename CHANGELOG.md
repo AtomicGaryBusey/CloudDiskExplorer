@@ -5,6 +5,11 @@
 First development version. See [docs/research-log.md](docs/research-log.md) for how each piece was
 measured and validated.
 
+### evtx: Windows XP's .evt logs
+- **Added:** `evtx` reads Windows NT to XP and Server 2003's `.evt` logs too (by default from
+  `/Windows/System32/config`), into the same columns, round the circular buffer, and recovers whole records outside
+  the live range. Checked against dissect.eventlog on the CFReDS Hacking Case's logs.
+
 ### NTFS extended attributes: one value by name
 - **Added:** `cat --ea NAME` writes one extended attribute's value; `stat` gives each one's SHA-256, and the GUI's API
   its value as hex up to 4 KiB (the cdexp MCP server's 2026-10-21 list).

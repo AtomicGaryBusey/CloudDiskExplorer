@@ -719,6 +719,7 @@ def run_recycle_bin(session, opts, log) -> Result:
 EVTX_COLUMNS = ["file", "record", "time_created", "event_id", "level", "provider", "channel", "computer", "user_sid",
                 "data", "decoded", "chunk", "recovered"]
 EVTX_DEFAULT = "/Windows/System32/winevt/Logs"
+EVT_DEFAULT = "/Windows/System32/config"        # Windows NT to XP and Server 2003 keep .evt logs with the hives
 
 
 MAX_SORTED_EVENTS = 1_000_000   # records held to sort by time; past it they are given in record order
@@ -726,17 +727,18 @@ MAX_SORTED_BYTES = 512 << 20     # and bytes of them (a record's data can be 64 
 
 
 def run_evtx(session, opts, log) -> Result:
-    """Windows event log records (evtx.py): each .evtx file named, or under each folder named, record by record,
-    filtered by event ID, provider and time as it is read; damaged chunks and records the file header does not
-    account for are reported in the notes."""
-    from . import evtx, files
+    """Windows event log records (evtx.py; evt.py for Windows NT to XP and Server 2003's .evt): each file named, or
+    under each folder named, record by record, filtered by event ID, provider and time as it is read; damaged chunks
+    and records the file header does not account for are reported in the notes."""
+    from . import evt, evtx, files
 
     index = session.index
     ids = {int(i) for i in opts.ids or []}
     providers = {p.lower() for p in opts.providers or []}
     after, before = cli._when(opts.after), cli._when(opts.before)
     found, missing = {}, []
-    for path in opts.path or [EVTX_DEFAULT]:
+    default = not opts.path
+    for path in opts.path or [EVTX_DEFAULT, EVT_DEFAULT]:
         entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
         if not entries:
             missing.append(path)
@@ -744,7 +746,7 @@ def run_evtx(session, opts, log) -> Result:
         entry = entries[0]          # a live entry before a deleted one at the same path
         if entry["kind"] == "dir":
             for row in index.walk(entry["path"]):
-                if row["kind"] == "file" and not row["deleted"] and row["name"].lower().endswith(".evtx"):
+                if row["kind"] == "file" and not row["deleted"] and row["name"].lower().endswith((".evtx", ".evt")):
                     found.setdefault(row["path"], row)
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
@@ -781,7 +783,8 @@ def run_evtx(session, opts, log) -> Result:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
                 continue
             told = []
-            for rec in evtx.read(data, told):
+            records = evt.read(data, told, evt.channel_of(path)) if evt.is_evt(data) else evtx.read(data, told)
+            for rec in records:
                 counts["records"] += 1
                 counts["recovered"] += rec.recovered is not None
                 ns = None
@@ -810,6 +813,8 @@ def run_evtx(session, opts, log) -> Result:
         result.notes.append(f"{counts['files']} event log file(s), {counts['records']} record(s) read, {counts['shown']} "
                             f"shown; times are UTC, to the microsecond (as dissect.eventlog decodes them); level 1 "
                             f"Critical, 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any (audits)")
+        if default and found:      # one of the two places is expected to be missing: XP has no winevt, 10 no .evt
+            missing.clear()
         result.notes.extend(f"not found: {cli._printable(p)}" for p in missing)
         result.notes.extend(problems)
 

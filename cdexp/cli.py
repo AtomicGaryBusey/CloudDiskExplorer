@@ -5070,12 +5070,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
-    p = disk_command("evtx", cmd_evtx, "Windows event logs (.evtx): one row per record (time created, event ID, "
-                                       "level, provider, channel, computer, user SID, event data as JSON), filtered "
-                                       "as read; reports damaged chunks and records the file header does not "
-                                       "account for (a log not closed cleanly)")
-    p.add_argument("path", nargs="*", metavar="PATH", help="an .evtx file, or a folder for every .evtx under it "
-                                                           "(default /Windows/System32/winevt/Logs)")
+    p = disk_command("evtx", cmd_evtx, "Windows event logs (.evtx, and Windows NT to XP's .evt): one row per record "
+                                       "(time created, event ID, level, provider, channel, computer, user SID, event "
+                                       "data as JSON), filtered as read; reports damaged chunks and records the file "
+                                       "header does not account for (a log not closed cleanly)")
+    p.add_argument("path", nargs="*", metavar="PATH",
+                   help="an .evtx or .evt file, or a folder for every one under it (default "
+                        "/Windows/System32/winevt/Logs and /Windows/System32/config)")
     p.add_argument("--id", dest="ids", type=int, action="append", metavar="N", help="only this event ID (repeatable)")
     p.add_argument("--provider", dest="providers", action="append", metavar="NAME",
                    help="only this provider (source), any case (repeatable)")

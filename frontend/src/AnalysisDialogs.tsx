@@ -129,7 +129,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { kind: "timeline", label: "Timeline…", icon: <CalendarLtr16Regular />, hint: "cdexp timeline: a bodyfile for mactime" },
   { kind: "collect", label: "Collect…", icon: <Toolbox16Regular />, hint: "cdexp collect: a built-in triage artifact set" },
   { kind: "diff", label: "Compare with…", icon: <SplitVertical16Regular />, hint: "cdexp diff: files added, removed and modified" },
-  { group: "Windows artifacts", kind: "evtx", label: "Event logs…", icon: <DocumentSearch16Regular />, hint: "cdexp evtx: Windows event logs, filtered by event ID, provider and time; records the header no longer counts are recovered" },
+  { group: "Windows artifacts", kind: "evtx", label: "Event logs…", icon: <DocumentSearch16Regular />, hint: "cdexp evtx: Windows event logs (.evtx, and XP's .evt), filtered by event ID, provider and time; records the header no longer counts are recovered" },
   { group: "Windows artifacts", kind: "clock-changes", label: "Clock changes…", icon: <History16Regular />, hint: "cdexp clock-changes: each change of the system clock Windows logged (Kernel-General 1, Security 4616), with the jump and who made it; large jumps flagged" },
   { group: "Windows artifacts", kind: "prefetch", label: "Prefetch…", icon: <History16Regular />, hint: "cdexp prefetch: each Prefetch file's executable, run count, last run times, volumes and loaded files" },
   { group: "Windows artifacts", kind: "execution", label: "Execution evidence…", icon: <History16Regular />, hint: "cdexp execution: UserAssist, the Shimcache and Amcache" },
@@ -208,7 +208,7 @@ export function AnalyzeMenuItems({
 
 // The artifact analyses that take paths, and what they read with none.
 const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
-  evtx: "Empty: /Windows/System32/winevt/Logs.",
+  evtx: "Empty: /Windows/System32/winevt/Logs and /Windows/System32/config (XP's .evt).",
   "browser-history": "Empty: every profile the index has.",
   mail: "Empty: every .pst, .ost and .dbx, and every mbox beside a Thunderbird .msf.",
   "doc-meta": "Empty: every Office document and PDF the index has, live and deleted.",

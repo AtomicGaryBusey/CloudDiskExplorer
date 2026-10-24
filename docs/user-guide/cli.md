@@ -2045,6 +2045,20 @@ read, whatever the file header says, and each chunk's header and records are che
   is named in the notes, by chunk number and file offset, and reading carries on;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
 
+**Windows NT to XP and Server 2003 (`.evt`).** Those versions keep `AppEvent.Evt`, `SecEvent.Evt` and
+`SysEvent.Evt` with the hives, in `/Windows/System32/config`, which is read by default too (a note names only a
+default place when neither has a log). The same columns are filled: `event_id` is the ID Event Viewer shows (the low
+16 bits; `EventIdentifier` in `data` keeps the whole value when it has more), `level` maps the event type (error 2,
+warning 3, information 4, audits 0), `channel` is Application, Security or System from the file name, and `data`
+holds the insertion strings (`Data`), the binary data (`Binary`, so `decoded` works for drivers' packets too),
+`EventType`, `Category` and `TimeWritten`. `chunk` is the record's byte offset in the file. Times are whole seconds,
+as the format keeps them. The live records are read from the header's start offset to its end offset round the
+circular buffer (a record that reaches the end of the file goes on after the header), or, when the header is marked
+dirty, between the offsets its end-of-file record gives. Whole records outside that range, dropped as the log wrapped
+or not yet counted, are listed after the live ones with `recovered` saying so. The reader is written from
+Microsoft's `EVENTLOGRECORD` documentation and Joachim Metz's libevt format description; on the CFReDS Hacking Case's
+three logs it returns what dissect.eventlog's own EVT reader does, record for record.
+
 Records in a chunk's free space after its last record (older, overwritten in part) and chunks elsewhere on the volume
 are not searched for.
 

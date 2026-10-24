@@ -1604,7 +1604,16 @@ back at setup. That check would flag nearly everything, so it is not made. All e
 (all four `$FILE_NAME` times whole: none). The test volume's SetMace-style writes (one whole-second FILETIME in all
 eight) are all caught by it, with or without a log. So `records` reports that, as a note.
 
-## 80. Open questions
+## 80. Windows XP's .evt logs (2026-10-23)
+
+`evtx` reads `.evt` files with its own reader (`evt.py`). Checked against dissect.eventlog 3.11's EVT reader on the
+CFReDS Hacking Case's logs (read-only over HTTP): AppEvent.Evt 41 records, SysEvent.Evt 141, SecEvent.Evt none
+(auditing was off), the same record numbers, IDs, sources and strings from both. None of the three has wrapped. On a
+file built in the tests with a record split across the end of the buffer, ours reads the records, and
+dissect.eventlog's reader did not return (stopped after minutes), so dissect is not used to read them; whether
+Windows itself splits records that way was not checked on a real wrapped log, which the CFReDS images do not have.
+
+## 81. Open questions
 
 - The XFS planner doesn't prefetch B+tree-format directories (very large directories).
 - Storage Spaces parity layouts (simple and two-way mirror spaces are read); EFS decryption with a user's key
