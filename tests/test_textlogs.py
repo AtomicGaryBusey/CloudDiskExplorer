@@ -184,3 +184,6 @@ def test_a_continuation_line_takes_the_time_of_the_line_before(tmp_path, monkeyp
     assert result.summary["continued"] == 2 and result.summary["without_time"] == 3
     # The cdexp MCP server's round 33: whose time each row has, said in a column of its own
     assert [found[n]["time_from"] for n in (1, 2, 3, 4)] == [None, "this line", "previous line", "previous line"]
+    # and in words in the row's note (round 37)
+    assert found[3]["note"] == "time of the previous line (line 2): this line has none of its own"
+    assert found[1]["note"] is None and found[2]["note"] is None

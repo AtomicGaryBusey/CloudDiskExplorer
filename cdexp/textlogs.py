@@ -60,6 +60,7 @@ class Line:
     year_from: str | None = None
     fields: dict = field(default_factory=dict)
     note: str | None = None
+    continued_from: int | None = None       # a continuation: the number of the line whose time it takes
 
 
 def decompress(data: bytes, name: str) -> bytes:

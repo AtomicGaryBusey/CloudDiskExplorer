@@ -1943,7 +1943,7 @@ def run_search_index(session, opts, log) -> Result:
 
 
 TEXT_LOG_COLUMNS = ["file", "line", "time", "time_local", "time_from", "year_from", "kind", "host", "program", "pid", "address",
-                    "user", "request", "status", "size", "referrer", "agent", "message"]
+                    "user", "request", "status", "size", "referrer", "agent", "message", "note"]
 TEXT_LOG_NAMES = __import__("re").compile(r"(?i)^(?:auth\.log|syslog|messages|secure|kern\.log|mail\.log|mail\.err|"
                                           r"daemon\.log|cron|user\.log|.*access\.log|.*error\.log|access_log|"
                                           r"error_log)(?:[.-]\d+(?:\.gz)?|\.gz|-\d{8}(?:\.gz)?)?$")
@@ -2039,6 +2039,7 @@ def run_text_logs(session, opts, log) -> Result:
                         # a wrapped message), so it takes that line's time (the cdexp MCP server's round 31)
                         ln.kind, ln.time_ns, ln.time_local = "continuation", last.time_ns, last.time_local
                         ln.year_from = f"line {last.number}'s time (this line has none of its own)"
+                        ln.continued_from = last.number
                         counts["continued"] = counts.get("continued", 0) + 1
                 else:
                     last = ln
@@ -2062,7 +2063,11 @@ def run_text_logs(session, opts, log) -> Result:
                        "status": f.get("status"), "size": f.get("size"), "referrer": f.get("referrer"),
                        "agent": f.get("agent"),
                        "message": f.get("message") if ln.kind not in (None, "apache-access", "continuation") else
-                       (ln.text if ln.kind in (None, "continuation") else None)}
+                       (ln.text if ln.kind in (None, "continuation") else None),
+                       # said in words too, where a reader of the row looks (the cdexp MCP server's round 37)
+                       "note": "; ".join(filter(None, [
+                           f"time of the previous line (line {ln.continued_from}): this line has none of its own"
+                           if ln.kind == "continuation" else None, ln.note])) or None}
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['files']} text log(s), {counts['lines']} line(s), {counts['shown']} shown; "
                             f"time is UTC, time_local as the line has it (syslog lines: with the year worked out, "

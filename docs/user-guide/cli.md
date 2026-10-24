@@ -2104,7 +2104,8 @@ out for a syslog line), `time_from` (whose time it is: `this line`, or `previous
 has none of its own; empty when the row has no time), `year_from`, `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, `continuation` for a line in none
 of these forms after one with a time: the rest of that entry, such as a stack trace, with that line's time and a
 `year_from` naming it; or empty for a line in none of them with nothing timed before it), `host`, `program`, `pid`, `message`, and for an access log `address`, `user`, `request`,
-`status`, `size`, `referrer` and `agent`.
+`status`, `size`, `referrer` and `agent`; and `note`, which for a continuation says it in words: `time of the previous
+line (line N): this line has none of its own`.
 
 For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd
 writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid user ...", "Connection closed by
